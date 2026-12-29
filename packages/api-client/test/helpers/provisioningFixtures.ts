@@ -164,6 +164,20 @@ function createRootContentKeyBundleFixture() {
   };
 }
 
+function createRootIdentityPopFixture(): RegistrationRequest["rootIdentityPop"] {
+  return {
+    identityBundleFingerprint: "c".repeat(64),
+    identityTrustDomain: "https://api.example.test",
+    rootRecoveryKeyFingerprint: "b".repeat(64),
+    rootSigningKeyFingerprint: "a".repeat(64),
+    signature: bytesToBase64(new Uint8Array(ML_DSA87_SIGNATURE_BYTES).fill(4)),
+    signedAt: "2026-08-30T12:00:00.000Z",
+    suite: "ml-dsa87-root-identity-pop-v1",
+    userId,
+    version: 1,
+  };
+}
+
 export function createRegistrationRequestFixture(): RegistrationRequest {
   const contentKeyBundle = createRootContentKeyBundleFixture();
   const validSigningPublicKey = bytesToBase64(
@@ -226,6 +240,7 @@ export function createRegistrationRequestFixture(): RegistrationRequest {
     },
     organizationId,
     rootContainerId,
+    rootIdentityPop: createRootIdentityPopFixture(),
     signingPublicKey: bytesToBase64(
       Uint8Array.from(
         { length: ML_DSA87_PUBLIC_KEY_BYTES },
@@ -249,6 +264,7 @@ export function createOrganizationRequestFixture(): CreateOrganizationRequest {
   const {
     acceptedLegalTermsVersion: _acceptedLegalTermsVersion,
     encapsulationPublicKey: _encapsulationPublicKey,
+    rootIdentityPop: _rootIdentityPop,
     signingPublicKey: _signingPublicKey,
     ...request
   } = createRegistrationRequestFixture();
@@ -281,6 +297,7 @@ export function registerUserWithFixture(
     overrides?.acceptedLegalTermsVersion ??
       registration.acceptedLegalTermsVersion,
     registration.initialUserDeviceState,
+    registration.rootIdentityPop,
   ];
   return client.registerUser(...args);
 }

@@ -199,6 +199,10 @@ pub struct TransparencyProofError {
     pub kind: TransparencyProofFailureKind,
     /// Underlying keying verification refusal.
     pub refusal: KeyingRefusal,
+    /// Whether `currentCheckpoint`'s ML-DSA-87 log signature was verified
+    /// before this failure occurred (so downstream incident recording never
+    /// hashes unauthenticated `currentCheckpoint` fields into an incident ID).
+    pub current_authenticated: bool,
     /// Whether `witnessedCheckpoint`'s ML-DSA-87 log signature was verified
     /// before this failure occurred (used so downstream incident recording
     /// never hashes unauthenticated `witnessedCheckpoint` fields into an
@@ -207,6 +211,10 @@ pub struct TransparencyProofError {
     /// Optional 0-based index into `envelope.logs` identifying the exact
     /// offending bundle (disambiguating duplicate `logId` bundles).
     pub bundle_index: Option<usize>,
+    /// Optional `(bundle_index, is_witnessed)` identifying the authenticated
+    /// checkpoint from an earlier duplicate bundle that conflicts with this
+    /// bundle during cross-bundle equivocation detection.
+    pub conflicting_checkpoint: Option<(usize, bool)>,
 }
 
 impl TransparencyProofError {
@@ -214,15 +222,24 @@ impl TransparencyProofError {
         log_id: Option<String>,
         kind: TransparencyProofFailureKind,
         refusal: KeyingRefusal,
+        current_authenticated: bool,
         witnessed_authenticated: bool,
     ) -> Self {
         Self {
             log_id,
             kind,
             refusal,
+            current_authenticated,
             witnessed_authenticated,
             bundle_index: None,
+            conflicting_checkpoint: None,
         }
+    }
+
+    #[must_use]
+    pub(super) const fn with_current_authenticated(mut self, authenticated: bool) -> Self {
+        self.current_authenticated = authenticated;
+        self
     }
 
     #[must_use]
@@ -237,6 +254,16 @@ impl TransparencyProofError {
         self
     }
 
+    #[must_use]
+    pub(super) const fn with_conflicting_checkpoint(
+        mut self,
+        bundle_index: usize,
+        is_witnessed: bool,
+    ) -> Self {
+        self.conflicting_checkpoint = Some((bundle_index, is_witnessed));
+        self
+    }
+
     /// Classifies `refusal` directly when not coming from a consistency stage.
     pub(super) fn from_refusal(log_id: Option<String>, refusal: KeyingRefusal) -> Self {
         let kind = match refusal.kind {
@@ -248,7 +275,7 @@ impl TransparencyProofError {
             }
             _ => TransparencyProofFailureKind::Other,
         };
-        Self::new(log_id, kind, refusal, false)
+        Self::new(log_id, kind, refusal, false, false)
     }
 
     /// Classifies a failure originating from cryptographic RFC 9162 consistency
@@ -268,7 +295,7 @@ impl TransparencyProofError {
             ) => TransparencyProofFailureKind::ConsistencyFailed,
             _ => TransparencyProofFailureKind::Other,
         };
-        Self::new(Some(log_id), kind, refusal, true)
+        Self::new(Some(log_id), kind, refusal, true, true)
     }
 
     /// Whether this failure is a proven security violation requiring a durable

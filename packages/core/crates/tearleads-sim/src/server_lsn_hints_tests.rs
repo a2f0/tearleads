@@ -270,7 +270,8 @@ fn non_update_realtime_hints_scope_payloads_per_recipient() {
             SimServerContainer::test_stub(id, "org-1", parent, NOW),
         );
     }
-    srv.register_account("ada", "org-1", &[1], None, &[2]);
+    srv.register_account("ada", "org-1", &[1], None, &[2])
+        .unwrap();
     for (tkt, uid) in [
         ("t-prev", "ada"),
         ("t-dest", "ada"),

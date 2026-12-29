@@ -12,6 +12,7 @@ import {
   type UserDeviceKeys,
   wrapDekForRecipients,
 } from "@tearleads/crypto";
+import { signRootIdentityPop } from "@tearleads/crypto/transparency";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { LEGAL_TERMS_VERSION } from "@tearleads/validators/legalTerms";
 import type { RegistrationRequest } from "@tearleads/validators/request";
@@ -279,6 +280,19 @@ export async function createRegistrationRequestBody(
     userId,
   });
 
+  const signedRootIdentityPop = await signRootIdentityPop({
+    deterministic: true,
+    identityTrustDomain,
+    rootRecoveryPublicKey: encapsulationPublicKey,
+    rootSigningPublicKey: signingPublicKey,
+    rootSigningSecretKey: signingPrivateKey,
+    signedAt: new Date("2026-04-07T00:00:00.000Z").toISOString(),
+    userId,
+  });
+  const rootIdentityPop: RegistrationRequest["rootIdentityPop"] = JSON.parse(
+    signedRootIdentityPop.signedJson,
+  );
+
   return {
     acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
     userId,
@@ -287,6 +301,7 @@ export async function createRegistrationRequestBody(
     signingPublicKey: bytesToBase64(signingPublicKey),
     encapsulationPublicKey: bytesToBase64(encapsulationPublicKey),
     initialUserDeviceState: genesisDeviceState.bundle,
+    rootIdentityPop,
     initialAdminGroup,
     initialMemberGroup,
     initialOrganizationPolicy: await createInitialOrganizationPolicy({

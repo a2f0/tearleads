@@ -356,6 +356,8 @@ mod test_support;
 #[cfg(test)]
 mod transparency_enforce_concurrency_tests;
 #[cfg(test)]
+mod transparency_enforce_evidence_tests;
+#[cfg(test)]
 mod transparency_enforce_tests;
 #[cfg(test)]
 mod verified_read_race_tests;

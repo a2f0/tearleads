@@ -14,43 +14,50 @@ use crate::keying::{KeyingRefusal, KeyingVerificationCode};
 pub(super) fn check_duplicate_bundle_equivocation(
     trusted_log: &TrustedTransparencyLog,
     bundle: &LogProofBundle,
-    seen_notes: &mut Vec<C2spCheckpointNote>,
+    seen_notes: &mut Vec<(usize, bool, C2spCheckpointNote)>,
     bundle_idx: usize,
 ) -> Result<(), TransparencyProofError> {
     let cur_opt = trusted_log
         .verify_signed_checkpoint(&bundle.current_checkpoint)
         .ok();
+    let wit_opt = trusted_log
+        .verify_signed_checkpoint(&bundle.witnessed_checkpoint)
+        .ok();
+    let cur_auth = cur_opt.is_some();
+    let wit_auth = wit_opt.is_some();
     if let Some(ref cur) = cur_opt {
-        for prev in seen_notes.iter() {
+        for (prev_idx, prev_is_witnessed, prev) in seen_notes.iter() {
             if let Err(err) = check_checkpoint_pair_equivocation(prev, cur) {
                 return Err(TransparencyProofError::from_refusal(
                     Some(trusted_log.log_id.clone()),
                     err,
                 )
-                .with_bundle_index(bundle_idx));
+                .with_current_authenticated(cur_auth)
+                .with_witnessed_authenticated(wit_auth)
+                .with_bundle_index(bundle_idx)
+                .with_conflicting_checkpoint(*prev_idx, *prev_is_witnessed));
             }
         }
     }
-    let wit_opt = trusted_log
-        .verify_signed_checkpoint(&bundle.witnessed_checkpoint)
-        .ok();
     if let Some(ref wit) = wit_opt {
-        for prev in seen_notes.iter() {
+        for (prev_idx, prev_is_witnessed, prev) in seen_notes.iter() {
             if let Err(err) = check_checkpoint_pair_equivocation(prev, wit) {
                 return Err(TransparencyProofError::from_refusal(
                     Some(trusted_log.log_id.clone()),
                     err,
                 )
-                .with_witnessed_authenticated(true)
-                .with_bundle_index(bundle_idx));
+                .with_current_authenticated(cur_auth)
+                .with_witnessed_authenticated(wit_auth)
+                .with_bundle_index(bundle_idx)
+                .with_conflicting_checkpoint(*prev_idx, *prev_is_witnessed));
             }
         }
     }
     if let Some(cur) = cur_opt {
-        seen_notes.push(cur);
+        seen_notes.push((bundle_idx, false, cur));
     }
     if let Some(wit) = wit_opt {
-        seen_notes.push(wit);
+        seen_notes.push((bundle_idx, true, wit));
     }
     Ok(())
 }

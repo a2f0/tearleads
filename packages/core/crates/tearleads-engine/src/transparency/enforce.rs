@@ -17,7 +17,9 @@ use tearleads_core::transparency::{
     verify_transparency_proof_envelope_detailed,
 };
 
-use super::incidents::{record_security_violation, security_violation_without_write};
+use super::incidents::{
+    ViolationEvidenceAuth, record_security_violation, security_violation_without_write,
+};
 use super::types::{
     CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
     TransparencyEnforcementOutcome, TransparencyLogScope, VerifiedTransparencyEnforcement,
@@ -348,8 +350,12 @@ where
                 ctx,
                 &log_id,
                 err.refusal,
-                err.witnessed_authenticated,
-                err.bundle_index,
+                ViolationEvidenceAuth {
+                    current_authenticated: err.current_authenticated,
+                    witnessed_authenticated: err.witnessed_authenticated,
+                    bundle_index: err.bundle_index,
+                    conflicting_checkpoint: err.conflicting_checkpoint,
+                },
             ));
         }
         Err(err) => {
@@ -373,7 +379,11 @@ where
             Ok(TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids })
         }
         SavepointOutcome::SecurityViolation(log_id, refusal) => Err(record_security_violation(
-            storage, ctx, &log_id, refusal, true, None,
+            storage,
+            ctx,
+            &log_id,
+            refusal,
+            ViolationEvidenceAuth::both_authenticated(),
         )),
         SavepointOutcome::SecurityViolationRollbackAborted {
             log_id,

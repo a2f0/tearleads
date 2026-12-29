@@ -22,7 +22,7 @@ export const RegistrationRequestSchema = loosePlainObject({
     ML_KEM1024_PUBLIC_KEY_BYTES,
   ),
   initialUserDeviceState: CommitUserDeviceStateRequestSchema,
-  rootIdentityPop: RootIdentityPopSchema.optional(),
+  rootIdentityPop: RootIdentityPopSchema,
   signingPublicKey: fixedLengthBase64BytesSchema(ML_DSA87_PUBLIC_KEY_BYTES),
 });
 

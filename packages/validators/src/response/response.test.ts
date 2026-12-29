@@ -72,15 +72,6 @@ test("shared auth utility responses", () => {
 });
 
 test("isUserIdentityResponse", () => {
-  const response = {
-    encapsulationKeyFingerprint: "b".repeat(64),
-    encapsulationPublicKey: "encapsulation-key",
-    signingKeyFingerprint: "a".repeat(64),
-    signingPublicKey: "signing-key",
-    userId: "user-1",
-  };
-
-  expect(isUserIdentityResponse(response)).toBe(true);
   const validPop = {
     identityBundleFingerprint: "c".repeat(64),
     identityTrustDomain: "https://api.example.test",
@@ -92,9 +83,19 @@ test("isUserIdentityResponse", () => {
     userId: "11111111-1111-4111-8111-111111111111",
     version: 1,
   };
+  const response = {
+    encapsulationKeyFingerprint: "b".repeat(64),
+    encapsulationPublicKey: "encapsulation-key",
+    rootIdentityPop: validPop,
+    signingKeyFingerprint: "a".repeat(64),
+    signingPublicKey: "signing-key",
+    userId: "user-1",
+  };
+
+  expect(isUserIdentityResponse(response)).toBe(true);
   expect(
-    isUserIdentityResponse({ ...response, rootIdentityPop: validPop }),
-  ).toBe(true);
+    isUserIdentityResponse({ ...response, rootIdentityPop: undefined }),
+  ).toBe(false);
   expect(
     isUserIdentityResponse({
       ...response,

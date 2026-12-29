@@ -77,7 +77,7 @@ impl AppWorld {
             &user.root_keys.signing_public_key,
             Some(&user.root_keys.signing_secret_key),
             &user.root_keys.recovery_public_key,
-        );
+        )?;
         let install = |(index, name): (usize, &&str)| {
             let database = directory.path().join(format!("{name}.db"));
             AppDevice::install(

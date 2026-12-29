@@ -137,6 +137,7 @@ fn verify_bundle_consistency_proofs(
     let lid = trusted_log.log_id.clone();
     let map_parse = |err| {
         TransparencyProofError::from_refusal(Some(lid.clone()), err)
+            .with_current_authenticated(true)
             .with_witnessed_authenticated(true)
     };
     let wit_nodes = parse_digest_slice(
@@ -182,8 +183,13 @@ fn verify_log_proof_bundle_detailed(
 ) -> Result<VerifiedLogProofBundle, TransparencyProofError> {
     let lid = trusted_log.log_id.clone();
     let map_unauth = |err| TransparencyProofError::from_refusal(Some(lid.clone()), err);
+    let map_cur_auth = |err| {
+        TransparencyProofError::from_refusal(Some(lid.clone()), err)
+            .with_current_authenticated(true)
+    };
     let map_auth = |err| {
         TransparencyProofError::from_refusal(Some(lid.clone()), err)
+            .with_current_authenticated(true)
             .with_witnessed_authenticated(true)
     };
     if now_unix_seconds > MAX_TRANSPARENCY_SAFE_INT {
@@ -209,13 +215,13 @@ fn verify_log_proof_bundle_detailed(
         .verify_signed_checkpoint(&bundle.current_checkpoint)
         .map_err(map_unauth)?;
     check_current_against_pins(&current_note, expected_seen.as_ref(), expected_wit.as_ref())
-        .map_err(map_unauth)?;
+        .map_err(map_cur_auth)?;
 
     // Authenticate witnessedCheckpoint with the log's ML-DSA-87 key and check
     // equivocation/rollback/ordering BEFORE witness quorum verification.
     let witnessed_note = trusted_log
         .verify_signed_checkpoint(&bundle.witnessed_checkpoint)
-        .map_err(map_unauth)?;
+        .map_err(map_cur_auth)?;
     check_witnessed_against_pins_and_current(
         &current_note,
         &witnessed_note,
@@ -342,7 +348,8 @@ pub fn verify_transparency_proof_envelope_detailed(
     let mut verified_bundles = BTreeMap::new();
     let mut leaf_results: Vec<Option<VerifiedLeafInclusion>> = vec![None; required_leaves.len()];
     let mut first_violation: Option<TransparencyProofError> = None;
-    let mut dup_seen_notes: BTreeMap<&str, Vec<C2spCheckpointNote>> = BTreeMap::new();
+    let mut dup_seen_notes: BTreeMap<&str, Vec<(usize, bool, C2spCheckpointNote)>> =
+        BTreeMap::new();
 
     for (bundle_idx, log_id, bundle) in routing.bundles {
         let trusted_log = manifest

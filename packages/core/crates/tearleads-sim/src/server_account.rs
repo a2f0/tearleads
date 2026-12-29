@@ -9,17 +9,17 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::read_artifact;
+use tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
 use tearleads_engine::sync::device_chain::USER_DEVICE_CHAIN_PAGE_LIMIT;
 use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
 
+use crate::error::SimError;
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_org_policy_routes::{commit_group_policy, sync_org_directory_on_device_state};
-use crate::server_types::SimServer;
-use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
+use crate::server_types::{SimServer, sign_sim_root_identity_pop};
 
 /// Device chain of one user.
 #[derive(Debug, Clone, Default)]
@@ -54,6 +54,9 @@ pub type SimAccounts = BTreeMap<String, SimAccount>;
 
 impl SimServer {
     /// Registers `user_id` with its root keys and personal organization.
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if signing `rootIdentityPop` fails.
     pub fn register_account(
         &mut self,
         user_id: &str,
@@ -61,7 +64,7 @@ impl SimServer {
         signing_public_key: &[u8],
         signing_secret_key: Option<&[u8]>,
         recovery_public_key: &[u8],
-    ) {
+    ) -> Result<(), SimError> {
         let signing_fp = if signing_public_key.len() == ML_DSA87_PUBLIC_KEY_BYTES {
             self.register_signing_key(user_id, signing_public_key)
         } else {
@@ -74,23 +77,12 @@ impl SimServer {
             "encapsulationPublicKey": encode_canonical_base64(recovery_public_key),
             "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(recovery_public_key)),
         });
-        if let Some(sk) = signing_secret_key
-            && signing_public_key.len() == ML_DSA87_PUBLIC_KEY_BYTES
-            && let Ok(unsigned) =
-                tearleads_core::transparency::UnsignedRootIdentityPop::from_root_keys(
-                    user_id,
-                    crate::server_http::SIM_API_ORIGIN,
-                    signing_public_key,
-                    recovery_public_key,
-                    "2026-04-07T00:00:00.000Z",
-                )
-            && let Ok(signed) =
-                tearleads_core::transparency::sign_root_identity_pop(unsigned, sk, &[], true)
-            && let Ok(pop_json) = signed.to_canonical_json()
-            && let Ok(pop_val) = serde_json::from_str::<Value>(&pop_json)
-            && let Some(obj) = identity.as_object_mut()
-        {
-            obj.insert("rootIdentityPop".to_owned(), pop_val);
+        if let Some(sk) = signing_secret_key {
+            let pop_val =
+                sign_sim_root_identity_pop(user_id, signing_public_key, sk, recovery_public_key)?;
+            if let Some(obj) = identity.as_object_mut() {
+                obj.insert("rootIdentityPop".to_owned(), pop_val);
+            }
         }
         self.accounts.insert(
             user_id.to_owned(),
@@ -105,6 +97,7 @@ impl SimServer {
                 })],
             },
         );
+        Ok(())
     }
 
     /// Returns the personal/first organization ID and current device-chain head
@@ -472,7 +465,7 @@ mod tests {
     #[test]
     fn a_device_chain_is_paged_like_the_api() {
         let mut srv = SimServer::default();
-        srv.register_account("ada", "org", &[1], None, &[2]);
+        let _ = srv.register_account("ada", "org", &[1], None, &[2]);
         if let Some(account) = srv.accounts.get_mut("ada") {
             account.chain.links = (1..=70)
                 .map(|version| json!({ "state": { "version": version } }))

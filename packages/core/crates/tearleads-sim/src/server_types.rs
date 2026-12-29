@@ -371,3 +371,34 @@ impl SimServerDocument {
         }
     }
 }
+
+/// Signs a deterministic `rootIdentityPop` JSON object for a simulated user.
+pub(crate) fn sign_sim_root_identity_pop(
+    user_id: &str,
+    signing_public_key: &[u8],
+    signing_secret_key: &[u8],
+    recovery_public_key: &[u8],
+) -> Result<serde_json::Value, crate::error::SimError> {
+    let pop_err = |err: tearleads_core::keying::KeyingRefusal| {
+        crate::error::SimError::Internal(format!("rootIdentityPop: {err}"))
+    };
+    let unsigned = tearleads_core::transparency::UnsignedRootIdentityPop::from_root_keys(
+        user_id,
+        crate::server_http::SIM_API_ORIGIN,
+        signing_public_key,
+        recovery_public_key,
+        "2026-04-07T00:00:00.000Z",
+    )
+    .map_err(pop_err)?;
+    let pop_json = tearleads_core::transparency::sign_root_identity_pop(
+        unsigned,
+        signing_secret_key,
+        &[],
+        true,
+    )
+    .map_err(pop_err)?
+    .to_canonical_json()
+    .map_err(pop_err)?;
+    serde_json::from_str(&pop_json)
+        .map_err(|err| crate::error::SimError::Internal(format!("rootIdentityPop parse: {err}")))
+}

@@ -109,10 +109,11 @@ test("provisioning seeds reuse each newly created document's locked paths", asyn
   // groups were inserted one statement each. That left 149; registration then
   // gained one statement for the root signing-key claim lock (#3503), three
   // for the atomic genesis user-device state (#3580: device key claim lock,
-  // `user_device_states` insert, and `user_devices` insert), and four for the
+  // `user_device_states` insert, and `user_devices` insert), four for the
   // founding read-model snapshot (#3424: directory, grants, group catalog, and
-  // group memberships, reusing the already-verified org head).
+  // group memberships, reusing the already-verified org head), and one for the
+  // required `user_root_identity_pops` insert (#3771).
   expect(counter.statements).toBeLessThanOrEqual(
-    157 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    158 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 }, 30_000);
