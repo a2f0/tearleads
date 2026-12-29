@@ -19,7 +19,8 @@ pub use error_types::PaymentRequiredError;
 pub(crate) use error_types::run_best_effort_savepoint;
 pub use error_types::{
     BlobExceedsHydrationLimitError, HttpStatusError, PreparationExhaustedError,
-    SessionActorChangedError, TwoFactorRequiredError,
+    SessionActorChangedError, TransparencyIncidentReport, TransparencySecurityViolationError,
+    TwoFactorRequiredError,
 };
 
 #[path = "http_error.rs"]
@@ -68,11 +69,13 @@ pub enum SyncError {
     /// Cryptographic keying verifier or ML-DSA-87 obligation refused the artifact.
     #[error("keying verification refused ({:?}): {}", .0.kind, .0.message)]
     Keying(KeyingRefusal),
-    /// Proven transparency rollback, equivocation, or consistency violation whose
-    /// durable `security_incidents` row was already recorded with full evidence;
-    /// ignored by `keying_incident_code` to prevent duplicate empty-evidence rows.
-    #[error("transparency security violation ({:?}): {}", .0.kind, .0.message)]
-    TransparencySecurityViolationRecorded(Box<KeyingRefusal>),
+    /// Proven transparency rollback, equivocation, or consistency violation
+    /// handled by `tearleads-engine::transparency`, carrying its
+    /// [`IncidentRecordingOutcome`](crate::backup::IncidentRecordingOutcome) so
+    /// `record_keying_security_incident` skips duplicates when already recorded
+    /// or cap-dropped and retries only when the initial write failed.
+    #[error(transparent)]
+    TransparencySecurityViolation(Box<TransparencySecurityViolationError>),
     /// Non-violation transparency proof refusal (bad signature, missing quorum,
     /// unpinned log, or missing inclusion); not logged as a security incident.
     #[error("transparency proof refused ({:?}): {}", .0.kind, .0.message)]

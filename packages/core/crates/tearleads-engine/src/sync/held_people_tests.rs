@@ -311,8 +311,14 @@ fn a_public_folder_that_conflicts_with_the_verified_one_is_refused() {
 fn devices_that_were_read_further_meanwhile_stay() {
     let dana = build_device_chain_fixture();
     let mut here = Here::new();
-    let served = identity(dana.user_id, &dana.root_sign_pk, &dana.root_rec_pk);
     let origin = "https://api.tearleads.test";
+    let served = identity(
+        origin,
+        dana.user_id,
+        &dana.root_sign_pk,
+        &dana.root_sign_priv,
+        &dana.root_rec_pk,
+    );
     let mut person =
         UnstoredIdentity::served_for_org(origin, None, dana.user_id, &served, SIGNED_AT).unwrap();
     person
@@ -347,8 +353,14 @@ fn a_refusal_of_devices_is_recorded_under_their_user() {
     let mut here = Here::new();
     let storage = &mut here.org.storage;
     let dana = build_device_chain_fixture();
-    let served = identity(dana.user_id, &dana.root_sign_pk, &dana.root_rec_pk);
     let origin = "https://api.example";
+    let served = identity(
+        origin,
+        dana.user_id,
+        &dana.root_sign_pk,
+        &dana.root_sign_priv,
+        &dana.root_rec_pk,
+    );
     let mut person =
         UnstoredIdentity::served_for_org(origin, None, dana.user_id, &served, SIGNED_AT).unwrap();
     person

@@ -61,12 +61,20 @@ pub(in crate::sync) fn lane_alone(actor: &UserActor) -> DefaultSyncLaneExecutor 
 pub(in crate::sync) fn identity_of(stranger: &UserActor) -> Value {
     let chain = stranger_device_chain();
     let (author, rec_pk) = (&stranger.author, &chain.root_rec_pk);
+    let pop = crate::sync::user_identity_step::test_signed_root_identity_pop(
+        "https://api.tearleads.test",
+        STRANGER,
+        &author.signer_public_key,
+        &author.signer_secret_key,
+        rec_pk,
+    );
     json!({
         "userId": STRANGER,
         "signingPublicKey": encode_canonical_base64(&author.signer_public_key),
         "signingKeyFingerprint": hex_lower(&sha256_bytes(&author.signer_public_key)),
         "encapsulationPublicKey": encode_canonical_base64(rec_pk),
         "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(rec_pk)),
+        "rootIdentityPop": pop,
     })
 }
 

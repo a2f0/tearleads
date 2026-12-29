@@ -10,7 +10,7 @@ use tearleads_client::ports::{
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_verify, ml_kem1024_keygen};
 
 use crate::sync::SyncError;
@@ -413,45 +413,23 @@ fn ws_codec_round_trips_declarations_and_server_frames() {
 
 #[test]
 fn fetch_and_pin_user_identity_pins_and_refuses_key_equivocation() {
+    use crate::sync::user_identity_step::test_signed_user_identity_json;
+
     let dir = TempTestDir::new("sync-id-pin");
     let mut conn = open_chacha_db(&dir, "id.db", 0x15);
-    let (sign_pk1, _) = ml_dsa87_keygen(&[0x01_u8; 32]).unwrap();
+    let (sign_pk1, secret1) = ml_dsa87_keygen(&[0x01_u8; 32]).unwrap();
     let (kem_pk1, _) = ml_kem1024_keygen(&[0x02_u8; 64]).unwrap();
-    let (sign_pk2, _) = ml_dsa87_keygen(&[0x03_u8; 32]).unwrap();
+    let (sign_pk2, secret2) = ml_dsa87_keygen(&[0x03_u8; 32]).unwrap();
+    let origin = "https://api.tearleads.test";
+    let bob1 = test_signed_user_identity_json(origin, "user-bob", &sign_pk1, &secret1, &kem_pk1);
+    let bob2 = test_signed_user_identity_json(origin, "user-bob", &sign_pk2, &secret2, &kem_pk1);
 
     let mut http = ScriptedHttp::new(vec![
-        json_resp(
-            200,
-            &json!({
-                "userId": "user-bob",
-                "signingPublicKey": encode_canonical_base64(&sign_pk1),
-                "signingKeyFingerprint": hex_lower(&sha256_bytes(&sign_pk1)),
-                "encapsulationPublicKey": encode_canonical_base64(&kem_pk1),
-                "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&kem_pk1)),
-            }),
-        ),
+        json_resp(200, &bob1),
         // Same keys -> upgrade provenance Observed -> SelfPin
-        json_resp(
-            200,
-            &json!({
-                "userId": "user-bob",
-                "signingPublicKey": encode_canonical_base64(&sign_pk1),
-                "signingKeyFingerprint": hex_lower(&sha256_bytes(&sign_pk1)),
-                "encapsulationPublicKey": encode_canonical_base64(&kem_pk1),
-                "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&kem_pk1)),
-            }),
-        ),
+        json_resp(200, &bob1),
         // Dishonest server swaps Bob's signing key -> EquivocationDetected!
-        json_resp(
-            200,
-            &json!({
-                "userId": "user-bob",
-                "signingPublicKey": encode_canonical_base64(&sign_pk2),
-                "signingKeyFingerprint": hex_lower(&sha256_bytes(&sign_pk2)),
-                "encapsulationPublicKey": encode_canonical_base64(&kem_pk1),
-                "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&kem_pk1)),
-            }),
-        ),
+        json_resp(200, &bob2),
     ]);
     let clock = FixedClock(50_000);
     let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();

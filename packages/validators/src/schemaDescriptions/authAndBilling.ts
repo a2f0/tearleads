@@ -132,7 +132,7 @@ describeSchema(
     initialUserDeviceState:
       "Genesis signed user device state bundle enrolling the registering install's first device and opening user key epoch 1.",
     rootIdentityPop:
-      "Optional root-signed proof-of-possession statement stored on the user identity and queued into the transparency log.",
+      "Root-signed proof-of-possession statement stored on the user identity and queued into the transparency log.",
     signingPublicKey:
       "Base64 ML-DSA-87 public key that signs the identity's events and sign-in challenges.",
     initialSystemContainers:
@@ -178,7 +178,7 @@ describeSchema(
       "SHA-256 fingerprint of `encapsulationPublicKey`.",
     encapsulationPublicKey: "Base64 ML-KEM-1024 public key.",
     rootIdentityPop:
-      "Root-signed proof-of-possession statement submitted at registration, when present.",
+      "Root-signed proof-of-possession statement submitted at registration.",
     signingKeyFingerprint: "SHA-256 fingerprint of `signingPublicKey`.",
     signingPublicKey: "Base64 ML-DSA-87 public key.",
   },

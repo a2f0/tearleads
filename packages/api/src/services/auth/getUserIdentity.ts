@@ -43,28 +43,21 @@ export async function getUserIdentity(
     throw new GetUserIdentityError("User not found", 404);
   }
 
-  const rootIdentityPop =
-    user.popVersion === 1 &&
-    user.popSuite === "ml-dsa87-root-identity-pop-v1" &&
-    user.popIdentityTrustDomain !== null &&
-    user.popRootSigningKeyFingerprint !== null &&
-    user.popRootRecoveryKeyFingerprint !== null &&
-    user.popIdentityBundleFingerprint !== null &&
-    user.popSignedAt !== null &&
-    user.popSignature !== null &&
-    user.popUserId !== null
-      ? {
-          identityBundleFingerprint: user.popIdentityBundleFingerprint,
-          identityTrustDomain: user.popIdentityTrustDomain,
-          rootRecoveryKeyFingerprint: user.popRootRecoveryKeyFingerprint,
-          rootSigningKeyFingerprint: user.popRootSigningKeyFingerprint,
-          signature: user.popSignature,
-          signedAt: user.popSignedAt,
-          suite: "ml-dsa87-root-identity-pop-v1" as const,
-          userId: user.popUserId,
-          version: 1 as const,
-        }
-      : undefined;
+  if (
+    user.popVersion !== 1 ||
+    user.popSuite !== "ml-dsa87-root-identity-pop-v1" ||
+    user.popIdentityTrustDomain === null ||
+    user.popRootSigningKeyFingerprint === null ||
+    user.popRootRecoveryKeyFingerprint === null ||
+    user.popIdentityBundleFingerprint === null ||
+    user.popSignedAt === null ||
+    user.popSignature === null ||
+    user.popUserId === null
+  ) {
+    throw new Error(
+      `Stored user identity ${userId} is missing required rootIdentityPop`,
+    );
+  }
 
   return {
     userId,
@@ -72,6 +65,16 @@ export async function getUserIdentity(
     signingKeyFingerprint: user.signingKeyFingerprint,
     encapsulationPublicKey: user.encapsulationPublicKey,
     encapsulationKeyFingerprint: user.encapsulationKeyFingerprint,
-    ...(rootIdentityPop === undefined ? {} : { rootIdentityPop }),
+    rootIdentityPop: {
+      identityBundleFingerprint: user.popIdentityBundleFingerprint,
+      identityTrustDomain: user.popIdentityTrustDomain,
+      rootRecoveryKeyFingerprint: user.popRootRecoveryKeyFingerprint,
+      rootSigningKeyFingerprint: user.popRootSigningKeyFingerprint,
+      signature: user.popSignature,
+      signedAt: user.popSignedAt,
+      suite: "ml-dsa87-root-identity-pop-v1" as const,
+      userId: user.popUserId,
+      version: 1 as const,
+    },
   };
 }

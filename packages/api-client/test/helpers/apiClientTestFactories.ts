@@ -1,3 +1,4 @@
+import { bytesToBase64 } from "@tearleads/encoding";
 import type {
   ContainerCreateWithMetadataDocumentRequest,
   ContainerMutationRequest,
@@ -20,6 +21,14 @@ import type {
   PrincipalPolicyBundleResponse,
   UserIdentityResponse,
 } from "@tearleads/validators/response";
+import { ML_DSA87_SIGNATURE_BYTES } from "@tearleads/validators/util";
+
+const CANONICAL_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const FALLBACK_POP_USER_ID = "550e8400-e29b-41d4-a716-446655440001";
+const MOCK_ROOT_IDENTITY_POP_SIGNATURE = bytesToBase64(
+  new Uint8Array(ML_DSA87_SIGNATURE_BYTES).fill(4),
+);
 
 export function createContainerMutationRequest(): ContainerMutationRequest {
   return {
@@ -454,6 +463,19 @@ export function createUserIdentityResponse(
   return {
     encapsulationKeyFingerprint: "b".repeat(64),
     encapsulationPublicKey: "encapsulation-key",
+    rootIdentityPop: {
+      identityBundleFingerprint: "c".repeat(64),
+      identityTrustDomain: "https://api.example.test",
+      rootRecoveryKeyFingerprint: "b".repeat(64),
+      rootSigningKeyFingerprint: "a".repeat(64),
+      signature: MOCK_ROOT_IDENTITY_POP_SIGNATURE,
+      signedAt: "2026-08-30T12:00:00.000Z",
+      suite: "ml-dsa87-root-identity-pop-v1",
+      userId: CANONICAL_UUID_PATTERN.test(userId)
+        ? userId
+        : FALLBACK_POP_USER_ID,
+      version: 1,
+    },
     signingKeyFingerprint: "a".repeat(64),
     signingPublicKey: "signing-key",
     userId,

@@ -18,8 +18,8 @@ use super::SyncError;
 use super::crypto::sign_auth_challenge;
 use super::http::{LoginWsTicket, SessionContext, SyncHttpClient};
 use super::recipient_checkpoints::another_identity;
-use super::user_identity_step::UserIdentityReadStep;
 pub use super::user_identity_step::fetch_and_pin_user_identity_for_org;
+use super::user_identity_step::{UserIdentityReadStep, verify_required_root_identity_pop};
 use super::verified_read::run_verified_read;
 use super::{hex_lower, is_sha256_hex};
 
@@ -425,6 +425,7 @@ pub(crate) fn verify_user_identity_response_unpinned(
         &enc_fp,
         expected,
     )?;
+    verify_required_root_identity_pop(api_origin, user_id, &signing_pk, &enc_pk, resp)?;
     Ok(TrustedUserIdentityPin {
         identity_trust_domain: api_origin.to_owned(),
         user_id: user_id.to_owned(),

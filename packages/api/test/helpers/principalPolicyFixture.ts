@@ -44,6 +44,7 @@ export async function signPrincipalPolicyBundle(input: {
     typeof signPrincipalStateBundle
   >[0]["externalAuthority"];
   readonly grants: readonly PrincipalContainerGrant[];
+  readonly identityTrustDomain?: string | undefined;
   readonly keyEpoch: number;
   readonly payloadCiphertext: string;
   readonly prevStateHash: string | null;
@@ -75,6 +76,9 @@ export async function signPrincipalPolicyBundle(input: {
     members: stateMembers,
     projection: [...input.projection],
     grants: [...input.grants],
+    ...(input.identityTrustDomain === undefined
+      ? {}
+      : { identityTrustDomain: input.identityTrustDomain }),
     ...(input.externalAuthority !== undefined
       ? { externalAuthority: input.externalAuthority }
       : {}),

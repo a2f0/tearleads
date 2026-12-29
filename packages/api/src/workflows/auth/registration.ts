@@ -170,17 +170,14 @@ async function claimRegistrationSigningKeys(
   }
 }
 
-async function verifyOptionalRegistrationRootIdentityPop(
+async function verifyRegistrationRootIdentityPop(
   input: RegistrationRequest,
   keyMaterial: {
     readonly encapsulationKeyBytes: Uint8Array;
     readonly identityTrustDomain: string;
     readonly signingKeyBytes: Uint8Array;
   },
-): Promise<VerifiedRootIdentityPop | null> {
-  if (input.rootIdentityPop === undefined) {
-    return null;
-  }
+): Promise<VerifiedRootIdentityPop> {
   if (!isCanonicalLowercaseUuid(input.rootIdentityPop.userId)) {
     throw new OrganizationProvisioningError(
       "Invalid rootIdentityPop: userId must be a canonical lowercase UUID",
@@ -212,11 +209,8 @@ async function verifyOptionalRegistrationRootIdentityPop(
 async function storeRegistrationRootIdentityPop(
   tx: DatabaseTransaction,
   input: RegistrationRequest,
-  verifiedPop: VerifiedRootIdentityPop | null,
+  verifiedPop: VerifiedRootIdentityPop,
 ): Promise<void> {
-  if (verifiedPop === null || input.rootIdentityPop === undefined) {
-    return;
-  }
   await tx.insert(userRootIdentityPops).values({
     identityBundleFingerprint: verifiedPop.identityBundleFingerprint,
     identityTrustDomain: verifiedPop.identityTrustDomain,
@@ -277,8 +271,10 @@ export async function runRegistrationWorkflow(
   },
 ) {
   requireCurrentLegalTerms(input);
-  const verifiedRootIdentityPop =
-    await verifyOptionalRegistrationRootIdentityPop(input, keyMaterial);
+  const verifiedRootIdentityPop = await verifyRegistrationRootIdentityPop(
+    input,
+    keyMaterial,
+  );
   const { genesisStateHash, verifiedGenesis } =
     await verifyRegistrationGenesisDeviceState(input, keyMaterial);
   const genesisDeviceName =

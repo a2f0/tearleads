@@ -8,6 +8,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::transparency::SignedTransparencyCheckpoint;
 
 use super::types::{
     TransparencyEnforcementContext, TransparencyEnforcementError, TransparencyIncidentReport,
@@ -15,6 +16,47 @@ use super::types::{
 use crate::backup::IncidentRecordingOutcome;
 
 const TRANSPARENCY_INCIDENT_OBJECT_KIND: &str = "unknown";
+
+/// Authentication & bundle-index metadata gating which checkpoint fields may be
+/// hashed into durable `security_incidents.evidence_hashes`.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ViolationEvidenceAuth {
+    pub(super) current_authenticated: bool,
+    pub(super) witnessed_authenticated: bool,
+    pub(super) bundle_index: Option<usize>,
+    pub(super) conflicting_checkpoint: Option<(usize, bool)>,
+}
+
+impl ViolationEvidenceAuth {
+    pub(super) const fn both_authenticated() -> Self {
+        Self {
+            current_authenticated: true,
+            witnessed_authenticated: true,
+            bundle_index: None,
+            conflicting_checkpoint: None,
+        }
+    }
+}
+
+fn insert_signed_checkpoint_evidence(
+    evidence: &mut StringMap<String>,
+    prefix: &str,
+    checkpoint: &SignedTransparencyCheckpoint,
+) {
+    let unsigned = &checkpoint.unsigned;
+    insert_anchor_evidence(
+        evidence,
+        prefix,
+        unsigned.tree_size,
+        &unsigned.log_root,
+        unsigned.map_root.as_deref(),
+    );
+    let _ = evidence.insert(format!("{prefix}IssuedAt"), unsigned.issued_at.clone());
+    let _ = evidence.insert(
+        format!("{prefix}SignatureSha256"),
+        encode_lower_hex(&sha256_bytes(checkpoint.signature.as_bytes())),
+    );
+}
 
 fn verification_code(refusal: &KeyingRefusal) -> KeyingVerificationCode {
     match refusal.kind {
@@ -40,11 +82,12 @@ fn insert_anchor_evidence(
 fn build_violation_evidence(
     ctx: &TransparencyEnforcementContext<'_>,
     log_id: &str,
-    durable_pin: Result<Option<&TransparencyLogPin>, ()>,
+    durable_pin: Result<Option<&TransparencyLogPin>, &'static str>,
+    auth: ViolationEvidenceAuth,
 ) -> StringMap<String> {
     let mut evidence = StringMap::new();
     let _ = evidence.insert("logId".to_owned(), log_id.to_owned());
-    if let Some(exp) = ctx.captured.expected_pins.get(log_id) {
+    if let Some(exp) = ctx.captured.get(log_id).map(|entry| &entry.cas) {
         if let Some(seen) = &exp.seen {
             insert_anchor_evidence(
                 &mut evidence,
@@ -86,47 +129,49 @@ fn build_violation_evidence(
             }
         }
         Ok(None) => {}
-        Err(()) => {
-            let _ = evidence.insert(
-                "durablePinReadStatus".to_owned(),
-                "corrupt_or_unreadable".to_owned(),
+        Err(status_token) => {
+            let _ = evidence.insert("durablePinReadStatus".to_owned(), status_token.to_owned());
+        }
+    }
+    let offending_bundle = auth
+        .bundle_index
+        .and_then(|idx| ctx.envelope.logs.get(idx))
+        .filter(|b| b.log_id == log_id)
+        .or_else(|| ctx.envelope.logs.iter().find(|b| b.log_id == log_id));
+    if let Some(bundle) = offending_bundle {
+        // Only hash checkpoint fields into incident evidence once that
+        // checkpoint's ML-DSA-87 log signature was verified, so an attacker
+        // replaying one signed fork/rollback with varying unauthenticated
+        // sibling checkpoint payloads deduplicates to a single incident row
+        // rather than churning unique incident IDs at the 1,000-row cap.
+        if auth.current_authenticated {
+            insert_signed_checkpoint_evidence(
+                &mut evidence,
+                "candidateSeen",
+                &bundle.current_checkpoint,
+            );
+        }
+        if auth.witnessed_authenticated {
+            insert_signed_checkpoint_evidence(
+                &mut evidence,
+                "candidateWitnessed",
+                &bundle.witnessed_checkpoint,
             );
         }
     }
-    if let Some(bundle) = ctx.envelope.logs.iter().find(|b| b.log_id == log_id) {
-        let cur = &bundle.current_checkpoint.unsigned;
-        let wit = &bundle.witnessed_checkpoint.unsigned;
-        insert_anchor_evidence(
-            &mut evidence,
-            "candidateSeen",
-            cur.tree_size,
-            &cur.log_root,
-            cur.map_root.as_deref(),
-        );
-        let _ = evidence.insert("candidateSeenIssuedAt".to_owned(), cur.issued_at.clone());
-        let _ = evidence.insert(
-            "candidateSeenSignatureSha256".to_owned(),
-            encode_lower_hex(&sha256_bytes(
-                bundle.current_checkpoint.signature.as_bytes(),
-            )),
-        );
-        insert_anchor_evidence(
-            &mut evidence,
-            "candidateWitnessed",
-            wit.tree_size,
-            &wit.log_root,
-            wit.map_root.as_deref(),
-        );
-        let _ = evidence.insert(
-            "candidateWitnessedIssuedAt".to_owned(),
-            wit.issued_at.clone(),
-        );
-        let _ = evidence.insert(
-            "candidateWitnessedSignatureSha256".to_owned(),
-            encode_lower_hex(&sha256_bytes(
-                bundle.witnessed_checkpoint.signature.as_bytes(),
-            )),
-        );
+    if let Some((conflict_idx, conflict_is_witnessed)) = auth.conflicting_checkpoint
+        && let Some(conflict_bundle) = ctx
+            .envelope
+            .logs
+            .get(conflict_idx)
+            .filter(|b| b.log_id == log_id)
+    {
+        let conflict_cp = if conflict_is_witnessed {
+            &conflict_bundle.witnessed_checkpoint
+        } else {
+            &conflict_bundle.current_checkpoint
+        };
+        insert_signed_checkpoint_evidence(&mut evidence, "conflicting", conflict_cp);
     }
     evidence
 }
@@ -136,13 +181,14 @@ pub(super) fn record_security_violation<S: StoragePort + ?Sized>(
     ctx: &TransparencyEnforcementContext<'_>,
     log_id: &str,
     refusal: KeyingRefusal,
+    auth: ViolationEvidenceAuth,
 ) -> TransparencyEnforcementError {
     let durable_res = get_transparency_log_pin(storage, log_id);
     let durable_view = match &durable_res {
         Ok(pin) => Ok(pin.as_ref()),
-        Err(_) => Err(()),
+        Err(_) => Err("corrupt_or_unreadable"),
     };
-    let evidence_hashes = build_violation_evidence(ctx, log_id, durable_view);
+    let evidence_hashes = build_violation_evidence(ctx, log_id, durable_view, auth);
     let code = verification_code(&refusal);
     let incident_recording = match append_security_incident(
         storage,
@@ -172,6 +218,34 @@ pub(super) fn record_security_violation<S: StoragePort + ?Sized>(
             code,
             evidence_hashes,
             incident_recording,
+        }),
+    }
+}
+
+/// Constructs a fail-closed [`TransparencyEnforcementError::SecurityViolation`]
+/// without writing to SQLite when savepoint rollback aborted the outer
+/// transaction, preserving the full evidence and `Failed(rollback_error)`
+/// recording outcome for out-of-band retry.
+pub(super) fn security_violation_without_write(
+    ctx: &TransparencyEnforcementContext<'_>,
+    log_id: &str,
+    refusal: KeyingRefusal,
+    rollback_error: String,
+) -> TransparencyEnforcementError {
+    let evidence_hashes = build_violation_evidence(
+        ctx,
+        log_id,
+        Err("savepoint_rollback_aborted"),
+        ViolationEvidenceAuth::both_authenticated(),
+    );
+    let code = verification_code(&refusal);
+    TransparencyEnforcementError::SecurityViolation {
+        refusal,
+        incident: Box::new(TransparencyIncidentReport {
+            log_id: log_id.to_owned(),
+            code,
+            evidence_hashes,
+            incident_recording: IncidentRecordingOutcome::Failed(rollback_error),
         }),
     }
 }

@@ -348,7 +348,13 @@ fn somebody_whom_nothing_names_is_refused() {
     let folder = rekeyed_in(&group.policies(), &bob, &folder, &[&here.alice]);
     let signers = signer_keys_for(&[&here.alice, &bob]);
     let signed = [Signatures::of_container(&folder, &signers, &group.policies()).unwrap()];
-    let served = identity(BOB, &bob.author.signer_public_key, &bob.target.public_key);
+    let served = identity(
+        ORIGIN,
+        BOB,
+        &bob.author.signer_public_key,
+        &bob.author.signer_secret_key,
+        &bob.target.public_key,
+    );
     let person =
         UnstoredIdentity::served_for_org(ORIGIN, Some(ORG.to_owned()), BOB, &served, SIGNED_AT)
             .unwrap();

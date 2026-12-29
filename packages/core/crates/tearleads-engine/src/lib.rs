@@ -178,6 +178,8 @@ mod auth_org_create_stale_device_tests;
 #[cfg(test)]
 mod auth_register_tests;
 #[cfg(test)]
+mod auth_root_pop_tests;
+#[cfg(test)]
 mod auth_two_factor_sessions_tests;
 #[cfg(test)]
 mod backup_e2e_tests;
@@ -353,6 +355,8 @@ mod tail_import_tests;
 mod test_support;
 #[cfg(test)]
 mod transparency_enforce_concurrency_tests;
+#[cfg(test)]
+mod transparency_enforce_evidence_tests;
 #[cfg(test)]
 mod transparency_enforce_tests;
 #[cfg(test)]

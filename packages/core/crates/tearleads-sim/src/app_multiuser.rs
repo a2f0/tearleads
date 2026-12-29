@@ -51,8 +51,9 @@ impl AppWorld {
                 &member.user_id,
                 &member.organization_id,
                 &member.root_keys.signing_public_key,
+                Some(&member.root_keys.signing_secret_key),
                 &member.root_keys.recovery_public_key,
-            );
+            )?;
             srv.add_org_membership(&member.user_id, &self.user.organization_id);
         }
         let mut new_devices = Vec::with_capacity(device_names.len());

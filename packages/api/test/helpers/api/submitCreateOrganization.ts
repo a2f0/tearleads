@@ -32,6 +32,7 @@ export async function createOrganizationRequestBody(
     signingPublicKey: _signingPublicKey,
     encapsulationPublicKey: _encapsulationPublicKey,
     initialUserDeviceState: _initialUserDeviceState,
+    rootIdentityPop: _rootIdentityPop,
     ...request
   } = await createRegistrationRequestBody(
     user.signing.signingPublicKey,

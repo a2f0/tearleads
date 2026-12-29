@@ -259,12 +259,20 @@ fn an_ordinary_sync_keeps_a_note_that_only_the_server_calls_deleted() {
         previous: None,
     };
     let (proof, folder) = serve(&host, DOC_ID, invented, &stranger);
+    let pop = crate::tests_http_slot_races::test_root_identity_pop(
+        "https://api.example",
+        STRANGER,
+        &stranger.author.signer_public_key,
+        &stranger.author.signer_secret_key,
+        &stranger.target.public_key,
+    );
     let identity = json!({
         "userId": STRANGER,
         "signingPublicKey": encode_canonical_base64(&stranger.author.signer_public_key),
         "signingKeyFingerprint": stranger.signer_fp,
         "encapsulationPublicKey": encode_canonical_base64(&stranger.target.public_key),
         "encapsulationKeyFingerprint": stranger.target.key_fingerprint,
+        "rootIdentityPop": pop,
     });
     let asked = sync_note(&host, &mut state, &|path, _| {
         if path.starts_with("/auth/user-identity/") {

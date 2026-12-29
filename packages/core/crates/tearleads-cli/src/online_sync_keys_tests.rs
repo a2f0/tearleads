@@ -24,6 +24,7 @@ use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::limits::USER_DEVICE_STATE_SUITE;
 use tearleads_core::keying::{JsValue, KeyingRefusal, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
+use tearleads_core::transparency::{UnsignedRootIdentityPop, sign_root_identity_pop};
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
 use tearleads_host::account_store::NativeAccountStore;
@@ -231,23 +232,28 @@ pub(crate) fn build_three_step_chain(seed: u8) -> ThreeStepChainFixture {
     let link3 = json!({
         "state": st3, "addedDeviceKeys": [], "userEncryptionPublicKey": b64(&epoch2_enc_pub),
     });
-    let device_states_v1_resp = json!({
-        "head": { "version": 1, "stateHash": h1 },
-        "links": [link1],
-    });
-    let device_states_v2_resp = json!({
-        "head": { "version": 2, "stateHash": h2 },
-        "links": [link1, link2],
-    });
-    let device_states_resp = json!({
-        "head": { "version": 3, "stateHash": h3 },
-        "links": [link1, link2, link3],
-    });
+    let device_states_v1_resp =
+        json!({ "head": { "version": 1, "stateHash": h1 }, "links": [link1] });
+    let device_states_v2_resp =
+        json!({ "head": { "version": 2, "stateHash": h2 }, "links": [link1, link2] });
+    let device_states_resp =
+        json!({ "head": { "version": 3, "stateHash": h3 }, "links": [link1, link2, link3] });
+    let pop = UnsignedRootIdentityPop::from_root_keys(
+        PEER_UID,
+        TEST_ORIGIN,
+        &root_pub,
+        &root_kem_pub,
+        "2026-04-07T00:00:00.000Z",
+    )
+    .and_then(|u| sign_root_identity_pop(u, &root_priv, &[], true))
+    .and_then(|s| s.to_canonical_json())
+    .unwrap();
     let identity_resp = json!({
         "userId": PEER_UID, "formatVersion": 1, "signingSuite": "ML-DSA-87",
         "signingPublicKey": b64(&root_pub), "signingKeyFingerprint": root_fp,
         "encapsulationSuite": "ML-KEM-1024", "encapsulationPublicKey": b64(&root_kem_pub),
         "encapsulationKeyFingerprint": root_rec_fp,
+        "rootIdentityPop": serde_json::from_str::<Value>(&pop).unwrap(),
     });
 
     ThreeStepChainFixture {

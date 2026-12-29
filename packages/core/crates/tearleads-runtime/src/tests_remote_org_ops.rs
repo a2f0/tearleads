@@ -115,16 +115,24 @@ fn remote_org_import_verified_user_rolls_back_on_fingerprint_mismatch() {
     let (host, mut state) = setup_sync(true);
 
     // Security check: mismatched expectedSigningKeyFingerprint MUST fail AND roll back pin!
-    let (bob_pk, _) = ml_dsa87_keygen(&[0x51_u8; 32]).unwrap();
+    let (bob_pk, bob_secret) = ml_dsa87_keygen(&[0x51_u8; 32]).unwrap();
     let (bob_kem, _) = ml_kem1024_keygen(&[0x52_u8; 64]).unwrap();
     let bob_fp = hex_lower(&sha256_bytes(&bob_pk));
     let bob_kem_fp = hex_lower(&sha256_bytes(&bob_kem));
+    let bob_pop = crate::tests_http_slot_races::test_root_identity_pop(
+        "https://api.example",
+        "u-bob",
+        &bob_pk,
+        &bob_secret,
+        &bob_kem,
+    );
     let user_id_resp = json!({
         "userId": "u-bob",
         "signingPublicKey": encode_canonical_base64(&bob_pk),
         "signingKeyFingerprint": bob_fp,
         "encapsulationPublicKey": encode_canonical_base64(&bob_kem),
         "encapsulationKeyFingerprint": bob_kem_fp,
+        "rootIdentityPop": bob_pop,
     });
 
     let bad_imp = call_ok(

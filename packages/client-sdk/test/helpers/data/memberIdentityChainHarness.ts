@@ -4,6 +4,7 @@ import {
   createEngineWasmHost,
   type EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
+import { signRootIdentityPop } from "@tearleads/crypto/transparency";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   type MemberIdentityChainUser,
@@ -237,18 +238,30 @@ export async function runChainScenario(
           continue;
         }
         const person = byUserId.get(uid);
+        let identityBody: Record<string, unknown> | null = null;
+        if (person) {
+          const signedPop = await signRootIdentityPop({
+            deterministic: true,
+            identityTrustDomain: CHAIN_API_ORIGIN,
+            rootRecoveryPublicKey: person.recovery.publicKey,
+            rootSigningPublicKey: person.signing.publicKey,
+            rootSigningSecretKey: person.signing.privateKey,
+            signedAt: CHAIN_NOW_ISO,
+            userId: person.userId,
+          });
+          identityBody = {
+            userId: person.userId,
+            signingPublicKey: bytesToBase64(person.signing.publicKey),
+            signingKeyFingerprint: person.signing.fingerprint,
+            encapsulationPublicKey: bytesToBase64(person.recovery.publicKey),
+            encapsulationKeyFingerprint: person.recovery.fingerprint,
+            rootIdentityPop: JSON.parse(signedPop.signedJson),
+          };
+        }
         status = host.syncDeliverHttpResponse(
           req.requestId,
-          person
-            ? jsonResponse({
-                userId: person.userId,
-                signingPublicKey: bytesToBase64(person.signing.publicKey),
-                signingKeyFingerprint: person.signing.fingerprint,
-                encapsulationPublicKey: bytesToBase64(
-                  person.recovery.publicKey,
-                ),
-                encapsulationKeyFingerprint: person.recovery.fingerprint,
-              })
+          identityBody
+            ? jsonResponse(identityBody)
             : jsonResponse({ error: "not found" }, 404),
         );
       } else if (path.startsWith("/auth/device-states/")) {

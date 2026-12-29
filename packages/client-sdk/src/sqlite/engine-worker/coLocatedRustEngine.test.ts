@@ -32,7 +32,7 @@ function sha256Hex(bytes: Uint8Array): string {
 }
 
 describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaCha20 sqlite3.wasm)", () => {
-  test("executes 90-table migration, Loro docs, FTS5 secret filtering, and encrypted backup restore with one answer per message", async () => {
+  test("executes 93-table migration, Loro docs, FTS5 secret filtering, and encrypted backup restore with one answer per message", async () => {
     const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const blobs = createInMemoryEngineBlobStore();
     let clockMs = 1_775_044_800_000;

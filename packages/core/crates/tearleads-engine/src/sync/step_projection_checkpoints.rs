@@ -413,19 +413,28 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
 }
 
 /// Returns the canonical `snake_case` `KeyingVerificationCode` if `err` is a security
-/// incident: a keying refusal, or a false group policy.
+/// incident: a keying refusal, a failed transparency incident write, or a false group policy.
 #[must_use]
 pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
-    match err {
-        SyncError::Keying(refusal) => match refusal.kind {
-            KeyingRefusalKind::Verification(code) => Some(code.as_str()),
-            _ => Some("invalid_shape"),
-        },
+    let refusal = match err {
+        SyncError::Keying(r) => Some(r),
+        SyncError::TransparencySecurityViolation(v)
+            if matches!(
+                v.incident.incident_recording,
+                crate::backup::IncidentRecordingOutcome::Failed(_)
+            ) =>
+        {
+            Some(&v.refusal)
+        }
         SyncError::Repo(RepoError::FalseGroupPolicy(_)) => {
-            Some(KeyingVerificationCode::Unauthorized.as_str())
+            return Some(KeyingVerificationCode::Unauthorized.as_str());
         }
         _ => None,
-    }
+    }?;
+    Some(match refusal.kind {
+        KeyingRefusalKind::Verification(code) => code.as_str(),
+        _ => "invalid_shape",
+    })
 }
 
 /// Best-effort durable persistence of a `security_incidents` row if `err` has a
@@ -444,16 +453,29 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
     let Some(code) = keying_incident_code(err) else {
         return;
     };
-    // Whatever is below a refused root adds to its one incident.
-    let (operation, object_kind, object_id, organization_id) = match refused_root(err) {
-        Some((organization_id, root_id)) => (
-            ROOT_REFUSED,
-            "container",
-            Some(root_id),
-            Some(organization_id),
-        ),
-        None => incident_subject(err, (operation, object_kind, object_id, organization_id)),
-    };
+    let (operation, object_kind, object_id, organization_id, evidence_hashes) =
+        if let SyncError::TransparencySecurityViolation(v) = err {
+            (
+                operation,
+                "unknown",
+                Some(v.incident.log_id.as_str()),
+                organization_id,
+                v.incident.evidence_hashes.clone(),
+            )
+        } else {
+            // Whatever is below a refused root adds to its one incident.
+            let (op, kind, obj_id, org_id) = match refused_root(err) {
+                Some((org, root)) => (ROOT_REFUSED, "container", Some(root), Some(org)),
+                None => incident_subject(err, (operation, object_kind, object_id, organization_id)),
+            };
+            (
+                op,
+                kind,
+                obj_id,
+                org_id,
+                tearleads_core::canonical::StringMap::new(),
+            )
+        };
     let _ = append_security_incident(
         storage,
         &SecurityIncidentWrite {
@@ -463,7 +485,7 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
             object_kind: object_kind.to_owned(),
             object_id: object_id.map(str::to_owned),
             organization_id: organization_id.map(str::to_owned),
-            evidence_hashes: tearleads_core::canonical::StringMap::new(),
+            evidence_hashes,
             detected_at: now_iso.to_owned(),
             last_detected_at: now_iso.to_owned(),
             occurrence_count: 1,

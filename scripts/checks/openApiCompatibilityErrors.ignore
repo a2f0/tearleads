@@ -1,0 +1,5 @@
+# Issue #3771: Gate 3 Slice 3 makes `rootIdentityPop` required end-to-end on
+# `POST /auth/register` and `GET /auth/user-identity/{userId}` under the
+# greenfield policy (clients already require `rootIdentityPop` fail-closed).
+# Remove this exact diagnostic as soon as main contains the new contract.
+POST /auth/register the request property `rootIdentityPop` became required

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { userRootIdentityPops } from "@tearleads/api-shared/schema";
+import { userRootIdentityPops, users } from "@tearleads/api-shared/schema";
 import { serializeKeyingCanonicalJson } from "@tearleads/crypto";
 import {
   signRootIdentityPop,
@@ -68,6 +68,25 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
       string,
       unknown
     >;
+
+    // Omitting rootIdentityPop is refused with 400 and creates neither a user
+    // nor a root-identity PoP row.
+    const { rootIdentityPop: _omittedPop, ...bodyWithoutPop } = reg.body;
+    const missingPopRes = await app.request("/auth/register", {
+      body: JSON.stringify(bodyWithoutPop),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    expect(missingPopRes.status).toBe(400);
+    expect(
+      await db.select().from(users).where(eq(users.id, reg.body.userId)),
+    ).toEqual([]);
+    expect(
+      await db
+        .select()
+        .from(userRootIdentityPops)
+        .where(eq(userRootIdentityPops.userId, reg.body.userId)),
+    ).toEqual([]);
 
     // Wrong identityTrustDomain is refused with 400 before creating the user.
     const wrongDomainPop = JSON.parse(

@@ -15,14 +15,14 @@ pub use super::envelope_consistency::{
     verify_bridge_consistency, verify_checkpoint_pair_consistency,
 };
 use super::envelope_parse::{LogProofBundle, TransparencyProofEnvelope};
+use super::envelope_routing::{check_duplicate_bundle_equivocation, collect_envelope_routing};
 pub use super::envelope_types::{
     ExpectedLogPinAnchor, TransparencyPinAnchor, TransparencyProofError,
     TransparencyProofFailureKind, TransparencyVerificationPolicy, VerifiedLeafInclusion,
     VerifiedLogProofBundle, VerifiedTransparencyProofEnvelope,
 };
 use super::envelope_types::{
-    collect_envelope_routing, index_inclusions, map_tree_refusal, parse_digest_slice,
-    parse_expected_anchors,
+    index_inclusions, map_tree_refusal, parse_digest_slice, parse_expected_anchors,
 };
 use super::frame::rfc6962_leaf_hash;
 use super::freshness::evaluate_transparency_freshness;
@@ -135,7 +135,11 @@ fn verify_bundle_consistency_proofs(
     expected_wit: Option<&C2spCheckpointNote>,
 ) -> Result<(), TransparencyProofError> {
     let lid = trusted_log.log_id.clone();
-    let map_parse = |err| TransparencyProofError::from_refusal(Some(lid.clone()), err);
+    let map_parse = |err| {
+        TransparencyProofError::from_refusal(Some(lid.clone()), err)
+            .with_current_authenticated(true)
+            .with_witnessed_authenticated(true)
+    };
     let wit_nodes = parse_digest_slice(
         &bundle.witness_consistency_proof,
         MAX_CONSISTENCY_PROOF_LEN,
@@ -169,6 +173,50 @@ fn verify_bundle_consistency_proofs(
         .map_err(map_cons)
 }
 
+fn authenticate_bundle_checkpoints(
+    trusted_log: &TrustedTransparencyLog,
+    bundle: &LogProofBundle,
+    expected_seen: Option<&C2spCheckpointNote>,
+    expected_wit: Option<&C2spCheckpointNote>,
+) -> Result<(C2spCheckpointNote, C2spCheckpointNote), TransparencyProofError> {
+    let lid = &trusted_log.log_id;
+    let map_unauth = |err| TransparencyProofError::from_refusal(Some(lid.clone()), err);
+    let map_cur_auth = |err| {
+        TransparencyProofError::from_refusal(Some(lid.clone()), err)
+            .with_current_authenticated(true)
+    };
+    let map_auth = |err| {
+        TransparencyProofError::from_refusal(Some(lid.clone()), err)
+            .with_current_authenticated(true)
+            .with_witnessed_authenticated(true)
+    };
+    // Authenticate each checkpoint's ML-DSA-87 signature BEFORE checking genesis
+    // and pin invariants so signed forks/rollbacks always carry authenticated
+    // evidence flags and are never masked by witness quorum failures.
+    let current_note = trusted_log
+        .verify_checkpoint_signature_only(&bundle.current_checkpoint)
+        .map_err(map_unauth)?;
+    trusted_log
+        .check_genesis_anchor(&bundle.current_checkpoint)
+        .map_err(map_cur_auth)?;
+    check_current_against_pins(&current_note, expected_seen, expected_wit).map_err(map_cur_auth)?;
+
+    let witnessed_note = trusted_log
+        .verify_checkpoint_signature_only(&bundle.witnessed_checkpoint)
+        .map_err(map_cur_auth)?;
+    trusted_log
+        .check_genesis_anchor(&bundle.witnessed_checkpoint)
+        .map_err(map_auth)?;
+    check_witnessed_against_pins_and_current(
+        &current_note,
+        &witnessed_note,
+        expected_seen,
+        expected_wit,
+    )
+    .map_err(map_auth)?;
+    Ok((current_note, witnessed_note))
+}
+
 fn verify_log_proof_bundle_detailed(
     trusted_log: &TrustedTransparencyLog,
     expected: &ExpectedLogPinAnchor,
@@ -178,46 +226,35 @@ fn verify_log_proof_bundle_detailed(
     now_unix_seconds: u64,
 ) -> Result<VerifiedLogProofBundle, TransparencyProofError> {
     let lid = trusted_log.log_id.clone();
-    let map_other = |err| TransparencyProofError::from_refusal(Some(lid.clone()), err);
+    let map_unauth = |err| TransparencyProofError::from_refusal(Some(lid.clone()), err);
+    let map_auth = |err| {
+        TransparencyProofError::from_refusal(Some(lid.clone()), err)
+            .with_current_authenticated(true)
+            .with_witnessed_authenticated(true)
+    };
     if now_unix_seconds > MAX_TRANSPARENCY_SAFE_INT {
-        return Err(map_other(KeyingRefusal::verification(
+        return Err(map_unauth(KeyingRefusal::verification(
             KeyingVerificationCode::InvalidShape,
             "now_unix_seconds exceeds safe integer bound",
         )));
     }
-    trusted_log.validate().map_err(map_other)?;
+    trusted_log.validate().map_err(map_unauth)?;
     if bundle.log_id != trusted_log.log_id {
-        return Err(map_other(KeyingRefusal::verification(
+        return Err(map_unauth(KeyingRefusal::verification(
             KeyingVerificationCode::ObjectMismatch,
             "transparency log proof bundle logId does not match pinned trusted log",
         )));
     }
     let (expected_seen, expected_wit) =
-        parse_expected_anchors(trusted_log, expected).map_err(map_other)?;
-
-    // Authenticate currentCheckpoint with the log's ML-DSA-87 key and compare
-    // against pins BEFORE witness quorum verification so a validly log-signed
-    // fork or rollback is never masked by a missing or bad witness quorum.
-    let current_note = trusted_log
-        .verify_signed_checkpoint(&bundle.current_checkpoint)
-        .map_err(map_other)?;
-    check_current_against_pins(&current_note, expected_seen.as_ref(), expected_wit.as_ref())
-        .map_err(map_other)?;
-
-    // Authenticate witnessedCheckpoint with the log's ML-DSA-87 key and check
-    // equivocation/rollback/ordering BEFORE witness quorum verification.
-    let witnessed_note = trusted_log
-        .verify_signed_checkpoint(&bundle.witnessed_checkpoint)
-        .map_err(map_other)?;
-    check_witnessed_against_pins_and_current(
-        &current_note,
-        &witnessed_note,
+        parse_expected_anchors(trusted_log, expected).map_err(map_unauth)?;
+    let (current_note, witnessed_note) = authenticate_bundle_checkpoints(
+        trusted_log,
+        bundle,
         expected_seen.as_ref(),
         expected_wit.as_ref(),
-    )
-    .map_err(map_other)?;
+    )?;
 
-    let witnessed_note_body = witnessed_note.to_note_body().map_err(map_other)?;
+    let witnessed_note_body = witnessed_note.to_note_body().map_err(map_auth)?;
     let verified_quorum = verify_witness_quorum(
         &witnessed_note_body,
         &bundle.witnessed_checkpoint.witness_cosignatures,
@@ -225,7 +262,7 @@ fn verify_log_proof_bundle_detailed(
         trusted_log.required_witnesses,
         now_unix_seconds,
     )
-    .map_err(map_other)?;
+    .map_err(map_auth)?;
 
     verify_bundle_consistency_proofs(
         trusted_log,
@@ -236,7 +273,7 @@ fn verify_log_proof_bundle_detailed(
         expected_wit.as_ref(),
     )?;
 
-    let inclusion_index = index_inclusions(&bundle.inclusions).map_err(map_other)?;
+    let inclusion_index = index_inclusions(&bundle.inclusions).map_err(map_auth)?;
     let verified_leaves = verify_required_inclusions(
         trusted_log,
         &current_note,
@@ -245,7 +282,7 @@ fn verify_log_proof_bundle_detailed(
         required_leaves,
         policy.require_witnessed_inclusion,
     )
-    .map_err(map_other)?;
+    .map_err(map_auth)?;
 
     let mut projected_queue = expected.unwitnessed_queue.clone();
     projected_queue.record(
@@ -259,7 +296,7 @@ fn verify_log_proof_bundle_detailed(
         now_unix_seconds,
     );
     if !policy.allow_expired_freshness && !freshness.allows_online_reads() {
-        return Err(map_other(KeyingRefusal::verification(
+        return Err(map_auth(KeyingRefusal::verification(
             KeyingVerificationCode::MissingDependency,
             "transparency witness freshness exceeded 24h fail-closed ceiling",
         )));
@@ -324,24 +361,51 @@ pub fn verify_transparency_proof_envelope_detailed(
     now_unix_seconds: u64,
 ) -> Result<VerifiedTransparencyProofEnvelope, TransparencyProofError> {
     let routing = collect_envelope_routing(manifest, envelope, required_leaves, required_log_ids)?;
-    let mut leaves_by_log = routing.leaves_by_log;
-    let mut first_other = routing.missing_required_error;
+    let leaves_by_log = routing.leaves_by_log;
+    let mut first_other = routing.first_routing_error;
 
-    // Evaluate EVERY present bundle before returning so a harmless error (e.g.
-    // missing required log or missing inclusion proof) in one log never hides a
-    // proven security violation (fork, rollback, or consistency root mismatch)
-    // in another log.
-    let default_expected = ExpectedLogPinAnchor::default();
+    // Evaluate EVERY trusted bundle (whose pin anchor was explicitly supplied)
+    // before returning so a harmless error (unknown/duplicate/uncaptured logId,
+    // missing required log, or missing inclusion proof) in one bundle never
+    // hides a proven security violation (fork, rollback, or consistency root
+    // mismatch) in another bundle.
     let mut verified_bundles = BTreeMap::new();
     let mut leaf_results: Vec<Option<VerifiedLeafInclusion>> = vec![None; required_leaves.len()];
     let mut first_violation: Option<TransparencyProofError> = None;
+    let mut dup_seen_notes: BTreeMap<&str, Vec<(usize, bool, C2spCheckpointNote)>> =
+        BTreeMap::new();
 
-    for (log_id, bundle) in routing.bundles_by_log {
+    for (bundle_idx, log_id, bundle) in routing.bundles {
         let trusted_log = manifest
             .resolve_trusted_log(log_id)
             .map_err(|err| TransparencyProofError::from_refusal(Some(log_id.to_owned()), err))?;
-        let expected = expected_pins.get(log_id).unwrap_or(&default_expected);
-        let indexed_leaves = leaves_by_log.remove(log_id).unwrap_or_default();
+        if routing.duplicate_logs.contains(log_id)
+            && first_violation.is_none()
+            && let Err(violation) = check_duplicate_bundle_equivocation(
+                trusted_log,
+                bundle,
+                dup_seen_notes.entry(log_id).or_default(),
+                bundle_idx,
+            )
+        {
+            first_violation = Some(violation);
+        }
+        let Some(expected) = expected_pins.get(log_id) else {
+            if first_other.is_none() {
+                first_other = Some(
+                    TransparencyProofError::from_refusal(
+                        Some(log_id.to_owned()),
+                        KeyingRefusal::verification(
+                            KeyingVerificationCode::MissingDependency,
+                            "expected pin anchor was not supplied for transparency logId",
+                        ),
+                    )
+                    .with_bundle_index(bundle_idx),
+                );
+            }
+            continue;
+        };
+        let indexed_leaves = leaves_by_log.get(log_id).map_or(&[][..], Vec::as_slice);
         let leaf_refs: Vec<&TransparencyLeaf> =
             indexed_leaves.iter().map(|(_, leaf)| *leaf).collect();
 
@@ -355,9 +419,9 @@ pub fn verify_transparency_proof_envelope_detailed(
         ) {
             Ok(verified) => {
                 for ((orig_idx, _), inclusion) in
-                    indexed_leaves.into_iter().zip(&verified.verified_leaves)
+                    indexed_leaves.iter().zip(&verified.verified_leaves)
                 {
-                    if let Some(slot) = leaf_results.get_mut(orig_idx) {
+                    if let Some(slot) = leaf_results.get_mut(*orig_idx) {
                         *slot = Some(inclusion.clone());
                     }
                 }
@@ -365,12 +429,12 @@ pub fn verify_transparency_proof_envelope_detailed(
             }
             Err(err) if err.is_security_violation() => {
                 if first_violation.is_none() {
-                    first_violation = Some(err);
+                    first_violation = Some(err.with_bundle_index(bundle_idx));
                 }
             }
             Err(err) => {
                 if first_other.is_none() {
-                    first_other = Some(err);
+                    first_other = Some(err.with_bundle_index(bundle_idx));
                 }
             }
         }

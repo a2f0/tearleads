@@ -35,7 +35,7 @@ use crate::transparency::{
 };
 
 pub(crate) const GLOBAL_LOG: &str = "transparency.tearleads.com/v1/staging";
-const SHARD_LOG: &str = "transparency.tearleads.com/v1/staging/shards/org-alpha";
+pub(crate) const SHARD_LOG: &str = "transparency.tearleads.com/v1/staging/shards/org-alpha";
 const TRUST_DOMAIN: &str = "https://api.tearleads.test";
 const NOW_ISO: &str = "2026-12-29T12:00:00.000Z";
 
@@ -284,7 +284,7 @@ fn multi_log_enforce_commits_atomically_and_rolls_back_on_caller_failure() {
         ],
     )
     .unwrap();
-    assert_eq!(captured.known_checkpoints.len(), 2);
+    assert_eq!(captured.known_checkpoints().len(), 2);
 
     let env = TransparencyProofEnvelope {
         logs: vec![
@@ -421,4 +421,67 @@ fn rollback_equivocation_and_bad_consistency_record_durable_security_incidents()
         .unwrap();
     assert_eq!(pin.latest_seen_checkpoint.unsigned.tree_size, 2);
     assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 3);
+}
+
+#[test]
+fn cas_security_violation_preserved_with_failed_recording_when_savepoint_rollback_aborts() {
+    let mut db = open_db();
+    let mut fx = EngineLogFixture::new(
+        GLOBAL_LOG,
+        [0x59u8; 32],
+        "w1.tearleads.com/v1",
+        [0x69u8; 32],
+    );
+    let l0 = user_leaf("u0", 81);
+    let l1 = user_leaf("u1", 82);
+    fx.append(&l0);
+    fx.append(&l1);
+    let manifest = make_manifest(&fx, None);
+    let policy = TransparencyVerificationPolicy::default();
+
+    let cap0 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
+    let b1 = fx.bundle((1, 1), (0, 0), 1_000, &[0], 1);
+    assert!(matches!(
+        enforce_single(&mut db, &manifest, &cap0, b1, &l0, policy, 1_050).unwrap(),
+        TransparencyEnforcementOutcome::Committed { .. }
+    ));
+    let stale_cap1 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
+    let b2 = fx.bundle((2, 2), (1, 1), 1_060, &[1], 2);
+    assert!(matches!(
+        enforce_single(&mut db, &manifest, &stale_cap1, b2, &l1, policy, 1_070).unwrap(),
+        TransparencyEnforcementOutcome::Committed { .. }
+    ));
+
+    let mut fork2 = fx.bundle((2, 2), (1, 1), 1_080, &[1], 2);
+    let forked_map_root = Some(encode_lower_hex(&[0xab; 32]));
+    fork2.current_checkpoint = fx.checkpoint(2, forked_map_root.clone(), None);
+    fork2.witnessed_checkpoint = fx.checkpoint(2, forked_map_root, Some(1_080));
+    let env = TransparencyProofEnvelope { logs: vec![fork2] };
+    let ctx = make_ctx(
+        &manifest,
+        &stale_cap1,
+        &env,
+        std::slice::from_ref(&l1),
+        policy,
+        1_100,
+    );
+    let mut failing =
+        crate::transparency_enforce_concurrency_tests::FailRollbackStorage { inner: &mut db };
+    let TransparencyEnforcementError::SecurityViolation { incident, .. } =
+        enforce_transparency_proof_and_commit(&mut failing, &ctx).unwrap_err()
+    else {
+        panic!("expected SecurityViolation preserved even when savepoint rollback aborts");
+    };
+    assert_eq!(incident.code, KeyingVerificationCode::Equivocation);
+    assert_eq!(
+        incident
+            .evidence_hashes
+            .get("durablePinReadStatus")
+            .map(String::as_str),
+        Some("savepoint_rollback_aborted")
+    );
+    assert!(matches!(
+        incident.incident_recording,
+        IncidentRecordingOutcome::Failed(_)
+    ));
 }

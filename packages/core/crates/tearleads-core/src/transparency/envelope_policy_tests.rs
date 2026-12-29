@@ -8,7 +8,9 @@ use super::envelope::{
     verify_transparency_proof_envelope_detailed,
 };
 use super::envelope_parse::TransparencyProofEnvelope;
-use super::envelope_tests::{GLOBAL_LOG, TestLogFixture, refusal_code, root_pop_leaf};
+use super::envelope_tests::{
+    GLOBAL_LOG, SHARD_LOG, TestLogFixture, refusal_code, root_pop_leaf, unpinned_map,
+};
 use super::frame::rfc6962_leaf_hash;
 use super::freshness::{
     MAX_CHECKPOINT_AGE_SECONDS, MAX_WITNESS_LAG_SECONDS, TransparencyFreshnessStatus,
@@ -245,9 +247,10 @@ fn genesis_anchor_allows_map_root_at_genesis_and_rejects_unauthenticated_rollbac
     let mut genesis_with_map = fx.build_bundle((2, 2), (2, 2), 1_000, &[0], 2);
     genesis_with_map.current_checkpoint = fx.checkpoint_at(2, map_root.clone(), None);
     genesis_with_map.witnessed_checkpoint = fx.checkpoint_at(2, map_root, Some(1_000));
+    let unpinned = unpinned_map(&[GLOBAL_LOG]);
     verify_transparency_proof_envelope_detailed(
         &manifest,
-        &BTreeMap::new(),
+        &unpinned,
         &TransparencyProofEnvelope {
             logs: vec![genesis_with_map],
         },
@@ -269,7 +272,7 @@ fn genesis_anchor_allows_map_root_at_genesis_and_rejects_unauthenticated_rollbac
     forged_below_genesis.current_checkpoint.signature = String::from_utf8(sig_bytes).unwrap();
     let err = verify_transparency_proof_envelope_detailed(
         &manifest,
-        &BTreeMap::new(),
+        &unpinned,
         &TransparencyProofEnvelope {
             logs: vec![forged_below_genesis],
         },
@@ -378,7 +381,7 @@ fn consistency_failure_classification_distinguishes_root_mismatch_from_malformed
         .push(encode_lower_hex(&[0x22; 32]));
     let err = verify_transparency_proof_envelope_detailed(
         &manifest,
-        &BTreeMap::new(),
+        &unpinned_map(&[GLOBAL_LOG]),
         &TransparencyProofEnvelope {
             logs: vec![non_empty_unpinned],
         },
@@ -393,4 +396,103 @@ fn consistency_failure_classification_distinguishes_root_mismatch_from_malformed
         KeyingVerificationCode::InvalidShape
     );
     assert_eq!(err.kind, TransparencyProofFailureKind::Other);
+}
+
+#[test]
+fn junk_duplicate_and_missing_anchor_bundles_never_hide_security_violation() {
+    let mut global_fx = TestLogFixture::new(
+        GLOBAL_LOG,
+        [0x51u8; 32],
+        "w1.tearleads.com/v1",
+        [0x61u8; 32],
+        GenesisSnapshotAnchor::greenfield(),
+    );
+    let mut shard_fx = TestLogFixture::new(
+        SHARD_LOG,
+        [0x52u8; 32],
+        "w2.tearleads.com/v1",
+        [0x62u8; 32],
+        GenesisSnapshotAnchor::greenfield(),
+    );
+    let mut unknown_fx = TestLogFixture::new(
+        "transparency.tearleads.com/v1/staging/unpinned",
+        [0x53u8; 32],
+        "w3.tearleads.com/v1",
+        [0x63u8; 32],
+        GenesisSnapshotAnchor::greenfield(),
+    );
+    let l0 = root_pop_leaf("u0", 71);
+    let l1 = root_pop_leaf("u1", 72);
+    global_fx.append_leaf(&l0);
+    global_fx.append_leaf(&l1);
+    shard_fx.append_leaf(&l0);
+    unknown_fx.append_leaf(&l0);
+
+    let mut org_shards = BTreeMap::new();
+    let _ = org_shards.insert("org-alpha".to_owned(), shard_fx.log.clone());
+    let manifest = TransparencyTrustManifest {
+        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
+        tier: TransparencyDeploymentTier::Staging,
+        global_log: global_fx.log.clone(),
+        org_shards,
+    };
+
+    let pin2 = global_fx.checkpoint_at(2, None, Some(1_000));
+    let mut expected_global_only = BTreeMap::new();
+    let _ = expected_global_only.insert(
+        GLOBAL_LOG.to_owned(),
+        ExpectedLogPinAnchor {
+            seen: Some(TransparencyPinAnchor::from_checkpoint(&pin2)),
+            witnessed: Some(TransparencyPinAnchor::from_checkpoint(&pin2)),
+            unwitnessed_queue: UnwitnessedCheckpointQueue::new(),
+        },
+    );
+
+    // 1. Omitting expected_pins entry for a log MUST refuse MissingDependency (never silently unpinned).
+    let good_global = global_fx.build_bundle((2, 2), (2, 2), 1_050, &[0], 2);
+    let missing_anchor_err = verify_transparency_proof_envelope_detailed(
+        &manifest,
+        &BTreeMap::new(),
+        &TransparencyProofEnvelope {
+            logs: vec![good_global.clone()],
+        },
+        &[],
+        &[],
+        TransparencyVerificationPolicy::default(),
+        1_100,
+    )
+    .unwrap_err();
+    assert_eq!(missing_anchor_err.log_id.as_deref(), Some(GLOBAL_LOG));
+    assert_eq!(
+        refusal_code(&missing_anchor_err.refusal),
+        KeyingVerificationCode::MissingDependency
+    );
+
+    // Build a validly signed currentCheckpoint rollback with an unauthenticated witnessedCheckpoint.
+    let mut global_rb = global_fx.build_bundle((1, 1), (0, 0), 1_050, &[0], 1);
+    global_rb.witnessed_checkpoint.signature = "not-valid-sig".to_owned();
+    let unknown_junk = unknown_fx.build_bundle((1, 1), (0, 0), 1_050, &[0], 1);
+    let uncaptured_shard = shard_fx.build_bundle((1, 1), (0, 0), 1_050, &[0], 1);
+
+    // 2. Unknown log, uncaptured log, and duplicate log MUST NOT hide GLOBAL_LOG's rollback,
+    // and witnessed_authenticated MUST be false because rollback fired on currentCheckpoint.
+    for logs in [
+        vec![unknown_junk, global_rb.clone()],
+        vec![uncaptured_shard, global_rb.clone()],
+        vec![good_global, global_rb],
+    ] {
+        let err = verify_transparency_proof_envelope_detailed(
+            &manifest,
+            &expected_global_only,
+            &TransparencyProofEnvelope { logs },
+            &[],
+            &[],
+            TransparencyVerificationPolicy::default(),
+            1_100,
+        )
+        .unwrap_err();
+        assert_eq!(err.log_id.as_deref(), Some(GLOBAL_LOG));
+        assert_eq!(err.kind, TransparencyProofFailureKind::Rollback);
+        assert!(!err.witnessed_authenticated);
+    }
 }

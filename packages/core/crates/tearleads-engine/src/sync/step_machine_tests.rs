@@ -110,12 +110,20 @@ fn build_signed_peer_fixture(seed: u8, user_id: &str, device_id: &str) -> PeerFi
         },
     )
     .unwrap();
+    let pop = crate::sync::user_identity_step::test_signed_root_identity_pop(
+        "https://api.example",
+        user_id,
+        &root_sign_pk,
+        &root_sign_sk,
+        &root_kem_pk,
+    );
     let identity_response = json!({
         "userId": user_id,
         "signingPublicKey": encode_canonical_base64(&root_sign_pk),
         "signingKeyFingerprint": hex_lower(&sha256_bytes(&root_sign_pk)),
         "encapsulationPublicKey": encode_canonical_base64(&root_kem_pk),
         "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&root_kem_pk)),
+        "rootIdentityPop": pop,
     });
     let device_states_response = json!({
         "userId": user_id,

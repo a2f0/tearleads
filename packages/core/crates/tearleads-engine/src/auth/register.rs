@@ -4,6 +4,8 @@
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::transparency::{UnsignedRootIdentityPop, sign_root_identity_pop};
+use zeroize::Zeroizing;
 
 use super::derive_registration_organization_id;
 use super::device_enrollment::author_genesis_device_state;
@@ -107,10 +109,32 @@ where
         commit_ts_secs,
     )?;
 
+    let unsigned_root_pop = UnsignedRootIdentityPop::from_root_keys(
+        &user_id,
+        &api_origin,
+        &input.root_keys.signing_public_key,
+        &input.root_keys.recovery_public_key,
+        input.now_iso,
+    )?;
+    let mut pop_hedge = Zeroizing::new([0_u8; 32]);
+    rng.fill_bytes(&mut *pop_hedge)?;
+    let signed_root_pop = sign_root_identity_pop(
+        unsigned_root_pop,
+        &input.root_keys.signing_secret_key,
+        &*pop_hedge,
+        false,
+    )?;
+    let root_pop_json = signed_root_pop.to_canonical_json()?;
+    let root_pop_value: serde_json::Value =
+        serde_json::from_str(&root_pop_json).map_err(|err| {
+            SyncError::Protocol(format!("failed to decode rootIdentityPop JSON: {err}"))
+        })?;
+
     let req_body = assemble_registration_request_body(
         &ctx,
         input.accepted_legal_terms_version,
         &genesis_device.bundle.bundle_json,
+        &root_pop_value,
         &bundle.admin_policy,
         &bundle.member_policy,
         &bundle.org_policy,

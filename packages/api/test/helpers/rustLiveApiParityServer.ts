@@ -90,6 +90,7 @@ function serializeUser(
 async function enrollSecondaryDevice(
   user: TestUser,
   device2: UserDeviceKeys,
+  apiOrigin: string,
 ): Promise<void> {
   const chainRes = await fetchUserDeviceChain(user.userId, user.token);
   invariant(
@@ -125,7 +126,7 @@ async function enrollSecondaryDevice(
     signedAt: new Date("2026-04-08T12:00:00.000Z").toISOString(),
   });
   const res = await routeApp.fetch(
-    new Request("http://localhost/auth/device-state", {
+    new Request(`${apiOrigin}/auth/device-state`, {
       method: "PUT",
       headers: {
         authorization: `Bearer ${user.token}`,
@@ -147,9 +148,11 @@ async function admitMemberToOrg(
   actor: TestUser,
   member: TestUser,
   organizationId: string,
+  identityTrustDomain: string,
 ): Promise<string> {
   const { memberGroupId, response } = await submitAddOrganizationMember({
     actor,
+    identityTrustDomain,
     member,
     organizationId,
   });
@@ -185,15 +188,6 @@ async function main(): Promise<void> {
     validateSession: isLiveSession,
   });
   realtimeGateway.start();
-
-  const alice = createTestUser();
-  const aliceOrgId = await registerAndAuthenticateWithOrganization(alice);
-  const aliceDevice2 = generateUserDeviceKeys();
-  await enrollSecondaryDevice(alice, aliceDevice2);
-
-  const bob = createTestUser();
-  const bobOrgId = await registerAndAuthenticateWithOrganization(bob);
-  const aliceMemberGroupId = await admitMemberToOrg(alice, bob, aliceOrgId);
 
   const server = Bun.serve<WsSocketData>({
     hostname: "127.0.0.1",
@@ -236,8 +230,27 @@ async function main(): Promise<void> {
     },
   });
 
+  const apiOrigin = server.url.origin;
+  const alice = createTestUser();
+  const aliceOrgId = await registerAndAuthenticateWithOrganization(alice, {
+    identityTrustDomain: apiOrigin,
+  });
+  const aliceDevice2 = generateUserDeviceKeys();
+  await enrollSecondaryDevice(alice, aliceDevice2, apiOrigin);
+
+  const bob = createTestUser();
+  const bobOrgId = await registerAndAuthenticateWithOrganization(bob, {
+    identityTrustDomain: apiOrigin,
+  });
+  const aliceMemberGroupId = await admitMemberToOrg(
+    alice,
+    bob,
+    aliceOrgId,
+    apiOrigin,
+  );
+
   const payload: ProvisionOutputJson = {
-    apiOrigin: server.url.origin,
+    apiOrigin,
     alice: serializeUser(alice, aliceOrgId, [alice.device, aliceDevice2]),
     bob: serializeUser(bob, bobOrgId, [bob.device]),
     aliceMemberGroupId,

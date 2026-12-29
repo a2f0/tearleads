@@ -5775,8 +5775,8 @@ export type components = {
             initialUserDeviceState: components["schemas"]["CommitUserDeviceStateRequest"];
             organizationId: string;
             rootContainerId: string;
-            /** @description Optional root-signed proof-of-possession statement stored on the user identity and queued into the transparency log. */
-            rootIdentityPop?: {
+            /** @description Root-signed proof-of-possession statement stored on the user identity and queued into the transparency log. */
+            rootIdentityPop: {
                 /** @description SHA-256 identity-link v1 commitment binding `identityTrustDomain`, `userId`, and both root public keys. */
                 identityBundleFingerprint: string;
                 /** @description Canonical deployment identity trust domain bound into `identityBundleFingerprint`. */
@@ -7167,8 +7167,8 @@ export type components = {
             encapsulationKeyFingerprint: string;
             /** @description Base64 ML-KEM-1024 public key. */
             encapsulationPublicKey: string;
-            /** @description Root-signed proof-of-possession statement submitted at registration, when present. */
-            rootIdentityPop?: {
+            /** @description Root-signed proof-of-possession statement submitted at registration. */
+            rootIdentityPop: {
                 /** @description SHA-256 identity-link v1 commitment binding `identityTrustDomain`, `userId`, and both root public keys. */
                 identityBundleFingerprint: string;
                 /** @description Canonical deployment identity trust domain bound into `identityBundleFingerprint`. */

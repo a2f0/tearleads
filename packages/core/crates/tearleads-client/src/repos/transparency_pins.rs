@@ -127,6 +127,88 @@ pub fn list_transparency_log_pins<S: StoragePort + ?Sized>(
     res.rows.iter().map(decode_pin_row).collect()
 }
 
+/// Performs the CAS read, decision, and upsert for a single
+/// `transparency_log_pins` row inside a caller-owned SQLite savepoint or
+/// transaction (without opening a redundant nested savepoint).
+///
+/// # Errors
+/// Returns the same typed [`RepoError`] variants as
+/// [`advance_transparency_log_pin_cas`].
+pub fn advance_transparency_log_pin_cas_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    advance: &TransparencyLogPinAdvance<'_>,
+) -> Result<TransparencyLogPin, RepoError> {
+    let log_id = &advance.candidate_seen.unsigned.log_id;
+    let existing = get_transparency_log_pin(tx, log_id)?;
+    match decide_transparency_pin_advance(
+        existing.as_ref(),
+        advance.expected,
+        advance.candidate_seen,
+        advance.candidate_witnessed,
+        advance.now_unix_seconds,
+        advance.updated_at,
+    ) {
+        TransparencyPinAdvanceDecision::InvalidInput(reason) => {
+            Err(RepoError::InvalidInput(reason))
+        }
+        TransparencyPinAdvanceDecision::Equivocation { detail } => Err(
+            RepoError::equivocation_detected(format!("transparency_log:{log_id}"), detail),
+        ),
+        TransparencyPinAdvanceDecision::Rollback {
+            kind,
+            stored_tree_size,
+            candidate_tree_size,
+        } => {
+            let stored_i64 = i64::try_from(stored_tree_size).unwrap_or(i64::MAX);
+            let cand_i64 = i64::try_from(candidate_tree_size).unwrap_or(i64::MAX);
+            Err(RepoError::rollback_detected(
+                format!("transparency_log:{log_id}:{}", kind.as_str()),
+                stored_i64,
+                cand_i64,
+            ))
+        }
+        TransparencyPinAdvanceDecision::ConcurrentPinAdvance => Err(RepoError::Conflict(format!(
+            "transparency log pin for {log_id} advanced concurrently; re-verify consistency against durable pin"
+        ))),
+        TransparencyPinAdvanceDecision::Commit(next_pin) => {
+            let seen_json = next_pin
+                .latest_seen_checkpoint
+                .to_canonical_json()
+                .map_err(|err| RepoError::InvalidInput(err.to_string()))?;
+            let witnessed_json = next_pin
+                .latest_witnessed_checkpoint
+                .as_ref()
+                .map(SignedTransparencyCheckpoint::to_canonical_json)
+                .transpose()
+                .map_err(|err| RepoError::InvalidInput(err.to_string()))?;
+            let queue_json =
+                encode_unwitnessed_checkpoint_queue_json(&next_pin.unwitnessed_checkpoints)
+                    .map_err(RepoError::invalid_input)?;
+
+            let _ = exec_sql(
+                tx,
+                r#"INSERT INTO "transparency_log_pins"
+                     (log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
+                      unwitnessed_checkpoints_json, updated_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5)
+                   ON CONFLICT (log_id) DO UPDATE SET
+                     latest_seen_checkpoint_json = excluded.latest_seen_checkpoint_json,
+                     latest_witnessed_checkpoint_json = excluded.latest_witnessed_checkpoint_json,
+                     unwitnessed_checkpoints_json = excluded.unwitnessed_checkpoints_json,
+                     updated_at = excluded.updated_at"#,
+                vec![
+                    SqlValue::Text(next_pin.log_id.clone()),
+                    SqlValue::Text(seen_json),
+                    opt_text_bind(witnessed_json.as_deref()),
+                    SqlValue::Text(queue_json),
+                    SqlValue::Text(next_pin.updated_at.clone()),
+                ],
+            )?;
+            Ok(*next_pin)
+        }
+    }
+}
+
 /// Atomically verifies CAS preconditions, equivocation, and monotonicity inside
 /// a SQLite savepoint, then advances the durable `transparency_log_pins` row.
 ///
@@ -145,78 +227,8 @@ pub fn advance_transparency_log_pin_cas<S: StoragePort + ?Sized>(
     storage: &mut S,
     advance: &TransparencyLogPinAdvance<'_>,
 ) -> Result<TransparencyLogPin, RepoError> {
-    let log_id = &advance.candidate_seen.unsigned.log_id;
     run_in_savepoint(storage, "advance_transparency_pin", |tx| {
-        let existing = get_transparency_log_pin(tx, log_id)?;
-        match decide_transparency_pin_advance(
-            existing.as_ref(),
-            advance.expected,
-            advance.candidate_seen,
-            advance.candidate_witnessed,
-            advance.now_unix_seconds,
-            advance.updated_at,
-        ) {
-            TransparencyPinAdvanceDecision::InvalidInput(reason) => {
-                Err(RepoError::InvalidInput(reason))
-            }
-            TransparencyPinAdvanceDecision::Equivocation { detail } => Err(
-                RepoError::equivocation_detected(format!("transparency_log:{log_id}"), detail),
-            ),
-            TransparencyPinAdvanceDecision::Rollback {
-                kind,
-                stored_tree_size,
-                candidate_tree_size,
-            } => {
-                let stored_i64 = i64::try_from(stored_tree_size).unwrap_or(i64::MAX);
-                let cand_i64 = i64::try_from(candidate_tree_size).unwrap_or(i64::MAX);
-                Err(RepoError::rollback_detected(
-                    format!("transparency_log:{log_id}:{}", kind.as_str()),
-                    stored_i64,
-                    cand_i64,
-                ))
-            }
-            TransparencyPinAdvanceDecision::ConcurrentPinAdvance => {
-                Err(RepoError::Conflict(format!(
-                    "transparency log pin for {log_id} advanced concurrently; re-verify consistency against durable pin"
-                )))
-            }
-            TransparencyPinAdvanceDecision::Commit(next_pin) => {
-                let seen_json = next_pin
-                    .latest_seen_checkpoint
-                    .to_canonical_json()
-                    .map_err(|err| RepoError::InvalidInput(err.to_string()))?;
-                let witnessed_json = next_pin
-                    .latest_witnessed_checkpoint
-                    .as_ref()
-                    .map(SignedTransparencyCheckpoint::to_canonical_json)
-                    .transpose()
-                    .map_err(|err| RepoError::InvalidInput(err.to_string()))?;
-                let queue_json =
-                    encode_unwitnessed_checkpoint_queue_json(&next_pin.unwitnessed_checkpoints)
-                        .map_err(RepoError::invalid_input)?;
-
-                let _ = exec_sql(
-                    tx,
-                    r#"INSERT INTO "transparency_log_pins"
-                         (log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
-                          unwitnessed_checkpoints_json, updated_at)
-                       VALUES (?1, ?2, ?3, ?4, ?5)
-                       ON CONFLICT (log_id) DO UPDATE SET
-                         latest_seen_checkpoint_json = excluded.latest_seen_checkpoint_json,
-                         latest_witnessed_checkpoint_json = excluded.latest_witnessed_checkpoint_json,
-                         unwitnessed_checkpoints_json = excluded.unwitnessed_checkpoints_json,
-                         updated_at = excluded.updated_at"#,
-                    vec![
-                        SqlValue::Text(next_pin.log_id.clone()),
-                        SqlValue::Text(seen_json),
-                        opt_text_bind(witnessed_json.as_deref()),
-                        SqlValue::Text(queue_json),
-                        SqlValue::Text(next_pin.updated_at.clone()),
-                    ],
-                )?;
-                Ok(*next_pin)
-            }
-        }
+        advance_transparency_log_pin_cas_in_tx(tx, advance)
     })
 }
 

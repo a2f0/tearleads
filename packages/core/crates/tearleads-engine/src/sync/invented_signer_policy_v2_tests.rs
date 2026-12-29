@@ -367,8 +367,10 @@ fn v1_policy_signer_with_substituted_recovery_key_is_refused() {
     let served = StringMap::from([(GRP.to_owned(), policy_bundle("group", GRP, &g1, &json!([])))]);
     // Serve Bob's REAL signing key paired with ATTACKER's encapsulationPublicKey.
     let substituted = identity(
+        ORIGIN,
         BOB,
         &bob.author.signer_public_key,
+        &bob.author.signer_secret_key,
         &attacker.target.public_key,
     );
     let refused = here.read_while(

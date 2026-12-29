@@ -3,13 +3,15 @@ import {
   generateSigningSeedAndKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
+import { signRootIdentityPop } from "@tearleads/crypto/transparency";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { isRegistrationRequest } from "@tearleads/validators/request";
-import type {
-  DestroySessionResponse,
-  ListSessionsResponse,
-  UserIdentityResponse,
-  VerifyResponse,
+import {
+  type DestroySessionResponse,
+  type ListSessionsResponse,
+  type UserIdentityResponse,
+  UserIdentityResponseSchema,
+  type VerifyResponse,
 } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import { proxyRequestToApiApp } from "./proxiedApi";
@@ -39,7 +41,16 @@ function getMockUserIdentityResponse(
     response = (async () => {
       const signingKeyPair = generateSigningSeedAndKeyPair();
       const encapsulationKeyPair = generateKemSeedAndKeyPair();
-      return {
+      const signedPop = await signRootIdentityPop({
+        deterministic: true,
+        identityTrustDomain: "http://localhost:3001",
+        rootRecoveryPublicKey: encapsulationKeyPair.publicKey,
+        rootSigningPublicKey: signingKeyPair.signingPublicKey,
+        rootSigningSecretKey: signingKeyPair.signingPrivateKey,
+        signedAt: "2026-05-22T10:00:00.000Z",
+        userId,
+      });
+      return UserIdentityResponseSchema.parse({
         encapsulationKeyFingerprint: await toFingerprint(
           encapsulationKeyPair.publicKey,
         ),
@@ -49,7 +60,8 @@ function getMockUserIdentityResponse(
           signingKeyPair.signingPublicKey,
         ),
         encapsulationPublicKey: bytesToBase64(encapsulationKeyPair.publicKey),
-      };
+        rootIdentityPop: JSON.parse(signedPop.signedJson),
+      });
     })();
     mockUserIdentitiesByUserId.set(userId, response);
   }

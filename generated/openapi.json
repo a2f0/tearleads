@@ -12845,7 +12845,7 @@
               "version"
             ],
             "additionalProperties": {},
-            "description": "Optional root-signed proof-of-possession statement stored on the user identity and queued into the transparency log."
+            "description": "Root-signed proof-of-possession statement stored on the user identity and queued into the transparency log."
           },
           "signingPublicKey": {
             "maxLength": 3456,
@@ -12868,6 +12868,7 @@
           "acceptedLegalTermsVersion",
           "encapsulationPublicKey",
           "initialUserDeviceState",
+          "rootIdentityPop",
           "signingPublicKey"
         ],
         "additionalProperties": {},
@@ -17961,7 +17962,7 @@
               "version"
             ],
             "additionalProperties": {},
-            "description": "Root-signed proof-of-possession statement submitted at registration, when present."
+            "description": "Root-signed proof-of-possession statement submitted at registration."
           },
           "signingKeyFingerprint": {
             "maxLength": 64,
@@ -17981,6 +17982,7 @@
         "required": [
           "encapsulationKeyFingerprint",
           "encapsulationPublicKey",
+          "rootIdentityPop",
           "signingKeyFingerprint",
           "signingPublicKey",
           "userId"
