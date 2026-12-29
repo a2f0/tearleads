@@ -7,7 +7,7 @@ mod anchors_reconcile;
 /// Streaming chunked `.tbu` v19 binary archive encoder.
 pub mod codec;
 mod codec_chunks;
-/// SQLite snapshot reader, all-7 security-anchor merge, schema migration,
+/// SQLite snapshot reader, all-9 security-anchor merge, schema migration,
 /// restored document reconciliation, and FTS5 rebuild helpers.
 pub mod database;
 /// Streaming chunked `.tbu` v19 binary archive authenticating decoder with

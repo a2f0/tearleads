@@ -240,7 +240,13 @@ fn advance_refuses_tampered_verified_witness_quorum_structs() {
     let mut missing_from_cp = valid_q.clone();
     missing_from_cp.verified_witnesses[0].witness_id = "other.witness.example/v1".to_owned();
 
-    let mut bad_quorum_ts = valid_q;
+    let mut wrong_note_size = valid_q.clone();
+    wrong_note_size.note.tree_size = 99;
+
+    let mut wrong_note_root = valid_q.clone();
+    wrong_note_root.note.log_root[0] ^= 0xff;
+
+    let mut bad_quorum_ts = valid_q.clone();
     bad_quorum_ts.quorum_timestamp_unix_seconds = 999;
 
     for bad_quorum in [
@@ -248,6 +254,8 @@ fn advance_refuses_tampered_verified_witness_quorum_structs() {
         short_list,
         dup_witness,
         missing_from_cp,
+        wrong_note_size,
+        wrong_note_root,
         bad_quorum_ts,
     ] {
         assert!(matches!(
@@ -265,6 +273,65 @@ fn advance_refuses_tampered_verified_witness_quorum_structs() {
             TransparencyPinAdvanceDecision::InvalidInput(_)
         ));
     }
+
+    // Pairing a quorum verified for checkpoint A with a different checkpoint B
+    // that happens to carry the same wire cosignature bytes must also fail.
+    let mut cp_other = test_signed_checkpoint(LOG_ID, 10, 0x22, None, UPDATED_AT, None);
+    cp_other.witness_cosignatures = cp.witness_cosignatures.clone();
+    assert!(matches!(
+        decide_transparency_pin_advance(
+            None,
+            &ExpectedTransparencyPin::default(),
+            &cp_other,
+            Some(VerifiedCandidateWitnessed {
+                checkpoint: &cp_other,
+                quorum: &valid_q,
+            }),
+            1_050,
+            UPDATED_AT,
+        ),
+        TransparencyPinAdvanceDecision::InvalidInput(_)
+    ));
+}
+
+#[test]
+fn equal_size_seen_checkpoint_retains_newer_issued_at_and_replaces_older() {
+    const T_OLDER: &str = "2026-12-29T11:00:00.000Z";
+    const T_BASE: &str = "2026-12-29T12:00:00.000Z";
+    const T_NEWER: &str = "2026-12-29T13:00:00.000Z";
+
+    let seen_base = test_signed_checkpoint(LOG_ID, 10, 0x10, None, T_BASE, None);
+    let wit10 = test_signed_checkpoint(LOG_ID, 10, 0x10, None, T_BASE, Some(1_000));
+    let pin = expect_commit(
+        None,
+        &ExpectedTransparencyPin::default(),
+        &seen_base,
+        Some(&wit10),
+        1_050,
+    );
+    assert_eq!(pin.latest_seen_checkpoint.unsigned.issued_at, T_BASE);
+
+    // Equal-size candidate with OLDER issuedAt keeps stored checkpoint.
+    let seen_older = test_signed_checkpoint(LOG_ID, 10, 0x10, None, T_OLDER, None);
+    let kept = expect_commit(
+        Some(&pin),
+        &ExpectedTransparencyPin::from_pin(Some(&pin)),
+        &seen_older,
+        Some(&wit10),
+        1_060,
+    );
+    assert_eq!(kept.latest_seen_checkpoint.unsigned.issued_at, T_BASE);
+
+    // Equal-size candidate with NEWER issuedAt replaces stored checkpoint.
+    let seen_newer = test_signed_checkpoint(LOG_ID, 10, 0x10, None, T_NEWER, None);
+    let replaced = expect_commit(
+        Some(&kept),
+        &ExpectedTransparencyPin::from_pin(Some(&kept)),
+        &seen_newer,
+        Some(&wit10),
+        1_070,
+    );
+    assert_eq!(replaced.latest_seen_checkpoint.unsigned.issued_at, T_NEWER);
 }
 
 #[test]

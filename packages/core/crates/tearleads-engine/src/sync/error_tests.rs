@@ -1,6 +1,7 @@
 //! How failed requests are classified.
 
 use super::*;
+use tearleads_client::ports::{HttpHeader, HttpResponse};
 
 fn resp(status: u16, content_type: Option<&str>, body: &[u8]) -> HttpResponse {
     HttpResponse {

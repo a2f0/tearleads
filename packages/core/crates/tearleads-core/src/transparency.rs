@@ -21,6 +21,10 @@
 mod c2sp;
 mod checkpoint;
 mod checkpoint_parse;
+mod envelope;
+mod envelope_consistency;
+mod envelope_parse;
+mod envelope_types;
 mod frame;
 mod freshness;
 mod json_read;
@@ -39,6 +43,12 @@ mod witness;
 mod bound_tests;
 #[cfg(test)]
 mod checkpoint_tests;
+#[cfg(test)]
+mod envelope_policy_tests;
+#[cfg(test)]
+mod envelope_refusal_tests;
+#[cfg(test)]
+mod envelope_tests;
 #[cfg(test)]
 mod kat_tests;
 #[cfg(test)]
@@ -76,6 +86,18 @@ pub use checkpoint::{
 };
 pub use checkpoint_parse::{
     parse_canonical_signed_transparency_checkpoint, parse_signed_transparency_checkpoint,
+};
+pub use envelope::{
+    ExpectedLogPinAnchor, TransparencyPinAnchor, TransparencyProofError,
+    TransparencyProofFailureKind, TransparencyVerificationPolicy, VerifiedLeafInclusion,
+    VerifiedLogProofBundle, VerifiedTransparencyProofEnvelope, verify_bridge_consistency,
+    verify_checkpoint_pair_consistency, verify_log_proof_bundle,
+    verify_transparency_proof_envelope, verify_transparency_proof_envelope_detailed,
+};
+pub use envelope_parse::{
+    KnownLogCheckpoint, LogProofBundle, MAX_ENVELOPE_INCLUSIONS, MAX_ENVELOPE_LOGS,
+    TransparencyInclusionProofEntry, TransparencyProofEnvelope, encode_known_checkpoints_json,
+    parse_known_checkpoints_json, parse_transparency_proof_envelope,
 };
 pub use frame::{
     MerkleHashScheme, digest_from_hex, digest_from_hex_bytes, empty_tree_hash, node_hash,

@@ -169,6 +169,16 @@ fn sanitize_and_validate_witnessed(
     candidate: VerifiedCandidateWitnessed<'_>,
 ) -> Result<SignedTransparencyCheckpoint, String> {
     let quorum = candidate.quorum;
+    let checkpoint_note = candidate
+        .checkpoint
+        .unsigned
+        .validate()
+        .map_err(|err| err.to_string())?;
+    if checkpoint_note != quorum.note {
+        return Err(
+            "verified witness quorum note does not match candidate witnessed checkpoint".to_owned(),
+        );
+    }
     if quorum.required_witnesses == 0
         || quorum.verified_witnesses.len() < quorum.required_witnesses
         || quorum.verified_witnesses.len() > MAX_WITNESS_COSIGNATURES

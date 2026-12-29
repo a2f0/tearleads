@@ -32,6 +32,9 @@ pub mod seed;
 /// Target-neutral imperative sync transport, PQC/AEAD/HKDF crypto codecs,
 /// authentication/device-chain verification, and principal policy sync.
 pub mod sync;
+/// Atomic Gate 3 transparency-log proof verification, dual-pin CAS, freshness,
+/// and durable `security_incidents` enforcement over `StoragePort`.
+pub mod transparency;
 /// Target-neutral mountable Virtual Filesystem (VFS) projection and sync-ready
 /// in-place note editing over `StoragePort` + `BlobStorePort` + `RngPort`.
 pub mod vfs;
@@ -346,5 +349,9 @@ mod sync_version_vector_catchup_tests;
 mod tail_import_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod transparency_enforce_concurrency_tests;
+#[cfg(test)]
+mod transparency_enforce_tests;
 #[cfg(test)]
 mod verified_read_race_tests;
