@@ -116,6 +116,22 @@
   --note-tray-padding-inline: var(--space-sm);
 }
 
+/*
+ * On a phone, a previewed file document (PDF, photo, video, audio, text) or
+ * JSON file fills its pane edge-to-edge down to the foot — matching notes — so
+ * the content owns the screen above its compact Details bar.
+ */
+.routed-pane--mobile
+  .explorer-inline-note:has(
+    > .structured-document > .file-document-fields--compact-fill,
+    > .structured-document > .json-file-document--compact
+  ) {
+  --file-tray-padding-inline: var(--space-sm);
+
+  margin-block-end: calc(-1 * var(--mini-app-edge-inset));
+  padding: 0;
+}
+
 .explorer-linked-container-list {
   display: flex;
   flex-direction: column;

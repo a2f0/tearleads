@@ -1,0 +1,34 @@
+/* Shared toggle chrome for compact mobile document drawers. */
+.compact-drawer-toggle {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 0 var(--space-xs);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--app-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.compact-drawer-toggle:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .compact-drawer-toggle:hover {
+    background: var(--app-hover-surface);
+  }
+}
+
+.compact-drawer-toggle-caret {
+  flex: 0 0 auto;
+  opacity: var(--opacity-icon);
+}

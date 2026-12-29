@@ -3,18 +3,14 @@ import type {
   DocumentAttachmentStatus,
 } from "@tearleads/client-sdk";
 import { isDatabaseUnavailableError } from "@tearleads/client-sdk";
-import { useWindowTitleBarAction } from "@tearleads/windowing";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import {
+  useCompactRoutedMode,
+  useWindowTitleBarAction,
+} from "@tearleads/windowing";
+import { useCallback, useMemo, useState } from "react";
 import { DownloadSimpleIcon } from "../../components/icons/themedIcons";
-import {
-  MiniAppInput,
-  MiniAppStatus,
-} from "../../components/mini-app/MiniAppLayout";
-import {
-  MiniAppRow,
-  MiniAppRowStack,
-  MiniAppRowText,
-} from "../../components/mini-app/rows/MiniAppRow";
+import { MiniAppStatus } from "../../components/mini-app/MiniAppLayout";
+import { classNames } from "../../components/shared/classNames";
 import { useFileSaver } from "../../providers/file-saver/FileSaverProvider";
 import { useFileViewer } from "../../providers/file-viewer/FileViewerProvider";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
@@ -29,6 +25,7 @@ import {
   shouldReportMissingFile,
 } from "./fileDocumentAttachmentNotice";
 import "./FileDocument.css";
+import { FileDocumentDetailsSection } from "./FileDocumentDetails";
 import {
   type FileDocumentPdfPreview,
   FileDocumentPdfPreviewPanel,
@@ -55,91 +52,47 @@ import {
   useStructuredDocumentEditing,
 } from "./StructuredDocument";
 
-const FILE_DOCUMENT_EMPTY_VALUE = "—";
 const FILE_DOCUMENT_DOWNLOAD_ICON = (
   <DownloadSimpleIcon aria-hidden size={18} />
 );
 const NO_EXTRA_FIELDS: ReadonlyArray<FileDocumentExtraField> = [];
-
-// A metadata field is rendered, never an input: size, MIME type, and the like
-// are derived from the uploaded bytes and are not user-editable.
-function FileDocumentReadRow(params: FileDocumentField) {
-  const trimmed = params.value.trim();
-  return (
-    <MiniAppRow density="roomy">
-      <MiniAppRowStack>
-        <strong>{params.label}</strong>
-        <MiniAppRowText muted title={trimmed.length > 0 ? trimmed : undefined}>
-          {trimmed.length > 0 ? params.value : FILE_DOCUMENT_EMPTY_VALUE}
-        </MiniAppRowText>
-      </MiniAppRowStack>
-    </MiniAppRow>
-  );
-}
-
-// The file name is the one editable field — renaming a file is renaming its
-// document. In view mode it renders like every other row; in edit mode the row
-// swaps its value text for an input that commits the rename on blur.
-function FileDocumentNameRow(params: {
-  disabled: boolean;
-  isEditing: boolean;
-  label: string;
-  onCommit: (value: string) => void;
-  value: string;
-}) {
-  const { disabled, isEditing, label, onCommit, value } = params;
-  const inputId = useId();
-  const [localValue, setLocalValue] = useState(value);
-  // Re-sync on toggle too, so re-entering edit always opens on the canonical
-  // name (and a reverted empty edit does not linger).
-  useEffect(() => {
-    setLocalValue(value);
-  }, [value, isEditing]);
-
-  if (!isEditing) {
-    return <FileDocumentReadRow label={label} value={value} />;
-  }
-
-  const commit = () => {
-    const trimmed = localValue.trim();
-    // A file must keep a name: an empty/whitespace rename reverts rather than
-    // wiping the title to the "Untitled file" fallback.
-    if (!disabled && trimmed !== "" && trimmed !== value) {
-      onCommit(trimmed);
-    } else {
-      setLocalValue(value);
-    }
-  };
-
-  return (
-    <MiniAppRow density="roomy">
-      <MiniAppRowStack>
-        <label htmlFor={inputId}>
-          <strong>{label}</strong>
-        </label>
-        <MiniAppInput
-          id={inputId}
-          aria-label={label}
-          disabled={disabled}
-          value={localValue}
-          onChange={(event) => setLocalValue(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.currentTarget.blur();
-            }
-          }}
-          onBlur={commit}
-        />
-      </MiniAppRowStack>
-    </MiniAppRow>
-  );
-}
-
 const FILE_DOCUMENT_DOWNLOAD_LABEL = "Download";
+
+function FileDocumentNotices(params: {
+  readonly attachmentNotice: string | null;
+  readonly downloadError: string | null;
+  readonly onRetryDownload?: (() => void) | undefined;
+}) {
+  const { attachmentNotice, downloadError, onRetryDownload } = params;
+  if (!attachmentNotice && !onRetryDownload && !downloadError) {
+    return null;
+  }
+  return (
+    <div className="file-document-notices">
+      {attachmentNotice ? (
+        <MiniAppStatus as="span" tone="muted">
+          {attachmentNotice}
+        </MiniAppStatus>
+      ) : null}
+      {onRetryDownload ? (
+        <AttachmentActionButton
+          label="Retry Download"
+          onClick={onRetryDownload}
+        />
+      ) : null}
+      {downloadError ? (
+        <MiniAppStatus as="span" tone="error">
+          {downloadError}
+        </MiniAppStatus>
+      ) : null}
+    </div>
+  );
+}
 
 export function FileDocumentFields({
   attachmentNotice = null,
   canWrite,
+  compactLayout,
   downloadDisabled,
   downloadError,
   editDisabled,
@@ -156,6 +109,7 @@ export function FileDocumentFields({
 }: {
   attachmentNotice?: string | null | undefined;
   canWrite: boolean;
+  compactLayout?: boolean | undefined;
   downloadDisabled: boolean;
   downloadError: string | null;
   editDisabled: boolean;
@@ -173,6 +127,9 @@ export function FileDocumentFields({
   onToggleEditing: () => void;
   readFields: ReadonlyArray<FileDocumentField>;
 }) {
+  const compactRoutedMode = useCompactRoutedMode();
+  const compact = compactLayout ?? compactRoutedMode;
+
   // Edit and Download are pane-header toolbar actions (rendered in the window
   // and routed chrome), not body buttons. Edit sits left of Download via the
   // higher priority the shared edit action registers with.
@@ -198,14 +155,22 @@ export function FileDocumentFields({
   useWindowTitleBarAction(downloadAction);
 
   // A picture, text, or a PDF takes the pane's spare height; audio (and a view
-  // with no preview at all) keeps the plain content-height stack.
+  // with no preview at all) keeps the plain content-height stack on desktop.
+  // On compact mobile, any preview (audio included) claims the pane above the
+  // collapsible Details tray so metadata never chews up the screen.
   const fillsPane =
     (filePreview != null && filePreviewFillsPane(filePreview.kind)) ||
     pdfPreview != null;
+  const hasPreview = filePreview != null || pdfPreview != null;
 
   return (
     <div
-      className={`file-document-fields${fillsPane ? " file-document-fields--fill" : ""}`}
+      className={classNames(
+        "file-document-fields",
+        fillsPane && "file-document-fields--fill",
+        compact && hasPreview && "file-document-fields--compact-fill",
+        compact && !hasPreview && "file-document-fields--compact-no-preview",
+      )}
     >
       {/* The preview is the point of the view: render it above the metadata so
           it lands on top without a scroll. */}
@@ -216,41 +181,23 @@ export function FileDocumentFields({
         />
       ) : null}
       {pdfPreview ? <FileDocumentPdfPreviewPanel preview={pdfPreview} /> : null}
-      {attachmentNotice ? (
-        <MiniAppStatus as="span" tone="muted">
-          {attachmentNotice}
-        </MiniAppStatus>
-      ) : null}
-      {onRetryDownload ? (
-        <AttachmentActionButton
-          label="Retry Download"
-          onClick={onRetryDownload}
-        />
-      ) : null}
-      {downloadError ? (
-        <MiniAppStatus as="span" tone="error">
-          {downloadError}
-        </MiniAppStatus>
-      ) : null}
-      <FileDocumentNameRow
-        disabled={!canWrite}
-        isEditing={isEditing}
-        label="File Name"
-        onCommit={onCommitFileName}
-        value={fileName}
+      <FileDocumentNotices
+        attachmentNotice={attachmentNotice}
+        downloadError={downloadError}
+        onRetryDownload={onRetryDownload}
       />
-      {/* Metadata rows are single-line label/value pairs; flow them into a
-          responsive multi-column grid so short fields sit side by side instead
-          of stacking into a tall column. */}
-      <div className="file-document-metadata">
-        {readFields.map((field) => (
-          <FileDocumentReadRow
-            key={field.label}
-            label={field.label}
-            value={field.value}
-          />
-        ))}
-      </div>
+      <FileDocumentDetailsSection
+        canWrite={canWrite}
+        compact={compact}
+        fallbackMimeType={
+          filePreview?.attachment.mimeType ?? pdfPreview?.attachment.mimeType
+        }
+        fileName={fileName}
+        hasPreview={hasPreview}
+        isEditing={isEditing}
+        onCommitFileName={onCommitFileName}
+        readFields={readFields}
+      />
     </div>
   );
 }
@@ -439,9 +386,16 @@ export function FileDocument(params: {
   const model = useFileDocument({ extraFields, initialEditing, title });
   const readOnly = useDocumentReadOnly();
 
+  // Only inline text previews carry DOM-searchable content; PDFs own their own
+  // pdf.js Find bar, while photos, videos, audio, and binary files have no body
+  // text worth exposing a Find affordance for.
   return (
     <StructuredDocument
-      findEnabled={model.ready && model.pdfPreview === null}
+      findEnabled={
+        model.ready &&
+        model.pdfPreview === null &&
+        model.filePreview?.kind === "text"
+      }
       fields={
         <FileDocumentFields
           attachmentNotice={model.attachmentNotice}

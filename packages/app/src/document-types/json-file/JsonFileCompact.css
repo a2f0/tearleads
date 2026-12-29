@@ -1,0 +1,80 @@
+/*
+ * Compact mobile layout for JSON file documents.
+ *
+ * Companion to JsonFileDocument.css, active on the mobile routed tier. Drops
+ * the redundant File Name row and "Content" heading in read mode so the JSON
+ * content fills the pane edge-to-edge like a note, and in edit mode keeps a
+ * compact rename bar above a full-height editor.
+ */
+
+.json-file-document--compact {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.json-file-document--compact .json-file-document-fields {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.json-file-document--compact .json-file-compact-name {
+  flex: 0 0 auto;
+  padding: var(--space-xs) var(--mini-app-edge-inset, var(--space-md))
+    var(--space-sm);
+  border-block-end: var(--border-width) solid var(--color-hairline);
+}
+
+.json-file-document--compact .json-file-content-section {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.json-file-document--compact .json-file-find-bar {
+  border-top: 0;
+  border-inline: 0;
+  border-radius: 0;
+}
+
+.json-file-document--compact .json-file-content-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  padding: var(--space-md) var(--mini-app-edge-inset, var(--space-md));
+  border: 0;
+  border-radius: 0;
+}
+
+.json-file-document--compact .json-file-empty-state {
+  padding: var(--space-md) var(--mini-app-edge-inset, var(--space-md));
+  border: 0;
+  border-radius: 0;
+}
+
+.json-file-document--compact .json-file-content-stage {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 0;
+}
+
+.json-file-document--compact .json-file-content-textarea,
+.json-file-document--compact .json-file-content-backdrop {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-md) var(--mini-app-edge-inset, var(--space-md));
+  border: 0;
+  border-radius: 0;
+  resize: none;
+}
