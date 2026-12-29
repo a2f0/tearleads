@@ -1,11 +1,13 @@
-# Gate 3 Slice 5 (#3771): optional X-Tearleads-Known-Checkpoints header refinement on device-chain and principal/group policy routes (existing clients omit the header and are unaffected). Remove these entries once main contains the updated contract.
-DELETE /organizations/{organizationId}/groups/{groupId}: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
-GET /auth/device-state/keys: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
-GET /auth/device-states/{userId}: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
-GET /organizations/{organizationId}/policy-history: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
-GET /principals/history: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
-GET /principals/{principalType}/{principalId}/policy/member-envelopes: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
-GET /principals/{principalType}/{principalId}/policy: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
-POST /organizations/{organizationId}/groups: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
-PUT /auth/device-state: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
-PUT /organizations/{organizationId}/groups/{groupId}/policy-commit: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+# Gate 3 Slice 6a (#3771): optional X-Tearleads-Known-Checkpoints header refinement on register/org, writer-projection, and container routes (existing clients omit the header and are unaffected). Remove this file once main contains the updated contract.
+GET /containers/{containerId}/kek-log: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /auth/register: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /containers/with-metadata-document: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /containers/writer-projections/query: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /containers/{containerId}/delete: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /containers/{containerId}/move: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /containers/{containerId}/recite: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /containers/{containerId}/rekey: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /containers/{containerId}/revoke: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /containers/{containerId}/share: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /documents/writer-projections/query: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /organizations: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.

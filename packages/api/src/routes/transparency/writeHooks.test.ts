@@ -39,10 +39,10 @@ import {
 import {
   expectChainedLeafKind,
   sequenceVerifyAllKindsAndLoadEntries,
+  withWitnessedActiveTransparencyLog,
 } from "../../../test/helpers/transparency/writeHooks";
 import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
-import { withActiveTransparencyLogId } from "../../workflows/transparency/activeLog";
 import { sequenceAndSignTransparencyLog } from "../../workflows/transparency/checkpointSigner";
 import {
   createTestWitnessTarget,
@@ -133,13 +133,14 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
     });
     expect(upperRes.status).toBe(400);
 
-    // Valid rootIdentityPop registers cleanly, persists, and is returned on GET /auth/user-identity/:userId.
+    // Valid rootIdentityPop commits registration and persists the PoP row, then
+    // fails closed with 503 while the active transparency log is unwitnessed.
     const okRes = await app.request("/auth/register", {
       body: JSON.stringify({ ...reg.body, rootIdentityPop: validPop }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });
-    expect(okRes.status, await okRes.clone().text()).toBe(200);
+    expect(okRes.status, await okRes.clone().text()).toBe(503);
 
     const [storedPop] = await db
       .select()
@@ -168,6 +169,40 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
       provisioned,
       witness,
       new Date("2026-12-29T12:05:00.000Z"),
+    );
+
+    // Once witnessed, subsequent POST /auth/register requests return 200 with a
+    // valid inline transparencyProof covering the registered root_identity_pop.
+    const reg2 = await buildRegistrationRequest();
+    const signedPop2 = await signRootIdentityPop({
+      identityTrustDomain: trustDomain,
+      rootRecoveryPublicKey: reg2.publicKey,
+      rootSigningPublicKey: reg2.signingPublicKey,
+      rootSigningSecretKey: reg2.signingPrivateKey,
+      signedAt: "2026-12-29T12:06:00.000Z",
+      userId: reg2.body.userId,
+    });
+    const witnessedRegRes = await app.request("/auth/register", {
+      body: JSON.stringify({
+        ...reg2.body,
+        rootIdentityPop: JSON.parse(signedPop2.signedJson),
+      }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    expect(witnessedRegRes.status, await witnessedRegRes.clone().text()).toBe(
+      200,
+    );
+    const witnessedRegBody = await witnessedRegRes.json();
+    expect(
+      TransparencyProofEnvelopeSchema.safeParse(
+        witnessedRegBody.transparencyProof,
+      ).success,
+    ).toBe(true);
+    expect(
+      witnessedRegBody.transparencyProof.logs[0]?.inclusions,
+    ).toContainEqual(
+      expect.objectContaining({ leafHash: signedPop2.rfc6962LeafHash }),
     );
 
     // Query with an uppercase UUID path parameter to verify rootIdentityPop.userId
@@ -234,7 +269,7 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
       docOrgId,
       linkedDocId,
       linkedDocOrgId,
-    } = await withActiveTransparencyLogId(provisioned.logId, async () => {
+    } = await withWitnessedActiveTransparencyLog(provisioned, async () => {
       // 1. Document link (epoch 2 manifest) + unlink (epoch 3 manifest + epoch 2 DEK rotation).
       const linkFixture = await rootDocumentWithChild();
       const { linkedDocument } = await linkDocumentToChild(linkFixture);

@@ -28,8 +28,8 @@ export const commitOrganizationGroupPolicy =
 /**
  * Resolves and attaches `transparencyProof` to an already-committed policy
  * response. Must run AFTER post-commit session revocation and realtime
- * publishes so a proof-assembly failure (503/409/500) can never skip them or
- * strand them behind an idempotent replay.
+ * publishes so a post-commit `503` proof-assembly failure can never skip them
+ * or strand them behind an idempotent replay.
  */
 export async function attachCommitOrganizationGroupPolicyTransparencyProof(
   runtime: ApiServiceRuntime,

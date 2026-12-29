@@ -87,6 +87,7 @@ export const createOrganizationOperation = defineJsonOperation({
       error: z.string(),
     }),
   }),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "organizations.create",
   summary: "Create an organization",
   description:
@@ -100,6 +101,7 @@ export const createOrganizationOperation = defineJsonOperation({
   runtimeRefinements: [
     ...organizationProvisioningRequestRuntimeRefinements,
     ...organizationProvisioningResponseRuntimeRefinements,
+    ...transparencyProofOperationRefinements,
   ],
 });
 

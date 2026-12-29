@@ -25,6 +25,7 @@ import { ManifestHashReferenceSchema } from "./manifestBundleReferences";
 import { ReferencedPrincipalStateResponseSchema } from "./principalReference";
 import { ProjectionPolicyEvidenceResponseSchema } from "./projectionPolicyEvidence";
 import { SyncWatermarkSchema } from "./syncWatermark";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 /**
  * The container's sealed predecessor key history. Opening it under the
@@ -157,6 +158,7 @@ export const ContainerKekLogResponseSchema =
       ),
       /** True when epochs above this page's last remain unserved. */
       hasMore: z.boolean(),
+      transparencyProof: TransparencyProofEnvelopeSchema.optional(),
     }).superRefine(({ epochs }, context) => {
       if (epochs.filter((epoch) => epoch.keyring !== null).length > 1) {
         context.addIssue({
@@ -241,6 +243,7 @@ export type ContainerMutationResponse = z.infer<
 export const ContainerRotationResponseSchema = loosePlainObject({
   ...ContainerMutationResponseShape,
   containerRekeys: arraySchema(ContainerMutationResponseSchema).optional(),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type ContainerRotationResponse = z.infer<
@@ -253,9 +256,10 @@ export function isContainerRotationResponse(
   return ContainerRotationResponseSchema.safeParse(value).success;
 }
 
-export const ContainerReciteResponseSchema = loosePlainObject(
-  ContainerManifestMutationResponseShape,
-);
+export const ContainerReciteResponseSchema = loosePlainObject({
+  ...ContainerManifestMutationResponseShape,
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
+});
 export type ContainerReciteResponse = z.infer<
   typeof ContainerReciteResponseSchema
 >;
@@ -269,6 +273,7 @@ export function isContainerReciteResponse(
 export const ContainerDeleteResponseSchema = loosePlainObject({
   containerId: z.string(),
   deletedAt: z.string(),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type ContainerDeleteResponse = z.infer<

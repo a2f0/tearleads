@@ -21,6 +21,7 @@ import {
   lockOrganizationReadModelHeadForUpdateInTransaction,
 } from "../organizations/readModelChanges";
 import { enqueueContainerDeletePurgeProofLeaves } from "../transparency/activeLog";
+import type { CanonicalTransparencyLeaf } from "../transparency/leafTypes";
 import { userIdsByContainerPath } from "./containerPathUsers";
 
 type DeleteContainerStatus = 400 | 403 | 404 | 409;
@@ -189,11 +190,14 @@ export interface DeleteContainerOutcome {
   readonly ancestorIds: readonly string[];
   readonly parentId: string;
   readonly response: ContainerDeleteResponse;
+  /** Purge-proof leaves enqueued before metadata doc rows are torn down. */
+  readonly transparencyLeaves: readonly CanonicalTransparencyLeaf[];
 }
 
 function buildDeleteContainerOutcome(input: {
   readonly containerId: string;
   readonly parentId: string | null;
+  readonly transparencyLeaves: readonly CanonicalTransparencyLeaf[];
   readonly updatedAt: Date;
   readonly verifiedPath: readonly {
     readonly state: { readonly containerId: string };
@@ -211,6 +215,7 @@ function buildDeleteContainerOutcome(input: {
       containerId: input.containerId,
       deletedAt: input.updatedAt.toISOString(),
     },
+    transparencyLeaves: input.transparencyLeaves,
   };
 }
 
@@ -277,13 +282,16 @@ export async function commitContainerDeletion(input: {
   // container is genuinely gone; any failure rolls the transaction back.
   await deleteLeafContainerRow({ containerId, executor, metadataDocumentId });
   await storeEvent();
-  await enqueueContainerDeletePurgeProofLeaves(executor, {
-    containerId,
-    containerManifestHash: target.manifestHash,
-    eventHash,
-    metadataDocumentId,
-    organizationId,
-  });
+  const transparencyLeaves = await enqueueContainerDeletePurgeProofLeaves(
+    executor,
+    {
+      containerId,
+      containerManifestHash: target.manifestHash,
+      eventHash,
+      metadataDocumentId,
+      organizationId,
+    },
+  );
   await teardownContainerMetadataDocument({
     containerId,
     documentId: metadataDocumentId,
@@ -301,6 +309,7 @@ export async function commitContainerDeletion(input: {
   return buildDeleteContainerOutcome({
     containerId,
     parentId: container.parentId,
+    transparencyLeaves,
     updatedAt,
     verifiedPath,
   });

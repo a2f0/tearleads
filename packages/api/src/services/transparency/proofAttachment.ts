@@ -71,11 +71,32 @@ function normalizeProofErrorStatus(
   return status === 404 ? 503 : status;
 }
 
+export function wrapPostCommitProofError(
+  error: unknown,
+): TransparencyProofServiceError {
+  if (error instanceof TransparencyProofServiceError) {
+    return error.status === 503
+      ? error
+      : new TransparencyProofServiceError(error.message, 503, { cause: error });
+  }
+  if (error instanceof TransparencyLogError) {
+    return new TransparencyProofServiceError(error.message, 503, {
+      cause: error,
+    });
+  }
+  return new TransparencyProofServiceError(
+    "Transparency proof unavailable after commit",
+    503,
+    { cause: error },
+  );
+}
+
 /**
  * Resolves a deduplicated multi-log Gate 3 [`TransparencyProofEnvelope`] for
  * `leaves` when an active transparency log is configured. Maps missing/inactive
  * log `404`s to `503` so business routes reserve `404` exclusively for missing
- * domain resources, and maps every failure to `503` when `postCommit: true`.
+ * domain resources, and maps every failure (including leaf preparation and
+ * unexpected storage errors) to `503` when `postCommit: true`.
  */
 export async function resolveServiceTransparencyProof(
   runtime: ApiServiceRuntime,
@@ -87,10 +108,10 @@ export async function resolveServiceTransparencyProof(
   if (activeLogId === null || leaves.length === 0) {
     return undefined;
   }
-  const prepared = await Promise.all(
-    leaves.map((leaf) => prepareCanonicalTransparencyLeaf(leaf)),
-  );
   try {
+    const prepared = await Promise.all(
+      leaves.map((leaf) => prepareCanonicalTransparencyLeaf(leaf)),
+    );
     return await buildTransparencyProofEnvelope({
       db: runtime.db,
       ...(knownCheckpoints === undefined ? {} : { knownCheckpoints }),
@@ -105,10 +126,13 @@ export async function resolveServiceTransparencyProof(
         ),
     });
   } catch (error) {
+    if (postCommit) {
+      throw wrapPostCommitProofError(error);
+    }
     if (error instanceof TransparencyLogError) {
       throw new TransparencyProofServiceError(
         error.message,
-        normalizeProofErrorStatus(error.status, postCommit),
+        normalizeProofErrorStatus(error.status, false),
         { cause: error },
       );
     }
@@ -194,43 +218,50 @@ export async function resolveUserDeviceStateTransparencyProof(
   if (uniqueVersions.length === 0) {
     return undefined;
   }
-  const rows = await runtime.db
-    .select({
-      keyEpoch: userDeviceStates.keyEpoch,
-      prevStateHash: userDeviceStates.prevStateHash,
-      stateHash: userDeviceStates.stateHash,
-      userEncryptionKeyFingerprint:
-        userDeviceStates.userEncryptionKeyFingerprint,
-      userId: userDeviceStates.userId,
-      version: userDeviceStates.version,
-    })
-    .from(userDeviceStates)
-    .where(
-      and(
-        eq(userDeviceStates.userId, userId),
-        inArray(userDeviceStates.version, uniqueVersions),
+  try {
+    const rows = await runtime.db
+      .select({
+        keyEpoch: userDeviceStates.keyEpoch,
+        prevStateHash: userDeviceStates.prevStateHash,
+        stateHash: userDeviceStates.stateHash,
+        userEncryptionKeyFingerprint:
+          userDeviceStates.userEncryptionKeyFingerprint,
+        userId: userDeviceStates.userId,
+        version: userDeviceStates.version,
+      })
+      .from(userDeviceStates)
+      .where(
+        and(
+          eq(userDeviceStates.userId, userId),
+          inArray(userDeviceStates.version, uniqueVersions),
+        ),
+      );
+    if (rows.length < uniqueVersions.length) {
+      throw new TransparencyProofServiceError(
+        "Required user device state is unavailable for transparency proof",
+        normalizeProofErrorStatus(409, postCommit),
+      );
+    }
+    return await resolveServiceTransparencyProof(
+      runtime,
+      rows.map((row) =>
+        userDeviceStateTransparencyLeaf({
+          deviceStateVersion: row.version,
+          keyEpoch: row.keyEpoch,
+          prevStateHash: row.prevStateHash,
+          stateHash: row.stateHash,
+          userEncryptionKeyFingerprint: row.userEncryptionKeyFingerprint,
+          userId: row.userId,
+        }),
       ),
+      options,
     );
-  if (rows.length < uniqueVersions.length) {
-    throw new TransparencyProofServiceError(
-      "Required user device state is unavailable for transparency proof",
-      normalizeProofErrorStatus(409, postCommit),
-    );
+  } catch (error) {
+    if (postCommit) {
+      throw wrapPostCommitProofError(error);
+    }
+    throw error;
   }
-  return resolveServiceTransparencyProof(
-    runtime,
-    rows.map((row) =>
-      userDeviceStateTransparencyLeaf({
-        deviceStateVersion: row.version,
-        keyEpoch: row.keyEpoch,
-        prevStateHash: row.prevStateHash,
-        stateHash: row.stateHash,
-        userEncryptionKeyFingerprint: row.userEncryptionKeyFingerprint,
-        userId: row.userId,
-      }),
-    ),
-    options,
-  );
 }
 
 function principalRefKey(ref: PrincipalPolicyTransparencyRef): string {
@@ -270,7 +301,7 @@ async function resolveGroupOrganizationIds(
   return orgByGroup;
 }
 
-async function loadPrincipalPolicyLeaves(
+export async function loadPrincipalPolicyLeaves(
   db: ApiDatabase,
   uniqueRefs: readonly PrincipalPolicyTransparencyRef[],
 ): Promise<CanonicalTransparencyLeaf[]> {
@@ -361,7 +392,7 @@ async function loadPrincipalPolicyLeaves(
   return leaves;
 }
 
-async function loadAccessManifestLeavesByHash(
+export async function loadAccessManifestLeavesByHash(
   db: ApiDatabase,
   uniqueManifestHashes: readonly string[],
 ): Promise<CanonicalTransparencyLeaf[]> {
@@ -448,10 +479,8 @@ export async function resolvePrincipalPolicyTransparencyProof(
       options,
     );
   } catch (error) {
-    if (error instanceof TransparencyProofServiceError && postCommit) {
-      throw new TransparencyProofServiceError(error.message, 503, {
-        cause: error,
-      });
+    if (postCommit) {
+      throw wrapPostCommitProofError(error);
     }
     throw error;
   }

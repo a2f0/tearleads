@@ -12,7 +12,12 @@ import {
   PrincipalPolicyError,
 } from "../../services/principals/shared";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 
 interface ContainerWriterProjectionRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
@@ -29,6 +34,7 @@ export function createContainerWriterProjectionRoute({
     queryContainerWriterProjectionsOperation.method,
     operationRoutePath(queryContainerWriterProjectionsOperation),
     requireAuth,
+    headersValidator(queryContainerWriterProjectionsOperation.headers),
     jsonRequestValidator(queryContainerWriterProjectionsOperation.body),
     async (c) => {
       const session = c.get("session");
@@ -37,10 +43,15 @@ export function createContainerWriterProjectionRoute({
         return c.json<QueryContainerWriterProjectionsWireResponse>(
           await queryContainerWriterProjections(runtime, {
             ...c.req.valid("json"),
+            knownCheckpoints: readKnownTransparencyCheckpoints(
+              c.req.valid("header"),
+            ),
             userId: session.userId,
           }),
         );
       } catch (error) {
+        const proofResponse = respondToTransparencyProofError(c, error);
+        if (proofResponse) return proofResponse;
         if (error instanceof PrincipalHistoryContinuation) {
           return c.json(
             {

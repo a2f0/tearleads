@@ -1,6 +1,9 @@
 import { toFingerprint } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
-import type { RegistrationRequest } from "@tearleads/validators/request";
+import type {
+  KnownTransparencyCheckpoints,
+  RegistrationRequest,
+} from "@tearleads/validators/request";
 import type { RegistrationResponse } from "@tearleads/validators/response";
 import { resolveApiIdentityTrustDomain } from "../../apiIdentityTrustDomain";
 import {
@@ -12,6 +15,7 @@ import {
 import { issueSignInChallenge } from "../../workflows/auth/signInChallenge";
 import { toOrganizationProvisioningResponse } from "../../workflows/organizations/provisionOrganizationResponse";
 import type { ApiServiceRuntime } from "../runtime";
+import { resolveProvisioningTransparencyProof } from "../transparency/objectProofAttachment";
 
 export {
   isDuplicateRegistrationFingerprintError,
@@ -23,6 +27,7 @@ export async function registerUser(
   runtime: ApiServiceRuntime,
   input: RegistrationRequest,
   options: {
+    readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
     readonly sourceIpAddress?: string | null | undefined;
     readonly requestUrl?: string;
   } = {},
@@ -55,9 +60,20 @@ export async function registerUser(
     fingerprint,
   });
 
+  const provisioning = toOrganizationProvisioningResponse(
+    result.userId,
+    result,
+  );
+  const transparencyProof = await resolveProvisioningTransparencyProof(
+    runtime,
+    { includeUserRegistration: true, response: provisioning },
+    { knownCheckpoints: options.knownCheckpoints, postCommit: true },
+  );
+
   return {
-    ...toOrganizationProvisioningResponse(result.userId, result),
+    ...provisioning,
     ...result.commitCheckpoint,
     challenge: challengeHex,
+    ...(transparencyProof === undefined ? {} : { transparencyProof }),
   };
 }

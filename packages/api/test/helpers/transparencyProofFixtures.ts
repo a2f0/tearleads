@@ -2,6 +2,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import {
   computePrincipalStateHash,
   serializeKeyingCanonicalJson,
+  toFingerprint,
 } from "@tearleads/crypto";
 import {
   verifyC2spCosignatureLine,
@@ -13,6 +14,7 @@ import { base64ToBytes } from "@tearleads/encoding";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME } from "@tearleads/validators/request";
 import {
+  isRegistrationResponse,
   type TransparencyCheckpointResponse,
   type TransparencyLogProofBundle,
   TransparencyProofEnvelopeSchema,
@@ -23,7 +25,6 @@ import { createRouteApp } from "../../src/routeApp";
 import { getDefaultApiServiceRuntime } from "../../src/services/runtime";
 import { loadAuthoritativeOrganizationGroupHeads } from "../../src/workflows/organizations/organizationGroupDirectoryValidation";
 import { getPrincipalPolicyForStateWithExecutor } from "../../src/workflows/principals/getCurrentPrincipalPolicy";
-import { withActiveTransparencyLogId } from "../../src/workflows/transparency/activeLog";
 import {
   C2SP_COSIGNATURE_V1_SIG_TYPE,
   computeC2spKeyId,
@@ -35,6 +36,8 @@ import {
   provisionTestTransparencyLog,
   witnessCurrentFrontierForTest,
 } from "../../src/workflows/transparency/sequencerWitness.testFixtures";
+import { createRegistrationRequestBody } from "./api";
+import { authenticate } from "./authenticate";
 import { withGroupMembershipContainerMutations } from "./organizationMembershipGrants";
 import { loadVerifiedPrincipalPolicy } from "./principalPolicy";
 import { signPrincipalStateBundle } from "./principalState";
@@ -42,7 +45,6 @@ import {
   type loadDefaultOrganization,
   signDirectoryPolicySuccessor,
 } from "./principals/compoundPolicyFixtures";
-import { registerAndAuthenticate } from "./registerUser";
 
 export function transparencyAuthHeaders(
   token: string,
@@ -92,11 +94,39 @@ export async function createWitnessedTransparencyRouteApp(
   return { app, provisioned, witness };
 }
 
-export async function registerActorInTransparencyLog(logId: string) {
+export async function registerActorInTransparencyLog(
+  app: ReturnType<typeof createRouteApp>,
+): Promise<TestUser> {
   const actor = createTestUser();
-  await withActiveTransparencyLogId(logId, () =>
-    registerAndAuthenticate(actor),
+  actor.fingerprint = await toFingerprint(actor.signing.signingPublicKey);
+  const body = await createRegistrationRequestBody(
+    actor.signing.signingPublicKey,
+    actor.signing.signingPrivateKey,
+    actor.kem.publicKey,
+    {
+      device: actor.device,
+      onGenesisStateHash: (stateHash) => {
+        actor.userDeviceStateHash = stateHash;
+        actor.userKeyEpoch = 1;
+      },
+      userKeyEpochSecret: actor.userKeyEpochSecret,
+    },
   );
+  const res = await app.request("/auth/register", {
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  if (res.status !== 200) {
+    throw new Error(
+      `registerActorInTransparencyLog failed with ${res.status}: ${await res.text()}`,
+    );
+  }
+  const registered = await res.json();
+  invariant(isRegistrationResponse(registered), "expected register response");
+  actor.userId = registered.userId;
+  actor.rootContainerId = registered.rootContainerId;
+  await authenticate(actor);
   return actor;
 }
 

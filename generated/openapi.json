@@ -1959,6 +1959,9 @@
           },
           "metadataDocument": {
             "$ref": "#/components/schemas/DocumentCreateResponse"
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope"
           }
         },
         "required": [
@@ -1993,6 +1996,9 @@
           },
           "deletedAt": {
             "type": "string"
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope"
           }
         },
         "required": [
@@ -2302,6 +2308,9 @@
           "hasMore": {
             "type": "boolean",
             "description": "True when later epochs remain."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope"
           }
         },
         "required": [
@@ -2877,6 +2886,9 @@
           },
           "updatedAt": {
             "type": "string"
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope"
           }
         },
         "required": [
@@ -3208,6 +3220,9 @@
             "items": {
               "$ref": "#/components/schemas/ContainerMutationResponse"
             }
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope"
           }
         },
         "required": [
@@ -3343,6 +3358,9 @@
           "readModel": {
             "$ref": "#/components/schemas/OrganizationReadModelDelta",
             "description": "The read-model delta a feed read from `readModelCursor` returns once the share lands. Present only when the share stamped the grants lane, that cursor was the head it advanced from, and the caller may read the feed."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope"
           }
         },
         "required": [
@@ -3938,6 +3956,9 @@
             "items": {
               "$ref": "#/components/schemas/ContainerCreateWithMetadataDocumentResponse"
             }
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope"
           },
           "userId": {
             "type": "string"
@@ -12394,6 +12415,9 @@
             "maxItems": 32,
             "minItems": 1,
             "description": "Per-container projection or failure in request order."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope"
           }
         },
         "required": [
@@ -12539,6 +12563,9 @@
             "maxItems": 32,
             "minItems": 1,
             "description": "Per-document projection or failure in request order."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope"
           }
         },
         "required": [
@@ -12983,6 +13010,9 @@
             "items": {
               "$ref": "#/components/schemas/ContainerCreateWithMetadataDocumentResponse"
             }
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope"
           },
           "userId": {
             "type": "string"
@@ -16810,7 +16840,7 @@
               "$ref": "#/components/schemas/TransparencyInclusionProofEntry"
             },
             "maxItems": 1024,
-            "description": "Deduplicated RFC 9162 inclusion proofs for the leaves returned by this response."
+            "description": "Deduplicated RFC 9162 inclusion proofs for up to 1,024 prioritized leaves in this response. On large batches exceeding 1,024 leaves (such as full staged carried-rekey rotations or wide writer-projection batches), primary heads/purge/DEK leaves are always included first and clients may verify any remaining manifest leaves against the same verified `currentCheckpoint` via `GET /transparency/logs/{logId}/proofs/inclusion`."
           },
           "logId": {
             "maxLength": 256,
@@ -16934,14 +16964,14 @@
               "$ref": "#/components/schemas/TransparencyLogProofBundle"
             },
             "maxItems": 64,
-            "description": "Distinct per-log proof bundles covering every required transparency leaf in the response."
+            "description": "Distinct per-log proof bundles covering the prioritized transparency leaves in the response."
           }
         },
         "required": [
           "logs"
         ],
         "additionalProperties": {},
-        "description": "Unified multi-log Gate 3 transparency proof envelope keyed by distinct logId bundles."
+        "description": "Unified multi-log Gate 3 transparency proof envelope keyed by distinct logId bundles (at most 1,024 inline leaf inclusions per log bundle; verify any overflow leaves via `GET /transparency/logs/{logId}/proofs/inclusion`)."
       },
       "TransparencyRedactedEntryResponse": {
         "type": "object",
@@ -19302,7 +19332,7 @@
       "put": {
         "operationId": "auth.deviceState.commit",
         "summary": "Commit the next user device state",
-        "description": "Appends one signed state to the signed-in user's device chain: genesis, which the root identity signs, or a successor that pairs a device, removes one, or rotates the user encryption key. The server verifies the state against the registered root identity and the stored chain, and that the key envelopes and sealed keyring are the ones the state signs. A state that does not extend the current head returns 409; sending the stored head again succeeds without change. One a signer may not make (including device-signed states past the root-reserved headroom) returns 403, rapid commits return 429, and any other invalid state returns 400.",
+        "description": "Appends one signed state to the signed-in user's device chain: genesis, which the root identity signs, or a successor that pairs a device, removes one, or rotates the user encryption key. The server verifies the state against the registered root identity and the stored chain, and that the key envelopes and sealed keyring are the ones the state signs. A state that does not extend the current head returns 409; sending the stored head again succeeds without change, so retrying after a 503 (which may follow a committed write if transparency proof assembly is unavailable) is safe. One a signer may not make (including device-signed states past the root-reserved headroom) returns 403, rapid commits return 429, and any other invalid state returns 400.",
         "tags": [
           "Auth"
         ],
@@ -19641,7 +19671,21 @@
         "tags": [
           "Auth"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -19753,6 +19797,14 @@
           {
             "description": "commitLsn \"0/0\" requires commitLsnMode \"untracked\" in the same response",
             "id": "response.untracked-commit-lsn-mode"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -22717,7 +22769,21 @@
         "tags": [
           "Containers"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -22833,6 +22899,14 @@
           {
             "description": "a container create metadata seed must contain exactly one outgoing update and no container rekeys, and with the metadata document's content-key bundle and target path form a valid document sync that serializes within the document sync request limit",
             "id": "request.container-create-metadata-seed"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -22845,7 +22919,21 @@
         "tags": [
           "Containers"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -22897,6 +22985,16 @@
             },
             "description": "Unauthorized"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -22943,6 +23041,14 @@
           {
             "description": "every cited manifest hash names one bundles entry, every bundles key equals its bundle's manifestHash, and every bundle is cited",
             "id": "response.writer-projection-manifest-bundles"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -22963,6 +23069,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -23073,6 +23192,16 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
+          }
         ]
       }
     },
@@ -23118,6 +23247,19 @@
               "type": "integer"
             },
             "style": "form"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
           }
         ],
         "responses": {
@@ -23211,6 +23353,14 @@
           {
             "description": "a container KEK log page contains at most one sealed keyring",
             "id": "response.container-kek-log-single-keyring"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -23231,6 +23381,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -23346,6 +23509,14 @@
           {
             "description": "a container response keyring is null exactly for container key epoch 1",
             "id": "response.organization-provisioning-container-keyring"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -23366,6 +23537,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -23476,6 +23660,16 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
+          }
         ]
       }
     },
@@ -23495,6 +23689,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -23610,6 +23817,14 @@
           {
             "description": "a container response keyring is null exactly for container key epoch 1",
             "id": "response.organization-provisioning-container-keyring"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -23632,6 +23847,19 @@
               "type": "string"
             },
             "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
           }
         ],
         "requestBody": {
@@ -23745,6 +23973,14 @@
           {
             "description": "a container response keyring is null exactly for container key epoch 1",
             "id": "response.organization-provisioning-container-keyring"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -23777,6 +24013,19 @@
               "type": "string"
             },
             "style": "form"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
           }
         ],
         "requestBody": {
@@ -23894,6 +24143,14 @@
           {
             "description": "read-model lanes match the response organization; grants and memberships are unambiguous; snapshot lanes are complete and contain no deletions",
             "id": "response.organization-read-model-consistency"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -24028,7 +24285,21 @@
         "tags": [
           "Documents"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -24080,6 +24351,16 @@
             },
             "description": "Unauthorized"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -24126,6 +24407,14 @@
           {
             "description": "every cited manifest hash names one bundles entry, every bundles key equals its bundle's manifestHash, and every bundle is cited",
             "id": "response.writer-projection-manifest-bundles"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -29016,7 +29305,21 @@
         "tags": [
           "Organizations"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -29171,6 +29474,14 @@
           {
             "description": "read-model lanes match the response organization; grants and memberships are unambiguous; snapshot lanes are complete and contain no deletions",
             "id": "response.organization-read-model-consistency"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }

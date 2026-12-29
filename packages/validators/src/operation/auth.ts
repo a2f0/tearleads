@@ -45,6 +45,7 @@ import { sha256HexStringSchema } from "../schema";
 import {
   transparencyKnownCheckpointsHeaderRefinement,
   transparencyProofEnvelopeUniqueLogsRefinement,
+  transparencyProofOperationRefinements,
 } from "../transparencyRefinements";
 import { defineJsonOperation, operationFailures } from "./definition";
 
@@ -103,6 +104,7 @@ export const registerOperation = defineJsonOperation({
   ...operationFailures([400, 403, 404, 409, 500, 503], {
     409: RegistrationConflictResponseSchema,
   }),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "auth.register",
   summary: "Register an identity and bootstrap its root state",
   description:
@@ -117,6 +119,7 @@ export const registerOperation = defineJsonOperation({
     ...organizationProvisioningRequestRuntimeRefinements,
     ...organizationProvisioningResponseRuntimeRefinements,
     ...registrationCommitCheckpointRefinements,
+    ...transparencyProofOperationRefinements,
   ],
 });
 

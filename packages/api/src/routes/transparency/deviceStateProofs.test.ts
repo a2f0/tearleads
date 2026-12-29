@@ -23,7 +23,7 @@ describe("Gate 3 Slice 5 device-state transparencyProof serving", () => {
   test("serves Rust-verified proofs across GET chain, GET keys, and PUT commit with 400/503/empty-chain handling", async () => {
     const { app, provisioned, witness } =
       await createWitnessedTransparencyRouteApp("s5-dev", 0x41);
-    const alice = await registerActorInTransparencyLog(provisioned.logId);
+    const alice = await registerActorInTransparencyLog(app);
 
     // Malformed X-Tearleads-Known-Checkpoints fails closed with 400.
     const badRes = await app.request(`/auth/device-states/${alice.userId}`, {
@@ -136,7 +136,7 @@ describe("Gate 3 Slice 5 device-state transparencyProof serving", () => {
     ).toBe(503);
 
     // User with no device chain omits transparencyProof cleanly.
-    const bob = await registerActorInTransparencyLog(provisioned.logId);
+    const bob = await registerActorInTransparencyLog(app);
     await db.delete(userDevices).where(eq(userDevices.userId, bob.userId));
     await db
       .delete(userDeviceStates)

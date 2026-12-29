@@ -220,7 +220,7 @@ describeSchema(
     currentCheckpoint:
       "Latest ML-DSA-87 log-signed checkpoint covering every included leaf in this bundle.",
     inclusions:
-      "Deduplicated RFC 9162 inclusion proofs for the leaves returned by this response.",
+      "Deduplicated RFC 9162 inclusion proofs for up to 1,024 prioritized leaves in this response. On large batches exceeding 1,024 leaves (such as full staged carried-rekey rotations or wide writer-projection batches), primary heads/purge/DEK leaves are always included first and clients may verify any remaining manifest leaves against the same verified `currentCheckpoint` via `GET /transparency/logs/{logId}/proofs/inclusion`.",
     logId: "Authoritative canonical transparency log identifier.",
     witnessConsistencyProof:
       "RFC 9162 consistency proof binding `witnessedCheckpoint` to `currentCheckpoint`.",
@@ -230,8 +230,8 @@ describeSchema(
 
 describeSchema(
   TransparencyProofEnvelopeSchema,
-  "Unified multi-log Gate 3 transparency proof envelope keyed by distinct logId bundles.",
+  "Unified multi-log Gate 3 transparency proof envelope keyed by distinct logId bundles (at most 1,024 inline leaf inclusions per log bundle; verify any overflow leaves via `GET /transparency/logs/{logId}/proofs/inclusion`).",
   {
-    logs: "Distinct per-log proof bundles covering every required transparency leaf in the response.",
+    logs: "Distinct per-log proof bundles covering the prioritized transparency leaves in the response.",
   },
 );

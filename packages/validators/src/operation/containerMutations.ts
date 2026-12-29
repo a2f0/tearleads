@@ -11,6 +11,7 @@ import {
   isContainerCreateWithMetadataDocumentRequest,
   isContainerMutationRequest,
   isContainerRotationRequest,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
   OrganizationReadModelHeldCursorQuerySchema,
 } from "../request";
 import {
@@ -26,6 +27,7 @@ import {
   isContainerRotationResponse,
   isContainerShareResponse,
 } from "../response";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { defineJsonOperation, operationFailures } from "./definition";
 
 const EmptyContainerMutationPathParamsSchema = z.strictObject({});
@@ -59,6 +61,7 @@ export const createContainerWithMetadataDocumentOperation = defineJsonOperation(
     ...operationFailures([400, 401, 402, 403, 404, 409, 500, 503], {
       409: ContainerMutationFailureResponseSchema,
     }),
+    headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
     id: "containers.withMetadataDocument.create",
     summary: "Create a container with its metadata document",
     description:
@@ -70,6 +73,7 @@ export const createContainerWithMetadataDocumentOperation = defineJsonOperation(
     runtimeRefinements: [
       ...containerMutationRuntimeRefinements,
       containerCreateMetadataSeedRefinement,
+      ...transparencyProofOperationRefinements,
     ],
   },
 );
@@ -91,6 +95,7 @@ function defineContainerRotationOperation<
     auth: "session",
     body: ContainerRotationRequestSchema,
     ...containerRotationFailures,
+    headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
     id: input.id,
     summary: input.summary,
     description: input.description,
@@ -98,7 +103,10 @@ function defineContainerRotationOperation<
     params: ContainerMutationPathParamsSchema,
     path: input.path,
     responses: { 200: ContainerRotationResponseSchema },
-    runtimeRefinements: containerMutationRuntimeRefinements,
+    runtimeRefinements: [
+      ...containerMutationRuntimeRefinements,
+      ...transparencyProofOperationRefinements,
+    ],
   });
 }
 
@@ -106,6 +114,7 @@ export const shareContainerOperation = defineJsonOperation({
   auth: "session",
   body: ContainerMutationRequestSchema,
   ...containerMutationFailures,
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "containers.share",
   summary: "Share a container",
   description:
@@ -118,6 +127,7 @@ export const shareContainerOperation = defineJsonOperation({
   runtimeRefinements: [
     ...containerMutationRuntimeRefinements,
     ...organizationReadModelResponseRuntimeRefinements,
+    ...transparencyProofOperationRefinements,
   ],
 });
 
@@ -125,6 +135,7 @@ export const reciteContainerOperation = defineJsonOperation({
   auth: "session",
   body: ContainerReciteRequestSchema,
   ...containerMutationFailures,
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "containers.recite",
   summary: "Re-cite a held container's current ancestor path",
   description:
@@ -133,6 +144,7 @@ export const reciteContainerOperation = defineJsonOperation({
   params: ContainerMutationPathParamsSchema,
   path: "/containers/{containerId}/recite",
   responses: { 200: ContainerReciteResponseSchema },
+  runtimeRefinements: [...transparencyProofOperationRefinements],
 });
 
 export const revokeContainerOperation = defineContainerRotationOperation({
@@ -166,6 +178,7 @@ export const deleteContainerOperation = defineJsonOperation({
     404: ContainerNotFoundErrorResponseSchema,
     409: ContainerMutationFailureResponseSchema,
   }),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "containers.delete",
   summary: "Delete a container",
   description:
@@ -174,6 +187,7 @@ export const deleteContainerOperation = defineJsonOperation({
   params: ContainerMutationPathParamsSchema,
   path: "/containers/{containerId}/delete",
   responses: { 200: ContainerDeleteResponseSchema },
+  runtimeRefinements: [...transparencyProofOperationRefinements],
 });
 
 export const isContainerMutationOperationRequest = isContainerMutationRequest;

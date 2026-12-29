@@ -175,7 +175,7 @@ export type paths = {
         get?: never;
         /**
          * Commit the next user device state
-         * @description Appends one signed state to the signed-in user's device chain: genesis, which the root identity signs, or a successor that pairs a device, removes one, or rotates the user encryption key. The server verifies the state against the registered root identity and the stored chain, and that the key envelopes and sealed keyring are the ones the state signs. A state that does not extend the current head returns 409; sending the stored head again succeeds without change. One a signer may not make (including device-signed states past the root-reserved headroom) returns 403, rapid commits return 429, and any other invalid state returns 400.
+         * @description Appends one signed state to the signed-in user's device chain: genesis, which the root identity signs, or a successor that pairs a device, removes one, or rotates the user encryption key. The server verifies the state against the registered root identity and the stored chain, and that the key envelopes and sealed keyring are the ones the state signs. A state that does not extend the current head returns 409; sending the stored head again succeeds without change, so retrying after a 503 (which may follow a committed write if transparency proof assembly is unavailable) is safe. One a signer may not make (including device-signed states past the root-reserved headroom) returns 403, rapid commits return 429, and any other invalid state returns 400.
          */
         put: operations["auth.deviceState.commit"];
         post?: never;
@@ -2885,6 +2885,7 @@ export type components = {
         ContainerCreateWithMetadataDocumentResponse: {
             container: components["schemas"]["ContainerMutationResponse"];
             metadataDocument: components["schemas"]["DocumentCreateResponse"];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -2901,6 +2902,7 @@ export type components = {
         ContainerDeleteResponse: {
             containerId: string;
             deletedAt: string;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3007,6 +3009,7 @@ export type components = {
             epochs: components["schemas"]["ContainerKekLogEpochResponse"][];
             /** @description True when later epochs remain. */
             hasMore: boolean;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3171,6 +3174,7 @@ export type components = {
             organizationId: string;
             parentId: string | null;
             systemSlot?: string | null;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             updatedAt: string;
         } & {
             [key: string]: unknown;
@@ -3251,6 +3255,7 @@ export type components = {
             organizationId: string;
             parentId: string | null;
             systemSlot?: string | null;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             updatedAt: string;
         } & {
             [key: string]: unknown;
@@ -3282,6 +3287,7 @@ export type components = {
             /** @description The read-model delta a feed read from `readModelCursor` returns once the share lands. Present only when the share stamped the grants lane, that cursor was the head it advanced from, and the caller may read the feed. */
             readModel?: components["schemas"]["OrganizationReadModelDelta"];
             systemSlot?: string | null;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             updatedAt: string;
         } & {
             [key: string]: unknown;
@@ -3479,6 +3485,7 @@ export type components = {
             rosterProfileDocument?: components["schemas"]["DocumentCreateResponse"];
             rosterProfileDocumentId?: string;
             systemContainers: components["schemas"]["ContainerCreateWithMetadataDocumentResponse"][];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             userId: string;
         } & {
             [key: string]: unknown;
@@ -5665,6 +5672,7 @@ export type components = {
                 deletion?: components["schemas"]["ContainerDeletionProofWire"];
                 failure: components["schemas"]["ContainerWriterProjectionBatchFailure"];
             })[];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         };
         /** @description Batch request for up to 32 pure read-only paginated document pulls. */
         QueryDocumentPullsRequest: {
@@ -5703,6 +5711,7 @@ export type components = {
                 documentId: string;
                 failure: components["schemas"]["DocumentWriterProjectionBatchFailure"];
             })[];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         };
         /** @description One detached attachment binding whose encrypted blob remains within the retention grace period, with everything a writer needs to verify and decrypt it. */
         RecoverableBlobAttachmentSummary: {
@@ -5854,6 +5863,7 @@ export type components = {
             rosterProfileDocument?: components["schemas"]["DocumentCreateResponse"];
             rosterProfileDocumentId?: string;
             systemContainers: components["schemas"]["ContainerCreateWithMetadataDocumentResponse"][];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             userId: string;
         } & {
             [key: string]: unknown;
@@ -6798,7 +6808,7 @@ export type components = {
             clientWitnessConsistencyProof: string[];
             /** @description Latest ML-DSA-87 log-signed checkpoint covering every included leaf in this bundle. */
             currentCheckpoint: components["schemas"]["TransparencyCheckpointResponse"];
-            /** @description Deduplicated RFC 9162 inclusion proofs for the leaves returned by this response. */
+            /** @description Deduplicated RFC 9162 inclusion proofs for up to 1,024 prioritized leaves in this response. On large batches exceeding 1,024 leaves (such as full staged carried-rekey rotations or wide writer-projection batches), primary heads/purge/DEK leaves are always included first and clients may verify any remaining manifest leaves against the same verified `currentCheckpoint` via `GET /transparency/logs/{logId}/proofs/inclusion`. */
             inclusions: components["schemas"]["TransparencyInclusionProofEntry"][];
             /** @description Authoritative canonical transparency log identifier. */
             logId: string;
@@ -6830,9 +6840,9 @@ export type components = {
         };
         /** @description One entry in a tenant-scoped transparency monitor page: either full authorized leaf data or an opaque hash. */
         TransparencyMonitorEntryResponse: components["schemas"]["TransparencyVisibleEntryResponse"] | components["schemas"]["TransparencyRedactedEntryResponse"];
-        /** @description Unified multi-log Gate 3 transparency proof envelope keyed by distinct logId bundles. */
+        /** @description Unified multi-log Gate 3 transparency proof envelope keyed by distinct logId bundles (at most 1,024 inline leaf inclusions per log bundle; verify any overflow leaves via `GET /transparency/logs/{logId}/proofs/inclusion`). */
         TransparencyProofEnvelope: {
-            /** @description Distinct per-log proof bundles covering every required transparency leaf in the response. */
+            /** @description Distinct per-log proof bundles covering the prioritized transparency leaves in the response. */
             logs: components["schemas"]["TransparencyLogProofBundle"][];
         } & {
             [key: string]: unknown;
@@ -8236,7 +8246,9 @@ export interface operations {
     "auth.register": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9886,7 +9898,9 @@ export interface operations {
     "containers.delete": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -9987,7 +10001,9 @@ export interface operations {
                 afterKeyEpoch?: number;
                 keyringForEpoch?: number;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -10072,7 +10088,9 @@ export interface operations {
     "containers.move": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -10170,7 +10188,9 @@ export interface operations {
     "containers.recite": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -10268,7 +10288,9 @@ export interface operations {
     "containers.rekey": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -10366,7 +10388,9 @@ export interface operations {
     "containers.revoke": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -10466,7 +10490,9 @@ export interface operations {
             query?: {
                 readModelCursor?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -11069,7 +11095,9 @@ export interface operations {
     "containers.withMetadataDocument.create": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -11165,7 +11193,9 @@ export interface operations {
     "containers.writerProjections.query": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -11209,6 +11239,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -12367,7 +12406,9 @@ export interface operations {
     "documents.writerProjections.query": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -12411,6 +12452,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -12692,7 +12742,9 @@ export interface operations {
     "organizations.create": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
