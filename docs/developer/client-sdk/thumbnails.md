@@ -237,7 +237,7 @@ database change (`null`). Without one, a display shows what it did before:
 | Display | Size | Without a thumbnail |
 | --- | --- | --- |
 | Blob list rows | `small` | A small image's own bytes, else a file-type icon |
-| Explorer, Search, Favorites, and Document Info items (`image` and `pdf` docs) | `small` | A small image's own bytes, else the document kind's icon |
+| Explorer, Search, Favorites, and Document Info items (`image` and `pdf` docs) | `small` | A small raster image's own bytes, else the document kind's icon (SVG `image` documents always show the kind's icon) |
 | Attachment tiles ([`useAttachmentTileUrl`](../../../packages/app/src/document-types/shared/useAttachmentTileUrl.ts)) | `large` | The image the document read for its preview, else an icon |
 | Avatars ([`useAvatarUrls`](../../../packages/app/src/document-types/shared/avatar/useAvatarUrls.ts)) | `small` | A small image's own bytes, else the kind's glyph |
 

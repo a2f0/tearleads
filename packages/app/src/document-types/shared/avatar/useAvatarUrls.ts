@@ -41,7 +41,11 @@ type LoadableAvatar = DocumentAvatarRef & { storageKey: string };
 
 function getLoadableAvatar(entry: AvatarEntry): LoadableAvatar | null {
   const avatar = entry.avatar;
-  if (!avatar?.storageKey || !isBlobThumbnailSourceType(avatar.mimeType)) {
+  if (
+    !avatar?.storageKey ||
+    (!isImageDocumentAttachmentBlob(avatar) &&
+      !isBlobThumbnailSourceType(avatar.mimeType))
+  ) {
     return null;
   }
 
@@ -86,15 +90,19 @@ async function loadAvatarObjectUrl(
 }> {
   try {
     // Without a reader, the original's read starts at once. Only a clean null
-    // response settles an oversized avatar into `awaiting-thumbnail`; a
-    // rejected read leaves the slot clear so a later sync retries.
+    // response settles a thumbnail-capable avatar into `awaiting-thumbnail`; a
+    // rejected read leaves the slot clear so a later sync retries. Non-thumbnail
+    // image avatars (such as SVG gallery photos) skip thumbnail lookup and fall
+    // through to the small-image read directly.
+    const canHaveThumbnail = isBlobThumbnailSourceType(avatar.mimeType);
     let thumbnailReadSucceeded = true;
-    const thumbnail = thumbnails
-      ? await thumbnails.read(avatar.storageKey, "small").catch(() => {
-          thumbnailReadSucceeded = false;
-          return null;
-        })
-      : null;
+    const thumbnail =
+      thumbnails && canHaveThumbnail
+        ? await thumbnails.read(avatar.storageKey, "small").catch(() => {
+            thumbnailReadSucceeded = false;
+            return null;
+          })
+        : null;
     if (thumbnail) {
       return {
         awaitingThumbnail: false,
@@ -106,7 +114,8 @@ async function loadAvatarObjectUrl(
       !isAutomaticBlobPreviewAllowed(avatar)
     ) {
       return {
-        awaitingThumbnail: thumbnails !== null && thumbnailReadSucceeded,
+        awaitingThumbnail:
+          canHaveThumbnail && thumbnails !== null && thumbnailReadSucceeded,
         url: null,
       };
     }
