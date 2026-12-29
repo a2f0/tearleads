@@ -10,9 +10,22 @@ use super::tests::{
     test_signed_checkpoint, verify_w1_quorum,
 };
 use super::{
-    ExpectedTransparencyPin, TransparencyPinAdvanceDecision, VerifiedCandidateWitnessed,
-    decide_transparency_pin_advance,
+    ExpectedTransparencyPin, TransparencyLogPin, TransparencyPinAdvanceDecision,
+    TransparencyPinKind, VerifiedCandidateWitnessed, decide_transparency_pin_advance,
 };
+
+fn expect_commit(
+    existing: Option<&TransparencyLogPin>,
+    expected: &ExpectedTransparencyPin,
+    seen: &tearleads_core::transparency::SignedTransparencyCheckpoint,
+    wit: Option<&tearleads_core::transparency::SignedTransparencyCheckpoint>,
+    now: u64,
+) -> Box<TransparencyLogPin> {
+    match eval_advance(existing, expected, seen, wit, now) {
+        TransparencyPinAdvanceDecision::Commit(pin) => pin,
+        other => panic!("expected Commit, got {other:?}"),
+    }
+}
 
 #[test]
 fn unpinned_far_future_cosignature_is_stripped_and_does_not_poison_quiet_log_refresh() {
@@ -30,15 +43,13 @@ fn unpinned_far_future_cosignature_is_stripped_and_does_not_poison_quiet_log_ref
     seen15.witness_cosignatures.push(junk_cosig.clone());
     poisoned_wit10.witness_cosignatures.push(junk_cosig);
 
-    let TransparencyPinAdvanceDecision::Commit(pin) = eval_advance(
+    let pin = expect_commit(
         None,
         &ExpectedTransparencyPin::default(),
         &seen15,
         Some(&poisoned_wit10),
         1_050,
-    ) else {
-        panic!("expected initial Commit");
-    };
+    );
     // Unverified wire cosignatures on `seen` are stripped before persistence.
     assert_eq!(pin.latest_seen_checkpoint.witness_cosignatures, []);
     let stored_cosigs = &pin
@@ -56,15 +67,13 @@ fn unpinned_far_future_cosignature_is_stripped_and_does_not_poison_quiet_log_ref
 
     // Honest quiet-log refresh at 1500 replaces stored 1000 cleanly without resetting first_seen.
     let honest_wit10 = test_signed_checkpoint(LOG_ID, 10, 0x10, None, UPDATED_AT, Some(1_500));
-    let TransparencyPinAdvanceDecision::Commit(refreshed) = eval_advance(
+    let refreshed = expect_commit(
         Some(&pin),
         &ExpectedTransparencyPin::from_pin(Some(&pin)),
         &seen15,
         Some(&honest_wit10),
         1_500,
-    ) else {
-        panic!("expected quiet-log refresh Commit");
-    };
+    );
     assert_eq!(
         refreshed
             .latest_witnessed_checkpoint
@@ -187,15 +196,13 @@ fn intra_response_seen_vs_witnessed_forks_report_equivocation_not_invalid_input(
     let wit10_fork_map =
         test_signed_checkpoint(LOG_ID, 10, 0x10, Some(0xff), UPDATED_AT, Some(1_000));
 
-    let TransparencyPinAdvanceDecision::Commit(existing_pin) = eval_advance(
+    let existing_pin = expect_commit(
         None,
         &ExpectedTransparencyPin::default(),
         &seen10,
         Some(&wit10_ok),
         1_000,
-    ) else {
-        panic!("expected initial Commit");
-    };
+    );
     let existing_expected = ExpectedTransparencyPin::from_pin(Some(&existing_pin));
 
     for (stored, expected) in [
@@ -258,4 +265,52 @@ fn advance_refuses_tampered_verified_witness_quorum_structs() {
             TransparencyPinAdvanceDecision::InvalidInput(_)
         ));
     }
+}
+
+#[test]
+fn witnessed_ahead_of_seen_still_reports_rollback_or_equivocation_before_invalid_input() {
+    let wit10 = test_signed_checkpoint(LOG_ID, 10, 0x10, Some(0xa0), UPDATED_AT, Some(1_000));
+    let seen12 = test_signed_checkpoint(LOG_ID, 12, 0x12, Some(0xa2), UPDATED_AT, None);
+    let pin = expect_commit(
+        None,
+        &ExpectedTransparencyPin::default(),
+        &seen12,
+        Some(&wit10),
+        1_050,
+    );
+    let expected = ExpectedTransparencyPin::from_pin(Some(&pin));
+
+    // Rolled-back seen=9 paired with unregressed witnessed=10 MUST report Rollback.
+    let seen9 = test_signed_checkpoint(LOG_ID, 9, 0x09, Some(0xa9), UPDATED_AT, None);
+    assert_eq!(
+        eval_advance(Some(&pin), &expected, &seen9, Some(&wit10), 1_100),
+        TransparencyPinAdvanceDecision::Rollback {
+            kind: TransparencyPinKind::Seen,
+            stored_tree_size: 12,
+            candidate_tree_size: 9,
+        }
+    );
+
+    // Forked witnessed=12 paired with seen=11 MUST report Equivocation against pinned seen=12.
+    let seen11 = test_signed_checkpoint(LOG_ID, 11, 0x11, Some(0xa1), UPDATED_AT, None);
+    for forked_wit12 in [
+        test_signed_checkpoint(LOG_ID, 12, 0x99, Some(0xa2), UPDATED_AT, Some(1_100)),
+        test_signed_checkpoint(LOG_ID, 12, 0x12, Some(0xff), UPDATED_AT, Some(1_100)),
+    ] {
+        assert!(
+            matches!(
+                eval_advance(Some(&pin), &expected, &seen11, Some(&forked_wit12), 1_100),
+                TransparencyPinAdvanceDecision::Equivocation { .. }
+            ),
+            "expected Equivocation when witnessed=12 forks pinned seen=12 even with seen=11"
+        );
+    }
+
+    // Without equivocation or rollback, witnessed > seen still refuses as InvalidInput.
+    let seen13 = test_signed_checkpoint(LOG_ID, 13, 0x13, Some(0xa3), UPDATED_AT, None);
+    let wit14 = test_signed_checkpoint(LOG_ID, 14, 0x14, Some(0xa4), UPDATED_AT, Some(1_100));
+    assert!(matches!(
+        eval_advance(Some(&pin), &expected, &seen13, Some(&wit14), 1_100),
+        TransparencyPinAdvanceDecision::InvalidInput(_)
+    ));
 }

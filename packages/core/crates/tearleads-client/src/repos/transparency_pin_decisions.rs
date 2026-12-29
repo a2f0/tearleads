@@ -328,13 +328,17 @@ fn check_candidate_rollback(
 /// 1. Validate candidate checkpoints, verified witness quorum, `expected` pin
 ///    shape, `updated_at`, and `now_unix_seconds`, stripping any unverified
 ///    cosignatures from `candidate_witnessed`.
-/// 2. Refuse equal-`treeSize` `(logRoot, mapRoot)` equivocation against BOTH
-///    `expected` and `existing` (equivocation is never masked as a CAS retry).
+/// 2. Refuse equal-`treeSize` `(logRoot, mapRoot)` equivocation against
+///    `candidate_seen`/`candidate_witnessed`, `expected`, and `existing`
+///    (equivocation is never masked as `InvalidInput` or a CAS retry).
 /// 3. Refuse rollback relative to `expected` (or dropping a pinned witnessed
-///    checkpoint).
-/// 4. Refuse with [`TransparencyPinAdvanceDecision::ConcurrentPinAdvance`] if
+///    checkpoint) before checking `candidate_witnessed <= candidate_seen` so a
+///    rolled-back `seen` paired with an unregressed `witnessed` still reports
+///    `Rollback`.
+/// 4. Refuse malformed `candidate_witnessed.treeSize > candidate_seen.treeSize`.
+/// 5. Refuse with [`TransparencyPinAdvanceDecision::ConcurrentPinAdvance`] if
 ///    `existing` no longer matches `expected`.
-/// 5. Advance pins monotonically (refreshing quiet-log cosignatures in place
+/// 6. Advance pins monotonically (refreshing quiet-log cosignatures in place
 ///    without downgrading the verified `M`-th freshest quorum timestamp) and
 ///    update the bounded unwitnessed queue.
 #[must_use]
@@ -371,6 +375,13 @@ pub fn decide_transparency_pin_advance(
     if let Some(rollback) = check_candidate_rollback(expected, &cand_seen_fp, cand_wit_fp.as_ref())
     {
         return rollback;
+    }
+    if let Some(wit_fp) = &cand_wit_fp
+        && wit_fp.tree_size > cand_seen_fp.tree_size
+    {
+        return TransparencyPinAdvanceDecision::InvalidInput(
+            "candidate witnessed treeSize cannot exceed candidate seen treeSize".to_owned(),
+        );
     }
     if ExpectedTransparencyPin::from_pin(existing) != *expected {
         return TransparencyPinAdvanceDecision::ConcurrentPinAdvance;

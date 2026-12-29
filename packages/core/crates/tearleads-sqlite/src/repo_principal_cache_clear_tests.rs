@@ -18,7 +18,7 @@ const DERIVED_TABLES: [&str; 8] = [
     "principal_policy_bundle_references",
 ];
 
-const SECURITY_ANCHOR_TABLES: [&str; 13] = [
+const SECURITY_ANCHOR_TABLES: [&str; 14] = [
     "principal_policy_checkpoints",
     "principal_grant_retirements",
     "principal_mutation_journal",
@@ -32,6 +32,7 @@ const SECURITY_ANCHOR_TABLES: [&str; 13] = [
     "access_manifest_checkpoints",
     "restored_checkpoints",
     "superseded_container_bindings",
+    "transparency_log_pins",
 ];
 
 const ANCHOR_SEED_SQL: &[&str] = &[
@@ -62,6 +63,8 @@ const ANCHOR_SEED_SQL: &[&str] = &[
        VALUES ('group', 'group-a', 'org-a', 7, 'sh-7')"#,
     r#"INSERT INTO "superseded_container_bindings" (container_id, organization_id, superseded_at)
        VALUES ('ctr-old', 'org-a', '2026-04-01T00:00:00.000Z')"#,
+    r#"INSERT INTO "transparency_log_pins" (log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json, unwitnessed_checkpoints_json, updated_at)
+       VALUES ('transparency.tearleads.com/v1/prod', '{}', NULL, '[]', '2026-04-01T00:00:00.000Z')"#,
 ];
 
 fn count_rows(db: &mut NativeSqliteConnection, table: &str) -> i64 {

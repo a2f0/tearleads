@@ -102,8 +102,8 @@ pub fn parse_signed_transparency_checkpoint(
 ///
 /// # Errors
 ///
-/// Refuses with `invalid_shape`, `invalid_domain`, `hash_mismatch`, or
-/// `signature_mismatch` (including when `json` is non-canonical).
+/// Refuses with `invalid_shape` (including when `json` is non-canonical),
+/// `invalid_domain`, `hash_mismatch`, or `signature_mismatch`.
 pub fn parse_canonical_signed_transparency_checkpoint(
     json: &str,
 ) -> KeyingResult<SignedTransparencyCheckpoint> {

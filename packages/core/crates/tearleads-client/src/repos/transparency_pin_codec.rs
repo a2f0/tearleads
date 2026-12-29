@@ -43,10 +43,10 @@ pub(crate) fn encode_unwitnessed_checkpoint_queue_json(
         .map_err(|_| "failed to encode unwitnessed checkpoint queue")
 }
 
-/// Validates checkpoint-only shape and ordering invariants (`log_id`,
-/// `updated_at`, `seen`, optional `witnessed` with non-empty unique witness
-/// cosignatures, and `witnessed.treeSize <= seen.treeSize`) without checking
-/// equal-size root equivocation or an unwitnessed suffix queue.
+/// Validates checkpoint-only syntactic and binding invariants (`log_id`,
+/// `updated_at`, `seen`, and optional `witnessed` with non-empty unique witness
+/// cosignatures) without checking `witnessed.treeSize <= seen.treeSize`,
+/// equal-size root equivocation, or an unwitnessed suffix queue.
 #[inline(never)]
 pub(crate) fn validate_transparency_pin_checkpoint_shapes(
     log_id: &str,
@@ -71,10 +71,7 @@ pub(crate) fn validate_transparency_pin_checkpoint_shapes(
                 .unsigned
                 .validate()
                 .map_err(|_| "invalid transparency log pin")?;
-            if wit.unsigned.log_id != log_id
-                || wit.unsigned.tree_size > seen.unsigned.tree_size
-                || wit.witness_cosignatures.is_empty()
-            {
+            if wit.unsigned.log_id != log_id || wit.witness_cosignatures.is_empty() {
                 return Err("invalid transparency log pin");
             }
             let mut seen_witness_ids = BTreeSet::new();
@@ -108,6 +105,9 @@ pub(crate) fn validate_transparency_log_pin_fields(
     let (seen_note, witnessed_note) =
         validate_transparency_pin_checkpoint_shapes(log_id, seen, witnessed, updated_at)?;
     if let Some(wit_note) = witnessed_note.as_ref() {
+        if wit_note.tree_size > seen_note.tree_size {
+            return Err("invalid transparency log pin");
+        }
         check_checkpoint_pair_equivocation(&seen_note, wit_note)
             .map_err(|_| "invalid transparency log pin")?;
     }
