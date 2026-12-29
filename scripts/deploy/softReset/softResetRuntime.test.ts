@@ -25,6 +25,15 @@ ${body}
   });
 }
 
+function withRuntimeFixture(run: (f: ReturnType<typeof fixture>) => void) {
+  const f = fixture();
+  try {
+    run(f);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+}
+
 test.each([
   ["none", 1, "failed", "terraform-state"],
   ["SIGHUP", 129, "interrupted", "terraform-state"],
@@ -33,8 +42,7 @@ test.each([
 ] as const)(
   "spawn error with queued signal %s exit=%s status=%s policy=%s retains evidence",
   (signal, code, status, policy) => {
-    const f = fixture();
-    try {
+    withRuntimeFixture((f) => {
       const result = runRuntimeDriver(
         f,
         "spawn-error.ts",
@@ -60,9 +68,7 @@ process.exitCode = await run.finish(success);`,
       expect(
         existsSync(join(f.home, ".local/state/tearleads-soft-reset/prod.lock")),
       ).toBe(true);
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+    });
   },
   10_000,
 );
@@ -73,8 +79,7 @@ test.each([
 ] as const)(
   "localStep failing with %s preservesLock=%s",
   (policy, preservesLock) => {
-    const f = fixture();
-    try {
+    withRuntimeFixture((f) => {
       const result = runRuntimeDriver(
         f,
         "local-policy.ts",
@@ -91,9 +96,7 @@ process.exitCode = await run.finish(false);`,
       expect(result.stderr.toString()).toContain(
         preservesLock ? "Preserved lock:" : "Released lock:",
       );
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+    });
   },
   10_000,
 );
@@ -105,8 +108,7 @@ test.each([
 ] as const)(
   "exec refuses local-build-tail for %s",
   (_label, method, policy, extraEnv) => {
-    const f = fixture();
-    try {
+    withRuntimeFixture((f) => {
       const result = runRuntimeDriver(
         f,
         "tail-guard.ts",
@@ -122,9 +124,44 @@ process.exitCode = await run.finish(false);`,
       expect(result.stderr.toString()).toContain(
         "Terminal failure tails are permitted only for secret-free local bounded commands.",
       );
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+    });
   },
   10_000,
 );
+
+test("local-build-tail strips inherited operator credential env vars before running", () => {
+  withRuntimeFixture((f) => {
+    Object.assign(f.env, {
+      CLOUDFLARE_API_TOKEN: "INHERITED_CF_SECRET_CANARY",
+      PLANETSCALE_SERVICE_TOKEN: "INHERITED_PS_SECRET_CANARY",
+      CARGO_REGISTRY_TOKEN: "INHERITED_CARGO_SECRET_CANARY",
+    });
+    const result = runRuntimeDriver(
+      f,
+      "env-strip.ts",
+      `
+try {
+  await run.localStep("runtime-build", () =>
+    run.exec(
+      [${JSON.stringify(process.execPath)}, "-e", "console.error(JSON.stringify(process.env)); process.exit(1);"],
+      "bounded-command",
+      {},
+      run.root,
+      "local-build-tail",
+    ),
+  );
+} catch (error) { console.error(error instanceof Error ? error.message : String(error)); }
+process.exitCode = await run.finish(false);`,
+    );
+    expect(result.exitCode).toBe(1);
+    const stderr = result.stderr.toString();
+    expect(stderr).toContain("--- stderr tail");
+    for (const canary of [
+      "INHERITED_CF_SECRET_CANARY",
+      "INHERITED_PS_SECRET_CANARY",
+      "INHERITED_CARGO_SECRET_CANARY",
+    ]) {
+      expect(stderr).not.toContain(canary);
+    }
+  });
+}, 10_000);

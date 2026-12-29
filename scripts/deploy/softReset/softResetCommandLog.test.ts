@@ -3,44 +3,79 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  buildLocalTailEnv,
   formatCommandFailure,
   formatCommandSummary,
   readBoundedTail,
 } from "./softResetCommandLog";
 
-test("formatCommandSummary redacts psql SQL while keeping git flags and quoting whitespace", () => {
-  expect(formatCommandSummary(["bun", "run", "build:runtime"])).toBe(
-    "bun run build:runtime",
-  );
-  expect(
-    formatCommandSummary([
-      "git",
-      "-c",
-      "core.fsmonitor=false",
-      "rev-parse",
-      "HEAD",
-    ]),
-  ).toBe("git -c core.fsmonitor=false rev-parse HEAD");
-  expect(
-    formatCommandSummary([
-      "psql",
-      "-X",
-      "-w",
-      "-c",
-      "SELECT count(*) FROM public.users",
-    ]),
-  ).toBe("psql -X -w -c <sql>");
-  expect(
-    formatCommandSummary([
-      "curl",
-      "--write-out",
-      "\n%{http_code}",
-      "https://x",
-    ]),
-  ).toBe('curl --write-out "\\n%{http_code}" https://x');
+test("formatCommandSummary redacts psql SQL and aws endpoints while keeping git flags", () => {
+  const cases: readonly (readonly [readonly string[], string])[] = [
+    [["bun", "run", "build:runtime"], "bun run build:runtime"],
+    [
+      ["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"],
+      "git -c core.fsmonitor=false rev-parse HEAD",
+    ],
+    [
+      ["psql", "-X", "-w", "-c", "SELECT count(*) FROM public.users"],
+      "psql -X -w -c <sql>",
+    ],
+    [
+      [
+        "aws",
+        "--endpoint-url",
+        "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com",
+        "s3api",
+        "list-objects-v2",
+      ],
+      "aws --endpoint-url <endpoint> s3api list-objects-v2",
+    ],
+    [
+      [
+        "aws",
+        "--endpoint-url=https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com",
+        "s3api",
+      ],
+      "aws --endpoint-url=<endpoint> s3api",
+    ],
+    [
+      ["curl", "--write-out", "\n%{http_code}", "https://x"],
+      'curl --write-out "\\n%{http_code}" https://x',
+    ],
+  ];
+  for (const [args, expected] of cases) {
+    expect(formatCommandSummary(args)).toBe(expected);
+  }
   const longSummary = formatCommandSummary(["tool", "a".repeat(200)]);
   expect(longSummary.length).toBe(160);
   expect(longSummary.endsWith("...")).toBe(true);
+});
+
+test("buildLocalTailEnv keeps build vars and strips inherited credentials", () => {
+  const entries: readonly (readonly [string, string])[] = [
+    ["PATH", "/usr/bin"],
+    ["HOME", "/tmp/home"],
+    ["TMPDIR", "/tmp/run"],
+    ["CARGO_HOME", "/tmp/cargo"],
+    ["CARGO_REGISTRY_TOKEN", "SECRET_CARGO_TOKEN"],
+    ["BUN_AUTH_TOKEN", "SECRET_BUN_TOKEN"],
+    ["CLOUDFLARE_API_TOKEN", "SECRET_CF_TOKEN"],
+    ["PLANETSCALE_SERVICE_TOKEN", "SECRET_PS_TOKEN"],
+    ["STRIPE_SECRET_KEY", "SECRET_STRIPE"],
+    ["SENTRY_AUTH_TOKEN", "SECRET_SENTRY"],
+    ["TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES", "2420000"],
+    ["TEARLEADS_TEARDOWN_TIER", "prod"],
+  ];
+  const filtered = buildLocalTailEnv(Object.fromEntries(entries));
+  expect(Object.keys(filtered).sort()).toEqual([
+    "CARGO_HOME",
+    "HOME",
+    "PATH",
+    "TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES",
+    "TMPDIR",
+  ]);
+  const { TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES: budget } = filtered;
+  expect(budget).toBe("2420000");
 });
 
 test("readBoundedTail bounds lines and bytes and strips ANSI escape sequences", () => {
@@ -57,15 +92,12 @@ test("readBoundedTail bounds lines and bytes and strips ANSI escape sequences", 
     expect(readBoundedTail(join(dir, "missing.log")).sizeBytes).toBe(0);
 
     const ansi = join(dir, "ansi.log");
-    writeFileSync(
-      ansi,
-      "\u001b[31merror:\u001b[0m \u001b]0;title\u0007build failed\r\nnext\rline\n",
-    );
+    const ansiInput =
+      "\u001b[31merror:\u001b[0m \u001b]0;title\u0007\u009b32mbuild\u009b0m \u009d0;osc\u009c\u0085failed\r\nnext\rline\n";
+    writeFileSync(ansi, ansiInput);
     expect(readBoundedTail(ansi)).toEqual({
       text: "error: build failed\nnext\nline",
-      sizeBytes: Buffer.byteLength(
-        "\u001b[31merror:\u001b[0m \u001b]0;title\u0007build failed\r\nnext\rline\n",
-      ),
+      sizeBytes: Buffer.byteLength(ansiInput),
       shownLines: 3,
       truncated: false,
     });

@@ -14,6 +14,7 @@ import {
 import { constants, homedir } from "node:os";
 import { join } from "node:path";
 import {
+  buildLocalTailEnv,
   type CommandOutputVisibility,
   formatCommandFailure,
 } from "./softResetCommandLog";
@@ -186,10 +187,14 @@ export class ResetRun {
     const out = openSync(`${prefix}.out`, "wx", 0o600);
     const err = openSync(`${prefix}.err`, "wx", 0o600);
     let code: number | null;
+    const childEnv =
+      visibility === "local-build-tail"
+        ? buildLocalTailEnv(this.env)
+        : { ...this.env, ...extraEnv };
     try {
       const child = spawn(args[0] ?? "", args.slice(1), {
         cwd,
-        env: { ...this.env, ...extraEnv },
+        env: childEnv,
         detached: true,
         stdio: ["ignore", out, err],
       });

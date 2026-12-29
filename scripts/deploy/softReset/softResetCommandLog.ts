@@ -7,6 +7,21 @@ const MAX_TAIL_LINES = 40;
 const MAX_TAIL_BYTES = 4096;
 const MAX_COMMAND_DISPLAY_CHARS = 160;
 
+const LOCAL_BUILD_ENV_ALLOWLIST =
+  /^(?:HOME|PATH|TMPDIR|TEMP|TMP|USER|LOGNAME|SHELL|TERM|LANG|TZ|CI|NO_COLOR|FORCE_COLOR|CC|CXX|AR|RANLIB|SDKROOT|DEVELOPER_DIR|MACOSX_DEPLOYMENT_TARGET|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|ALL_PROXY|http_proxy|https_proxy|no_proxy|all_proxy|SOFT_RESET_FIXTURE|LC_[A-Z0-9_]+|XDG_[A-Z0-9_]+|CARGO_[A-Z0-9_]+|RUST[A-Z0-9_]*|BUN_[A-Z0-9_]+|TURBO_[A-Z0-9_]+|MISE_[A-Z0-9_]+|BINARYEN_[A-Z0-9_]+|CMAKE_[A-Z0-9_]+|PKG_CONFIG_[A-Z0-9_]+|HOMEBREW_[A-Z0-9_]+|TEARLEADS_(?:CORE|WASM|PAGE_WASM|ENGINE_WASM|DEV_ENGINE_WASM)_[A-Z0-9_]+)$/;
+
+const SECRET_ENV_NAME =
+  /(?:TOKEN|SECRET|PASSWORD|PASSWD|KEY|AUTH|CREDENTIAL|COOKIE|SESSION|WEBHOOK|DSN)/i;
+
+export function buildLocalTailEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([key]) =>
+        LOCAL_BUILD_ENV_ALLOWLIST.test(key) && !SECRET_ENV_NAME.test(key),
+    ),
+  );
+}
+
 function statSize(path: string): number {
   try {
     return statSync(path).size;
@@ -29,14 +44,21 @@ function skipOscSequence(text: string, start: number): number {
   let i = start;
   while (i < text.length) {
     const current = text.charCodeAt(i);
-    if (current === 0x07) return i + 1;
+    if (current === 0x07 || current === 0x9c) return i + 1;
     if (current === 0x1b && text.charCodeAt(i + 1) === 0x5c) return i + 2;
     i += 1;
   }
   return i;
 }
 
-function skipAnsiSequence(text: string, index: number): number {
+function skipControlSequence(
+  text: string,
+  index: number,
+  code: number,
+): number {
+  if (code === 0x9b) return skipCsiSequence(text, index + 1);
+  if (code === 0x9d) return skipOscSequence(text, index + 1);
+  if (code !== 0x1b) return -1;
   const next = text.charCodeAt(index + 1);
   if (next === 0x5b) return skipCsiSequence(text, index + 2);
   if (next === 0x5d) return skipOscSequence(text, index + 2);
@@ -44,7 +66,12 @@ function skipAnsiSequence(text: string, index: number): number {
 }
 
 function isPrintableOrWhitespace(code: number): boolean {
-  return code === 0x09 || code === 0x0a || (code >= 0x20 && code !== 0x7f);
+  return (
+    code === 0x09 ||
+    code === 0x0a ||
+    (code >= 0x20 && code < 0x7f) ||
+    code >= 0xa0
+  );
 }
 
 function sanitizeTerminalText(text: string): string {
@@ -52,8 +79,9 @@ function sanitizeTerminalText(text: string): string {
   let i = 0;
   while (i < text.length) {
     const code = text.charCodeAt(i);
-    if (code === 0x1b) {
-      i = skipAnsiSequence(text, i);
+    const afterEscape = skipControlSequence(text, i, code);
+    if (afterEscape !== -1) {
+      i = afterEscape;
       continue;
     }
     if (code === 0x0d) {
@@ -76,16 +104,31 @@ function needsQuoting(value: string): boolean {
   return false;
 }
 
+function redactSensitiveArg(
+  args: readonly string[],
+  index: number,
+  tool: string,
+): string | null {
+  const arg = args[index] ?? "";
+  const previous = index > 0 ? args[index - 1] : undefined;
+  if (tool === "psql" && previous === "-c") return "<sql>";
+  if (tool === "aws" && previous === "--endpoint-url") return "<endpoint>";
+  if (tool === "aws" && arg.startsWith("--endpoint-url="))
+    return "--endpoint-url=<endpoint>";
+  return null;
+}
+
 export function formatCommandSummary(args: readonly string[]): string {
   if (args.length === 0) return "";
-  const isPsql = basename(args[0] ?? "") === "psql";
+  const tool = basename(args[0] ?? "");
   const parts: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i] ?? "";
-    if (isPsql && i > 0 && args[i - 1] === "-c") {
-      parts.push("<sql>");
+    const redacted = redactSensitiveArg(args, i, tool);
+    if (redacted !== null) {
+      parts.push(redacted);
       continue;
     }
+    const arg = args[i] ?? "";
     parts.push(needsQuoting(arg) ? JSON.stringify(arg) : arg);
   }
   const joined = parts.join(" ");

@@ -373,6 +373,8 @@ if (tool.startsWith("run-")) {
       console.log("HTTP/2 200\r\n\r\n\n200");
     } else if (fault("maintenance-missing-header")) {
       console.log("HTTP/2 503\r\n\r\n\n503");
+    } else if (fault("maintenance-wrong-status")) {
+      console.log("HTTP/2 200\r\nx-tearleads-maintenance: reset\r\n\r\n\n200");
     } else {
       console.log(
         "HTTP/2 503\r\nretry-after: 120\r\nx-tearleads-maintenance: reset\r\n\r\n\n503",
