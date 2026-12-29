@@ -1,6 +1,6 @@
 ---
 name: greenfield-reset
-description: Scrub obsolete compatibility paths, ship the changes, then destroy and rebuild Tearleads application infrastructure and release every supported app for the requested environments. Use for an intentional fresh-data environment reset; ordinary Git checkout resets use the reset skill.
+description: Scrub obsolete compatibility paths, ship the changes, then destroy and rebuild Tearleads app infrastructure and release apps for requested environments. Not for Git resets (use reset).
 ---
 
 # Greenfield Reset
@@ -53,7 +53,7 @@ reviewing this skill does not request a reset.
    `~/.local/state/tearleads-soft-reset/*.lock` locks. Capture release manifests,
    store build numbers, signing, Docker, and store access before downtime when
    native/desktop releases are in scope. Resolve concrete blockers (such as
-   stale screenshot provenance via `take-screenshots`) before destroying a
+   stale screenshot provenance via `capture-artifacts`) before destroying a
    healthy environment.
 2. **Scrub and ship.** A greenfield reset is an opportunity to delete transitional
    compatibility scaffolding while data is being wiped anyway. Audit callers and
@@ -75,8 +75,7 @@ reviewing this skill does not request a reset.
      SQLite migration steps.
    - **Backup, keyring, and local-storage bridges:** remove pre-current
      [`BACKUP_FORMAT_VERSION`](../../../packages/client-sdk/src/data/backup/backupConstants.ts)
-     converters, obsolete column bridges in `packages/app/src/providers/db/`
-     (`securityAnchorBackupMerge.ts` and sibling validators, bumping
+     converters, obsolete backup column bridges or validators (bumping
      `BACKUP_FORMAT_VERSION` whenever retiring an older local-schema backup
      shape), legacy OPFS/IndexedDB/keyring key fallbacks, and retired
      key-package import aliases.

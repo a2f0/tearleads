@@ -145,11 +145,11 @@ for (const harness of [".claude", ".agents"]) {
       expect(text.lastIndexOf(reference)).toBeGreaterThan(
         text.indexOf(". Report"),
       );
-      const files = ["SKILL.md", "references/issue-template.md"];
-      // Security intentionally stays Claude-batched versus full-scope .agents.
-      if (harness !== ".agents" || skill !== "protocol-security-audit") {
-        files.push("references/batching.md");
-      }
+      const files = [
+        "SKILL.md",
+        "references/batching.md",
+        "references/issue-template.md",
+      ];
       for (const file of files) {
         const path = `${root}/${directory}/${file}`;
         const content = readFileSync(path, "utf8");
@@ -164,37 +164,3 @@ for (const harness of [".claude", ".agents"]) {
     });
   }
 }
-
-function sectionBetween(text: string, start: string, end?: string): string {
-  const from = text.indexOf(start);
-  if (from < 0) throw new Error(`Missing section ${start}`);
-  const to = end ? text.indexOf(end, from + start.length) : text.length;
-  if (to < 0) throw new Error(`Missing section end ${end}`);
-  return text.slice(from, to).trim();
-}
-
-test("protocol-security-audit keeps severity rubric and bug classes synced across .agents and .claude", () => {
-  const agentsSkill = readFileSync(
-    `${root}/.agents/skills/protocol-security-audit/SKILL.md`,
-    "utf8",
-  );
-  const claudeSkill = readFileSync(
-    `${root}/.claude/skills/protocol-security-audit/SKILL.md`,
-    "utf8",
-  );
-  expect(sectionBetween(agentsSkill, "Severity:", "## 4.")).toBe(
-    sectionBetween(claudeSkill, "Severity:", "## 4."),
-  );
-
-  const agentsBrief = readFileSync(
-    `${root}/.agents/skills/protocol-security-audit/references/auditor-brief.md`,
-    "utf8",
-  );
-  const claudeBrief = readFileSync(
-    `${root}/.claude/skills/protocol-security-audit/references/auditor-brief.md`,
-    "utf8",
-  );
-  expect(
-    sectionBetween(agentsBrief, "## Bug classes to sweep", "## Slices"),
-  ).toBe(sectionBetween(claudeBrief, "## Bug classes to sweep"));
-});

@@ -115,7 +115,7 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
           ? error.message
           : "Website readiness failed; inspect private logs.";
       throw new Error(
-        `${detail}\nWebsite readiness failed. For stale/incomplete provenance use the managed take-screenshots skill before starting a new authorized run.`,
+        `${detail}\nWebsite readiness failed. For stale/incomplete provenance use the managed capture-artifacts skill before starting a new authorized run.`,
       );
     }
   });

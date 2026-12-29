@@ -1,6 +1,6 @@
 ---
 name: protocol-efficiency-audit
-description: Audit the client-sdk ↔ API sync protocol for request amplification, redundant persistence, and avoidable mechanism under a capability-preservation rule, in small resumable batches with measured baselines, independent verification, and a GitHub issue of ranked greenfield proposals. Use for a requested sync-efficiency or protocol-simplification audit, not a single-diff review or a security audit.
+description: Audit client-sdk ↔ API sync for request amplification, redundant persistence, and avoidable mechanism under capability preservation with measured baselines and greenfield proposals.
 ---
 
 # Protocol Efficiency Audit
@@ -137,9 +137,8 @@ inspect bounded excerpts with `bun run agent:logs <path>`.
    same requests in two forms (on 2026-11-29 the bootstrap canary's three
    document queries measured 1,104 or 1,275 request bytes from run to run).
    Run that canary alone with `--samples 5` and record both forms. When a
-   canary and a scaled probe disagree about a request count, the probe is
-   missing a launch step: `perf:reload` reported one request per settled
-   reload for an epoch because it never armed the initial document probe.
+   canary and a scaled probe disagree about a request count, inspect whether
+   the probe skipped an app launch step before suspecting the product.
 4. On the first batch, read `docs/protocol-specification/`,
    `docs/sync/client-sync-ordering.md`, `docs/sync/request-budgets.md`, and the
    "Request costs" section of `docs/developer/principals/current-principal-consumers.md`.

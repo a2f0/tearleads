@@ -22,28 +22,22 @@ makes a proposal Measured.
 | `bun run perf:seed` | One account seeded through the CLI, then recovered by a second process with empty stores, on a deployed tier; saves a structured JSON report and accepts `--cloudflare` for correlated `api.request.cost` logs | `bootstrap-and-session` and `discovery-and-hints`: how long a full recovery takes and, with `--cloudflare`, per-route statements and payload sizes |
 | `bun run perf:canaries` | Requests, body bytes, WebSocket hint frames, and ceiling headroom per phase and endpoint for every app request-volume canary; `--payload-audit` adds pane/field/echo/redelivery/head-reread attribution and `--stacks` adds issuer stacks | Every slice: the [request and byte baseline](#request-and-byte-baselines) |
 | `bun run perf:scenarios` | Requests, `409` conflicts, error codes, wire bytes, and optional API/SQLite/payload captures for every `packages/bob-and-alice` multi-party keying scenario | Multi-party access, revocation, shrink-carry, conflict-retry, and unlink-rotation slices not covered by app canaries |
-| `bun run perf:rotations` | Scaled HTTP requests, `409`s, wire bytes, PostgreSQL traffic, and actor SQLite plans across `--rotations` and `--depth` for group shrinks, revocations, stale-writer repair, fresh-device hydration, and roster-vouched shares | Access-plane, keying, and recovery slices: how keyring and carry-batch traffic grows with rotation history and folder depth |
-| `bun run perf:baselines` | Scaled HTTP/PostgreSQL/SQLite traffic and peak RSS across `--sizes-mb` and `--race` (concurrent peer edit during unlink) for multi-linked document unlink DEK-keyring rotations and fresh-reader sync | Document sync and unlink-rotation slices: keyring rotation overhead, concurrent-edit behavior, and paged reader hydration |
 | `bun run perf:realtime` | Statements, rows, bytes, CPU, and memory per `known_containers` declaration and revalidation pass, by tree size, against a local database | `discovery-and-hints` and `bootstrap-and-session`: what interest declaration costs the hub per declared container |
 | `bun run perf:realtime-contention` | How long other sockets' hints wait while those passes run | `discovery-and-hints` and `bootstrap-and-session`: whether a declaration or revalidation change shortens the hub's stalls |
-| `bun run perf:reload` | Requests by route, settle time, PostgreSQL traffic, and local SQLite statements/plans for a returning client's reload, by account size, against a local database; supports `--ack-delay-ms` and `--peer-edits` | `bootstrap-and-session` and `discovery-and-hints`: which of a reload's requests still grow with the account, under delayed acks or peer edits, at sizes the restart canary does not reach |
-| `bun run perf:hydration` | Requests by route and per folder, the longest run of requests sent one after another (`serialRequests`), the most in flight at once overall and per route, the wall time spent waiting on each route (`waitingMs`), phase times, PostgreSQL traffic, and local SQLite statements/plans for a new device's first pull of the folder tree, by tree size, against a local database; `--latency-ms` adds a fixed wait to every request so requests in series cost time | `bootstrap-and-session` and `discovery-and-hints`: what a device with an empty database pays for each folder before it can list or name one, and whether a change removes round trips or only runs them together. No canary, scenario, or other probe pulls a large tree into an empty database |
 | `bun run perf:inventory` | Static census of API Postgres tables/columns/indexes, client SQLite tables/columns/indexes, OpenAPI operations and unreferenced 2xx response fields, and canary budget ceilings/drift | `api-schema`, `local-schema`, and every slice: one-command baseline inventory and zero-reader leads |
 | `bun run perf:database` | One warm driver exchange through Hyperdrive, against the same statements batched | Turning statements per request into production latency |
 
-`perf:canaries`, `perf:reload`, `perf:hydration`, and the realtime probes are
-local. They write git-ignored reports under the measured checkout's
-`.test_files/performance/`, and all but the canaries need a scratch database;
+`perf:canaries`, `perf:scenarios`, `perf:inventory`, and the realtime probes
+are local. They write git-ignored reports under the measured checkout's
+`.test_files/performance/`, and the realtime probes need a scratch database;
 the audit request authorizes both. Copy every report the audit cites into
 `measurements/`. Seeding a 10,000-folder tree takes over an hour; reuse a
 seeded scratch database with `--reuse` when one exists, and record which.
-`perf:hydration` seeds its tree on every run, without `--reuse`; `perf:sweep`
-runs its 54-folder `--latency-ms 300` tier, and larger `--folders` or
-`--documents-per-folder` tiers can be run by hand at matching flags before and
-after a change. `perf:provision` and `perf:seed`
-create persistent accounts and `perf:database` deploys a temporary Worker on a
-deployed tier, so run them only with the user's approval; otherwise cite the
-latest result and its date.
+Legacy TS-SDK probes (`perf:reload`, `perf:hydration`, `perf:rotations`,
+`perf:baselines`) were retired during the Rust engine cutover (`#3840`).
+`perf:provision` and `perf:seed` create persistent accounts and
+`perf:database` deploys a temporary Worker on a deployed tier, so run them only
+with the user's approval; otherwise cite the latest result and its date.
 
 ## Request and byte baselines
 
@@ -202,9 +196,13 @@ revision and copy its saved JSON and Markdown reports from
 - API tables, columns, and indexes: replayed in migration order across all
   SQL files in `packages/api-shared/drizzle/` (mapped to Drizzle schema
   symbols in `packages/api-shared/src/schema` and `packages/loro/src/server`).
-- Client SQLite tables, columns, and indexes: `sqliteTable(` definitions
-  under `packages/client-sdk/src/data/sqlite/schema` and
-  `packages/app-domain/src/document-projectors`.
+- Client SQLite tables, columns, and indexes: `perf:inventory`'s TypeScript
+  SQLite scanner only covers `packages/app-domain/src/document-projectors`
+  (its legacy `packages/client-sdk/src/data/sqlite/schema` path was removed in
+  the Rust cutover). Read `generated/database/sqlite.json` and the canonical
+  Rust schema tables under
+  `packages/core/crates/tearleads-client/src/schema/tables/` for the complete
+  client census.
 - Canary budget ceilings and, with `--canaries`, measured-vs-ceiling drift.
 
 Supplement the automated census with a manual **Mechanisms** tally: position

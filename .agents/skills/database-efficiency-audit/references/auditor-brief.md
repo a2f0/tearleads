@@ -40,8 +40,9 @@ Four rules bound every proposal:
   table, a route or response shape) is a protocol lead: list it separately
   and do not develop it.
 - Engine parity: an API change works on Postgres and PGlite. A
-  client change respects the SQLite bind budget
-  (packages/client-sdk/src/data/sqlite/sqliteBindBudget.ts).
+  client change respects SQLite's bind-parameter budget (chunk large IN and
+  multi-row queries in packages/core/crates/tearleads-client and
+  packages/client-sdk/src/data/sqlite).
 - Greenfield: schema changes edit the Drizzle definitions and regenerate
   the baseline; no migrations, backfills, dual reads, or flags.
 - Measure before claiming: a saving is a statement capture, a plan, or a

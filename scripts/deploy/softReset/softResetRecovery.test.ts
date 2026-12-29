@@ -25,7 +25,7 @@ test("screenshot/build readiness failure explains recovery before cloud calls an
     const result = f.run();
     expect(result.exitCode).toBe(1);
     const stderr = result.stderr.toString();
-    expect(stderr).toContain("take-screenshots");
+    expect(stderr).toContain("capture-artifacts");
     expect(stderr).toContain("exit code 7");
     expect(stderr).toContain("softResetPreflight.sh prod website");
     expect(stderr).toContain("/private/command-");
@@ -308,7 +308,7 @@ test("SIGINT during local website-readiness preserves the lock and skips screens
     const errText = await stderr;
     expect(errText).toContain("Interrupted; manual recovery required.");
     expect(errText).toContain("do not rerun");
-    expect(errText).not.toContain("take-screenshots");
+    expect(errText).not.toContain("capture-artifacts");
     expect(await stdout).toContain("total\tinterrupted");
   } finally {
     child.kill("SIGKILL");

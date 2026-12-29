@@ -1,14 +1,13 @@
 //! Error types for the Rust imperative sync engine.
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
+use tearleads_client::ports::PortError;
 use tearleads_client::repos::RepoError;
 use tearleads_core::CoreError;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingRefusal;
 use thiserror::Error;
 
-use super::http::json_body::parse_json_body;
 use super::recipient_checkpoints::Recipient;
 use crate::blobs::BlobError;
 use crate::crdt::EngineCrdtError;
@@ -22,6 +21,11 @@ pub use error_types::{
     BlobExceedsHydrationLimitError, HttpStatusError, PreparationExhaustedError,
     SessionActorChangedError, TwoFactorRequiredError,
 };
+
+#[path = "http_error.rs"]
+mod http_error;
+pub(super) use http_error::{classify_http_error, parse_json_response_body, parse_retry_after_ms};
+pub use http_error::{find_header, is_captive_portal_http_response};
 
 #[path = "own_device_fault.rs"]
 mod own_device_fault;
@@ -64,6 +68,19 @@ pub enum SyncError {
     /// Cryptographic keying verifier or ML-DSA-87 obligation refused the artifact.
     #[error("keying verification refused ({:?}): {}", .0.kind, .0.message)]
     Keying(KeyingRefusal),
+    /// Proven transparency rollback, equivocation, or consistency violation whose
+    /// durable `security_incidents` row was already recorded with full evidence;
+    /// ignored by `keying_incident_code` to prevent duplicate empty-evidence rows.
+    #[error("transparency security violation ({:?}): {}", .0.kind, .0.message)]
+    TransparencySecurityViolationRecorded(Box<KeyingRefusal>),
+    /// Non-violation transparency proof refusal (bad signature, missing quorum,
+    /// unpinned log, or missing inclusion); not logged as a security incident.
+    #[error("transparency proof refused ({:?}): {}", .0.kind, .0.message)]
+    TransparencyProofRefused(Box<KeyingRefusal>),
+    /// Witness lag or unwitnessed suffix age exceeded 24h fail-closed ceiling;
+    /// availability outage (transient, never logged as a security incident).
+    #[error("transparency witness freshness expired: {0}")]
+    TransparencyWitnessFreshnessExpired(String),
     /// Low-level cryptographic primitive failure (AEAD, KEM, HKDF, key length, commitment).
     #[error("crypto error: {0}")]
     Crypto(String),
@@ -234,6 +251,7 @@ impl SyncError {
                     | Self::AccountDeleted(_)
                     | Self::AccountSuspended(_)
                     | Self::SessionActorChanged(_)
+                    | Self::TransparencyWitnessFreshnessExpired(_)
             )
             || matches!(
                 self,
@@ -263,7 +281,8 @@ impl SyncError {
             | Self::SignersUnread(_)
             | Self::MembersChanged
             | Self::ReadDeferred(_)
-            | Self::ContainerKekRepairRequired { .. } => true,
+            | Self::ContainerKekRepairRequired { .. }
+            | Self::TransparencyWitnessFreshnessExpired(_) => true,
             Self::HttpStatus(http) => matches!(http.status, 401 | 408 | 429 | 500..=599),
             _ => false,
         }
@@ -290,6 +309,7 @@ impl SyncError {
                     | Self::AccountDeleted(_)
                     | Self::AccountSuspended(_)
                     | Self::SessionActorChanged(_)
+                    | Self::TransparencyWitnessFreshnessExpired(_)
             )
             || matches!(
                 self,
@@ -340,15 +360,6 @@ impl SyncError {
     }
 }
 
-/// Case-insensitive HTTP header lookup.
-#[must_use]
-pub fn find_header<'a>(headers: &'a [HttpHeader], name: &str) -> Option<&'a str> {
-    headers
-        .iter()
-        .find(|h| h.name.eq_ignore_ascii_case(name))
-        .map(|h| h.value.as_str())
-}
-
 impl SyncError {
     /// Out-of-line constructor for borrowed protocol error messages so WASM
     /// call sites do not inline `str::to_owned` allocation and enum layout.
@@ -370,104 +381,6 @@ impl SyncError {
     pub const fn is_http_status(&self, status: u16) -> bool {
         matches!(self, Self::HttpStatus(http) if http.status == status)
     }
-}
-
-pub(super) fn parse_retry_after_ms(headers: &[HttpHeader]) -> Option<u64> {
-    find_header(headers, "retry-after")
-        .and_then(|raw| raw.trim().parse::<u64>().ok())
-        .map(|secs| secs.saturating_mul(1_000))
-}
-
-fn non_json_content_type(headers: &[HttpHeader]) -> Option<&str> {
-    let raw = find_header(headers, "content-type")?;
-    let media_type = raw.split(';').next().unwrap_or("").trim();
-    if media_type.is_empty()
-        || media_type.eq_ignore_ascii_case("application/json")
-        || media_type
-            .len()
-            .checked_sub(5)
-            .and_then(|idx| media_type.get(idx..))
-            .is_some_and(|suffix| suffix.eq_ignore_ascii_case("+json"))
-    {
-        return None;
-    }
-    Some(media_type)
-}
-
-/// Returns `true` when an HTTP response looks like a captive portal (`3xx`
-/// redirect, or a `2xx` response with a non-JSON `Content-Type` and non-JSON
-/// body). Non-JSON `4xx`/`5xx` answers stay status-classified.
-#[must_use]
-pub fn is_captive_portal_http_response(resp: &HttpResponse) -> bool {
-    (300..400).contains(&resp.status)
-        || ((200..300).contains(&resp.status)
-            && non_json_content_type(&resp.headers).is_some()
-            && parse_json_body(&resp.body).is_err())
-}
-
-/// Parses a JSON HTTP response body. When parsing fails on a response carrying
-/// a non-JSON `Content-Type` (such as a captive portal or proxy HTML page),
-/// classifies it as a transient [`PortError::Network`] failure rather than a
-/// server protocol refusal.
-pub(super) fn parse_json_response_body(resp: &HttpResponse) -> Result<Value, SyncError> {
-    match parse_json_body(&resp.body) {
-        Ok(value) => Ok(value),
-        Err(err) => {
-            if let Some(media_type) = non_json_content_type(&resp.headers) {
-                Err(SyncError::Port(PortError::Network(format!(
-                    "unexpected non-JSON response ({media_type})"
-                ))))
-            } else {
-                Err(err)
-            }
-        }
-    }
-}
-
-pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
-    if (300..400).contains(&resp.status) {
-        return SyncError::Port(PortError::Network(format!(
-            "unexpected HTTP {} redirect",
-            resp.status
-        )));
-    }
-    let parsed_body = crate::json_build::parse_json_slice(&resp.body).ok();
-    let code = parsed_body
-        .as_ref()
-        .and_then(|v| v.get("code"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let message = parsed_body
-        .as_ref()
-        .and_then(|v| v.get("error").or_else(|| v.get("message")))
-        .and_then(Value::as_str)
-        .map_or_else(|| format!("HTTP {}", resp.status), str::to_owned);
-    let retry_after_ms = parse_retry_after_ms(&resp.headers);
-
-    #[cfg(feature = "billing")]
-    if resp.status == 402 {
-        let organization_id = parsed_body
-            .as_ref()
-            .and_then(|v| v.get("organizationId"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        return SyncError::payment_required(organization_id, message);
-    }
-    if resp.status == 403 && code.as_deref() == Some("account_deleted") {
-        return SyncError::AccountDeleted(message);
-    }
-    if resp.status == 403 && code.as_deref() == Some("account_suspended") {
-        return SyncError::AccountSuspended(message);
-    }
-    if matches!(
-        (resp.status, code.as_deref()),
-        (401, Some("two_factor_required" | "two_factor_invalid"))
-            | (429, Some("two_factor_locked"))
-    ) {
-        return SyncError::two_factor_required(code.unwrap_or_default(), message, retry_after_ms);
-    }
-
-    SyncError::http_status(resp.status, code, message, retry_after_ms, parsed_body)
 }
 
 #[cfg(test)]

@@ -1,21 +1,20 @@
 ---
 name: protocol-security-audit
-description: Audit the client-sdk ↔ API trust boundary and end-to-end data integrity in all directions in small resumable batches, with independent probe verification, read-only TLA+ model auditing and recommendations, and a GitHub issue report. Use for a requested protocol security, sync-integrity, or data-integrity audit, not a single-diff review.
+description: Audit the client-sdk ↔ API trust boundary, data integrity, and TLA+ models in resumable batches or full mode with probe verification and a GitHub issue report. Not for single-diff reviews.
 ---
 
 # Protocol Security Audit
 
-This batching policy is specific to Claude usage windows. The shared copy in
-`.agents/skills/protocol-security-audit` (used by Codex, Antigravity,
-OpenCode, and Hermes) intentionally retains its full-scope execution flow.
-The three trust and data-integrity invariants (A, B, C), parity definition,
-bug-class checklist, no-brick rule, and severity rubric remain shared across
-both trees.
+Keep byte-identical copies of this skill under
+`.agents/skills/protocol-security-audit/` and
+`.claude/skills/protocol-security-audit/`. It supports resumable batches
+(default) and `full` mode across every harness.
 
 Audit the Tearleads protocol boundary and data-integrity guarantees across
-`packages/client-sdk`, `packages/api`, `packages/crypto`, `packages/validators`,
-`packages/api-client`, `packages/sqlite-worker`, and the backup paths in
-`packages/app`, against three invariants:
+`packages/core` (`tearleads-core`, `tearleads-client`, `tearleads-engine`,
+`tearleads-sqlite`), `packages/client-sdk`, `packages/api`, `packages/crypto`,
+`packages/validators`, `packages/api-client`, `packages/sqlite-worker`, and the
+backup paths in `packages/app`, against three invariants:
 
 - **A. An honest client detects a dishonest API.** Server data that drives
   decryption, recipient wrapping, signing, local deletion or overwrite,
@@ -60,9 +59,11 @@ Every published report includes it, even when counters are unavailable.
   [`references/slices.md`](references/slices.md) or a subsystem.
   Defaults to queuing every slice, processing one batch per invocation.
 - `resume [checkpoint-path]`: continue the saved audit at its pinned revision.
-- `full`: explicitly process the whole requested scope in this invocation.
-  This can still consume a usage window; concurrency limits alone do not save
-  total tokens. Without `full`, stop after the batch even if work remains.
+- `full`: explicitly process the whole requested scope in this invocation
+  (sequential bounded batches, or parallel read-only slice auditors when the
+  active harness supports parallel delegation without tight usage-window
+  limits). Concurrency limits alone do not save total tokens. Without `full`,
+  stop after one batch even if work remains.
 - Optional extra exclusions, such as issue numbers or finding classes.
 - Optional revision. A new audit defaults to committed `HEAD`; resume uses
   the checkpoint's revision, without updating it to the latest branch head.
@@ -147,21 +148,31 @@ instead of loading successful logs.
 ## 2. Run the selected batch
 
 Select one queued work item using `references/batching.md`. For discovery,
-launch one read-only `general-purpose` auditor with the Agent tool, using the
-shared brief from
+launch one read-only `general-purpose` auditor with the harness's subagent tool
+(or audit the selected slice directly in-session using the same brief and
+limits when the harness has no subagent tool), using the shared brief from
 [`references/auditor-brief.md`](references/auditor-brief.md), its bug-class
 list, and only the selected section from
 [`references/slices.md`](references/slices.md). Fill the work limits and
 exact scope, including relevant models. Give it a private directory for notes
 and probes, and the shared formal-log directory separately.
 
-Do not launch all slices, spawn nested auditors, or repeat the auditor's
-searches. Use the Workflow tool only if the user opted into workflows; it does
-not expand the batch budget. The auditor saves probes and logs to disk and
-returns its report as its final message; save that as `report.md` in its
-work-item directory before verifying. Verify candidates within the remaining
-batch budget (step 3), then checkpoint and stop. Only explicit `full` repeats
-batches automatically, still with one auditor at a time.
+Do not launch all slices in a default batch, spawn nested auditors, or repeat
+the auditor's searches. Use the Workflow tool only if the user opted into
+workflows; it does not expand the batch budget. The auditor saves probes and
+logs to disk and returns its report as its final message; save that as
+`report.md` in its work-item directory before verifying. Verify candidates
+within the remaining batch budget (step 3), then checkpoint and stop.
+
+Only explicit `full` processes multiple slices in one invocation: repeat
+bounded batches sequentially, or dispatch parallel read-only subagents (one per
+slice) when the harness supports parallel delegation without usage-window
+limits. When a harness caps children or runs them synchronously (for example,
+Hermes one-shot `hermes -z` allows two delegate children per run through
+`delegation.oneshot_max_children` and returns each `delegate_task` only when
+it finishes), have the launcher raise the cap or group slices per child, and
+record each grouping in the report's coverage as reduced depth for those
+slices; one child covering several slices is not one auditor per slice.
 
 ## 3. Verify every finding
 

@@ -11,10 +11,13 @@ bounds, and their assumptions and mappings to production must also be audited.
 
 ## Audit existing coverage
 
-Read `formal/README.md`, the model index `formal/tla/models.md`, and the
-documentation of every relevant module. Review the actual `.tla` and `.cfg`
-files, registered configurations in `formal/tla/protocol-models.txt`, negative
-controls in `scripts/protocol/protocolNegativeControls.ts`, and trace
+Use the saved baseline from `formal/README.md` and the model index
+`formal/tla/models.md`, and read the documentation of modules assigned to this
+batch. Inventory all models within the requested audit scope in the coverage
+ledger, including those unrelated to a candidate; assign each to one work item
+and queue any that do not fit the current batch. Review the actual `.tla` and
+`.cfg` files, registered configurations in `formal/tla/protocol-models.txt`,
+negative controls in `scripts/protocol/protocolNegativeControls.ts`, and trace
 projections.
 
 - Compare model actions, guards, and assumptions with the production call
@@ -67,12 +70,17 @@ bun run agent:run -- bun run check:no-brick-projection
 bun run agent:run -- bun run check:protocol-projection
 ```
 
-Start these in the background while establishing the baseline, logging each
-command's receipt and exit code to the scratch directory, so results are ready
-before verification and auditors can inspect the retained raw logs instead of
-re-running TLC. Use `bun run agent:logs <path>` for bounded excerpts.
-Take per-configuration generated and distinct state counts and depth from the
-`check:protocol-models` log for the report.
+Run these once per clean audited revision while establishing the baseline,
+logging each command's receipt and exit code to the durable audit directory.
+Copy the retained raw logs there before checkpointing; inspect bounded excerpts
+with `bun run agent:logs <path>`.
+Record running checks in the checkpoint; resumes inspect their status and
+reuse completed results after the validation in
+[`batching.md`](batching.md). Auditors read relevant summaries instead of
+re-running TLC. Keep passing logs out of conversation context. Extract
+per-configuration generated and distinct state counts and depth from the
+`check:protocol-models` log for the final report. A completed suite does not
+mark unread models as reviewed.
 
 Keep logs, TLC metadata, and captured counterexamples outside the checkout. To
 inspect an existing configuration directly, follow

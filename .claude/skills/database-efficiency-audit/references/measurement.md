@@ -20,25 +20,22 @@ revision makes a proposal Measured.
 | --- | --- | --- |
 | `bun run perf:realtime` | Statements, round trips, rows, and bytes per realtime hub interest pass, counted at the PostgreSQL wire of a local database | The hub's container-interest reads (`realtime/containerInterest*`) in `api-access-and-projections`. They never reach `api.request.cost` or the canaries |
 | `bun run perf:realtime-contention` | How long other sockets wait while those passes run | Whether a statement or row saving there also shortens the hub's stalls |
-| `bun run perf:reload` | PostgreSQL traffic and attributed client SQLite statements, mutation-lock waits/holds, and `EXPLAIN QUERY PLAN` flags for one returning client's reload, by account size, against a local database (`--ack-delay-ms`, `--peer-edits`) | `client-sync-persistence` and `api-listings-and-sync-reads`: how a reload's statements on both sides grow with the account |
-| `bun run perf:hydration` | PostgreSQL traffic and attributed client SQLite statements, mutation-lock holds, and `EXPLAIN QUERY PLAN` flags for a new device's first pull of the folder tree into an empty database, by tree size, against a local database | `client-sync-persistence` and `api-access-and-projections`: statements per folder on both sides when nothing is held locally, which no reload, canary, or scenario reaches at size |
 | `bun run perf:scenarios` | Per-scenario API ORM statements (`--statements --param-hash`) and client SQLite statements/lock holds (`--client-statements`) across every `packages/bob-and-alice` multi-party scenario | Access-control, shrink-carry, revocation, purge, and unlink-rotation scenarios that app canaries do not exercise |
-| `bun run perf:rotations` | Scaled local PostgreSQL wire traffic and actor SQLite attribution/`EXPLAIN QUERY PLAN` flags across `--rotations` and `--depth` for group shrinks, revocations, stale-writer repair, and fresh-device hydration | `api-access-and-projections` and `client-sync-persistence`: how statement volume and local plans scale with rotation history |
-| `bun run perf:baselines` | Scaled local PostgreSQL wire traffic, actor SQLite plans, and peak RSS across `--sizes-mb` and `--race` (concurrent peer edit during unlink) for multi-linked unlink DEK-keyring rotations | Document sync and DEK keyring tables: unlink-rotation SQL volume and fresh-reader hydration plans |
 | `bun run perf:plans` | PostgreSQL `EXPLAIN (GENERIC_PLAN, FORMAT JSON)` over top normalized SELECTs from a saved `perf:statements` or `perf:canaries --statements` capture, flagging `Seq Scan`, `Sort`, and `Materialize` nodes | `api-indexes` and every API slice: rapid generic-plan screening against a local migrated scratch database |
 | `bun run perf:inventory` | Static census of API Postgres tables/columns/indexes, client SQLite tables/columns/indexes, left-prefix duplicate index leads, and unreferenced tables/columns | `api-indexes`, `client-indexes`, and every slice: automated schema, index, and zero-reader inventory |
+| `bun run perf:rust-native -- --filter sqlite` | Native `tearleads-sqlite` query latency and heap churn under `tearleads-bench` | Native SQLite hot-query and `rowMode` benchmarks |
 | `bun run perf:database` | One warm driver exchange through Hyperdrive, against the same statements batched in one exchange | Turning a serial round-trip saving into production latency |
 | `bun run perf:provision --cloudflare` / `perf:seed --cloudflare` | Statements, in-transaction statements, payload bytes, and database wait per request on a deployed tier | Production statements per request in `api-auth-and-registration` and recovery flows, beside the PGlite capture |
 
-The realtime probes, `perf:reload`, and `perf:hydration` are local. They
-create a scratch database and write git-ignored reports under the measured
-checkout's `.test_files/performance/`; the audit request authorizes both. Copy
-every report the audit cites into `measurements/`. Seeding a 10,000-folder
-tree takes over an hour; reuse a seeded scratch database with `--reuse` when
-one exists, and record which. `perf:hydration` seeds its tree on every run,
-without `--reuse`; `perf:sweep` runs its 54-folder `--latency-ms 300` tier, and
-larger `--folders`, `--documents-per-folder`, or `--statements` runs can be
-executed by hand at matching flags before and after a change.
+The realtime probes, `perf:canaries`, `perf:scenarios`, `perf:plans`, and
+`perf:inventory` are local. They create scratch databases where needed and
+write git-ignored reports under the measured checkout's
+`.test_files/performance/`; the audit request authorizes both. Copy every
+report the audit cites into `measurements/`. Seeding a 10,000-folder tree for
+`perf:realtime` takes over an hour; reuse a seeded scratch database with
+`--reuse` when one exists, and record which. Legacy TS-SDK probes
+(`perf:reload`, `perf:hydration`, `perf:rotations`, `perf:baselines`) were
+retired during the Rust engine cutover (`#3840`).
 `perf:database` deploys a temporary Worker and `perf:provision` creates
 persistent accounts on a deployed tier, so run them only with the user's
 approval; otherwise cite the latest result and its date.
@@ -59,12 +56,16 @@ revision and copy its saved JSON and Markdown reports into `measurements/`:
   Drizzle schema exports in `packages/api-shared/src/schema` and
   `packages/loro/src/server`, with automated left-prefix duplicate index and
   unreferenced column leads.
-- **Client SQLite tables and indexes:** `sqliteTable(`, `index(`, and
-  `uniqueIndex(` under `packages/client-sdk/src/data/sqlite/schema` and
-  `packages/app-domain/src/document-projectors`, with left-prefix duplicate
-  index and unreferenced column leads. DDL is rendered by `defineSqlTableSchema`
-  in `packages/client-sdk/src/data/sqlite/sqlTableSchema.ts`, which also
-  enforces required columns.
+- **Client SQLite tables and indexes:** `perf:inventory`'s TypeScript SQLite
+  scanner only reads `packages/app-domain/src/document-projectors` (its legacy
+  TS schema path under `packages/client-sdk/src/data/sqlite/schema` no longer
+  exists), so do not treat its empty SDK section as "no leads." Read
+  `generated/database/sqlite.json` alongside the canonical Rust schema tables
+  under `packages/core/crates/tearleads-client/src/schema/tables/` (and
+  `migrations_registry.rs`), where
+  [`ensure_tables`](../../../../packages/core/crates/tearleads-client/src/schema/mod.rs)
+  and `assert_required_columns` in `tearleads-client/src/schema/mod.rs` apply
+  DDL and enforce required columns.
 - **Existing budgets and plans:** non-snapshot tests that call
   [`withDatabaseStatementCounter`](../../../../packages/api-shared/src/adapters/databaseStatementCounter.ts)
   (`rg -l withDatabaseStatementCounter packages/api/src`), API plan tests
@@ -195,36 +196,32 @@ hot path, and disagreement is itself a lead.
 
 ## Statement capture on the client
 
-`@tearleads/client-sdk/sqlite` exports opt-in, zero-overhead-when-unused
-observers (`registerClientSqlStatementObserver` and
-`registerClientSqlMutationObserver`) wired into
+[`sqlObserver.ts`](../../../../packages/client-sdk/src/data/sqlite/observer/sqlObserver.ts)
+exports opt-in, zero-overhead-when-unused observers
+(`observeClientSqlStatements` and `observeClientSqlMutations`) wired into
 [`createExecSql`](../../../../packages/client-sdk/src/data/sqlite/sqlExec.ts)
-(`packages/client-sdk/src/data/sqlite/sqlExec.ts`) and the local database
-mutation-lock queue (`packages/client-sdk/src/data/sqlite/localDatabase.ts`).
-Each statement is still a separate worker message
+(`packages/client-sdk/src/data/sqlite/sqlExec.ts`) and the Rust engine's
+client SQLite observer hook. Each worker statement is still a separate message
 (`packages/sqlite-worker/src/types.ts` has no batch request).
 
 Use the built-in harness hooks to capture client SQLite activity across whole
-canary and reload flows:
+canary and scenario flows:
 
-- **`bun run perf:canaries --client-statements`**: loads
+- **`bun run perf:canaries --client-statements`** and
+  **`bun run perf:scenarios --client-statements`**: load
   `packages/performance/src/statements/clientSqlPreload.ts` (with built-in
-  recursion guards and record caps), records every client SQLite statement
-  (normalized SQL, duration, transaction flag, database tag) and mutation-lock
-  wait/hold duration per canary phase, and summarizes top queries and lock
-  contention in the canary report.
-- **`bun run perf:reload`**: enables the same observer during scaled reloads,
-  reporting top normalized SQLite queries, mutation-lock wait/hold peaks, and
-  automatic `EXPLAIN QUERY PLAN` `SCAN` / `USE TEMP B-TREE` flags on the top
-  SELECTs.
+  recursion guards and record caps), record every client SQLite statement
+  (normalized SQL, duration, transaction flag) and mutation-lock wait/hold
+  duration per phase or scenario, and summarize top queries and lock contention
+  in the report.
 
 For isolated single-operation SDK probes outside the checkout, wrap
 [`createTestExecSql`](../../../../packages/test-utils/src/createTestExecSql.ts)
-in `packages/test-utils/src/createTestExecSql.ts` (as
-`packages/client-sdk/src/data/persistence/principalHistory/principalHistoryStageRetention.plan.test.ts`
-does) or register a temporary observer through `@tearleads/client-sdk/sqlite`.
-Use a fresh executor per measurement when separating first-call schema-ensure
-statements from steady-state work.
+in `packages/test-utils/src/createTestExecSql.ts` or register a temporary
+observer via `observeClientSqlStatements` / `observeClientSqlMutations` in
+`packages/client-sdk/src/data/sqlite/observer/sqlObserver.ts`. Use a fresh
+executor per measurement when separating first-call schema-ensure statements
+from steady-state work.
 
 ## Query plans
 
@@ -258,10 +255,10 @@ proves whether it **does**.
   statement with `db.execute`. PGlite's plans on tiny tables say little about
   scale, so plan tests check the statement shape the index depends on, as
   `packages/api/src/access/read/currentPrincipalHeadsPlan.test.ts` does.
-- **Client SQLite.** Check `perf:reload`'s `EXPLAIN QUERY PLAN` warnings or
-  run `EXPLAIN QUERY PLAN` directly through `createTestExecSql`. A `SCAN` of
-  a growing table or `USE TEMP B-TREE` for an `ORDER BY` marks a missing or
-  mis-ordered index.
+- **Client SQLite.** Run `EXPLAIN QUERY PLAN` directly through
+  `createTestExecSql` (or Rust `tearleads-sqlite` tests). A `SCAN` of a growing
+  table or `USE TEMP B-TREE` for an `ORDER BY` marks a missing or mis-ordered
+  index.
 - **Production statistics.** See `planetscale.md` for `hypopg` and the
   limits of small production data.
 

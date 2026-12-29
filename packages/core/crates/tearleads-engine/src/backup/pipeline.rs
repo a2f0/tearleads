@@ -320,7 +320,7 @@ fn purge_conflict_error<S: StoragePort + ?Sized>(
 }
 
 /// Streams, authenticates, and validates a `.tbu` v19 archive from
-/// `archive_source`, preflights all 7 monotonic security anchors before
+/// `archive_source`, preflights all 9 monotonic security anchors before
 /// touching storage, streams restored attachment blobs via
 /// [`BlobStorePort::write_byte_source`] with streaming staged-key rollback on
 /// any failure, atomically restores SQLite + migrates schema + reconciles

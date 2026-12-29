@@ -1,10 +1,9 @@
 # Client SDK seams
 
 How components inside [`packages/client-sdk`](../../../packages/client-sdk/) meet,
-so each can be read, tested, and changed on its own. Apply these patterns when
-adding a collaborator, extracting a component, or touching a seam. The
-`isolate-sdk-component` skill is the step-by-step workflow; this page is its
-reference.
+so each can be read, tested, and changed on its own. Apply these patterns and
+the [isolation checklist](./client-sdk-seams/boundaries-and-tests.md#isolation-checklist)
+when adding a collaborator, extracting a component, or touching a seam.
 
 ## Vocabulary
 
@@ -39,4 +38,5 @@ reference.
   - [Test tiers](./client-sdk-seams/boundaries-and-tests.md#test-tiers)
   - [Enforcing a boundary](./client-sdk-seams/boundaries-and-tests.md#enforcing-a-boundary)
   - [Making the change](./client-sdk-seams/boundaries-and-tests.md#making-the-change)
+  - [Isolation checklist](./client-sdk-seams/boundaries-and-tests.md#isolation-checklist)
   - [Tests behind ports](./client-sdk-seams/boundaries-and-tests.md#tests-behind-ports)
