@@ -63,19 +63,22 @@ const audioAttachment = makeAttachment(
   "3",
 );
 
-const photoReadFields = [
-  { label: "File Type", value: "image/png" },
-  { label: "Size", value: "420 kB" },
-  { label: "Last Modified", value: "Dec 28, 2026" },
-  { label: "Dimensions", value: "1536 × 1024" },
-];
+const fields = (entries: ReadonlyArray<readonly [string, string]>) =>
+  entries.map(([label, value]) => ({ label, value }));
 
-const pdfReadFields = [
-  { label: "File Type", value: "application/pdf" },
-  { label: "Size", value: "1.2 MB" },
-  { label: "Last Modified", value: "Dec 28, 2026" },
-  { label: "Pages", value: "12" },
-];
+const photoReadFields = fields([
+  ["File Type", "image/png"],
+  ["Size", "420 kB"],
+  ["Last Modified", "Dec 28, 2026"],
+  ["Dimensions", "1536 × 1024"],
+]);
+
+const pdfReadFields = fields([
+  ["File Type", "application/pdf"],
+  ["Size", "1.2 MB"],
+  ["Last Modified", "Dec 28, 2026"],
+  ["Pages", "12"],
+]);
 
 function buildCompactFields(
   overrides: Partial<Parameters<typeof FileDocumentFields>[0]> = {},
@@ -116,39 +119,39 @@ test("formatFileDetailsSummary produces concise scannable lines per file type", 
     ["lease.pdf", pdfReadFields, "PDF · 1.2 MB · 12 pages"],
     [
       "one-page.pdf",
-      [
-        { label: "File Type", value: "application/pdf" },
-        { label: "Size", value: "840 B" },
-        { label: "Pages", value: "1" },
-      ],
+      fields([
+        ["File Type", "application/pdf"],
+        ["Size", "840 B"],
+        ["Pages", "1"],
+      ]),
       "PDF · 840 B · 1 page",
     ],
     ["sunset.png", photoReadFields, "Image · 420 kB · 1536 × 1024"],
     [
       "clip.mp4",
-      [
-        { label: "File Type", value: "video/mp4" },
-        { label: "Size", value: "3.4 MB" },
-        { label: "Duration", value: "0:42" },
-        { label: "Dimensions", value: "1920 × 1080" },
-      ],
+      fields([
+        ["File Type", "video/mp4"],
+        ["Size", "3.4 MB"],
+        ["Duration", "0:42"],
+        ["Dimensions", "1920 × 1080"],
+      ]),
       "Video · 3.4 MB · 0:42",
     ],
     [
       "memo.mp3",
-      [
-        { label: "File Type", value: "audio/mpeg" },
-        { label: "Size", value: "2.1 MB" },
-        { label: "Duration", value: "3:07" },
-      ],
+      fields([
+        ["File Type", "audio/mpeg"],
+        ["Size", "2.1 MB"],
+        ["Duration", "3:07"],
+      ]),
       "Audio · 2.1 MB · 3:07",
     ],
     [
       "notes.txt",
-      [
-        { label: "File Type", value: "text/plain" },
-        { label: "Size", value: "14 kB" },
-      ],
+      fields([
+        ["File Type", "text/plain"],
+        ["Size", "14 kB"],
+      ]),
       "Text · 14 kB",
     ],
     ["", [], null],
@@ -275,77 +278,69 @@ test("entering edit mode auto-expands compact details for renaming and collapses
 test("an unsaved rename draft survives layout rotation and late preview arrival", () => {
   const commits: string[] = [];
   const onCommitFileName = (value: string) => commits.push(value);
-  const view = render(
-    buildCompactFields({
-      compactLayout: true,
-      filePreview: null,
-      isEditing: true,
-      onCommitFileName,
-    }),
-  );
+  const build = (
+    overrides: Partial<Parameters<typeof FileDocumentFields>[0]>,
+  ) => buildCompactFields({ isEditing: true, onCommitFileName, ...overrides });
+  const view = render(build({ compactLayout: true, filePreview: null }));
 
   // Start renaming before the preview bytes finish arriving.
   const initialInput = view.getByLabelText("File Name") as HTMLInputElement;
   fireEvent.change(initialInput, { target: { value: "holiday-sunset.png" } });
   expect(initialInput.value).toBe("holiday-sunset.png");
 
-  // Preview bytes arrive mid-edit (switches from inline to drawer branch).
-  view.rerender(
-    buildCompactFields({
-      compactLayout: true,
-      isEditing: true,
-      onCommitFileName,
-    }),
+  // Preview bytes arrive mid-edit, then phone rotates past 760px.
+  view.rerender(build({ compactLayout: true }));
+  expect((view.getByLabelText("File Name") as HTMLInputElement).value).toBe(
+    "holiday-sunset.png",
   );
-  const drawerInput = view.getByLabelText("File Name") as HTMLInputElement;
-  expect(drawerInput.value).toBe("holiday-sunset.png");
-
-  // Phone rotates past 760px into tablet layout (switches back out of drawer).
-  view.rerender(
-    buildCompactFields({
-      compactLayout: false,
-      isEditing: true,
-      onCommitFileName,
-    }),
+  view.rerender(build({ compactLayout: false }));
+  expect((view.getByLabelText("File Name") as HTMLInputElement).value).toBe(
+    "holiday-sunset.png",
   );
-  const wideInput = view.getByLabelText("File Name") as HTMLInputElement;
-  expect(wideInput.value).toBe("holiday-sunset.png");
 
-  fireEvent.blur(wideInput);
+  // Tapping Done after a layout remount (no blur fired) commits once.
+  view.rerender(build({ compactLayout: false, isEditing: false }));
   expect(commits).toEqual(["holiday-sunset.png"]);
+
+  // A blur followed by Done commits exactly once (no double commit).
+  commits.length = 0;
+  view.rerender(build({ compactLayout: true, fileName: "holiday-sunset.png" }));
+  const nextInput = view.getByLabelText("File Name") as HTMLInputElement;
+  fireEvent.change(nextInput, { target: { value: "final-sunset.png" } });
+  fireEvent.blur(nextInput);
+  view.rerender(
+    build({
+      compactLayout: true,
+      fileName: "holiday-sunset.png",
+      isEditing: false,
+    }),
+  );
+  expect(commits).toEqual(["final-sunset.png"]);
 });
 
 test("manually expanded compact details stay open after editing and collapse on document switch", () => {
   const first = {} as DocumentStore;
   const second = {} as DocumentStore;
-  const view = render(
-    <DocumentContext.Provider value={first}>
-      {buildCompactFields()}
-    </DocumentContext.Provider>,
+  const renderIn = (
+    store: DocumentStore,
+    overrides?: Partial<Parameters<typeof FileDocumentFields>[0]>,
+  ) => (
+    <DocumentContext.Provider value={store}>
+      {buildCompactFields(overrides)}
+    </DocumentContext.Provider>
   );
+  const view = render(renderIn(first));
   const toggle = view.getByRole("button", { name: /Details/u });
   fireEvent.click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
   // Entering and leaving edit keeps a manually opened drawer open.
-  view.rerender(
-    <DocumentContext.Provider value={first}>
-      {buildCompactFields({ isEditing: true })}
-    </DocumentContext.Provider>,
-  );
-  view.rerender(
-    <DocumentContext.Provider value={first}>
-      {buildCompactFields({ isEditing: false })}
-    </DocumentContext.Provider>,
-  );
+  view.rerender(renderIn(first, { isEditing: true }));
+  view.rerender(renderIn(first, { isEditing: false }));
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
   // Switching to another document resets the drawer to collapsed.
-  view.rerender(
-    <DocumentContext.Provider value={second}>
-      {buildCompactFields({ fileName: "other.png" })}
-    </DocumentContext.Provider>,
-  );
+  view.rerender(renderIn(second, { fileName: "other.png" }));
   expect(
     view
       .getByRole("button", { name: /Details/u })
@@ -467,13 +462,15 @@ test("FileDocument exposes DOM Find only for text previews, not photos", async (
   cleanup();
 
   // A text preview registers DOM Find so the user can search its text.
-  const textView = renderDoc({
-    byteLength: bytes.byteLength,
-    contentSha256: "4".repeat(64),
-    mimeType: "text/plain",
-    name: "notes.txt",
-    slotId: "text-slot",
-  });
+  const textView = renderDoc(
+    makeAttachment(
+      "text-slot",
+      "notes.txt",
+      "text/plain",
+      bytes.byteLength,
+      "4",
+    ),
+  );
   await waitFor(() =>
     expect(textView.getByRole("button", { name: "Find" })).toBeTruthy(),
   );

@@ -3,9 +3,9 @@ export type FileDocumentDetailsDrawerState =
   | { readonly openedForEdit: boolean; readonly status: "expanded" };
 
 export type FileDocumentDetailsDrawerEvent =
-  | { readonly type: "toggled" }
   | { readonly type: "editing-started" }
   | { readonly type: "editing-ended" }
+  | { readonly type: "toggled" }
   | { readonly type: "document-switched" };
 
 const COLLAPSED_DRAWER: FileDocumentDetailsDrawerState = {
@@ -33,20 +33,20 @@ export function transitionFileDocumentDetailsDrawer(
   state: FileDocumentDetailsDrawerState,
   event: FileDocumentDetailsDrawerEvent,
 ): FileDocumentDetailsDrawerState {
-  if (event.type === "document-switched") {
-    return state.status === "collapsed" ? state : COLLAPSED_DRAWER;
+  switch (event.type) {
+    case "editing-started":
+      return state.status === "expanded"
+        ? state
+        : { openedForEdit: true, status: "expanded" };
+    case "editing-ended":
+      return state.status === "expanded" && state.openedForEdit
+        ? COLLAPSED_DRAWER
+        : state;
+    case "toggled":
+      return state.status === "expanded"
+        ? COLLAPSED_DRAWER
+        : { openedForEdit: false, status: "expanded" };
+    case "document-switched":
+      return state.status === "collapsed" ? state : COLLAPSED_DRAWER;
   }
-  if (event.type === "toggled") {
-    return state.status === "expanded"
-      ? COLLAPSED_DRAWER
-      : { openedForEdit: false, status: "expanded" };
-  }
-  if (event.type === "editing-started") {
-    return state.status === "expanded"
-      ? state
-      : { openedForEdit: true, status: "expanded" };
-  }
-  return state.status === "expanded" && state.openedForEdit
-    ? COLLAPSED_DRAWER
-    : state;
 }

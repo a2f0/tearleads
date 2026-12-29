@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useReducer,
+  useRef,
   useState,
 } from "react";
 import { MiniAppInput } from "../../components/mini-app/MiniAppLayout";
@@ -52,7 +53,9 @@ interface FileNameDraft {
 // Holds the in-progress rename in FileDocumentDetailsSection so rotating a
 // phone (flipping `compact`) or receiving preview bytes mid-edit (flipping
 // `hasPreview`) does not lose an uncommitted draft when the row moves between
-// the compact drawer and the inline layout.
+// the compact drawer and the inline layout. Also commits a dirty draft when
+// exiting edit mode so tapping Done after an unfocused remount never drops it,
+// while tracking the last committed value to prevent double commits.
 function useFileNameDraft(params: {
   readonly disabled: boolean;
   readonly isEditing: boolean;
@@ -62,26 +65,67 @@ function useFileNameDraft(params: {
   const { disabled, isEditing, onCommit, value } = params;
   const activeDocument = useContext(DocumentContext);
   const [localValue, setLocalValue] = useState(value);
-  // Re-sync on toggle and document switch so re-entering edit always opens on
-  // the canonical name (and a reverted empty edit does not linger).
-  useEffect(() => {
-    setLocalValue(value);
-  }, [activeDocument, value, isEditing]);
+  const draftRef = useRef(value);
+  const committedRef = useRef(value);
+  const disabledRef = useRef(disabled);
+  const onCommitRef = useRef(onCommit);
+  const prevDocumentRef = useRef(activeDocument);
+  const prevIsEditingRef = useRef(isEditing);
+  const prevValueRef = useRef(value);
 
-  const commit = useCallback(() => {
-    const trimmed = localValue.trim();
+  disabledRef.current = disabled;
+  onCommitRef.current = onCommit;
+
+  const updateLocal = useCallback((next: string) => {
+    draftRef.current = next;
+    setLocalValue(next);
+  }, []);
+
+  const commitDraft = useCallback(() => {
+    const trimmed = draftRef.current.trim();
     // A file must keep a name: an empty/whitespace rename reverts rather than
     // wiping the title to the "Untitled file" fallback.
-    if (!disabled && trimmed !== "" && trimmed !== value) {
-      onCommit(trimmed);
-    } else {
-      setLocalValue(value);
+    if (
+      !disabledRef.current &&
+      trimmed !== "" &&
+      trimmed !== committedRef.current
+    ) {
+      committedRef.current = trimmed;
+      updateLocal(trimmed);
+      onCommitRef.current(trimmed);
+      return;
     }
-  }, [disabled, localValue, onCommit, value]);
+    updateLocal(committedRef.current);
+  }, [updateLocal]);
+
+  useEffect(() => {
+    const documentChanged = !Object.is(prevDocumentRef.current, activeDocument);
+    const exitedEditing = prevIsEditingRef.current && !isEditing;
+    const enteredEditing = !prevIsEditingRef.current && isEditing;
+    const valueChanged = prevValueRef.current !== value;
+
+    prevDocumentRef.current = activeDocument;
+    prevIsEditingRef.current = isEditing;
+    prevValueRef.current = value;
+
+    if (documentChanged) {
+      committedRef.current = value;
+      updateLocal(value);
+      return;
+    }
+    if (exitedEditing) {
+      commitDraft();
+      return;
+    }
+    if (valueChanged || enteredEditing) {
+      committedRef.current = value;
+      updateLocal(value);
+    }
+  }, [activeDocument, commitDraft, isEditing, updateLocal, value]);
 
   return {
-    onChange: setLocalValue,
-    onCommit: commit,
+    onChange: updateLocal,
+    onCommit: commitDraft,
     value: localValue,
   };
 }

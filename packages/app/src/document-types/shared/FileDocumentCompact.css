@@ -108,8 +108,9 @@
 
 /* Compact metadata grid inside the expanded drawer and on no-preview mobile
    files: two columns fit on a phone so four short fields land in two rows
-   instead of a tall single-column blob-browser wall. */
-.file-document-metadata--compact {
+   instead of a tall single-column blob-browser wall. Chained with the base
+   class so it outranks FileDocument.css regardless of import order. */
+.file-document-metadata.file-document-metadata--compact {
   gap: var(--space-xs) var(--space-sm);
   grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
 }
