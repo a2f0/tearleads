@@ -21,6 +21,7 @@ export function fixture(tier: "prod" | "staging" = "prod") {
     PATH: `${bin}:/usr/bin:/bin`,
     TMPDIR: root,
     SOFT_RESET_FIXTURE: root,
+    SOFT_RESET_FIXTURE_API_DIR: join(import.meta.dir, "../../../packages/api"),
     LANG: "en_US.UTF-8",
   };
   for (const path of [home, repo, bin]) mkdirSync(path);

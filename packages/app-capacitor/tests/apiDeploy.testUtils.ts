@@ -41,7 +41,7 @@ export async function deployFixture(
     "packages/api/src/billing/returnOrigins.ts",
     "packages/api/src/apiTransparencyLogId.ts",
     "packages/api/src/workflows/transparency/c2spNote.ts",
-    "packages/api/src/workflows/transparency/config.ts",
+    "packages/api/src/workflows/transparency/configValidation.ts",
   ]);
   await chmod(script, 0o755);
   await mkdir(resolve(root, "packages/api-cli"), { recursive: true });

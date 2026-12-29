@@ -351,11 +351,15 @@ async function witnessSingleSweepLog(input: {
   readonly now?: Date | undefined;
   readonly policy: TransparencyLogWitnessPolicyConfig | undefined;
   readonly report?: TransparencyFailureReporter | undefined;
+  readonly status: string;
 }): Promise<
   "failed" | "quiet_refresh" | "skipped" | "skipped_pq_only" | "witnessed"
 > {
   if (input.c2spLogVkey === null && input.policy === undefined) {
     return "skipped_pq_only";
+  }
+  if (input.policy === undefined && input.status === "frozen") {
+    return "skipped";
   }
   if (input.policy === undefined) {
     const error = new Error(
@@ -436,6 +440,7 @@ export async function runTransparencyWitnessSweep(
     .select({
       c2spLogVkey: transparencyLogs.c2spLogVkey,
       logId: transparencyLogs.logId,
+      status: transparencyLogs.status,
     })
     .from(transparencyLogs)
     .where(whereClause)
@@ -455,6 +460,7 @@ export async function runTransparencyWitnessSweep(
       now: input.now,
       policy: input.policiesByLogId.get(log.logId),
       report: input.report,
+      status: log.status,
     });
     if (result === "skipped_pq_only") skippedPqOnly += 1;
     else if (result === "failed") failed += 1;

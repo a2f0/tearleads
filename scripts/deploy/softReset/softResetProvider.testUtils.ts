@@ -484,8 +484,9 @@ if (tool.startsWith("run-")) {
   args[0] === "-e" &&
   args[1]?.includes("validateTransparencyEnvConfig")
 ) {
+  const { SOFT_RESET_FIXTURE_API_DIR } = process.env;
   const result = Bun.spawnSync([process.execPath, ...args], {
-    cwd: join(import.meta.dir, "../../../packages/api"),
+    cwd: SOFT_RESET_FIXTURE_API_DIR ?? join(root, "repo/packages/api"),
     env: process.env,
     stdio: ["ignore", "inherit", "inherit"],
   });

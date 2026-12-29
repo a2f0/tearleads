@@ -53,7 +53,7 @@
         "$TURBO_ROOT$/packages/api/src/apiTransparencyLogId.ts",
         "$TURBO_ROOT$/packages/api/src/billing/returnOrigins.ts",
         "$TURBO_ROOT$/packages/api/src/workflows/transparency/c2spNote.ts",
-        "$TURBO_ROOT$/packages/api/src/workflows/transparency/config.ts",
+        "$TURBO_ROOT$/packages/api/src/workflows/transparency/configValidation.ts",
         "$TURBO_ROOT$/packages/api-cli/scripts/**",
         "$TURBO_ROOT$/packages/website/scripts/**",
         "$TURBO_ROOT$/packages/website/wrangler.jsonc",

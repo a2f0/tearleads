@@ -13,13 +13,21 @@ import {
   deriveC2spLogVkeyFromSeed,
   reconstructC2spSignedNote,
 } from "./c2spNote";
+import { readTransparencySigningConfigFromEnv } from "./config";
+import { enqueuePendingTransparencyLeaves } from "./pendingQueue";
 import {
   ensureActiveTransparencyLog,
   ensureActiveTransparencyLogFromEnv,
   freezeActiveTransparencyLogs,
 } from "./provisionActiveLog";
-import { createTestEd25519KeyPair } from "./sequencerWitness.testFixtures";
+import { runGetTransparencyCheckpointWorkflow } from "./readLog";
+import {
+  createTestEd25519KeyPair,
+  testDocManifestLeaf,
+} from "./sequencerWitness.testFixtures";
+import { runTransparencySequenceAndSignSweep } from "./sequenceSweep";
 import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
+import { runTransparencyWitnessSweep } from "./witnessing";
 
 function makeSigningEnv(input: {
   readonly c2spSeedByte?: number | undefined;
@@ -148,7 +156,7 @@ describe("ensureActiveTransparencyLog", () => {
     });
   });
 
-  test("freezeActiveTransparencyLogs freezes active rows so opt-out prevents silent re-enablement", async () => {
+  test("freezeActiveTransparencyLogs drains and signs queued leaves, skips witness alerts on frozen opt-out, and alerts on stranded pending rows", async () => {
     await withFreshMigratedDb(async (isolatedDb) => {
       const logId = "transparency.tearleads.com/v1/test/opt-out";
       const env = makeSigningEnv({
@@ -157,10 +165,61 @@ describe("ensureActiveTransparencyLog", () => {
         mlDsaSeedByte: 0x76,
       });
       await ensureActiveTransparencyLogFromEnv(isolatedDb, env);
-      expect(await freezeActiveTransparencyLogs(isolatedDb)).toEqual([logId]);
+      const orgId = crypto.randomUUID();
+      const docId = crypto.randomUUID();
+      await enqueuePendingTransparencyLeaves(isolatedDb, {
+        leaves: [
+          testDocManifestLeaf({ docId, epoch: 1, hashLabel: "frz-1", orgId }),
+        ],
+        logId,
+      });
+
+      const signingConfigs = readTransparencySigningConfigFromEnv(env);
+      expect(
+        await freezeActiveTransparencyLogs(isolatedDb, { signingConfigs }),
+      ).toEqual([logId]);
+
+      const cp = await runGetTransparencyCheckpointWorkflow(isolatedDb, logId);
+      expect(cp.sequencedTreeSize).toBe(1);
+      expect(cp.signedTreeSize).toBe(1);
+
       await expect(
         ensureActiveTransparencyLogFromEnv(isolatedDb, env),
       ).rejects.toThrow("status 'frozen'");
+
+      // Frozen log without a configured witness policy does not fail the sweep.
+      const witnessSweep = await runTransparencyWitnessSweep(isolatedDb, {
+        logIds: [logId],
+        policiesByLogId: new Map(),
+      });
+      expect(witnessSweep.failed).toBe(0);
+
+      // A leaf queued after freezing is reported as a sweep failure instead of
+      // being silently ignored.
+      await enqueuePendingTransparencyLeaves(isolatedDb, {
+        leaves: [
+          testDocManifestLeaf({
+            docId,
+            epoch: 2,
+            hashLabel: "frz-2",
+            orgId,
+            prevHashLabel: "frz-1",
+          }),
+        ],
+        logId,
+      });
+      const reported: string[] = [];
+      const seqSweep = await runTransparencySequenceAndSignSweep(isolatedDb, {
+        logIds: [logId],
+        report: (error) => {
+          reported.push(error instanceof Error ? error.message : String(error));
+        },
+        signingKeysByLogId: signingConfigs,
+      });
+      expect(seqSweep.failed).toBe(1);
+      expect(reported.some((m) => m.includes("stranded pending leaves"))).toBe(
+        true,
+      );
     });
   });
 

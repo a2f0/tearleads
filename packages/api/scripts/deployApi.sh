@@ -89,7 +89,7 @@ if [[ -n "${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}${TRANSPARENCY_WITNESS_CONFIG
     TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
     TRANSPARENCY_ACTIVE_LOG_ID="${TRANSPARENCY_ACTIVE_LOG_ID:-}" \
     bun -e '
-      import { validateTransparencyEnvConfig } from "./src/workflows/transparency/config";
+      import { validateTransparencyEnvConfig } from "./src/workflows/transparency/configValidation";
       validateTransparencyEnvConfig(process.env);
     ')
 fi
@@ -242,7 +242,8 @@ echo "Running $TIER database migrations..."
     export TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}"
     (cd "$API_DIR" && bun scripts/ensureTransparencyLog.ts)
   elif [[ "${TRANSPARENCY_ACTIVE_LOG_ID_RESET:-}" == 1 ]]; then
-    echo "Freezing any active $TIER transparency log rows..."
+    echo "Draining and freezing any active $TIER transparency log rows..."
+    export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}"
     (cd "$API_DIR" && bun scripts/ensureTransparencyLog.ts --freeze-active)
   fi
 )

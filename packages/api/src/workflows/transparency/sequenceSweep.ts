@@ -1,10 +1,11 @@
 import type { ApiDatabase } from "@tearleads/api-shared/postgres";
 import {
   type TransparencyStoredCheckpoint,
+  transparencyLogPendingLeaves,
   transparencyLogs,
 } from "@tearleads/api-shared/schema";
 import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
-import { and, asc, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import {
   type SignCheckpointFn,
   sequenceAndSignTransparencyLog,
@@ -23,6 +24,32 @@ export interface TransparencySequenceSweepSummary {
   readonly quarantinedLeaves: number;
   readonly sequencedLeaves: number;
   readonly signedLogs: number;
+}
+
+async function checkFrozenLogStrandedPending(input: {
+  readonly db: ApiDatabase;
+  readonly logId: string;
+  readonly report?: SequenceFailureReporter | undefined;
+}): Promise<number> {
+  const [stranded] = await input.db
+    .select({ pendingSeq: transparencyLogPendingLeaves.pendingSeq })
+    .from(transparencyLogPendingLeaves)
+    .where(
+      and(
+        eq(transparencyLogPendingLeaves.logId, input.logId),
+        eq(transparencyLogPendingLeaves.status, "pending"),
+      ),
+    )
+    .limit(1);
+  if (!stranded) {
+    return 0;
+  }
+  const error = new Error(
+    `Frozen transparency log '${input.logId}' has stranded pending leaves starting at pendingSeq=${stranded.pendingSeq}`,
+  );
+  console.error(`[transparency.sequence] ${error.message}`);
+  input.report?.(error, "transparency.sequence");
+  return 1;
 }
 
 async function runSequenceSweepForLog(input: {
@@ -48,12 +75,20 @@ async function runSequenceSweepForLog(input: {
   readonly signedLogs: number;
 }> {
   const { log } = input;
+  const strandedFailures =
+    log.status === "frozen"
+      ? await checkFrozenLogStrandedPending({
+          db: input.db,
+          logId: log.logId,
+          report: input.report,
+        })
+      : 0;
   const needsSigning =
     log.sequencedTreeSize > log.signedTreeSize ||
     (log.signedTreeSize === 0 && log.signedCheckpoint === null);
   if (log.status === "frozen" && !needsSigning) {
     return {
-      failed: 0,
+      failed: strandedFailures,
       quarantinedLeaves: 0,
       sequencedLeaves: 0,
       signedLogs: 0,
@@ -66,7 +101,7 @@ async function runSequenceSweepForLog(input: {
     console.error(`[transparency.sequence] ${error.message}`);
     input.report?.(error, "transparency.sequence");
     return {
-      failed: 1,
+      failed: strandedFailures + 1,
       quarantinedLeaves: 0,
       sequencedLeaves: 0,
       signedLogs: 0,
@@ -85,7 +120,7 @@ async function runSequenceSweepForLog(input: {
       totals,
     });
     return {
-      failed: outcome.quarantinedEvents.length,
+      failed: strandedFailures + outcome.quarantinedEvents.length,
       quarantinedLeaves: outcome.quarantinedEvents.length,
       sequencedLeaves: outcome.sequencedCount,
       signedLogs: outcome.signResult.status === "signed" ? 1 : 0,
@@ -94,7 +129,7 @@ async function runSequenceSweepForLog(input: {
     console.error(`[transparency.sequence] log '${log.logId}' failed:`, error);
     input.report?.(error, "transparency.sequence");
     return {
-      failed: totals.quarantinedLeaves + 1,
+      failed: strandedFailures + totals.quarantinedLeaves + 1,
       quarantinedLeaves: totals.quarantinedLeaves,
       sequencedLeaves: totals.sequencedLeaves,
       signedLogs: totals.signedLogs,

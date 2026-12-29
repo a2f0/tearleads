@@ -10,7 +10,9 @@ import {
 } from "@tearleads/api-shared/schema";
 import { eq, sql } from "drizzle-orm";
 import { deriveC2spLogVkeyFromSeed } from "./c2spNote";
+import { sequenceAndSignTransparencyLog } from "./checkpointSigner";
 import {
+  readTransparencySigningConfigFromEnv,
   type TransparencyLogSigningKeyConfig,
   type TransparencyLogWitnessPolicyConfig,
   validateTransparencyEnvConfig,
@@ -190,11 +192,11 @@ export async function ensureActiveTransparencyLogFromEnv(
   database: ApiDatabase,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<EnsureActiveTransparencyLogResult | null> {
-  const { activeLogId, signingConfigs, witnessConfigs } =
-    validateTransparencyEnvConfig(env);
+  const { activeLogId, witnessConfigs } = validateTransparencyEnvConfig(env);
   if (activeLogId === null) {
     return null;
   }
+  const signingConfigs = readTransparencySigningConfigFromEnv(env);
   const signingKey = signingConfigs.get(activeLogId);
   if (!signingKey) {
     throw new Error(
@@ -209,14 +211,32 @@ export async function ensureActiveTransparencyLogFromEnv(
 }
 
 /**
- * Transitions every currently `active` row in `transparency_logs` to `frozen`
- * when an operator explicitly disables `TRANSPARENCY_ACTIVE_LOG_ID` via
- * `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`, preventing silent re-enablement of the
- * same `logId` after unlogged writes would have created a lineage gap.
+ * Drains and signs queued pending leaves for each currently `active` row in
+ * `transparency_logs` (when its signing key is supplied) and transitions those
+ * rows to `frozen` on an explicit `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1` opt-out,
+ * preventing both stranded pending leaves and silent re-enablement of the same
+ * `logId` after unlogged writes would have created a lineage gap.
  */
 export async function freezeActiveTransparencyLogs(
   database: ApiDatabase,
+  options: {
+    readonly signingConfigs?:
+      | ReadonlyMap<string, TransparencyLogSigningKeyConfig>
+      | undefined;
+  } = {},
 ): Promise<readonly string[]> {
+  const activeRows = await database
+    .select({ logId: transparencyLogs.logId })
+    .from(transparencyLogs)
+    .where(eq(transparencyLogs.status, "active"));
+
+  for (const { logId } of activeRows) {
+    const signingKey = options.signingConfigs?.get(logId);
+    if (signingKey) {
+      await sequenceAndSignTransparencyLog(database, { logId, signingKey });
+    }
+  }
+
   const updated = await database
     .update(transparencyLogs)
     .set({ status: "frozen", updatedAt: new Date() })

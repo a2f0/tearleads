@@ -11,12 +11,16 @@ process.env[apiDatabaseEnvKey] ??= "postgres";
 const freezeActive = process.argv.includes("--freeze-active");
 
 const { closeApiDatabase, db } = await import("@tearleads/api-shared/postgres");
+const { readTransparencySigningConfigFromEnv } = await import(
+  "../src/workflows/transparency/config"
+);
 const { ensureActiveTransparencyLogFromEnv, freezeActiveTransparencyLogs } =
   await import("../src/workflows/transparency/provisionActiveLog");
 
 try {
   if (freezeActive) {
-    const frozen = await freezeActiveTransparencyLogs(db);
+    const signingConfigs = readTransparencySigningConfigFromEnv(process.env);
+    const frozen = await freezeActiveTransparencyLogs(db, { signingConfigs });
     console.log(
       frozen.length === 0
         ? "No active transparency logs to freeze."
