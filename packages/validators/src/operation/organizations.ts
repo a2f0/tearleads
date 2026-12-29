@@ -15,6 +15,7 @@ import {
   isUpdateOrganizationProfileRequest,
   isUpdateOrganizationRosterEntryRequest,
   isUpdateOrganizationRosterTwoFactorRequest,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
   OrganizationReadModelHeldCursorQuerySchema,
   OrganizationReadModelQuerySchema,
   UpdateOrganizationProfileRequestSchema,
@@ -47,6 +48,7 @@ import {
   principalHistoryRollbackRefinement,
 } from "../response/principalHistoryPreparation";
 import { loosePlainObject, uuidV4StringSchema } from "../schema";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { defineJsonOperation, operationFailures } from "./definition";
 
 const CreateOrganizationPathParamsSchema = z.strictObject({});
@@ -148,6 +150,7 @@ export const createOrganizationGroupOperation = defineJsonOperation({
     409: OrganizationGroupConflictResponseSchema,
     503: PrincipalHistoryPreparationFailureResponseSchema,
   }),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "organizations.groups.create",
   summary: "Create an organization group and advance its signed directory",
   description:
@@ -167,6 +170,7 @@ export const createOrganizationGroupOperation = defineJsonOperation({
     organizationProvisioningContainerKeyringRefinement,
     principalHistoryRollbackRefinement,
     ...organizationReadModelResponseRuntimeRefinements,
+    ...transparencyProofOperationRefinements,
   ],
 });
 
@@ -177,6 +181,7 @@ export const deleteOrganizationGroupOperation = defineJsonOperation({
     409: OrganizationGroupConflictResponseSchema,
     503: PrincipalHistoryPreparationFailureResponseSchema,
   }),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "organizations.groups.delete",
   summary: "Delete an organization group",
   description:
@@ -194,6 +199,7 @@ export const deleteOrganizationGroupOperation = defineJsonOperation({
   runtimeRefinements: [
     organizationProvisioningContainerKeyringRefinement,
     principalHistoryRollbackRefinement,
+    ...transparencyProofOperationRefinements,
   ],
 });
 

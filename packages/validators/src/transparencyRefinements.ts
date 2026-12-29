@@ -47,3 +47,8 @@ export const transparencyProofEnvelopeUniqueLogsRefinement = {
     "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
   id: "response.transparency-proof-envelope-unique-logs",
 } as const;
+
+export const transparencyProofOperationRefinements = [
+  transparencyKnownCheckpointsHeaderRefinement,
+  transparencyProofEnvelopeUniqueLogsRefinement,
+] as const;

@@ -2,12 +2,15 @@ import { expect, test } from "bun:test";
 import {
   BlobBytesResponseHeadersSchema,
   challengeOperation,
+  DevicePairingStatusRequestHeadersSchema,
   DocumentAttachmentsPathParamsSchema,
   defineJsonOperation,
   getHealthOperation,
   getOrganizationReadModelOperation,
+  getUserDeviceChainOperation,
   StripeWebhookHeadersSchema,
 } from "@tearleads/validators/operation";
+import { KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY } from "@tearleads/validators/request";
 import { droppedJsonStream } from "../test/helpers/client/httpTestHelpers";
 import {
   createJsonTransportWithResponse,
@@ -309,4 +312,51 @@ test("reports malformed declared response headers", async () => {
     ok: false,
     status: 200,
   });
+});
+
+test("allows omitting all-optional operation headers while still requiring mandatory headers", () => {
+  const withoutOptionalHeaders = deriveJsonOperationRequest(
+    getUserDeviceChainOperation,
+    { params: { userId: documentId }, query: { afterVersion: 0 } },
+  );
+  expect(withoutOptionalHeaders.headers).toBeUndefined();
+
+  const checkpointsJson = JSON.stringify({
+    "transparency.tearleads.com/v1/staging": {
+      seenTreeSize: 2,
+      witnessedTreeSize: 1,
+    },
+  });
+  const withOptionalHeaders = deriveJsonOperationRequest(
+    getUserDeviceChainOperation,
+    {
+      headers: {
+        [KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY]: checkpointsJson,
+      },
+      params: { userId: documentId },
+      query: { afterVersion: 0 },
+    },
+  );
+  expect(withOptionalHeaders.headers).toEqual({
+    [KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY]: checkpointsJson,
+  });
+
+  const requiredHeaderOperation = defineJsonOperation({
+    auth: "session",
+    description: "Test operation with a required header.",
+    failureStatuses: [400],
+    headers: DevicePairingStatusRequestHeadersSchema,
+    id: "test.requiredHeader",
+    method: "GET",
+    params: DocumentAttachmentsPathParamsSchema,
+    path: "/documents/{documentId}/required-header",
+    responses: { 200: getHealthOperation.responses[200] },
+    summary: "Required header test",
+  });
+  expect(() =>
+    deriveJsonOperationRequest(requiredHeaderOperation, {
+      headers: undefined as never,
+      params: { documentId },
+    }),
+  ).toThrow("Invalid request headers for test.requiredHeader");
 });

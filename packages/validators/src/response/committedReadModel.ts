@@ -8,6 +8,7 @@ import {
   OrganizationReadModelDeltaSchema,
 } from "./organizationReadModel";
 import { PrincipalPolicyMutationResponseSchema } from "./principal";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 /**
  * The read-model delta a mutation response may carry for the cursor its
@@ -44,6 +45,7 @@ export const CreateOrganizationGroupResponseSchema = loosePlainObject({
   group: OrganizationGroupSummaryResponseSchema,
   organizationPolicy: PrincipalPolicyMutationResponseSchema,
   readModel: committedReadModel,
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type CreateOrganizationGroupResponse = z.infer<
@@ -61,6 +63,7 @@ export const CommitOrganizationGroupPolicyResponseSchema = loosePlainObject({
   memberPolicy: PrincipalPolicyMutationResponseSchema.optional(),
   organizationPolicy: PrincipalPolicyMutationResponseSchema,
   readModel: committedReadModel,
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type CommitOrganizationGroupPolicyResponse = z.infer<

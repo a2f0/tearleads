@@ -10,7 +10,12 @@ import {
   PrincipalPolicyError,
 } from "../../services/principals/shared";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { headersValidator } from "../../validators/headers";
 import { queryParamsValidator } from "../../validators/queryParams";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 
 export function registerProjectionPolicyHistoryRoute(
   route: Hono<SessionEnv>,
@@ -26,6 +31,7 @@ export function registerProjectionPolicyHistoryRoute(
     getProjectionPolicyHistoryOperation.method,
     operationRoutePath(getProjectionPolicyHistoryOperation),
     requireAuth,
+    headersValidator(getProjectionPolicyHistoryOperation.headers),
     queryParamsValidator(getProjectionPolicyHistoryOperation.query),
     async (c) => {
       c.header("Cache-Control", "private, no-store");
@@ -33,10 +39,15 @@ export function registerProjectionPolicyHistoryRoute(
         return c.json(
           await getProjectionPolicyHistory(runtime, {
             ...c.req.valid("query"),
+            knownCheckpoints: readKnownTransparencyCheckpoints(
+              c.req.valid("header"),
+            ),
             requesterUserId: c.get("session").userId,
           }),
         );
       } catch (error) {
+        const proofError = respondToTransparencyProofError(c, error);
+        if (proofError) return proofError;
         if (error instanceof PrincipalHistoryContinuation)
           return c.json(
             {

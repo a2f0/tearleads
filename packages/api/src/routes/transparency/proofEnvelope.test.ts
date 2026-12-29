@@ -1,33 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { transparencyLogs } from "@tearleads/api-shared/schema";
-import { serializeKeyingCanonicalJson } from "@tearleads/crypto";
-import {
-  verifyC2spCosignatureLine,
-  verifyTransparencyCheckpoint,
-  verifyTransparencyConsistencyProof,
-  verifyTransparencyInclusionProof,
-} from "@tearleads/crypto/transparency";
-import { base64ToBytes } from "@tearleads/encoding";
-import { KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME } from "@tearleads/validators/request";
-import {
-  type TransparencyCheckpointResponse,
-  TransparencyProofEnvelopeSchema,
-  type UserIdentityResponse,
-} from "@tearleads/validators/response";
+import type { UserIdentityResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { buildRegistrationRequest } from "../../../test/helpers/auth/registrationFixtures";
 import { authenticateKey } from "../../../test/helpers/auth/sessionAuthFixtures";
+import {
+  createWitnessedTransparencyRouteApp,
+  transparencyAuthHeaders,
+  verifyProofEnvelopeInRust,
+} from "../../../test/helpers/transparencyProofFixtures";
 import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
-import {
-  C2SP_COSIGNATURE_V1_SIG_TYPE,
-  computeC2spKeyId,
-} from "../../workflows/transparency/c2spNote";
-import {
-  sequenceAndSignTransparencyLog,
-  signTransparencyLogFrontier,
-} from "../../workflows/transparency/checkpointSigner";
+import { sequenceAndSignTransparencyLog } from "../../workflows/transparency/checkpointSigner";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import { enqueuePendingTransparencyLeaves } from "../../workflows/transparency/pendingQueue";
 import { buildTransparencyProofEnvelope } from "../../workflows/transparency/proofEnvelope";
@@ -38,79 +23,6 @@ import {
   testDocManifestChain,
   witnessCurrentFrontierForTest,
 } from "../../workflows/transparency/sequencerWitness.testFixtures";
-
-async function verifyCheckpointAndWitnessInRust(
-  checkpoint: TransparencyCheckpointResponse,
-  provisioned: ProvisionedTestTransparencyLog,
-  witness: ReturnType<typeof createTestWitnessTarget>,
-  expectWitness: boolean,
-) {
-  const verified = await verifyTransparencyCheckpoint({
-    checkpointJson: serializeKeyingCanonicalJson(checkpoint),
-    expectedLogId: provisioned.logId,
-    logMlDsa87PublicKey: provisioned.signingKey.mlDsa87PublicKey,
-  });
-  if (!verified.ok) {
-    throw new Error(verified.error.message);
-  }
-  if (!expectWitness) {
-    return;
-  }
-  const cosig = checkpoint.witnessCosignatures[0];
-  if (!cosig) {
-    throw new Error("expected witness cosignature");
-  }
-  expect(cosig.witnessId).toBe(witness.target.witnessId);
-  const keyId = computeC2spKeyId(
-    cosig.witnessId,
-    C2SP_COSIGNATURE_V1_SIG_TYPE,
-    witness.keyPair.publicKey,
-  );
-  const tsBuf = Buffer.alloc(8);
-  tsBuf.writeBigUInt64BE(BigInt(cosig.timestampUnixSeconds));
-  const encoded = Buffer.concat([
-    Buffer.from(keyId),
-    tsBuf,
-    Buffer.from(base64ToBytes(cosig.signature)),
-  ]).toString("base64");
-  const witOk = await verifyC2spCosignatureLine({
-    expectedWitnessId: cosig.witnessId,
-    line: `\u2014 ${cosig.witnessId} ${encoded}`,
-    noteBody: verified.value.c2spNoteBody,
-    witnessEd25519PublicKey: witness.keyPair.publicKey,
-  });
-  expect(witOk.ok).toBe(true);
-}
-
-async function expectConsistencyInRust(input: {
-  readonly currentRoot: string;
-  readonly currentSize: number;
-  readonly logId: string;
-  readonly nodeHashes: readonly string[];
-  readonly previousRoot: string;
-  readonly previousSize: number;
-}) {
-  const result = await verifyTransparencyConsistencyProof({
-    checkpoint: {
-      logId: input.logId,
-      rootHash: input.currentRoot,
-      treeSize: input.currentSize,
-    },
-    previousCheckpoint: {
-      logId: input.logId,
-      rootHash: input.previousRoot,
-      treeSize: input.previousSize,
-    },
-    proof: {
-      nodeHashes: [...input.nodeHashes],
-      previousTreeSize: input.previousSize,
-      treeSize: input.currentSize,
-      version: 1,
-    },
-    scheme: "rfc6962_binary",
-  });
-  expect(result.ok).toBe(true);
-}
 
 async function registerUser(app: ReturnType<typeof createRouteApp>) {
   const reg = await buildRegistrationRequest();
@@ -129,15 +41,8 @@ async function requestUserIdentity(
   token: string,
   knownCheckpoints?: Record<string, unknown>,
 ) {
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
-  };
-  if (knownCheckpoints !== undefined) {
-    headers[KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME] =
-      JSON.stringify(knownCheckpoints);
-  }
   return app.request(`/auth/user-identity/${userId}`, {
-    headers,
+    headers: transparencyAuthHeaders(token, knownCheckpoints),
     method: "GET",
   });
 }
@@ -160,30 +65,8 @@ async function enqueueAndSign(
 
 describe("Gate 3 transparencyProof envelope builder and identity proof serving", () => {
   test("serves read-your-writes auto-drained proofs and consistency proofs on GET /auth/user-identity/:userId verified by Rust core", async () => {
-    const provisioned = await provisionTestTransparencyLog({
-      c2spFillByte: 0x62,
-      prefix: "proof-env",
-    });
-    const witness = createTestWitnessTarget("w-env.example/v1", 0x73);
-    const app = createRouteApp({
-      runtime: {
-        ...getDefaultApiServiceRuntime(),
-        transparencyLogId: provisioned.logId,
-        transparencySigningKeys: new Map([
-          [provisioned.logId, provisioned.signingKey],
-        ]),
-      },
-    });
-
-    // Sign and witness the initial greenfield empty tree so read-your-writes can
-    // serve valid proofs immediately after the first user registers.
-    const t0 = new Date("2026-12-29T12:00:00.000Z");
-    await signTransparencyLogFrontier(db, {
-      logId: provisioned.logId,
-      now: t0,
-      signingKey: provisioned.signingKey,
-    });
-    await witnessCurrentFrontierForTest(provisioned, witness, t0);
+    const { app, provisioned, witness } =
+      await createWitnessedTransparencyRouteApp("proof-env", 0x62);
 
     // 1. Register user A (enqueues leaves without manual sequencer call).
     const regA = await registerUser(app);
@@ -203,52 +86,18 @@ describe("Gate 3 transparencyProof envelope builder and identity proof serving",
     const coldRes = await requestUserIdentity(app, regA.body.userId, tokenA);
     expect(coldRes.status, await coldRes.clone().text()).toBe(200);
     const coldBody = (await coldRes.json()) as UserIdentityResponse;
-    const coldProof = TransparencyProofEnvelopeSchema.parse(
-      coldBody.transparencyProof,
-    );
-    const coldBundle = coldProof.logs[0];
-    if (!coldBundle) {
-      throw new Error("expected bundle");
-    }
+    const coldBundle = await verifyProofEnvelopeInRust({
+      envelope: coldBody.transparencyProof,
+      minInclusions: 1,
+      provisioned,
+      witness,
+    });
     expect(coldBundle.currentCheckpoint.treeSize).toBeGreaterThanOrEqual(5);
     expect(coldBundle.witnessedCheckpoint.treeSize).toBe(0);
     expect(coldBundle.witnessConsistencyProof).toEqual([]);
     expect(coldBundle.clientConsistencyProof).toEqual([]);
     expect(coldBundle.clientWitnessConsistencyProof).toEqual([]);
     expect(coldBundle.inclusions).toHaveLength(1);
-
-    await verifyCheckpointAndWitnessInRust(
-      coldBundle.currentCheckpoint,
-      provisioned,
-      witness,
-      false,
-    );
-    await verifyCheckpointAndWitnessInRust(
-      coldBundle.witnessedCheckpoint,
-      provisioned,
-      witness,
-      true,
-    );
-    const coldInc = coldBundle.inclusions[0];
-    if (!coldInc) {
-      throw new Error("expected cold inclusion");
-    }
-    const coldIncCheck = await verifyTransparencyInclusionProof({
-      checkpoint: {
-        logId: provisioned.logId,
-        rootHash: coldBundle.currentCheckpoint.logRoot,
-        treeSize: coldBundle.currentCheckpoint.treeSize,
-      },
-      leafHash: coldInc.leafHash,
-      proof: {
-        auditPath: coldInc.auditPath,
-        leafIndex: coldInc.leafIndex,
-        treeSize: coldBundle.currentCheckpoint.treeSize,
-        version: 1,
-      },
-      scheme: "rfc6962_binary",
-    });
-    expect(coldIncCheck.ok).toBe(true);
 
     // 2. Witness size S1, register user B, witness size S2, then register user C
     // (leaving C in the unwitnessed suffix above S2).
@@ -285,13 +134,14 @@ describe("Gate 3 transparencyProof envelope builder and identity proof serving",
     });
     expect(pinnedRes.status, await pinnedRes.clone().text()).toBe(200);
     const pinnedBody = (await pinnedRes.json()) as UserIdentityResponse;
-    const pinnedProof = TransparencyProofEnvelopeSchema.parse(
-      pinnedBody.transparencyProof,
-    );
-    const pinnedBundle = pinnedProof.logs[0];
-    if (!pinnedBundle) {
-      throw new Error("expected pinned bundle");
-    }
+    const pinnedBundle = await verifyProofEnvelopeInRust({
+      envelope: pinnedBody.transparencyProof,
+      minInclusions: 1,
+      pinnedSeen: { root: s1Root, size: s1Size },
+      pinnedWitnessed: { root: s1Root, size: s1Size },
+      provisioned,
+      witness,
+    });
     expect(pinnedBundle.witnessedCheckpoint.treeSize).toBeGreaterThan(s1Size);
     expect(pinnedBundle.currentCheckpoint.treeSize).toBeGreaterThan(
       pinnedBundle.witnessedCheckpoint.treeSize,
@@ -301,32 +151,6 @@ describe("Gate 3 transparencyProof envelope builder and identity proof serving",
     expect(pinnedBundle.clientWitnessConsistencyProof.length).toBeGreaterThan(
       0,
     );
-
-    // Verify all three RFC 9162 consistency proofs in Rust core.
-    await expectConsistencyInRust({
-      currentRoot: pinnedBundle.currentCheckpoint.logRoot,
-      currentSize: pinnedBundle.currentCheckpoint.treeSize,
-      logId: provisioned.logId,
-      nodeHashes: pinnedBundle.witnessConsistencyProof,
-      previousRoot: pinnedBundle.witnessedCheckpoint.logRoot,
-      previousSize: pinnedBundle.witnessedCheckpoint.treeSize,
-    });
-    await expectConsistencyInRust({
-      currentRoot: pinnedBundle.currentCheckpoint.logRoot,
-      currentSize: pinnedBundle.currentCheckpoint.treeSize,
-      logId: provisioned.logId,
-      nodeHashes: pinnedBundle.clientConsistencyProof,
-      previousRoot: s1Root,
-      previousSize: s1Size,
-    });
-    await expectConsistencyInRust({
-      currentRoot: pinnedBundle.witnessedCheckpoint.logRoot,
-      currentSize: pinnedBundle.witnessedCheckpoint.treeSize,
-      logId: provisioned.logId,
-      nodeHashes: pinnedBundle.clientWitnessConsistencyProof,
-      previousRoot: s1Root,
-      previousSize: s1Size,
-    });
 
     // Client claiming a future treeSize above the server frontier gets empty
     // consistency proofs rather than a 500 (so client-side rollback detection fires).
@@ -440,28 +264,17 @@ describe("Gate 3 transparencyProof envelope builder and identity proof serving",
       logId: provisioned.logId,
       requiredLeafHashes: [leafHash4],
     });
-    const bundle = env.logs[0];
-    if (!bundle) {
-      throw new Error("expected bundle");
-    }
+    const bundle = await verifyProofEnvelopeInRust({
+      envelope: env,
+      minInclusions: 1,
+      pinnedSeen: { root: atTwo.sequencedLogRoot, size: 2 },
+      pinnedWitnessed: { root: atTwo.sequencedLogRoot, size: 2 },
+      provisioned,
+      witness,
+    });
+    expect(bundle.currentCheckpoint.treeSize).toBe(4);
+    expect(bundle.witnessedCheckpoint.treeSize).toBe(3);
     expect(bundle.clientConsistencyProof.length).toBeGreaterThan(0);
     expect(bundle.clientWitnessConsistencyProof.length).toBeGreaterThan(0);
-
-    await expectConsistencyInRust({
-      currentRoot: bundle.currentCheckpoint.logRoot,
-      currentSize: 4,
-      logId: provisioned.logId,
-      nodeHashes: bundle.clientConsistencyProof,
-      previousRoot: atTwo.sequencedLogRoot,
-      previousSize: 2,
-    });
-    await expectConsistencyInRust({
-      currentRoot: bundle.witnessedCheckpoint.logRoot,
-      currentSize: 3,
-      logId: provisioned.logId,
-      nodeHashes: bundle.clientWitnessConsistencyProof,
-      previousRoot: atTwo.sequencedLogRoot,
-      previousSize: 2,
-    });
   });
 });

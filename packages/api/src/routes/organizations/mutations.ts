@@ -13,10 +13,15 @@ import {
   createOrganizationGroup,
   deleteOrganizationGroup,
 } from "../../services/organizations/orgManager";
+import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { toPrincipalHistoryPreparationResponse } from "../principals/preparationResponse";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 import {
   type OrganizationsRouterDeps,
   toOrganizationManagerErrorResponse,
@@ -32,6 +37,7 @@ export function createOrganizationMutationsRoute({
     createOrganizationGroupOperation.method,
     operationRoutePath(createOrganizationGroupOperation),
     requireAuth,
+    headersValidator(createOrganizationGroupOperation.headers),
     jsonRequestValidator(createOrganizationGroupOperation.body),
     pathParamsValidator(
       createOrganizationGroupOperation.params,
@@ -50,10 +56,12 @@ export function createOrganizationMutationsRoute({
             c.req.valid("json"),
             c.req.url,
             c.req.valid("query").readModelCursor,
+            readKnownTransparencyCheckpoints(c.req.valid("header")),
           ),
         );
       } catch (error) {
         const response =
+          respondToTransparencyProofError(c, error) ??
           toPrincipalHistoryPreparationResponse(error) ??
           toOrganizationManagerErrorResponse(error);
         if (response) {
@@ -69,6 +77,7 @@ export function createOrganizationMutationsRoute({
     deleteOrganizationGroupOperation.method,
     operationRoutePath(deleteOrganizationGroupOperation),
     requireAuth,
+    headersValidator(deleteOrganizationGroupOperation.headers),
     pathParamsValidator(
       deleteOrganizationGroupOperation.params,
       "Invalid organization group route",
@@ -86,10 +95,12 @@ export function createOrganizationMutationsRoute({
             c.get("session").userId,
             c.req.valid("json"),
             c.req.url,
+            readKnownTransparencyCheckpoints(c.req.valid("header")),
           ),
         );
       } catch (error) {
         const response =
+          respondToTransparencyProofError(c, error) ??
           toPrincipalHistoryPreparationResponse(error) ??
           toOrganizationManagerErrorResponse(error);
         if (response) {

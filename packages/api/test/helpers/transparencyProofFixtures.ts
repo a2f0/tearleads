@@ -1,0 +1,270 @@
+import { db } from "@tearleads/api-shared/postgres";
+import { serializeKeyingCanonicalJson } from "@tearleads/crypto";
+import {
+  verifyC2spCosignatureLine,
+  verifyTransparencyCheckpoint,
+  verifyTransparencyConsistencyProof,
+  verifyTransparencyInclusionProof,
+} from "@tearleads/crypto/transparency";
+import { base64ToBytes } from "@tearleads/encoding";
+import { createTestUser } from "@tearleads/test-utils";
+import { KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME } from "@tearleads/validators/request";
+import {
+  type TransparencyCheckpointResponse,
+  type TransparencyLogProofBundle,
+  TransparencyProofEnvelopeSchema,
+} from "@tearleads/validators/response";
+import { createRouteApp } from "../../src/routeApp";
+import { getDefaultApiServiceRuntime } from "../../src/services/runtime";
+import { withActiveTransparencyLogId } from "../../src/workflows/transparency/activeLog";
+import {
+  C2SP_COSIGNATURE_V1_SIG_TYPE,
+  computeC2spKeyId,
+} from "../../src/workflows/transparency/c2spNote";
+import { signTransparencyLogFrontier } from "../../src/workflows/transparency/checkpointSigner";
+import {
+  createTestWitnessTarget,
+  type ProvisionedTestTransparencyLog,
+  provisionTestTransparencyLog,
+  witnessCurrentFrontierForTest,
+} from "../../src/workflows/transparency/sequencerWitness.testFixtures";
+import { registerAndAuthenticate } from "./registerUser";
+
+export function transparencyAuthHeaders(
+  token: string,
+  knownCheckpoints?: Record<string, unknown>,
+  jsonBody = false,
+): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    ...(jsonBody ? { "Content-Type": "application/json" } : {}),
+    ...(knownCheckpoints === undefined
+      ? {}
+      : {
+          [KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME]:
+            JSON.stringify(knownCheckpoints),
+        }),
+  };
+}
+
+export async function createWitnessedTransparencyRouteApp(
+  prefix: string,
+  seedByte: number,
+) {
+  const provisioned = await provisionTestTransparencyLog({
+    c2spFillByte: seedByte,
+    prefix,
+  });
+  const witness = createTestWitnessTarget(
+    `w-${prefix}.example/v1`,
+    seedByte + 1,
+  );
+  const t0 = new Date("2026-12-29T13:00:00.000Z");
+  await signTransparencyLogFrontier(db, {
+    logId: provisioned.logId,
+    now: t0,
+    signingKey: provisioned.signingKey,
+  });
+  await witnessCurrentFrontierForTest(provisioned, witness, t0);
+  const app = createRouteApp({
+    runtime: {
+      ...getDefaultApiServiceRuntime(),
+      transparencyLogId: provisioned.logId,
+      transparencySigningKeys: new Map([
+        [provisioned.logId, provisioned.signingKey],
+      ]),
+    },
+  });
+  return { app, provisioned, witness };
+}
+
+export async function registerActorInTransparencyLog(logId: string) {
+  const actor = createTestUser();
+  await withActiveTransparencyLogId(logId, () =>
+    registerAndAuthenticate(actor),
+  );
+  return actor;
+}
+
+async function verifyCheckpointInRust(
+  checkpoint: TransparencyCheckpointResponse,
+  provisioned: ProvisionedTestTransparencyLog,
+  witness: ReturnType<typeof createTestWitnessTarget>,
+  expectWitness: boolean,
+): Promise<void> {
+  const verified = await verifyTransparencyCheckpoint({
+    checkpointJson: serializeKeyingCanonicalJson(checkpoint),
+    expectedLogId: provisioned.logId,
+    logMlDsa87PublicKey: provisioned.signingKey.mlDsa87PublicKey,
+  });
+  if (!verified.ok) {
+    throw new Error(verified.error.message);
+  }
+  if (!expectWitness) {
+    return;
+  }
+  const cosig = checkpoint.witnessCosignatures[0];
+  if (!cosig || cosig.witnessId !== witness.target.witnessId) {
+    throw new Error("expected matching witness cosignature");
+  }
+  const keyId = computeC2spKeyId(
+    cosig.witnessId,
+    C2SP_COSIGNATURE_V1_SIG_TYPE,
+    witness.keyPair.publicKey,
+  );
+  const tsBuf = Buffer.alloc(8);
+  tsBuf.writeBigUInt64BE(BigInt(cosig.timestampUnixSeconds));
+  const encoded = Buffer.concat([
+    Buffer.from(keyId),
+    tsBuf,
+    Buffer.from(base64ToBytes(cosig.signature)),
+  ]).toString("base64");
+  const witOk = await verifyC2spCosignatureLine({
+    expectedWitnessId: cosig.witnessId,
+    line: `\u2014 ${cosig.witnessId} ${encoded}`,
+    noteBody: verified.value.c2spNoteBody,
+    witnessEd25519PublicKey: witness.keyPair.publicKey,
+  });
+  if (!witOk.ok) {
+    throw new Error(witOk.error.message);
+  }
+}
+
+async function verifyBundleInclusionsInRust(
+  bundle: TransparencyLogProofBundle,
+): Promise<void> {
+  for (const inclusion of bundle.inclusions) {
+    const ok = await verifyTransparencyInclusionProof({
+      checkpoint: {
+        logId: bundle.logId,
+        rootHash: bundle.currentCheckpoint.logRoot,
+        treeSize: bundle.currentCheckpoint.treeSize,
+      },
+      leafHash: inclusion.leafHash,
+      proof: {
+        auditPath: inclusion.auditPath,
+        leafIndex: inclusion.leafIndex,
+        treeSize: bundle.currentCheckpoint.treeSize,
+        version: 1,
+      },
+      scheme: "rfc6962_binary",
+    });
+    if (!ok.ok) {
+      throw new Error(`inclusion failed: ${ok.error.message}`);
+    }
+  }
+}
+
+async function verifyConsistencyEdgeInRust(input: {
+  readonly currentRoot: string;
+  readonly currentSize: number;
+  readonly logId: string;
+  readonly nodes: readonly string[];
+  readonly previousRoot: string;
+  readonly previousSize: number;
+}): Promise<void> {
+  if (input.previousSize <= 0 || input.previousSize >= input.currentSize) {
+    return;
+  }
+  const ok = await verifyTransparencyConsistencyProof({
+    checkpoint: {
+      logId: input.logId,
+      rootHash: input.currentRoot,
+      treeSize: input.currentSize,
+    },
+    previousCheckpoint: {
+      logId: input.logId,
+      rootHash: input.previousRoot,
+      treeSize: input.previousSize,
+    },
+    proof: {
+      nodeHashes: [...input.nodes],
+      previousTreeSize: input.previousSize,
+      treeSize: input.currentSize,
+      version: 1,
+    },
+    scheme: "rfc6962_binary",
+  });
+  if (!ok.ok) {
+    throw new Error(`consistency failed: ${ok.error.message}`);
+  }
+}
+
+export async function verifyProofEnvelopeInRust(input: {
+  readonly envelope: unknown;
+  readonly minInclusions?: number | undefined;
+  readonly pinnedSeen?:
+    | { readonly root: string; readonly size: number }
+    | undefined;
+  readonly pinnedWitnessed?:
+    | { readonly root: string; readonly size: number }
+    | undefined;
+  readonly provisioned: ProvisionedTestTransparencyLog;
+  readonly witness: ReturnType<typeof createTestWitnessTarget>;
+}): Promise<TransparencyLogProofBundle> {
+  const parsed = TransparencyProofEnvelopeSchema.parse(input.envelope);
+  const bundle = parsed.logs[0];
+  if (!bundle || bundle.logId !== input.provisioned.logId) {
+    throw new Error("expected proof bundle for provisioned log");
+  }
+  if (
+    input.minInclusions !== undefined &&
+    bundle.inclusions.length < input.minInclusions
+  ) {
+    throw new Error(
+      `expected at least ${input.minInclusions} inclusions, got ${bundle.inclusions.length}`,
+    );
+  }
+  await verifyCheckpointInRust(
+    bundle.currentCheckpoint,
+    input.provisioned,
+    input.witness,
+    false,
+  );
+  await verifyCheckpointInRust(
+    bundle.witnessedCheckpoint,
+    input.provisioned,
+    input.witness,
+    true,
+  );
+  await verifyBundleInclusionsInRust(bundle);
+  const edges = [
+    {
+      current: bundle.currentCheckpoint,
+      nodes: bundle.witnessConsistencyProof,
+      previous: {
+        root: bundle.witnessedCheckpoint.logRoot,
+        size: bundle.witnessedCheckpoint.treeSize,
+      },
+    },
+    ...(input.pinnedSeen
+      ? [
+          {
+            current: bundle.currentCheckpoint,
+            nodes: bundle.clientConsistencyProof,
+            previous: input.pinnedSeen,
+          },
+        ]
+      : []),
+    ...(input.pinnedWitnessed
+      ? [
+          {
+            current: bundle.witnessedCheckpoint,
+            nodes: bundle.clientWitnessConsistencyProof,
+            previous: input.pinnedWitnessed,
+          },
+        ]
+      : []),
+  ];
+  for (const edge of edges) {
+    await verifyConsistencyEdgeInRust({
+      currentRoot: edge.current.logRoot,
+      currentSize: edge.current.treeSize,
+      logId: bundle.logId,
+      nodes: edge.nodes,
+      previousRoot: edge.previous.root,
+      previousSize: edge.previous.size,
+    });
+  }
+  return bundle;
+}

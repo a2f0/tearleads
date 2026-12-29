@@ -198,9 +198,12 @@ function needsTransparencyDrain(
 async function drainTransparencyLogForEnvelope(
   input: BuildTransparencyProofEnvelopeInput,
   logId: string,
-  signingKey: TransparencyLogSigningKeyConfig,
-): Promise<void> {
+): Promise<boolean> {
   try {
+    const signingKey = resolveInputSigningKey(input.signingKey);
+    if (signingKey === undefined) {
+      return false;
+    }
     await sequenceAndSignTransparencyLog(input.db, {
       logId,
       ...(input.now === undefined ? {} : { now: input.now }),
@@ -213,6 +216,7 @@ async function drainTransparencyLogForEnvelope(
         : { signCheckpoint: input.signCheckpoint }),
       signingKey,
     });
+    return true;
   } catch (error) {
     if (isTransientDatabaseFailure(error)) {
       throw error;
@@ -240,14 +244,11 @@ async function loadAndDrainLogEntries(
       503,
     );
   }
-  const signingKey =
+  if (
     log.status === "active" &&
-    needsTransparencyDrain(entries, uniqueHashes, log)
-      ? resolveInputSigningKey(input.signingKey)
-      : undefined;
-
-  if (signingKey !== undefined) {
-    await drainTransparencyLogForEnvelope(input, log.logId, signingKey);
+    needsTransparencyDrain(entries, uniqueHashes, log) &&
+    (await drainTransparencyLogForEnvelope(input, log.logId))
+  ) {
     ({ entries, log } = await loadLogAndEntries(
       input.db,
       input.logId,
@@ -287,18 +288,18 @@ async function classifyMissingLeavesError(
       503,
     );
   }
-  const [pendingRow] = await db
+  const [inFlightRow] = await db
     .select({ pendingSeq: transparencyLogPendingLeaves.pendingSeq })
     .from(transparencyLogPendingLeaves)
     .where(
       and(
         eq(transparencyLogPendingLeaves.logId, logId),
-        eq(transparencyLogPendingLeaves.status, "pending"),
+        inArray(transparencyLogPendingLeaves.status, ["pending", "sequenced"]),
         inArray(transparencyLogPendingLeaves.leafHash, [...missingHashes]),
       ),
     )
     .limit(1);
-  if (pendingRow !== undefined) {
+  if (inFlightRow !== undefined) {
     return new TransparencyLogError(
       "Required transparency leaf is still pending in the log queue",
       503,
@@ -391,10 +392,11 @@ function assembleProofBundle(input: {
       witnessConsistencyProof,
       witnessedCheckpoint: toCheckpointWire(input.witnessedCheckpoint),
     };
-  } catch {
+  } catch (error) {
     throw new TransparencyLogError(
       "Committed transparency tiles are incomplete for proof envelope",
       500,
+      { cause: error },
     );
   }
 }

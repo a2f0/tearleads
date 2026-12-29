@@ -1,6 +1,7 @@
 import type {
   CreateOrganizationGroupWithPolicyRequest,
   DeleteOrganizationGroupRequest,
+  KnownTransparencyCheckpoints,
   UpdateOrganizationProfileRequest,
   UpdateOrganizationRosterEntryRequest,
   UpdateOrganizationRosterTwoFactorRequest,
@@ -29,6 +30,7 @@ import {
 import { runUpdateOrganizationRosterEntryWorkflow } from "../../workflows/organizations/rosterMutation";
 import { runUpdateOrganizationRosterTwoFactorWorkflow } from "../../workflows/organizations/rosterTwoFactor";
 import type { ApiServiceRuntime } from "../runtime";
+import { resolvePrincipalPolicyTransparencyProof } from "../transparency/proofAttachment";
 
 export { OrganizationManagerError, OrganizationReadModelCursorError };
 
@@ -165,8 +167,9 @@ export async function createOrganizationGroup(
   input: CreateOrganizationGroupWithPolicyRequest,
   requestUrl?: string,
   readModelCursor?: string,
+  knownCheckpoints?: KnownTransparencyCheckpoints,
 ): Promise<CreateOrganizationGroupResponse> {
-  return runCreateOrganizationGroupWorkflow(
+  const result = await runCreateOrganizationGroupWorkflow(
     runtime.db,
     organizationId,
     sessionUserId,
@@ -174,6 +177,32 @@ export async function createOrganizationGroup(
     resolveApiIdentityTrustDomain(runtime.identityTrustDomain, requestUrl),
     readModelCursor,
   );
+  const principalRefs = [
+    result.organizationPolicy.head,
+    ...(result.group.currentState
+      ? [
+          {
+            principalId: result.group.groupId,
+            principalType: "group" as const,
+            stateHash: result.group.currentState.stateHash,
+          },
+        ]
+      : []),
+  ];
+  const transparencyProof = await resolvePrincipalPolicyTransparencyProof(
+    runtime,
+    {
+      containerManifestHashes: result.organizationPolicy.containerMutations.map(
+        (mutation) => mutation.manifestHead.manifestHash,
+      ),
+      principalRefs,
+    },
+    knownCheckpoints,
+  );
+  return {
+    ...result,
+    ...(transparencyProof === undefined ? {} : { transparencyProof }),
+  };
 }
 
 export async function deleteOrganizationGroup(
@@ -183,8 +212,9 @@ export async function deleteOrganizationGroup(
   sessionUserId: string,
   input: DeleteOrganizationGroupRequest,
   requestUrl?: string,
+  knownCheckpoints?: KnownTransparencyCheckpoints,
 ): Promise<DeleteOrganizationGroupResponse> {
-  return runDeleteOrganizationGroupWorkflow(
+  const result = await runDeleteOrganizationGroupWorkflow(
     runtime.db,
     organizationId,
     groupId,
@@ -192,4 +222,18 @@ export async function deleteOrganizationGroup(
     input,
     resolveApiIdentityTrustDomain(runtime.identityTrustDomain, requestUrl),
   );
+  const transparencyProof = await resolvePrincipalPolicyTransparencyProof(
+    runtime,
+    {
+      containerManifestHashes: result.organizationPolicy.containerMutations.map(
+        (mutation) => mutation.manifestHead.manifestHash,
+      ),
+      principalRefs: [result.organizationPolicy.head],
+    },
+    knownCheckpoints,
+  );
+  return {
+    ...result,
+    ...(transparencyProof === undefined ? {} : { transparencyProof }),
+  };
 }

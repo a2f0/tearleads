@@ -1,5 +1,11 @@
-# Issue #3771: Gate 3 Slice 4 adds the new optional `X-Tearleads-Known-Checkpoints`
-# request header to `GET /auth/user-identity/{userId}`; existing clients omit the
-# header and are unaffected, while callers sending the header must pass JSON map
-# validation. Remove this entry as soon as main contains the new contract.
-GET /auth/user-identity/{userId}: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+# Gate 3 Slice 5 (#3771): optional X-Tearleads-Known-Checkpoints header refinement on device-chain and principal/group policy routes (existing clients omit the header and are unaffected).
+DELETE /organizations/{organizationId}/groups/{groupId}: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+GET /auth/device-state/keys: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+GET /auth/device-states/{userId}: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+GET /organizations/{organizationId}/policy-history: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+GET /principals/history: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+GET /principals/{principalType}/{principalId}/policy/member-envelopes: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+GET /principals/{principalType}/{principalId}/policy: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+POST /organizations/{organizationId}/groups: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+PUT /auth/device-state: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
+PUT /organizations/{organizationId}/groups/{groupId}/policy-commit: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.

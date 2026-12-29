@@ -10,6 +10,7 @@ import {
   principalPolicyCurrentResponseShape,
 } from "./principal";
 import { ReferencedPrincipalStateResponseSchema } from "./principalReference";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 /** A fragment of one exact policy prefix, including its pinned current artifacts. */
 export const PrincipalPolicyPageResponseSchema = loosePlainObject({
@@ -22,6 +23,7 @@ export const PrincipalPolicyPageResponseSchema = loosePlainObject({
     afterVersion: safeNonNegativeIntegerSchema,
     nextAfterVersion: safeNonNegativeIntegerSchema.nullable(),
   }),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type PrincipalPolicyPageResponse = z.infer<
@@ -38,9 +40,10 @@ export function isPrincipalPolicyPageResponse(
  * The reply to a conditional discovery read whose named head is still live.
  * It is not evidence: the client authenticates the head it already holds.
  */
-export const PrincipalPolicyUnchangedResponseSchema = z.strictObject({
+export const PrincipalPolicyUnchangedResponseSchema = loosePlainObject({
   unchanged: z.literal(true),
   head: ReferencedPrincipalStateResponseSchema,
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type PrincipalPolicyUnchangedResponse = z.infer<
