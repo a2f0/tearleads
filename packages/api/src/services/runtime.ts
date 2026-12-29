@@ -19,6 +19,7 @@ import {
 import type { PublishedRealtimeEvent } from "../realtime/publishedRealtimeEvents";
 import { readDocumentSyncCursorHmacKey } from "../utils/serverSecrets";
 import type { SessionCreateInput } from "../validators/session";
+import type { TransparencyLogSigningKeyConfig } from "../workflows/transparency/config";
 
 export interface KeyValueStore {
   del: (key: string) => Promise<void>;
@@ -44,6 +45,9 @@ export interface SessionTokenIssuer {
 export interface ApiServiceRuntime {
   readonly identityTrustDomain: string | null;
   readonly transparencyLogId?: string | null | undefined;
+  readonly transparencySigningKeys?:
+    | ReadonlyMap<string, TransparencyLogSigningKeyConfig>
+    | undefined;
   blobObjectStore: BlobObjectStore;
   db: typeof db;
   documentSyncCursorHmacKey: string;

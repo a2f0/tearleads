@@ -89,10 +89,10 @@ pub use checkpoint_parse::{
     parse_canonical_signed_transparency_checkpoint, parse_signed_transparency_checkpoint,
 };
 pub use envelope::{
-    ExpectedLogPinAnchor, TransparencyPinAnchor, TransparencyProofError,
-    TransparencyProofFailureKind, TransparencyVerificationPolicy, VerifiedLeafInclusion,
-    VerifiedLogProofBundle, VerifiedTransparencyProofEnvelope, verify_bridge_consistency,
-    verify_checkpoint_pair_consistency, verify_log_proof_bundle,
+    CheckpointSlot, ConflictingCheckpointRef, ExpectedLogPinAnchor, TransparencyPinAnchor,
+    TransparencyProofError, TransparencyProofFailureKind, TransparencyVerificationPolicy,
+    VerifiedLeafInclusion, VerifiedLogProofBundle, VerifiedTransparencyProofEnvelope,
+    verify_bridge_consistency, verify_checkpoint_pair_consistency, verify_log_proof_bundle,
     verify_transparency_proof_envelope, verify_transparency_proof_envelope_detailed,
 };
 pub use envelope_parse::{

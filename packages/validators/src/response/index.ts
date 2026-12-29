@@ -48,3 +48,11 @@ export {
   type TransparencyWitnessCosignatureResponse,
   TransparencyWitnessCosignatureResponseSchema,
 } from "./transparency";
+export {
+  type TransparencyInclusionProofEntry,
+  TransparencyInclusionProofEntrySchema,
+  type TransparencyLogProofBundle,
+  TransparencyLogProofBundleSchema,
+  type TransparencyProofEnvelope,
+  TransparencyProofEnvelopeSchema,
+} from "./transparencyProofEnvelope";

@@ -37,8 +37,8 @@ use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync::user_identity_step::test_signed_root_identity_json;
 use crate::sync_transport_tests::json_resp;
+use crate::test_support::test_signed_root_identity_json;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 pub(crate) const ORIGIN: &str = "https://api.tearleads.test";

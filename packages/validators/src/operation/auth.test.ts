@@ -118,7 +118,7 @@ test("session and identity operations own their HTTP contract metadata", () => {
       userIdentityOperation,
       "auth.userIdentity",
       "GET",
-      [401, 404, 500, 503],
+      [400, 401, 404, 409, 500, 503],
       "/auth/user-identity/{userId}",
       UserIdentityResponseSchema,
     ],

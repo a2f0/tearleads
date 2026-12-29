@@ -19,6 +19,7 @@ import type {
 import { runGetTransparencyCheckpointWorkflow } from "./readLog";
 import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
 import type { WitnessFetchFn } from "./witnessClient";
+import { witnessTransparencyLogCheckpoint } from "./witnessing";
 
 const ED25519_PKCS8_PREFIX = Buffer.from(
   "302e020100300506032b657004220420",
@@ -268,4 +269,35 @@ export function cosignWitnessResponse(input: {
   readonly witnessId: string;
 }): Response {
   return new Response(signTestC2spCosignatureLine(input), { status: 200 });
+}
+
+export async function witnessCurrentFrontierForTest(
+  provisioned: ProvisionedTestTransparencyLog,
+  witness: ReturnType<typeof createTestWitnessTarget>,
+  now: Date,
+) {
+  const { noteBody } = await loadSignedC2spNoteForTest(provisioned);
+  const res = await witnessTransparencyLogCheckpoint(db, {
+    fetchFn: wrapWorkersFetch(async () =>
+      cosignWitnessResponse({
+        keyPair: witness.keyPair,
+        noteBody,
+        timestampUnixSeconds: Math.floor(now.getTime() / 1000),
+        witnessId: witness.target.witnessId,
+      }),
+    ),
+    logId: provisioned.logId,
+    now,
+    policy: {
+      logId: provisioned.logId,
+      maxColludingFaults: 0,
+      requestTimeoutMs: 5_000,
+      requiredWitnesses: 1,
+      witnesses: [witness.target],
+    },
+  });
+  if (res.status !== "witnessed") {
+    throw new Error(`expected witnessed status, got ${res.status}`);
+  }
+  return res;
 }

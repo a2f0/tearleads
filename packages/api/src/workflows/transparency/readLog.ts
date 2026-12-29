@@ -33,7 +33,7 @@ const DEFAULT_TRANSPARENCY_ENTRIES_LIMIT = 64;
 export class TransparencyLogError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 404 | 409 | 500,
+    readonly status: 400 | 404 | 409 | 500 | 503,
   ) {
     super(message);
     this.name = "TransparencyLogError";

@@ -1,20 +1,81 @@
 import { userRootIdentityPops, users } from "@tearleads/api-shared/schema";
-import type { UserIdentityResponse } from "@tearleads/validators/response";
+import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
+import type {
+  TransparencyProofEnvelope,
+  UserIdentityResponse,
+} from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import { resolveActiveTransparencyLogId } from "../../workflows/transparency/activeLog";
+import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
+import {
+  buildTransparencyProofEnvelope,
+  resolveTransparencySigningKey,
+} from "../../workflows/transparency/proofEnvelope";
+import { TransparencyLogError } from "../../workflows/transparency/readLog";
 import type { ApiServiceRuntime } from "../runtime";
 
 export class GetUserIdentityError extends Error {
   constructor(
     message: string,
-    readonly status: 404,
+    readonly status: 400 | 404 | 409 | 500 | 503,
   ) {
     super(message);
+  }
+}
+
+interface RootIdentityPopLeafInput {
+  readonly identityBundleFingerprint: string;
+  readonly rootRecoveryKeyFingerprint: string;
+  readonly rootSigningKeyFingerprint: string;
+  readonly statementHash: string;
+  readonly userId: string;
+}
+
+async function resolveIdentityTransparencyProof(
+  runtime: ApiServiceRuntime,
+  pop: RootIdentityPopLeafInput,
+  knownCheckpoints: KnownTransparencyCheckpoints | undefined,
+): Promise<TransparencyProofEnvelope | undefined> {
+  const activeLogId =
+    runtime.transparencyLogId === undefined
+      ? resolveActiveTransparencyLogId()
+      : runtime.transparencyLogId;
+  if (activeLogId === null) {
+    return undefined;
+  }
+  const leaf = await prepareCanonicalTransparencyLeaf({
+    identityBundleFingerprint: pop.identityBundleFingerprint,
+    leafKind: "root_identity_pop",
+    rootRecoveryKeyFingerprint: pop.rootRecoveryKeyFingerprint,
+    rootSigningKeyFingerprint: pop.rootSigningKeyFingerprint,
+    statementHash: pop.statementHash,
+    userId: pop.userId,
+  });
+  try {
+    return await buildTransparencyProofEnvelope({
+      db: runtime.db,
+      ...(knownCheckpoints === undefined ? {} : { knownCheckpoints }),
+      logId: activeLogId,
+      requiredLeafHashes: [leaf.leafHash],
+      signingKey: resolveTransparencySigningKey(
+        activeLogId,
+        runtime.transparencySigningKeys,
+      ),
+    });
+  } catch (error) {
+    if (error instanceof TransparencyLogError) {
+      throw new GetUserIdentityError(error.message, error.status);
+    }
+    throw error;
   }
 }
 
 export async function getUserIdentity(
   runtime: ApiServiceRuntime,
   userId: string,
+  options: {
+    readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
+  } = {},
 ): Promise<UserIdentityResponse> {
   const [user] = await runtime.db
     .select({
@@ -29,6 +90,7 @@ export async function getUserIdentity(
         userRootIdentityPops.rootSigningKeyFingerprint,
       popSignature: userRootIdentityPops.signature,
       popSignedAt: userRootIdentityPops.signedAt,
+      popStatementHash: userRootIdentityPops.statementHash,
       popSuite: userRootIdentityPops.suite,
       popUserId: userRootIdentityPops.userId,
       popVersion: userRootIdentityPops.version,
@@ -51,6 +113,7 @@ export async function getUserIdentity(
     user.popRootRecoveryKeyFingerprint === null ||
     user.popIdentityBundleFingerprint === null ||
     user.popSignedAt === null ||
+    user.popStatementHash === null ||
     user.popSignature === null ||
     user.popUserId === null
   ) {
@@ -58,6 +121,18 @@ export async function getUserIdentity(
       `Stored user identity ${userId} is missing required rootIdentityPop`,
     );
   }
+
+  const transparencyProof = await resolveIdentityTransparencyProof(
+    runtime,
+    {
+      identityBundleFingerprint: user.popIdentityBundleFingerprint,
+      rootRecoveryKeyFingerprint: user.popRootRecoveryKeyFingerprint,
+      rootSigningKeyFingerprint: user.popRootSigningKeyFingerprint,
+      statementHash: user.popStatementHash,
+      userId: user.popUserId,
+    },
+    options.knownCheckpoints,
+  );
 
   return {
     userId,
@@ -76,5 +151,6 @@ export async function getUserIdentity(
       userId: user.popUserId,
       version: 1 as const,
     },
+    ...(transparencyProof === undefined ? {} : { transparencyProof }),
   };
 }
