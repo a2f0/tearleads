@@ -82,72 +82,63 @@ different content is recorded locally as a
 [void update](glossary/content.md#void-update) and skipped without halting
 sync.
 
-## Resolving edit attribution
+## Resolving edit attribution locally
 
 Multiple updates can declare overlapping spans for the same `(peerId, counter)`:
 for example, when a member relays or re-publishes already-committed history
-after a remote reset. Crediting the latest or widest update would let a
-re-uploader take credit for earlier writers' work.
+after a remote reset, or when a dishonest writer uploads an overclaiming update
+that readers locally void. Crediting the latest or widest update would let a
+re-uploader take credit for earlier writers' work, and trusting an unverified
+server attribution endpoint would let a dishonest API forge credit.
 
-To prevent that, the server resolves each peer's spans in server receive order
-(`document_updates.sequence`) and assigns every counter interval exclusively to
-the **earliest** covering upload
-([edit-attribution resolver](../packages/api/src/documents/documentEditAttribution.ts)).
-Each resolved interval carries `authorityKind: "direct"`, naming the signer of
-the earliest upload that delivered those operations.
+Instead, every client computes and persists earliest-accepted attribution
+locally in SQLite (`document_verified_attribution`) during pull settlement and
+push acknowledgement
+([earliest-span reducer](../packages/core/crates/tearleads-client/src/repos/document_attribution_reducer.rs),
+[pull judge](../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs),
+[push settlement](../packages/core/crates/tearleads-engine/src/sync/document_push.rs)).
+Only updates whose signed write header, key commitment, decryption, and decoded
+Loro spans pass local verification enter the ledger; voided overclaims never
+enter, so any later valid update covering those counters is automatically
+credited.
 
-![Three updates arrive in receive order: Alice uploads counters 0 to 7 and 7 to 14 on peer P1, then Bob uploads a recovery update re-asserting 0 to 14 on P1 and introducing 0 to 6 on peer P2. Earliest-covering-span resolution keeps P1 0 to 14 credited to Alice and credits Bob only for P2 0 to 6. Per-upload ranges keep each upload separate; compact segments merge adjacent same-authority ranges.](diagrams/attribution-earliest-span.svg)
+Each resolved span carries:
 
-The API exposes two read-authorized endpoints over this resolved timeline
-([attribution route](../packages/api/src/routes/documents/attribution.ts),
-[attribution workflow](../packages/api/src/workflows/documents/documentEditAttribution.ts)):
+- `authorityKind: "direct"` for verified server-committed uploads (retaining
+  each upload's `updateId`, server receipt timestamp `serverCreatedAt`, writer
+  `signedAt`, and writer signing identity).
+- `authorityKind: "local_uncommitted"` synthesized dynamically for unsynced
+  edits authored under this signed-in device's own peer ID(s).
 
-- `GET /documents/{documentId}/attribution` returns **compact segments**:
-  adjacent same-peer intervals with the same `(writerUserId,
-  writerKeyFingerprint, authorityKind)` merged into one segment, capped at
-  2,000 segments. Responses include a weak `ETag` bound to the document
-  incarnation, access state, and `attributionRevision` for `304 Not Modified`
-  revalidation.
-- `GET /documents/{documentId}/attribution/ranges` returns **per-upload
-  ranges**: uncoalesced intervals keeping each upload's `updateId`, server
-  `createdAt`, and writer `signedAt`. Pages default to 100 ranges (max 500) and
-  pin `attributionRevision` via cursors and `expectedRevision` (`409` if new
-  writes land mid-pagination;
-  [pagination](../packages/api/src/workflows/documents/documentEditAttributionPagination.ts)).
+The Rust runtime serves attribution directly from SQLite via
+`ListDocumentAttribution`, `InspectDocumentBlame`, and the
+`document-session` / `document-history` ViewModel slices
+([runtime attribution](../packages/core/crates/tearleads-runtime/src/proto_documents_attribution.rs)).
+There are no HTTP `/attribution` endpoints, no 2,000-segment or 20,000-range
+truncation caps, and attribution remains available offline.
 
-Because the server does not know which updates a reader locally voided, the
-client tracks final void verdicts per document
-([void verdict ledger](../packages/core/crates/tearleads-client/src/repos/verdicts.rs))
-and excludes voided updates before surfacing attribution.
-When a device holds no final void updates for the document, it reads the
-compact endpoint directly. When it holds any final void updates under its
-current judge, it pages `/attribution/ranges`, drops every range from a voided
-`updateId`, and compacts the remainder locally. Operations whose earliest
-covering upload was locally voided are left unattributed rather than credited
-to a voided writer (even if a later valid update also carried them).
+![Three updates arrive in receive order: Alice uploads counters 0 to 7 and 7 to 14 on peer P1, then Bob uploads a recovery update re-asserting 0 to 14 on P1 and introducing 0 to 6 on peer P2. Earliest-covering-span resolution keeps P1 0 to 14 credited to Alice and credits Bob only for P2 0 to 6.](diagrams/attribution-earliest-span.svg)
 
 ## Joining attribution with local Loro state
 
-The server knows signed uploaders and counter spans; your device holds the
-decrypted Loro document. All contributor summaries, blame views, and history
-annotations are computed locally by joining those two inputs.
+Your device holds both the locally verified attribution ledger in SQLite and
+the decrypted Loro document. All contributor summaries, blame views, peer-writer
+maps, and history annotations are computed locally in Rust.
 
-![On the device, the SDK joins server attribution (filtered for local voids) or locally verified raw-history ranges with the decrypted full-history Loro snapshot. Note text maps each code point to an exact peer and counter via binary search; structured fields and rows map a peer only when it belongs to one signing identity; history stops match upload ranges so server upload times bound self-reported change times.](diagrams/attribution-client-blame.svg)
+![On the device, the Rust engine joins the local SQLite verified attribution ledger (or on-demand verifyHistory ranges) with the decrypted full-history Loro snapshot. Note text maps each code point to an exact peer and counter via binary search; structured fields and rows map a peer only when it belongs to one signing identity; history stops match upload spans so server upload times bound self-reported change times.](diagrams/attribution-client-blame.svg)
 
 Each view reads Loro metadata at the granularity that container provides:
 
 - **Contributor op counts**: sums `endCounter - startCounter` per signing
-  identity (`writerUserId` and `writerKeyFingerprint`)
-  ([contributor summary](../packages/client-sdk/src/data/documents/editAttribution.ts)).
+  identity (`writerUserId` and `writerKeyFingerprint`) in Rust
+  ([blame engine](../packages/core/crates/tearleads-engine/src/editing/blame.rs)).
   Because op totals count historical operations, a contributor remains listed
   even if all of their text was later deleted.
 - **Note text character blame and highlights**: walks every Unicode code point
   of the `LoroText` container with `getCursor` (advancing by UTF-16 length so
   astral characters are never split) to obtain the inserting `(peerId, counter)`
-  and binary-searches the per-peer segments
-  ([character blame extraction](../packages/loro/src/document.ts),
-  [blame lookup](../packages/client-sdk/src/data/documents/editAttributionBlame.ts),
-  [blame engine](../packages/core/crates/tearleads-engine/src/editing/blame.rs)).
+  and binary-searches the per-peer verified spans
+  ([blame engine](../packages/core/crates/tearleads-engine/src/editing/blame.rs)).
   This yields live character counts for surviving text and contiguous
   highlighted prose runs.
 - **Structured fields and repeated rows**: contacts, cards, licenses, and
@@ -157,35 +148,29 @@ Each view reads Loro metadata at the granularity that container provides:
   [row storage](../packages/core/crates/tearleads-engine/src/editing/session_ops.rs),
   [row writers](../packages/app/src/stores/documents/useDocumentRowWriters.ts)).
   Rows read `createdByPeer` from `@createdAt` and `updatedByPeer` from
-  `@updatedAt` (never the self-attested `@updatedBy` string). A row's writer is
-  in one of three states, and none of them repeats a name that nothing proves:
-  - **Proven**: every attribution segment for the peer names the same signing
-    identity. The page shows that writer. While the server has no copy of the
-    document, a row that names the reading account counts as its own, because
-    this account signs the whole document when it is sent.
-  - **Not known yet**: the segments are not read (offline, signed out, loading,
-    truncated), or changes are still on their way to or from the server. The
-    page shows only the time.
-  - **Not proven**: the server has every change that the page shows, but the
-    peer has no segments, or those of several identities. The page says that
-    the writer is not verified.
-
-  A page reads the segments once for each version of the document that the
-  server has all of, and only the answer for the version on the page can show
-  "not proven". Such an answer stands for good: the earliest upload that covers
-  a counter keeps it, and only the peer's owner can add counters after it. The
-  page leaves out segments past its version, because the server can be ahead
-  with an update that this device has yet to pull and may find void. While
-  changes are on their way, the last answer keeps its names. A failed or
-  truncated answer counts for no version, and the page asks again when the
-  document next changes or syncs.
+  `@updatedAt` (never the self-attested `@updatedBy` string). The Rust
+  `document-session` ViewModel slice exposes `peerWriters`, resolving each
+  unambiguous peer to its verified signing identity. A row's writer is in one
+  of three states:
+  - **Proven**: every verified (or `local_uncommitted`) span for the peer names
+    the same signing identity. The page shows that writer.
+  - **Not known yet**: the Rust slice is still loading or lagging behind the
+    settled version, changes are still syncing to or from the server, or the
+    peer holds pre-v36 upgraded baseline operations (`attributionBaselinePeers`)
+    recorded before the local attribution ledger existed. The page shows only
+    the time.
+  - **Not proven**: the local copy is synced with the server and its ledger was
+    read, and the peer is not a pre-v36 baseline peer, but the peer has no
+    verified spans or spans multiple signing identities. The page says that the
+    writer is not verified.
 - **Document history stops**: `documents.openHistory` replays the durable local
   oplog as ordered stops, each carrying its `peerId`, counter range, and
   self-reported `committedAt`
   ([document history](developer/client-sdk/document-history.md)). Matching a
-  stop's `startCounter` against `/attribution/ranges` resolves the uploading
-  identity and bounds `committedAt` from above with the server's `createdAt`,
-  because an edit cannot have occurred after the server stored it.
+  stop's `startCounter` against the local SQLite attribution spans resolves the
+  uploading identity and bounds `committedAt` from above with the server's
+  `serverCreatedAt`, because an edit cannot have occurred after the server
+  stored it.
 
 ## Limits, incomplete states, and verification
 
@@ -195,28 +180,26 @@ writers when bounds are reached (see
 
 | Bound | Limit | Behavior past the limit |
 | --- | --- | --- |
-| Compact segments | 2,000 ([`MAX_COMPACT_ATTRIBUTION_SEGMENTS`](../packages/api/src/workflows/documents/documentEditAttribution.ts)) | API and void-filtered SDK rebuild stop and set `truncated: true`. Info omits contributors and blame, and row writers resolve nothing, so dropped segments cannot misclassify a peer. |
-| Range page size | 500, default 100 (`MAX_ATTRIBUTION_RANGE_LIMIT`) | API rejects larger `limit` values with `400`. |
-| Ranges paged by client | 20,000 (`MAX_RANGES`) | Void-filtered compact rebuild stops with `truncated: true`; History treats the document as having no upload-time ranges. |
 | Character blame scan | 50,000 UTF-16 units ([`MAX_BLAME_CHARACTER_COUNT`](../packages/core/crates/tearleads-engine/src/editing/blame_types.rs)) | [`compute_document_blame_report`](../packages/core/crates/tearleads-engine/src/editing/blame.rs) omits text blame so large notes do not stall opening Document Info; contributor op counts remain available. |
 | Verified raw history | 20,000 updates ([`DEFAULT_MAX_VERIFY_HISTORY_UPDATES`](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs), [`step_doc_verify.rs`](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)) | `verifyHistory` streams across pages until completion and returns `too_large` past the update cap (or `rejected` if the server repeats a pagination cursor). |
 
 When attribution is incomplete, the UI distinguishes two cases:
 
-- **Unattributed**: local edits not yet synced, operations whose earliest
-  covering upload was locally voided, or map fields whose peer spans
-  conflicting signing identities.
-- **Unavailable or truncated**: offline, unsynced, or over-limit documents omit
-  blame while keeping the rest of Document Info readable.
+- **Unattributed**: signed-out local edits, pre-v36 upgraded baseline
+  operations before a full `verifyHistory` backfill, operations whose carrying
+  update was locally voided without a valid replacement, or map fields whose
+  peer spans conflicting signing identities.
+- **Unavailable**: documents whose local attribution snapshot could not be read
+  keep the rest of Document Info readable.
 
 ### Verifying provenance on demand
 
-Standard attribution endpoints trust the server's indexed spans. Calling
-`documents.verifyHistory` pulls the document's full update stream from a null
-version, verifies every write header signature, hash, key commitment, and
-decoded Loro span locally, rebuilds the document from scratch, compares it
-operation-for-operation against local history, and computes locally verified
-per-upload ranges
+Every pull and push-ack already verifies write headers before writing
+`document_verified_attribution`. Calling `documents.verifyHistory` independently
+pulls the document's full update stream from a null version, re-verifies every
+write header signature, hash, key commitment, and decoded Loro span from
+scratch, rebuilds the document, compares it operation-for-operation against
+local history, and produces locally verified per-upload ranges
 ([history provenance](../packages/core/crates/tearleads-engine/src/editing/history_verify.rs),
 [raw history verification](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs),
 [history verification](developer/client-sdk/document-history.md#verifying-history)).

@@ -1,4 +1,4 @@
-import type { DocumentAttributionRangesPage } from "@tearleads/client-sdk";
+import type { DocumentVerifiedAttributionSpan } from "@tearleads/client-sdk";
 import {
   MiniAppCompactTableCell,
   type MiniAppCompactTableField,
@@ -23,10 +23,16 @@ import {
 } from "../row-detail/ExplorerInfoRowDetail";
 import { ExplorerInfoTable } from "../row-detail/ExplorerInfoTable";
 
-export type EditRangeItem = DocumentAttributionRangesPage["items"][number];
+export type EditRangeItem = DocumentVerifiedAttributionSpan;
 
 export function getEditRangeKey(item: EditRangeItem): string {
   return `${item.updateId}:${item.peerId}:${item.startCounter}:${item.endCounter}`;
+}
+
+function getEditRangeAuthorityLabel(item: EditRangeItem): string {
+  return item.authorityKind === "local_uncommitted"
+    ? EXPLORER_LABELS.documentInfoEditRangeAuthorityLocalUncommitted
+    : EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect;
 }
 
 /**
@@ -94,10 +100,7 @@ function getEditRangeSecondaryFields(
     { ...range, text: getEditRangeSpan(item) },
     { ...ops, text: getEditRangeOpCount(item) },
     { ...upload, text: compactId(item.updateId), title: item.updateId },
-    {
-      ...authority,
-      text: EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect,
-    },
+    { ...authority, text: getEditRangeAuthorityLabel(item) },
   ];
 }
 
@@ -139,16 +142,20 @@ export function getEditRangeDetail(
       {
         id: "uploadStoredAt",
         label: EXPLORER_LABELS.infoRowDetailUploadStoredRow,
-        value: formatMiniAppDateTimeSeconds(item.createdAt),
+        value: formatMiniAppDateTimeSeconds(item.serverCreatedAt || null, {
+          emptyFallback: "-",
+        }),
       },
       {
         id: "uploadSignedAt",
         label: EXPLORER_LABELS.infoRowDetailUploadSignedRow,
-        value: formatMiniAppDateTimeSeconds(item.signedAt),
+        value: formatMiniAppDateTimeSeconds(item.signedAt || null, {
+          emptyFallback: "-",
+        }),
       },
       {
         ...authority,
-        value: EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect,
+        value: getEditRangeAuthorityLabel(item),
       },
     ],
     title: EXPLORER_LABELS.infoRowDetailEditRangeTitle,
@@ -209,7 +216,7 @@ export function EditRangesTable(params: {
     | ExplorerAttributionUserLabelResolver
     | undefined;
   getRowDetailOpeners: (item: EditRangeItem) => ExplorerInfoRowDetailOpeners;
-  items: DocumentAttributionRangesPage["items"];
+  items: ReadonlyArray<EditRangeItem>;
 }) {
   return (
     <ExplorerInfoTable

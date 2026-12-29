@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { writerByPeerId } from "@tearleads/client-sdk";
 import { readDocument, readText } from "../harness/documentReads";
 import {
   expectAccess,
@@ -83,12 +82,24 @@ test("two first writers after revocation retry a stale write and preserve both e
   await second.idle();
   const shown = await readDocument(owner, world.documentRef(document));
   const [row] = shown?.getSnapshot().rows ?? [];
-  const signed = await owner.sdk.containerContents.loadDocumentEditAttribution(
+  const ownerLocalId = await owner.sdk.documents.findLocalIdByDocumentId(
     document.documentId,
   );
-  const writers = writerByPeerId(signed?.segments ?? []);
+  if (!ownerLocalId) throw new Error("Expected Alice's local record");
+  const sliceRes = await owner.engine.dispatch({
+    method: "getSliceSnapshot",
+    params: { localId: ownerLocalId },
+    slice: "document-session",
+  });
+  if (
+    sliceRes.kind !== "sliceSnapshot" ||
+    sliceRes.snapshot.slice !== "document-session"
+  ) {
+    throw new Error("Expected document-session slice snapshot");
+  }
+  const writers = sliceRes.snapshot.state.peerWriters;
   const writer = (peer: string | null | undefined) =>
-    writers.get(peer ?? "")?.writerUserId;
+    peer ? writers[peer]?.writerUserId : undefined;
   expect(row?.fields).toEqual({ city: "Bern", label: "Home" });
   const cells = Object.entries(row?.fieldEditors ?? {});
   expect(
@@ -96,6 +107,9 @@ test("two first writers after revocation retry a stale write and preserve both e
   ).toEqual({ city: carol.userId, label: bob.userId });
   expect(writer(row?.createdByPeer)).toBe(bob.userId);
   expect(writer(row?.updatedByPeer)).toBe(carol.userId);
+  expect(
+    owner.transport.history.some((req) => req.path.includes("/attribution")),
+  ).toBe(false);
 
   for (const user of [alice, bob, carol, dave]) await world.newDevice(user);
   await expectAccess(world, document);

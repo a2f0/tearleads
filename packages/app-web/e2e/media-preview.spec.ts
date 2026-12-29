@@ -1,6 +1,11 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
-import { expectPlays, longXml, silentSound } from "./mediaFixtures";
+import {
+  expectPlays,
+  longXml,
+  silentSound,
+  uploadAndOpenExplorerFile,
+} from "./mediaFixtures";
 import type { AttachedFile } from "./noteAttachments";
 import { openWindowedDesktop } from "./windowedDesktop";
 
@@ -43,20 +48,7 @@ async function openUploadedFile(
   file: AttachedFile,
 ): Promise<Locator> {
   const window = await openExplorerWindow(page);
-
-  const upload = window.getByRole("button", { name: "Upload", exact: true });
-  await expect(upload).toBeEnabled({ timeout: 30_000 });
-  const chooser = page.waitForEvent("filechooser");
-  await upload.click();
-  await (await chooser).setFiles(file);
-
-  const row = window
-    .locator(".explorer-item-row-button", { hasText: file.name })
-    .first();
-  // Inside the suite's 30s per-test budget: a longer wait here could never be
-  // reached, it would only be the test timeout that reported the failure.
-  await expect(row).toBeVisible({ timeout: 20_000 });
-  await row.click();
+  await uploadAndOpenExplorerFile(window, page, file);
   return window;
 }
 

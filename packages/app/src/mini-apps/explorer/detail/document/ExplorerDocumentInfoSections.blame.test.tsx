@@ -8,6 +8,7 @@ import {
   ExplorerDocumentInfoFieldBlameSection,
 } from "./ExplorerDocumentInfoGeneralSections";
 import {
+  createAttributionDetails,
   createDocumentInfo,
   createRemoteInfoWith,
 } from "./ExplorerDocumentInfoSections.testFixtures";
@@ -16,12 +17,13 @@ afterEach(() => cleanup());
 
 function renderBlameSection(
   Section: ComponentType<{ documentInfo: DocumentInfo }>,
-  remoteOverrides: Parameters<typeof createRemoteInfoWith>[0],
+  attributionOverrides: Parameters<typeof createAttributionDetails>[0],
 ) {
   return render(
     createElement(Section, {
       documentInfo: createDocumentInfo({
-        remoteInfo: createRemoteInfoWith(remoteOverrides),
+        attribution: createAttributionDetails(attributionOverrides),
+        remoteInfo: createRemoteInfoWith(),
       }),
     }),
   );
@@ -29,10 +31,10 @@ function renderBlameSection(
 
 function expectHiddenBlameSection(
   Section: ComponentType<{ documentInfo: DocumentInfo }>,
-  remoteOverrides: Parameters<typeof createRemoteInfoWith>[0],
+  attributionOverrides: Parameters<typeof createAttributionDetails>[0],
   selector: string,
 ) {
-  const view = renderBlameSection(Section, remoteOverrides);
+  const view = renderBlameSection(Section, attributionOverrides);
   expect(view.container.querySelector(selector)).toBeNull();
 }
 

@@ -47,10 +47,7 @@ test("every operation explains itself in plain prose", () => {
 
 // The pinned oasdiff reports a description change inside an inline anyOf or
 // oneOf branch as a breaking branch replacement, so these stay undescribed.
-const UNDESCRIBABLE_COMPONENTS = [
-  "DocumentEditAttributionRangeResponse",
-  "OrganizationLeaveRequest",
-];
+const UNDESCRIBABLE_COMPONENTS = ["OrganizationLeaveRequest"];
 
 test("every published component has a description", () => {
   const undescribed = Object.entries(schemas)

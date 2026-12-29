@@ -70,9 +70,15 @@ export type {
   ContainerShareAccessLevel,
   CopyDocumentToContainerInput,
   CopyDocumentToContainerResult,
-  DocumentAttributionRangesInput,
-  DocumentAttributionRangesPage,
+  DocumentAttributionAuthorityKind,
+  DocumentBlameRange,
+  DocumentCharacterBlame,
+  DocumentCharacterBlameSummary,
+  DocumentContributor,
+  DocumentFieldBlame,
   DocumentInfo,
+  DocumentInfoAttributionDetails,
+  DocumentPeerWriterAttribution,
   DocumentSearchBackfillProgress,
   DocumentSearchContainerRow,
   DocumentSearchDocumentRow,
@@ -84,6 +90,7 @@ export type {
   DocumentSearchSnippetSegment,
   DocumentSearchSort,
   DocumentSearchSortKey,
+  DocumentVerifiedAttributionSpan,
   MergeDocumentSummary,
   MoveDocumentToContainerInput,
   OpenContainerDocumentInput,
@@ -233,7 +240,6 @@ export {
   createEngineRuntimeShell,
   type EngineRuntimeShellOptions,
 } from "./runtime/engineRuntimeShell";
-export type { EngineShellDocumentFinalVoidUpdateIdsLoader } from "./runtime/engineRuntimeShellAttribution";
 export { Events } from "./runtime/events";
 export {
   createBrowserNetworkStatusSource,

@@ -21,6 +21,8 @@ import type {
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,
   EngineInspectDocumentBlameResult,
+  EngineListDocumentAttributionInput,
+  EngineListDocumentAttributionResult,
   EngineOpenIdentityKeyPairsInput,
   EngineOpenIdentityResult,
   EngineOrgDeviceDataUsageResult,
@@ -121,6 +123,7 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly method: "listBlobInfo";
       readonly input?: EngineBlobInfoInput | undefined;
     }
+  | ParamsRequest<"listDocumentAttribution", EngineListDocumentAttributionInput>
   | ParamsRequest<"inspectDocumentBlame", EngineInspectDocumentBlameInput>
   | {
       readonly id: number;
@@ -246,6 +249,10 @@ export type CoLocatedRustEngineWorkflowResultPayload =
   | {
       readonly kind: "blobInfoList";
       readonly result: EngineBlobInfoListResult;
+    }
+  | {
+      readonly kind: "documentAttribution";
+      readonly result: EngineListDocumentAttributionResult;
     }
   | {
       readonly kind: "documentBlame";

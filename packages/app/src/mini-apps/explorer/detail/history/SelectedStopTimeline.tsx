@@ -1,6 +1,7 @@
 import type {
   DocumentHistoryVerifiedRange,
   DocumentSummary,
+  DocumentVerifiedAttributionSpan,
 } from "@tearleads/client-sdk";
 import { useMemo } from "react";
 import { buildDocumentHistoryActivity } from "../../../../stores/document-history/documentHistoryActivity";
@@ -8,13 +9,12 @@ import { isCurrentDocumentVersion } from "../../../../stores/document-history/do
 import { resolveDocumentHistoryStopProvenance } from "../../../../stores/document-history/documentHistoryProvenance";
 import {
   boundDocumentHistoryStopTime,
+  type DocumentHistoryUploadRange,
   resolveDocumentHistoryStopUploadedAt,
 } from "../../../../stores/document-history/documentHistoryUploadTime";
 import { verifiedDocumentHistoryRanges } from "../../../../stores/document-history/documentHistoryVerificationMachine";
-import type { DocumentHistoryAttributionSegments } from "../../../../stores/document-history/documentHistoryWriter";
 import type { DocumentHistoryControls } from "../../../../stores/document-history/useDocumentHistory";
 import type { DocumentHistoryVerificationControls } from "../../../../stores/document-history/useDocumentHistoryVerification";
-import type { DocumentAttributionRanges } from "../../../../stores/documents/useDocumentAttributionRanges";
 import { formatMiniAppDateTimeSeconds } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
@@ -47,7 +47,7 @@ type VerifiedRanges = ReadonlyArray<DocumentHistoryVerifiedRange>;
  */
 function useSelectedStopTime(
   selectedStop: SelectedStop | undefined,
-  uploads: DocumentAttributionRanges | VerifiedRanges | null,
+  uploads: ReadonlyArray<DocumentHistoryUploadRange> | null,
 ): { readonly clockAhead: boolean; readonly label: string | null } {
   return useMemo(() => {
     if (uploads === null) return { clockAhead: false, label: null };
@@ -125,47 +125,52 @@ function SelectedStopActions(params: {
   );
 }
 
+const NO_ATTRIBUTION_SPANS: ReadonlyArray<DocumentVerifiedAttributionSpan> = [];
+
 /**
  * The timeline for the selected stop: when the change was made, who uploaded
  * it, what it changed, whether the history was checked, and what can be done
  * with the version. It must render under the live document's provider, which
- * the restore and the writer are read through. `uploads` are the live
- * document's upload ranges, read above History's reload so a reload does not
- * read them again; null until their first read settles. Once a check has
- * verified the history on this device, its ranges take their place: who and
- * when then come from uploads this device authenticated, not from what the
- * server reports.
+ * the restore and the writer are read through. `attributionSpans` come from the
+ * Rust SQLite-backed ViewModel slice (null until its first read settles); once
+ * a check has verified the history on this device, its ranges take their place.
  */
-export function SelectedStopTimeline(params: {
-  /** Compact server edit-attribution segments held above History's reload. */
-  attributionSegments: DocumentHistoryAttributionSegments;
+export interface DocumentHistorySharedProps {
+  /** SQLite-backed verified attribution spans held above History's reload. */
+  attributionSpans: ReadonlyArray<DocumentVerifiedAttributionSpan> | null;
   attributionUserLabelResolver:
     | ExplorerAttributionUserLabelResolver
     | undefined;
   controls: DocumentHistoryControls;
   copyControl: DocumentHistoryCopyControl;
   documentSummary: DocumentSummary;
-  /** The selected stop once it is on screen; null while it replays. */
-  settled: SettledStop | null;
-  state: ReadyHistory;
-  uploads: DocumentAttributionRanges | null;
+  /** The check of this device's capture against the signed uploads. */
   verification: DocumentHistoryVerificationControls;
   versionCopy: ExplorerDocumentVersionCopy;
-}) {
+}
+
+export function SelectedStopTimeline(
+  params: DocumentHistorySharedProps & {
+    /** The selected stop once it is on screen; null while it replays. */
+    settled: SettledStop | null;
+    state: ReadyHistory;
+  },
+) {
   const { controls, settled, state, verification } = params;
   const selectedStop = state.history.stops[state.selectedIndex];
   const verifiedRanges = verifiedDocumentHistoryRanges(
     verification.state,
     state.source,
   );
-  const activeAttribution = verifiedRanges ?? params.attributionSegments;
+  const resolvedSpans = params.attributionSpans ?? NO_ATTRIBUTION_SPANS;
+  const activeAttribution = verifiedRanges ?? resolvedSpans;
   const activity = useMemo(
     () => buildDocumentHistoryActivity(state.history.stops, activeAttribution),
     [activeAttribution, state.history.stops],
   );
   const changeTime = useSelectedStopTime(
     selectedStop,
-    verifiedRanges ?? params.uploads,
+    verifiedRanges ?? params.attributionSpans,
   );
   const provenance = useSelectedStopProvenance(selectedStop, verifiedRanges);
   const changeSummary = useMemo(
@@ -217,7 +222,7 @@ export function SelectedStopTimeline(params: {
         selectedStop === undefined ? null : (
           <DocumentHistoryStopWriter
             resolveUserLabel={params.attributionUserLabelResolver}
-            segments={params.attributionSegments}
+            segments={resolvedSpans}
             stop={selectedStop}
             verifiedRanges={verifiedRanges}
           />

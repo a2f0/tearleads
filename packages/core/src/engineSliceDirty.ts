@@ -83,6 +83,12 @@ const SYNC_RUNTIME_SLICES: ReadonlyArray<string> = [
   "system-monitor",
 ];
 
+const SYNC_CREDENTIALS_SLICES: ReadonlyArray<string> = [
+  ...SYNC_RUNTIME_SLICES,
+  "document-session",
+  "document-history",
+];
+
 const CONTAINER_MUTATION_SLICES: ReadonlyArray<string> = [
   "explorer",
   "favorites",
@@ -161,16 +167,16 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   ],
   setIdentityAccountBinding: ["runtime", "explorer", "system-monitor"],
   setOrgSyncPause: ["runtime", "org-manager", "sync-queues", "system-monitor"],
-  syncInstallCredentials: SYNC_RUNTIME_SLICES,
-  syncLogout: SYNC_RUNTIME_SLICES,
+  syncInstallCredentials: SYNC_CREDENTIALS_SLICES,
+  syncLogout: SYNC_CREDENTIALS_SLICES,
   syncNow: SYNC_RUNTIME_SLICES,
   syncRefreshRootLane: SYNC_RUNTIME_SLICES,
   syncRequestAttachmentSync: SYNC_RUNTIME_SLICES,
   syncRequestDocumentSync: SYNC_RUNTIME_SLICES,
   syncSetOnline: SYNC_RUNTIME_SLICES,
   recordSecurityIncident: ["system-monitor"],
-  syncSetSession: SYNC_RUNTIME_SLICES,
-  syncStart: SYNC_RUNTIME_SLICES,
+  syncSetSession: SYNC_CREDENTIALS_SLICES,
+  syncStart: SYNC_CREDENTIALS_SLICES,
   syncWantGroupNames: SYNC_RUNTIME_SLICES,
   upsertContainer: [
     "explorer",

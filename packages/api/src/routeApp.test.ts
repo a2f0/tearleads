@@ -29,8 +29,8 @@ describe("createRouteApp", () => {
     const exposedHeaders =
       response.headers.get("Access-Control-Expose-Headers")?.toLowerCase() ??
       "";
-    expect(exposedHeaders).toContain("etag");
-    expect(exposedHeaders).toContain("vary");
+    expect(exposedHeaders).toContain("x-tearleads-api-version");
+    expect(exposedHeaders).toContain("server-timing");
     expect(exposedHeaders).toContain("x-tearleads-blob-id");
   });
 
@@ -48,24 +48,19 @@ describe("createRouteApp", () => {
     expect(response.status).toBe(404);
   });
 
-  test("allows operation-declared attribution headers in CORS preflight", async () => {
+  test("rejects the retired attribution routes with 404", async () => {
     const app = createRouteApp(
       {},
       { corsOrigins: ["https://app.example.test"] },
     );
 
-    const response = await app.request("/documents/document-1/attribution", {
-      method: "OPTIONS",
-      headers: {
-        Origin: "https://app.example.test",
-        "Access-Control-Request-Method": "GET",
-        "Access-Control-Request-Headers": "if-none-match",
-      },
-    });
+    const compact = await app.request("/documents/document-1/attribution");
+    const ranges = await app.request(
+      "/documents/document-1/attribution/ranges",
+    );
 
-    expect(
-      response.headers.get("Access-Control-Allow-Headers")?.toLowerCase(),
-    ).toContain("if-none-match");
+    expect(compact.status).toBe(404);
+    expect(ranges.status).toBe(404);
   });
 
   test("does not emit CORS allow-origin for unconfigured origins", async () => {

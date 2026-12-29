@@ -12,10 +12,7 @@ import {
 } from "../../../providers/sdk/TearleadsProvider";
 import { useExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import { useExplorerContainerInfoLoader } from "../../../stores/explorer/containerInfo";
-import {
-  useExplorerDocumentAttributionRangesLoader,
-  useExplorerDocumentInfoLoader,
-} from "../../../stores/explorer/documentInfo";
+import { useExplorerDocumentInfoLoader } from "../../../stores/explorer/documentInfo";
 import { useExplorerDocumentLinks } from "../../../stores/explorer/documentRuntime";
 import type { ExplorerRouteDocumentSummaryResult } from "../../../stores/explorer/useExplorerDocumentSummaryState";
 import {
@@ -136,8 +133,6 @@ export function useExplorerPanelState(params: {
     documentLocalId: selection.selectedDocument?.id,
     documentUpdatedAt: selection.selectedDocument?.updatedAt,
   });
-  const loadDocumentAttributionRanges =
-    useExplorerDocumentAttributionRangesLoader();
   const routeState = useExplorerRoute({
     knownNodes: explorer.knownNodes,
     ready:
@@ -390,7 +385,6 @@ export function useExplorerPanelState(params: {
     uploadManager,
     loadBlobInfo,
     loadContainerInfo,
-    loadDocumentAttributionRanges,
     loadDocumentInfo,
     loadDocumentSummary: loadActiveRouteDocumentSummary,
     modalState,

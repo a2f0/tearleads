@@ -13,7 +13,6 @@ import type { DocumentHistoryVerificationState } from "../../../../stores/docume
 import * as History from "../../../../stores/document-history/useDocumentHistory";
 import * as Verification from "../../../../stores/document-history/useDocumentHistoryVerification";
 import * as Documents from "../../../../stores/documents/DocumentsProvider";
-import * as Ranges from "../../../../stores/documents/useDocumentAttributionRanges";
 import * as RowWriters from "../../../../stores/documents/useDocumentRowWriters";
 import { formatMiniAppDateTimeSeconds } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
@@ -51,14 +50,12 @@ const SUMMARY: DocumentSummary = {
   title: "Note",
   updatedAt: "2030-01-01T00:00:00.000Z",
 };
-/** A live document that is ready and cannot be written. */
 const LIVE_SNAPSHOT = { canWrite: false, documentId: "remote-1", ready: true };
 const LIVE_DOCUMENT = {
   getSnapshot: () => LIVE_SNAPSHOT,
   subscribe: () => () => undefined,
 } as unknown as DocumentStore;
 
-/** A replay of one change: operations 0 to 4 of peer 7, made at `madeAt`. */
 function replay(madeAt: number): DocumentHistory {
   return {
     changeAt: () => NO_CHANGE,
@@ -104,7 +101,22 @@ function upload(input: {
   };
 }
 
-const SERVER_UPLOAD = upload({ createdAt: SERVER_STORED, writerUserId: "ada" });
+const SERVER_SPAN = {
+  authorityKind: "direct" as const,
+  endCounter: 5,
+  peerId: "7",
+  receiveOrder: 1,
+  serverCreatedAt: SERVER_STORED,
+  signedAt: SERVER_STORED,
+  startCounter: 0,
+  transparencyLeafIndex: null,
+  transparencyLogId: null,
+  transparencyTreeSize: null,
+  updateId: "update-ada",
+  writerDeviceId: "dev-ada",
+  writerKeyFingerprint: "0123456789abcdef0123456789abcdef",
+  writerUserId: "ada",
+};
 
 function report(
   overrides: Partial<DocumentHistoryVerificationReport> = {},
@@ -185,11 +197,8 @@ function mount(verification: DocumentHistoryVerificationState = IDLE) {
         {children}
       </Documents.DocumentContext.Provider>
     )),
-    spyOn(Ranges, "useDocumentAttributionRanges").mockReturnValue([
-      SERVER_UPLOAD,
-    ]),
-    spyOn(RowWriters, "useDocumentAttributionSegments").mockReturnValue([
-      SERVER_UPLOAD,
+    spyOn(RowWriters, "useDocumentAttributionSpans").mockReturnValue([
+      SERVER_SPAN,
     ]),
     spyOn(Registry, "getDocumentTypeDefinition").mockReturnValue({
       App: () => <div data-testid="document-at-stop" />,

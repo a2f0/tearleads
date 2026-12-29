@@ -24,6 +24,7 @@ describe("EngineClient workflow read-only classification and worker protocol val
       "listRecoveryFolders",
       "listPendingDownloads",
       "listDownloadHistory",
+      "listDocumentAttribution",
       "inspectDocumentBlame",
       "measureOrgDeviceDataUsage",
       "getPolicyJournalStatus",
@@ -44,12 +45,12 @@ describe("EngineClient workflow read-only classification and worker protocol val
       "remoteBillingWorkflow",
       "remoteRootBillingAdmin",
     ] as const;
-    expect(
-      readOnlyMethods.filter((m) => !ENGINE_READ_ONLY_METHODS.has(m)),
-    ).toEqual([]);
-    expect(
-      mutatingMethods.filter((m) => ENGINE_READ_ONLY_METHODS.has(m)),
-    ).toEqual([]);
+    expect(readOnlyMethods.every((m) => ENGINE_READ_ONLY_METHODS.has(m))).toBe(
+      true,
+    );
+    expect(mutatingMethods.some((m) => ENGINE_READ_ONLY_METHODS.has(m))).toBe(
+      false,
+    );
   });
 
   test("validates worker protocol payloads for each workflow command", () => {
@@ -124,6 +125,11 @@ describe("EngineClient workflow read-only classification and worker protocol val
           operation: "recoverDetachedAttachments",
         },
         method: "remoteContainerMutation",
+      },
+      {
+        id: 120,
+        method: "listDocumentAttribution",
+        params: { localId: "doc-1" },
       },
       {
         id: 12,
@@ -416,7 +422,6 @@ describe("EngineClient workflow read-only classification and worker protocol val
         kind: "policyJournalAbandoned",
       }),
     ).toEqual([]);
-
     const discardUnreadable = {
       method: "discardUnreadablePolicyJournal" as const,
       params: {
@@ -426,31 +431,28 @@ describe("EngineClient workflow read-only classification and worker protocol val
         signingPublicKeyBase64: "AAAA",
       },
     };
-    expect(
+    const discardSlices = (discarded: boolean) =>
       dirtySlicesForRustCommand(discardUnreadable, {
-        discarded: true,
+        discarded,
         kind: "policyJournalDiscarded",
-      }),
-    ).toContain("org-manager");
-    expect(
-      dirtySlicesForRustCommand(discardUnreadable, {
-        discarded: false,
-        kind: "policyJournalDiscarded",
-      }),
-    ).toEqual([]);
-
-    expect(
-      dirtySlicesForRustCommand({
-        input: { action: "getStatus", organizationId: "org-1" },
-        method: "remoteBillingWorkflow",
-      }),
-    ).toContain("sync-queues");
-    expect(
-      dirtySlicesForRustCommand({
-        input: { isRoot: true, operation: "listRevenuecatEventsReport" },
-        method: "remoteRootBillingAdmin",
-      }),
-    ).toContain("sync-queues");
+      });
+    expect(discardSlices(true)).toContain("org-manager");
+    expect(discardSlices(false)).toEqual([]);
+    const billingCmds = [
+      {
+        input: { action: "getStatus" as const, organizationId: "org-1" },
+        method: "remoteBillingWorkflow" as const,
+      },
+      {
+        input: {
+          isRoot: true,
+          operation: "listRevenuecatEventsReport" as const,
+        },
+        method: "remoteRootBillingAdmin" as const,
+      },
+    ];
+    for (const cmd of billingCmds)
+      expect(dirtySlicesForRustCommand(cmd)).toContain("sync-queues");
   });
 
   test.if(isNativeLibraryAvailable())(

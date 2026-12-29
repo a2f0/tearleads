@@ -13,7 +13,7 @@ use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRowAttr
 use tearleads_engine::editing::EditingError;
 #[cfg(test)]
 use tearleads_engine::editing::{
-    DocumentAttributionInterval, DocumentSessionCommitMode, DocumentSessionEdit, TextSpliceEncoding,
+    DocumentSessionCommitMode, DocumentSessionEdit, TextSpliceEncoding,
 };
 
 #[cfg(test)]
@@ -45,16 +45,15 @@ pub(crate) fn map_editing_error(err: &EditingError) -> (&'static str, String) {
 
 #[cfg(test)]
 pub(crate) use json_parsers::{
-    parse_attribution_segments, parse_commit_mode, parse_session_edit_with_attachments,
-    parse_string_map,
+    parse_commit_mode, parse_session_edit_with_attachments, parse_string_map,
 };
 
 #[cfg(test)]
 mod json_parsers {
     use super::{
-        AttachmentBlobProjectionRecord, DocumentAttachment, DocumentAttributionInterval,
-        DocumentRowAttribution, DocumentSessionCommitMode, DocumentSessionEdit, StringMap,
-        TextSpliceEncoding, Value, opt_bool, opt_str, parse_byte_length, req_str,
+        AttachmentBlobProjectionRecord, DocumentAttachment, DocumentRowAttribution,
+        DocumentSessionCommitMode, DocumentSessionEdit, StringMap, TextSpliceEncoding, Value,
+        opt_bool, opt_str, parse_byte_length, req_str,
     };
 
     #[inline(never)]
@@ -366,56 +365,5 @@ mod json_parsers {
         let edit =
             parse_session_edit_inner(local_id, val, default_user_id, now_iso, &mut projections)?;
         Ok((edit, projections))
-    }
-
-    pub(crate) fn parse_attribution_segments(
-        params: &Value,
-    ) -> Result<Option<Vec<DocumentAttributionInterval>>, (&'static str, String)> {
-        let Some(raw) = params.get("attributionSegments") else {
-            return Ok(None);
-        };
-        if raw.is_null() {
-            return Ok(None);
-        }
-        let Some(arr) = raw.as_array() else {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "'attributionSegments' must be an array",
-            ));
-        };
-        let mut out = Vec::with_capacity(arr.len());
-        for seg in arr {
-            let start = seg
-                .get("startCounter")
-                .and_then(Value::as_i64)
-                .and_then(|n| i32::try_from(n).ok())
-                .ok_or_else(|| {
-                    (
-                        "invalid_params",
-                        "segment missing integer 'startCounter'".to_owned(),
-                    )
-                })?;
-            let end = seg
-                .get("endCounter")
-                .and_then(Value::as_i64)
-                .and_then(|n| i32::try_from(n).ok())
-                .ok_or_else(|| {
-                    (
-                        "invalid_params",
-                        "segment missing integer 'endCounter'".to_owned(),
-                    )
-                })?;
-            out.push(DocumentAttributionInterval {
-                peer_id: req_str(seg, "peerId")?.to_owned(),
-                start_counter: start,
-                end_counter: end,
-                writer_user_id: req_str(seg, "writerUserId")?.to_owned(),
-                writer_key_fingerprint: req_str(seg, "writerKeyFingerprint")?.to_owned(),
-                authority_kind: opt_str(seg, "authorityKind")?
-                    .unwrap_or("direct")
-                    .to_owned(),
-            });
-        }
-        Ok(Some(out))
     }
 }

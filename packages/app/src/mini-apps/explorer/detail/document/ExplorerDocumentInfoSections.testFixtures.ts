@@ -1,52 +1,59 @@
 import type {
-  DocumentAttributionRangesPage,
   DocumentInfo,
+  DocumentInfoAttributionDetails,
+  DocumentVerifiedAttributionSpan,
 } from "@tearleads/client-sdk";
 
 type DocumentInfoAttachment = DocumentInfo["attachments"][number];
 type DocumentInfoRemote = NonNullable<DocumentInfo["remoteInfo"]>;
-type DocumentInfoAttributionSegment =
-  DocumentInfoRemote["attributionSegments"][number];
-type DocumentInfoCharacterBlame = DocumentInfoRemote["characterBlame"];
-type DocumentInfoBlameRanges = DocumentInfoRemote["blameRanges"];
-type DocumentInfoFieldBlame = DocumentInfoRemote["fieldBlame"];
 
 /**
- * One upload's attribution: a compact segment, with the times an edit range
- * also carries (when the server stored the upload, and when its writer
- * signed it).
+ * One upload's verified SQLite attribution span with server receipt time and
+ * writer signed time.
  */
-export const compactAttributionSegment = {
+export const verifiedAttributionSpan: DocumentVerifiedAttributionSpan = {
   authorityKind: "direct",
-  createdAt: "2030-01-01T10:00:00.000Z",
   endCounter: 1,
   peerId: "peer-1",
+  receiveOrder: 1,
+  serverCreatedAt: "2030-01-01T10:00:00.000Z",
   signedAt: "2030-01-01T09:59:59.000Z",
   startCounter: 0,
+  transparencyLeafIndex: null,
+  transparencyLogId: null,
+  transparencyTreeSize: null,
+  updateId: "update-1",
+  writerDeviceId: "device-1",
   writerKeyFingerprint: "fingerprint-1",
   writerUserId: "writer-1",
-} as const;
+};
+
+export function createAttributionDetails(
+  overrides: Partial<DocumentInfoAttributionDetails> = {},
+): DocumentInfoAttributionDetails {
+  return {
+    blameRanges: [],
+    characterBlame: {
+      totalCharacterCount: 0,
+      unattributedCharacterCount: 0,
+      writers: [],
+    },
+    contributors: [],
+    fieldBlame: [],
+    spans: [],
+    ...overrides,
+  };
+}
 
 export function createRemoteInfoWith(
   overrides: Partial<DocumentInfoRemote> = {},
 ): DocumentInfoRemote {
   return {
     activeAttachmentBindings: [],
-    attributionRevision: 7,
-    attributionSegments: [],
-    attributionStatus: "available",
     authorizingContainerPaths: [],
-    blameRanges: [],
-    characterBlame: {
-      writers: [],
-      totalCharacterCount: 0,
-      unattributedCharacterCount: 0,
-    },
-    fieldBlame: [],
     contentKeyEpoch: 1,
     contentKeyTargetCount: 1,
     contentKeyTargetHash: "content-key-target-hash",
-    contributors: [],
     currentManifestHash: "document-manifest-hash",
     documentContainerManifestHistoryCount: 0,
     documentKekTargetCount: 1,
@@ -65,22 +72,8 @@ export function createRemoteInfoWith(
 
 export function createRemoteInfo(
   activeAttachmentBindings: DocumentInfoRemote["activeAttachmentBindings"],
-  attributionSegments: ReadonlyArray<DocumentInfoAttributionSegment> = [],
-  characterBlame: DocumentInfoCharacterBlame = {
-    writers: [],
-    totalCharacterCount: 0,
-    unattributedCharacterCount: 0,
-  },
-  blameRanges: DocumentInfoBlameRanges = [],
-  fieldBlame: DocumentInfoFieldBlame = [],
 ): DocumentInfoRemote {
-  return createRemoteInfoWith({
-    activeAttachmentBindings,
-    attributionSegments: [...attributionSegments],
-    blameRanges,
-    characterBlame,
-    fieldBlame,
-  });
+  return createRemoteInfoWith({ activeAttachmentBindings });
 }
 
 export function createLocalAttachment(
@@ -101,28 +94,18 @@ export function createLocalAttachment(
   };
 }
 
-export function createAttributionRangesPage(
-  items: DocumentAttributionRangesPage["items"],
-  overrides: Partial<DocumentAttributionRangesPage> = {},
-): DocumentAttributionRangesPage {
-  return {
-    attributionRevision: 7,
-    documentId: "document-1",
-    hasMore: false,
-    items,
-    nextCursor: null,
-    voidUpdateIds: [],
-    ...overrides,
-  };
-}
-
 export function createDocumentInfo(input: {
   attachments?: DocumentInfo["attachments"];
+  attribution?: DocumentInfo["attribution"];
   local?: Partial<DocumentInfo["local"]>;
   remoteInfo: DocumentInfo["remoteInfo"];
 }): DocumentInfo {
   return {
     attachments: input.attachments ?? [],
+    attribution:
+      input.attribution !== undefined
+        ? input.attribution
+        : createAttributionDetails(),
     local: {
       accessEpoch: 1,
       accessStateHash: "access-state-hash",

@@ -103,8 +103,6 @@ Read surfaces:
 | Query read-only document pulls in batch | `POST /documents/pulls/query` |
 | Page a document's DEK rotation log | `GET /documents/:documentId/dek-log` |
 | Get a document purge proof | `GET /documents/:documentId/purge` |
-| Get document edit attribution | `GET /documents/:documentId/attribution` |
-| List document attribution ranges | `GET /documents/:documentId/attribution/ranges` |
 | List active document attachments | `GET /documents/:documentId/attachments` |
 | List recoverable detached document attachments | `GET /documents/:documentId/attachments/recoverable` |
 | Get a recoverable detached attachment download source | `GET /documents/:documentId/attachments/recoverable/:blobId/download` |

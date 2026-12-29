@@ -32,6 +32,33 @@
   grid-template-rows: auto minmax(0, 1fr);
 }
 
+/* On compact mobile, previewed file documents and JSON files own the entire
+   pane edge-to-edge and scroll internally (just like notes), so the grid gives
+   them a single bounded track with no outer gap or idle scrollbar gutter. */
+.structured-document:has(
+  > .file-document-fields--compact-fill,
+  > .json-file-document--compact
+) {
+  gap: 0;
+  align-content: stretch;
+  grid-template-rows: minmax(0, 1fr);
+  overflow-x: hidden;
+  scrollbar-gutter: auto;
+}
+
+.structured-document:has(> .file-document-fields--compact-fill):has(
+  > .structured-document-find-bar
+) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.structured-document:has(> .file-document-fields--compact-fill)
+  > .structured-document-find-bar {
+  border-top: 0;
+  border-inline: 0;
+  border-radius: 0;
+}
+
 .structured-document:focus-visible {
   outline: 2px solid var(--app-editor-focus-ring);
   outline-offset: -2px;

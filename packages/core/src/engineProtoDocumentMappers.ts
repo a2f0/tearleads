@@ -14,12 +14,10 @@ import type {
   EngineRestoreDocumentContentInput,
   EngineRestoreDocumentContentResult,
 } from "./engineMutationTypes";
-import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
+import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import {
-  encodeAttributionIntervals,
   encodeNullableStringMap,
   encodeWellFormedStringMap,
-  mapBlameReport,
   mapDocumentRowData,
   toRequiredBigInt,
 } from "./engineProtoDocumentShared";
@@ -30,10 +28,6 @@ import type {
   EngineWasmSaveDocumentInput,
   EngineWasmSaveDocumentResult,
 } from "./engineWasmTypes";
-import type {
-  EngineInspectDocumentBlameInput,
-  EngineInspectDocumentBlameResult,
-} from "./engineWorkflowTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import {
   type CheckedDocumentFile,
@@ -42,7 +36,6 @@ import {
   DocumentFileState,
   type DocumentHistoryItem,
   type DocumentRawFieldValue,
-  type InspectDocumentBlameResponse,
   LocalCopyCondition,
   type PurgeDocumentResponse,
   type ReadDocumentResponse,
@@ -459,40 +452,5 @@ export function mapRunIndexBackfillBatchResponse(
     prunedDocumentOrphans: Number(res.prunedDocumentOrphans),
     remainingContainers: Number(res.remainingContainers),
     remainingDocuments: Number(res.remainingDocuments),
-  };
-}
-
-export function buildInspectDocumentBlameRequest(
-  params: EngineInspectDocumentBlameInput,
-) {
-  return {
-    ...(params.appKind !== undefined ? { appKind: params.appKind } : {}),
-    attributionSegments: encodeAttributionIntervals(params.attributionSegments),
-    localId: params.localId,
-    ...(params.maxCharacters !== undefined
-      ? {
-          maxCharacters: toOptionalUint32(
-            params.maxCharacters,
-            "maxCharacters",
-          ),
-        }
-      : {}),
-    ...(params.stopIndex !== undefined
-      ? { stopIndex: toOptionalBigInt(params.stopIndex, "stopIndex", false) }
-      : {}),
-  };
-}
-
-export function mapInspectDocumentBlameResponse(
-  res: InspectDocumentBlameResponse,
-): EngineInspectDocumentBlameResult {
-  if (!res.blame) {
-    throw new Error("Missing blame report in inspectDocumentBlame response");
-  }
-  return {
-    blame: mapBlameReport(res.blame),
-    localId: res.localId,
-    stopCount: Number(res.stopCount),
-    stopIndex: Number(res.stopIndex),
   };
 }

@@ -1,14 +1,73 @@
-import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
+import type {
+  EngineDocumentAttributionAuthorityKind,
+  EngineDocumentVerifiedAttributionSpan,
+  EnginePeerWriterAttribution,
+} from "@tearleads/core/engine-wasm";
 import type { StoredDocumentKind } from "../../../data/documents/documentKindTypes";
 import type { DocumentListAvatar } from "../../../data/documents/documentSummary";
-import type {
-  DocumentBlameRange,
-  DocumentCharacterBlameSummary,
-  DocumentContributor,
-  DocumentFieldBlame,
-} from "../../../data/documents/editAttribution";
 import type { SyncRefusalCode } from "../../../data/sync/syncAttention";
 import type { ContainerDocumentObjectSyncStatus } from "../syncState";
+
+export type DocumentAttributionAuthorityKind =
+  EngineDocumentAttributionAuthorityKind;
+export type DocumentVerifiedAttributionSpan =
+  EngineDocumentVerifiedAttributionSpan;
+export type DocumentPeerWriterAttribution = EnginePeerWriterAttribution;
+
+export interface DocumentContributor {
+  readonly opCount: number;
+  readonly writerKeyFingerprint: string;
+  readonly writerUserId: string;
+}
+
+export interface DocumentCharacterBlame {
+  readonly characterCount: number;
+  readonly writerKeyFingerprint: string;
+  readonly writerUserId: string;
+}
+
+export interface DocumentCharacterBlameSummary {
+  readonly totalCharacterCount: number;
+  readonly unattributedCharacterCount: number;
+  readonly writers: DocumentCharacterBlame[];
+}
+
+export interface DocumentBlameRange {
+  readonly authorityKind: DocumentAttributionAuthorityKind | null;
+  readonly endIndex: number;
+  readonly startIndex: number;
+  readonly text: string;
+  readonly writerKeyFingerprint: string | null;
+  readonly writerUserId: string | null;
+}
+
+export interface DocumentFieldBlame {
+  readonly fieldKey: string;
+  readonly writerKeyFingerprint: string | null;
+  readonly writerUserId: string | null;
+}
+
+/**
+ * Local-first verified attribution and blame computed by the Rust engine from
+ * SQLite `document_verified_attribution` plus any unsynced own-peer edits.
+ */
+export interface DocumentInfoAttributionDetails {
+  /**
+   * Contiguous per-writer runs of the current prose, or `null` when blame
+   * could not be computed (no local snapshot or unreadable).
+   */
+  blameRanges: DocumentBlameRange[] | null;
+  /**
+   * Per-writer live-character blame, or `null` when blame could not be computed.
+   */
+  characterBlame: DocumentCharacterBlameSummary | null;
+  /** Per-signing-identity total operation counters across the ledger. */
+  contributors: DocumentContributor[];
+  /** Per-field blame for structured documents, or `null` when unavailable. */
+  fieldBlame: DocumentFieldBlame[] | null;
+  /** Earliest-accepted verified write-header spans and local uncommitted spans. */
+  spans: DocumentVerifiedAttributionSpan[];
+}
 
 export interface DocumentInfoLocalDetails {
   /** Null until the hash of the signed state is known. */
@@ -66,31 +125,10 @@ export interface DocumentInfoAuthorizingContainerPath {
 
 export interface DocumentInfoRemoteDetails {
   activeAttachmentBindings: DocumentInfoRemoteAttachmentBinding[];
-  attributionRevision: number | null;
-  attributionStatus: "available" | "truncated" | "unavailable";
-  attributionSegments: DocumentEditAttributionResponse["segments"];
   authorizingContainerPaths: DocumentInfoAuthorizingContainerPath[];
-  /**
-   * Contiguous per-writer runs of the current prose — the read-only "blame"
-   * view that tints each phrase by who wrote it. Shares its `null` conditions
-   * (and its single snapshot reconstruction) with {@link characterBlame}.
-   */
-  blameRanges: DocumentBlameRange[] | null;
-  /**
-   * Per-writer live-character blame, or `null` when it could not be computed —
-   * the document has no local snapshot, the snapshot is too large to extract
-   * op ids from cheaply, or the snapshot was unreadable.
-   */
-  characterBlame: DocumentCharacterBlameSummary | null;
-  /**
-   * Per-field blame for a structured document (who last set each field), or
-   * `null` when it could not be computed. A note yields `[]` (no fields).
-   */
-  fieldBlame: DocumentFieldBlame[] | null;
   contentKeyEpoch: number;
   contentKeyTargetCount: number;
   contentKeyTargetHash: string;
-  contributors: DocumentContributor[];
   currentManifestHash: string;
   documentContainerManifestHistoryCount: number;
   documentKekTargetCount: number;
@@ -108,6 +146,7 @@ export interface DocumentInfoRemoteDetails {
 
 export interface DocumentInfo {
   attachments: DocumentInfoAttachment[];
+  attribution: DocumentInfoAttributionDetails | null;
   local: DocumentInfoLocalDetails;
   remoteInfo: DocumentInfoRemoteDetails | null;
 }

@@ -126,21 +126,8 @@ export function ExplorerDocumentInfoContributorsSection(
   if (!params.documentInfo) {
     return null;
   }
-  const remoteInfo = params.documentInfo.remoteInfo;
-  // Every Attribution section reads remote info, so without it this one speaks
-  // for the tab: a status line, as Remote Security shows, not a blank panel.
-  if (!remoteInfo) {
-    return (
-      <MiniAppInfoSection
-        heading={EXPLORER_LABELS.documentInfoContributorsHeading}
-      >
-        <MiniAppStatus>
-          {EXPLORER_LABELS.documentInfoNoRemoteAttribution}
-        </MiniAppStatus>
-      </MiniAppInfoSection>
-    );
-  }
-  if (remoteInfo.attributionStatus === "unavailable") {
+  const attribution = params.documentInfo.attribution;
+  if (!attribution) {
     return (
       <MiniAppInfoSection
         heading={EXPLORER_LABELS.documentInfoContributorsHeading}
@@ -151,18 +138,7 @@ export function ExplorerDocumentInfoContributorsSection(
       </MiniAppInfoSection>
     );
   }
-  if (remoteInfo.attributionStatus === "truncated") {
-    return (
-      <MiniAppInfoSection
-        heading={EXPLORER_LABELS.documentInfoContributorsHeading}
-      >
-        <MiniAppStatus>
-          {EXPLORER_LABELS.documentInfoAttributionTruncated}
-        </MiniAppStatus>
-      </MiniAppInfoSection>
-    );
-  }
-  const contributors = remoteInfo.contributors;
+  const contributors = attribution.contributors;
   return (
     <MiniAppInfoSection
       heading={EXPLORER_LABELS.documentInfoContributorsHeading}
@@ -207,7 +183,7 @@ export function ExplorerDocumentInfoCharacterBlameSection(
     documentInfo: DocumentInfo | null;
   },
 ) {
-  const blame = params.documentInfo?.remoteInfo?.characterBlame;
+  const blame = params.documentInfo?.attribution?.characterBlame;
   // Per-writer authorship of the CURRENT text — the live-character counterpart to
   // the Contributors op-count rollup. Hidden when blame could not be computed (no
   // local snapshot, too large to scan, or unreadable) or the document is empty.
@@ -252,7 +228,7 @@ export function ExplorerDocumentInfoCharacterBlameSection(
 }
 
 type DocumentInfoBlameRange = NonNullable<
-  DocumentInfo["remoteInfo"]
+  DocumentInfo["attribution"]
 >["blameRanges"];
 
 // Hashing each fingerprint to a hue in isolation gives no guarantee that the two
@@ -301,7 +277,7 @@ export function ExplorerDocumentInfoBlameSection(
     documentInfo: DocumentInfo | null;
   },
 ) {
-  const ranges = params.documentInfo?.remoteInfo?.blameRanges;
+  const ranges = params.documentInfo?.attribution?.blameRanges;
   // The current prose tinted by who wrote each run — the per-range counterpart to
   // the per-writer Character Blame rollup. Hidden when ranges could not be
   // computed (no local snapshot, too large to scan, or unreadable) or the
@@ -415,7 +391,7 @@ export function ExplorerDocumentInfoFieldBlameSection(
     documentInfo: DocumentInfo | null;
   },
 ) {
-  const fieldBlame = params.documentInfo?.remoteInfo?.fieldBlame;
+  const fieldBlame = params.documentInfo?.attribution?.fieldBlame;
   // Hidden when field blame could not be
   // computed or the document has no fields (e.g. a note, whose prose is covered
   // by the Blame section instead).

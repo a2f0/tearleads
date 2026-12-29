@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import {
+  BlobBytesResponseHeadersSchema,
   challengeOperation,
-  documentAttributionWireHeaderKeys,
-  getDocumentAttributionOperation,
+  DocumentAttachmentsPathParamsSchema,
+  defineJsonOperation,
   getHealthOperation,
   getOrganizationReadModelOperation,
-  type listDocumentAttributionRangesOperation,
+  StripeWebhookHeadersSchema,
 } from "@tearleads/validators/operation";
 import { droppedJsonStream } from "../test/helpers/client/httpTestHelpers";
 import {
@@ -25,17 +26,42 @@ import type { ResponseRequestValidationFailureInput } from "./types";
 
 const organizationId = "11111111-1111-4111-8111-111111111111";
 const documentId = "22222222-2222-4222-8222-222222222222";
-const attributionBody = {
-  attributionRevision: 4,
-  documentId,
-  segments: [],
+const conditionalGetOperation = defineJsonOperation({
+  auth: "session",
+  description: "Conditional GET test operation with declared headers.",
+  emptyResponseStatuses: [304],
+  failureStatuses: [401],
+  headers: StripeWebhookHeadersSchema,
+  id: "test.conditionalGet",
+  method: "GET",
+  params: DocumentAttachmentsPathParamsSchema,
+  path: "/documents/{documentId}/snapshot",
+  query: getOrganizationReadModelOperation.query,
+  responseHeaders: {
+    200: BlobBytesResponseHeadersSchema,
+    304: BlobBytesResponseHeadersSchema,
+  },
+  responses: {
+    200: getHealthOperation.responses[200],
+  },
+  summary: "Conditional GET snapshot",
+});
+const snapshotBody = {
+  message: "ok" as const,
 };
-const attributionHeaders = {
-  "Cache-Control": "private, no-cache",
-  "Content-Type": "application/json",
-  ETag: 'W/"attribution-4"',
-  Vary: "Accept-Encoding",
+const snapshotSha256 = "a".repeat(64);
+const snapshotHeaders = {
+  "Content-Length": "16",
+  "X-Tearleads-Blob-Byte-Length": "16",
+  "X-Tearleads-Blob-Id": "blob-4",
+  "X-Tearleads-Blob-Sha256": snapshotSha256,
   "X-Unrelated": "ignored",
+};
+const parsedSnapshotHeaders = {
+  "content-length": "16",
+  "x-tearleads-blob-byte-length": "16",
+  "x-tearleads-blob-id": "blob-4",
+  "x-tearleads-blob-sha256": snapshotSha256,
 };
 
 type ChallengeTransportBody = JsonOperationRequestInput<
@@ -44,16 +70,16 @@ type ChallengeTransportBody = JsonOperationRequestInput<
 type AcceptsChallengeBody<Value> = Value extends ChallengeTransportBody
   ? true
   : false;
-type AttributionRangesTransportQuery = JsonOperationRequestInput<
-  typeof listDocumentAttributionRangesOperation
+type ConditionalGetTransportQuery = JsonOperationRequestInput<
+  typeof conditionalGetOperation
 >["query"];
-type AcceptsAttributionRangesQuery<Value> =
-  Value extends AttributionRangesTransportQuery ? true : false;
-type AttributionResponseEnvelope = JsonOperationResponseEnvelope<
-  typeof getDocumentAttributionOperation
+type AcceptsConditionalGetQuery<Value> =
+  Value extends ConditionalGetTransportQuery ? true : false;
+type ConditionalGetResponseEnvelope = JsonOperationResponseEnvelope<
+  typeof conditionalGetOperation
 >;
-type NotModifiedAttributionResponse = Extract<
-  AttributionResponseEnvelope,
+type NotModifiedConditionalGetResponse = Extract<
+  ConditionalGetResponseEnvelope,
   { readonly status: 304 }
 >;
 
@@ -61,16 +87,16 @@ function assertType<Condition extends true>(_condition?: Condition): void {}
 
 assertType<AcceptsChallengeBody<{ fingerprint: string }>>();
 assertType<AcceptsChallengeBody<number> extends false ? true : false>();
-assertType<AcceptsAttributionRangesQuery<{ limit: "10" }>>();
+assertType<AcceptsConditionalGetQuery<{ cursor: "opaque" }>>();
 assertType<
-  AttributionResponseEnvelope["status"] extends 200 | 304 ? true : false
+  ConditionalGetResponseEnvelope["status"] extends 200 | 304 ? true : false
 >();
 assertType<
-  NotModifiedAttributionResponse["data"] extends undefined ? true : false
+  NotModifiedConditionalGetResponse["data"] extends undefined ? true : false
 >();
 
-function attributionInput() {
-  return { headers: {}, params: { documentId } };
+function snapshotInput() {
+  return { headers: {}, params: { documentId }, query: {} };
 }
 
 test("derives JSON body, path, query, and headers from source schemas", () => {
@@ -98,25 +124,27 @@ test("derives JSON body, path, query, and headers from source schemas", () => {
   });
 
   expect(
-    deriveJsonOperationRequest(getDocumentAttributionOperation, {
+    deriveJsonOperationRequest(conditionalGetOperation, {
       headers: {
-        [documentAttributionWireHeaderKeys.ifNoneMatch]: '"revision-4"',
+        "stripe-signature": "sig-4",
       },
       params: { documentId },
+      query: {},
     }),
   ).toEqual({
     headers: {
-      [documentAttributionWireHeaderKeys.ifNoneMatch]: '"revision-4"',
+      "stripe-signature": "sig-4",
     },
     method: "GET",
-    path: `/documents/${documentId}/attribution`,
+    path: `/documents/${documentId}/snapshot`,
   });
   expect(
-    deriveJsonOperationRequest(getDocumentAttributionOperation, {
+    deriveJsonOperationRequest(conditionalGetOperation, {
       headers: {},
       params: { documentId: "document/1" },
+      query: {},
     }).path,
-  ).toBe("/documents/document%2F1/attribution");
+  ).toBe("/documents/document%2F1/snapshot");
 });
 
 test("fails before fetch when request values violate source schemas", () => {
@@ -235,22 +263,14 @@ test("a body dropped mid-stream is a network failure, not malformed JSON", async
 
 test("returns status-specific parsed response bodies and headers", async () => {
   const transport = createJsonTransportWithResponse(
-    Response.json(attributionBody, { headers: attributionHeaders }),
+    Response.json(snapshotBody, { headers: snapshotHeaders }),
   );
 
   await expect(
-    transport.requestResponse(
-      getDocumentAttributionOperation,
-      attributionInput(),
-    ),
+    transport.requestResponse(conditionalGetOperation, snapshotInput()),
   ).resolves.toEqual({
-    data: attributionBody,
-    headers: {
-      "cache-control": "private, no-cache",
-      "content-type": "application/json",
-      etag: 'W/"attribution-4"',
-      vary: "Accept-Encoding",
-    },
+    data: snapshotBody,
+    headers: parsedSnapshotHeaders,
     status: 200,
   });
 });
@@ -258,50 +278,34 @@ test("returns status-specific parsed response bodies and headers", async () => {
 test("accepts declared empty statuses without parsing a body", async () => {
   const transport = createJsonTransportWithResponse(
     new Response(null, {
-      headers: {
-        "Cache-Control": "private, no-cache",
-        ETag: 'W/"attribution-4"',
-        Vary: "Accept-Encoding",
-      },
+      headers: snapshotHeaders,
       status: 304,
     }),
   );
 
   await expect(
-    transport.requestResponse(
-      getDocumentAttributionOperation,
-      attributionInput(),
-    ),
+    transport.requestResponse(conditionalGetOperation, snapshotInput()),
   ).resolves.toEqual({
     data: undefined,
-    headers: {
-      "cache-control": "private, no-cache",
-      etag: 'W/"attribution-4"',
-      vary: "Accept-Encoding",
-    },
+    headers: parsedSnapshotHeaders,
     status: 304,
   });
 });
 
 test("reports malformed declared response headers", async () => {
   const transport = createJsonTransportWithResponse(
-    Response.json(attributionBody, {
+    Response.json(snapshotBody, {
       headers: {
-        "Cache-Control": "private, no-cache",
-        "Content-Type": "application/json",
-        Vary: "Accept-Encoding",
+        "X-Tearleads-Blob-Byte-Length": "16",
       },
     }),
   );
 
   await expect(
-    transport.requestResponseResult(
-      getDocumentAttributionOperation,
-      attributionInput(),
-    ),
+    transport.requestResponseResult(conditionalGetOperation, snapshotInput()),
   ).resolves.toMatchObject({
     kind: "shape",
-    message: `Invalid response headers for /documents/${documentId}/attribution`,
+    message: `Invalid response headers for /documents/${documentId}/snapshot`,
     ok: false,
     status: 200,
   });

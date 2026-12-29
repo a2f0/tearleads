@@ -1,8 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  isDocumentEditAttributionResponse,
-  isListDocumentEditAttributionRangesResponse,
-} from "@tearleads/validators/response";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import {
@@ -38,8 +34,8 @@ const appOrigin = "http://localhost:3000";
 const originalPageUrl = window.location.href;
 const corsOriginsEnvKey = "API_CORS_ORIGINS";
 const originalCorsOrigins = process.env[corsOriginsEnvKey];
-// Two peers verify paged attribution across three edit rounds. This takes
-// about 45 seconds locally; allow slower CI CPUs to finish the same assertions.
+// Two peers verify local-first attribution across three edit rounds. Allow
+// slower CI CPUs to finish the same assertions.
 const ATTRIBUTION_WORKFLOW_TIMEOUT_MS = 120_000;
 
 afterEach(async () => {
@@ -79,7 +75,6 @@ async function expectNoteAttribution(
   await clickExplorerRefresh(pane);
   const requestStartIndex = listProxiedApiRequests().length;
   await openNoteInfo(pane, title);
-  // Get Info verifies and loads attribution remotely: >1 s on slow cores.
   await waitFor(
     () => {
       const heading = within(pane).getByRole("heading", {
@@ -99,80 +94,15 @@ async function expectNoteAttribution(
   expect(
     within(pane).queryByText(/Edit attribution could not be loaded/u),
   ).toBeNull();
-  const request = listProxiedApiRequests()
+  const attributionRequests = listProxiedApiRequests()
     .slice(requestStartIndex)
-    .find((request) => request.url.endsWith("/attribution"));
-  invariant(
-    request?.authorization,
-    "Expected an authenticated attribution request.",
-  );
-  expect(request.status, request.responseBody).toBe(200);
-  const compact: unknown = JSON.parse(request.responseBody);
-  invariant(
-    isDocumentEditAttributionResponse(compact),
-    "Expected attribution segments.",
-  );
-  expect(compact.truncated).toBe(false);
-  expect(
-    [
-      ...new Set(compact.segments.map((segment) => segment.writerUserId)),
-    ].sort(),
-  ).toEqual([...writerUserIds].sort());
-  expect(
-    compact.segments.every((segment) => segment.authorityKind === "direct"),
-  ).toBe(true);
-
-  // Follow revision-bound pages using this pane's session. A one-item limit
-  // exercises pagination across both writers and their actual signed uploads.
-  const rangeWriters = new Set<string>();
-  let cursor: string | null = null;
-  do {
-    const url = new URL(`${request.url}/ranges`);
-    url.searchParams.set(
-      "expectedRevision",
-      String(compact.attributionRevision),
-    );
-    url.searchParams.set("limit", "1");
-    if (cursor !== null) url.searchParams.set("cursor", cursor);
-    const response = await fetch(url, {
-      headers: {
-        Authorization: request.authorization,
-        Origin: appOrigin,
-      },
-    });
-    expect(response.status).toBe(200);
-    expect(
-      response.headers
-        .get("Vary")
-        ?.toLowerCase()
-        .split(",")
-        .map((value) => value.trim())
-        .sort(),
-    ).toEqual(["accept-encoding", "origin"]);
-    expect(response.headers.get("Cache-Control")).toBe("private, no-cache");
-    const page: unknown = await response.json();
-    invariant(
-      isListDocumentEditAttributionRangesResponse(page),
-      "Expected detailed attribution page.",
-    );
-    expect(page.attributionRevision).toBe(compact.attributionRevision);
-    expect(page.items.length).toBe(1);
-    for (const item of page.items) {
-      rangeWriters.add(item.writerUserId);
-      expect(item.authorityKind).toBe("direct");
-      expect(item.updateId.length).toBeGreaterThan(0);
-    }
-    expect(page.hasMore).toBe(page.nextCursor !== null);
-    cursor = page.nextCursor;
-  } while (cursor !== null);
-  expect([...rangeWriters].sort()).toEqual([...writerUserIds].sort());
-  return compact;
+    .filter((request) => request.url.includes("/attribution"));
+  expect(attributionRequests).toEqual([]);
 }
 
 test(
-  "shared note attribution loads for both peers after editing and refreshing",
+  "shared note attribution loads locally for both peers across edits with zero HTTP attribution calls",
   async () => {
-    // Exercise the production CORS configuration that initializes Vary: Origin.
     await resetMockServer();
     window.location.href = appOrigin;
     process.env[corsOriginsEnvKey] = appOrigin;
@@ -189,9 +119,8 @@ test(
     const title = "Shared attribution note";
     await createNoteInContainer(leftPane, "Attribution", title);
     await waitForPaneRuntimeToSettle();
-    const ownerAttribution = await expectNoteAttribution(leftPane, title, [
-      getPaneUserId(leftPane),
-    ]);
+    await expectNoteAttribution(leftPane, title, [getPaneUserId(leftPane)]);
+
     await shareContainerWithPeer(leftPane, "Attribution");
     await selectPeerSharedContainer(rightPane, "Attribution");
     await selectExplorerNoteByName(rightPane, title);
@@ -206,17 +135,8 @@ test(
     );
 
     await waitForPaneRuntimeToSettle();
-    const sharedAttribution = await expectNoteAttribution(
-      leftPane,
-      title,
-      writerUserIds,
-    );
-    expect(sharedAttribution.attributionRevision).toBeGreaterThan(
-      ownerAttribution.attributionRevision,
-    );
-    expect(
-      await expectNoteAttribution(rightPane, title, writerUserIds),
-    ).toEqual(sharedAttribution);
+    await expectNoteAttribution(leftPane, title, writerUserIds);
+    await expectNoteAttribution(rightPane, title, writerUserIds);
 
     await selectContainerAndWaitForItemTable(leftPane, "Attribution");
     await selectExplorerNoteByName(leftPane, title);
@@ -230,17 +150,13 @@ test(
       "Peer two did not receive peer one's edit.",
     );
     await waitForPaneRuntimeToSettle();
-    const refreshedAttribution = await expectNoteAttribution(
-      rightPane,
-      title,
-      writerUserIds,
-    );
-    expect(refreshedAttribution.attributionRevision).toBeGreaterThan(
-      sharedAttribution.attributionRevision,
-    );
-    expect(await expectNoteAttribution(leftPane, title, writerUserIds)).toEqual(
-      refreshedAttribution,
-    );
+    await expectNoteAttribution(rightPane, title, writerUserIds);
+    await expectNoteAttribution(leftPane, title, writerUserIds);
+    expect(
+      listProxiedApiRequests().filter((request) =>
+        request.url.includes("/attribution"),
+      ),
+    ).toEqual([]);
   },
   ATTRIBUTION_WORKFLOW_TIMEOUT_MS,
 );

@@ -1,10 +1,55 @@
 import { mock } from "bun:test";
 import type {
+  DocumentPeerWriterAttribution,
   DocumentRow,
   DocumentSnapshot,
   DocumentStore,
+  EngineSliceView,
 } from "@tearleads/client-sdk";
 import { versionOf } from "./attributionReads";
+
+export function contactSessionSlice(
+  peerWriters: Readonly<Record<string, DocumentPeerWriterAttribution>>,
+  rows: ReadonlyArray<DocumentRow> = [],
+  versionVector = versionOf(["7", 5], ["9", 5]),
+): EngineSliceView<"document-session"> {
+  return {
+    error: null,
+    revision: 1,
+    slice: "document-session",
+    state: {
+      attributionBaselinePeers: [],
+      attributionSpans: [],
+      containerIds: [],
+      document: {
+        attachments: [],
+        documentKind: "contact",
+        fields: { firstName: "Ada" },
+        localId: "contact",
+        rows: rows.map((row) => ({
+          createdAt: row.createdAt || null,
+          createdBy: row.createdBy || null,
+          createdByPeer: row.createdByPeer,
+          fieldEditors: Object.fromEntries(
+            Object.entries(row.fieldEditors).filter(
+              (entry): entry is [string, string] => entry[1] !== null,
+            ),
+          ),
+          fields: row.fields,
+          id: row.id,
+          updatedAt: row.updatedAt || null,
+          updatedBy: row.updatedBy || null,
+          updatedByPeer: row.updatedByPeer,
+        })),
+        text: "",
+        versionVector,
+      },
+      localId: "contact",
+      peerWriters,
+    },
+    status: "ready",
+  };
+}
 
 export function contactRow(
   id: string,

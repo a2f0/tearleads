@@ -1,4 +1,4 @@
-import { expect, type Locator } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { AttachedFile } from "./noteAttachments";
 
 const SOUND_SECONDS = 10;
@@ -54,4 +54,22 @@ export async function expectPlays(audio: Locator): Promise<void> {
   // the row, inset by about half the row's height.
   await audio.click({ position: { x: box.height / 2, y: box.height / 2 } });
   await expect(audio).toHaveJSProperty("paused", false);
+}
+
+/** Uploads a file into the open Explorer folder and opens its document row. */
+export async function uploadAndOpenExplorerFile(
+  scope: Locator | Page,
+  page: Page,
+  file: AttachedFile,
+): Promise<void> {
+  const upload = scope.getByRole("button", { name: "Upload", exact: true });
+  await expect(upload).toBeEnabled({ timeout: 30_000 });
+  const chooser = page.waitForEvent("filechooser");
+  await upload.click();
+  await (await chooser).setFiles(file);
+  const row = scope
+    .locator(".explorer-item-row-button", { hasText: file.name })
+    .first();
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  await row.click();
 }

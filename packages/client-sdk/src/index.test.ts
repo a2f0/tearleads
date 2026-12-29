@@ -214,7 +214,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "serializeLocalKeyringManifest",
   "syncedContainerDocumentObjectSyncState",
   "wrapEncryptedBlobStore",
-  "writerByPeerId",
 ] as const;
 
 test("root entrypoint value surface matches the deliberate public contract", () => {

@@ -9,6 +9,7 @@ use tearleads_proto::engine::v1::{
     CheckDocumentFilesRequest, CheckDocumentFilesResponse, CopyDocumentRequest,
     CopyDocumentResponse, DeleteDocumentRequest, DeleteDocumentResponse, DocumentHistoryItem,
     EngineDocumentServiceHandler, InspectDocumentBlameRequest, InspectDocumentBlameResponse,
+    ListDocumentAttributionRequest, ListDocumentAttributionResponse,
     ListDocumentContainerLinksRequest, ListDocumentContainerLinksResponse,
     ListDocumentHistoryRequest, ListDocumentHistoryResponse, ListDocumentsRequest,
     ListDocumentsResponse, LocalCopyCondition, PurgeDocumentRequest, PurgeDocumentResponse,
@@ -29,9 +30,10 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_limit,
     validate_opt_non_empty,
 };
+use crate::proto_documents_attribution::handle_list_document_attribution;
 use crate::proto_documents_encode::{
-    decode_attribution_intervals, decode_opt_stop_index, encode_attachment_info,
-    encode_blame_report_proto, encode_raw_field_value, encode_row_data, extract_blob_override,
+    decode_opt_stop_index, encode_attachment_info, encode_blame_report_proto,
+    encode_raw_field_value, encode_row_data, extract_blob_override,
 };
 use crate::proto_documents_mutations::{
     handle_purge_document, handle_relink_document, handle_restore_document_content,
@@ -278,14 +280,13 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
             MAX_BLAME_CHARACTER_COUNT,
         )?;
         let stop_index = decode_opt_stop_index(request.stop_index, "stopIndex")?;
-        let segments = decode_attribution_intervals(&request.attribution_segments)?;
         let (stop_count, target_index, report) = inspect_document_blame_core(
             self.host,
+            self.state,
             local_id,
             app_kind,
             max_characters,
             stop_index,
-            &segments,
         )
         .map_err(EngineProtoError::from_cmd_err)?;
         Ok(InspectDocumentBlameResponse {
@@ -294,5 +295,12 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
             stop_index: i64::try_from(target_index).unwrap_or(i64::MAX),
             blame: Some(encode_blame_report_proto(report)),
         })
+    }
+
+    fn list_document_attribution(
+        &mut self,
+        request: ListDocumentAttributionRequest,
+    ) -> Result<ListDocumentAttributionResponse, Self::Error> {
+        handle_list_document_attribution(self, &request)
     }
 }

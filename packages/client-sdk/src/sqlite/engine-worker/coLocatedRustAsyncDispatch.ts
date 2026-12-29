@@ -332,6 +332,7 @@ function dispatchExtraCommand(
     case "listDownloadHistory":
     case "clearDownloadHistory":
     case "listBlobInfo":
+    case "listDocumentAttribution":
     case "inspectDocumentBlame":
     case "measureOrgDeviceDataUsage":
     case "clearRemoteSyncState":

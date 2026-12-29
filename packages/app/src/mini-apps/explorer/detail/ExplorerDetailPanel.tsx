@@ -16,7 +16,6 @@ import type { MouseEvent } from "react";
 import { ContainerPrimaryDocumentField } from "../../../document-types/container-views/ContainerPrimaryDocumentField";
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import type { LoadContainerInfo } from "../../../stores/explorer/containerInfo";
-import type { ExplorerDocumentAttributionRangesLoader } from "../../../stores/explorer/documentInfo";
 import type { SetExplorerDocumentIcon } from "../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { BlobPickTarget } from "../../shared/blob-pick/BlobPickProvider";
 import type { ExplorerContextMenuTarget } from "../context-menu/ExplorerContextMenu";
@@ -90,7 +89,6 @@ interface ExplorerDetailPanelProps {
   linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>;
   loadBlobInfo: ExplorerBlobInfoLoader;
   loadContainerInfo: LoadContainerInfo;
-  loadDocumentAttributionRanges: ExplorerDocumentAttributionRangesLoader;
   loadDocumentInfo: (localId: string) => Promise<DocumentInfo>;
   loadDocumentSummary: (localId: string) => Promise<DocumentSummary | null>;
   logError: (message: string | Error, cause?: unknown) => void;
@@ -324,7 +322,6 @@ function renderExplorerRouteDetail(
         canMutateDocumentLinks={params.canMutateDocumentLinks}
         documentSummaries={params.documentSummaries}
         linkedContainerIdsByDocumentId={params.linkedContainerIdsByDocumentId}
-        loadDocumentAttributionRanges={params.loadDocumentAttributionRanges}
         loadDocumentInfo={params.loadDocumentInfo}
         loadDocumentSummary={params.loadDocumentSummary}
         logError={params.logError}

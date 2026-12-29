@@ -45,7 +45,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Document Store & Sync",
     package: "client-sdk",
     responsibility:
-      "Typed document contracts, projector registry, calendar/search projection helpers, edit attribution, env-file parsing, history/sync diagnostics, and DocumentStore type contracts.",
+      "Typed document contracts, projector registry, calendar/search projection helpers, env-file parsing, history/sync diagnostics, and DocumentStore type contracts.",
     seam: "data/documents; stores/documents/types; workflows/documents",
     paths: [
       `${sdk}/workflows/documents/`,
@@ -58,9 +58,6 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/documents/documentRowTypes.ts`,
       `${sdk}/data/documents/documentSearchProjection.ts`,
       `${sdk}/data/documents/documentSummary.ts`,
-      `${sdk}/data/documents/editAttribution.ts`,
-      `${sdk}/data/documents/editAttributionBlame.ts`,
-      `${sdk}/data/documents/editAttributionTypes.ts`,
       `${sdk}/data/documents/envFile.ts`,
       `${sdk}/stores/documents/`,
     ],

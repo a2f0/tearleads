@@ -74,10 +74,4 @@ test("normalizes keying, revocation, and DEK-log routes", () => {
       "http://127.0.0.1:4123/containers/with-metadata-document",
     ),
   ).toBe("POST /containers/with-metadata-document");
-  expect(
-    normalizeScenarioRoute(
-      "GET",
-      "http://127.0.0.1:4123/documents/d-1/attribution/ranges",
-    ),
-  ).toBe("GET /documents/:documentId/attribution/ranges");
 });
