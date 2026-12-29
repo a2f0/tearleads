@@ -1,6 +1,0 @@
-# Issue #3771: Gate 3 Slice 5 adds optional `transparencyProof` to
-# `PrincipalPolicyUnchangedResponse` and widens it to `loosePlainObject`
-# (matching `PrincipalPolicyPageResponse` and all other response envelopes).
-# Remove these entries as soon as main contains the updated contract.
-GET /principals/{principalType}/{principalId}/policy added the optional property `anyOf[#/components/schemas/PrincipalPolicyUnchangedResponse]/transparencyProof` to the response with the `200` status
-GET /principals/{principalType}/{principalId}/policy widened 'additionalProperties' of the `anyOf[#/components/schemas/PrincipalPolicyUnchangedResponse]` response property from `false` to `schema` for the status `200`
