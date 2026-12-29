@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "agentToolVersion": "0.1.120",
+  "agentToolVersion": "0.1.121",
   "scope": "all",
   "claude": {
     "allow": [
@@ -72,6 +72,7 @@
       "Bash(bun run agent-tool pr cancel-runs *)",
       "Bash(bun run agent-tool pr threads reply *)",
       "Bash(bun run agent-tool pr threads resolve *)",
+      "Bash(bun run agent-tool issue open *)",
       "Bash(bun run agent-tool space --ensure *)",
       "Bash(bun run agent-tool repo cleanup *)",
       "Bash(bun run agent-tool checkVersions *)",
@@ -152,6 +153,7 @@
       "Bash(node_modules/.bin/agent-tool pr cancel-runs *)",
       "Bash(node_modules/.bin/agent-tool pr threads reply *)",
       "Bash(node_modules/.bin/agent-tool pr threads resolve *)",
+      "Bash(node_modules/.bin/agent-tool issue open *)",
       "Bash(node_modules/.bin/agent-tool space --ensure *)",
       "Bash(node_modules/.bin/agent-tool repo cleanup *)",
       "Bash(node_modules/.bin/agent-tool checkVersions *)",
@@ -232,6 +234,7 @@
       "Bash(agent-tool pr cancel-runs *)",
       "Bash(agent-tool pr threads reply *)",
       "Bash(agent-tool pr threads resolve *)",
+      "Bash(agent-tool issue open *)",
       "Bash(agent-tool space --ensure *)",
       "Bash(agent-tool repo cleanup *)",
       "Bash(agent-tool checkVersions *)",
@@ -245,10 +248,18 @@
       "Bash(agent-tool bun x commitlint *)",
       "Bash(agent-tool bun x tsc *)"
     ],
-    "ask": []
+    "ask": [],
+    "deny": [
+      "Bash(gh pr merge)",
+      "Bash(gh pr merge *)",
+      "Bash(npm publish)",
+      "Bash(npm publish *)",
+      "Bash(bun publish)",
+      "Bash(bun publish *)"
+    ]
   },
   "codex": {
     "file": ".codex/rules/agent-tool.rules",
-    "sha256": "300c57bd155337ff21b477deb3af3dd4befaefa3acc9fa16093f8d70ebe63ba3"
+    "sha256": "7994311ae318bbc9a8fe33352ea5e37b6aece74c2c5222cb492ea334f17bb36b"
   }
 }

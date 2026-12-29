@@ -71,8 +71,9 @@ file:line evidence, with the request, table, or statement they remove named
 exactly. For every removed request, name the verifier, cache miss, or
 scheduler decision that issues it today. For every removed table, run the
 reader and writer census (non-test `rg` for the table's Drizzle export) and
-record the sites. SDK tables are Drizzle `sqliteTable(` definitions under
-packages/client-sdk/src/data/sqlite, not `CREATE TABLE` strings. Try to
+record the sites. Client SQLite tables are defined in Rust under
+packages/core/crates/tearleads-client/src/schema/tables/ (plus app projections
+under packages/app-domain/src/document-projectors). Try to
 refute each candidate: is the data needed for a capability above, does a
 security audit finding (#2266, #2329, #2365, #2485, #2491) depend on it, does
 the saving merely move work to another route?

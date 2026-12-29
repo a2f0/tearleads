@@ -53,8 +53,8 @@ compactness move together:
 | Echoed + redelivered + re-downloaded response % | `perf:canaries --payload-audit` | | |
 | API statements (total / in-tx / pure repeats) | `perf:canaries --statements --param-hash` | | |
 | Client SQLite statements / max mutation-lock hold ms | `perf:canaries --client-statements` | | |
-| Reload requests / API stmts / SQLite stmts (N docs) | `perf:reload` | | |
-| New-device folder pull requests per folder / in series / API stmts / SQLite stmts (N folders) | `perf:hydration` | | |
+| Core scenarios requests / API stmts / SQLite stmts | `perf:scenarios --statements --client-statements` | | |
+| Realtime hub interest statements / PG bytes | `perf:realtime` | | |
 | Postgres generic-plan warnings (`Seq Scan`/`Sort`) | `perf:plans` | | |
 
 ## Hand-off rule

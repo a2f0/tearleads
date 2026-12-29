@@ -1,6 +1,6 @@
 ---
 name: database-efficiency-audit
-description: Audit Tearleads database work on the API (PlanetScale Postgres in production; PGlite and Postgres in tests) and in the client SDK's SQLite for statement amplification, batchable round trips, and missing, redundant, or unused indexes, using PlanetScale Insights and schema recommendations as leads and measured statement captures and query plans as evidence, in small resumable batches that end in a GitHub issue of ranked proposals. Use for a requested database performance, indexing, or query-batching audit, not a single-diff review or a protocol redesign.
+description: Audit Tearleads API Postgres and client SQLite work for statement amplification, batchable round trips, and index waste using captures, plans, and PlanetScale leads. Not for single diffs.
 ---
 
 # Database Efficiency Audit
@@ -12,11 +12,12 @@ Audit how Tearleads talks to its databases:
   and local development run PGlite (`API_DATABASE=memory`) or a local
   Postgres. The Drizzle schema in `packages/api-shared/src/schema` is
   Postgres-only.
-- **Client persistence** in `packages/client-sdk/src/data`, executed by
-  SQLite wasm in `packages/sqlite-worker` (browser/app/SDK tests) and native
+- **Client persistence** in `packages/core/crates/tearleads-client/src/schema/`
+  and `repos/` plus `packages/client-sdk/src/data/sqlite`, executed by SQLite
+  wasm in `packages/sqlite-worker` (browser/app/SDK tests) and native
   `SQLite3MultipleCiphers` in `packages/core/crates/tearleads-sqlite` via
-  `packages/core/src/nativeSqlite.ts` (CLI and native hosts), plus the app's
-  client projection tables under `packages/app-domain/src/document-projectors`.
+  `packages/core/src/nativeSqlite.ts` (CLI and native hosts), plus app
+  projection tables under `packages/app-domain/src/document-projectors`.
 
 The audit asks whether each operation issues more statements, round trips,
 rows read, or index maintenance than its result requires. Its companions ask
@@ -35,10 +36,11 @@ Four rules frame every proposal:
   what the protocol stores or sends is a **protocol lead**: record it for
   `protocol-efficiency-audit` and never rank it here.
 - **Engine parity.** An API index or query change must work on Postgres and
-  on PGlite, which runs the API test suite. Client changes must respect the
-  SQLite bind budget in
-  `packages/client-sdk/src/data/sqlite/sqliteBindBudget.ts` and preserve
-  parity between SQLite wasm (`packages/sqlite-worker`) and native SQLite
+  on PGlite, which runs the API test suite. Client changes must respect
+  SQLite's bind-parameter budget (chunk large `IN` / multi-row queries in
+  `packages/core/crates/tearleads-client` and
+  `packages/client-sdk/src/data/sqlite`) and preserve parity between SQLite
+  wasm (`packages/sqlite-worker`) and native SQLite
   (`packages/core/crates/tearleads-sqlite`, including `temp_store = MEMORY` /
   no temp files under the native VFS; benchmark native SQLite query and
   row-mode costs with `bun run perf:rust-native -- --filter sqlite` and

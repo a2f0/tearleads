@@ -95,7 +95,7 @@ Before cloud calls, the command checks local credentials and tools, runs
 prepares **devkit configuration only** for website Astro discovery, and
 prebuilds website and both browser variants. Website prebuild validates existing
 screenshot provenance (missing, stale, dirty, or incomplete captures fail before
-cloud calls; use `take-screenshots` outside the reset to repair them).
+cloud calls; use `capture-artifacts` outside the reset to repair them).
 
 Before downtime it then verifies database/branch, Cloudflare account, blob
 bucket/endpoint, migration role, unchanged hostnames, healthy API/app/demo/site

@@ -73,12 +73,12 @@ lessons here, in both byte-identical copies, as Phase 4 says.
    the last epoch), audit the three slices per audit that hold the most, mark
    the report `Partial`, and list the unaudited slices so the next pass
    starts there. Six auditors found thirty proposals in under half an hour.
-2. **Publishing the audit needs the user's word.** `open-issue` refuses an
-   issue the user did not ask for, and invoking this skill is not that. Draft
-   the unified report in a directory beside the two audits' own (this pass
-   used `~/.claude/audits/tearleads-shared/<sha>/unified/`), tell the user
-   where it is, and carry each proposal's summary in its PR body until they
-   answer.
+2. **Publishing the audit needs the user's word.** `agent-tool issue open`
+   refuses an issue the user did not ask for, and invoking this skill is not
+   that. Draft the unified report in a directory beside the two audits' own
+   (this pass used `~/.claude/audits/tearleads-shared/<sha>/unified/`), tell
+   the user where it is, and carry each proposal's summary in its PR body until
+   they answer.
 3. **Run implementers in idle clones and keep measurement, review, and
    shipping in one place.** One agent per slice in a standalone clone
    (`~/github/tearleads-issue<N>`, reused within a pass after a fetch and

@@ -1,6 +1,6 @@
 ---
 name: rust-core-optimization
-description: Profile and optimize Tearleads' Rust/WASM/native core under packages/core — covering WASM gzip binary size attribution, cold-init compile latency, JS/Protobuf FFI overhead, native bun:ffi vs WASM throughput, and Rust CPU and heap-allocation profiling. Use for Rust/WASM/FFI/native-SQLite performance or binary-size passes; not for API Postgres or sync-protocol audits (database-efficiency-audit, protocol-efficiency-audit) or general web page loads (performance-pass).
+description: Profile and optimize Tearleads' Rust/WASM/native core under packages/core (WASM gzip size, cold-init, FFI overhead, native SQLite, CPU/heap churn). Not for API SQL or web UI.
 ---
 
 # Rust Core Optimization

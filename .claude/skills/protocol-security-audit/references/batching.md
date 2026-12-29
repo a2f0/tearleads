@@ -42,8 +42,12 @@ run ID, add a batch ID, and never sum cumulative snapshots.
   discard extra candidates or mark a skimmed slice complete.
 - Finish the selected batch and return to the user. Do not sleep until a
   quota reset, self-invoke resume, or loop through the queue unless the user
-  explicitly requested `full`. Full mode repeats these bounded batches
-  sequentially; it does not remove the no-child-agent rule.
+  explicitly requested `full`. In `full` mode, repeat bounded batches
+  sequentially — or dispatch parallel read-only slice auditors when the harness
+  supports parallel delegation without tight usage-window limits (honoring
+  child caps such as Hermes `delegation.oneshot_max_children` and recording any
+  grouped slices as reduced depth) — while preserving the no-child-agent rule
+  inside each auditor.
 
 In full mode, stop if a batch makes no progress or the remaining work needs
 unavailable tooling or user input. Do not repeat a failed probe beyond its
@@ -66,7 +70,9 @@ starts as pending coverage.
 
 ## Durable state outside the checkout
 
-Create an audit directory under `~/.claude/audits/tearleads/<full-SHA>/`.
+Create a durable audit directory outside the checkout (for example
+`~/.claude/audits/tearleads/<full-SHA>/` or
+`$HOME/.local/state/tearleads-audits/<full-SHA>/`).
 Use a distinct subdirectory for a different scope or a fresh audit of the
 same revision. Store the absolute path in project memory and the final
 response as `<audit-directory>/checkpoint.md`, not just the directory path.

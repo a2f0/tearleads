@@ -6,8 +6,8 @@ the other slices in the coverage queue described in [batching.md](batching.md).
 Client paths are under `packages/client-sdk/src` and API paths are under
 `packages/api/src` unless a full path is shown. API tables are defined in
 `packages/api-shared/src/schema` and listed in
-`packages/api-shared/drizzle/0000_greenfield_baseline.sql`; SDK tables are
-defined in `data/sqlite/schema/`.
+`packages/api-shared/drizzle/0000_greenfield_baseline.sql`; client SQLite
+tables are defined in `packages/core/crates/tearleads-client/src/schema/tables/`.
 
 | Slice | Client scope | API scope |
 | --- | --- | --- |
@@ -148,21 +148,12 @@ name and icon since #2539).
 - Restart and reconnect costs are measured by
   `PaneRestartRequestVolume.test.tsx` (first and settled restart) and
   `PaneReconnectMembershipsRevision.test.tsx` (settled reconnect), both run by
-  `perf:canaries`. Restarts by note and folder count, and a reconnect after a
-  peer's folder create, are exact budgets in `tearleads-sim`. For larger
-  trees, delayed realtime acknowledgements, or peer edits arriving during
-  restart, measure with
-  `perf:reload --documents ... --ack-delay-ms ... --peer-edits ...`.
-- A device with an empty database (a new install, or every command of the
-  command line) pulls the whole folder tree before it can name a folder.
-  Measure it with `perf:hydration --folders ... --latency-ms ...`: requests
-  per folder, and `serialRequests`, the round trips it waits for in series.
-  A local run without `--latency-ms` hides requests sent in series. Each
-  `byRoute` entry gives the route's `peakInFlight` and `waitingMs`, which
-  name the requests in the chain: a route that never has two in flight and
-  waits a round trip for each request is the one to send together or batch.
-  A loop that awaits one folder's requests before starting the next is the
-  usual cause; search the lane body for `await` inside a `for` over folders.
+  `perf:canaries`. Restarts by note and folder count, cold folder-tree pulls,
+  and reconnects after a peer's folder create are exact budgets in
+  `tearleads-sim` (`packages/core/crates/tearleads-sim`) and multi-party
+  scenarios in `perf:scenarios` (plus `perf:rust-native -- --filter engine.sync`
+  for Rust sync steps). Look for serial `await` loops over folders where
+  independent requests wait one round trip at a time instead of batching.
 
 ## `projections-and-keying`
 

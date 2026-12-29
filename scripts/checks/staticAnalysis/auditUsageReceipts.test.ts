@@ -145,11 +145,11 @@ for (const harness of [".claude", ".agents"]) {
       expect(text.lastIndexOf(reference)).toBeGreaterThan(
         text.indexOf(". Report"),
       );
-      const files = ["SKILL.md", "references/issue-template.md"];
-      // Security intentionally stays Claude-batched versus full-scope .agents.
-      if (harness !== ".agents" || skill !== "protocol-security-audit") {
-        files.push("references/batching.md");
-      }
+      const files = [
+        "SKILL.md",
+        "references/batching.md",
+        "references/issue-template.md",
+      ];
       for (const file of files) {
         const path = `${root}/${directory}/${file}`;
         const content = readFileSync(path, "utf8");
@@ -173,7 +173,7 @@ function sectionBetween(text: string, start: string, end?: string): string {
   return text.slice(from, to).trim();
 }
 
-test("protocol-security-audit keeps severity rubric and bug classes synced across .agents and .claude", () => {
+test("protocol-security-audit keeps SKILL.md and references synced across .agents and .claude", () => {
   const agentsSkill = readFileSync(
     `${root}/.agents/skills/protocol-security-audit/SKILL.md`,
     "utf8",
@@ -194,7 +194,7 @@ test("protocol-security-audit keeps severity rubric and bug classes synced acros
     `${root}/.claude/skills/protocol-security-audit/references/auditor-brief.md`,
     "utf8",
   );
-  expect(
-    sectionBetween(agentsBrief, "## Bug classes to sweep", "## Slices"),
-  ).toBe(sectionBetween(claudeBrief, "## Bug classes to sweep"));
+  expect(sectionBetween(agentsBrief, "## Bug classes to sweep")).toBe(
+    sectionBetween(claudeBrief, "## Bug classes to sweep"),
+  );
 });

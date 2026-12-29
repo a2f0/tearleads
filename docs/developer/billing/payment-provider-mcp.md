@@ -42,7 +42,7 @@ Configure each deployment's RevenueCat and Stripe webhook integrations with
 its Tearleads API hostname, matching RevenueCat authorization header, and
 Stripe endpoint signing secret before enabling billing.
 
-## Codex MCP setup
+## MCP setup
 
 Stripe and RevenueCat both publish first-party remote MCP servers. MCP
 registration is user-scoped Codex configuration, not repository configuration,

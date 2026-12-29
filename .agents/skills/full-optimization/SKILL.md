@@ -1,6 +1,6 @@
 ---
 name: full-optimization
-description: Run a self-contained, end-to-end greenfield Tearleads optimization and bug-scrub pass — auto-discovering open issues, running combined database and protocol efficiency audits, rolling over structured performance epochs, and shipping verified PRs across API Postgres, client SQLite, sync protocol, realtime hub, and multi-party bob-and-alice scenarios.
+description: Run an end-to-end greenfield Tearleads optimization pass: discover open issues, run combined DB/protocol audits, roll performance epochs, and ship verified PRs.
 ---
 
 # Full Optimization Pass
@@ -65,12 +65,10 @@ each pass found.
    leave permanent slack in request-volume canary budgets, statement-budget
    tests, or `docs/sync/request-budgets.md`, while preserving documented race
    headroom where slower Linux CI runners can reorder concurrent startup tasks.
-5. **Rebuild `@tearleads/client-sdk` before trusting API or app tests.** API
-   tests resolve `@tearleads/client-sdk` from `dist` without a stale-dist guard.
-6. **Ship small, reviewable PRs through `ship-pr`.** Each PR owns one coherent
-   bug or optimization slice, passes independent review, CI, squash-merge,
-   post-merge checkout `reset`, and base-health verification. File deferred
-   bugs via `open-issue` rather than leaving undocumented notes.
+5. **Follow `AGENTS.md` build & shipping rules.** Rebuild `@tearleads/client-sdk`
+   (and `packages/core` when edited) before trusting API/app tests, and ship
+   one coherent slice per PR through `ship-pr`. File deferred bugs via
+   `agent-tool issue open` rather than leaving undocumented notes.
 
 ## Phase 0: Auto-Discover Open Work & Run Combined Audits
 
@@ -147,33 +145,19 @@ is the baseline; do not run it twice):
 1. Ensure runtime artifacts are built
    (`bun run agent:run --label build -- bun run build:runtime`).
 2. Ensure a local PostgreSQL server accepts `postgres://$USER@localhost:5432`.
-   The sweep drops and creates each probe's scratch database itself
-   (`tearleads_plans_probe`, `tearleads_reload_probe`,
-   `tearleads_realtime_probe`, `tearleads_rotations_probe`,
-   `tearleads_baselines_probe`, `tearleads_hydration_probe`), so no probe
-   starts from rows an earlier sweep left under an older schema.
+   The sweep recreates each probe's scratch database itself
+   (`tearleads_plans_probe` and `tearleads_realtime_probe`).
 3. Run the [measurement sweep](../../../packages/performance/measurement-sweep.md)
-   on an otherwise idle machine: `bun run perf:sweep`. It runs the nine
-   suites one at a time with the arguments every snapshot uses (canaries,
-   inventory, plans, the eleven core scenarios, and the reload, realtime,
-   rotations, baselines, and hydration probes), gives each probe its own
-   scratch database, and saves `sweep-<run>.json`. Rerun a failed suite with
-   `--suite <name>` and pass its report to the record by flag. Never
-   assemble the suites by hand: a `DATABASE_URL` exported for one probe
-   leaks into the canaries and scenarios, and probe sizes that differ from
-   the last snapshot cannot be compared with it. A suite that fails on
-   clean `main` is the first item of the queue, and usually a probe that
-   went stale against a feature, not a product defect: compare how the probe
-   hosts the SDK (sign-in, `view.updateRuntime` on every runtime change)
-   with how the app's provider does. Repair it in its own PR before the
-   baseline: `perf:epoch record` refuses reports from two revisions, so a
-   baseline cannot mix a sweep on `main` with a rerun on the repair's merge.
-   Timing rows mean something
-   only between sweeps run on an idle machine; say so in `--notes` when one
-   was not. Run `perf:realtime-contention` (and local `workerd`) separately
-   when hub contention or CPU/memory limits are in scope, and pass larger
-   `--folders` or `--documents-per-folder` to `perf:hydration` separately when
-   exploring cold-hydration scale axes beyond the sweep's 54-folder baseline.
+   on an otherwise idle machine: `bun run perf:sweep`. It runs the five suites
+   (`canaries`, `inventory`, `plans`, `scenarios`, `realtime`) one at a time
+   with standardized arguments and isolated scratch databases, saving
+   `sweep-<run>.json` (never assemble suites by hand; rerun one suite with
+   `--suite <name>`). A suite failing on clean `main` is the first queue item
+   (often a stale probe hosting the SDK differently from the app); repair it in
+   its own PR before the baseline (`perf:epoch record` refuses mixed revisions).
+   Note non-idle runs in `--notes`, and run `perf:realtime-contention` (and
+   local `workerd`) separately when hub contention or CPU/memory limits are in
+   scope.
 4. Record the baseline snapshot into the target epoch ledger (including
    `--agent` and `--effort` for the active agent/model and effort level):
 
@@ -265,13 +249,9 @@ For each planned PR:
      current in the same PR whenever a slice adds, drops, renames, or retypes a
      table, column, or index under `packages/api-shared/src/schema`,
      `packages/loro/src/server/schema.ts`, or
-     `packages/client-sdk/src/data/sqlite`: give every new column a note
-     (`Columns:` item or property comment), rewrite the table comment when its
-     purpose or invariants move, and keep its `Indexes:` items naming keys the
-     table declares, deleting the item for a dropped index and adding one,
-     with the query it serves, for a new index. A slice that only moves a
-     query onto another index still rewrites the item whose stated use moved.
-     Then run `bun run generate:database-reference` and commit
+     `packages/core/crates/tearleads-client/src/schema/tables/`: update
+     `Columns:`/`Indexes:` doc comments, run
+     `bun run generate:database-reference`, and commit
      `generated/database/postgres.json` and `generated/database/sqlite.json`
      with the schema change.
 3. Validate before review:
@@ -284,8 +264,8 @@ For each planned PR:
      (also in `check:fast`) must pass: it fails on a stale reference, a column
      without a note, and an `Indexes:` item that names no declared key.
 4. Measure the checkpoint and inspect tradeoffs:
-   - Re-run the whole sweep (`bun run perf:sweep`): a snapshot holds all
-     nine suites, and a slice often moves a suite it was not aimed at.
+   - Re-run the whole sweep (`bun run perf:sweep`): a snapshot holds all five
+     suites, and a slice often moves a suite it was not aimed at.
    - Record the checkpoint with the active agent and effort level (use
      `perf:epoch annotate` later if attribution must be updated), then inspect
      `bun run perf:epoch analyze --from <prev> --to <curr>`:
@@ -320,25 +300,14 @@ For each planned PR:
    - Set the previous checkpoint's pull request number, which did not exist
      when it was recorded:
      `bun run perf:epoch annotate --id <prev-seq-slug> --pr <number>`.
-5. Ship via `ship-pr`:
-   - **Review**: follow `cross-agent-review` — prefer a peer external reviewer
-     CLI (`agy`, `codex`, `claude`, or `opencode`) via
-     `agent-tool review <harness>`, reporting any CLI fallback. If all external
-     reviewer CLIs are unavailable or out of credits, ask the user before using
-     an authorized fallback self-review in an isolated read-only review pass
-     until clean on the exact pushed SHA, and clearly disclose it in the PR
-     body as a fallback self-review rather than an external independent review.
-   - Repair any `BLOCKER`/`MAJOR` findings, re-review on the repaired commit,
-     push with `agent-tool branch push <sha> --remote origin`, open the PR
-     referencing `Fixes #<issue>` when completely resolved, wait for CI,
-     squash-merge via `node_modules/.bin/agent-tool pr merge '' "<sha>" main`,
-     clean up with `reset` + `sh scripts/git/install-hooks.sh` (which also
-     prunes any ephemeral `~/github/tearleads-issue<N>` clone or linked
-     worktree dedicated to that PR when `reset`'s safety gates pass, leaving
-     standing, numbered, and pre-existing checkouts intact; a pass's
-     `~/github/tearleads-epoch<N>-<x>` implementer clones serve several
-     slices and stay until Phase 4), and confirm `main` base health is
-     green.
+5. Ship via `ship-pr` and `AGENTS.md`:
+   - Run an independent `cross-agent-review` (preferring a peer CLI; ask the
+     user before any fallback self-review and disclose it in the PR body),
+     repair `BLOCKER`/`MAJOR` findings, push, open the PR referencing
+     `Fixes #<issue>` when resolved, wait for CI, squash-merge, clean up with
+     `reset` + `sh scripts/git/install-hooks.sh` (keeping the pass's shared
+     `~/github/tearleads-epoch<N>-<x>` implementer clones until Phase 4), and
+     verify `main` base health.
    - **Publish the schema reference**: when the merged PR changed
      `generated/database/*.json` and deployment is authorized, deploy the
      production website from the clean, reset `main` with
@@ -377,15 +346,15 @@ After the last optimization PR merges:
    `checkpoint` row. The final snapshot's own number does not exist until
    the closeout PR opens: leave it, or set it in the next ledger PR.
 4. Verify every targeted, discovered, and audit-created GitHub issue is
-   `CLOSED`. File deferred bugs via `open-issue` when the user has asked for
-   issues; otherwise list them in the final snapshot's `--notes` and in the
-   final report. Prune any remaining ephemeral `~/github/tearleads-issue<N>`
-   or `~/github/tearleads-epoch<N>-<x>` clones (the audit clone included)
-   and linked worktrees created by this session for the pass once
-   shipping succeeds (following `reset` safety gates; preserve and report any
-   pre-existing clones, and leave standing and numbered checkouts intact).
-   Append the pass's lessons learned to both byte-identical copies of
-   [`references/lessons.md`](references/lessons.md), and run
+   `CLOSED`. File deferred bugs via `agent-tool issue open` when the user has
+   asked for issues; otherwise list them in the final snapshot's `--notes` and
+   in the final report. Prune any remaining ephemeral
+   `~/github/tearleads-issue<N>` or `~/github/tearleads-epoch<N>-<x>` clones
+   (the audit clone included) and linked worktrees created by this session for
+   the pass once shipping succeeds (following `reset` safety gates; preserve
+   and report any pre-existing clones, and leave standing and numbered
+   checkouts intact). Append the pass's lessons learned to both byte-identical
+   copies of [`references/lessons.md`](references/lessons.md), and run
    `bun run agent-tool teardown`.
 5. Refresh the metrics site inputs, verify its build, and deploy when
    authorized:

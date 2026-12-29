@@ -5,7 +5,8 @@ the other slices in the coverage queue described in [batching.md](batching.md).
 
 API paths are under `packages/api/src` and client paths under
 `packages/client-sdk/src` unless a full path is shown. API tables are defined
-in `packages/api-shared/src/schema` and client tables in `data/sqlite/schema/`.
+in `packages/api-shared/src/schema` and client SQLite tables in
+`packages/core/crates/tearleads-client/src/schema/tables/`.
 Attach each slice's live PlanetScale leads and baseline rows when dispatching
 it.
 
@@ -129,8 +130,8 @@ it.
   keying checkpoints and projection verification caches: statements per
   recovery, per page, and per retention pass, and how they scale with
   history length.
-- Retention passes that scan growing tables; existing plan tests in
-  `data/persistence/*Retention*.test.ts` show the expected shape.
+- Retention passes that scan growing tables; inspect repository queries under
+  `packages/core/crates/tearleads-client/src/repos/` with `EXPLAIN QUERY PLAN`.
 
 ## `client-indexes`
 

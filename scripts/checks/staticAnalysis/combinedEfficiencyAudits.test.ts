@@ -52,8 +52,7 @@ for (const harness of harnesses) {
   }
 }
 
-// An efficiency-audit lesson must reach every harness: unlike the security
-// audit, these two skills have no intended difference between the copies.
+// An efficiency-audit lesson must reach every harness copy identically.
 for (const skill of skills) {
   test(`${skill} is identical in every harness copy`, () => {
     const [first, ...rest] = harnesses.map(
