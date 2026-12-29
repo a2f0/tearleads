@@ -3,7 +3,8 @@
 Read only the selected slice section when preparing an auditor prompt. Keep
 the other slices in the coverage queue described in [batching.md](batching.md).
 
-Client paths are under `packages/client-sdk/src` and API paths are under
+Client paths are under `packages/client-sdk/src`, Rust engine paths under
+`packages/core/crates` (prefixed `core:`), and API paths under
 `packages/api/src` unless a full path is shown. API tables are defined in
 `packages/api-shared/src/schema` and listed in
 `packages/api-shared/drizzle/0000_greenfield_baseline.sql`; client SQLite
@@ -11,15 +12,15 @@ tables are defined in `packages/core/crates/tearleads-client/src/schema/tables/`
 
 | Slice | Client scope | API scope |
 | --- | --- | --- |
-| `policy-reads` | `workflows/principals`, `data/principals`, `data/persistence/principal*`, `data/persistence/verifiedPrincipalPolicy*`, policy and authority modules in `workflows/organizations`, `client/runtime/principalHistoryProtection.ts`, `client/runtime/principalMutation*.ts` | `routes/principals`, `services/principals`, `workflows/principals`, `access/read/principal*`, `access/write/principal*` |
-| `document-write-path` | `workflows/documents`, `workflows/blobs`, `data/sync`, `data/documents`, `stores/documents`, `workflows/container-contents/pendingWrites*` | `routes/documents`, `routes/blobs`, `services/documents`, `services/blobs`, `workflows/documents`, `workflows/blobs`, `documents/` |
-| `discovery-and-hints` | `sync/reconciliation`, discovery, hydration, listing, tombstone, and metadata modules in `workflows/container-contents`, `stores/local-projection`, `stores/container-contents`, `packages/app/src/providers/sdk/serverEvents*` | `services/containers` listing and paging, `realtime/`, `workflows/regainedAccessTombstones.ts`, `workflows/principals/accessLoss*.ts` |
-| `projections-and-keying` | `data/keyingProjectionVerification`, `data/persistence/keyingCheckpoint*`, `workflows/containers` | `access/`, `workflows/containers/writerProjection*`, `workflows/documents/writerProjection*`, `workflows/keyingReadAccess.ts`, `services/containers/writerProjection.ts`, `services/containers/kekLog.ts`, recite in `workflows/containers/mutations` |
-| `receipts-and-ledgers` | intent, journal, checkpoint, and failure tables and their persistence modules | receipt, acknowledgement, observation, and audit tables, the manifest verification marker, and their stores |
-| `org-read-model` | `workflows/organizations/readModel*`, `client/organizations`, `data/persistence/organizations` | `workflows/organizations/readModel*`, `directory.ts`, `roster*.ts`, `groupMemberships.ts`, `routes/organizations` read-model route |
-| `bootstrap-and-session` | `workflows/registration`, `client/session`, `client/runtime/rootContainerAdoption.ts`, `packages/app/src/providers/sdk`, `packages/app/src/identity` | `routes/auth`, `workflows/auth`, `services/auth`, `workflows/organizations/provision*`, `realtime/wsTicket.ts`, `realtime/containerInterest*` |
+| `policy-reads` | `core:tearleads-engine/src/{admin,sync}`, `core:tearleads-client/src/{repos,subsystems}`, `data/principals`, `workflows/organizations` | `routes/principals`, `services/principals`, `workflows/principals`, `access/read/principal*`, `access/write/principal*` |
+| `document-write-path` | `core:tearleads-engine/src/sync`, `core:tearleads-client/src/{repos,sync}`, `workflows/documents`, `workflows/blobs`, `data/documents`, `data/blobs`, `stores/documents`, `workflows/container-contents` | `routes/documents`, `routes/blobs`, `services/documents`, `services/blobs`, `workflows/documents`, `workflows/blobs`, `documents/` |
+| `discovery-and-hints` | `core:tearleads-engine/src/sync`, `core:tearleads-client/src/{repos,projectors,sync}`, `workflows/container-contents`, `stores/container-contents`, `packages/app/src/providers/sdk/serverEvents*` | `services/containers` listing and paging, `realtime/`, `workflows/regainedAccessTombstones.ts`, `workflows/principals/accessLoss*.ts` |
+| `projections-and-keying` | `core:tearleads-engine/src/sync`, `core:tearleads-client/src/{repos,subsystems}`, `workflows/containers` | `access/`, `workflows/containers/writerProjection*`, `workflows/documents/writerProjection*`, `workflows/keyingReadAccess.ts`, `services/containers/writerProjection.ts`, `services/containers/kekLog.ts`, recite in `workflows/containers/mutations` |
+| `receipts-and-ledgers` | `core:tearleads-client/src/{repos,schema,persistence}` (intent, journal, checkpoint, and failure tables) | receipt, acknowledgement, observation, and audit tables, the manifest verification marker, and their stores |
+| `org-read-model` | `core:tearleads-engine/src/admin`, `core:tearleads-client/src/repos`, `workflows/organizations`, `client/organizations` | `workflows/organizations/readModel*`, `directory.ts`, `roster*.ts`, `groupMemberships.ts`, `routes/organizations` read-model route |
+| `bootstrap-and-session` | `core:tearleads-engine/src/{admin,sync}`, `workflows/registration`, `client/session`, `client/root`, `packages/app/src/providers/sdk`, `packages/app/src/identity` | `routes/auth`, `workflows/auth`, `services/auth`, `workflows/organizations/provision*`, `realtime/wsTicket.ts`, `realtime/containerInterest*` |
 | `api-schema` | none | every table in the API baseline, collating the domain slices |
-| `local-schema` | every table in `data/sqlite`, collating the domain slices | none |
+| `local-schema` | every table in `core:tearleads-client/src/schema/tables/`, collating the domain slices | none |
 
 ## `policy-reads`
 
