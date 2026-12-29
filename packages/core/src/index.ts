@@ -160,11 +160,11 @@ export {
 } from "./generated/tearleads/core/v1/keying_user_device_client";
 export type { PqcServiceClient } from "./generated/tearleads/core/v1/pqc_client";
 export { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+export type { TransparencyServiceClient } from "./generated/tearleads/core/v1/transparency_client";
 export {
-  createTransparencyServiceClient,
-  type TransparencyServiceClient,
-} from "./generated/tearleads/core/v1/transparency_client";
-export { TransparencyRefusalCode } from "./generated/tearleads/core/v1/transparency_pb";
+  TransparencyHashScheme,
+  TransparencyRefusalCode,
+} from "./generated/tearleads/core/v1/transparency_pb";
 export {
   createDocumentProjectorServiceClient,
   type DocumentProjectorServiceClient,
@@ -266,4 +266,5 @@ export { SliceId } from "./generated/tearleads/viewmodels/v1/viewmodel_pb";
 export { createIdentityClient } from "./identityClient";
 export { createPqcClient } from "./pqcClient";
 export { TearleadsCoreError } from "./rpc";
+export { createTransparencyClient } from "./transparencyClient";
 export type { CoreAsyncTransport, CoreWasmTransport } from "./transport";

@@ -15,6 +15,7 @@ import type {
   TransparencyInclusionProof,
   TransparencyTreeCheckpoint,
 } from "./transparencyTypes";
+import type { TransparencyHashSchemeName } from "./transparencyWire";
 
 /**
  * Inclusion and consistency verification for canonical-JSON Merkle trees
@@ -44,66 +45,72 @@ function normalizeTransparencyTreeCheckpoint(
   };
 }
 
+function readProofRecord<const Keys extends readonly string[]>(
+  value: unknown,
+  keys: Keys,
+  label: string,
+) {
+  const record = assertExactKeys(value, [...keys, "version"], label);
+  const version = readVersion(
+    { version: Object.getOwnPropertyDescriptor(record, "version")?.value },
+    label,
+  );
+  return { record, version };
+}
+
 function normalizeTransparencyInclusionProof(
   value: unknown,
 ): TransparencyInclusionProof {
-  const record = assertExactKeys(
+  const label = "transparency inclusion proof";
+  const { record, version } = readProofRecord(
     value,
-    ["auditPath", "leafIndex", "treeSize", "version"],
-    "transparency inclusion proof",
+    ["auditPath", "leafIndex", "treeSize"],
+    label,
   );
-
   return {
-    version: readVersion(record, "transparency inclusion proof"),
-    treeSize: readPositiveInteger(
-      record,
-      "treeSize",
-      "transparency inclusion proof",
-    ),
-    leafIndex: readNonNegativeInteger(
-      record,
-      "leafIndex",
-      "transparency inclusion proof",
-    ),
-    auditPath: readHashArray(
-      record.auditPath,
-      "transparency inclusion proof.auditPath",
-    ),
+    version,
+    treeSize: readPositiveInteger(record, "treeSize", label),
+    leafIndex: readNonNegativeInteger(record, "leafIndex", label),
+    auditPath: readHashArray(record.auditPath, `${label}.auditPath`),
   };
 }
 
 function normalizeTransparencyConsistencyProof(
   value: unknown,
 ): TransparencyConsistencyProof {
-  const record = assertExactKeys(
+  const label = "transparency consistency proof";
+  const { record, version } = readProofRecord(
     value,
-    ["nodeHashes", "previousTreeSize", "treeSize", "version"],
-    "transparency consistency proof",
+    ["nodeHashes", "previousTreeSize", "treeSize"],
+    label,
   );
-
   return {
-    version: readVersion(record, "transparency consistency proof"),
-    previousTreeSize: readNonNegativeInteger(
-      record,
-      "previousTreeSize",
-      "transparency consistency proof",
-    ),
-    treeSize: readNonNegativeInteger(
-      record,
-      "treeSize",
-      "transparency consistency proof",
-    ),
-    nodeHashes: readHashArray(
-      record.nodeHashes,
-      "transparency consistency proof.nodeHashes",
-    ),
+    version,
+    previousTreeSize: readNonNegativeInteger(record, "previousTreeSize", label),
+    treeSize: readNonNegativeInteger(record, "treeSize", label),
+    nodeHashes: readHashArray(record.nodeHashes, `${label}.nodeHashes`),
   };
+}
+
+function verifyAgainstCheckpoint(
+  rawCheckpoint: unknown,
+  check: (checkpoint: TransparencyTreeCheckpoint) => Promise<void>,
+): Promise<KeyingVerificationResult<TransparencyTreeCheckpoint>> {
+  return runVerifier(async () => {
+    const checkpoint = normalizeTransparencyTreeCheckpoint(
+      rawCheckpoint,
+      "transparency tree checkpoint",
+    );
+    await check(checkpoint);
+    return checkpoint;
+  });
 }
 
 export interface VerifyTransparencyInclusionProofInput {
   readonly leafHash: string;
   readonly checkpoint: TransparencyTreeCheckpoint;
   readonly proof: TransparencyInclusionProof;
+  readonly scheme?: TransparencyHashSchemeName | undefined;
 }
 
 /** Throws the verification error; callers wrap it in `runVerifier`. */
@@ -120,12 +127,8 @@ export async function assertTransparencyInclusion(
 export async function verifyTransparencyInclusionProof(
   input: VerifyTransparencyInclusionProofInput,
 ): Promise<KeyingVerificationResult<TransparencyTreeCheckpoint>> {
-  return runVerifier(async () => {
-    const checkpoint = normalizeTransparencyTreeCheckpoint(
-      input.checkpoint,
-      "transparency tree checkpoint",
-    );
-    await assertTransparencyInclusion({
+  return verifyAgainstCheckpoint(input.checkpoint, (checkpoint) =>
+    assertTransparencyInclusion({
       leafHash: readHashString(
         { leafHash: input.leafHash },
         "leafHash",
@@ -133,22 +136,16 @@ export async function verifyTransparencyInclusionProof(
       ),
       checkpoint,
       proof: normalizeTransparencyInclusionProof(input.proof),
-    });
-    return checkpoint;
-  });
+      scheme: input.scheme,
+    }),
+  );
 }
 
 export interface VerifyTransparencyConsistencyProofInput {
   readonly previousCheckpoint: TransparencyTreeCheckpoint;
   readonly checkpoint: TransparencyTreeCheckpoint;
   readonly proof: TransparencyConsistencyProof;
-}
-
-/** Throws the verification error; callers wrap it in `runVerifier`. */
-async function assertTransparencyConsistency(
-  input: VerifyTransparencyConsistencyProofInput,
-): Promise<void> {
-  requireConsistency(input);
+  readonly scheme?: TransparencyHashSchemeName | undefined;
 }
 
 /**
@@ -159,19 +156,15 @@ async function assertTransparencyConsistency(
 export async function verifyTransparencyConsistencyProof(
   input: VerifyTransparencyConsistencyProofInput,
 ): Promise<KeyingVerificationResult<TransparencyTreeCheckpoint>> {
-  return runVerifier(async () => {
-    const checkpoint = normalizeTransparencyTreeCheckpoint(
-      input.checkpoint,
-      "transparency tree checkpoint",
-    );
-    await assertTransparencyConsistency({
+  return verifyAgainstCheckpoint(input.checkpoint, async (checkpoint) => {
+    requireConsistency({
       previousCheckpoint: normalizeTransparencyTreeCheckpoint(
         input.previousCheckpoint,
         "previous transparency tree checkpoint",
       ),
       checkpoint,
       proof: normalizeTransparencyConsistencyProof(input.proof),
+      scheme: input.scheme,
     });
-    return checkpoint;
   });
 }

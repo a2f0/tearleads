@@ -1,14 +1,18 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign as nodeSign } from "node:crypto";
 import { loadLocalWasmTransport } from "./bunLoader";
 import type {
   VerifyConsistencyProofResponse,
   VerifyInclusionProofResponse,
 } from "./generated/tearleads/core/v1/transparency_pb";
 import {
-  createTransparencyServiceClient,
+  createPqcClient,
+  createTransparencyClient,
   ErrorCode,
+  KeyingVerificationCode,
+  type PqcServiceClient,
   TearleadsCoreError,
+  TransparencyHashScheme,
   TransparencyRefusalCode,
   type TransparencyServiceClient,
 } from "./index";
@@ -73,8 +77,9 @@ function invalidArgument(run: () => unknown, message: string): void {
   expect(caught.message).toContain(message);
 }
 
-describe("Generated TransparencyServiceClient over Rust WASM", () => {
+describe("Hardened TransparencyServiceClient over Rust WASM", () => {
   let transparency: TransparencyServiceClient;
+  let pqc: PqcServiceClient;
   // The seven-leaf tree, built by hand from the node hash.
   const [l0, l1, l2, l3] = [leaf(0), leaf(1), leaf(2), leaf(3)];
   const [l4, l5, l6] = [leaf(4), leaf(5), leaf(6)];
@@ -84,9 +89,9 @@ describe("Generated TransparencyServiceClient over Rust WASM", () => {
   const checkpoint = { logId: LOG_ID, treeSize: 7n, rootHash: root };
 
   beforeAll(async () => {
-    transparency = createTransparencyServiceClient(
-      await loadLocalWasmTransport(),
-    );
+    const transport = await loadLocalWasmTransport();
+    transparency = createTransparencyClient(transport);
+    pqc = createPqcClient(transport);
   });
 
   test("node, empty-tree, and root hashes are SHA-256 over the canonical frames", () => {
@@ -290,5 +295,163 @@ describe("Generated TransparencyServiceClient over Rust WASM", () => {
         }),
       "proof.node_hashes must hold at most 66 digests",
     );
+  });
+
+  test("RFC 6962 binary leaf, node, root, and proof RPCs match node:crypto SHA-256", () => {
+    const rawLeaves = ["leaf-a", "leaf-b", "leaf-c"].map((s) =>
+      new TextEncoder().encode(s),
+    );
+    const rfcLeaf = (bytes: Uint8Array) =>
+      new Uint8Array(
+        createHash("sha256").update(Uint8Array.of(0x00)).update(bytes).digest(),
+      );
+    const rfcNode = (left: Uint8Array, right: Uint8Array) =>
+      new Uint8Array(
+        createHash("sha256")
+          .update(Uint8Array.of(0x01))
+          .update(left)
+          .update(right)
+          .digest(),
+      );
+
+    const hashed = rawLeaves.map((bytes) => {
+      const got = transparency.rfc6962LeafHash({ leafBytes: bytes }).leafHash;
+      expect(hex(got)).toBe(hex(rfcLeaf(bytes)));
+      return got;
+    });
+    const [h0, h1, h2] = hashed;
+    if (!h0 || !h1 || !h2) throw new Error("expected 3 leaves");
+    const expectedRoot = rfcNode(rfcNode(h0, h1), h2);
+
+    const gotRoot = transparency.merkleRoot({
+      leafHashes: pack(hashed),
+      scheme: TransparencyHashScheme.RFC6962_BINARY,
+    }).rootHash;
+    expect(hex(gotRoot)).toBe(hex(expectedRoot));
+
+    const inc = transparency.createInclusionProof({
+      leafHashes: pack(hashed),
+      leafIndex: 1n,
+      scheme: TransparencyHashScheme.RFC6962_BINARY,
+    }).outcome;
+    expect(inc.case).toBe("auditPath");
+    if (inc.case !== "auditPath") return;
+    const head = { logId: LOG_ID, treeSize: 3n, rootHash: gotRoot };
+    const verified = transparency.verifyInclusionProof({
+      leafHash: h1,
+      checkpoint: head,
+      proof: { treeSize: 3n, leafIndex: 1n, auditPath: inc.value },
+      scheme: TransparencyHashScheme.RFC6962_BINARY,
+    });
+    expect(verified.outcome.case).toBe("accepted");
+  });
+
+  test("root_identity_pop and C2SP checkpoint/cosignature RPCs work with hedged CSPRNG defaults", () => {
+    const signKeys = pqc.mlDsa87Keygen({ seed: new Uint8Array(32).fill(0x21) });
+    const recoveryKeys = pqc.mlKem1024Keygen({
+      seed: new Uint8Array(64).fill(0x22),
+    });
+
+    // Default hedged signing supplies host CSPRNG randomness automatically.
+    const hedged = transparency.signRootIdentityPop({
+      userId: "user-wasm-1",
+      identityTrustDomain: "https://tearleads.com",
+      rootSigningPublicKey: signKeys.publicKey,
+      rootSigningSecretKey: signKeys.secretKey,
+      rootRecoveryPublicKey: recoveryKeys.publicKey,
+      signedAt: "2026-12-28T20:00:00.000Z",
+    });
+    expect(hedged.outcome.case).toBe("signed");
+    if (hedged.outcome.case !== "signed") return;
+
+    const verifiedPop = transparency.verifyRootIdentityPop({
+      signedJson: hedged.outcome.value.signedJson,
+      rootSigningPublicKey: signKeys.publicKey,
+      rootRecoveryPublicKey: recoveryKeys.publicKey,
+      expectedIdentityTrustDomain: "https://tearleads.com",
+      expectedUserId: "user-wasm-1",
+    });
+    expect(verifiedPop.outcome.case).toBe("verified");
+    if (verifiedPop.outcome.case !== "verified") return;
+    expect(verifiedPop.outcome.value.statementHash).toBe(
+      hedged.outcome.value.statementHash,
+    );
+
+    const wrongDomain = transparency.verifyRootIdentityPop({
+      signedJson: hedged.outcome.value.signedJson,
+      rootSigningPublicKey: signKeys.publicKey,
+      rootRecoveryPublicKey: recoveryKeys.publicKey,
+      expectedIdentityTrustDomain: "https://evil.example",
+    });
+    expect(wrongDomain.outcome.case).toBe("refusal");
+    if (wrongDomain.outcome.case === "refusal") {
+      expect(wrongDomain.outcome.value.code).toBe(
+        KeyingVerificationCode.OBJECT_MISMATCH,
+      );
+    }
+
+    // Dual-signed checkpoint + independent node:crypto Ed25519 cosignature verification.
+    const makeEdKey = () => {
+      const pair = generateKeyPairSync("ed25519");
+      const jwk = pair.privateKey.export({ format: "jwk" }) as {
+        d: string;
+        x: string;
+      };
+      return {
+        privateKey: pair.privateKey,
+        seed: new Uint8Array(Buffer.from(jwk.d, "base64url")),
+        publicKey: new Uint8Array(Buffer.from(jwk.x, "base64url")),
+      };
+    };
+    const logEd = makeEdKey();
+    const witEd = makeEdKey();
+
+    const signedCp = transparency.signTransparencyCheckpoint({
+      logId: "transparency.tearleads.com/v1/prod",
+      treeSize: 5n,
+      logRoot: new Uint8Array(32).fill(0xab),
+      issuedAt: "2026-12-28T20:00:00.000Z",
+      logMlDsa87PublicKey: signKeys.publicKey,
+      logMlDsa87SecretKey: signKeys.secretKey,
+      c2spEd25519Seed: logEd.seed,
+    });
+    expect(signedCp.outcome.case).toBe("signed");
+    if (signedCp.outcome.case !== "signed") return;
+    expect(signedCp.outcome.value.c2spSignedNote).toBeDefined();
+
+    const verifiedCp = transparency.verifyTransparencyCheckpoint({
+      checkpointJson: signedCp.outcome.value.checkpointJson,
+      logMlDsa87PublicKey: signKeys.publicKey,
+      c2spEd25519PublicKey: logEd.publicKey,
+    });
+    expect(verifiedCp.outcome.case).toBe("verified");
+
+    const witName = "w1.tearleads.com/v1";
+    const ts = 1_767_000_000n;
+    const body = signedCp.outcome.value.c2spNoteBody;
+    const sig = nodeSign(
+      null,
+      Buffer.from(`cosignature/v1\ntime ${ts}\n${body}`),
+      witEd.privateKey,
+    );
+    const keyId = createHash("sha256")
+      .update(Buffer.concat([Buffer.from(`${witName}\n\x04`), witEd.publicKey]))
+      .digest()
+      .subarray(0, 4);
+    const rawCosig = Buffer.alloc(4 + 8 + 64);
+    keyId.copy(rawCosig, 0);
+    rawCosig.writeBigUInt64BE(ts, 4);
+    sig.copy(rawCosig, 12);
+    const line = `\u2014 ${witName} ${rawCosig.toString("base64")}\n`;
+
+    const parsedCosig = transparency.parseC2spCosignatureLine({
+      line,
+      noteBody: body,
+      witnessEd25519PublicKey: witEd.publicKey,
+    });
+    expect(parsedCosig.outcome.case).toBe("cosignature");
+    if (parsedCosig.outcome.case !== "cosignature") return;
+    expect(parsedCosig.outcome.value.witnessId).toBe(witName);
+    expect(parsedCosig.outcome.value.timestampUnixSeconds).toBe(ts);
   });
 });

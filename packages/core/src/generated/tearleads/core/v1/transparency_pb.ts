@@ -4,13 +4,16 @@
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { KeyingRefusal } from "./keying_pb";
+import { file_tearleads_core_v1_keying } from "./keying_pb";
+import { file_tearleads_core_v1_rpc } from "./rpc_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file tearleads/core/v1/transparency.proto.
  */
 export const file_tearleads_core_v1_transparency: GenFile = /*@__PURE__*/
-  fileDesc("CiR0ZWFybGVhZHMvY29yZS92MS90cmFuc3BhcmVuY3kucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxImAKE1RyYW5zcGFyZW5jeVJlZnVzYWwSOAoEY29kZRgBIAEoDjIqLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWxDb2RlEg8KB21lc3NhZ2UYAiABKAkiGAoWVHJhbnNwYXJlbmN5QWNjZXB0YW5jZSJOChZUcmFuc3BhcmVuY3lDaGVja3BvaW50Eg4KBmxvZ19pZBgBIAEoCRIRCgl0cmVlX3NpemUYAiABKAQSEQoJcm9vdF9oYXNoGAMgASgMIlcKGlRyYW5zcGFyZW5jeUluY2x1c2lvblByb29mEhEKCXRyZWVfc2l6ZRgBIAEoBBISCgpsZWFmX2luZGV4GAIgASgEEhIKCmF1ZGl0X3BhdGgYAyABKAwiYgocVHJhbnNwYXJlbmN5Q29uc2lzdGVuY3lQcm9vZhIaChJwcmV2aW91c190cmVlX3NpemUYASABKAQSEQoJdHJlZV9zaXplGAIgASgEEhMKC25vZGVfaGFzaGVzGAMgASgMIigKEU1lcmtsZVJvb3RSZXF1ZXN0EhMKC2xlYWZfaGFzaGVzGAEgASgMIicKEk1lcmtsZVJvb3RSZXNwb25zZRIRCglyb290X2hhc2gYASABKAwiPgoVTWVya2xlTm9kZUhhc2hSZXF1ZXN0EhEKCWxlZnRfaGFzaBgBIAEoDBISCgpyaWdodF9oYXNoGAIgASgMIisKFk1lcmtsZU5vZGVIYXNoUmVzcG9uc2USEQoJbm9kZV9oYXNoGAEgASgMIkYKG0NyZWF0ZUluY2x1c2lvblByb29mUmVxdWVzdBITCgtsZWFmX2hhc2hlcxgBIAEoDBISCgpsZWFmX2luZGV4GAIgASgEInoKHENyZWF0ZUluY2x1c2lvblByb29mUmVzcG9uc2USFAoKYXVkaXRfcGF0aBgBIAEoDEgAEjkKB3JlZnVzYWwYAiABKAsyJi50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lSZWZ1c2FsSABCCQoHb3V0Y29tZSJQCh1DcmVhdGVDb25zaXN0ZW5jeVByb29mUmVxdWVzdBITCgtsZWFmX2hhc2hlcxgBIAEoDBIaChJwcmV2aW91c190cmVlX3NpemUYAiABKAQifQoeQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZlJlc3BvbnNlEhUKC25vZGVfaGFzaGVzGAEgASgMSAASOQoHcmVmdXNhbBgCIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWxIAEIJCgdvdXRjb21lIq0BChtWZXJpZnlJbmNsdXNpb25Qcm9vZlJlcXVlc3QSEQoJbGVhZl9oYXNoGAEgASgMEj0KCmNoZWNrcG9pbnQYAiABKAsyKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lDaGVja3BvaW50EjwKBXByb29mGAMgASgLMi0udGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5SW5jbHVzaW9uUHJvb2YiowEKHFZlcmlmeUluY2x1c2lvblByb29mUmVzcG9uc2USPQoIYWNjZXB0ZWQYASABKAsyKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lBY2NlcHRhbmNlSAASOQoHcmVmdXNhbBgCIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWxIAEIJCgdvdXRjb21lIuYBCh1WZXJpZnlDb25zaXN0ZW5jeVByb29mUmVxdWVzdBJGChNwcmV2aW91c19jaGVja3BvaW50GAEgASgLMikudGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5Q2hlY2twb2ludBI9CgpjaGVja3BvaW50GAIgASgLMikudGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5Q2hlY2twb2ludBI+CgVwcm9vZhgDIAEoCzIvLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeUNvbnNpc3RlbmN5UHJvb2YipQEKHlZlcmlmeUNvbnNpc3RlbmN5UHJvb2ZSZXNwb25zZRI9CghhY2NlcHRlZBgBIAEoCzIpLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeUFjY2VwdGFuY2VIABI5CgdyZWZ1c2FsGAIgASgLMiYudGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5UmVmdXNhbEgAQgkKB291dGNvbWUq0wIKF1RyYW5zcGFyZW5jeVJlZnVzYWxDb2RlEikKJVRSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfVU5TUEVDSUZJRUQQABIqCiZUUkFOU1BBUkVOQ1lfUkVGVVNBTF9DT0RFX0VRVUlWT0NBVElPThABEisKJ1RSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfSEFTSF9NSVNNQVRDSBACEisKJ1RSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfSU5WQUxJRF9TSEFQRRADEjAKLFRSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfTUlTU0lOR19ERVBFTkRFTkNZEAQSLQopVFJBTlNQQVJFTkNZX1JFRlVTQUxfQ09ERV9PQkpFQ1RfTUlTTUFUQ0gQBRImCiJUUkFOU1BBUkVOQ1lfUkVGVVNBTF9DT0RFX1JPTExCQUNLEAYyxwUKE1RyYW5zcGFyZW5jeVNlcnZpY2USWQoKTWVya2xlUm9vdBIkLnRlYXJsZWFkcy5jb3JlLnYxLk1lcmtsZVJvb3RSZXF1ZXN0GiUudGVhcmxlYWRzLmNvcmUudjEuTWVya2xlUm9vdFJlc3BvbnNlEmUKDk1lcmtsZU5vZGVIYXNoEigudGVhcmxlYWRzLmNvcmUudjEuTWVya2xlTm9kZUhhc2hSZXF1ZXN0GikudGVhcmxlYWRzLmNvcmUudjEuTWVya2xlTm9kZUhhc2hSZXNwb25zZRJ3ChRDcmVhdGVJbmNsdXNpb25Qcm9vZhIuLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUluY2x1c2lvblByb29mUmVxdWVzdBovLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUluY2x1c2lvblByb29mUmVzcG9uc2USfQoWQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZhIwLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUNvbnNpc3RlbmN5UHJvb2ZSZXF1ZXN0GjEudGVhcmxlYWRzLmNvcmUudjEuQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZlJlc3BvbnNlEncKFFZlcmlmeUluY2x1c2lvblByb29mEi4udGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5SW5jbHVzaW9uUHJvb2ZSZXF1ZXN0Gi8udGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5SW5jbHVzaW9uUHJvb2ZSZXNwb25zZRJ9ChZWZXJpZnlDb25zaXN0ZW5jeVByb29mEjAudGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5Q29uc2lzdGVuY3lQcm9vZlJlcXVlc3QaMS50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlDb25zaXN0ZW5jeVByb29mUmVzcG9uc2ViBnByb3RvMw");
+  fileDesc("CiR0ZWFybGVhZHMvY29yZS92MS90cmFuc3BhcmVuY3kucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxImAKE1RyYW5zcGFyZW5jeVJlZnVzYWwSOAoEY29kZRgBIAEoDjIqLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWxDb2RlEg8KB21lc3NhZ2UYAiABKAkiGAoWVHJhbnNwYXJlbmN5QWNjZXB0YW5jZSJOChZUcmFuc3BhcmVuY3lDaGVja3BvaW50Eg4KBmxvZ19pZBgBIAEoCRIRCgl0cmVlX3NpemUYAiABKAQSEQoJcm9vdF9oYXNoGAMgASgMIlcKGlRyYW5zcGFyZW5jeUluY2x1c2lvblByb29mEhEKCXRyZWVfc2l6ZRgBIAEoBBISCgpsZWFmX2luZGV4GAIgASgEEhIKCmF1ZGl0X3BhdGgYAyABKAwiYgocVHJhbnNwYXJlbmN5Q29uc2lzdGVuY3lQcm9vZhIaChJwcmV2aW91c190cmVlX3NpemUYASABKAQSEQoJdHJlZV9zaXplGAIgASgEEhMKC25vZGVfaGFzaGVzGAMgASgMImMKEU1lcmtsZVJvb3RSZXF1ZXN0EhMKC2xlYWZfaGFzaGVzGAEgASgMEjkKBnNjaGVtZRgCIAEoDjIpLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeUhhc2hTY2hlbWUiJwoSTWVya2xlUm9vdFJlc3BvbnNlEhEKCXJvb3RfaGFzaBgBIAEoDCJ5ChVNZXJrbGVOb2RlSGFzaFJlcXVlc3QSEQoJbGVmdF9oYXNoGAEgASgMEhIKCnJpZ2h0X2hhc2gYAiABKAwSOQoGc2NoZW1lGAMgASgOMikudGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5SGFzaFNjaGVtZSIrChZNZXJrbGVOb2RlSGFzaFJlc3BvbnNlEhEKCW5vZGVfaGFzaBgBIAEoDCIsChZSZmM2OTYyTGVhZkhhc2hSZXF1ZXN0EhIKCmxlYWZfYnl0ZXMYASABKAwiLAoXUmZjNjk2MkxlYWZIYXNoUmVzcG9uc2USEQoJbGVhZl9oYXNoGAEgASgMIoEBChtDcmVhdGVJbmNsdXNpb25Qcm9vZlJlcXVlc3QSEwoLbGVhZl9oYXNoZXMYASABKAwSEgoKbGVhZl9pbmRleBgCIAEoBBI5CgZzY2hlbWUYAyABKA4yKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lIYXNoU2NoZW1lInoKHENyZWF0ZUluY2x1c2lvblByb29mUmVzcG9uc2USFAoKYXVkaXRfcGF0aBgBIAEoDEgAEjkKB3JlZnVzYWwYAiABKAsyJi50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lSZWZ1c2FsSABCCQoHb3V0Y29tZSKLAQodQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZlJlcXVlc3QSEwoLbGVhZl9oYXNoZXMYASABKAwSGgoScHJldmlvdXNfdHJlZV9zaXplGAIgASgEEjkKBnNjaGVtZRgDIAEoDjIpLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeUhhc2hTY2hlbWUifQoeQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZlJlc3BvbnNlEhUKC25vZGVfaGFzaGVzGAEgASgMSAASOQoHcmVmdXNhbBgCIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWxIAEIJCgdvdXRjb21lIugBChtWZXJpZnlJbmNsdXNpb25Qcm9vZlJlcXVlc3QSEQoJbGVhZl9oYXNoGAEgASgMEj0KCmNoZWNrcG9pbnQYAiABKAsyKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lDaGVja3BvaW50EjwKBXByb29mGAMgASgLMi0udGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5SW5jbHVzaW9uUHJvb2YSOQoGc2NoZW1lGAQgASgOMikudGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5SGFzaFNjaGVtZSKjAQocVmVyaWZ5SW5jbHVzaW9uUHJvb2ZSZXNwb25zZRI9CghhY2NlcHRlZBgBIAEoCzIpLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeUFjY2VwdGFuY2VIABI5CgdyZWZ1c2FsGAIgASgLMiYudGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5UmVmdXNhbEgAQgkKB291dGNvbWUioQIKHVZlcmlmeUNvbnNpc3RlbmN5UHJvb2ZSZXF1ZXN0EkYKE3ByZXZpb3VzX2NoZWNrcG9pbnQYASABKAsyKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lDaGVja3BvaW50Ej0KCmNoZWNrcG9pbnQYAiABKAsyKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lDaGVja3BvaW50Ej4KBXByb29mGAMgASgLMi8udGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5Q29uc2lzdGVuY3lQcm9vZhI5CgZzY2hlbWUYBCABKA4yKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lIYXNoU2NoZW1lIqUBCh5WZXJpZnlDb25zaXN0ZW5jeVByb29mUmVzcG9uc2USPQoIYWNjZXB0ZWQYASABKAsyKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lBY2NlcHRhbmNlSAASOQoHcmVmdXNhbBgCIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWxIAEIJCgdvdXRjb21lIowCChpTaWduUm9vdElkZW50aXR5UG9wUmVxdWVzdBIVCgd1c2VyX2lkGAEgASgJQgSItRgBEiMKFWlkZW50aXR5X3RydXN0X2RvbWFpbhgCIAEoCUIEiLUYARIfChdyb290X3NpZ25pbmdfcHVibGljX2tleRgDIAEoDBIlChdyb290X3NpZ25pbmdfc2VjcmV0X2tleRgEIAEoDEIEkLUYARIgChhyb290X3JlY292ZXJ5X3B1YmxpY19rZXkYBSABKAwSFwoJc2lnbmVkX2F0GAYgASgJQgSItRgBEhgKCnJhbmRvbW5lc3MYByABKAxCBJC1GAESFQoNZGV0ZXJtaW5pc3RpYxgIIAEoCCJ9ChpTaWduUm9vdElkZW50aXR5UG9wU3VjY2VzcxITCgtzaWduZWRfanNvbhgBIAEoCRIWCg5zdGF0ZW1lbnRfaGFzaBgCIAEoCRIXCg9sZWFmX2ZyYW1lX2pzb24YAyABKAkSGQoRcmZjNjk2Ml9sZWFmX2hhc2gYBCABKAwingEKG1NpZ25Sb290SWRlbnRpdHlQb3BSZXNwb25zZRI/CgZzaWduZWQYASABKAsyLS50ZWFybGVhZHMuY29yZS52MS5TaWduUm9vdElkZW50aXR5UG9wU3VjY2Vzc0gAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSLkAQocVmVyaWZ5Um9vdElkZW50aXR5UG9wUmVxdWVzdBIZCgtzaWduZWRfanNvbhgBIAEoCUIEiLUYARIfChdyb290X3NpZ25pbmdfcHVibGljX2tleRgCIAEoDBIgChhyb290X3JlY292ZXJ5X3B1YmxpY19rZXkYAyABKAwSLAoeZXhwZWN0ZWRfaWRlbnRpdHlfdHJ1c3RfZG9tYWluGAQgASgJQgSItRgBEiMKEGV4cGVjdGVkX3VzZXJfaWQYBSABKAlCBIi1GAFIAIgBAUITChFfZXhwZWN0ZWRfdXNlcl9pZCKfAgocVmVyaWZ5Um9vdElkZW50aXR5UG9wU3VjY2VzcxIPCgd1c2VyX2lkGAEgASgJEh0KFWlkZW50aXR5X3RydXN0X2RvbWFpbhgCIAEoCRIkChxyb290X3NpZ25pbmdfa2V5X2ZpbmdlcnByaW50GAMgASgJEiUKHXJvb3RfcmVjb3Zlcnlfa2V5X2ZpbmdlcnByaW50GAQgASgJEiMKG2lkZW50aXR5X2J1bmRsZV9maW5nZXJwcmludBgFIAEoCRIRCglzaWduZWRfYXQYBiABKAkSFgoOc3RhdGVtZW50X2hhc2gYByABKAkSFwoPbGVhZl9mcmFtZV9qc29uGAggASgJEhkKEXJmYzY5NjJfbGVhZl9oYXNoGAkgASgMIqQBCh1WZXJpZnlSb290SWRlbnRpdHlQb3BSZXNwb25zZRJDCgh2ZXJpZmllZBgBIAEoCzIvLnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeVJvb3RJZGVudGl0eVBvcFN1Y2Nlc3NIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUi0AIKIVNpZ25UcmFuc3BhcmVuY3lDaGVja3BvaW50UmVxdWVzdBIUCgZsb2dfaWQYASABKAlCBIi1GAESEQoJdHJlZV9zaXplGAIgASgEEhAKCGxvZ19yb290GAMgASgMEhUKCG1hcF9yb290GAQgASgMSACIAQESFwoJaXNzdWVkX2F0GAUgASgJQgSItRgBEh8KF2xvZ19tbF9kc2E4N19wdWJsaWNfa2V5GAYgASgMEiUKF2xvZ19tbF9kc2E4N19zZWNyZXRfa2V5GAcgASgMQgSQtRgBEhgKCnJhbmRvbW5lc3MYCCABKAxCBJC1GAESFQoNZGV0ZXJtaW5pc3RpYxgJIAEoCBIkChFjMnNwX2VkMjU1MTlfc2VlZBgKIAEoDEIEkLUYAUgBiAEBQgsKCV9tYXBfcm9vdEIUChJfYzJzcF9lZDI1NTE5X3NlZWQiiAEKIVNpZ25UcmFuc3BhcmVuY3lDaGVja3BvaW50U3VjY2VzcxIXCg9jaGVja3BvaW50X2pzb24YASABKAkSFgoOYzJzcF9ub3RlX2JvZHkYAiABKAkSHQoQYzJzcF9zaWduZWRfbm90ZRgDIAEoCUgAiAEBQhMKEV9jMnNwX3NpZ25lZF9ub3RlIqwBCiJTaWduVHJhbnNwYXJlbmN5Q2hlY2twb2ludFJlc3BvbnNlEkYKBnNpZ25lZBgBIAEoCzI0LnRlYXJsZWFkcy5jb3JlLnYxLlNpZ25UcmFuc3BhcmVuY3lDaGVja3BvaW50U3VjY2Vzc0gAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSKnAQojVmVyaWZ5VHJhbnNwYXJlbmN5Q2hlY2twb2ludFJlcXVlc3QSHQoPY2hlY2twb2ludF9qc29uGAEgASgJQgSItRgBEh8KF2xvZ19tbF9kc2E4N19wdWJsaWNfa2V5GAIgASgMEiQKF2Myc3BfZWQyNTUxOV9wdWJsaWNfa2V5GAMgASgMSACIAQFCGgoYX2Myc3BfZWQyNTUxOV9wdWJsaWNfa2V5IqkBCiNWZXJpZnlUcmFuc3BhcmVuY3lDaGVja3BvaW50U3VjY2VzcxIOCgZsb2dfaWQYASABKAkSEQoJdHJlZV9zaXplGAIgASgEEhAKCGxvZ19yb290GAMgASgMEhUKCG1hcF9yb290GAQgASgMSACIAQESEQoJaXNzdWVkX2F0GAUgASgJEhYKDmMyc3Bfbm90ZV9ib2R5GAYgASgJQgsKCV9tYXBfcm9vdCKyAQokVmVyaWZ5VHJhbnNwYXJlbmN5Q2hlY2twb2ludFJlc3BvbnNlEkoKCHZlcmlmaWVkGAEgASgLMjYudGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5VHJhbnNwYXJlbmN5Q2hlY2twb2ludFN1Y2Nlc3NIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiqQEKH1BhcnNlQzJzcENvc2lnbmF0dXJlTGluZVJlcXVlc3QSEgoEbGluZRgBIAEoCUIEiLUYARIcCglub3RlX2JvZHkYAiABKAlCBIi1GAFIAIgBARInChp3aXRuZXNzX2VkMjU1MTlfcHVibGljX2tleRgDIAEoDEgBiAEBQgwKCl9ub3RlX2JvZHlCHQobX3dpdG5lc3NfZWQyNTUxOV9wdWJsaWNfa2V5IpIBCh9QYXJzZUMyc3BDb3NpZ25hdHVyZUxpbmVTdWNjZXNzEhIKCndpdG5lc3NfaWQYASABKAkSDgoGa2V5X2lkGAIgASgMEh4KFnRpbWVzdGFtcF91bml4X3NlY29uZHMYAyABKAQSEQoJc2lnbmF0dXJlGAQgASgMEhgKEHNpZ25hdHVyZV9iYXNlNjQYBSABKAkirQEKIFBhcnNlQzJzcENvc2lnbmF0dXJlTGluZVJlc3BvbnNlEkkKC2Nvc2lnbmF0dXJlGAEgASgLMjIudGVhcmxlYWRzLmNvcmUudjEuUGFyc2VDMnNwQ29zaWduYXR1cmVMaW5lU3VjY2Vzc0gAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSqcAQoWVHJhbnNwYXJlbmN5SGFzaFNjaGVtZRIoCiRUUkFOU1BBUkVOQ1lfSEFTSF9TQ0hFTUVfVU5TUEVDSUZJRUQQABIrCidUUkFOU1BBUkVOQ1lfSEFTSF9TQ0hFTUVfQ0FOT05JQ0FMX0pTT04QARIrCidUUkFOU1BBUkVOQ1lfSEFTSF9TQ0hFTUVfUkZDNjk2Ml9CSU5BUlkQAirTAgoXVHJhbnNwYXJlbmN5UmVmdXNhbENvZGUSKQolVFJBTlNQQVJFTkNZX1JFRlVTQUxfQ09ERV9VTlNQRUNJRklFRBAAEioKJlRSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfRVFVSVZPQ0FUSU9OEAESKwonVFJBTlNQQVJFTkNZX1JFRlVTQUxfQ09ERV9IQVNIX01JU01BVENIEAISKwonVFJBTlNQQVJFTkNZX1JFRlVTQUxfQ09ERV9JTlZBTElEX1NIQVBFEAMSMAosVFJBTlNQQVJFTkNZX1JFRlVTQUxfQ09ERV9NSVNTSU5HX0RFUEVOREVOQ1kQBBItCilUUkFOU1BBUkVOQ1lfUkVGVVNBTF9DT0RFX09CSkVDVF9NSVNNQVRDSBAFEiYKIlRSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfUk9MTEJBQ0sQBjLHCwoTVHJhbnNwYXJlbmN5U2VydmljZRJZCgpNZXJrbGVSb290EiQudGVhcmxlYWRzLmNvcmUudjEuTWVya2xlUm9vdFJlcXVlc3QaJS50ZWFybGVhZHMuY29yZS52MS5NZXJrbGVSb290UmVzcG9uc2USZQoOTWVya2xlTm9kZUhhc2gSKC50ZWFybGVhZHMuY29yZS52MS5NZXJrbGVOb2RlSGFzaFJlcXVlc3QaKS50ZWFybGVhZHMuY29yZS52MS5NZXJrbGVOb2RlSGFzaFJlc3BvbnNlEmgKD1JmYzY5NjJMZWFmSGFzaBIpLnRlYXJsZWFkcy5jb3JlLnYxLlJmYzY5NjJMZWFmSGFzaFJlcXVlc3QaKi50ZWFybGVhZHMuY29yZS52MS5SZmM2OTYyTGVhZkhhc2hSZXNwb25zZRJ3ChRDcmVhdGVJbmNsdXNpb25Qcm9vZhIuLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUluY2x1c2lvblByb29mUmVxdWVzdBovLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUluY2x1c2lvblByb29mUmVzcG9uc2USfQoWQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZhIwLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUNvbnNpc3RlbmN5UHJvb2ZSZXF1ZXN0GjEudGVhcmxlYWRzLmNvcmUudjEuQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZlJlc3BvbnNlEncKFFZlcmlmeUluY2x1c2lvblByb29mEi4udGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5SW5jbHVzaW9uUHJvb2ZSZXF1ZXN0Gi8udGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5SW5jbHVzaW9uUHJvb2ZSZXNwb25zZRJ9ChZWZXJpZnlDb25zaXN0ZW5jeVByb29mEjAudGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5Q29uc2lzdGVuY3lQcm9vZlJlcXVlc3QaMS50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlDb25zaXN0ZW5jeVByb29mUmVzcG9uc2USdAoTU2lnblJvb3RJZGVudGl0eVBvcBItLnRlYXJsZWFkcy5jb3JlLnYxLlNpZ25Sb290SWRlbnRpdHlQb3BSZXF1ZXN0Gi4udGVhcmxlYWRzLmNvcmUudjEuU2lnblJvb3RJZGVudGl0eVBvcFJlc3BvbnNlEnoKFVZlcmlmeVJvb3RJZGVudGl0eVBvcBIvLnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeVJvb3RJZGVudGl0eVBvcFJlcXVlc3QaMC50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlSb290SWRlbnRpdHlQb3BSZXNwb25zZRKJAQoaU2lnblRyYW5zcGFyZW5jeUNoZWNrcG9pbnQSNC50ZWFybGVhZHMuY29yZS52MS5TaWduVHJhbnNwYXJlbmN5Q2hlY2twb2ludFJlcXVlc3QaNS50ZWFybGVhZHMuY29yZS52MS5TaWduVHJhbnNwYXJlbmN5Q2hlY2twb2ludFJlc3BvbnNlEo8BChxWZXJpZnlUcmFuc3BhcmVuY3lDaGVja3BvaW50EjYudGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5VHJhbnNwYXJlbmN5Q2hlY2twb2ludFJlcXVlc3QaNy50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlUcmFuc3BhcmVuY3lDaGVja3BvaW50UmVzcG9uc2USgwEKGFBhcnNlQzJzcENvc2lnbmF0dXJlTGluZRIyLnRlYXJsZWFkcy5jb3JlLnYxLlBhcnNlQzJzcENvc2lnbmF0dXJlTGluZVJlcXVlc3QaMy50ZWFybGVhZHMuY29yZS52MS5QYXJzZUMyc3BDb3NpZ25hdHVyZUxpbmVSZXNwb25zZWIGcHJvdG8z", [file_tearleads_core_v1_keying, file_tearleads_core_v1_rpc]);
 
 /**
  * @generated from message tearleads.core.v1.TransparencyRefusal
@@ -155,6 +158,11 @@ export type MerkleRootRequest = Message<"tearleads.core.v1.MerkleRootRequest"> &
    * @generated from field: bytes leaf_hashes = 1;
    */
   leafHashes: Uint8Array;
+
+  /**
+   * @generated from field: tearleads.core.v1.TransparencyHashScheme scheme = 2;
+   */
+  scheme: TransparencyHashScheme;
 };
 
 /**
@@ -196,6 +204,11 @@ export type MerkleNodeHashRequest = Message<"tearleads.core.v1.MerkleNodeHashReq
    * @generated from field: bytes right_hash = 2;
    */
   rightHash: Uint8Array;
+
+  /**
+   * @generated from field: tearleads.core.v1.TransparencyHashScheme scheme = 3;
+   */
+  scheme: TransparencyHashScheme;
 };
 
 /**
@@ -223,6 +236,42 @@ export const MerkleNodeHashResponseSchema: GenMessage<MerkleNodeHashResponse> = 
   messageDesc(file_tearleads_core_v1_transparency, 8);
 
 /**
+ * Computes `SHA-256(0x00 || leaf_bytes)` for RFC 6962 / RFC 9162 binary trees.
+ *
+ * @generated from message tearleads.core.v1.Rfc6962LeafHashRequest
+ */
+export type Rfc6962LeafHashRequest = Message<"tearleads.core.v1.Rfc6962LeafHashRequest"> & {
+  /**
+   * @generated from field: bytes leaf_bytes = 1;
+   */
+  leafBytes: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.Rfc6962LeafHashRequest.
+ * Use `create(Rfc6962LeafHashRequestSchema)` to create a new message.
+ */
+export const Rfc6962LeafHashRequestSchema: GenMessage<Rfc6962LeafHashRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 9);
+
+/**
+ * @generated from message tearleads.core.v1.Rfc6962LeafHashResponse
+ */
+export type Rfc6962LeafHashResponse = Message<"tearleads.core.v1.Rfc6962LeafHashResponse"> & {
+  /**
+   * @generated from field: bytes leaf_hash = 1;
+   */
+  leafHash: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.Rfc6962LeafHashResponse.
+ * Use `create(Rfc6962LeafHashResponseSchema)` to create a new message.
+ */
+export const Rfc6962LeafHashResponseSchema: GenMessage<Rfc6962LeafHashResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 10);
+
+/**
  * The audit path for leaf `leaf_index` of the tree over `leaf_hashes`.
  *
  * @generated from message tearleads.core.v1.CreateInclusionProofRequest
@@ -237,6 +286,11 @@ export type CreateInclusionProofRequest = Message<"tearleads.core.v1.CreateInclu
    * @generated from field: uint64 leaf_index = 2;
    */
   leafIndex: bigint;
+
+  /**
+   * @generated from field: tearleads.core.v1.TransparencyHashScheme scheme = 3;
+   */
+  scheme: TransparencyHashScheme;
 };
 
 /**
@@ -244,7 +298,7 @@ export type CreateInclusionProofRequest = Message<"tearleads.core.v1.CreateInclu
  * Use `create(CreateInclusionProofRequestSchema)` to create a new message.
  */
 export const CreateInclusionProofRequestSchema: GenMessage<CreateInclusionProofRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 9);
+  messageDesc(file_tearleads_core_v1_transparency, 11);
 
 /**
  * @generated from message tearleads.core.v1.CreateInclusionProofResponse
@@ -273,7 +327,7 @@ export type CreateInclusionProofResponse = Message<"tearleads.core.v1.CreateIncl
  * Use `create(CreateInclusionProofResponseSchema)` to create a new message.
  */
 export const CreateInclusionProofResponseSchema: GenMessage<CreateInclusionProofResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 10);
+  messageDesc(file_tearleads_core_v1_transparency, 12);
 
 /**
  * The consistency proof from the first `previous_tree_size` leaves to all of
@@ -291,6 +345,11 @@ export type CreateConsistencyProofRequest = Message<"tearleads.core.v1.CreateCon
    * @generated from field: uint64 previous_tree_size = 2;
    */
   previousTreeSize: bigint;
+
+  /**
+   * @generated from field: tearleads.core.v1.TransparencyHashScheme scheme = 3;
+   */
+  scheme: TransparencyHashScheme;
 };
 
 /**
@@ -298,7 +357,7 @@ export type CreateConsistencyProofRequest = Message<"tearleads.core.v1.CreateCon
  * Use `create(CreateConsistencyProofRequestSchema)` to create a new message.
  */
 export const CreateConsistencyProofRequestSchema: GenMessage<CreateConsistencyProofRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 11);
+  messageDesc(file_tearleads_core_v1_transparency, 13);
 
 /**
  * @generated from message tearleads.core.v1.CreateConsistencyProofResponse
@@ -327,7 +386,7 @@ export type CreateConsistencyProofResponse = Message<"tearleads.core.v1.CreateCo
  * Use `create(CreateConsistencyProofResponseSchema)` to create a new message.
  */
 export const CreateConsistencyProofResponseSchema: GenMessage<CreateConsistencyProofResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 12);
+  messageDesc(file_tearleads_core_v1_transparency, 14);
 
 /**
  * Checks that `leaf_hash` is leaf `proof.leaf_index` of the tree `checkpoint`
@@ -350,6 +409,11 @@ export type VerifyInclusionProofRequest = Message<"tearleads.core.v1.VerifyInclu
    * @generated from field: tearleads.core.v1.TransparencyInclusionProof proof = 3;
    */
   proof?: TransparencyInclusionProof | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.TransparencyHashScheme scheme = 4;
+   */
+  scheme: TransparencyHashScheme;
 };
 
 /**
@@ -357,7 +421,7 @@ export type VerifyInclusionProofRequest = Message<"tearleads.core.v1.VerifyInclu
  * Use `create(VerifyInclusionProofRequestSchema)` to create a new message.
  */
 export const VerifyInclusionProofRequestSchema: GenMessage<VerifyInclusionProofRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 13);
+  messageDesc(file_tearleads_core_v1_transparency, 15);
 
 /**
  * A response with no outcome is not a verdict, and callers treat it as a
@@ -389,7 +453,7 @@ export type VerifyInclusionProofResponse = Message<"tearleads.core.v1.VerifyIncl
  * Use `create(VerifyInclusionProofResponseSchema)` to create a new message.
  */
 export const VerifyInclusionProofResponseSchema: GenMessage<VerifyInclusionProofResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 14);
+  messageDesc(file_tearleads_core_v1_transparency, 16);
 
 /**
  * Checks that the tree at `previous_checkpoint` is a prefix of the tree at
@@ -412,6 +476,11 @@ export type VerifyConsistencyProofRequest = Message<"tearleads.core.v1.VerifyCon
    * @generated from field: tearleads.core.v1.TransparencyConsistencyProof proof = 3;
    */
   proof?: TransparencyConsistencyProof | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.TransparencyHashScheme scheme = 4;
+   */
+  scheme: TransparencyHashScheme;
 };
 
 /**
@@ -419,7 +488,7 @@ export type VerifyConsistencyProofRequest = Message<"tearleads.core.v1.VerifyCon
  * Use `create(VerifyConsistencyProofRequestSchema)` to create a new message.
  */
 export const VerifyConsistencyProofRequestSchema: GenMessage<VerifyConsistencyProofRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 15);
+  messageDesc(file_tearleads_core_v1_transparency, 17);
 
 /**
  * A response with no outcome is not a verdict, and callers treat it as a
@@ -451,11 +520,601 @@ export type VerifyConsistencyProofResponse = Message<"tearleads.core.v1.VerifyCo
  * Use `create(VerifyConsistencyProofResponseSchema)` to create a new message.
  */
 export const VerifyConsistencyProofResponseSchema: GenMessage<VerifyConsistencyProofResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 16);
+  messageDesc(file_tearleads_core_v1_transparency, 18);
 
 /**
- * Why the engine refused a request. Each value is the keying verification
- * code of the same name.
+ * Builds and ML-DSA-87 signs a `root_identity_pop` statement from a user's
+ * root signing and recovery keys.
+ *
+ * @generated from message tearleads.core.v1.SignRootIdentityPopRequest
+ */
+export type SignRootIdentityPopRequest = Message<"tearleads.core.v1.SignRootIdentityPopRequest"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: string identity_trust_domain = 2;
+   */
+  identityTrustDomain: string;
+
+  /**
+   * @generated from field: bytes root_signing_public_key = 3;
+   */
+  rootSigningPublicKey: Uint8Array;
+
+  /**
+   * @generated from field: bytes root_signing_secret_key = 4;
+   */
+  rootSigningSecretKey: Uint8Array;
+
+  /**
+   * @generated from field: bytes root_recovery_public_key = 5;
+   */
+  rootRecoveryPublicKey: Uint8Array;
+
+  /**
+   * @generated from field: string signed_at = 6;
+   */
+  signedAt: string;
+
+  /**
+   * @generated from field: bytes randomness = 7;
+   */
+  randomness: Uint8Array;
+
+  /**
+   * @generated from field: bool deterministic = 8;
+   */
+  deterministic: boolean;
+};
+
+/**
+ * Describes the message tearleads.core.v1.SignRootIdentityPopRequest.
+ * Use `create(SignRootIdentityPopRequestSchema)` to create a new message.
+ */
+export const SignRootIdentityPopRequestSchema: GenMessage<SignRootIdentityPopRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 19);
+
+/**
+ * @generated from message tearleads.core.v1.SignRootIdentityPopSuccess
+ */
+export type SignRootIdentityPopSuccess = Message<"tearleads.core.v1.SignRootIdentityPopSuccess"> & {
+  /**
+   * @generated from field: string signed_json = 1;
+   */
+  signedJson: string;
+
+  /**
+   * @generated from field: string statement_hash = 2;
+   */
+  statementHash: string;
+
+  /**
+   * @generated from field: string leaf_frame_json = 3;
+   */
+  leafFrameJson: string;
+
+  /**
+   * @generated from field: bytes rfc6962_leaf_hash = 4;
+   */
+  rfc6962LeafHash: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.SignRootIdentityPopSuccess.
+ * Use `create(SignRootIdentityPopSuccessSchema)` to create a new message.
+ */
+export const SignRootIdentityPopSuccessSchema: GenMessage<SignRootIdentityPopSuccess> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 20);
+
+/**
+ * @generated from message tearleads.core.v1.SignRootIdentityPopResponse
+ */
+export type SignRootIdentityPopResponse = Message<"tearleads.core.v1.SignRootIdentityPopResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.SignRootIdentityPopResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.SignRootIdentityPopSuccess signed = 1;
+     */
+    value: SignRootIdentityPopSuccess;
+    case: "signed";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.SignRootIdentityPopResponse.
+ * Use `create(SignRootIdentityPopResponseSchema)` to create a new message.
+ */
+export const SignRootIdentityPopResponseSchema: GenMessage<SignRootIdentityPopResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 21);
+
+/**
+ * Parses and cryptographically verifies a signed `root_identity_pop` JSON
+ * statement against raw root public keys and expected trust domain.
+ *
+ * @generated from message tearleads.core.v1.VerifyRootIdentityPopRequest
+ */
+export type VerifyRootIdentityPopRequest = Message<"tearleads.core.v1.VerifyRootIdentityPopRequest"> & {
+  /**
+   * @generated from field: string signed_json = 1;
+   */
+  signedJson: string;
+
+  /**
+   * @generated from field: bytes root_signing_public_key = 2;
+   */
+  rootSigningPublicKey: Uint8Array;
+
+  /**
+   * @generated from field: bytes root_recovery_public_key = 3;
+   */
+  rootRecoveryPublicKey: Uint8Array;
+
+  /**
+   * @generated from field: string expected_identity_trust_domain = 4;
+   */
+  expectedIdentityTrustDomain: string;
+
+  /**
+   * @generated from field: optional string expected_user_id = 5;
+   */
+  expectedUserId?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyRootIdentityPopRequest.
+ * Use `create(VerifyRootIdentityPopRequestSchema)` to create a new message.
+ */
+export const VerifyRootIdentityPopRequestSchema: GenMessage<VerifyRootIdentityPopRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 22);
+
+/**
+ * @generated from message tearleads.core.v1.VerifyRootIdentityPopSuccess
+ */
+export type VerifyRootIdentityPopSuccess = Message<"tearleads.core.v1.VerifyRootIdentityPopSuccess"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: string identity_trust_domain = 2;
+   */
+  identityTrustDomain: string;
+
+  /**
+   * @generated from field: string root_signing_key_fingerprint = 3;
+   */
+  rootSigningKeyFingerprint: string;
+
+  /**
+   * @generated from field: string root_recovery_key_fingerprint = 4;
+   */
+  rootRecoveryKeyFingerprint: string;
+
+  /**
+   * @generated from field: string identity_bundle_fingerprint = 5;
+   */
+  identityBundleFingerprint: string;
+
+  /**
+   * @generated from field: string signed_at = 6;
+   */
+  signedAt: string;
+
+  /**
+   * @generated from field: string statement_hash = 7;
+   */
+  statementHash: string;
+
+  /**
+   * @generated from field: string leaf_frame_json = 8;
+   */
+  leafFrameJson: string;
+
+  /**
+   * @generated from field: bytes rfc6962_leaf_hash = 9;
+   */
+  rfc6962LeafHash: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyRootIdentityPopSuccess.
+ * Use `create(VerifyRootIdentityPopSuccessSchema)` to create a new message.
+ */
+export const VerifyRootIdentityPopSuccessSchema: GenMessage<VerifyRootIdentityPopSuccess> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 23);
+
+/**
+ * @generated from message tearleads.core.v1.VerifyRootIdentityPopResponse
+ */
+export type VerifyRootIdentityPopResponse = Message<"tearleads.core.v1.VerifyRootIdentityPopResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyRootIdentityPopResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.VerifyRootIdentityPopSuccess verified = 1;
+     */
+    value: VerifyRootIdentityPopSuccess;
+    case: "verified";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyRootIdentityPopResponse.
+ * Use `create(VerifyRootIdentityPopResponseSchema)` to create a new message.
+ */
+export const VerifyRootIdentityPopResponseSchema: GenMessage<VerifyRootIdentityPopResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 24);
+
+/**
+ * Dual-signs a transparency checkpoint with authoritative ML-DSA-87 and
+ * optional auxiliary C2SP Ed25519 `signed-note` key.
+ *
+ * @generated from message tearleads.core.v1.SignTransparencyCheckpointRequest
+ */
+export type SignTransparencyCheckpointRequest = Message<"tearleads.core.v1.SignTransparencyCheckpointRequest"> & {
+  /**
+   * @generated from field: string log_id = 1;
+   */
+  logId: string;
+
+  /**
+   * @generated from field: uint64 tree_size = 2;
+   */
+  treeSize: bigint;
+
+  /**
+   * @generated from field: bytes log_root = 3;
+   */
+  logRoot: Uint8Array;
+
+  /**
+   * @generated from field: optional bytes map_root = 4;
+   */
+  mapRoot?: Uint8Array | undefined;
+
+  /**
+   * @generated from field: string issued_at = 5;
+   */
+  issuedAt: string;
+
+  /**
+   * @generated from field: bytes log_ml_dsa87_public_key = 6;
+   */
+  logMlDsa87PublicKey: Uint8Array;
+
+  /**
+   * @generated from field: bytes log_ml_dsa87_secret_key = 7;
+   */
+  logMlDsa87SecretKey: Uint8Array;
+
+  /**
+   * @generated from field: bytes randomness = 8;
+   */
+  randomness: Uint8Array;
+
+  /**
+   * @generated from field: bool deterministic = 9;
+   */
+  deterministic: boolean;
+
+  /**
+   * @generated from field: optional bytes c2sp_ed25519_seed = 10;
+   */
+  c2spEd25519Seed?: Uint8Array | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.SignTransparencyCheckpointRequest.
+ * Use `create(SignTransparencyCheckpointRequestSchema)` to create a new message.
+ */
+export const SignTransparencyCheckpointRequestSchema: GenMessage<SignTransparencyCheckpointRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 25);
+
+/**
+ * @generated from message tearleads.core.v1.SignTransparencyCheckpointSuccess
+ */
+export type SignTransparencyCheckpointSuccess = Message<"tearleads.core.v1.SignTransparencyCheckpointSuccess"> & {
+  /**
+   * @generated from field: string checkpoint_json = 1;
+   */
+  checkpointJson: string;
+
+  /**
+   * @generated from field: string c2sp_note_body = 2;
+   */
+  c2spNoteBody: string;
+
+  /**
+   * @generated from field: optional string c2sp_signed_note = 3;
+   */
+  c2spSignedNote?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.SignTransparencyCheckpointSuccess.
+ * Use `create(SignTransparencyCheckpointSuccessSchema)` to create a new message.
+ */
+export const SignTransparencyCheckpointSuccessSchema: GenMessage<SignTransparencyCheckpointSuccess> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 26);
+
+/**
+ * @generated from message tearleads.core.v1.SignTransparencyCheckpointResponse
+ */
+export type SignTransparencyCheckpointResponse = Message<"tearleads.core.v1.SignTransparencyCheckpointResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.SignTransparencyCheckpointResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.SignTransparencyCheckpointSuccess signed = 1;
+     */
+    value: SignTransparencyCheckpointSuccess;
+    case: "signed";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.SignTransparencyCheckpointResponse.
+ * Use `create(SignTransparencyCheckpointResponseSchema)` to create a new message.
+ */
+export const SignTransparencyCheckpointResponseSchema: GenMessage<SignTransparencyCheckpointResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 27);
+
+/**
+ * Verifies the authoritative ML-DSA-87 log signature (and, when
+ * `c2sp_ed25519_public_key` is supplied, also verifies the auxiliary C2SP
+ * Ed25519 note signature) on a signed checkpoint JSON string.
+ *
+ * @generated from message tearleads.core.v1.VerifyTransparencyCheckpointRequest
+ */
+export type VerifyTransparencyCheckpointRequest = Message<"tearleads.core.v1.VerifyTransparencyCheckpointRequest"> & {
+  /**
+   * @generated from field: string checkpoint_json = 1;
+   */
+  checkpointJson: string;
+
+  /**
+   * @generated from field: bytes log_ml_dsa87_public_key = 2;
+   */
+  logMlDsa87PublicKey: Uint8Array;
+
+  /**
+   * @generated from field: optional bytes c2sp_ed25519_public_key = 3;
+   */
+  c2spEd25519PublicKey?: Uint8Array | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyTransparencyCheckpointRequest.
+ * Use `create(VerifyTransparencyCheckpointRequestSchema)` to create a new message.
+ */
+export const VerifyTransparencyCheckpointRequestSchema: GenMessage<VerifyTransparencyCheckpointRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 28);
+
+/**
+ * @generated from message tearleads.core.v1.VerifyTransparencyCheckpointSuccess
+ */
+export type VerifyTransparencyCheckpointSuccess = Message<"tearleads.core.v1.VerifyTransparencyCheckpointSuccess"> & {
+  /**
+   * @generated from field: string log_id = 1;
+   */
+  logId: string;
+
+  /**
+   * @generated from field: uint64 tree_size = 2;
+   */
+  treeSize: bigint;
+
+  /**
+   * @generated from field: bytes log_root = 3;
+   */
+  logRoot: Uint8Array;
+
+  /**
+   * @generated from field: optional bytes map_root = 4;
+   */
+  mapRoot?: Uint8Array | undefined;
+
+  /**
+   * @generated from field: string issued_at = 5;
+   */
+  issuedAt: string;
+
+  /**
+   * @generated from field: string c2sp_note_body = 6;
+   */
+  c2spNoteBody: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyTransparencyCheckpointSuccess.
+ * Use `create(VerifyTransparencyCheckpointSuccessSchema)` to create a new message.
+ */
+export const VerifyTransparencyCheckpointSuccessSchema: GenMessage<VerifyTransparencyCheckpointSuccess> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 29);
+
+/**
+ * @generated from message tearleads.core.v1.VerifyTransparencyCheckpointResponse
+ */
+export type VerifyTransparencyCheckpointResponse = Message<"tearleads.core.v1.VerifyTransparencyCheckpointResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyTransparencyCheckpointResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.VerifyTransparencyCheckpointSuccess verified = 1;
+     */
+    value: VerifyTransparencyCheckpointSuccess;
+    case: "verified";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyTransparencyCheckpointResponse.
+ * Use `create(VerifyTransparencyCheckpointResponseSchema)` to create a new message.
+ */
+export const VerifyTransparencyCheckpointResponseSchema: GenMessage<VerifyTransparencyCheckpointResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 30);
+
+/**
+ * Parses one C2SP `cosignature/v1` witness signature line and optionally
+ * verifies it strictly against `witness_ed25519_public_key` and `note_body`.
+ *
+ * @generated from message tearleads.core.v1.ParseC2spCosignatureLineRequest
+ */
+export type ParseC2spCosignatureLineRequest = Message<"tearleads.core.v1.ParseC2spCosignatureLineRequest"> & {
+  /**
+   * @generated from field: string line = 1;
+   */
+  line: string;
+
+  /**
+   * @generated from field: optional string note_body = 2;
+   */
+  noteBody?: string | undefined;
+
+  /**
+   * @generated from field: optional bytes witness_ed25519_public_key = 3;
+   */
+  witnessEd25519PublicKey?: Uint8Array | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.ParseC2spCosignatureLineRequest.
+ * Use `create(ParseC2spCosignatureLineRequestSchema)` to create a new message.
+ */
+export const ParseC2spCosignatureLineRequestSchema: GenMessage<ParseC2spCosignatureLineRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 31);
+
+/**
+ * @generated from message tearleads.core.v1.ParseC2spCosignatureLineSuccess
+ */
+export type ParseC2spCosignatureLineSuccess = Message<"tearleads.core.v1.ParseC2spCosignatureLineSuccess"> & {
+  /**
+   * @generated from field: string witness_id = 1;
+   */
+  witnessId: string;
+
+  /**
+   * @generated from field: bytes key_id = 2;
+   */
+  keyId: Uint8Array;
+
+  /**
+   * @generated from field: uint64 timestamp_unix_seconds = 3;
+   */
+  timestampUnixSeconds: bigint;
+
+  /**
+   * @generated from field: bytes signature = 4;
+   */
+  signature: Uint8Array;
+
+  /**
+   * @generated from field: string signature_base64 = 5;
+   */
+  signatureBase64: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.ParseC2spCosignatureLineSuccess.
+ * Use `create(ParseC2spCosignatureLineSuccessSchema)` to create a new message.
+ */
+export const ParseC2spCosignatureLineSuccessSchema: GenMessage<ParseC2spCosignatureLineSuccess> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 32);
+
+/**
+ * @generated from message tearleads.core.v1.ParseC2spCosignatureLineResponse
+ */
+export type ParseC2spCosignatureLineResponse = Message<"tearleads.core.v1.ParseC2spCosignatureLineResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.ParseC2spCosignatureLineResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.ParseC2spCosignatureLineSuccess cosignature = 1;
+     */
+    value: ParseC2spCosignatureLineSuccess;
+    case: "cosignature";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.ParseC2spCosignatureLineResponse.
+ * Use `create(ParseC2spCosignatureLineResponseSchema)` to create a new message.
+ */
+export const ParseC2spCosignatureLineResponseSchema: GenMessage<ParseC2spCosignatureLineResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 33);
+
+/**
+ * Hash framing for Merkle tree roots and proofs. Unspecified (proto3 zero
+ * default) selects canonical-JSON framing for `principal_history_index_nodes`.
+ *
+ * @generated from enum tearleads.core.v1.TransparencyHashScheme
+ */
+export enum TransparencyHashScheme {
+  /**
+   * @generated from enum value: TRANSPARENCY_HASH_SCHEME_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: TRANSPARENCY_HASH_SCHEME_CANONICAL_JSON = 1;
+   */
+  CANONICAL_JSON = 1,
+
+  /**
+   * @generated from enum value: TRANSPARENCY_HASH_SCHEME_RFC6962_BINARY = 2;
+   */
+  RFC6962_BINARY = 2,
+}
+
+/**
+ * Describes the enum tearleads.core.v1.TransparencyHashScheme.
+ */
+export const TransparencyHashSchemeSchema: GenEnum<TransparencyHashScheme> = /*@__PURE__*/
+  enumDesc(file_tearleads_core_v1_transparency, 0);
+
+/**
+ * Why the engine refused a Merkle tree request. Each value is the keying
+ * verification code of the same name.
  *
  * @generated from enum tearleads.core.v1.TransparencyRefusalCode
  */
@@ -500,21 +1159,20 @@ export enum TransparencyRefusalCode {
  * Describes the enum tearleads.core.v1.TransparencyRefusalCode.
  */
 export const TransparencyRefusalCodeSchema: GenEnum<TransparencyRefusalCode> = /*@__PURE__*/
-  enumDesc(file_tearleads_core_v1_transparency, 0);
+  enumDesc(file_tearleads_core_v1_transparency, 1);
 
 /**
- * The keying transparency log's Merkle tree: the RFC 9162 tree shape over
- * Tearleads domain-separated SHA-256 hashes, with inclusion and consistency
- * proofs.
+ * The keying transparency log's Merkle tree, canonical `v1` root-identity
+ * proof-of-possession statements, and C2SP checkpoint/cosignature codecs.
  *
  * A digest is 32 raw bytes and a list of digests is their concatenation, so a
  * `bytes` field holding leaves, an audit path, or proof nodes is a whole
- * number of 32-byte digests. Leaf hashes, node hashes, and roots are public:
- * no message here carries a secret.
+ * number of 32-byte digests.
  *
  * A request the engine refuses on its merits (a proof that does not verify, an
- * index outside the tree) is answered with a `TransparencyRefusal`, not an RPC
- * error. An RPC error means the request itself was malformed.
+ * index outside the tree, a signature or domain mismatch) is answered with a
+ * refusal (`TransparencyRefusal` or `KeyingRefusal`), not an RPC error. An RPC
+ * error means the request itself was malformed.
  *
  * @generated from service tearleads.core.v1.TransparencyService
  */
@@ -534,6 +1192,14 @@ export const TransparencyService: GenService<{
     methodKind: "unary";
     input: typeof MerkleNodeHashRequestSchema;
     output: typeof MerkleNodeHashResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.TransparencyService.Rfc6962LeafHash
+   */
+  rfc6962LeafHash: {
+    methodKind: "unary";
+    input: typeof Rfc6962LeafHashRequestSchema;
+    output: typeof Rfc6962LeafHashResponseSchema;
   },
   /**
    * @generated from rpc tearleads.core.v1.TransparencyService.CreateInclusionProof
@@ -566,6 +1232,46 @@ export const TransparencyService: GenService<{
     methodKind: "unary";
     input: typeof VerifyConsistencyProofRequestSchema;
     output: typeof VerifyConsistencyProofResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.TransparencyService.SignRootIdentityPop
+   */
+  signRootIdentityPop: {
+    methodKind: "unary";
+    input: typeof SignRootIdentityPopRequestSchema;
+    output: typeof SignRootIdentityPopResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.TransparencyService.VerifyRootIdentityPop
+   */
+  verifyRootIdentityPop: {
+    methodKind: "unary";
+    input: typeof VerifyRootIdentityPopRequestSchema;
+    output: typeof VerifyRootIdentityPopResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.TransparencyService.SignTransparencyCheckpoint
+   */
+  signTransparencyCheckpoint: {
+    methodKind: "unary";
+    input: typeof SignTransparencyCheckpointRequestSchema;
+    output: typeof SignTransparencyCheckpointResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.TransparencyService.VerifyTransparencyCheckpoint
+   */
+  verifyTransparencyCheckpoint: {
+    methodKind: "unary";
+    input: typeof VerifyTransparencyCheckpointRequestSchema;
+    output: typeof VerifyTransparencyCheckpointResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.TransparencyService.ParseC2spCosignatureLine
+   */
+  parseC2spCosignatureLine: {
+    methodKind: "unary";
+    input: typeof ParseC2spCosignatureLineRequestSchema;
+    output: typeof ParseC2spCosignatureLineResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_core_v1_transparency, 0);

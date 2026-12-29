@@ -14,9 +14,7 @@ use super::leaf::MAX_TRANSPARENCY_SAFE_INT;
 use super::{DIGEST_LEN, Digest};
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
-use crate::keying::base64::{
-    decode_canonical_base64, decode_canonical_base64_of_length, encode_canonical_base64,
-};
+use crate::keying::base64::{decode_canonical_base64_of_length, encode_canonical_base64};
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
 
 /// C2SP `signed-note` Ed25519 signature type byte (`0x01`).
@@ -396,18 +394,14 @@ pub fn parse_c2sp_cosignature_line(
         );
     };
     validate_c2sp_key_name(witness_name, "C2SP cosignature witness name")?;
-    let raw = decode_canonical_base64(b64).ok_or_else(|| {
-        KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidShape,
-            "C2SP cosignature payload must be canonical base64",
-        )
-    })?;
-    if raw.len() != C2SP_KEY_ID_BYTES + 8 + ED25519_SIGNATURE_BYTES {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "C2SP cosignature payload must be exactly 76 bytes",
-        );
-    }
+    let raw =
+        decode_canonical_base64_of_length(b64, C2SP_KEY_ID_BYTES + 8 + ED25519_SIGNATURE_BYTES)
+            .ok_or_else(|| {
+                KeyingRefusal::verification(
+                    KeyingVerificationCode::InvalidShape,
+                    "C2SP cosignature payload must be canonical base64 of exactly 76 bytes",
+                )
+            })?;
     let key_id = copy_fixed(
         raw.get(..C2SP_KEY_ID_BYTES).unwrap_or(&[]),
         "C2SP cosignature key ID",

@@ -4,29 +4,45 @@ import {
   inclusionAuditPath,
   merkleNodeHash,
   merkleRoot,
+  rfc6962LeafHash,
 } from "./transparencyClient";
 import type {
   TransparencyConsistencyProof,
   TransparencyInclusionProof,
 } from "./transparencyTypes";
+import {
+  type TransparencyHashSchemeName,
+  wireWellFormedString,
+} from "./transparencyWire";
+
+const textEncoder = new TextEncoder();
 
 /**
- * Merkle roots and proof generation for the keying transparency log. The
- * tree is the RFC 6962 shape (each node splits at the largest power of two
- * below its size) over Tearleads domain-separated hashes, so the proofs are
- * structurally equivalent to RFC 6962 proofs but not byte-compatible with
- * them.
+ * Merkle roots and proof generation for the keying transparency log. Supports
+ * both canonical-JSON trees (`principal_history_index_nodes`, default) and
+ * RFC 6962 / RFC 9162 binary trees (`scheme: "rfc6962_binary"`).
  *
  * The engine is the Rust core's `TransparencyService`. This module checks
  * that each hash it is given is one, and shapes the result. Verification
  * lives in transparencyProofs.ts.
  */
 
+export async function computeRfc6962LeafHash(
+  leaf: Uint8Array | string,
+): Promise<string> {
+  const bytes =
+    typeof leaf === "string"
+      ? textEncoder.encode(wireWellFormedString(leaf, "transparency leaf"))
+      : leaf;
+  return rfc6962LeafHash(bytes);
+}
+
 export async function computeTransparencyNodeHash(
   leftHash: string,
   rightHash: string,
+  scheme?: TransparencyHashSchemeName,
 ): Promise<string> {
-  return merkleNodeHash(leftHash, rightHash);
+  return merkleNodeHash(leftHash, rightHash, scheme);
 }
 
 /**
@@ -49,34 +65,32 @@ function normalizeLeafHashes(leafHashes: readonly string[]): string[] {
 
 export async function computeTransparencyMerkleRoot(
   leafHashes: readonly string[],
+  scheme?: TransparencyHashSchemeName,
 ): Promise<string> {
-  return merkleRoot(normalizeLeafHashes(leafHashes));
+  return merkleRoot(normalizeLeafHashes(leafHashes), scheme);
 }
 
 export async function createTransparencyInclusionProof(
   leafHashes: readonly string[],
   leafIndex: number,
+  scheme?: TransparencyHashSchemeName,
 ): Promise<TransparencyInclusionProof> {
-  const normalizedLeafHashes = normalizeLeafHashes(leafHashes);
-
-  return {
-    version: 1,
-    treeSize: normalizedLeafHashes.length,
-    leafIndex,
-    auditPath: inclusionAuditPath(normalizedLeafHashes, leafIndex),
-  };
+  const leaves = normalizeLeafHashes(leafHashes);
+  const auditPath = inclusionAuditPath(leaves, leafIndex, scheme);
+  return { version: 1, treeSize: leaves.length, leafIndex, auditPath };
 }
 
 export async function createTransparencyConsistencyProof(
   leafHashes: readonly string[],
   previousTreeSize: number,
+  scheme?: TransparencyHashSchemeName,
 ): Promise<TransparencyConsistencyProof> {
-  const normalizedLeafHashes = normalizeLeafHashes(leafHashes);
-
+  const leaves = normalizeLeafHashes(leafHashes);
+  const nodeHashes = consistencyNodeHashes(leaves, previousTreeSize, scheme);
   return {
     version: 1,
     previousTreeSize,
-    treeSize: normalizedLeafHashes.length,
-    nodeHashes: consistencyNodeHashes(normalizedLeafHashes, previousTreeSize),
+    treeSize: leaves.length,
+    nodeHashes,
   };
 }
