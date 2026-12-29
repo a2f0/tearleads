@@ -129,17 +129,28 @@ setInterval(() => {}, 100);
       leaderClosed = true;
     });
     let settled = false;
-    let finalized = false;
     const completed = command.completed.then(
       () => {
         settled = true;
-        finalized = true;
       },
       (error) => {
-        finalized = true;
+        settled = true;
         throw error;
       },
     );
+    completed.catch(() => {});
+    const groupAlive = (pgid: number) => {
+      try {
+        process.kill(-pgid, 0);
+        return true;
+      } catch (error) {
+        return !(
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ESRCH"
+        );
+      }
+    };
     let pid: number | undefined;
     try {
       await waitFor(() => existsSync(ready));
@@ -165,13 +176,12 @@ setInterval(() => {}, 100);
       expect(alive(record.pid)).toBe(false);
       if (child.pid !== undefined) {
         const pgid = child.pid;
-        await waitFor(() => !alive(-pgid));
+        await waitFor(() => !groupAlive(pgid));
       }
       tick();
       await completed;
       expect(stopped).toBe(true);
     } finally {
-      completed.catch(() => {});
       if (child.pid) {
         try {
           process.kill(-child.pid, "SIGKILL");
@@ -188,12 +198,12 @@ setInterval(() => {}, 100);
       // synchronously before `close` leaves the machine in `running` and then
       // stalls in `observing` once `close` arrives with an unreaped descendant.
       await waitFor(() => {
-        if (finalized) return true;
+        if (settled) return true;
         now += 61_000;
         tick();
-        return finalized;
+        return settled;
       }, 2000).catch(() => {});
-      if (finalized) await completed.catch(() => {});
+      if (settled) await completed.catch(() => {});
       rmSync(root, { recursive: true, force: true });
     }
   },
