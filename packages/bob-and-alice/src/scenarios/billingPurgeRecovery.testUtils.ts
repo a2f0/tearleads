@@ -5,7 +5,7 @@ import { until } from "../harness/until";
 import type { Folder, SharedDocument, User, World } from "../harness/world";
 
 /** Runs the full billing-purge replacement flow, starting a trial when required. */
-export async function recoverPersonalOrganization(
+async function recoverPersonalOrganization(
   device: Device,
   purgedOrganizationId: string,
   options?: { readonly expectBillingRequired?: boolean },
