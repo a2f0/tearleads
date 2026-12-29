@@ -223,8 +223,10 @@ for good, stay void.
 
 It is on-demand work, not a background check:
 
-- It makes one request for every 64 updates or 48 MiB of history, and at most
-  64 requests.
+- It makes one request for every 64 updates or 48 MiB of history, up to the
+  20,000-update cap (returning `too_large` above that bound, `rejected` on
+  repeated cursors or signature failure, or `unsettled` on consecutive empty
+  non-advancing pages).
 - The judging, the rebuild, and the final comparison run on the main thread,
   a page at a time.
 - Memory holds the local history, the rebuild, and one page, beside the live

@@ -260,9 +260,18 @@ impl DocumentSyncStepMachine {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         };
-        if verify.is_incomplete() {
+        if let Some(reason) = verify.stop_reason {
+            let detail = match reason {
+                super::super::step_doc_verify::VerifyStopReason::TooLarge => {
+                    "exceeded update cap before confirming remote seedTag"
+                }
+                super::super::step_doc_verify::VerifyStopReason::Rejected
+                | super::super::step_doc_verify::VerifyStopReason::Unsettled => {
+                    "stalled before confirming remote seedTag"
+                }
+            };
             return Err(SyncError::Protocol(format!(
-                "adopted seed verification for {} stalled before confirming remote seedTag",
+                "adopted seed verification for {} {detail}",
                 self.document_id
             )));
         }

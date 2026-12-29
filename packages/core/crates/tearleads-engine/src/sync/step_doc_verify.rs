@@ -42,9 +42,9 @@ use super::vouched_users::VouchedUsers;
 /// `reason: "too_large"` (lifted past the legacy 64-page ceiling).
 pub const DEFAULT_MAX_VERIFY_HISTORY_UPDATES: usize = 20_000;
 
-/// Maximum consecutive empty pages with `hasMore: true` tolerated during raw
-/// history verification before stopping as `unsettled`.
-const MAX_CONSECUTIVE_EMPTY_VERIFY_PAGES: u32 = 4;
+/// Maximum consecutive empty pages with `hasMore: true` and distinct cursors
+/// tolerated during raw history verification before stopping as `unsettled`.
+const MAX_CONSECUTIVE_EMPTY_VERIFY_PAGES: u32 = 256;
 
 pub(super) struct VerifyScratchState {
     pub(super) signed: LoroDoc,
