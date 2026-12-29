@@ -342,14 +342,39 @@ fn seed_transparency_pin(
     now_unix_seconds: u64,
 ) -> tearleads_client::repos::transparency_pins::TransparencyLogPin {
     use tearleads_client::repos::transparency_pins::{
-        ExpectedTransparencyPin, TransparencyLogPinAdvance, advance_transparency_log_pin_cas,
+        ExpectedTransparencyPin, TransparencyLogPinAdvance, VerifiedCandidateWitnessed,
+        advance_transparency_log_pin_cas,
+    };
+    use tearleads_core::transparency::{
+        PinnedWitnessKey, WitnessCosignatureAlgorithm, ed25519_public_key_from_seed,
+        verify_witness_quorum,
+    };
+    let pinned = [PinnedWitnessKey {
+        witness_id: "w1.tearleads.com/v1".to_owned(),
+        algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+        public_key: ed25519_public_key_from_seed(&[0x82u8; 32]).to_vec(),
+    }];
+    let quorum = witnessed.map(|cp| {
+        let note = cp.unsigned.to_c2sp_note_body().unwrap();
+        verify_witness_quorum(
+            &note,
+            &cp.witness_cosignatures,
+            &pinned,
+            1,
+            now_unix_seconds,
+        )
+        .unwrap()
+    });
+    let candidate_witnessed = match (witnessed, quorum.as_ref()) {
+        (Some(checkpoint), Some(quorum)) => Some(VerifiedCandidateWitnessed { checkpoint, quorum }),
+        _ => None,
     };
     advance_transparency_log_pin_cas(
         db,
         &TransparencyLogPinAdvance {
             expected: &ExpectedTransparencyPin::default(),
             candidate_seen: seen,
-            candidate_witnessed: witnessed,
+            candidate_witnessed,
             now_unix_seconds,
             updated_at: "2026-12-29T12:00:00.000Z",
         },

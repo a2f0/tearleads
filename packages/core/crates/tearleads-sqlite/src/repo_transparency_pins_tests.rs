@@ -5,7 +5,8 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::transparency_pins::{
     ExpectedTransparencyPin, TransparencyLogPin, TransparencyLogPinAdvance,
-    advance_transparency_log_pin_cas, get_transparency_log_pin, list_transparency_log_pins,
+    VerifiedCandidateWitnessed, advance_transparency_log_pin_cas, get_transparency_log_pin,
+    list_transparency_log_pins,
 };
 use tearleads_client::schema::{
     CANONICAL_LOCAL_SCHEMA_MIGRATIONS, LOCAL_SCHEMA_LATEST_VERSION, ensure_all_client_tables,
@@ -15,8 +16,9 @@ use tearleads_core::encode_lower_hex;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_core::transparency::{
-    SignedTransparencyCheckpoint, UnsignedTransparencyCheckpoint, sign_transparency_checkpoint,
-    sign_witness_cosignature_ed25519,
+    PinnedWitnessKey, SignedTransparencyCheckpoint, UnsignedTransparencyCheckpoint,
+    WitnessCosignatureAlgorithm, ed25519_public_key_from_seed, sign_transparency_checkpoint,
+    sign_witness_cosignature_ed25519, verify_witness_quorum,
 };
 
 use crate::NativeSqliteConnection;
@@ -59,12 +61,32 @@ fn try_advance(
     witnessed: Option<&SignedTransparencyCheckpoint>,
     now_unix_seconds: u64,
 ) -> Result<TransparencyLogPin, RepoError> {
+    let pinned = [PinnedWitnessKey {
+        witness_id: "w1.tearleads.com/v1".to_owned(),
+        algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+        public_key: ed25519_public_key_from_seed(&[0x72u8; 32]).to_vec(),
+    }];
+    let quorum = witnessed.map(|cp| {
+        let note = cp.unsigned.to_c2sp_note_body().unwrap();
+        verify_witness_quorum(
+            &note,
+            &cp.witness_cosignatures,
+            &pinned,
+            1,
+            now_unix_seconds,
+        )
+        .unwrap()
+    });
+    let candidate_witnessed = match (witnessed, quorum.as_ref()) {
+        (Some(checkpoint), Some(quorum)) => Some(VerifiedCandidateWitnessed { checkpoint, quorum }),
+        _ => None,
+    };
     advance_transparency_log_pin_cas(
         conn,
         &TransparencyLogPinAdvance {
             expected,
             candidate_seen: seen,
-            candidate_witnessed: witnessed,
+            candidate_witnessed,
             now_unix_seconds,
             updated_at: UPDATED_AT,
         },

@@ -146,13 +146,18 @@ fn merge_refuses_malformed_backup_rows_and_invariant_violations() {
 
     for bad_row in [
         pin_row(LOG_ID, &seen10, Some(&wit12), &[]),
-        pin_row(LOG_ID, &other_log, None, &[]),
+        pin_row(LOG_ID, &other_log, None, &[(10, 1_000)]),
+        pin_row(LOG_ID, &seen10, None, &[]),
+        pin_row(LOG_ID, &seen10, None, &[(9, 1_000)]),
         pin_row(LOG_ID, &seen10, None, &[(11, 1_000)]),
         make_row(vec![
             ("log_id", str_val(LOG_ID)),
             ("latest_seen_checkpoint_json", str_val(&seen10)),
             ("latest_witnessed_checkpoint_json", BackupSqlValue::Null),
-            ("unwitnessed_checkpoints_json", str_val("[]")),
+            (
+                "unwitnessed_checkpoints_json",
+                str_val(r#"[{"firstSeenUnixSeconds":1000,"treeSize":10}]"#),
+            ),
             ("updated_at", str_val("2026-12-29 12:00:00")),
         ]),
         make_row(vec![
@@ -162,7 +167,10 @@ fn merge_refuses_malformed_backup_rows_and_invariant_violations() {
                 "latest_witnessed_checkpoint_json",
                 BackupSqlValue::Number(1.0),
             ),
-            ("unwitnessed_checkpoints_json", str_val("[]")),
+            (
+                "unwitnessed_checkpoints_json",
+                str_val(r#"[{"firstSeenUnixSeconds":1000,"treeSize":10}]"#),
+            ),
             ("updated_at", str_val(UPDATED_AT)),
         ]),
     ] {

@@ -125,6 +125,7 @@ pub mod search;
 /// Placements that a listing says are gone, until a verified head decides.
 pub mod tombstone_holds;
 pub(crate) mod transparency_pin_codec;
+mod transparency_pin_decisions;
 /// Durable per-`logId` transparency log pins and unwitnessed freshness queues.
 pub mod transparency_pins;
 /// Where unsent work was written, and verified signed folder places.

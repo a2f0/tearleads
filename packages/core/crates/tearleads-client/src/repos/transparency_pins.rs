@@ -10,13 +10,13 @@ use tearleads_core::transparency::{SignedTransparencyCheckpoint, UnwitnessedChec
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-pub use super::transparency_pin_codec::{
-    ExpectedTransparencyPin, TransparencyCheckpointFingerprint, TransparencyPinAdvanceDecision,
-    TransparencyPinKind, decide_transparency_pin_advance,
-};
 use super::transparency_pin_codec::{
     encode_unwitnessed_checkpoint_queue_json, parse_canonical_checkpoint_json,
     parse_unwitnessed_checkpoint_queue_json, validate_transparency_log_pin_fields,
+};
+pub use super::transparency_pin_decisions::{
+    ExpectedTransparencyPin, TransparencyCheckpointFingerprint, TransparencyPinAdvanceDecision,
+    TransparencyPinKind, VerifiedCandidateWitnessed, decide_transparency_pin_advance,
 };
 use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text, run_in_savepoint};
 
@@ -47,8 +47,8 @@ pub struct TransparencyLogPinAdvance<'a> {
     pub expected: &'a ExpectedTransparencyPin,
     /// Newly verified `currentCheckpoint`.
     pub candidate_seen: &'a SignedTransparencyCheckpoint,
-    /// Newly verified `witnessedCheckpoint`, if any.
-    pub candidate_witnessed: Option<&'a SignedTransparencyCheckpoint>,
+    /// Newly verified `witnessedCheckpoint` paired with its verified quorum, if any.
+    pub candidate_witnessed: Option<VerifiedCandidateWitnessed<'a>>,
     /// Current local Unix time in seconds (for recording unwitnessed suffixes).
     pub now_unix_seconds: u64,
     /// Canonical UTC ISO-8601 timestamp written to `updated_at`.
