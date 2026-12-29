@@ -190,3 +190,61 @@ test("allowAnyUser reads persisted enrollment with an empty userId when userId i
     },
   ]);
 });
+
+test("keeps a loaded enrollment when session restoration populates the matching userId", async () => {
+  const dispatchedUserIds: string[] = [];
+  const enrollment = {
+    chainStateHash: "hash-1",
+    chainVersion: 1,
+    contactsSystemSlotV2: "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc",
+    deviceId: "dev-paired",
+    identityTrustDomain: "https://api.test",
+    keyEpochCount: 1,
+    status: "enrolled",
+    updatedAt: "2026-12-29T00:00:00Z",
+    userId: "user-1",
+  };
+  const { client } = createFakeEngineClient({
+    dispatch: async (command) => {
+      if (command.method === "getDeviceEnrollment") {
+        dispatchedUserIds.push(command.userId);
+      }
+      return {
+        enrollment,
+        kind: "deviceEnrollment",
+      } as unknown as EngineClientCommandResult;
+    },
+  });
+
+  const seen: Array<[boolean, string | null]> = [];
+  const view = renderHook(
+    ({ userId }: { readonly userId: string | null }) => {
+      const state = useEngineDeviceEnrollment({
+        allowAnyUser: true,
+        apiBaseUrl: "https://api.test",
+        enabled: true,
+        engineClient: client,
+        userId,
+      });
+      seen.push([state.loaded, state.enrollment?.contactsSystemSlotV2 ?? null]);
+      return state;
+    },
+    { initialProps: { userId: null as string | null } },
+  );
+
+  await waitFor(() => {
+    expect(view.result.current.enrollment?.status).toBe("enrolled");
+  });
+  seen.length = 0;
+
+  view.rerender({ userId: "user-1" });
+  await waitFor(() => {
+    expect(dispatchedUserIds).toEqual(["", "user-1"]);
+  });
+
+  expect(seen).not.toContainEqual([false, null]);
+  expect(view.result.current).toEqual({
+    enrollment: expect.objectContaining({ userId: "user-1" }),
+    loaded: true,
+  });
+});

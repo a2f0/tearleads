@@ -13,10 +13,14 @@ export interface EngineDeviceEnrollmentState {
 }
 
 interface ScopedEnrollmentState extends EngineDeviceEnrollmentState {
+  readonly apiOrigin: string | null;
+  readonly engineClient: EngineClient | null;
   readonly scopeKey: string | null;
 }
 
 const EMPTY_SCOPED_STATE: ScopedEnrollmentState = {
+  apiOrigin: null,
+  engineClient: null,
   enrollment: null,
   loaded: false,
   scopeKey: null,
@@ -80,6 +84,8 @@ export function useEngineDeviceEnrollment(input: {
       effectiveUserId === null ||
       !scopeKey
     ) {
+      // What changes while reads are off goes unread, so future reads start anew.
+      setScoped(EMPTY_SCOPED_STATE);
       return undefined;
     }
     // A read that fails says nothing about the device. Taken for an install
@@ -88,13 +94,24 @@ export function useEngineDeviceEnrollment(input: {
       engineClient,
       onAnswer: (res) => {
         const next = res.kind === "deviceEnrollment" ? res.enrollment : null;
-        setScoped((prev) =>
-          prev.scopeKey === scopeKey &&
-          prev.loaded &&
-          enrollmentEqual(prev.enrollment, next)
-            ? prev
-            : { enrollment: next, loaded: true, scopeKey },
-        );
+        setScoped((prev) => {
+          const sameEnrollment = enrollmentEqual(prev.enrollment, next);
+          if (
+            prev.scopeKey === scopeKey &&
+            prev.engineClient === engineClient &&
+            prev.loaded &&
+            sameEnrollment
+          ) {
+            return prev;
+          }
+          return {
+            apiOrigin,
+            engineClient,
+            enrollment: sameEnrollment ? prev.enrollment : next,
+            loaded: true,
+            scopeKey,
+          };
+        });
       },
       read: () =>
         engineClient.dispatch({
@@ -111,15 +128,27 @@ export function useEngineDeviceEnrollment(input: {
     return () => {
       stop();
       unsubscribe();
-      // What changes from now on goes unread, so the next reads start anew.
-      setScoped(EMPTY_SCOPED_STATE);
     };
   }, [active, apiOrigin, effectiveUserId, engineClient, scopeKey]);
 
   if (!scopeKey) {
     return { enrollment: null, loaded: true };
   }
-  if (scoped.scopeKey !== scopeKey) {
+  // Keep a record already loaded under the empty userId while session
+  // restoration narrows the scope to that same user, so consumers do not flash
+  // empty slots before the follow-up read completes.
+  const carriesRestoredUser =
+    scoped.loaded &&
+    scoped.engineClient === engineClient &&
+    scoped.apiOrigin === apiOrigin &&
+    scoped.enrollment !== null &&
+    scoped.enrollment.userId === effectiveUserId;
+  if (
+    !(
+      (scoped.scopeKey === scopeKey && scoped.engineClient === engineClient) ||
+      carriesRestoredUser
+    )
+  ) {
     return { enrollment: null, loaded: false };
   }
   return { enrollment: scoped.enrollment, loaded: scoped.loaded };

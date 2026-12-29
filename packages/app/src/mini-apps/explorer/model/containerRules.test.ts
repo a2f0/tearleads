@@ -432,28 +432,27 @@ test("the foreign-org name fallback is off before the viewer org is known", () =
   ).toBe(true);
 });
 
-test("rules are disabled when the configuration flags are absent for a slot", () => {
-  // A container with an unknown system slot has no configured rules, so every
-  // action is permitted.
-  const unknownSlotContainer = containerNode({
+test("unknown system slots keep escape actions open while failing closed on inbound writes", () => {
+  const unknownSlot = containerNode({
     id: "mystery-container",
     systemSlot: "mystery-slot",
   });
-  expect(canMoveContainerByRules(rulesContext, unknownSlotContainer)).toBe(
-    true,
-  );
-  expect(canRenameContainerByRules(rulesContext, unknownSlotContainer)).toBe(
-    true,
-  );
-  expect(canMoveDocumentOutByRules(rulesContext, unknownSlotContainer)).toBe(
-    true,
-  );
-  expect(canLinkDocumentOutByRules(rulesContext, unknownSlotContainer)).toBe(
-    true,
-  );
-  expect(canUploadToContainerByRules(rulesContext, unknownSlotContainer)).toBe(
-    true,
-  );
+  const note = documentSummary({ id: "note-1", documentKind: "note" });
+  expect(canMoveContainerByRules(rulesContext, unknownSlot)).toBe(true);
+  expect(canRenameContainerByRules(rulesContext, unknownSlot)).toBe(true);
+  expect(canMoveDocumentOutByRules(rulesContext, unknownSlot)).toBe(true);
+  expect(canLinkDocumentOutByRules(rulesContext, unknownSlot)).toBe(true);
+  expect(canUploadToContainerByRules(rulesContext, unknownSlot)).toBe(false);
+  expect(canCreateChildContainerByRules(rulesContext, unknownSlot)).toBe(false);
+  expect(
+    canCreateStructuredDocumentInContainerByRules(rulesContext, unknownSlot),
+  ).toBe(false);
+  expect(
+    canAddDocumentToContainerByRules(rulesContext, unknownSlot, note),
+  ).toBe(false);
+  expect(
+    canLinkDocumentIntoContainerByRules(rulesContext, unknownSlot, note),
+  ).toBe(false);
 });
 
 test("canManageContainerIcon requires admin access on a non-system, non-read-only folder", () => {

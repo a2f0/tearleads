@@ -24,8 +24,7 @@ afterEach(() => {
   mock.restore();
 });
 
-test("seedless paired install resolves Contacts v2 and Trash from engine enrollment while unauthenticated", async () => {
-  const orgId = "33333333-3333-4333-8333-333333333333";
+function mockSeedlessEnrolledEngine() {
   const { client } = createFakeEngineClient({
     dispatch: async (command) => {
       if (command.method === "getDeviceEnrollment") {
@@ -53,6 +52,14 @@ test("seedless paired install resolves Contacts v2 and Trash from engine enrollm
   spyOn(AppHostConfigProvider, "useOptionalAppHostConfig").mockReturnValue({
     apiBaseUrl: "https://api.test",
   } as ReturnType<typeof AppHostConfigProvider.useOptionalAppHostConfig>);
+  spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
+    logError: () => undefined,
+  } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>);
+}
+
+test("seedless paired install resolves Contacts v2 and Trash from engine enrollment while unauthenticated", async () => {
+  const orgId = "33333333-3333-4333-8333-333333333333";
+  mockSeedlessEnrolledEngine();
   spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue({
     auth: { isAuthenticated: false, organizationId: orgId, userId: null },
     crypto: {
@@ -62,9 +69,6 @@ test("seedless paired install resolves Contacts v2 and Trash from engine enrollm
     },
     state: { containerId: "root-1", documentContainerId: "root-1" },
   } as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>);
-  spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-    logError: () => undefined,
-  } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>);
 
   let latest: ReadonlyArray<UserSystemContainer> = [];
   function Probe() {
@@ -93,33 +97,7 @@ test("seedless paired install resolves Contacts v2 and Trash from engine enrollm
 
 test("does not flash empty system containers when documentContainerId arrives after organizationId is known", async () => {
   const orgId = "44444444-4444-4444-8444-444444444444";
-  const { client } = createFakeEngineClient({
-    dispatch: async (command) => {
-      if (command.method === "getDeviceEnrollment") {
-        return {
-          enrollment: {
-            chainStateHash: "hash-1",
-            chainVersion: 1,
-            contactsSystemSlotV2: CONTACTS_V2_SLOT,
-            deviceId: "dev-android",
-            identityTrustDomain: command.identityTrustDomain,
-            keyEpochCount: 1,
-            status: "enrolled",
-            updatedAt: "2026-12-29T00:00:00Z",
-            userId: "user-1",
-          },
-          kind: "deviceEnrollment",
-        } as unknown as EngineClientCommandResult;
-      }
-      throw new Error(`unexpected command: ${command.method}`);
-    },
-  });
-  spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-    client,
-  );
-  spyOn(AppHostConfigProvider, "useOptionalAppHostConfig").mockReturnValue({
-    apiBaseUrl: "https://api.test",
-  } as ReturnType<typeof AppHostConfigProvider.useOptionalAppHostConfig>);
+  mockSeedlessEnrolledEngine();
 
   let documentContainerId: string | null = null;
   spyOn(TearleadsProvider, "useTearleadsRuntime").mockImplementation(
@@ -141,9 +119,6 @@ test("does not flash empty system containers when documentContainerId arrives af
         },
       }) as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>,
   );
-  spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-    logError: () => undefined,
-  } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>);
 
   const seen: Array<ReadonlyArray<UserSystemContainer>> = [];
   function Probe() {

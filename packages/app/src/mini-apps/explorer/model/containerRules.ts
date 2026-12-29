@@ -206,6 +206,22 @@ function allowedByContainerRule(
   );
 }
 
+// Inbound writes (uploads, child containers, structured documents) fail closed
+// on a system-slotted folder whose rules have not resolved yet.
+function allowedByInboundSystemRule(
+  context: ExplorerContainerRulesContext,
+  container: ContainerRulesNode | undefined,
+  flag: ContainerProtection,
+): boolean {
+  if (!canWriteContainerNode(container)) {
+    return false;
+  }
+  const rules = resolveContainerRules(context, container);
+  return (
+    !isUnresolvedSystemContainer(container, rules) && rules?.[flag] !== true
+  );
+}
+
 export function canMoveContainerByRules(
   context: ExplorerContainerRulesContext,
   container: ContainerRulesNode | undefined,
@@ -266,7 +282,7 @@ export function canUploadToContainerByRules(
   context: ExplorerContainerRulesContext,
   container: ContainerRulesNode | undefined,
 ): boolean {
-  return allowedByContainerRule(context, container, "protectFromUpload");
+  return allowedByInboundSystemRule(context, container, "protectFromUpload");
 }
 
 // Child containers are a structural mutation of the parent container. System
@@ -276,13 +292,10 @@ export function canCreateChildContainerByRules(
   context: ExplorerContainerRulesContext,
   container: ContainerRulesNode | undefined,
 ): boolean {
-  if (!canWriteContainerNode(container)) {
-    return false;
-  }
-  const rules = resolveContainerRules(context, container);
-  return (
-    !isUnresolvedSystemContainer(container, rules) &&
-    rules?.protectFromChildContainerCreation !== true
+  return allowedByInboundSystemRule(
+    context,
+    container,
+    "protectFromChildContainerCreation",
   );
 }
 
@@ -293,7 +306,7 @@ export function canCreateStructuredDocumentInContainerByRules(
   context: ExplorerContainerRulesContext,
   container: ContainerRulesNode | undefined,
 ): boolean {
-  return allowedByContainerRule(
+  return allowedByInboundSystemRule(
     context,
     container,
     "protectFromStructuredDocumentCreation",

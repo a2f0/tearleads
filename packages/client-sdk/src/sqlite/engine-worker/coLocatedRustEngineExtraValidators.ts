@@ -228,7 +228,8 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
     "getDeviceEnrollment",
     (obj) =>
       isNonEmptyString(prop(obj, "identityTrustDomain")) &&
-      isNonEmptyString(prop(obj, "userId")),
+      // Rust accepts an empty userId to read this identity's enrolled device.
+      typeof prop(obj, "userId") === "string",
   ],
   [
     "getOrgReadModel",
