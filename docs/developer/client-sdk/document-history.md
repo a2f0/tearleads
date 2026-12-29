@@ -17,12 +17,14 @@ external hosts call `documents.openHistory`.
   names the Loro `peerId` and counter range that made it and `committedAt`, the
   Unix milliseconds the writing device recorded (`null` when it recorded none).
   Resolve a stop's writer by matching `peerId` and its counters against the
-  [edit-attribution](../../sync/document-rekey-and-audit-history.md#signed-write-headers)
-  segments. The per-upload ranges (`loadDocumentAttributionRanges`) also carry
-  `createdAt`, when the server stored each upload: the range that covers a
-  stop's `startCounter` bounds `committedAt` from above, since a change cannot
-  have been made after it was stored. A stop that only a void update's range
-  would cover has none, and so no such bound (see [edit
+  local verified [edit-attribution](../../sync/document-rekey-and-audit-history.md#signed-write-headers)
+  ledger (`document_verified_attribution`), served offline through the Rust
+  `document-session` / `document-history` ViewModel slices. Each verified
+  upload span also carries `serverCreatedAt`, when the server stored that
+  upload: the span covering a stop's `startCounter` bounds `committedAt` from
+  above, since a change cannot have been made after it was stored. Voided
+  updates never enter the ledger, so any later valid upload carrying those
+  operations supplies the writer and upload-time bound (see [edit
   attribution](../../sync/advisory-op-spans.md#edit-attribution)).
 - `viewAt(index)` returns the document after `stops[0..index]` as a
   `DocumentHistoryView`: the content fields of a

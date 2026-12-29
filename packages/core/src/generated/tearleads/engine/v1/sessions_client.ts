@@ -49,18 +49,6 @@ export function createEngineDocumentSessionServiceClient(transport: CoreWasmTran
     inspectDocumentHistory(request) {
       assertWellFormedString("local id", request?.localId);
       assertWellFormedString("app kind", request?.appKind);
-      for (const item of request?.attributionSegments ?? []) {
-        assertWellFormedString("attribution segments.peer id", item?.peerId);
-      }
-      for (const item of request?.attributionSegments ?? []) {
-        assertWellFormedString("attribution segments.writer user id", item?.writerUserId);
-      }
-      for (const item of request?.attributionSegments ?? []) {
-        assertWellFormedString("attribution segments.writer key fingerprint", item?.writerKeyFingerprint);
-      }
-      for (const item of request?.attributionSegments ?? []) {
-        assertWellFormedString("attribution segments.authority kind", item?.authorityKind);
-      }
       return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentSessionService/InspectDocumentHistory", InspectDocumentHistoryRequestSchema, InspectDocumentHistoryResponseSchema, request);
     },
   };
@@ -107,18 +95,6 @@ export function createAsyncEngineDocumentSessionServiceClient(transport: CoreAsy
     async inspectDocumentHistory(request) {
       assertWellFormedString("local id", request?.localId);
       assertWellFormedString("app kind", request?.appKind);
-      for (const item of request?.attributionSegments ?? []) {
-        assertWellFormedString("attribution segments.peer id", item?.peerId);
-      }
-      for (const item of request?.attributionSegments ?? []) {
-        assertWellFormedString("attribution segments.writer user id", item?.writerUserId);
-      }
-      for (const item of request?.attributionSegments ?? []) {
-        assertWellFormedString("attribution segments.writer key fingerprint", item?.writerKeyFingerprint);
-      }
-      for (const item of request?.attributionSegments ?? []) {
-        assertWellFormedString("attribution segments.authority kind", item?.authorityKind);
-      }
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentSessionService/InspectDocumentHistory", InspectDocumentHistoryRequestSchema, InspectDocumentHistoryResponseSchema, request);
     },
   };

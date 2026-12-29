@@ -171,11 +171,11 @@ follows [dependency maintenance](./dependency-upgrades.md#current-constraints).
 
 ## Edit attribution
 
+Served locally from SQLite via Rust ViewModels; no HTTP `/attribution` caps.
+
 | Limit | Value | Where enforced | Past the limit |
 | --- | --- | --- | --- |
-| Compact attribution segments | 2,000 (`MAX_COMPACT_ATTRIBUTION_SEGMENTS`, [`api/src/workflows/documents/documentEditAttribution.ts`](../packages/api/src/workflows/documents/documentEditAttribution.ts)) | API: `GET /documents/{documentId}/attribution` merges adjacent ranges under one authority up to the limit; local void verdicts persist in [`verdicts.rs`](../packages/core/crates/tearleads-client/src/repos/verdicts.rs). | The list stops at the limit with `truncated: true`. Info then reports attribution as `truncated` and computes no blame, and row writers use no segments. |
-| Attribution range page | 500 ranges; 100 when the request names no limit (`MAX_ATTRIBUTION_RANGE_LIMIT`, [`api/src/workflows/documents/documentEditAttributionPagination.ts`](../packages/api/src/workflows/documents/documentEditAttributionPagination.ts)) | Validators and API, for `GET /documents/{documentId}/attribution/ranges`. The app pages at 500 (`RANGE_PAGE_LIMIT`). | Refusal (400). |
-| Ranges one reader pages through | 20,000 (`MAX_RANGES`) | App: the History panel's upload times read to the same bound ([`stores/documents/useDocumentAttributionRanges.ts`](../packages/app/src/stores/documents/useDocumentAttributionRanges.ts)). | The app reads the document as having no ranges, since part of the list would date a change from whichever uploads were on the pages read. |
+| Character blame scan | 50,000 UTF-16 units (`MAX_BLAME_CHARACTER_COUNT`, [`blame_types.rs`](../packages/core/crates/tearleads-engine/src/editing/blame_types.rs)) | Rust engine [`blame.rs`](../packages/core/crates/tearleads-engine/src/editing/blame.rs). | Omits text blame while keeping contributor op counts and edit ranges available. |
 
 ## Database connections
 

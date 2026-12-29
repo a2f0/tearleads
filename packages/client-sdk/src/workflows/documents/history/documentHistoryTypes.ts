@@ -1,5 +1,4 @@
 import type { DocumentFieldValidationIssue } from "../../../data/documents/documentKindTypes";
-import type { DocumentEditAttributionRange } from "../../../data/documents/editAttribution";
 import type { DocumentRawHistoryUnavailableError } from "../syncPlan/documentRawHistoryError";
 import type {
   DocumentHistoryChange,
@@ -46,7 +45,17 @@ export interface DocumentHistory {
   viewAt(index: number): DocumentHistoryView;
 }
 
-export type DocumentHistoryVerifiedRange = DocumentEditAttributionRange;
+export interface DocumentHistoryVerifiedRange {
+  readonly authorityKind: "direct";
+  readonly createdAt: string;
+  readonly endCounter: number;
+  readonly peerId: string;
+  readonly signedAt: string;
+  readonly startCounter: number;
+  readonly updateId: string;
+  readonly writerKeyFingerprint: string;
+  readonly writerUserId: string;
+}
 
 export interface DocumentHistoryVerificationProgress {
   readonly updatesRead: number;

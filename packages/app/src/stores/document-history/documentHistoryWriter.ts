@@ -1,14 +1,12 @@
 import type { DocumentHistoryStop } from "@tearleads/client-sdk";
-import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
 
-type AttributionSegment = Pick<
-  DocumentEditAttributionResponse["segments"][number],
-  | "endCounter"
-  | "peerId"
-  | "startCounter"
-  | "writerKeyFingerprint"
-  | "writerUserId"
->;
+interface AttributionSegment {
+  readonly endCounter: number;
+  readonly peerId: string;
+  readonly startCounter: number;
+  readonly writerKeyFingerprint: string;
+  readonly writerUserId: string;
+}
 
 export type DocumentHistoryAttributionSegments =
   ReadonlyArray<AttributionSegment>;
@@ -146,17 +144,16 @@ export function createDocumentHistoryStopWriterResolver(
 }
 
 /**
- * Resolve who uploaded a stop, from the server's edit-attribution segments
- * or from the ranges a history verification built on this device, which have
- * the same shape.
+ * Resolve who uploaded a stop, from the local SQLite verified attribution
+ * ledger (served by Rust ViewModels) or from the ranges a history verification
+ * built on this device, which share the same span shape.
  *
  * A stop is credited only when every one of its operations was first
- * delivered by an ordinary upload from the same signing identity. Anything
- * else stays unknown: part of it has no segment (offline, unsynced, or
- * attribution unavailable), or it spans two identities. Checking only
- * the ends would credit a stop whose middle someone else uploaded. Like every
- * attribution here, this names the signed uploader, not proof of who typed
- * the change.
+ * delivered under the same signing identity. Anything else stays unknown: part
+ * of it has no span (unverified or unsigned) or it spans two identities.
+ * Checking only the ends would credit a stop whose middle someone else
+ * uploaded. Like every attribution here, this names the signed uploader, not
+ * proof of who typed the change.
  */
 export function resolveDocumentHistoryStopWriter(
   segments: DocumentHistoryAttributionSegments,

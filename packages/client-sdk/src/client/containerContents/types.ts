@@ -1,7 +1,3 @@
-import type {
-  DocumentEditAttributionRangeResponse,
-  DocumentEditAttributionResponse,
-} from "@tearleads/validators/response";
 import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
 import type {
@@ -36,22 +32,6 @@ import type {
   ContainerContentsStoreRuntime,
   DocumentsRuntime,
 } from "../../workflows/shared/shellRuntimeTypes";
-
-export interface DocumentAttributionRangesInput {
-  readonly cursor?: string | null | undefined;
-  readonly documentId: string;
-  readonly expectedRevision?: number | undefined;
-  readonly limit?: number | undefined;
-}
-
-export interface DocumentAttributionRangesPage {
-  readonly attributionRevision: number;
-  readonly documentId: string;
-  readonly hasMore: boolean;
-  readonly items: DocumentEditAttributionRangeResponse[];
-  readonly nextCursor: string | null;
-  readonly voidUpdateIds: readonly string[];
-}
 
 export interface DocumentCalendarBackfillProgress {
   readonly indexedCount: number;
@@ -220,13 +200,6 @@ export interface ContainerContents {
     localId: string;
     documentId?: string | null | undefined;
   }): void;
-  loadDocumentEditAttribution(
-    documentId: string,
-    requestKey?: string | undefined,
-  ): Promise<DocumentEditAttributionResponse | null>;
-  loadDocumentAttributionRanges(
-    input: DocumentAttributionRangesInput,
-  ): Promise<DocumentAttributionRangesPage>;
   listBlobInfo(input?: BlobInfoInput | undefined): Promise<BlobInfoList>;
   ensureDocumentCalendarIndex(
     options?: EnsureDocumentCalendarIndexOptions | undefined,

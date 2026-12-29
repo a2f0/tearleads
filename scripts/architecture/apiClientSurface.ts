@@ -34,7 +34,6 @@ export const apiClientRootExports: readonly string[] = [
   "BlobBytesResponse",
   "BlobDownloadOptions",
   "HttpMethod",
-  "ListDocumentEditAttributionRangesOptions",
   "RequestResultOptions",
   "UploadMultipartBlobPartBytesRequest",
   // The part description a multipart upload's signed URLs bind.

@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test";
-import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
 import {
   createDocumentHistoryStopWriterResolver,
+  type DocumentHistoryAttributionSegments,
   resolveDocumentHistoryStopWriter,
 } from "./documentHistoryWriter";
 
-type Segment = DocumentEditAttributionResponse["segments"][number];
+type Segment = DocumentHistoryAttributionSegments[number];
 
 function segment(overrides: Partial<Segment>): Segment {
   return {
-    authorityKind: "direct",
     endCounter: 10,
     peerId: "7",
     startCounter: 0,

@@ -57,6 +57,7 @@ test("useDocumentHistory consumes live Rust document-history slice with push inv
           revision,
           slice: "document-history",
           state: {
+            attributionSpans: [],
             localId: command.params?.localId ?? null,
             updates,
           },

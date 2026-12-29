@@ -29,7 +29,6 @@ export {
 } from "./twoFactorLogin";
 export type {
   HttpMethod,
-  ListDocumentEditAttributionRangesOptions,
   RequestFailure,
   RequestFailureKind,
   RequestResult,

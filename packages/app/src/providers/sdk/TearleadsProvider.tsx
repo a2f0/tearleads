@@ -5,7 +5,6 @@ import {
   createEncryptedBlobStore,
   createEngineRuntimeShell,
   createLazyEncryptedBlobStore,
-  type EngineShellDocumentFinalVoidUpdateIdsLoader,
   type EngineShellSessionRenewer,
   type LocalKeyPurpose,
   type LocalKeyring,
@@ -60,9 +59,6 @@ export type RuntimeSnapshot = Omit<TearleadsRuntimeInput, "auth" | "infra"> & {
 const RuntimeContext = createContext<RuntimeSnapshot | null>(null);
 const SessionExpiredRenewerContext = createContext<
   ((renewer: EngineShellSessionRenewer | null) => void) | null
->(null);
-const DocumentFinalVoidUpdateIdsLoaderContext = createContext<
-  ((loader: EngineShellDocumentFinalVoidUpdateIdsLoader | null) => void) | null
 >(null);
 
 function allowDevelopmentBlobStoreFallback(): boolean {
@@ -303,10 +299,6 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
   );
   const [sessionExpiredRenewerRef, registerSessionExpiredRenewer] =
     useRegisteredRef<EngineShellSessionRenewer>();
-  const [
-    documentFinalVoidUpdateIdsLoaderRef,
-    registerDocumentFinalVoidUpdateIdsLoader,
-  ] = useRegisteredRef<EngineShellDocumentFinalVoidUpdateIdsLoader>();
   const [tearleads] = useState(() => {
     const instance = createEngineRuntimeShell({
       apiBaseUrl: hostConfig.apiBaseUrl,
@@ -317,9 +309,6 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
       blobStoreFactory,
       detectDeviceDescriptor,
       documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-      loadDocumentFinalVoidUpdateIds: (documentId) =>
-        documentFinalVoidUpdateIdsLoaderRef.current?.(documentId) ??
-        Promise.resolve(null),
       logger: { log, logError },
       onSessionExpired: () =>
         sessionExpiredRenewerRef.current?.() ?? Promise.resolve(null),
@@ -356,28 +345,12 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
       <SessionExpiredRenewerContext.Provider
         value={registerSessionExpiredRenewer}
       >
-        <DocumentFinalVoidUpdateIdsLoaderContext.Provider
-          value={registerDocumentFinalVoidUpdateIdsLoader}
-        >
-          <RuntimeContext.Provider value={runtimeSnapshot}>
-            {children}
-          </RuntimeContext.Provider>
-        </DocumentFinalVoidUpdateIdsLoaderContext.Provider>
+        <RuntimeContext.Provider value={runtimeSnapshot}>
+          {children}
+        </RuntimeContext.Provider>
       </SessionExpiredRenewerContext.Provider>
     </SdkContext.Provider>
   );
-}
-
-/**
- * Registers the active host's final void-verdict reader (for example,
- * `listEngineDocumentFinalVoidUpdateIds` on the active Rust `EngineClient`)
- * with the enclosing `TearleadsProvider` so edit attribution excludes locally
- * voided updates.
- */
-export function useRegisterDocumentFinalVoidUpdateIdsLoader(
-  loader: EngineShellDocumentFinalVoidUpdateIdsLoader | null,
-): void {
-  useRegisterContextCallback(DocumentFinalVoidUpdateIdsLoaderContext, loader);
 }
 
 /**

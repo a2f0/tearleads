@@ -1,17 +1,20 @@
 import type { DocumentHistoryStop } from "@tearleads/client-sdk";
-import type { DocumentEditAttributionRangeResponse } from "@tearleads/validators/response";
 
-type UploadRanges = ReadonlyArray<
-  Pick<
-    DocumentEditAttributionRangeResponse,
-    "createdAt" | "endCounter" | "peerId" | "startCounter"
-  >
->;
+export interface DocumentHistoryUploadRange {
+  readonly createdAt?: string | undefined;
+  readonly endCounter: number;
+  readonly peerId: string;
+  readonly serverCreatedAt?: string | undefined;
+  readonly startCounter: number;
+}
+
+type UploadRanges = ReadonlyArray<DocumentHistoryUploadRange>;
 
 /**
  * When the server stored the upload that first delivered a stop's first
- * operation, in Unix milliseconds, or null when no range covers it (offline,
- * unsynced, or attribution unavailable).
+ * operation, in Unix milliseconds, or null when no verified server upload
+ * timestamp covers it (unsynced/local_uncommitted, offline without prior sync,
+ * or attribution unavailable).
  *
  * A change carries one time, taken when it begins, so its first operation
  * dates it. The server stored that operation at this moment by its own clock,
@@ -30,7 +33,9 @@ export function resolveDocumentHistoryStopUploadedAt(
       stop.startCounter < candidate.endCounter,
   );
   if (range === undefined) return null;
-  const storedAt = Date.parse(range.createdAt);
+  const timestamp = range.serverCreatedAt ?? range.createdAt ?? "";
+  if (timestamp.length === 0) return null;
+  const storedAt = Date.parse(timestamp);
   return Number.isFinite(storedAt) ? storedAt : null;
 }
 

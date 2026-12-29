@@ -7,7 +7,7 @@ import {
   type DocumentHistoryAttributionSegments,
   resolveDocumentHistoryStopWriter,
 } from "../../../../stores/document-history/documentHistoryWriter";
-import { useDocumentAttributionSegments } from "../../../../stores/documents/useDocumentRowWriters";
+import { useDocumentAttributionSpans } from "../../../../stores/documents/useDocumentRowWriters";
 import { EXPLORER_LABELS } from "../../labels";
 import {
   type ExplorerAttributionUserLabelResolver,
@@ -46,8 +46,8 @@ function DocumentHistoryStopWriterFromDocument(params: {
   stop: DocumentHistoryStop;
   verifiedRanges: ReadonlyArray<DocumentHistoryVerifiedRange> | null;
 }) {
-  const segments = useDocumentAttributionSegments(true);
-  return <DocumentHistoryStopWriterView {...params} segments={segments} />;
+  const spans = useDocumentAttributionSpans(true);
+  return <DocumentHistoryStopWriterView {...params} segments={spans ?? []} />;
 }
 
 /**

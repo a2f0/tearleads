@@ -32,6 +32,7 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "listPendingDownloads",
   "listDownloadHistory",
   "listBlobInfo",
+  "listDocumentAttribution",
   "inspectDocumentBlame",
   "measureOrgDeviceDataUsage",
   "getPolicyJournalStatus",

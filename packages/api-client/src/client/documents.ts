@@ -33,11 +33,7 @@ import {
   documentLink,
   documentUnlink,
 } from "../routes/documents/mutations";
-import type {
-  ListDocumentEditAttributionRangesOptions,
-  RequestResult,
-  RequestResultOptions,
-} from "../types";
+import type { RequestResult, RequestResultOptions } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
 import type { ApiClientSelf } from "./apiClientSelf";
 import {
@@ -46,8 +42,7 @@ import {
 } from "./documentPullBatchCoalescer";
 
 /**
- * Document creates, link-set changes, purges, syncs, and edit attribution.
- * Every write invalidates the document's attribution before and after it.
+ * Document creates, link-set changes, purges, syncs, and DEK log reads.
  */
 export class DocumentArea {
   private readonly attachmentLists: ApiClientContext["documentAttachmentListRequestsByDocumentId"];
@@ -74,14 +69,12 @@ export class DocumentArea {
   }
 
   // A link-set write or purge changes the document's placement: its
-  // attribution, projection, and attachment envelopes all go stale.
+  // projection and attachment envelopes go stale.
   private placementWrite<T>(
     documentId: string,
     write: () => Promise<T>,
   ): Promise<T> {
-    this.context.invalidateDocumentAttribution(documentId);
     return write().finally(() => {
-      this.context.invalidateDocumentAttribution(documentId);
       this.self.evictDocumentWriterProjection(documentId);
     });
   }
@@ -146,28 +139,6 @@ export class DocumentArea {
       documentCreate.path,
       createDocumentOperation,
       input,
-      options,
-    );
-  }
-
-  /**
-   * Keeps later attribution reads from joining one that is under way, for a
-   * caller that has learned of changes this client did not send or fetch.
-   */
-  invalidateDocumentAttribution(documentId: string): void {
-    this.context.invalidateDocumentAttribution(documentId);
-  }
-
-  getDocumentEditAttribution(documentId: string, requestKey = "") {
-    return this.context.documentAttributionRequests.get(documentId, requestKey);
-  }
-
-  listDocumentEditAttributionRanges(
-    documentId: string,
-    options: ListDocumentEditAttributionRangesOptions = {},
-  ) {
-    return this.context.documentAttributionRequests.listRanges(
-      documentId,
       options,
     );
   }
@@ -264,7 +235,6 @@ export class DocumentArea {
     input: DocumentSyncRequest,
     options: RequestResultOptions = {},
   ) {
-    this.context.invalidateDocumentAttribution(documentId);
     const cachedBefore = this.projections.get(documentId);
     const finishSingular = this.pullCoalescer.noteSingularSyncStart();
     return withResourceRequestActivity(documentId, options, (requestOptions) =>
@@ -291,7 +261,6 @@ export class DocumentArea {
       })
       .finally(() => {
         finishSingular();
-        this.context.invalidateDocumentAttribution(documentId);
       });
   }
 
@@ -300,7 +269,6 @@ export class DocumentArea {
     input: DocumentSyncRequest,
     options: RequestResultOptions = {},
   ): Promise<RequestResult<DocumentSyncResponse>> {
-    this.context.invalidateDocumentAttribution(documentId);
     const cachedBefore = this.projections.get(documentId);
     const batchItem = toCoalesceableDocumentPullItem(
       documentId,
@@ -339,7 +307,6 @@ export class DocumentArea {
       return result;
     } finally {
       finishSingular?.();
-      this.context.invalidateDocumentAttribution(documentId);
     }
   }
 }

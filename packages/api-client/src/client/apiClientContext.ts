@@ -15,7 +15,6 @@ import {
   type OperationTransport,
 } from "../operationTransportFactory";
 import { bindPrototypeMethods, normalizeApiBaseUrl } from "../requestInternals";
-import { DocumentAttributionRequests } from "../routes/documents/attributionRequests";
 import { sessionAuthOrigin } from "../sessionRenewal";
 import type { SharedRequestScope } from "../sharedRequestScope";
 import type {
@@ -88,7 +87,6 @@ export class ApiClientContext {
   readonly documentAttachmentListRequestsByDocumentId = new BoundedCache<
     Promise<ListDocumentAttachmentsResponse | null>
   >();
-  readonly documentAttributionRequests: DocumentAttributionRequests;
   readonly userIdentityRequestsByUserId = new BoundedCache<
     Promise<UserIdentityResponse | null>
   >();
@@ -124,9 +122,6 @@ export class ApiClientContext {
     this.request = this.runtime.request;
     this.requestResult = this.runtime.requestResult;
     this.transport = createOperationTransport(this.runtime.responseRequest);
-    this.documentAttributionRequests = new DocumentAttributionRequests(
-      this.transport,
-    );
   }
 
   /** One route call; a defined `body` is sent as JSON. */
@@ -171,16 +166,11 @@ export class ApiClientContext {
     this.containerDocumentLaneRequestsByKey.clear();
     this.containerParentLaneRequestsByKey.clear();
     this.documentAttachmentListRequestsByDocumentId.clear();
-    this.documentAttributionRequests.clear();
     this.containerWriterProjectionRequestsByContainerId.clear();
     this.documentWriterProjectionRequestsByDocumentId.clear();
     this.containerWriterProjectionResultsInFlightByContainerId.clear();
     this.documentWriterProjectionResultsInFlightByDocumentId.clear();
     this.userIdentityRequestsByUserId.clear();
-  }
-
-  invalidateDocumentAttribution(documentId: string): void {
-    this.documentAttributionRequests.invalidate(documentId);
   }
 
   clearWriterProjectionCaches(): void {

@@ -13,8 +13,6 @@ import {
   DocumentContentKeyBundleResponseSchema,
   DocumentContentKeyTargetEnvelopeResponseSchema,
   DocumentCreateResponseSchema,
-  DocumentEditAttributionResponseSchema,
-  DocumentEditAttributionSegmentResponseSchema,
   DocumentKekTargetsResponseSchema,
   DocumentLinkSetMutationResponseSchema,
   DocumentMutationErrorCodeSchema,
@@ -333,33 +331,5 @@ describeSchema(
   {
     reclaimedBlobStorageKeys:
       "Object-store keys reclaimed during the request; currently always empty, because reclamation is deferred.",
-  },
-);
-
-describeSchema(
-  DocumentEditAttributionSegmentResponseSchema,
-  "A run of Loro operations attributed to the writer of the earliest signed update that delivered them.",
-  {
-    authorityKind:
-      "`direct` when the earliest update that delivered the run is an ordinary update, whose writer is the first uploader rather than proven author.",
-    endCounter: "End of the run in the peer's operation counter.",
-    peerId: "Loro peer id of the writing device.",
-    startCounter: "Start of the run in the peer's operation counter.",
-    writerKeyFingerprint:
-      "Signing key fingerprint from the update's write header.",
-  },
-);
-
-// DocumentEditAttributionRangeResponse is deliberately undescribed: it sits inside an inline anyOf/oneOf
-// branch of ListDocumentEditAttributionRangesResponse, and the pinned oasdiff reports any description change
-// in such a branch's resolved subtree as a breaking branch replacement.
-
-describeSchema(
-  DocumentEditAttributionResponseSchema,
-  "Who first uploaded each part of a document, as compact runs derived from the signed write headers of its updates.",
-  {
-    attributionRevision: "Changes whenever new updates change the attribution.",
-    truncated:
-      "True when the run list hit the response limit; page the rest through the ranges route.",
   },
 );

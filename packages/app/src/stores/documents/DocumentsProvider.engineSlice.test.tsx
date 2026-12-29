@@ -45,6 +45,8 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
           revision,
           slice: "document-session",
           state: {
+            attributionBaselinePeers: [],
+            attributionSpans: [],
             containerIds: ["folder-1"],
             document: {
               attachments: [],
@@ -56,6 +58,7 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
               versionVector,
             },
             localId: command.params?.localId ?? "doc-live",
+            peerWriters: {},
           },
         };
         return { kind: "sliceSnapshot", snapshot };

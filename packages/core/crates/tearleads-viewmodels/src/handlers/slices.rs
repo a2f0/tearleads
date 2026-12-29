@@ -1,34 +1,30 @@
 //! RPC handler for `tearleads.viewmodels.v1.SliceViewModelService`.
 
 use tearleads_proto::viewmodels::v1::{
-    AttributionPreviousSource as ProtoAttrPrevSource, AttributionReadEventKind as ProtoAttrEvent,
-    AttributionReadStatus as ProtoAttrStatus, ContactAddressEventKind as ProtoAddrEvent,
-    ContactAddressStatus as ProtoAddrStatus, OrgRosterNamesEventKind as ProtoRosterEvent,
-    OrgRosterNamesStatus as ProtoRosterStatus, RosterBindingsSource as ProtoBindingsSource,
-    RosterHydrationEventKind as ProtoHydrEvent, RosterHydrationStatus as ProtoHydrStatus,
-    SelfContactEventKind as ProtoSelfEvent, SelfContactStatus as ProtoSelfStatus,
-    SliceViewModelServiceHandler, StringFieldEntry, TransitionAttributionReadRequest,
-    TransitionAttributionReadResponse, TransitionContactAddressCreationRequest,
-    TransitionContactAddressCreationResponse, TransitionDocumentHistoryCopyRequest,
-    TransitionDocumentHistoryCopyResponse, TransitionDocumentHistoryRequest,
-    TransitionDocumentHistoryResponse, TransitionDocumentHistoryRestoreRequest,
-    TransitionDocumentHistoryRestoreResponse, TransitionDocumentHistoryVerificationRequest,
-    TransitionDocumentHistoryVerificationResponse, TransitionDocumentSummaryDirectoryRequest,
-    TransitionDocumentSummaryDirectoryResponse, TransitionDocumentSummaryLoadRequest,
-    TransitionDocumentSummaryLoadResponse, TransitionExplorerUploadItemRequest,
-    TransitionExplorerUploadItemResponse, TransitionOrganizationRosterNamesRequest,
-    TransitionOrganizationRosterNamesResponse, TransitionQueueReadLoopRequest,
-    TransitionQueueReadLoopResponse, TransitionQueueReadRequest, TransitionQueueReadResponse,
-    TransitionRosterProfileHydrationRequest, TransitionRosterProfileHydrationResponse,
-    TransitionSelfContactIdentityRequest, TransitionSelfContactIdentityResponse,
+    ContactAddressEventKind as ProtoAddrEvent, ContactAddressStatus as ProtoAddrStatus,
+    OrgRosterNamesEventKind as ProtoRosterEvent, OrgRosterNamesStatus as ProtoRosterStatus,
+    RosterBindingsSource as ProtoBindingsSource, RosterHydrationEventKind as ProtoHydrEvent,
+    RosterHydrationStatus as ProtoHydrStatus, SelfContactEventKind as ProtoSelfEvent,
+    SelfContactStatus as ProtoSelfStatus, SliceViewModelServiceHandler, StringFieldEntry,
+    TransitionContactAddressCreationRequest, TransitionContactAddressCreationResponse,
+    TransitionDocumentHistoryCopyRequest, TransitionDocumentHistoryCopyResponse,
+    TransitionDocumentHistoryRequest, TransitionDocumentHistoryResponse,
+    TransitionDocumentHistoryRestoreRequest, TransitionDocumentHistoryRestoreResponse,
+    TransitionDocumentHistoryVerificationRequest, TransitionDocumentHistoryVerificationResponse,
+    TransitionDocumentSummaryDirectoryRequest, TransitionDocumentSummaryDirectoryResponse,
+    TransitionDocumentSummaryLoadRequest, TransitionDocumentSummaryLoadResponse,
+    TransitionExplorerUploadItemRequest, TransitionExplorerUploadItemResponse,
+    TransitionOrganizationRosterNamesRequest, TransitionOrganizationRosterNamesResponse,
+    TransitionQueueReadLoopRequest, TransitionQueueReadLoopResponse, TransitionQueueReadRequest,
+    TransitionQueueReadResponse, TransitionRosterProfileHydrationRequest,
+    TransitionRosterProfileHydrationResponse, TransitionSelfContactIdentityRequest,
+    TransitionSelfContactIdentityResponse,
 };
 
 use super::{slices_history, slices_queues};
 use crate::ViewModelError;
 use crate::slices::documents::{
-    AttributionPreviousSource, AttributionReadEvent, AttributionReadState, ContactAddressEvent,
-    ContactAddressState, FieldEntries, transition_attribution_read,
-    transition_contact_address_creation,
+    ContactAddressEvent, ContactAddressState, FieldEntries, transition_contact_address_creation,
 };
 use crate::slices::org_contacts::{
     OrgRosterNamesEvent, OrgRosterNamesState, RosterBindingsSource, RosterHydrationEvent,
@@ -118,57 +114,6 @@ impl SliceViewModelServiceHandler for SliceViewModelHandler {
         request: TransitionDocumentSummaryDirectoryRequest,
     ) -> Result<TransitionDocumentSummaryDirectoryResponse, Self::Error> {
         slices_queues::handle_document_summary_directory(request)
-    }
-
-    fn transition_attribution_read(
-        &self,
-        req: TransitionAttributionReadRequest,
-    ) -> Result<TransitionAttributionReadResponse, Self::Error> {
-        let current = match ProtoAttrStatus::try_from(req.status) {
-            Ok(ProtoAttrStatus::Idle) => AttributionReadState::Idle,
-            Ok(ProtoAttrStatus::Loading) => AttributionReadState::Loading {
-                prior_settled: req.current_prior_settled,
-            },
-            Ok(ProtoAttrStatus::Unavailable) => AttributionReadState::Unavailable,
-            Ok(ProtoAttrStatus::Ready) => AttributionReadState::Ready,
-            _ => return Err(invalid("invalid AttributionReadStatus")),
-        };
-        let event = match ProtoAttrEvent::try_from(req.event_kind) {
-            Ok(ProtoAttrEvent::Request) => AttributionReadEvent::Request {
-                has_request: req.event_has_request,
-                same_scope: req.event_same_scope,
-            },
-            Ok(ProtoAttrEvent::Failed) => AttributionReadEvent::Failed {
-                same_request: req.event_same_request,
-                same_scope: req.event_same_scope,
-            },
-            Ok(ProtoAttrEvent::Loaded) => AttributionReadEvent::Loaded {
-                same_request: req.event_same_request,
-            },
-            _ => return Err(invalid("invalid AttributionReadEventKind")),
-        };
-        let tr = transition_attribution_read(current, event);
-        let (status, next_prior_settled) = match tr.state {
-            AttributionReadState::Idle => (ProtoAttrStatus::Idle, false),
-            AttributionReadState::Loading { prior_settled } => {
-                (ProtoAttrStatus::Loading, prior_settled)
-            }
-            AttributionReadState::Unavailable => (ProtoAttrStatus::Unavailable, false),
-            AttributionReadState::Ready => (ProtoAttrStatus::Ready, false),
-        };
-        let previous_source = match tr.previous_source {
-            AttributionPreviousSource::None => ProtoAttrPrevSource::None,
-            AttributionPreviousSource::StateResult => ProtoAttrPrevSource::StateResult,
-            AttributionPreviousSource::StatePrevious => ProtoAttrPrevSource::StatePrevious,
-        };
-        Ok(TransitionAttributionReadResponse {
-            status: status.into(),
-            next_prior_settled,
-            previous_source: previous_source.into(),
-            use_event_request: tr.use_event_request,
-            use_event_result: tr.use_event_result,
-            changed: tr.changed,
-        })
     }
 
     fn transition_contact_address_creation(

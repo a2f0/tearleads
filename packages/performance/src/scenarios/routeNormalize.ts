@@ -96,11 +96,6 @@ const routeRules: readonly [RegExp, string][] = [
     "/documents/:documentId/attachments/:attachmentId",
   ],
   [/^\/documents\/[^/]+\/attachments$/u, "/documents/:documentId/attachments"],
-  [
-    /^\/documents\/[^/]+\/attribution\/ranges$/u,
-    "/documents/:documentId/attribution/ranges",
-  ],
-  [/^\/documents\/[^/]+\/attribution$/u, "/documents/:documentId/attribution"],
   [/^\/documents\/[^/]+$/u, "/documents/:documentId"],
   [
     /^\/blobs\/[^/]+\/attachment-bindings$/u,
