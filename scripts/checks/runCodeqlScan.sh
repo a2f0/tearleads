@@ -27,15 +27,22 @@ resolve_codeql_cli() {
     return 0
   fi
 
-  latest=""
+  found_bundle=""
+  bundle_count=0
   for candidate in "$HOME"/.local/share/codeql/*/codeql/codeql; do
     if [ -x "$candidate" ]; then
-      latest=$candidate
+      found_bundle=$candidate
+      bundle_count=$((bundle_count + 1))
     fi
   done
-  if [ -n "$latest" ]; then
-    printf '%s\n' "$latest"
+  if [ "$bundle_count" -eq 1 ]; then
+    printf '%s\n' "$found_bundle"
     return 0
+  fi
+  if [ "$bundle_count" -gt 1 ]; then
+    printf '%s\n' \
+      'Multiple CodeQL bundles found under ~/.local/share/codeql/; set CODEQL_CLI to the exact executable to run.' >&2
+    return 1
   fi
 
   printf '%s\n' \

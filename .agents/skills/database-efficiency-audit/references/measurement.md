@@ -56,10 +56,13 @@ revision and copy its saved JSON and Markdown reports into `measurements/`:
   Drizzle schema exports in `packages/api-shared/src/schema` and
   `packages/loro/src/server`, with automated left-prefix duplicate index and
   unreferenced column leads.
-- **Client SQLite tables and indexes:** canonical Rust schema tables under
-  `packages/core/crates/tearleads-client/src/schema/tables/` (plus
-  `migrations_registry.rs` and `packages/app-domain/src/document-projectors`),
-  with left-prefix duplicate index and unreferenced column leads.
+- **Client SQLite tables and indexes:** `perf:inventory`'s TypeScript SQLite
+  scanner only reads `packages/app-domain/src/document-projectors` (its legacy
+  TS schema path under `packages/client-sdk/src/data/sqlite/schema` no longer
+  exists), so do not treat its empty SDK section as "no leads." Read
+  `generated/database/sqlite.json` alongside the canonical Rust schema tables
+  under `packages/core/crates/tearleads-client/src/schema/tables/` (and
+  `migrations_registry.rs`), where
   [`ensure_tables`](../../../../packages/core/crates/tearleads-client/src/schema/mod.rs)
   and `assert_required_columns` in `tearleads-client/src/schema/mod.rs` apply
   DDL and enforce required columns.

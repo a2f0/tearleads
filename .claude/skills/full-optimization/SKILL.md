@@ -1,6 +1,6 @@
 ---
 name: full-optimization
-description: Run an end-to-end greenfield Tearleads optimization pass: discover open issues, run combined DB/protocol audits, roll performance epochs, and ship verified PRs.
+description: Run an end-to-end greenfield Tearleads optimization pass — discover open issues, run combined DB/protocol audits, roll performance epochs, and ship verified PRs.
 ---
 
 # Full Optimization Pass

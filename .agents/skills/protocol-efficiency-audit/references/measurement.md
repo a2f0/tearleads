@@ -196,9 +196,13 @@ revision and copy its saved JSON and Markdown reports from
 - API tables, columns, and indexes: replayed in migration order across all
   SQL files in `packages/api-shared/drizzle/` (mapped to Drizzle schema
   symbols in `packages/api-shared/src/schema` and `packages/loro/src/server`).
-- Client SQLite tables, columns, and indexes: canonical Rust schema tables
-  under `packages/core/crates/tearleads-client/src/schema/tables/` (plus
-  `packages/app-domain/src/document-projectors`).
+- Client SQLite tables, columns, and indexes: `perf:inventory`'s TypeScript
+  SQLite scanner only covers `packages/app-domain/src/document-projectors`
+  (its legacy `packages/client-sdk/src/data/sqlite/schema` path was removed in
+  the Rust cutover). Read `generated/database/sqlite.json` and the canonical
+  Rust schema tables under
+  `packages/core/crates/tearleads-client/src/schema/tables/` for the complete
+  client census.
 - Canary budget ceilings and, with `--canaries`, measured-vs-ceiling drift.
 
 Supplement the automated census with a manual **Mechanisms** tally: position

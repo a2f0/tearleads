@@ -31,6 +31,22 @@ function managedSkillNames(): Set<string> {
   return names;
 }
 
+function parseSkillFrontmatter(path: string): {
+  name?: unknown;
+  description?: unknown;
+} {
+  const content = readFileSync(path, "utf8");
+  const match = /^---\n([\s\S]*?)\n---\n/.exec(content);
+  if (!match?.[1]) {
+    throw new Error(`Missing YAML frontmatter in ${path}`);
+  }
+  const parsed = Bun.YAML.parse(match[1]);
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error(`Frontmatter in ${path} must parse as a YAML mapping`);
+  }
+  return parsed as { name?: unknown; description?: unknown };
+}
+
 test("every skill directory exists in both .agents/skills and .claude/skills", () => {
   expect(skillNames(".agents")).toEqual(skillNames(".claude"));
 });
@@ -55,5 +71,22 @@ test("every repo-owned skill matches byte-for-byte between .agents/skills and .c
         expect(actual.equals(expected), `${skill}/${file}`).toBe(true);
       }
     }
+  }
+});
+
+test("every repo-owned SKILL.md has valid YAML frontmatter with name and description", () => {
+  const managed = managedSkillNames();
+  const repoOwned = skillNames(".claude").filter((name) => !managed.has(name));
+  expect(repoOwned.length).toBeGreaterThan(0);
+
+  for (const skill of repoOwned) {
+    const path = `${root}/.claude/skills/${skill}/SKILL.md`;
+    const frontmatter = parseSkillFrontmatter(path);
+    expect(frontmatter.name, skill).toBe(skill);
+    expect(typeof frontmatter.description, skill).toBe("string");
+    expect(
+      (frontmatter.description as string).trim().length,
+      skill,
+    ).toBeGreaterThan(0);
   }
 });
