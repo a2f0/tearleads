@@ -13,7 +13,7 @@ import {
   type TransparencyMonitorEntryResponse,
   type TransparencyTileResponse,
 } from "@tearleads/validators/response";
-import { and, asc, eq, gte, lt, or } from "drizzle-orm";
+import { and, asc, eq, gte, lt } from "drizzle-orm";
 import {
   resolveTransparencyMonitorScope,
   TransparencyMonitorPolicyIntegrityError,
@@ -24,11 +24,9 @@ import {
   committedTileWidth,
   requiredTilesForConsistencyProof,
   requiredTilesForInclusionProof,
-  type StoredTransparencyTile,
   sliceTileHashesHex,
-  type TransparencyTileCoordinate,
-  tileCoordinateKey,
 } from "./tileEngine";
+import { loadTransparencyTilesByCoordinates } from "./tileStore";
 
 const DEFAULT_TRANSPARENCY_ENTRIES_LIMIT = 64;
 
@@ -52,37 +50,6 @@ async function loadReadableLog(db: ApiDatabase, logId: string) {
     throw new TransparencyLogError("Transparency log not found", 404);
   }
   return { ...row, status: row.status };
-}
-
-async function loadTilesByCoordinates(
-  db: ApiDatabase,
-  logId: string,
-  coords: readonly TransparencyTileCoordinate[],
-): Promise<Map<string, StoredTransparencyTile>> {
-  const result = new Map<string, StoredTransparencyTile>();
-  if (coords.length === 0) {
-    return result;
-  }
-  const tileFilters = coords.map((coord) =>
-    and(
-      eq(transparencyLogTiles.tileLevel, coord.tileLevel),
-      eq(transparencyLogTiles.tileIndex, coord.tileIndex),
-    ),
-  );
-  const rows = await db
-    .select({
-      hashesHex: transparencyLogTiles.hashesHex,
-      tileIndex: transparencyLogTiles.tileIndex,
-      tileLevel: transparencyLogTiles.tileLevel,
-      tileWidth: transparencyLogTiles.tileWidth,
-    })
-    .from(transparencyLogTiles)
-    .where(and(eq(transparencyLogTiles.logId, logId), or(...tileFilters)));
-
-  for (const row of rows) {
-    result.set(tileCoordinateKey(row), row);
-  }
-  return result;
 }
 
 export async function runGetTransparencyCheckpointWorkflow(
@@ -268,7 +235,11 @@ export async function runGetTransparencyInclusionProofWorkflow(
     leafIndex,
     input.treeSize,
   );
-  const tiles = await loadTilesByCoordinates(db, log.logId, requiredCoords);
+  const tiles = await loadTransparencyTilesByCoordinates(
+    db,
+    log.logId,
+    requiredCoords,
+  );
   let auditPath: string[];
   try {
     auditPath = buildInclusionProofFromTiles(leafIndex, input.treeSize, tiles);
@@ -304,7 +275,11 @@ export async function runGetTransparencyConsistencyProofWorkflow(
     input.first,
     input.second,
   );
-  const tiles = await loadTilesByCoordinates(db, log.logId, requiredCoords);
+  const tiles = await loadTransparencyTilesByCoordinates(
+    db,
+    log.logId,
+    requiredCoords,
+  );
   let nodeHashes: string[];
   try {
     nodeHashes = buildConsistencyProofFromTiles(

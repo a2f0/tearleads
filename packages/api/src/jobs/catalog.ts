@@ -88,6 +88,27 @@ export const SCHEDULED_JOBS = [
       },
     ],
   },
+  {
+    id: "transparency-witnessing",
+    name: "Transparency witnessing",
+    description:
+      "Drains queued transparency leaves, signs committed log frontiers outside the sequencer lock, and refreshes C2SP witness cosignatures.",
+    cron: "*/2 * * * *",
+    steps: [
+      {
+        name: "sequenceAndSign",
+        label: "Sequence and sign",
+        description:
+          "Drains pending transparency leaves in pending_seq order and recovers or signs any unsigned committed frontier.",
+      },
+      {
+        name: "witnessCheckpoints",
+        label: "Witness checkpoints",
+        description:
+          "Submits signed transparency checkpoints to configured C2SP witnesses, verifies quorum cosignatures, and refreshes quiet logs.",
+      },
+    ],
+  },
 ] as const satisfies readonly ScheduledJob[];
 
 type CatalogJob = (typeof SCHEDULED_JOBS)[number];

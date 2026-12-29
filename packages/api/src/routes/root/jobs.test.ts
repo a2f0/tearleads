@@ -145,8 +145,18 @@ test("the job list shows each schedule, latest run, and health, and is audited",
   expect(body.jobs.map((job) => job.id)).toEqual([
     "billing-maintenance",
     "storage-maintenance",
+    "transparency-witnessing",
   ]);
-  const [billing, storage] = body.jobs;
+  const [billing, storage, transparency] = body.jobs;
+  expect(transparency?.schedule).toMatchObject({
+    cron: "*/2 * * * *",
+    description: "Every 2 minutes",
+    timezone: "UTC",
+  });
+  expect(transparency?.steps.map((step) => step.name)).toEqual([
+    "sequenceAndSign",
+    "witnessCheckpoints",
+  ]);
   expect(billing?.schedule).toMatchObject({
     cron: "* * * * *",
     description: "Every minute",
