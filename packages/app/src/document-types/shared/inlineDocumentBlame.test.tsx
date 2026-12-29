@@ -11,6 +11,7 @@ import {
 } from "../../stores/documents/DocumentsProvider";
 import { DriverLicenseFields } from "../drivers-license/DriverLicense";
 import { NoteEditorFields } from "../note/NoteEditorFields";
+import { SuppressDocumentFind } from "./find/DocumentFindScope";
 import {
   StructuredDocument,
   StructuredDocumentReadFields,
@@ -235,37 +236,37 @@ describe("inline document blame toggles", () => {
     });
   });
 
+  const BASE_NOTE_PROPS = {
+    attachments: [],
+    attachmentStatusBySlotId: {},
+    attachmentStorageKeyBySlotId: {},
+    canAttach: false,
+    dragActive: false,
+    fileInputRef: { current: null },
+    handleDownloadAttachment: () => undefined,
+    handleDragEnter: () => undefined,
+    handleDragLeave: () => undefined,
+    handleDragOver: () => undefined,
+    handleDrop: () => undefined,
+    handleRemoveAttachment: () => undefined,
+    handleSelectedFiles: () => undefined,
+    imageUrlBySlotId: {},
+    ready: true,
+    setText: () => undefined,
+    syncing: false,
+  } as const;
+
   test("NoteEditorFields toggles inline blame prose view and restores editor on close", async () => {
     const { client } = createFakeBlameEngineClient();
     mockEngineClient(client);
-    const view = render(
-      <DocumentLocalIdContext.Provider value="doc-note-1">
-        <WindowMenuProvider>
-          <WindowToolBar />
-          <NoteEditorFields
-            attachments={[]}
-            attachmentStatusBySlotId={{}}
-            attachmentStorageKeyBySlotId={{}}
-            canAttach={false}
-            dragActive={false}
-            fileInputId="note-file-input"
-            fileInputRef={{ current: null }}
-            handleDownloadAttachment={() => undefined}
-            handleDragEnter={() => undefined}
-            handleDragLeave={() => undefined}
-            handleDragOver={() => undefined}
-            handleDrop={() => undefined}
-            handleRemoveAttachment={() => undefined}
-            handleSelectedFiles={() => undefined}
-            imageUrlBySlotId={{}}
-            ready
-            readOnly={false}
-            setText={() => undefined}
-            syncing={false}
-            text="Hello"
-          />
-        </WindowMenuProvider>
-      </DocumentLocalIdContext.Provider>,
+    const view = renderBlamePane(
+      "doc-note-1",
+      <NoteEditorFields
+        {...BASE_NOTE_PROPS}
+        fileInputId="note-file-input"
+        readOnly={false}
+        text="Hello"
+      />,
     );
 
     expect(view.getByRole("textbox")).toBeTruthy();
@@ -338,6 +339,36 @@ describe("inline document blame toggles", () => {
     expect(
       directHistoryView.queryByRole("button", { name: "Show Blame" }),
     ).toBeNull();
+    expect(dispatched).toEqual([]);
+  });
+
+  test("suppresses Show Blame on multiple embedded note previews inside SuppressDocumentFind", () => {
+    const { client, dispatched } = createFakeBlameEngineClient();
+    mockEngineClient(client);
+    const view = render(
+      <WindowMenuProvider>
+        <WindowToolBar />
+        <SuppressDocumentFind>
+          <DocumentLocalIdContext.Provider value="doc-note-a">
+            <NoteEditorFields
+              {...BASE_NOTE_PROPS}
+              fileInputId="note-file-a"
+              readOnly
+              text="First preview"
+            />
+          </DocumentLocalIdContext.Provider>
+          <DocumentLocalIdContext.Provider value="doc-note-b">
+            <NoteEditorFields
+              {...BASE_NOTE_PROPS}
+              fileInputId="note-file-b"
+              readOnly
+              text="Second preview"
+            />
+          </DocumentLocalIdContext.Provider>
+        </SuppressDocumentFind>
+      </WindowMenuProvider>,
+    );
+    expect(view.queryAllByRole("button", { name: "Show Blame" })).toEqual([]);
     expect(dispatched).toEqual([]);
   });
 });

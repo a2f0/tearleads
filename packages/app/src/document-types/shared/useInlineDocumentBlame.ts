@@ -18,6 +18,7 @@ import {
   DocumentLocalIdContext,
 } from "../../stores/documents/DocumentsProvider";
 import { useDocumentRowPlace } from "./DocumentRowPlace";
+import { useDocumentFindSuppressed } from "./find/DocumentFindScope";
 import {
   INITIAL_INLINE_BLAME_STATE,
   type InlineBlameEvent,
@@ -90,7 +91,8 @@ export function useInlineDocumentBlame(params: {
   const engineSlice = useContext(DocumentEngineSliceContext);
   const isHistorical = useContext(DocumentIsHistoricalContext);
   const historyView = useContext(DocumentHistoryViewContext);
-  const isHistoricalView = isHistorical || historyView !== null;
+  const suppressed = useDocumentFindSuppressed();
+  const isSuppressed = isHistorical || historyView !== null || suppressed;
   const engineClient = useIdentityEngineClient();
   const { isRowShown } = useDocumentRowPlace();
   const [state, dispatch] = useReducer(
@@ -128,26 +130,26 @@ export function useInlineDocumentBlame(params: {
   }, [activeDocument, localId, versionVector]);
 
   useEffect(() => {
-    if (isHistoricalView) {
+    if (isSuppressed) {
       dispatch({ type: "closed" });
     }
-  }, [isHistoricalView]);
+  }, [isSuppressed]);
 
   useFetchInlineBlame(
     engineClient,
-    isHistoricalView ? null : localId,
+    isSuppressed ? null : localId,
     state,
     dispatch,
   );
 
-  const isOpen = !isHistoricalView && state.status !== "off";
+  const isOpen = !isSuppressed && state.status !== "off";
   const toggle = useCallback(() => dispatch({ type: "toggled" }), []);
   const close = useCallback(() => dispatch({ type: "closed" }), []);
 
   const canShowAction =
     enabled &&
     !isRowShown &&
-    !isHistoricalView &&
+    !isSuppressed &&
     Boolean(localId) &&
     engineClient !== null;
   const action = useMemo(

@@ -8,9 +8,9 @@ import {
 const DocumentFindSuppressedContext = createContext(false);
 
 /**
- * Suppresses in-document Find shortcuts and toolbar actions for embedded
- * read-only previews (such as `ContainerNotes` rendering up to five note cards
- * in a single pane).
+ * Suppresses in-document Find shortcuts and per-document toolbar actions (Find
+ * and inline Blame) for embedded read-only previews (such as `ContainerNotes`
+ * rendering up to five note cards in a single pane).
  */
 export function SuppressDocumentFind({ children }: PropsWithChildren) {
   return (
