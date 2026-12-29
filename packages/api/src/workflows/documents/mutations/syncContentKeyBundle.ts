@@ -15,6 +15,7 @@ import {
   requireAndRefreshCurrentDocumentContentKeyBundle,
   storeDocumentContentKeyBundleInTransaction,
 } from "../../../access/write/documentContentKeyStore";
+import { enqueueDocumentContentKeyBundleTransparencyLeaf } from "../../transparency/activeLog";
 import { toStoredContentKeyBundleInput } from "./shared/records";
 
 interface ResolvedSyncContentKeyBundle {
@@ -51,34 +52,39 @@ export async function resolveSyncContentKeyBundle(input: {
   readonly userId?: string | undefined;
 }): Promise<ResolvedSyncContentKeyBundle> {
   if (input.request.contentKeyBundle) {
+    const contentKeyBundle = await storeDocumentContentKeyBundleInTransaction(
+      {
+        ...toStoredContentKeyBundleInput(
+          input.documentId,
+          input.request.contentKeyBundle,
+          input.userId
+            ? {
+                actorUserId: input.userId,
+                executor: input.executor,
+                ...(input.request.authorizingContainerPathRefs?.length
+                  ? {
+                      expectedAuthorizingManifestHashes:
+                        input.request.authorizingContainerPathRefs.flatMap(
+                          (path) => path.map((ref) => ref.manifestHash),
+                        ),
+                    }
+                  : {}),
+              }
+            : undefined,
+        ),
+        resolvedTargets: input.lockedTargets,
+        carried: input.createdBundle
+          ? { bundle: input.createdBundle, kind: "created" }
+          : { kind: "none" },
+      },
+      input.executor,
+    );
+    await enqueueDocumentContentKeyBundleTransparencyLeaf(
+      input.executor,
+      contentKeyBundle,
+    );
     return {
-      contentKeyBundle: await storeDocumentContentKeyBundleInTransaction(
-        {
-          ...toStoredContentKeyBundleInput(
-            input.documentId,
-            input.request.contentKeyBundle,
-            input.userId
-              ? {
-                  actorUserId: input.userId,
-                  executor: input.executor,
-                  ...(input.request.authorizingContainerPathRefs?.length
-                    ? {
-                        expectedAuthorizingManifestHashes:
-                          input.request.authorizingContainerPathRefs.flatMap(
-                            (path) => path.map((ref) => ref.manifestHash),
-                          ),
-                      }
-                    : {}),
-                }
-              : undefined,
-          ),
-          resolvedTargets: input.lockedTargets,
-          carried: input.createdBundle
-            ? { bundle: input.createdBundle, kind: "created" }
-            : { kind: "none" },
-        },
-        input.executor,
-      ),
+      contentKeyBundle,
       servedStaleBundle: false,
     };
   }

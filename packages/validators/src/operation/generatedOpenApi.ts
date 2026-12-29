@@ -5775,6 +5775,35 @@ export type components = {
             initialUserDeviceState: components["schemas"]["CommitUserDeviceStateRequest"];
             organizationId: string;
             rootContainerId: string;
+            /** @description Optional root-signed proof-of-possession statement stored on the user identity and queued into the transparency log. */
+            rootIdentityPop?: {
+                /** @description SHA-256 identity-link v1 commitment binding `identityTrustDomain`, `userId`, and both root public keys. */
+                identityBundleFingerprint: string;
+                /** @description Canonical deployment identity trust domain bound into `identityBundleFingerprint`. */
+                identityTrustDomain: string;
+                /** @description SHA-256 fingerprint of the root identity's ML-KEM-1024 recovery key. */
+                rootRecoveryKeyFingerprint: string;
+                /** @description SHA-256 fingerprint of the root identity's ML-DSA-87 signing key. */
+                rootSigningKeyFingerprint: string;
+                /** @description Base64 ML-DSA-87 signature by the root signing key over the canonical `root_identity_pop` payload. */
+                signature: string;
+                /** @description Canonical UTC ISO-8601 signing timestamp. */
+                signedAt: string;
+                /**
+                 * @description Signing suite (`ml-dsa87-root-identity-pop-v1`).
+                 * @constant
+                 */
+                suite: "ml-dsa87-root-identity-pop-v1";
+                /** @description Registered user id committed into the proof of possession. */
+                userId: string;
+                /**
+                 * @description Wire format version (`1`).
+                 * @constant
+                 */
+                version: 1;
+            } & {
+                [key: string]: unknown;
+            };
             /** @description Base64 ML-DSA-87 public key that signs the identity's events and sign-in challenges. */
             signingPublicKey: string;
             userId: string;
@@ -7138,6 +7167,35 @@ export type components = {
             encapsulationKeyFingerprint: string;
             /** @description Base64 ML-KEM-1024 public key. */
             encapsulationPublicKey: string;
+            /** @description Root-signed proof-of-possession statement submitted at registration, when present. */
+            rootIdentityPop?: {
+                /** @description SHA-256 identity-link v1 commitment binding `identityTrustDomain`, `userId`, and both root public keys. */
+                identityBundleFingerprint: string;
+                /** @description Canonical deployment identity trust domain bound into `identityBundleFingerprint`. */
+                identityTrustDomain: string;
+                /** @description SHA-256 fingerprint of the root identity's ML-KEM-1024 recovery key. */
+                rootRecoveryKeyFingerprint: string;
+                /** @description SHA-256 fingerprint of the root identity's ML-DSA-87 signing key. */
+                rootSigningKeyFingerprint: string;
+                /** @description Base64 ML-DSA-87 signature by the root signing key over the canonical `root_identity_pop` payload. */
+                signature: string;
+                /** @description Canonical UTC ISO-8601 signing timestamp. */
+                signedAt: string;
+                /**
+                 * @description Signing suite (`ml-dsa87-root-identity-pop-v1`).
+                 * @constant
+                 */
+                suite: "ml-dsa87-root-identity-pop-v1";
+                /** @description Registered user id committed into the proof of possession. */
+                userId: string;
+                /**
+                 * @description Wire format version (`1`).
+                 * @constant
+                 */
+                version: 1;
+            } & {
+                [key: string]: unknown;
+            };
             /** @description SHA-256 fingerprint of `signingPublicKey`. */
             signingKeyFingerprint: string;
             /** @description Base64 ML-DSA-87 public key. */

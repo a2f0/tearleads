@@ -241,7 +241,8 @@ test("a create stores its first bundle without re-reading what it wrote", async 
     { fixture: plainFixture, stored: plain },
     { fixture: createFixture, stored: created },
   ]) {
-    const { currentTargets, ...bundle } = stored.result;
+    const { currentTargets, epochCreated, ...bundle } = stored.result;
+    expect(epochCreated).toBe(true);
     expect(currentTargets).toEqual(stored.targets);
     expect(bundle.targets).toEqual(targetEnvelopes(stored.targets));
     // The returned bundle is the one a read of the stored rows builds.
@@ -318,7 +319,8 @@ for (const asCreate of [false, true]) {
     // Targets added to an epoch row that was already there are read back
     // with the rest, so their insert returns nothing.
     expect(targetInsertsReturning(queries)).toEqual([false]);
-    const { currentTargets: _targets, ...bundle } = stored.result;
+    const { currentTargets: _targets, epochCreated, ...bundle } = stored.result;
+    expect(epochCreated).toBe(false);
     expect(bundle.linkSetManifestHash).toBe(stored.targets.linkSetManifestHash);
     expect(bundle.targetHash).toBe(stored.targets.documentKeyTargetHash);
     expect(bundle.targets).toEqual(targetEnvelopes(stored.targets));
@@ -403,7 +405,8 @@ for (const asCreate of [false, true]) {
         },
       }),
     );
-    const { currentTargets: _targets, ...bundle } = stored.result;
+    const { currentTargets: _targets, epochCreated, ...bundle } = stored.result;
+    expect(epochCreated).toBe(true);
     expect(bundle.contentKeyEpoch).toBe(2);
     expect(await storedEpochs(rotated.documentId)).toEqual([
       { contentKeyEpoch: 1 },

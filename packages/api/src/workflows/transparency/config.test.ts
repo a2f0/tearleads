@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { generateSigningKeyPair } from "@tearleads/crypto";
+import { C2SP_ED25519_SIG_TYPE, computeC2spKeyId } from "./c2spNote";
 import {
   parseTransparencySigningConfigJson,
   parseTransparencyWitnessConfigJson,
+  validateTransparencyEnvConfig,
   validateTransparencyWitnessPolicy,
 } from "./config";
 import { createTestWitnessTarget } from "./sequencerWitness.testFixtures";
@@ -110,6 +112,26 @@ describe("transparency signing and witness policy config validation", () => {
       ),
     ).toThrow("reused across witnessIds");
 
+    // Witness policy referencing a logId with no signing entry is refused.
+    expect(() =>
+      validateTransparencyEnvConfig({
+        TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([
+          {
+            logId: "transparency.tearleads.com/v1/prod",
+            mlDsa87SeedBase64: Buffer.alloc(32, 0x11).toString("base64"),
+          },
+        ]),
+        TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify([
+          {
+            logId: "transparency.tearleads.com/v1/typo",
+            maxColludingFaults: 0,
+            requiredWitnesses: 1,
+            witnesses: [{ submissionUrl: "https://w1.cfg/v1", vkey: w1.vkey }],
+          },
+        ]),
+      }),
+    ).toThrow("no matching entry");
+
     // Non-loopback plaintext http:// URL is refused; vkey format works on https://.
     expect(() =>
       parseTransparencyWitnessConfigJson(
@@ -125,6 +147,33 @@ describe("transparency signing and witness policy config validation", () => {
         ]),
       ),
     ).toThrow("https://");
+
+    // A C2SP log Ed25519 vkey (0x01) is refused as a witness vkey (requires 0x04).
+    const logKeyIdHex = Buffer.from(
+      computeC2spKeyId(
+        "w1.cfg/v1",
+        C2SP_ED25519_SIG_TYPE,
+        w1.target.ed25519PublicKey,
+      ),
+    ).toString("hex");
+    const logSigTypeVkey = `w1.cfg/v1+${logKeyIdHex}+${Buffer.concat([
+      Buffer.from([C2SP_ED25519_SIG_TYPE]),
+      Buffer.from(w1.target.ed25519PublicKey),
+    ]).toString("base64")}`;
+    expect(() =>
+      parseTransparencyWitnessConfigJson(
+        JSON.stringify([
+          {
+            logId: "transparency.tearleads.com/v1/staging",
+            maxColludingFaults: 0,
+            requiredWitnesses: 1,
+            witnesses: [
+              { submissionUrl: "https://w1.cfg/v1", vkey: logSigTypeVkey },
+            ],
+          },
+        ]),
+      ),
+    ).toThrow("0x04");
 
     const parsedValid = parseTransparencyWitnessConfigJson(
       JSON.stringify([

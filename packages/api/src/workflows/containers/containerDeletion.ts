@@ -20,6 +20,7 @@ import {
   appendOrganizationReadModelChangeInTransaction,
   lockOrganizationReadModelHeadForUpdateInTransaction,
 } from "../organizations/readModelChanges";
+import { enqueueContainerDeletePurgeProofLeaves } from "../transparency/activeLog";
 import { userIdsByContainerPath } from "./containerPathUsers";
 
 type DeleteContainerStatus = 400 | 403 | 404 | 409;
@@ -238,12 +239,13 @@ export async function lockContainerDeletion(
  * the locks of `lockContainerDeletion` and found the user an admin of.
  */
 export async function commitContainerDeletion(input: {
+  readonly eventHash: string;
   readonly executor: DatabaseTransaction;
   readonly storeEvent: () => Promise<void>;
   readonly userId: string;
   readonly verifiedPath: readonly VerifiedContainerAccessManifest[];
 }): Promise<DeleteContainerOutcome> {
-  const { executor, storeEvent, userId, verifiedPath } = input;
+  const { eventHash, executor, storeEvent, userId, verifiedPath } = input;
   const target = verifiedPath.at(-1);
   if (!target) {
     throw new DeleteContainerError("Container not found", 404);
@@ -275,6 +277,13 @@ export async function commitContainerDeletion(input: {
   // container is genuinely gone; any failure rolls the transaction back.
   await deleteLeafContainerRow({ containerId, executor, metadataDocumentId });
   await storeEvent();
+  await enqueueContainerDeletePurgeProofLeaves(executor, {
+    containerId,
+    containerManifestHash: target.manifestHash,
+    eventHash,
+    metadataDocumentId,
+    organizationId,
+  });
   await teardownContainerMetadataDocument({
     containerId,
     documentId: metadataDocumentId,

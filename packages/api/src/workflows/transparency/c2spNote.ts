@@ -1,5 +1,10 @@
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey } from "node:crypto";
 import type { TransparencyStoredCheckpoint } from "@tearleads/api-shared/schema";
+
+const ED25519_PKCS8_PREFIX = Buffer.from(
+  "302e020100300506032b657004220420",
+  "hex",
+);
 
 export const C2SP_ED25519_SIG_TYPE = 0x01;
 export const C2SP_COSIGNATURE_V1_SIG_TYPE = 0x04;
@@ -238,6 +243,46 @@ export function buildC2spAddCheckpointRequestBody(
     lines.push(Buffer.from(hex, "hex").toString("base64"));
   }
   return `${lines.join("\n")}\n\n${c2spSignedNote}`;
+}
+
+/**
+ * Derives the C2SP `0x01` Ed25519 verifier key (`<logId>+<keyIdHex>+<base64>`)
+ * and 32-byte raw public key from a 32-byte RFC 8032 Ed25519 seed.
+ */
+export function deriveC2spLogVkeyFromSeed(
+  logId: string,
+  c2spEd25519Seed: Uint8Array,
+): { readonly c2spLogVkey: string; readonly publicKey: Uint8Array } {
+  if (!isValidC2spOrigin(logId)) {
+    throw new Error("C2SP logId is invalid");
+  }
+  if (c2spEd25519Seed.byteLength !== ED25519_PUBLIC_KEY_BYTES) {
+    throw new RangeError("C2SP Ed25519 seed must be 32 bytes");
+  }
+  const privateKey = createPrivateKey({
+    format: "der",
+    key: Buffer.concat([ED25519_PKCS8_PREFIX, Buffer.from(c2spEd25519Seed)]),
+    type: "pkcs8",
+  });
+  const jwk = privateKey.export({ format: "jwk" });
+  if (typeof jwk.x !== "string") {
+    throw new Error("Failed to derive Ed25519 public key from C2SP seed");
+  }
+  const publicKey = new Uint8Array(Buffer.from(jwk.x, "base64url"));
+  if (publicKey.byteLength !== ED25519_PUBLIC_KEY_BYTES) {
+    throw new Error("Derived C2SP Ed25519 public key has unexpected length");
+  }
+  const keyIdHex = Buffer.from(
+    computeC2spKeyId(logId, C2SP_ED25519_SIG_TYPE, publicKey),
+  ).toString("hex");
+  const material = Buffer.concat([
+    Buffer.from([C2SP_ED25519_SIG_TYPE]),
+    Buffer.from(publicKey),
+  ]).toString("base64");
+  return {
+    c2spLogVkey: `${logId}+${keyIdHex}+${material}`,
+    publicKey,
+  };
 }
 
 /**

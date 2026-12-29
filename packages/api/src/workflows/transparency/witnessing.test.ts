@@ -253,12 +253,20 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
     const w3 = createTestWitnessTarget("w3.refuse/v1", 0x83);
     const w4 = createTestWitnessTarget("w4.refuse/v1", 0x84);
     const w5 = createTestWitnessTarget("w5.refuse/v1", 0x85);
+    const w6 = createTestWitnessTarget("w6.refuse/v1", 0x86);
     const policy: TransparencyLogWitnessPolicyConfig = {
       logId: provisioned.logId,
       maxColludingFaults: 1,
       requestTimeoutMs: 5_000,
       requiredWitnesses: 4,
-      witnesses: [w1.target, w2.target, w3.target, w4.target, w5.target],
+      witnesses: [
+        w1.target,
+        w2.target,
+        w3.target,
+        w4.target,
+        w5.target,
+        w6.target,
+      ],
     };
 
     const now = new Date("2026-12-29T12:05:00.000Z");
@@ -266,9 +274,17 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
     let w4Calls = 0;
     let streamCancelled = false;
     let streamChunksEmitted = 0;
+    const redirectModes: Array<string | undefined> = [];
 
-    const hostileFetch = wrapWorkersFetch(async (url) => {
+    const hostileFetch = wrapWorkersFetch(async (url, init) => {
+      redirectModes.push(init.redirect);
       const host = new URL(url).host;
+      if (host === "w6.refuse") {
+        return new Response(null, {
+          headers: { location: "https://evil.redirect.example/add-checkpoint" },
+          status: 302,
+        });
+      }
       if (host === "w1.refuse") {
         // Stale timestamp past -MAX_CLOCK_SKEW_SECONDS (301s old).
         return cosignWitnessResponse({
@@ -326,10 +342,16 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
       status: "quorum_failed",
       verifiedCount: 0,
     });
+    expect(redirectModes.every((mode) => mode === "manual")).toBe(true);
     if (outcome.status !== "quorum_failed") {
       throw new Error("expected quorum_failed outcome");
     }
-    expect(outcome.witnessFailures).toHaveLength(5);
+    expect(outcome.witnessFailures).toHaveLength(6);
+    expect(
+      outcome.witnessFailures.some(
+        (f) => f.witnessId === "w6.refuse/v1" && f.reason.includes("302"),
+      ),
+    ).toBe(true);
     expect(w4Calls).toBe(1);
     expect(streamCancelled).toBe(true);
     expect(streamChunksEmitted).toBeLessThanOrEqual(4);

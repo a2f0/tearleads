@@ -21,6 +21,7 @@ export function fixture(tier: "prod" | "staging" = "prod") {
     PATH: `${bin}:/usr/bin:/bin`,
     TMPDIR: root,
     SOFT_RESET_FIXTURE: root,
+    SOFT_RESET_FIXTURE_API_DIR: join(import.meta.dir, "../../../packages/api"),
     LANG: "en_US.UTF-8",
   };
   for (const path of [home, repo, bin]) mkdirSync(path);
@@ -86,6 +87,12 @@ load_secrets_env() {
   export PLANETSCALE_SERVICE_TOKEN_ID=fixture PLANETSCALE_SERVICE_TOKEN=fixture
   export DOCUMENT_SYNC_CURSOR_HMAC_KEY=12345678901234567890123456789012
   export BLOB_GC_HEALTHCHECK_URL=https://example.test/health
+  if [ -e "$SOFT_RESET_FIXTURE/reused-transparency-log" ]; then
+    export TRANSPARENCY_ACTIVE_LOG_ID=transparency.example.test/v1/prod
+  fi
+  if [ -e "$SOFT_RESET_FIXTURE/missing-transparency-signing" ]; then
+    export TRANSPARENCY_ACTIVE_LOG_ID=transparency.example.test/v1/fresh
+  fi
 }
 _source_optional_env_file() { :; }
 validate_tf_state_env() { :; }

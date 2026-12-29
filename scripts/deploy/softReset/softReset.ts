@@ -30,19 +30,44 @@ import {
 import { DescendantCleanupError } from "./softResetProcess";
 import type { InterruptPolicy } from "./softResetProcessState";
 import { ResetRun, refuseOverrides } from "./softResetRuntime";
+import { assertTransparencyLogIdNotReused } from "./softResetTransparencyChecks";
 
 function parseCredentialsIdentity(output: string): Identity {
-  const { account, organization, domain } = parse(output);
+  const { account, organization, domain, transparencyActiveLogId } =
+    parse(output);
   if (
     typeof account !== "string" ||
     !account ||
     typeof organization !== "string" ||
     !organization ||
     typeof domain !== "string" ||
-    !domain
+    !domain ||
+    (transparencyActiveLogId !== undefined &&
+      (typeof transparencyActiveLogId !== "string" || !transparencyActiveLogId))
   )
     throw new Error("Missing configured resource identity.");
-  return { account, organization, domain };
+  return {
+    account,
+    organization,
+    domain,
+    ...(transparencyActiveLogId ? { transparencyActiveLogId } : {}),
+  };
+}
+
+async function verifyDataAccess(
+  run: ResetRun,
+  before: Awaited<ReturnType<typeof inventory>>,
+  identity: Identity,
+) {
+  await databaseCheck(run, before.connection, "reachable");
+  if (identity.transparencyActiveLogId) {
+    await assertTransparencyLogIdNotReused(
+      run,
+      before.connection,
+      identity.transparencyActiveLogId,
+    );
+  }
+  await emptyBucket(run, before.storage, false);
 }
 
 async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
@@ -110,10 +135,7 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
   await run.step("drift-storage", () =>
     savedPlan(run, identity, "storage", "no-op"),
   );
-  await run.step("data-access", async () => {
-    await databaseCheck(run, before.connection, "reachable");
-    await emptyBucket(run, before.storage, false);
-  });
+  await run.step("data-access", () => verifyDataAccess(run, before, identity));
   const postgres = await run.step("plan-destroy-postgres", () =>
     savedPlan(run, identity, "postgres", "delete"),
   );

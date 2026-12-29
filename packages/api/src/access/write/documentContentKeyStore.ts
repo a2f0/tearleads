@@ -5,5 +5,8 @@ export {
   storeDocumentContentKeyBundle,
   storeDocumentContentKeyBundleInTransaction,
 } from "../shared/internal/documentContentKeyStore";
-export { DocumentContentKeyBundleError } from "../shared/internal/documentContentKeyTargets";
+export {
+  DocumentContentKeyBundleError,
+  type StoredDocumentContentKeyBundleWithTargets,
+} from "../shared/internal/documentContentKeyTargets";
 export { storeDocumentContentWriteHeader } from "../shared/internal/documentContentWriteHeaderStore";

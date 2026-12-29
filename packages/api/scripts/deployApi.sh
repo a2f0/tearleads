@@ -5,9 +5,12 @@
 #   1. Read the tier's Hyperdrive, migration, and blob storage outputs
 #   2. Build the Worker and upload its matching source map to Sentry
 #   3. Run database migrations with the migration login
-#   4. Sync the Worker's secrets from those outputs and the tier secrets
-#   5. Publish that exact Worker with its Hyperdrive binding
-#   6. Remove stale Worker secrets after the new code is live
+#   4. Provision or verify the active transparency log row when configured
+#   5. Sync the Worker's secrets from those outputs and the tier secrets
+#   6. Publish that exact Worker with its Hyperdrive binding
+#   7. Remove stale Worker secrets after the new code is live
+#   8. On TRANSPARENCY_ACTIVE_LOG_ID_RESET=1 opt-out, drain and freeze active
+#      transparency log rows after TRANSPARENCY_ACTIVE_LOG_ID has been deleted
 #
 # Migrations precede the Worker so the schema is never behind the code that
 # reads it; the previous Worker keeps serving during the migration, so each
@@ -81,6 +84,16 @@ fi
   import { readBillingReturnOrigins } from "./src/billing/returnOrigins";
   readBillingReturnOrigins({ ...process.env, NODE_ENV: "production" });
 ')
+if [[ -n "${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}${TRANSPARENCY_WITNESS_CONFIG_JSON:-}${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
+  (cd "$API_DIR" &&
+    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" \
+    TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
+    TRANSPARENCY_ACTIVE_LOG_ID="${TRANSPARENCY_ACTIVE_LOG_ID:-}" \
+    bun -e '
+      import { validateTransparencyEnvConfig } from "./src/workflows/transparency/configValidation";
+      validateTransparencyEnvConfig(process.env);
+    ')
+fi
 
 # The cursor HMAC key is generated once per tier and kept beside the other
 # tier secrets; rotating it re-verifies every object's history once.
@@ -138,18 +151,36 @@ sed "s/HYPERDRIVE_ID_$TIER/$HYPERDRIVE_ID/g" "$API_DIR/wrangler.jsonc" >"$DEPLOY
 # the database or a tier whose API Worker was never published.
 WORKER_SECRET_NAMES_LOADED=0
 WORKER_SECRET_NAMES=""
-if [[ -z "${TWO_FACTOR_SECRET_KEY:-}" ]]; then
-  if [[ "${TWO_FACTOR_SECRET_KEY_RESET:-}" != 1 ]]; then
+
+# Refuses to proceed when a managed Worker secret is absent from worker.env
+# unless its explicit reset flag is set, reusing one `wrangler secret list`.
+guard_held_worker_secret() {
+  local secret_name="$1"
+  local reset_flag="$2"
+  local list_hint="$3"
+  local held_error="$4"
+  if [[ -n "${!secret_name:-}" || "${!reset_flag:-}" == 1 ]]; then
+    return 0
+  fi
+  if [[ "$WORKER_SECRET_NAMES_LOADED" -eq 0 ]]; then
     if ! WORKER_SECRET_NAMES="$(cd "$API_DIR" && bunx --no-install wrangler secret list --env "$TIER" --config "$DEPLOY_CONFIG" --format json | jq -r '.[].name')"; then
-      echo "ERROR: Could not list the $TIER Worker's secrets to confirm it holds no TWO_FACTOR_SECRET_KEY. If its API Worker was never published, rerun with TWO_FACTOR_SECRET_KEY_RESET=1." >&2
+      echo "ERROR: Could not list the $TIER Worker's secrets to confirm it holds no $secret_name. $list_hint" >&2
       exit 1
     fi
     WORKER_SECRET_NAMES_LOADED=1
-    if grep -Fqx TWO_FACTOR_SECRET_KEY <<<"$WORKER_SECRET_NAMES"; then
-      echo "ERROR: The $TIER Worker holds a TWO_FACTOR_SECRET_KEY that $WORKER_ENV_FILE lacks. Restore that file: a new key would leave every enrolled authenticator and recovery code unusable. Only a reset that wipes the database may rerun with TWO_FACTOR_SECRET_KEY_RESET=1." >&2
-      exit 1
-    fi
   fi
+  if grep -Fqx "$secret_name" <<<"$WORKER_SECRET_NAMES"; then
+    echo "ERROR: The $TIER Worker holds a $secret_name that $WORKER_ENV_FILE lacks. $held_error" >&2
+    exit 1
+  fi
+}
+
+if [[ -z "${TWO_FACTOR_SECRET_KEY:-}" ]]; then
+  guard_held_worker_secret \
+    TWO_FACTOR_SECRET_KEY \
+    TWO_FACTOR_SECRET_KEY_RESET \
+    "If its API Worker was never published, rerun with TWO_FACTOR_SECRET_KEY_RESET=1." \
+    "Restore that file: a new key would leave every enrolled authenticator and recovery code unusable. Only a reset that wipes the database may rerun with TWO_FACTOR_SECRET_KEY_RESET=1."
   (
     umask 077
     printf 'export TWO_FACTOR_SECRET_KEY=%s\n' "$(openssl rand -hex 32)" >>"$WORKER_ENV_FILE"
@@ -164,48 +195,69 @@ fi
 # Transparency log signing seeds sign committed checkpoints for active logs, so
 # omitting TRANSPARENCY_LOG_SIGNING_CONFIG_JSON while the Worker already holds
 # it would let the post-deploy stale-secret cleanup delete live log keys.
-# Deleting or rotating them requires a new logId cutover.
-if [[ -z "${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" ]] &&
-  [[ "${TRANSPARENCY_LOG_SIGNING_CONFIG_RESET:-}" != 1 ]] &&
-  [[ "${TWO_FACTOR_SECRET_KEY_RESET:-}" != 1 ]]; then
-  if [[ "$WORKER_SECRET_NAMES_LOADED" -eq 0 ]]; then
-    if ! WORKER_SECRET_NAMES="$(cd "$API_DIR" && bunx --no-install wrangler secret list --env "$TIER" --config "$DEPLOY_CONFIG" --format json | jq -r '.[].name')"; then
-      echo "ERROR: Could not list the $TIER Worker's secrets to confirm it holds no TRANSPARENCY_LOG_SIGNING_CONFIG_JSON. If its API Worker was never published, rerun with TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1." >&2
-      exit 1
-    fi
-    WORKER_SECRET_NAMES_LOADED=1
-  fi
-  if grep -Fqx TRANSPARENCY_LOG_SIGNING_CONFIG_JSON <<<"$WORKER_SECRET_NAMES"; then
-    echo "ERROR: The $TIER Worker holds a TRANSPARENCY_LOG_SIGNING_CONFIG_JSON that $WORKER_ENV_FILE lacks. Restore that file: deleting or rotating live transparency log signing seeds requires a new logId cutover. Only an intentional reset may rerun with TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1." >&2
-    exit 1
-  fi
-fi
+# Deleting or rotating them requires a new logId cutover and its own explicit
+# reset flag (independent of TWO_FACTOR_SECRET_KEY_RESET).
+guard_held_worker_secret \
+  TRANSPARENCY_LOG_SIGNING_CONFIG_JSON \
+  TRANSPARENCY_LOG_SIGNING_CONFIG_RESET \
+  "If its API Worker was never published, rerun with TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1." \
+  "Restore that file: deleting or rotating live transparency log signing seeds requires a new logId cutover. Only an intentional reset may rerun with TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1."
+
+# Omitting TRANSPARENCY_ACTIVE_LOG_ID while the Worker already holds it would
+# silently disable write-path leaf emission and quarantine any objects mutated
+# during the gap once re-enabled. Require an explicit opt-out flag to clear it
+# (which also freezes active rows so the same logId cannot be silently reused).
+guard_held_worker_secret \
+  TRANSPARENCY_ACTIVE_LOG_ID \
+  TRANSPARENCY_ACTIVE_LOG_ID_RESET \
+  "If its API Worker was never published, rerun with TRANSPARENCY_ACTIVE_LOG_ID_RESET=1." \
+  "Restore that setting so write-path transparency logging does not silently stop. Only an intentional reset or disable may rerun with TRANSPARENCY_ACTIVE_LOG_ID_RESET=1."
 
 read_connection() {
   jq -r --arg key "$2" '.[$key] // empty' "$CONNECTION_DIR/$1.json"
+}
+
+run_with_migration_postgres() {
+  local workdir="$1"
+  shift
+  (
+    if [[ "$-" == *x* ]]; then set +x; fi
+    # The shared database module prefers a connection URL over the parts, so an
+    # inherited development URL must not steer the migration elsewhere.
+    unset DATABASE_URL POSTGRES_URL PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE
+    export NODE_ENV=production
+    export API_DATABASE=postgres
+    export POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DATABASE
+    POSTGRES_HOST="$(read_connection postgres postgres_host)"
+    POSTGRES_PORT="$(read_connection postgres postgres_migration_port)"
+    POSTGRES_USER="$(read_connection postgres postgres_migration_user)"
+    POSTGRES_PASSWORD="$(read_connection postgres postgres_migration_password)"
+    POSTGRES_DATABASE="$(read_connection postgres postgres_db)"
+    export POSTGRES_SSL=true
+    export POSTGRES_SSL_REJECT_UNAUTHORIZED=true
+    cd "$workdir"
+    "$@"
+  )
 }
 
 BUNDLE_DIR="$CONNECTION_DIR/bundle"
 GIT_DIR="$REPO_ROOT/.git" GIT_WORK_TREE="$REPO_ROOT" build_api_worker "$API_DIR" "$TIER" "$DEPLOY_CONFIG" "$BUNDLE_DIR"
 
 echo "Running $TIER database migrations..."
-(
-  # The shared database module prefers a connection URL over the parts, so an
-  # inherited development URL must not steer the migration elsewhere.
-  unset DATABASE_URL POSTGRES_URL PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE
-  export NODE_ENV=production
-  export API_DATABASE=postgres
-  export POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DATABASE
-  POSTGRES_HOST="$(read_connection postgres postgres_host)"
-  POSTGRES_PORT="$(read_connection postgres postgres_migration_port)"
-  POSTGRES_USER="$(read_connection postgres postgres_migration_user)"
-  POSTGRES_PASSWORD="$(read_connection postgres postgres_migration_password)"
-  POSTGRES_DATABASE="$(read_connection postgres postgres_db)"
-  export POSTGRES_SSL=true
-  export POSTGRES_SSL_REJECT_UNAUTHORIZED=true
-  cd "$REPO_ROOT/packages/api-cli"
-  bun src/index.ts migrate
-)
+run_with_migration_postgres "$REPO_ROOT/packages/api-cli" bun src/index.ts migrate
+if [[ -n "${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
+  echo "Provisioning and verifying $TIER active transparency log..."
+  TRANSPARENCY_ACTIVE_LOG_ID="$TRANSPARENCY_ACTIVE_LOG_ID" \
+    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" \
+    TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
+    run_with_migration_postgres "$API_DIR" bun scripts/ensureTransparencyLog.ts
+elif [[ "${TRANSPARENCY_ACTIVE_LOG_ID_RESET:-}" == 1 ]]; then
+  echo "Checking $TIER active transparency log freeze readiness..."
+  TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" \
+    run_with_migration_postgres "$API_DIR" bun scripts/ensureTransparencyLog.ts --check-freeze-ready
+else
+  run_with_migration_postgres "$API_DIR" bun scripts/ensureTransparencyLog.ts --check-disabled
+fi
 
 echo "Syncing $TIER Worker secrets..."
 SECRETS_FILE="$CONNECTION_DIR/secrets.json"
@@ -240,6 +292,7 @@ jq -n \
       "STRIPE_SYNC_SOLO_PRICE_ID",
       "STRIPE_SYNC_TEAM_5_PRICE_ID",
       "STRIPE_SYNC_TEAM_10_PRICE_ID",
+      "TRANSPARENCY_ACTIVE_LOG_ID",
       "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
       "TRANSPARENCY_WITNESS_CONFIG_JSON"
     ] | map(optional(.)) | add)
@@ -279,5 +332,18 @@ while IFS= read -r deployed_secret; do
     (cd "$API_DIR" && bunx --no-install wrangler secret delete "$deployed_secret" --env "$TIER" --config "$DEPLOY_CONFIG")
   fi
 done <<<"$DEPLOYED_SECRETS"
+
+# Only after TRANSPARENCY_ACTIVE_LOG_ID has been deleted from the live Worker
+# (so no further requests enqueue new leaves) drain, sign, and freeze active
+# rows atomically under FOR UPDATE.
+if [[ -z "${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]] &&
+  [[ "${TRANSPARENCY_ACTIVE_LOG_ID_RESET:-}" == 1 ]]; then
+  echo "Draining and freezing any active $TIER transparency log rows..."
+  (
+    if [[ "$-" == *x* ]]; then set +x; fi
+    export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}"
+    run_with_migration_postgres "$API_DIR" bun scripts/ensureTransparencyLog.ts --freeze-active
+  )
+fi
 
 echo "API Worker deployed ($TIER)."

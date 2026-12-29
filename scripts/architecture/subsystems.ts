@@ -211,6 +211,7 @@ export const subsystems: readonly Subsystem[] = [
       `${api}/routeAppDeps.ts`,
       `${api}/apiIdentityTrustDomain.ts`,
       `${api}/apiPublicOrigin.ts`,
+      `${api}/apiTransparencyLogId.ts`,
       `${api}/corsOrigins.ts`,
       `${api}/diagnostics/`,
       `${api}/index.ts`,

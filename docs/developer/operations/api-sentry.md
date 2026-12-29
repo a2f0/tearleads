@@ -93,12 +93,14 @@ committed write stays committed. Process and native crashes remain outside this
 integration.
 
 The hourly [blob-GC](../../sync/attachment-retention.md#operations)
-(`blob.maintenance`) step, together with the per-minute [billing
-maintenance](../billing/revenuecat-billing.md#billing-maintenance-worker) runs
-scheduled by the Worker's Cron Triggers, use the same diagnostics configuration
-and report their own swallowed maintenance failures independently so one step
-does not hide the others: blob reclamation reports the aggregate carrying every
-per-object failure, and each billing step reports on its own. Per-item
+(`blob.maintenance`) step, the two-minute transparency witnessing
+(`transparency.sequence`, `transparency.witness`) steps, and the per-minute
+[billing maintenance](../billing/revenuecat-billing.md#billing-maintenance-worker)
+runs scheduled by the Worker's Cron Triggers use the same diagnostics
+configuration and report their own swallowed maintenance failures independently
+so one step does not hide the others: blob reclamation reports the aggregate
+carrying every per-object failure, and each billing and transparency step
+reports on its own. Per-item
 failures, which the sweeps count and drop rather than raise, report too;
 free-trial expiry reports at the attention threshold its backoff already defines
 rather than on every retryable attempt. An aggregate reports a bounded number of

@@ -260,6 +260,7 @@ async function submitCheckpointToSingleWitness(input: {
         "content-type": "text/plain; charset=utf-8",
       },
       method: "POST",
+      redirect: "manual",
       signal: AbortSignal.timeout(input.requestTimeoutMs),
     });
 

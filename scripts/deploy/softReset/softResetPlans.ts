@@ -48,6 +48,7 @@ export interface Identity {
   account: string;
   organization: string;
   domain: string;
+  transparencyActiveLogId?: string;
 }
 export function object(value: unknown): ProviderRecord {
   if (!value || typeof value !== "object" || Array.isArray(value))
