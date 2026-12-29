@@ -273,6 +273,15 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       "runtime",
       "sync-queues",
       "system-monitor",
+      "document-session",
+      "document-history",
+    ]);
+    expect(dirtyEngineSlicesForMethod("syncLogout")).toEqual([
+      "runtime",
+      "sync-queues",
+      "system-monitor",
+      "document-session",
+      "document-history",
     ]);
   });
 

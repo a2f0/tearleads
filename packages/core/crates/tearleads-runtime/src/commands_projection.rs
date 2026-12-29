@@ -34,7 +34,7 @@ use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::format_epoch_ms_iso;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_documents_attribution::{
-    read_runtime_document_attribution_spans, spans_to_attribution_intervals,
+    read_runtime_document_attribution_context, spans_to_attribution_intervals,
 };
 use crate::session_state::WasmEngineState;
 
@@ -207,8 +207,8 @@ pub(crate) fn inspect_document_blame_core<H: EngineHostCallbacks>(
     max_characters: usize,
     stop_index: Option<isize>,
 ) -> Result<(usize, isize, DocumentBlameReport), (&'static str, String)> {
-    let spans = read_runtime_document_attribution_spans(host, state, app_kind, local_id)?;
-    let segments = spans_to_attribution_intervals(&spans);
+    let attr = read_runtime_document_attribution_context(host, state, app_kind, local_id)?;
+    let segments = spans_to_attribution_intervals(&attr.spans);
     let mut storage = HostStoragePort::new(host);
     let Some(mut viewer) =
         DocumentHistoryViewer::open_from_storage(&mut storage, app_kind, local_id)
@@ -225,8 +225,9 @@ pub(crate) fn inspect_document_blame_core<H: EngineHostCallbacks>(
     let doc = viewer
         .checkout_at(target_index)
         .map_err(|err| map_editing_error(&err))?;
-    let report = compute_document_blame_report(doc, &segments, max_characters)
-        .map_err(|err| map_editing_error(&err))?;
+    let report =
+        compute_document_blame_report(doc, &segments, &attr.baseline_peers, max_characters)
+            .map_err(|err| map_editing_error(&err))?;
     Ok((stop_count, target_index, report))
 }
 

@@ -38,7 +38,7 @@ use crate::commands_sessions_parse::{
 use crate::host_bridge::format_epoch_ms_iso;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_documents_attribution::{
-    read_runtime_document_attribution_spans, spans_to_attribution_intervals,
+    read_runtime_document_attribution_context, spans_to_attribution_intervals,
 };
 use crate::session_state::WasmEngineState;
 
@@ -110,12 +110,15 @@ pub(crate) fn inspect_document_history_core<H: EngineHostCallbacks>(
     state: &WasmEngineState,
     input: &InspectHistoryCoreInput<'_>,
 ) -> Result<InspectHistoryCoreOutput, (&'static str, String)> {
-    let segments = if input.include_blame {
-        let spans =
-            read_runtime_document_attribution_spans(host, state, input.app_kind, input.local_id)?;
-        spans_to_attribution_intervals(&spans)
+    let (segments, baseline_peers) = if input.include_blame {
+        let attr =
+            read_runtime_document_attribution_context(host, state, input.app_kind, input.local_id)?;
+        (
+            spans_to_attribution_intervals(&attr.spans),
+            attr.baseline_peers,
+        )
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     let mut storage = HostStoragePort::new(host);
     let mut viewer = open_inspect_viewer_bytes(
@@ -159,8 +162,13 @@ pub(crate) fn inspect_document_history_core<H: EngineHostCallbacks>(
             .checkout_at(target_index)
             .map_err(|err| map_editing_error(&err))?;
         Some(
-            compute_document_blame_report(doc, &segments, MAX_BLAME_CHARACTER_COUNT)
-                .map_err(|err| map_editing_error(&err))?,
+            compute_document_blame_report(
+                doc,
+                &segments,
+                &baseline_peers,
+                MAX_BLAME_CHARACTER_COUNT,
+            )
+            .map_err(|err| map_editing_error(&err))?,
         )
     } else {
         None

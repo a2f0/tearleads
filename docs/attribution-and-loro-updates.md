@@ -154,11 +154,15 @@ Each view reads Loro metadata at the granularity that container provides:
   of three states:
   - **Proven**: every verified (or `local_uncommitted`) span for the peer names
     the same signing identity. The page shows that writer.
-  - **Not known yet**: the Rust slice is still loading, or changes are still
-    syncing to or from the server. The page shows only the time.
+  - **Not known yet**: the Rust slice is still loading or lagging behind the
+    settled version, changes are still syncing to or from the server, or the
+    peer holds pre-v36 upgraded baseline operations (`attributionBaselinePeers`)
+    recorded before the local attribution ledger existed. The page shows only
+    the time.
   - **Not proven**: the local copy is synced with the server and its ledger was
-    read, but the peer has no verified spans or spans multiple signing
-    identities. The page says that the writer is not verified.
+    read, and the peer is not a pre-v36 baseline peer, but the peer has no
+    verified spans or spans multiple signing identities. The page says that the
+    writer is not verified.
 - **Document history stops**: `documents.openHistory` replays the durable local
   oplog as ordered stops, each carrying its `peerId`, counter range, and
   self-reported `committedAt`
@@ -181,9 +185,10 @@ writers when bounds are reached (see
 
 When attribution is incomplete, the UI distinguishes two cases:
 
-- **Unattributed**: signed-out local edits, operations whose carrying update
-  was locally voided without a valid replacement, or map fields whose peer spans
-  conflicting signing identities.
+- **Unattributed**: signed-out local edits, pre-v36 upgraded baseline
+  operations before a full `verifyHistory` backfill, operations whose carrying
+  update was locally voided without a valid replacement, or map fields whose
+  peer spans conflicting signing identities.
 - **Unavailable**: documents whose local attribution snapshot could not be read
   keep the rest of Document Info readable.
 

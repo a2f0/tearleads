@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     TransparencyProofCoords, replace_document_verified_attribution,
@@ -21,10 +20,11 @@ use tearleads_proto::engine::v1::{
 };
 
 use crate::host_bridge::HostStoragePort;
+use crate::tests_proto_attribution_slices::rewind_doc_to_pre_v36_and_migrate;
 use crate::tests_proto_containers::TestRes;
 use crate::tests_proto_dispatch::ProtoHarness;
 
-fn slice_rev_map(h: &mut ProtoHarness) -> TestRes<BTreeMap<String, u64>> {
+pub(crate) fn slice_rev_map(h: &mut ProtoHarness) -> TestRes<BTreeMap<String, u64>> {
     let resp: ListSliceRevisionsResponse = h.call(
         "tearleads.engine.v1.EngineSliceService/ListSliceRevisions",
         &ListSliceRevisionsRequest {},
@@ -36,7 +36,7 @@ fn slice_rev_map(h: &mut ProtoHarness) -> TestRes<BTreeMap<String, u64>> {
         .collect())
 }
 
-fn assert_bumped_only(
+pub(crate) fn assert_bumped_only(
     before: &BTreeMap<String, u64>,
     after: &BTreeMap<String, u64>,
     expected_bumped: &[&str],
@@ -49,7 +49,7 @@ fn assert_bumped_only(
     }
 }
 
-fn upsert_slice_folder(h: &mut ProtoHarness) -> TestRes<()> {
+pub(crate) fn upsert_slice_folder(h: &mut ProtoHarness) -> TestRes<()> {
     let _: UpsertContainerResponse = h.call(
         "tearleads.engine.v1.EngineContainerService/UpsertContainer",
         &UpsertContainerRequest {
@@ -406,7 +406,7 @@ fn proto_slices_and_list_document_attribution_read_sqlite_ledger() -> TestRes<()
     assert_note_slices_include_alice_attribution(&mut h, "note-attr-1", &peer_id)
 }
 
-fn fetch_document_session_slice(
+pub(crate) fn fetch_document_session_slice(
     h: &mut ProtoHarness,
     local_id: &str,
 ) -> TestRes<tearleads_proto::engine::v1::DocumentSessionSliceState> {
@@ -450,30 +450,7 @@ fn proto_document_session_slice_exposes_pre_v36_attribution_baseline_peers() -> 
 
     // Rewind the DB to pre-v36 synced state and re-run `MigrateSchema` so the
     // real v36 migration populates `attribution_baseline_version`.
-    {
-        let mut storage = HostStoragePort::new(&h.host);
-        let _ = storage.exec(&SqlQuery {
-            sql: r#"UPDATE "documents" SET document_id = 'srv-pre-v36', committed_version = ?1 WHERE app_kind = 'documents' AND local_id = 'pre-v36-doc'"#.to_owned(),
-            bindings: vec![SqlValue::Text(initial_vv.clone())],
-        })?;
-        let _ = storage.exec(&SqlQuery {
-            sql: r#"INSERT OR REPLACE INTO "document_sync_progress" (app_kind, local_id, document_id, through_update_id, through_version, attribution_baseline_version) VALUES ('documents', 'pre-v36-doc', 'srv-pre-v36', 'u-pre', ?1, NULL)"#.to_owned(),
-            bindings: vec![SqlValue::Text(initial_vv)],
-        })?;
-        let _ = storage.exec(&SqlQuery {
-            sql: r#"DROP TABLE "document_verified_attribution""#.to_owned(),
-            bindings: Vec::new(),
-        })?;
-        let _ = storage.exec(&SqlQuery {
-            sql: r#"DELETE FROM "local_schema_migrations" WHERE version >= 36"#.to_owned(),
-            bindings: Vec::new(),
-        })?;
-    }
-
-    let _: MigrateSchemaResponse = h.call(
-        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
-        &MigrateSchemaRequest {},
-    )?;
+    rewind_doc_to_pre_v36_and_migrate(&mut h, "pre-v36-doc", &initial_vv)?;
 
     let upgraded = fetch_document_session_slice(&mut h, "pre-v36-doc")?;
     assert_eq!(upgraded.attribution_baseline_peers, vec![peer_id.clone()]);

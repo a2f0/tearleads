@@ -300,14 +300,10 @@ pub fn summarize_document_blame(
     }
 }
 
-/// Resolves structured field last-editor peers against `segments`, sorted by
-/// canonical field key (`summarizeFieldBlame`).
-#[must_use]
-pub fn summarize_field_blame(
+fn summarize_field_blame_from_map(
     field_editors: &[FieldEditor],
-    segments: &[DocumentAttributionInterval],
+    by_peer: &StringMap<Option<PeerWriterAttribution>>,
 ) -> Vec<DocumentFieldBlame> {
-    let by_peer = writer_by_peer_id(segments);
     let mut out: Vec<DocumentFieldBlame> = field_editors
         .iter()
         .map(|editor| {
@@ -329,23 +325,43 @@ pub fn summarize_field_blame(
     out
 }
 
+/// Resolves structured field last-editor peers against `segments`, sorted by
+/// canonical field key (`summarizeFieldBlame`).
+#[must_use]
+pub fn summarize_field_blame(
+    field_editors: &[FieldEditor],
+    segments: &[DocumentAttributionInterval],
+) -> Vec<DocumentFieldBlame> {
+    let by_peer = writer_by_peer_id(segments);
+    summarize_field_blame_from_map(field_editors, &by_peer)
+}
+
 /// Computes full text, field, and row blame across all 26 document kinds from `doc`.
+///
+/// Peers listed in `baseline_peers` hold pre-v36 unindexed counters and are
+/// excluded from peer-only `field_blame` and `row_blame` attribution even when
+/// post-v36 verified spans exist for the same peer. Counter-exact `contributors`
+/// and `text_blame` continue to resolve against `segments`.
 ///
 /// # Errors
 /// Returns [`EditingError`] if character cursor extraction fails unexpectedly.
 pub fn compute_document_blame_report(
     doc: &LoroDoc,
     segments: &[DocumentAttributionInterval],
+    baseline_peers: &[String],
     max_utf16_chars: usize,
 ) -> Result<DocumentBlameReport, EditingError> {
     let document_kind = read_document_kind(doc);
     let contributors = summarize_document_contributors(segments);
     let text_blame = extract_text_char_blame_source(doc, max_utf16_chars)?
         .map(|source| summarize_document_blame(&source, segments));
+    let mut by_peer = writer_by_peer_id(segments);
+    for peer in baseline_peers {
+        let _ = by_peer.insert(peer.clone(), None);
+    }
     let field_editors = extract_field_editors(doc);
-    let field_blame = summarize_field_blame(&field_editors, segments);
+    let field_blame = summarize_field_blame_from_map(&field_editors, &by_peer);
 
-    let by_peer = writer_by_peer_id(segments);
     let resolve_peer = |peer: Option<PeerID>| -> Option<PeerWriterAttribution> {
         let peer_str = peer?.to_string();
         by_peer.get(&peer_str).and_then(Option::as_ref).cloned()
@@ -368,7 +384,7 @@ pub fn compute_document_blame_report(
                 row_id: row.id,
                 created_by: resolve_peer(row.created_by_peer),
                 updated_by: resolve_peer(row.updated_by_peer),
-                field_blame: summarize_field_blame(&cell_editors, segments),
+                field_blame: summarize_field_blame_from_map(&cell_editors, &by_peer),
             }
         })
         .collect();

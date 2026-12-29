@@ -15,6 +15,7 @@ use tearleads_proto::engine::v1::{
     SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncTrustedSignerPublicKey,
     SyncUserEncryptionTarget,
 };
+use tearleads_viewmodels::slice::SliceId;
 use zeroize::Zeroizing;
 
 use crate::commands_sync_creds::{
@@ -28,7 +29,17 @@ use crate::proto_identity::InstalledRootIdentity;
 use crate::proto_remote_auth_shared::{
     opt_string, resolve_open_root_identity, verify_root_matches_signing_public_key,
 };
-use crate::proto_sync_helpers::{SYNC_LIFECYCLE_SLICES, encode_current_status};
+use crate::proto_sync_helpers::encode_current_status;
+
+/// Credential install/logout changes the active signing identity used to project
+/// `local_uncommitted` attribution spans on document session & history slices.
+pub(crate) const SYNC_CREDENTIALS_SLICES: &[SliceId] = &[
+    SliceId::Runtime,
+    SliceId::SyncQueues,
+    SliceId::SystemMonitor,
+    SliceId::DocumentSession,
+    SliceId::DocumentHistory,
+];
 
 pub(crate) fn handle_install_credentials<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
@@ -43,7 +54,7 @@ pub(crate) fn handle_install_credentials<H: EngineHostCallbacks>(
     let effects = install_credentials_core(ctx.host, ctx.state, input)
         .map_err(EngineProtoError::from_cmd_err)?;
     let status = encode_current_status(ctx.state, &effects, None)?;
-    ctx.state.bump_slices(SYNC_LIFECYCLE_SLICES);
+    ctx.state.bump_slices(SYNC_CREDENTIALS_SLICES);
     Ok(SyncInstallCredentialsResponse { status })
 }
 

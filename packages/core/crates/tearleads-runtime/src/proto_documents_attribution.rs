@@ -119,12 +119,14 @@ pub(crate) fn encode_verified_attribution_span_proto(
 }
 
 /// Maps unambiguous Loro peers to their verified signing identity using Rust's
-/// canonical [`writer_by_peer_id`] resolver.
+/// canonical [`writer_by_peer_id`] resolver, omitting any pre-v36 baseline
+/// peers whose unindexed pre-ledger counters make peer-only attribution unsafe.
 #[must_use]
 pub(crate) fn encode_peer_writers_proto(
     intervals: &[DocumentAttributionInterval],
+    baseline_peers: &[String],
 ) -> HashMap<String, PeerWriterAttribution> {
-    writer_by_peer_id(intervals)
+    let mut peer_writers: HashMap<String, PeerWriterAttribution> = writer_by_peer_id(intervals)
         .into_sorted_vec()
         .into_iter()
         .filter_map(|(peer_id, maybe_writer)| {
@@ -137,17 +139,21 @@ pub(crate) fn encode_peer_writers_proto(
                 },
             ))
         })
-        .collect()
+        .collect();
+    for peer in baseline_peers {
+        let _ = peer_writers.remove(peer);
+    }
+    peer_writers
 }
 
 fn read_attribution_baseline_peers<H: EngineHostCallbacks>(
     host: &H,
     app_kind: &str,
     local_id: &str,
-) -> Result<Vec<String>, EngineProtoError> {
+) -> Result<Vec<String>, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
     let baseline = read_attribution_baseline_spans(&mut storage, app_kind, local_id)
-        .map_err(|err| EngineProtoError::from_cmd_err(("storage_error", err.to_string())))?;
+        .map_err(|err| ("storage_error", err.to_string()))?;
     let mut unique = StringSet::new();
     for span in baseline {
         if span.end_counter > span.start_counter && !span.peer_id.is_empty() {
@@ -157,6 +163,30 @@ fn read_attribution_baseline_peers<H: EngineHostCallbacks>(
     let mut peers: Vec<String> = unique.into_iter().collect();
     tearleads_core::canonical::sort_stable_by(&mut peers, |l, r| compare_canonical_strings(l, r));
     Ok(peers)
+}
+
+/// Combined verified attribution spans and pre-v36 baseline peers read from
+/// SQLite for one document.
+pub(crate) struct RuntimeDocumentAttributionContext {
+    pub(crate) spans: Vec<VerifiedAttributionSpan>,
+    pub(crate) baseline_peers: Vec<String>,
+}
+
+/// Reads both the verified attribution spans and any pre-v36 baseline peers for
+/// `(app_kind, local_id)` so every peer-level attribution/blame surface omits
+/// pre-v36 baseline peers consistently.
+pub(crate) fn read_runtime_document_attribution_context<H: EngineHostCallbacks>(
+    host: &H,
+    state: &WasmEngineState,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<RuntimeDocumentAttributionContext, (&'static str, String)> {
+    let spans = read_runtime_document_attribution_spans(host, state, app_kind, local_id)?;
+    let baseline_peers = read_attribution_baseline_peers(host, app_kind, local_id)?;
+    Ok(RuntimeDocumentAttributionContext {
+        spans,
+        baseline_peers,
+    })
 }
 
 pub(crate) struct DocumentSliceAttributionProto {
@@ -170,25 +200,19 @@ pub(crate) fn read_document_slice_attribution_proto<H: EngineHostCallbacks>(
     state: &WasmEngineState,
     local_id: &str,
 ) -> Result<DocumentSliceAttributionProto, EngineProtoError> {
-    let spans = read_runtime_document_attribution_spans(host, state, DOCUMENTS_APP_KIND, local_id)
+    let ctx = read_runtime_document_attribution_context(host, state, DOCUMENTS_APP_KIND, local_id)
         .map_err(EngineProtoError::from_cmd_err)?;
-    let baseline_peers = read_attribution_baseline_peers(host, DOCUMENTS_APP_KIND, local_id)?;
-    let intervals = spans_to_attribution_intervals(&spans);
-    let mut peer_writers = encode_peer_writers_proto(&intervals);
-    // Any peer covered by a pre-v36 `attribution_baseline_version` holds
-    // unindexed pre-ledger counters, so omit it from unambiguous `peer_writers`
-    // and report it via `attribution_baseline_peers` (resolved as `unknown`).
-    for peer in &baseline_peers {
-        let _ = peer_writers.remove(peer);
-    }
-    let proto_spans = spans
+    let intervals = spans_to_attribution_intervals(&ctx.spans);
+    let peer_writers = encode_peer_writers_proto(&intervals, &ctx.baseline_peers);
+    let proto_spans = ctx
+        .spans
         .into_iter()
         .map(encode_verified_attribution_span_proto)
         .collect();
     Ok(DocumentSliceAttributionProto {
         spans: proto_spans,
         peer_writers,
-        baseline_peers,
+        baseline_peers: ctx.baseline_peers,
     })
 }
 
@@ -199,9 +223,9 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
     let local_id = require_non_empty(&request.local_id, "localId")?;
     let app_kind = validate_opt_non_empty(request.app_kind.as_deref(), "appKind")?
         .unwrap_or(DOCUMENTS_APP_KIND);
-    let spans = read_runtime_document_attribution_spans(ctx.host, ctx.state, app_kind, local_id)
+    let attr = read_runtime_document_attribution_context(ctx.host, ctx.state, app_kind, local_id)
         .map_err(EngineProtoError::from_cmd_err)?;
-    let intervals = spans_to_attribution_intervals(&spans);
+    let intervals = spans_to_attribution_intervals(&attr.spans);
     let contributors = summarize_document_contributors(&intervals)
         .into_iter()
         .map(|c| DocumentBlameContributor {
@@ -210,8 +234,9 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
             op_count: c.op_count,
         })
         .collect();
-    let peer_writers = encode_peer_writers_proto(&intervals);
-    let proto_spans = spans
+    let peer_writers = encode_peer_writers_proto(&intervals, &attr.baseline_peers);
+    let proto_spans = attr
+        .spans
         .into_iter()
         .map(encode_verified_attribution_span_proto)
         .collect();

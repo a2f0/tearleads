@@ -283,6 +283,8 @@ mod tests_placement_cache_reconcile;
 #[cfg(test)]
 mod tests_projection;
 #[cfg(test)]
+mod tests_proto_attribution_slices;
+#[cfg(test)]
 mod tests_proto_backup;
 #[cfg(test)]
 mod tests_proto_billing;
