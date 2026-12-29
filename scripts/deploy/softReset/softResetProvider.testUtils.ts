@@ -14,19 +14,16 @@ import { basename, join } from "node:path";
 const {
   PGDATABASE: pgDatabase,
   SOFT_RESET_FIXTURE: root,
+  SOFT_RESET_FIXTURE_API_DIR: apiDir,
   TEARLEADS_TEARDOWN_TIER: teardownTier,
 } = process.env;
 if (!root) throw new Error("fixture only");
 const tool = basename(process.argv[2] ?? "");
 const args = process.argv.slice(3);
-appendFileSync(
-  join(root, "calls.jsonl"),
-  `${JSON.stringify([tool, ...args])}\n`,
-);
-appendFileSync(
-  join(root, "teardown-tier.jsonl"),
-  `${JSON.stringify({ tool, tier: teardownTier ?? null })}\n`,
-);
+const logJson = (file: string, value: unknown) =>
+  appendFileSync(join(root, file), `${JSON.stringify(value)}\n`);
+logJson("calls.jsonl", [tool, ...args]);
+logJson("teardown-tier.jsonl", { tool, tier: teardownTier ?? null });
 const account = "a".repeat(32);
 const tier =
   args[0] === "prod" || args[0] === "staging"
@@ -483,15 +480,12 @@ if (tool.startsWith("run-")) {
   markTierState("api-deployed");
 } else if (tool === "bun") {
   if (args[1]?.includes("validateTransparencyEnvConfig")) {
-    const {
-      SOFT_RESET_FIXTURE_API_DIR: cwd = join(root, "repo/packages/api"),
-    } = process.env;
-    const { exitCode } = Bun.spawnSync([process.execPath, ...args], {
+    const cwd = apiDir ?? join(root, "repo/packages/api");
+    const run = Bun.spawnSync([process.execPath, ...args], {
       cwd,
-      env: process.env,
       stdio: ["ignore", "inherit", "inherit"],
     });
-    process.exit(exitCode ?? 1);
+    process.exit(run.exitCode ?? 1);
   }
   if (args[0] === "scripts/workerDefines.ts" && !fault("empty-worker-defines"))
     console.log("ENVIRONMENT:production");

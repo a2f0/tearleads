@@ -8,7 +8,7 @@ import {
   transparencyLogs,
   users,
 } from "@tearleads/api-shared/schema";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { deriveC2spLogVkeyFromSeed } from "./c2spNote";
 import { sequenceAndSignTransparencyLog } from "./checkpointSigner";
 import {
@@ -314,9 +314,10 @@ async function freezeSingleActiveLog(
  *   `transparency_logs` (catching an interrupted prior opt-out so a later
  *   deploy cannot leave an active log with emission disabled).
  * - When `expectOptOut` is `true` (`TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`),
- *   verifies before secret deletion/publication that every `active` log with
- *   pending or unsigned leaves has its signing key available so the post-delete
- *   `--freeze-active` step cannot fail after secrets were already removed.
+ *   verifies before secret deletion/publication that EVERY `active` row
+ *   (regardless of current queue depth, since the live Worker can keep
+ *   enqueuing until `secret-delete`) has a signing key whose ML-DSA-87
+ *   fingerprint and optional `c2spLogVkey` match the row.
  */
 export async function assertDisabledTransparencyLogReady(
   database: ApiDatabase,
@@ -329,10 +330,10 @@ export async function assertDisabledTransparencyLogReady(
 ): Promise<void> {
   const activeRows = await database
     .select({
+      c2spLogVkey: transparencyLogs.c2spLogVkey,
       logId: transparencyLogs.logId,
-      sequencedTreeSize: transparencyLogs.sequencedTreeSize,
-      signedCheckpoint: transparencyLogs.signedCheckpoint,
-      signedTreeSize: transparencyLogs.signedTreeSize,
+      logKeyFingerprint: transparencyLogs.logKeyFingerprint,
+      status: transparencyLogs.status,
     })
     .from(transparencyLogs)
     .where(eq(transparencyLogs.status, "active"));
@@ -347,19 +348,20 @@ export async function assertDisabledTransparencyLogReady(
     );
   }
   for (const row of activeRows) {
-    const pendingExists =
-      (await findFirstPendingTransparencyLeafSeq(database, row.logId)) !== null;
-    const unsignedFrontier =
-      row.sequencedTreeSize > row.signedTreeSize ||
-      (row.sequencedTreeSize > 0 && row.signedCheckpoint === null);
-    if (
-      (pendingExists || unsignedFrontier) &&
-      options.signingConfigs?.get(row.logId) === undefined
-    ) {
+    const signingKey = options.signingConfigs?.get(row.logId);
+    if (signingKey === undefined) {
       throw new Error(
-        `Cannot disable TRANSPARENCY_ACTIVE_LOG_ID: active log '${row.logId}' has pending or unsigned leaves and no matching signing key in TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`,
+        `Cannot disable TRANSPARENCY_ACTIVE_LOG_ID: active log '${row.logId}' has no matching signing key in TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`,
       );
     }
+    const derivedC2sp =
+      signingKey.c2spEd25519Seed === undefined
+        ? null
+        : deriveC2spLogVkeyFromSeed(row.logId, signingKey.c2spEd25519Seed);
+    verifyExistingTransparencyLog(row.logId, row, {
+      c2spLogVkey: derivedC2sp?.c2spLogVkey ?? null,
+      logKeyFingerprint: sha256Hex(signingKey.mlDsa87PublicKey),
+    });
   }
 }
 
@@ -376,16 +378,27 @@ export async function freezeActiveTransparencyLogs(
   database: ApiDatabase,
   options: {
     readonly batchSize?: number | undefined;
+    readonly logIds?: readonly string[] | undefined;
     readonly maxBatchesPerCall?: number | undefined;
     readonly signingConfigs?:
       | ReadonlyMap<string, TransparencyLogSigningKeyConfig>
       | undefined;
   } = {},
 ): Promise<readonly string[]> {
-  const activeRows = await database
-    .select({ logId: transparencyLogs.logId })
-    .from(transparencyLogs)
-    .where(eq(transparencyLogs.status, "active"));
+  const filter =
+    options.logIds === undefined
+      ? eq(transparencyLogs.status, "active")
+      : and(
+          eq(transparencyLogs.status, "active"),
+          inArray(transparencyLogs.logId, [...options.logIds]),
+        );
+  const activeRows =
+    options.logIds?.length === 0
+      ? []
+      : await database
+          .select({ logId: transparencyLogs.logId })
+          .from(transparencyLogs)
+          .where(filter);
 
   const frozenIds: string[] = [];
   for (const { logId } of activeRows) {

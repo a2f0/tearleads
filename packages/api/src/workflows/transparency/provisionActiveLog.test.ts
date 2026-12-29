@@ -169,6 +169,40 @@ describe("ensureActiveTransparencyLog", () => {
       await ensureActiveTransparencyLogFromEnv(isolatedDb, env);
       const orgId = crypto.randomUUID();
       const docId = crypto.randomUUID();
+
+      for (const [seeds, expectedError] of [
+        [new Map(), "no matching signing key"],
+        [
+          readTransparencySigningConfigFromEnv(
+            makeSigningEnv({ c2spSeedByte: 0x77, logId, mlDsaSeedByte: 0x99 }),
+          ),
+          "ML-DSA-87 key fingerprint",
+        ],
+        [
+          readTransparencySigningConfigFromEnv(
+            makeSigningEnv({ c2spSeedByte: 0x98, logId, mlDsaSeedByte: 0x76 }),
+          ),
+          "c2spLogVkey",
+        ],
+      ] as const) {
+        await expect(
+          assertDisabledTransparencyLogReady(isolatedDb, {
+            expectOptOut: true,
+            signingConfigs: seeds,
+          }),
+        ).rejects.toThrow(expectedError);
+      }
+
+      // Enqueueing against a missing logId throws rather than dropping leaves.
+      await expect(
+        enqueuePendingTransparencyLeaves(isolatedDb, {
+          leaves: [
+            testDocManifestLeaf({ docId, epoch: 1, hashLabel: "miss", orgId }),
+          ],
+          logId: "transparency.tearleads.com/v1/test/does-not-exist",
+        }),
+      ).rejects.toThrow("does not exist");
+
       // Enqueue 5 chained leaves (exceeds batchSize=1 * maxBatchesPerCall=2).
       await enqueuePendingTransparencyLeaves(isolatedDb, {
         leaves: Array.from({ length: 5 }, (_, index) =>

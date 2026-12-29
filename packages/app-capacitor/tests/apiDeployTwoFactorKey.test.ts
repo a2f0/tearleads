@@ -208,3 +208,23 @@ test("witness config without c2spEd25519SeedBase64 stops before migrations", asy
   expect(run.stderr).toContain("c2spEd25519SeedBase64");
   expect(run.calls).toEqual([]);
 });
+
+test.each([
+  [
+    "check-disabled failure stops before secret sync or publish",
+    { API_DEPLOY_TEST_CHECK_DISABLED_FAIL: "1" },
+  ],
+  [
+    "check-freeze-ready failure stops before secret sync or publish",
+    {
+      API_DEPLOY_TEST_TRANSPARENCY_LOG_FAIL: "1",
+      TRANSPARENCY_ACTIVE_LOG_ID_RESET: "1",
+    },
+  ],
+] as const)("%s", async (_label, extraEnv) => {
+  const run = await deployFixture(extraEnv);
+  expect(run.exitCode).toBe(1);
+  expect(run.calls.some((c) => c.startsWith("migrate|"))).toBe(true);
+  expect(run.calls).not.toContain("secret-bulk|staging");
+  expect(run.calls.some((c) => c.startsWith("deploy|"))).toBe(false);
+});

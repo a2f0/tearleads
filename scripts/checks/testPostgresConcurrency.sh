@@ -64,6 +64,7 @@ exec bun test \
   src/worker/workerRuntime.blobs.pg.test.ts \
   src/routes/auth/accountDeletionConcurrency.pg.test.ts \
   src/routes/auth/userDeviceStateConcurrency.pg.test.ts \
+  src/workflows/transparency/provisionActiveLogConcurrency.pg.test.ts \
   src/routes/containers/listingCommitOrder.pg.test.ts \
   src/routes/containers/createConcurrency.pg.test.ts \
   src/routes/containers/reciteConcurrency.pg.test.ts \

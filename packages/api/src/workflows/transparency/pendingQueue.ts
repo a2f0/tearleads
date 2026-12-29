@@ -5,6 +5,7 @@ import {
   transparencyLogEntries,
   transparencyLogObjectTips,
   transparencyLogPendingLeaves,
+  transparencyLogs,
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray, min, sql } from "drizzle-orm";
 import { parseCanonicalTransparencyLeaf } from "./leafParser";
@@ -155,6 +156,22 @@ export async function enqueuePendingTransparencyLeaves(
     ORDER BY v.ord
     RETURNING leaf_hash, object_key, pending_seq
   `);
+  if (inserted.rows.length === 0) {
+    const [existingLog] = await executor
+      .select({ status: transparencyLogs.status })
+      .from(transparencyLogs)
+      .where(eq(transparencyLogs.logId, input.logId))
+      .limit(1);
+    if (!existingLog) {
+      throw new Error(
+        `Transparency log '${input.logId}' does not exist in transparency_logs`,
+      );
+    }
+    console.warn(
+      `[transparency.enqueue] skipped ${prepared.length} leaf(s) for non-active log '${input.logId}' (status='${existingLog.status}')`,
+    );
+    return [];
+  }
   return inserted.rows.map((row) => ({
     leafHash: String(row.leaf_hash),
     objectKey: String(row.object_key),
