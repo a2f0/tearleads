@@ -43,7 +43,7 @@ export function cancelFixture(
   writeFileSync(
     join(f.root, "cancel-tool.ts"),
     `
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, renameSync, writeFileSync } from "node:fs";
 const root = process.env.SOFT_RESET_FIXTURE;
 const action = process.argv[3];
 appendFileSync(root + "/terraform-calls", action + "\\n");
@@ -57,7 +57,8 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
     process.exit(0);
   }, 1500);
 });
-writeFileSync(root + "/ready.json", JSON.stringify({ pid: process.pid, wrapperPid: process.ppid }));
+writeFileSync(root + "/ready.json.tmp", JSON.stringify({ pid: process.pid, wrapperPid: process.ppid }));
+renameSync(root + "/ready.json.tmp", root + "/ready.json");
 setInterval(() => {}, 1000);
 `,
   );

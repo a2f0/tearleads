@@ -113,6 +113,7 @@ function output(value: unknown) {
   console.log(JSON.stringify(value));
 }
 async function blockUntilKilled(fixtureRoot: string) {
+  process.on("SIGTERM", () => {});
   const child = Bun.spawn(
     [
       process.execPath,
@@ -121,11 +122,9 @@ async function blockUntilKilled(fixtureRoot: string) {
     ],
     { stdout: "ignore", stderr: "ignore" },
   );
-  writeFileSync(
-    join(fixtureRoot, "child-pids.json"),
-    JSON.stringify([process.pid, child.pid]),
-  );
-  process.on("SIGTERM", () => {});
+  const pidsPath = join(fixtureRoot, "child-pids.json");
+  writeFileSync(`${pidsPath}.tmp`, JSON.stringify([process.pid, child.pid]));
+  renameSync(`${pidsPath}.tmp`, pidsPath);
   await new Promise(() => setInterval(() => {}, 1000));
 }
 if (tool === "bun") {
@@ -140,7 +139,7 @@ if (tool === "bun") {
       [
         process.execPath,
         "-e",
-        `const { writeFileSync } = require("node:fs"); process.on("SIGTERM", () => process.exit(0)); writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setInterval(() => {}, 1000);`,
+        `const { renameSync, writeFileSync } = require("node:fs"); const ready = ${JSON.stringify(ready)}; process.on("SIGTERM", () => process.exit(0)); writeFileSync(ready + ".tmp", String(process.pid)); renameSync(ready + ".tmp", ready); setInterval(() => {}, 1000);`,
       ],
       { stdout: "ignore", stderr: "ignore" },
     );

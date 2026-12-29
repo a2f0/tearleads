@@ -117,14 +117,14 @@ impl DrainPullPagesStep {
         if let Some(ref vv) = page.response.pull_page.committed_version_vector {
             self.committed_frontier = CommittedFrontierState::Received(vv.clone());
         }
-        let page_limit = max_pull_pages_for(
-            self.verify.is_none() && page.base_frontier.max_page_updates.is_some(),
-        );
-        if page.page_count >= page_limit {
-            return Err(SyncError::Protocol(format!(
-                "document pull exceeded {page_limit} pages for {}",
-                self.document_id
-            )));
+        if self.verify.is_none() {
+            let page_limit = max_pull_pages_for(page.base_frontier.max_page_updates.is_some());
+            if page.page_count >= page_limit {
+                return Err(SyncError::Protocol(format!(
+                    "document pull exceeded {page_limit} pages for {}",
+                    self.document_id
+                )));
+            }
         }
         let org_id = projection_org_id(&self.doc_projection);
         let verify_held = self.verify.as_deref().map(|v| &v.held);

@@ -21,12 +21,11 @@ pub use super::document_loro_isolation::LoroReadWindowScope;
 use super::document_loro_isolation::{close_loro_window, open_pull_read_window_if_needed};
 pub use super::document_pull_judge::DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES;
 use super::document_pull_judge::{
-    JudgePageContext, JudgedPullPage, build_pull_page_position, build_updated_document_row,
-    judge_pulled_updates_on_scratch,
+    JudgePageContext, JudgedPullPage, judge_pulled_updates_on_scratch,
 };
 use super::document_pull_settle::{
-    build_remote_tail_rows, settle_matching_queued_updates_by_content,
-    settle_pulled_verdicts_and_loro_window,
+    build_pull_page_position, build_remote_tail_rows, build_updated_document_row,
+    settle_matching_queued_updates_by_content, settle_pulled_verdicts_and_loro_window,
 };
 pub use super::document_sync_types::{AppliedPullPageOutcome, DocumentPullBatchResult};
 use super::document_sync_wire::{

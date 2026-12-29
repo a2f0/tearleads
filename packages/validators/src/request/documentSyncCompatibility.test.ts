@@ -4,6 +4,7 @@ import {
   DocumentSyncResponseSchema,
   isDocumentSyncResponse,
 } from "../response";
+import { MAX_DOCUMENT_SYNC_OUTGOING_UPDATES } from "../util/documentSyncLimits";
 import { DocumentSyncRequestSchema, isDocumentSyncRequest } from "./index";
 import {
   createDocumentContentKeyBundle,
@@ -377,4 +378,39 @@ test("document sync response schema preserves signed and extension fields", () =
     createSyncResponse(),
     "updates",
   );
+});
+
+test("document sync response validates acceptedOutgoingUpdateCreatedAt bounds", () => {
+  const valid = createSyncResponse();
+
+  expect(
+    isDocumentSyncResponse({
+      ...valid,
+      acceptedOutgoingUpdateCreatedAt: {
+        [DEFAULT_UPDATE_ID]: "2026-07-17T00:00:00.000Z",
+      },
+    }),
+  ).toBe(true);
+  expect(
+    isDocumentSyncResponse({
+      ...valid,
+      acceptedOutgoingUpdateCreatedAt: { [DEFAULT_UPDATE_ID]: "" },
+    }),
+  ).toBe(false);
+  expect(
+    isDocumentSyncResponse({
+      ...valid,
+      acceptedOutgoingUpdateCreatedAt: { "": "2026-07-17T00:00:00.000Z" },
+    }),
+  ).toBe(false);
+  const tooMany: Record<string, string> = {};
+  for (let i = 0; i <= MAX_DOCUMENT_SYNC_OUTGOING_UPDATES; i += 1) {
+    tooMany[`u-${i}`] = "2026-07-17T00:00:00.000Z";
+  }
+  expect(
+    isDocumentSyncResponse({
+      ...valid,
+      acceptedOutgoingUpdateCreatedAt: tooMany,
+    }),
+  ).toBe(false);
 });

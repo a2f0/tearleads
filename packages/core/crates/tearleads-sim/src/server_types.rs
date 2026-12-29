@@ -24,6 +24,9 @@ pub struct FaultSchedule {
     pub transient_500_remaining: BTreeMap<String, u32>,
     /// Number of `409 document_sync_update_id_conflict` responses to inject per device.
     pub inject_update_id_conflict: BTreeMap<String, u32>,
+    /// Per-device count of `POST /documents/:id/sync` pushes that commit on the
+    /// server and then drop the HTTP response (`503`) so the client loses the ack.
+    pub drop_doc_sync_response_after_commit: BTreeMap<String, u32>,
     /// Number of `409 document_sync_peer_owned` responses to inject per device.
     pub inject_peer_owned_conflict: BTreeMap<String, u32>,
     /// Number of `409 attachment_access_state_stale` responses to inject per device.

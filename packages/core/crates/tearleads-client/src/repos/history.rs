@@ -6,7 +6,8 @@ use crate::ports::{SqlValue, StoragePort};
 
 pub use super::history_queries::{
     get_history_checkpoint, has_queued_history_updates, list_history_tail_updates,
-    list_history_tail_updates_bounded, list_queued_history_updates,
+    list_history_tail_updates_bounded, list_push_attempted_history_update_ids,
+    list_queued_history_updates,
 };
 use super::history_types::encode_update_state;
 pub use super::history_types::{
@@ -226,7 +227,8 @@ pub fn settle_queued_history_update<S: StoragePort + ?Sized>(
             r#"UPDATE "document_history_updates"
                SET update_id = NULL,
                    partial_start_version_vector = NULL,
-                   partial_end_version_vector = NULL
+                   partial_end_version_vector = NULL,
+                   push_attempted = 0
                WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3 AND origin = 'local'"#,
             vec![
                 SqlValue::Text(app_kind.to_owned()),
@@ -238,8 +240,60 @@ pub fn settle_queued_history_update<S: StoragePort + ?Sized>(
     })
 }
 
+fn exec_scoped_id_batch<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    savepoint: &str,
+    sql: &str,
+    app_kind: &str,
+    local_id: &str,
+    ids: &[String],
+) -> Result<(), RepoError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let batch: Vec<Vec<SqlValue>> = ids
+        .iter()
+        .map(|id| {
+            vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+                SqlValue::Text(id.clone()),
+            ]
+        })
+        .collect();
+    run_in_savepoint(storage, savepoint, |tx| {
+        let _ = tx.exec_many(sql, &batch)?;
+        Ok(())
+    })
+}
+
+/// Durably marks queued rows in `(app_kind, local_id)` as transmitted
+/// (`push_attempted = 1`) before sending them to the server so a lost
+/// acknowledgement cannot be coalesced into a fresh `update_id`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
+pub fn mark_queued_history_updates_push_attempted<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    update_ids: &[String],
+) -> Result<(), RepoError> {
+    exec_scoped_id_batch(
+        storage,
+        "mark_push_attempted",
+        r#"UPDATE "document_history_updates"
+           SET push_attempted = 1
+           WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3"#,
+        app_kind,
+        local_id,
+        update_ids,
+    )
+}
+
 /// Rekeys a poisoned queued update id scoped by `(app_kind, local_id)` to
-/// `new_update_id` and increments `rekey_count`. Returns `true` if updated.
+/// `new_update_id`, clears `push_attempted`, and increments `rekey_count`.
+/// Returns `true` if updated.
 ///
 /// # Errors
 /// Returns [`RepoError::InvalidInput`] or [`RepoError::Storage`].
@@ -256,7 +310,7 @@ pub fn rekey_queued_history_update<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"UPDATE "document_history_updates"
-           SET update_id = ?4, rekey_count = rekey_count + 1
+           SET update_id = ?4, rekey_count = rekey_count + 1, push_attempted = 0
            WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3
              AND origin IN ('local', 'outbox')"#,
         vec![
@@ -313,6 +367,7 @@ pub fn replace_queued_history_updates<S: StoragePort + ?Sized>(
                 &format!(
                     r#"SELECT COUNT(*) AS cnt FROM "document_history_updates"
                        WHERE app_kind = ?1 AND local_id = ?2 AND origin = 'local'
+                         AND push_attempted = 0
                          AND update_id IN ({ph})"#
                 ),
                 bindings,
@@ -425,25 +480,13 @@ pub fn delete_history_updates_by_id<S: StoragePort + ?Sized>(
     local_id: &str,
     row_ids: &[String],
 ) -> Result<(), RepoError> {
-    if row_ids.is_empty() {
-        return Ok(());
-    }
-    let batch: Vec<Vec<SqlValue>> = row_ids
-        .iter()
-        .map(|row_id| {
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(row_id.clone()),
-            ]
-        })
-        .collect();
-    run_in_savepoint(storage, "delete_history_updates", |tx| {
-        let _ = tx.exec_many(
-            r#"DELETE FROM "document_history_updates"
-               WHERE app_kind = ?1 AND local_id = ?2 AND id = ?3"#,
-            &batch,
-        )?;
-        Ok(())
-    })
+    exec_scoped_id_batch(
+        storage,
+        "delete_history_updates",
+        r#"DELETE FROM "document_history_updates"
+           WHERE app_kind = ?1 AND local_id = ?2 AND id = ?3"#,
+        app_kind,
+        local_id,
+        row_ids,
+    )
 }

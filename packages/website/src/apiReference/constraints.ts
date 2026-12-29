@@ -25,8 +25,8 @@ function formatNumber(value: number): string {
   return value.toLocaleString("en-US", { maximumFractionDigits: 20 });
 }
 
-function plural(count: number, unit: string): string {
-  return `${formatNumber(count)} ${unit}${count === 1 ? "" : "s"}`;
+function plural(count: number, unit: string, pluralUnit = `${unit}s`): string {
+  return `${formatNumber(count)} ${count === 1 ? unit : pluralUnit}`;
 }
 
 function readNumber(schema: JsonRecord, key: string): number | undefined {
@@ -41,17 +41,19 @@ function sizeRange(
   min: number | undefined,
   max: number | undefined,
   unit: string,
+  pluralUnit = `${unit}s`,
 ): Inline | null {
   if (min !== undefined && max !== undefined) {
     return min === max
-      ? [text(`exactly ${plural(max, unit)}`)]
-      : [text(`${formatNumber(min)} to ${plural(max, unit)}`)];
+      ? [text(`exactly ${plural(max, unit, pluralUnit)}`)]
+      : [text(`${formatNumber(min)} to ${plural(max, unit, pluralUnit)}`)];
   }
   if (min !== undefined && min > 0) {
     if (min === 1 && unit === "character") return [text("not empty")];
-    return [text(`at least ${plural(min, unit)}`)];
+    return [text(`at least ${plural(min, unit, pluralUnit)}`)];
   }
-  if (max !== undefined) return [text(`at most ${plural(max, unit)}`)];
+  if (max !== undefined)
+    return [text(`at most ${plural(max, unit, pluralUnit)}`)];
   return null;
 }
 
@@ -68,6 +70,15 @@ export function itemCountConstraint(schema: JsonRecord): Inline | null {
     readNumber(schema, "minItems"),
     readNumber(schema, "maxItems"),
     "item",
+  );
+}
+
+export function propertyCountConstraint(schema: JsonRecord): Inline | null {
+  return sizeRange(
+    readNumber(schema, "minProperties"),
+    readNumber(schema, "maxProperties"),
+    "entry",
+    "entries",
   );
 }
 

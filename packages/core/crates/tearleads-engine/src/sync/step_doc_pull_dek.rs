@@ -35,8 +35,6 @@ use super::step_doc_pull::DrainPullPagesStep;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::vouched_users::VouchedUsers;
 
-pub(super) use super::document_loro_isolation::MAX_PULL_PAGES_PER_SYNC;
-
 pub(super) struct PullPageContext {
     pub(super) base_frontier: DocumentPullFrontier,
     pub(super) sent_cursor: Option<String>,

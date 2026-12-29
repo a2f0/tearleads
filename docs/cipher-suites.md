@@ -9,13 +9,14 @@ Public-key operations in the application E2EE / keying protocol are post-quantum
 only (NIST FIPS 203 / 204): no X25519, Ed25519, RSA, ECDH, or NaCl. This covers
 the client and API keying path, not deployment tooling, which uses conventional
 SSH host keys (Ed25519, and RSA/ECDSA in the Terraform stacks). One narrowly
-scoped protocol-boundary exception is accepted (not yet implemented) in the
-[transparency architecture ADR](./keying-design/transparency-adr.md): Option A
-uses auxiliary Ed25519 C2SP `signed-note` and `cosignature/v1` signatures
-strictly to interoperate with stock external hash-only C2SP witnesses, while
-authoritative log checkpoints, E2EE confidentiality, and all keying/manifest
-signatures remain ML-KEM-1024 / ML-DSA-87 (and Option B organization-operated
-witnesses use ML-DSA-87).
+scoped protocol-boundary exception from the
+[transparency architecture ADR](./keying-design/transparency-adr.md) is
+implemented in `tearleads-core` (`ed25519-dalek`; server publication and client
+enforcement remain pending): Option A uses auxiliary Ed25519 C2SP `signed-note`
+and `cosignature/v1` signatures strictly to interoperate with stock external
+hash-only C2SP witnesses, while authoritative log checkpoints, E2EE
+confidentiality, and all keying/manifest signatures remain ML-KEM-1024 /
+ML-DSA-87 (and Option B organization-operated witnesses use ML-DSA-87).
 
 ## Primitives
 
@@ -23,6 +24,7 @@ witnesses use ML-DSA-87).
 | --- | --- | --- |
 | ML-KEM-1024 (Kyber) | FIPS 203, NIST L5 | Key encapsulation (wrap keys to recipients) |
 | ML-DSA-87 (Dilithium) | FIPS 204, NIST L5 | Signatures |
+| Ed25519 | RFC 8032 (`ed25519-dalek` strict) | Scoped C2SP external transparency witness interop only (`0x01` auxiliary note signature, `0x04` witness `cosignature/v1`; never replaces ML-DSA-87) |
 | AES-256-GCM | NIST SP 800-38D AEAD | Application payload encryption and key wrapping |
 | HKDF-SHA-256 | RFC 5869 | Per-record and per-purpose key derivation |
 | PBKDF2-SHA-256 | Password KDF | PIN, passphrase, and backup key derivation |

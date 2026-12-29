@@ -10,10 +10,8 @@ use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::document_runtime::LoroWindowKind;
 use tearleads_client::repos::verdicts::{DocumentVoidStage, list_recorded_import_voids};
 
-use crate::crdt::{encode_base64, export_full_history_snapshot};
-use crate::editing::{
-    CreditedHistoryUpdate, compare_local_and_signed_docs, credit_document_history_updates,
-};
+use crate::crdt::export_full_history_snapshot;
+use crate::editing::CreditedHistoryUpdate;
 
 use super::SyncError;
 use super::document_loro_isolation::{
@@ -31,41 +29,76 @@ use super::executor_doc_purge::{pull_frontier_expectations, read_bundle_epoch};
 use super::held_people::HeldPeople;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_pull::DrainPullPagesStep;
-use super::step_doc_pull_dek::{MAX_PULL_PAGES_PER_SYNC, PullPageContext, PulledDocScope};
+use super::step_doc_pull_dek::{PullPageContext, PulledDocScope};
+pub(super) use super::step_doc_verify_report::VerifyStopReason;
+use super::step_doc_verify_report::{
+    VerifyHistoryReportInput, append_credited_page_updates, build_verify_history_report,
+};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::tail_settlement::reconstruct_document_from_storage;
 use super::vouched_users::VouchedUsers;
 
-#[derive(Default)]
+/// Maximum retained updates streamed by `verifyHistory` before stopping with
+/// `reason: "too_large"` (lifted past the legacy 64-page ceiling).
+pub const DEFAULT_MAX_VERIFY_HISTORY_UPDATES: usize = 20_000;
+
+/// Maximum consecutive empty pages with `hasMore: true` and distinct cursors
+/// tolerated during raw history verification before stopping as `unsettled`.
+pub(super) const MAX_CONSECUTIVE_EMPTY_VERIFY_PAGES: u32 = 256;
+
 pub(super) struct VerifyScratchState {
     pub(super) signed: LoroDoc,
-    /// Whether the read had to stop early, so that `signed` is only the first part of the history.
-    pub(super) is_incomplete: bool,
-    /// Whether the latest page repeated the previous `nextCursor` without advancing.
-    pub(super) cursor_stalled: bool,
+    /// Why the read stopped early, if it did not reach the end of the stream.
+    pub(super) stop_reason: Option<VerifyStopReason>,
+    /// Maximum updates streamed before terminating with `too_large`.
+    pub(super) max_updates: usize,
     /// How many bytes the rebuilds of one page may take. `None` is the usual limit.
     pub(super) rebuild_budget_bytes: Option<usize>,
     /// The cursor that the page was asked for with.
     pub(super) page_cursor: Option<String>,
-    /// Cursors already followed by multi-pass seed verification (cleared on restart).
-    pub(super) seen_cursors: StringSet,
-    /// Number of multi-pass seed verification continuations followed since last restart.
-    pub(super) continuations: u32,
+    /// Distinct pagination cursors already advanced to (detects repeated-cursor loops).
+    seen_cursors: StringSet,
+    /// Consecutive empty pages returned with `hasMore: true`.
+    empty_page_streak: u32,
     /// The updates that are judged, of pages of which others were put off.
     judged_ids: StringSet,
     /// Vouched newcomers carried across pages of this read-only verification pass.
     pub(super) held: HeldPeople,
-    credited: Vec<CreditedHistoryUpdate>,
+    pub(super) credited: Vec<CreditedHistoryUpdate>,
     served_update_count: usize,
     void_update_count: usize,
 }
 
+impl Default for VerifyScratchState {
+    fn default() -> Self {
+        Self {
+            signed: LoroDoc::new(),
+            stop_reason: None,
+            max_updates: DEFAULT_MAX_VERIFY_HISTORY_UPDATES,
+            rebuild_budget_bytes: None,
+            page_cursor: None,
+            seen_cursors: StringSet::new(),
+            empty_page_streak: 0,
+            judged_ids: StringSet::new(),
+            held: HeldPeople::default(),
+            credited: Vec::new(),
+            served_update_count: 0,
+            void_update_count: 0,
+        }
+    }
+}
+
 impl VerifyScratchState {
+    /// Returns `true` when verification stopped before reaching the end of the history.
+    pub(super) const fn is_incomplete(&self) -> bool {
+        self.stop_reason.is_some()
+    }
+
     /// Forgets what was read, for a read that starts again at the first page.
     pub(super) fn restart(&mut self) {
         *self = Self {
             rebuild_budget_bytes: self.rebuild_budget_bytes,
+            max_updates: self.max_updates,
             ..Self::default()
         };
     }
@@ -160,7 +193,13 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
         &page.held,
         deps.exec.group_policies(),
     )?;
-    state.held.extend(page.held);
+    state.held.extend(std::mem::take(&mut page.held));
+    if usize::try_from(page.response.pull_page.through_update_count)
+        .is_ok_and(|total| total > state.max_updates)
+    {
+        state.stop_reason = Some(VerifyStopReason::TooLarge);
+        return Ok(None);
+    }
     page.response
         .updates
         .retain(|update| !state.judged_ids.contains(&update.id));
@@ -208,24 +247,52 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
     let judged_count = page.response.updates.len() - judged.deferred_ids.len();
     state.served_update_count = state.served_update_count.saturating_add(judged_count);
     state.void_update_count = state.void_update_count.saturating_add(judged.voids.len());
-    append_credited_page_updates(
-        &mut state.credited,
-        &page.response.updates,
-        &judged.accepted,
-    );
+    if state.served_update_count > state.max_updates {
+        state.stop_reason = Some(VerifyStopReason::TooLarge);
+        return Ok(None);
+    }
+    append_credited_page_updates(&mut state.credited, &judged.accepted);
+    Ok(advance_verify_cursor_after_page(
+        state,
+        page,
+        &judged.deferred_ids,
+        judged_count,
+    ))
+}
 
-    if judged.deferred_ids.is_empty() {
+pub(super) fn advance_verify_cursor_after_page(
+    state: &mut VerifyScratchState,
+    page: PullPageContext,
+    deferred_ids: &[String],
+    judged_count: usize,
+) -> Option<(DocumentPullFrontier, DocumentPullFrontier, u32)> {
+    if deferred_ids.is_empty() {
         let Some(next_cursor) = page.response.pull_page.next_cursor else {
             state.page_cursor = None;
-            state.cursor_stalled = false;
-            return Ok(None);
+            return None;
         };
-        state.cursor_stalled = state.page_cursor.as_deref() == Some(next_cursor.as_str());
+        if !state.seen_cursors.insert(next_cursor.clone()) {
+            state.stop_reason = Some(VerifyStopReason::Rejected);
+            return None;
+        }
+        if judged_count == 0 {
+            state.empty_page_streak = state.empty_page_streak.saturating_add(1);
+            if state.empty_page_streak >= MAX_CONSECUTIVE_EMPTY_VERIFY_PAGES {
+                state.stop_reason = Some(VerifyStopReason::Unsettled);
+                return None;
+            }
+        } else {
+            state.empty_page_streak = 0;
+        }
         state.page_cursor = Some(next_cursor);
     } else {
+        if judged_count == 0 {
+            state.stop_reason = Some(VerifyStopReason::Unsettled);
+            return None;
+        }
         // Known final voids can be recorded after a deferred update, so exclude
         // deferred updates by id rather than assuming a prefix split.
-        let deferred: StringSet = judged.deferred_ids.iter().map(String::as_str).collect();
+        let deferred: StringSet = deferred_ids.iter().map(String::as_str).collect();
         state.judged_ids.extend(
             page.response
                 .updates
@@ -235,50 +302,16 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
         );
     }
     let next_page_count = page.page_count.saturating_add(1);
-    if next_page_count >= MAX_PULL_PAGES_PER_SYNC {
-        state.is_incomplete = true;
-        return Ok(None);
+    let max_pages = state.max_updates.saturating_mul(2).saturating_add(16);
+    if usize::try_from(next_page_count).is_ok_and(|pages| pages >= max_pages) {
+        state.stop_reason = Some(VerifyStopReason::Unsettled);
+        return None;
     }
     let mut next_frontier = page.base_frontier.clone();
     next_frontier.local_version_vector = None;
     next_frontier.processed_through_update_id = None;
     next_frontier.pull_cursor.clone_from(&state.page_cursor);
-    Ok(Some((page.base_frontier, next_frontier, next_page_count)))
-}
-
-fn append_credited_page_updates(
-    credited: &mut Vec<CreditedHistoryUpdate>,
-    updates: &[super::document_sync_wire::DocumentSyncUpdateWire],
-    accepted: &[super::document_pull_judge::AcceptedRemoteUpdate],
-) {
-    let accepted_ids: StringSet = accepted.iter().map(|a| a.id.as_str()).collect();
-    for wire in updates {
-        if !accepted_ids.contains(wire.id.as_str()) {
-            continue;
-        }
-        let hdr = &wire.write_header;
-        credited.push(CreditedHistoryUpdate {
-            created_at: wire.created_at.clone(),
-            partial_end_version_vector: wire.partial_end_version_vector.clone(),
-            partial_start_version_vector: wire.partial_start_version_vector.clone(),
-            signed_at: hdr
-                .get("signedAt")
-                .and_then(Value::as_str)
-                .unwrap_or(&wire.created_at)
-                .to_owned(),
-            update_id: wire.id.clone(),
-            writer_key_fingerprint: hdr
-                .get("writerKeyFingerprint")
-                .and_then(Value::as_str)
-                .unwrap_or(&wire.author_fingerprint)
-                .to_owned(),
-            writer_user_id: hdr
-                .get("writerUserId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-        });
-    }
+    Some((page.base_frontier, next_frontier, next_page_count))
 }
 
 pub(super) enum VerifyPhase {
@@ -292,6 +325,7 @@ pub struct VerifyDocumentHistoryStepMachine {
     app_kind: String,
     local_id: String,
     document_id: String,
+    max_updates: usize,
     warmed_users: StringSet,
     pub(super) phase: VerifyPhase,
 }
@@ -301,12 +335,14 @@ impl fmt::Debug for VerifyDocumentHistoryStepMachine {
         f.debug_struct("VerifyDocumentHistoryStepMachine")
             .field("local_id", &self.local_id)
             .field("document_id", &self.document_id)
+            .field("max_updates", &self.max_updates)
             .finish_non_exhaustive()
     }
 }
 
 impl VerifyDocumentHistoryStepMachine {
-    /// Creates a new read-only history verification machine.
+    /// Creates a new read-only history verification machine with the default
+    /// `20,000`-update bound ([`DEFAULT_MAX_VERIFY_HISTORY_UPDATES`]).
     #[must_use]
     pub fn new(
         app_kind: impl Into<String>,
@@ -317,6 +353,7 @@ impl VerifyDocumentHistoryStepMachine {
         Self {
             app_kind: app_kind.into(),
             local_id: local_id.into(),
+            max_updates: DEFAULT_MAX_VERIFY_HISTORY_UPDATES,
             phase: VerifyPhase::FetchProjection(Box::new(FetchVerifiedProjectionStep::document(
                 document_id.clone(),
             ))),
@@ -325,73 +362,32 @@ impl VerifyDocumentHistoryStepMachine {
         }
     }
 
+    /// Overrides the maximum retained update count streamed before returning
+    /// `status: "unavailable", reason: "too_large"`.
+    #[must_use]
+    pub const fn with_max_updates(mut self, max_updates: usize) -> Self {
+        self.max_updates = max_updates;
+        self
+    }
+
     /// Compares the copy of this device with what was read.
     fn report<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
         scratch: &VerifyScratchState,
     ) -> Result<Value, SyncError> {
-        if scratch.is_incomplete || scratch.served_update_count == 0 {
-            return Ok(crate::json_obj! {
-                "status": "unavailable",
-                "reason": if scratch.is_incomplete {
-                    "unsettled"
-                } else {
-                    "not_synced"
-                },
-                "servedUpdateCount": scratch.served_update_count,
-                "voidUpdateCount": scratch.void_update_count,
-            });
-        }
-        let recon = reconstruct_document_from_storage(storage, &self.app_kind, &self.local_id, 1)?;
-        let comparison = compare_local_and_signed_docs(&recon.doc, &scratch.signed);
-        let ranges = credit_document_history_updates(&scratch.credited)?;
-        let local_version: Vec<Value> = comparison
-            .local_frontiers
-            .iter()
-            .map(|entry| {
-                crate::json_obj! {
-                    "peerId": entry.peer_id.to_string(),
-                    "counter": entry.counter,
-                }
-            })
-            .collect();
-        let encoded_ranges: Vec<Value> = ranges
-            .into_iter()
-            .map(|r| {
-                crate::json_obj! {
-                    "authorityKind": r.authority_kind,
-                    "createdAt": r.created_at,
-                    "endCounter": r.end_counter,
-                    "peerId": r.peer_id,
-                    "signedAt": r.signed_at,
-                    "startCounter": r.start_counter,
-                    "updateId": r.update_id,
-                    "writerKeyFingerprint": r.writer_key_fingerprint,
-                    "writerUserId": r.writer_user_id,
-                }
-            })
-            .collect();
-        if comparison.matches {
-            return Ok(crate::json_obj! {
-                "status": "verified",
-                "localVersion": local_version,
-                "ranges": encoded_ranges,
-                "serverAhead": comparison.server_ahead,
-                "servedUpdateCount": scratch.served_update_count,
-                "voidUpdateCount": scratch.void_update_count,
-            });
-        }
-        let signed_snap = export_full_history_snapshot(&scratch.signed)?;
-        Ok(crate::json_obj! {
-            "status": "mismatch",
-            "localVersion": local_version,
-            "ranges": encoded_ranges,
-            "serverAhead": comparison.server_ahead,
-            "servedUpdateCount": scratch.served_update_count,
-            "voidUpdateCount": scratch.void_update_count,
-            "signedSnapshotBase64": encode_base64(&signed_snap),
-        })
+        build_verify_history_report(
+            storage,
+            &VerifyHistoryReportInput {
+                app_kind: &self.app_kind,
+                local_id: &self.local_id,
+                signed: &scratch.signed,
+                stop_reason: scratch.stop_reason,
+                credited: &scratch.credited,
+                served_update_count: scratch.served_update_count,
+                void_update_count: scratch.void_update_count,
+            },
+        )
     }
 
     fn unavailable_if_isolating<P: StepPorts>(
@@ -454,13 +450,16 @@ impl VerifyDocumentHistoryStepMachine {
                             if let Some(done) = self.unavailable_if_isolating(deps)? {
                                 return Ok(done);
                             }
-                            self.phase =
-                                VerifyPhase::Drain(Box::new(DrainPullPagesStep::verify_raw(
-                                    self.app_kind.clone(),
-                                    self.local_id.clone(),
-                                    self.document_id.clone(),
-                                    proj,
-                                )));
+                            let mut drain = DrainPullPagesStep::verify_raw(
+                                self.app_kind.clone(),
+                                self.local_id.clone(),
+                                self.document_id.clone(),
+                                proj,
+                            );
+                            if let Some(verify) = drain.verify.as_mut() {
+                                verify.max_updates = self.max_updates;
+                            }
+                            self.phase = VerifyPhase::Drain(Box::new(drain));
                         }
                     }
                 }

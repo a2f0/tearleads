@@ -231,6 +231,7 @@ fn commitment_mismatch_never_voids_while_corrupt_ciphertext_voids_without_stalli
     let resp = DocumentSyncResponseWire {
         document_id: "doc-v".to_owned(),
         accepted_outgoing_update_ids: Vec::new(),
+        accepted_outgoing_update_created_at: None,
         commit_lsn: Some("0/1".to_owned()),
         commit_lsn_tracked: true,
         content_key_bundles: Vec::new(),
@@ -375,6 +376,7 @@ fn build_budget_test_page(
     let resp = DocumentSyncResponseWire {
         document_id: "doc-b".to_owned(),
         accepted_outgoing_update_ids: Vec::new(),
+        accepted_outgoing_update_created_at: None,
         commit_lsn: Some("0/2".to_owned()),
         commit_lsn_tracked: true,
         content_key_bundles: Vec::new(),

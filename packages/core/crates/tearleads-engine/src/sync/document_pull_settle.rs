@@ -3,24 +3,42 @@
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::document_attribution::LocalUncommittedAuthor;
 use tearleads_client::repos::document_runtime::record_attachment_slots;
+use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, list_queued_history_updates,
     settle_queued_history_update,
 };
 use tearleads_client::repos::verdicts::{
-    DocumentSyncVerdictInput, PullPagePosition, record_document_sync_verdicts,
+    DocumentSyncVerdictInput, PullPageKind, PullPagePosition, record_document_sync_verdicts,
 };
 
 use crate::crdt::document_shape::list_document_attachments;
-use crate::crdt::{decode_base64, encode_base64, get_import_blob_metadata, version_vectors_equal};
+use crate::crdt::{
+    decode_base64, encode_base64, get_import_blob_metadata, merge_version_vectors,
+    satisfies_version_vector, version_vectors_equal,
+};
 
+use super::document_attribution::{
+    VerifiedSpanUpdateInput, build_verified_incoming_update,
+    persist_queued_local_uncommitted_in_tx, record_document_verified_attribution_in_tx,
+};
 use super::document_loro_isolation::{
     LoroReadWindowScope, advance_loro_isolation_after_page, close_loro_window,
 };
 use super::document_pull::{ApplyPulledPageInput, DOCUMENT_VERDICT_JUDGE};
 use super::document_pull_judge::JudgedPullPage;
 use super::document_sync_wire::DocumentSyncResponseWire;
+
+/// Verified signer identity and timestamp extracted from an authenticated `WriteHeader`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct VerifiedWriteHeaderMeta {
+    pub(super) writer_user_id: String,
+    pub(super) writer_device_id: String,
+    pub(super) writer_key_fingerprint: String,
+    pub(super) signed_at: String,
+}
 
 pub(super) fn build_remote_tail_rows(
     input: &ApplyPulledPageInput<'_>,
@@ -131,6 +149,33 @@ pub(super) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?Sized>(
             pull_page: Some(pull_pos),
         },
     )?;
+    if !judged.accepted.is_empty() {
+        let mut incoming = Vec::with_capacity(judged.accepted.len());
+        for acc in &judged.accepted {
+            incoming.push(build_verified_incoming_update(&VerifiedSpanUpdateInput {
+                update_id: &acc.id,
+                partial_start_vv: &acc.partial_start_vv,
+                partial_end_vv: &acc.partial_end_vv,
+                writer_user_id: &acc.verified_header.writer_user_id,
+                writer_device_id: &acc.verified_header.writer_device_id,
+                writer_key_fingerprint: &acc.verified_header.writer_key_fingerprint,
+                signed_at: &acc.verified_header.signed_at,
+                server_created_at: &acc.created_at,
+            })?);
+        }
+        let _ = record_document_verified_attribution_in_tx(
+            tx,
+            input.app_kind,
+            input.local_id,
+            &incoming,
+        )?;
+    }
+    persist_queued_local_uncommitted_in_tx(
+        tx,
+        input.app_kind,
+        input.local_id,
+        &LocalUncommittedAuthor::default(),
+    )?;
     advance_loro_isolation_after_page(
         tx,
         input.app_kind,
@@ -143,4 +188,92 @@ pub(super) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?Sized>(
         let _ = close_loro_window(tx, input.app_kind, input.local_id, scope)?;
     }
     Ok(())
+}
+
+pub(super) fn build_updated_document_row(
+    existing: Option<DocumentRecord>,
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+    final_frontier: &str,
+    accepted_end_vvs: &[&str],
+    no_deferred: bool,
+) -> Result<DocumentRecord, RepoError> {
+    let mut doc_row = existing.unwrap_or_else(|| DocumentRecord {
+        app_kind: input.app_kind.to_owned(),
+        local_id: input.local_id.to_owned(),
+        document_id: Some(response.document_id.clone()),
+        access_epoch: 1,
+        access_state_hash: None,
+        effective_access_level: "read".to_owned(),
+        last_commit_lsn: None,
+        pending_base_version: None,
+        pull_continuation: None,
+        peer_salt: input.new_row_salt.map(str::to_owned),
+        committed_version: None,
+        recovery_generation: 0,
+        recovery_document_id: None,
+        snapshot_end_version: String::new(),
+        restored_from_backup: false,
+        sync_failure: DocumentSyncFailure::None,
+        updated_at: input.now_iso.to_owned(),
+    });
+    doc_row.document_id = Some(response.document_id.clone());
+    if response.commit_lsn_tracked
+        && let Some(ref lsn) = response.commit_lsn
+    {
+        doc_row.last_commit_lsn = Some(lsn.clone());
+    }
+    doc_row.pull_continuation = if no_deferred {
+        response.pull_page.next_cursor.clone()
+    } else {
+        None
+    };
+    doc_row.snapshot_end_version = if doc_row.snapshot_end_version.is_empty() {
+        final_frontier.to_owned()
+    } else if doc_row.snapshot_end_version == final_frontier
+        || satisfies_version_vector(Some(doc_row.snapshot_end_version.as_str()), final_frontier)
+            .unwrap_or(false)
+    {
+        doc_row.snapshot_end_version
+    } else {
+        merge_version_vectors(&[doc_row.snapshot_end_version.as_str(), final_frontier]).map_err(
+            |err| RepoError::corrupt_row("documents", "snapshot_end_version", err.to_string()),
+        )?
+    };
+    // Raise `committed_version` strictly from accepted remote update spans,
+    // NEVER from `final_frontier` (which includes unsent local queued ops).
+    if !accepted_end_vvs.is_empty() {
+        let mut all_vvs = Vec::with_capacity(accepted_end_vvs.len() + 1);
+        if let Some(prev) = doc_row.committed_version.as_deref() {
+            all_vvs.push(prev);
+        }
+        all_vvs.extend_from_slice(accepted_end_vvs);
+        let merged = merge_version_vectors(&all_vvs).map_err(|err| {
+            RepoError::corrupt_row("documents", "committed_version", err.to_string())
+        })?;
+        doc_row.committed_version = Some(merged);
+    }
+    input.now_iso.clone_into(&mut doc_row.updated_at);
+    Ok(doc_row)
+}
+
+pub(super) fn build_pull_page_position(
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+    has_deferred: bool,
+) -> PullPagePosition {
+    let p = &response.pull_page;
+    let kind = match (has_deferred, input.is_first_page, p.has_more) {
+        (true, _, _) => PullPageKind::Held,
+        (false, true, false) => PullPageKind::Single,
+        (false, true, true) => PullPageKind::First,
+        (false, false, false) => PullPageKind::Last,
+        (false, false, true) => PullPageKind::Middle,
+    };
+    PullPagePosition {
+        kind,
+        sent_cursor: input.sent_processed_cursor.map(str::to_owned),
+        through_update_count: p.through_update_count,
+        through_update_id: p.through_update_id.clone(),
+    }
 }
