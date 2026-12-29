@@ -4,8 +4,8 @@
  * mirroring `scripts/checks/countLines.ts` for test/module classification and
  * Drizzle snapshot exclusion while tracking generated/data JSON separately from
  * `source`, plus the size before and after every cleanup pass (a `refactor`,
- * `cleanup`, or `test` PR from `deslopify-refactor`, `deslop-campaign`, or
- * `greenfield-reset`; see `classifyCleanupSubject`).
+ * `cleanup`, or `test` PR from `deslopify-refactor` or `greenfield-reset`; see
+ * `classifyCleanupSubject`).
  *
  * Uses one temporary detached git worktree under os.tmpdir() and checks out
  * only revisions missing from `packages/metrics/data/codebaseLines.json`

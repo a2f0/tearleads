@@ -281,7 +281,8 @@ Tooling is Bun TypeScript or shell; nothing needs Python.
 files, manifests (`pyproject.toml`, `requirements.txt`, `Pipfile`,
 `.python-version`), interpreter commands/shebangs, Python code fences, OS/pip/uv
 installs, or the GitHub Action that sets up Python. Capitalized prose
-("Python") passes; lowercase counts as a command. Patterns and narrow allowlist
+("Python") passes; lowercase counts as a command. Patterns and the narrow
+allowlist live in
 [`scripts/checks/pythonUsage.ts`](../../scripts/checks/pythonUsage.ts); managed
 skills in [`.agent-tool-skills.json`](../../.agent-tool-skills.json) are
 skipped.

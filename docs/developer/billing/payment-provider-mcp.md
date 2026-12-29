@@ -45,9 +45,10 @@ Stripe endpoint signing secret before enabling billing.
 ## MCP setup
 
 Stripe and RevenueCat both publish first-party remote MCP servers. MCP
-registration is user-scoped Codex configuration, not repository configuration,
+registration is user-scoped agent configuration, not repository configuration,
 so every agent must check its own environment rather than assume the servers
-are authenticated.
+are authenticated. In Codex CLI (adapt to your agent's MCP commands in other
+harnesses):
 
 ```sh
 codex mcp add stripe --url https://mcp.stripe.com
@@ -60,13 +61,13 @@ codex mcp get stripe
 codex mcp get revenuecat
 ```
 
-Prefer the browser OAuth flow: it keeps provider secrets out of Codex
+Prefer the browser OAuth flow: it keeps provider secrets out of agent
 configuration and gives the provider a revocable authorization grant. Newly
-registered tools may appear only in a new Codex session.
+registered tools may appear only in a new session.
 
 Both servers also accept bearer tokens. Use them only for a noninteractive
-environment that injects a dedicated, least-privilege credential before Codex
-starts. Never put the token value in `~/.codex/config.toml` or commit it.
+environment that injects a dedicated, least-privilege credential before the
+agent starts. Never put the token value in `~/.codex/config.toml` or commit it.
 
 ```sh
 codex mcp remove revenuecat
@@ -80,10 +81,11 @@ codex mcp add stripe \
   --bearer-token-env-var TEARLEADS_STRIPE_MCP_RESTRICTED_KEY
 ```
 
-The environment variable must be present in the process that launches Codex.
-Prefer separate read-only audit credentials and write-enabled provisioning
-credentials. These must be dedicated MCP credentials, not aliases for deployed
-API credentials such as `REVENUECAT_V2_SECRET_KEY` or `STRIPE_SECRET_KEY`.
+The environment variable must be present in the process that launches the
+agent. Prefer separate read-only audit credentials and write-enabled
+provisioning credentials. These must be dedicated MCP credentials, not aliases
+for deployed API credentials such as `REVENUECAT_V2_SECRET_KEY` or
+`STRIPE_SECRET_KEY`.
 RevenueCat documents the exact API v2 permissions required by each operation;
 Stripe restricted keys should enable only the resources the agent will manage.
 
@@ -239,6 +241,7 @@ audit, and update it after provisioning. Do not copy its account snapshot into
 tracked documentation.
 
 MCP registration and OAuth authorization are user-scoped. Check the current
-machine with `codex mcp list` and `codex mcp get <name>`; never infer local
-authentication from this repository. If the ignored handoff is unavailable,
-reconstruct provider state through read-only APIs before making changes.
+machine with your harness's MCP status commands (for example `codex mcp list`
+and `codex mcp get <name>`); never infer local authentication from this
+repository. If the ignored handoff is unavailable, reconstruct provider state
+through read-only APIs before making changes.

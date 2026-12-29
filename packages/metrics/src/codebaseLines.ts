@@ -25,9 +25,9 @@ const CLEANUP_PASS_KINDS = ["deslop", "greenfield"] as const;
 export type CleanupPassKind = (typeof CLEANUP_PASS_KINDS)[number];
 
 /**
- * One merged cleanup pull request (a `deslopify-refactor`, `deslop-campaign`,
- * or `greenfield-reset` pass from `refactor`, `cleanup`, or `test`), measured
- * at its first parent (`before`) and at its squash commit on main (`after`).
+ * One merged cleanup pull request (a `deslopify-refactor` or
+ * `greenfield-reset` pass from `refactor`, `cleanup`, or `test`), measured at
+ * its first parent (`before`) and at its squash commit on main (`after`).
  */
 export interface CleanupPass {
   readonly kind: CleanupPassKind;
