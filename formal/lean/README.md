@@ -417,16 +417,19 @@ and
 ## Limits
 
 - The digest is symbolic. The model assumes a collision-free hash with leaf,
-  node, and empty-tree inputs kept apart. Production callers go through
-  [`verifyTransparencyProof`](../../packages/crypto/src/keying/transparency/transparency.ts),
-  which computes leaf digests via
-  [`computeTransparencyLeafHash`](../../packages/crypto/src/keying/transparency/transparencyLeaf.ts)
-  under the `"tearleads.keying.transparency-leaf"` domain, disjoint from
-  `"tearleads.keying.transparency-node"` and
+  node, and empty-tree inputs kept apart. For canonical-JSON trees
+  (`principal_history_index_nodes`), leaves hash under
+  `"tearleads.keying.transparency-leaf"` / `"tearleads.keying.principal-history-leaf"`,
+  disjoint from `"tearleads.keying.transparency-node"` and
   `"tearleads.keying.transparency-empty-tree"` (tested in
   [`transparencyProofs.test.ts`](../../packages/crypto/src/keying/transparency/transparencyProofs.test.ts)).
-  Callers invoking the lower-level `verifyTransparencyInclusionProof` directly
-  must likewise supply digests produced by `computeTransparencyLeafHash`.
+  For the C2SP-compatible transparency log in Rust,
+  [`TransparencyLeaf::leaf_hash`](../../packages/core/crates/tearleads-core/src/transparency/leaf.rs)
+  frames leaves under `"tearleads.keying.transparency-leaf"` and hashes them
+  with RFC 6962's `0x00` prefix (`SHA-256(0x00 || frame)`), disjoint from
+  `0x01` interior nodes and `SHA-256("")` empty trees (replayed over all 3,735
+  vectors in
+  [`lean_vectors.rs`](../../packages/core/crates/tearleads-core/src/transparency/lean_vectors.rs)).
 - Checkpoint `log_id` equality and proof-size versus checkpoint-size checks are
   modeled in [`Verify.lean`](Tearleads/Transparency/Verify.lean)
   (`verifyInclusionCheckpoint`, `verifyConsistencyCheckpoints`), proved in

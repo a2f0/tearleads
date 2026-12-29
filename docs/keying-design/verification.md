@@ -52,12 +52,17 @@ Accepted transparency architecture (mandatory once Gate 3 of
 - verify pinned external witness cosignatures and let clients optionally gossip
   checkpoints across devices.
 
-The shared verifier's transparency primitives use signed tree heads plus compact
-Merkle proofs. Identity state heads, principal policy heads, and access manifest
-heads are encoded as domain-separated transparency leaves. Inclusion proofs bind
-a leaf to a signed tree head. Consistency proofs bind a newer signed tree head
-to a previous pinned tree head. A first-contact client that has no pinned tree
-head, gossip peer, or witness can still be shown a self-consistent split view.
+The shared verifier's transparency primitives currently provide RFC 6962
+inclusion and consistency verification over tree checkpoints, canonical `v1`
+leaf encoding (`root_identity_pop`, `user_device_state_head`,
+`principal_policy_head`, `access_manifest_head`, `document_content_key_bundle`,
+`attachment_binding_event`, `purge_proof`, and reserved
+`document_content_head`), lineage validation, and ML-DSA-87 `root_identity_pop`
+verification (C2SP signed checkpoint and witness cosignature verification land
+in the next Gate 2 slice). Inclusion proofs bind a leaf to a checkpoint root;
+consistency proofs bind a newer checkpoint to a previous pinned checkpoint. A
+first-contact client with no pinned checkpoint, gossip peer, or witness can
+still be shown a self-consistent split view.
 
 Public blockchain anchoring is optional. It can timestamp an aggregate log root
 and make server equivocation harder to hide, but it does not authorize object
@@ -85,7 +90,6 @@ deriveDocumentKekTargets(input) -> VerifiedDocumentKekTargets;
 deriveBlobKekTargets(input) -> VerifiedBlobKekTargets;
 verifyWriteHeader(input) -> VerifiedWriteHeader;
 verifyDocumentContentKeyBundle(input) -> VerifiedDocumentContentKeyBundle;
-verifyTransparencyProof(input) -> VerifiedTransparencyProof;
 verifyTransparencyInclusionProof(input) -> TransparencyTreeCheckpoint;
 verifyTransparencyConsistencyProof(input) -> TransparencyTreeCheckpoint;
 ```
@@ -93,12 +97,16 @@ verifyTransparencyConsistencyProof(input) -> TransparencyTreeCheckpoint;
 The two standalone transparency verifiers work on tree checkpoints (log id,
 size, root) rather than signed heads, so a client can check that a served
 head extends its persisted checkpoint without an unrelated leaf or inclusion
-proof.
-[`verifyTransparencyProof`](../../packages/crypto/src/keying/transparency/transparency.ts)
-composes them over signed heads. The Merkle engine under all three is the Rust
-core's: [`verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs)
-and [`verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
+proof. The Merkle engine underneath is the Rust core's
+[`verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs)
+and
+[`verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
 which a [Lean model](../../formal/lean/README.md) proves complete and sound.
+Gate 2's canonical `v1` leaf framing and ML-DSA-87 `root_identity_pop` verifier
+live beside them in
+[`leaf.rs`](../../packages/core/crates/tearleads-core/src/transparency/leaf.rs)
+and
+[`root_identity_pop.rs`](../../packages/core/crates/tearleads-core/src/transparency/root_identity_pop.rs).
 
 These functions are deterministic and side-effect free. API routes use them
 for validation, but the security guarantee comes from clients running the same
@@ -137,10 +145,12 @@ Proof obligations:
  signer had write access under the committed manifest state; and that the
  ciphertext used a unique, domain-separated encryption record id, nonce, or
  subkey for the object/content-key epoch.
-- [`VerifiedTransparencyProof`](../../packages/crypto/src/keying/transparency/transparencyTypes.ts)
- proves the response leaf is included in the signed tree head and, when a
- previous tree head is supplied, that the newer tree head extends the pinned
- checkpoint.
+- [`VerifiedRootIdentityPop`](../../packages/core/crates/tearleads-core/src/transparency/root_identity_pop.rs)
+ and the Rust RFC 6962 proof verifiers
+ ([`rfc6962_verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
+ [`rfc6962_verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs))
+ prove root-key possession, leaf inclusion in a checkpoint, and prefix
+ consistency across pinned checkpoints (wired end-to-end in Gate 3).
 
 Two classes of guarantees follow:
 

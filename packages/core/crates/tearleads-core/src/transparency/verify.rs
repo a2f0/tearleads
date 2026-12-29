@@ -4,7 +4,7 @@
 //! the same refusal codes. When a proof is wrong in more than one way, the
 //! order of the checks here decides which refusal it gets.
 
-use super::frame::{empty_tree_hash, node_hash};
+use super::frame::MerkleHashScheme;
 use super::tree::largest_power_of_two_less_than;
 use super::{Checkpoint, ConsistencyProof, Digest, InclusionProof, Refusal, RefusalCode};
 
@@ -20,6 +20,7 @@ fn inclusion_root(
     leaf_index: u64,
     tree_size: u64,
     path: &mut &[Digest],
+    scheme: MerkleHashScheme,
 ) -> Result<Digest, Refusal> {
     if tree_size <= 1 {
         return Ok(*leaf_hash);
@@ -34,22 +35,22 @@ fn inclusion_root(
 
     let split = largest_power_of_two_less_than(tree_size);
     if leaf_index < split {
-        let left = inclusion_root(leaf_hash, leaf_index, split, path)?;
-        Ok(node_hash(&left, sibling))
+        let left = inclusion_root(leaf_hash, leaf_index, split, path, scheme)?;
+        Ok(scheme.node_hash(&left, sibling))
     } else {
         let right = inclusion_root(
             leaf_hash,
             leaf_index.saturating_sub(split),
             tree_size.saturating_sub(split),
             path,
+            scheme,
         )?;
-        Ok(node_hash(sibling, &right))
+        Ok(scheme.node_hash(sibling, &right))
     }
 }
 
 /// Checks that `leaf_hash` is leaf `proof.leaf_index` of the tree
-/// `checkpoint` commits to. The checkpoint's log is not consulted: a caller
-/// that tracks several logs matches it before calling.
+/// `checkpoint` commits to under `scheme`.
 ///
 /// # Errors
 ///
@@ -58,10 +59,11 @@ fn inclusion_root(
 /// index is outside the tree, [`RefusalCode::MissingDependency`] if the path
 /// is too short, [`RefusalCode::InvalidShape`] if it is too long, and
 /// [`RefusalCode::HashMismatch`] if it does not lead to the checkpoint's root.
-pub fn verify_inclusion(
+pub fn verify_inclusion_with_scheme(
     leaf_hash: &Digest,
     checkpoint: &Checkpoint<'_>,
     proof: &InclusionProof<'_>,
+    scheme: MerkleHashScheme,
 ) -> Result<(), Refusal> {
     if proof.tree_size != checkpoint.tree_size {
         return refuse(
@@ -77,7 +79,13 @@ pub fn verify_inclusion(
     }
 
     let mut path = proof.audit_path;
-    let root = inclusion_root(leaf_hash, proof.leaf_index, proof.tree_size, &mut path)?;
+    let root = inclusion_root(
+        leaf_hash,
+        proof.leaf_index,
+        proof.tree_size,
+        &mut path,
+        scheme,
+    )?;
     if !path.is_empty() {
         return refuse(
             RefusalCode::InvalidShape,
@@ -91,6 +99,43 @@ pub fn verify_inclusion(
         );
     }
     Ok(())
+}
+
+/// Checks inclusion under canonical-JSON tree framing
+/// (`principal_history_index_nodes`).
+///
+/// # Errors
+///
+/// See [`verify_inclusion_with_scheme`].
+pub fn verify_inclusion(
+    leaf_hash: &Digest,
+    checkpoint: &Checkpoint<'_>,
+    proof: &InclusionProof<'_>,
+) -> Result<(), Refusal> {
+    verify_inclusion_with_scheme(
+        leaf_hash,
+        checkpoint,
+        proof,
+        MerkleHashScheme::CanonicalJson,
+    )
+}
+
+/// Checks inclusion under RFC 6962 / RFC 9162 binary tree framing.
+///
+/// # Errors
+///
+/// See [`verify_inclusion_with_scheme`].
+pub fn rfc6962_verify_inclusion(
+    leaf_hash: &Digest,
+    checkpoint: &Checkpoint<'_>,
+    proof: &InclusionProof<'_>,
+) -> Result<(), Refusal> {
+    verify_inclusion_with_scheme(
+        leaf_hash,
+        checkpoint,
+        proof,
+        MerkleHashScheme::Rfc6962Binary,
+    )
 }
 
 fn check_consistency_shape(
@@ -134,13 +179,19 @@ fn check_trivial_consistency(
     previous: &Checkpoint<'_>,
     current: &Checkpoint<'_>,
     proof: &ConsistencyProof<'_>,
+    scheme: MerkleHashScheme,
 ) -> Result<bool, Refusal> {
-    for point in [previous, current] {
-        if point.tree_size == 0 && point.root_hash != empty_tree_hash() {
-            return refuse(
-                RefusalCode::HashMismatch,
-                "empty transparency tree checkpoint root is invalid",
-            );
+    // Only compute the empty-tree digest when an input checkpoint is empty so
+    // non-empty checks (and bounded Kani guard proofs) never execute SHA-256.
+    if previous.tree_size == 0 || current.tree_size == 0 {
+        let empty_hash = scheme.empty_tree_hash();
+        for point in [previous, current] {
+            if point.tree_size == 0 && point.root_hash != empty_hash {
+                return refuse(
+                    RefusalCode::HashMismatch,
+                    "empty transparency tree checkpoint root is invalid",
+                );
+            }
         }
     }
 
@@ -184,6 +235,7 @@ fn consistency_roots(
     previous: &Checkpoint<'_>,
     current: &Checkpoint<'_>,
     proof: &ConsistencyProof<'_>,
+    scheme: MerkleHashScheme,
 ) -> Result<(Digest, Digest), Refusal> {
     let mut first = previous.tree_size.saturating_sub(1);
     let mut second = current.tree_size.saturating_sub(1);
@@ -216,14 +268,14 @@ fn consistency_roots(
         }
 
         if first % 2 == 1 || first == second {
-            previous_root = node_hash(node, &previous_root);
-            current_root = node_hash(node, &current_root);
+            previous_root = scheme.node_hash(node, &previous_root);
+            current_root = scheme.node_hash(node, &current_root);
             while first.is_multiple_of(2) && first != 0 {
                 first /= 2;
                 second /= 2;
             }
         } else {
-            current_root = node_hash(&current_root, node);
+            current_root = scheme.node_hash(&current_root, node);
         }
 
         first /= 2;
@@ -239,8 +291,8 @@ fn consistency_roots(
     Ok((previous_root, current_root))
 }
 
-/// Checks that the tree at `previous` is a prefix of the tree at `current`.
-/// An empty earlier tree is a prefix of every tree, whatever the later root.
+/// Checks that the tree at `previous` is a prefix of the tree at `current`
+/// under `scheme`.
 ///
 /// # Errors
 ///
@@ -253,17 +305,18 @@ fn consistency_roots(
 /// differ, [`RefusalCode::MissingDependency`] or [`RefusalCode::InvalidShape`]
 /// if the walk has too few or too many nodes, and
 /// [`RefusalCode::HashMismatch`] if it does not reach both roots.
-pub fn verify_consistency(
+pub fn verify_consistency_with_scheme(
     previous: &Checkpoint<'_>,
     current: &Checkpoint<'_>,
     proof: &ConsistencyProof<'_>,
+    scheme: MerkleHashScheme,
 ) -> Result<(), Refusal> {
     check_consistency_shape(previous, current, proof)?;
-    if check_trivial_consistency(previous, current, proof)? {
+    if check_trivial_consistency(previous, current, proof, scheme)? {
         return Ok(());
     }
 
-    let (previous_root, current_root) = consistency_roots(previous, current, proof)?;
+    let (previous_root, current_root) = consistency_roots(previous, current, proof, scheme)?;
     if previous_root != previous.root_hash {
         return refuse(
             RefusalCode::HashMismatch,
@@ -277,4 +330,31 @@ pub fn verify_consistency(
         );
     }
     Ok(())
+}
+
+/// Checks consistency under canonical-JSON tree framing
+/// (`principal_history_index_nodes`).
+///
+/// # Errors
+///
+/// See [`verify_consistency_with_scheme`].
+pub fn verify_consistency(
+    previous: &Checkpoint<'_>,
+    current: &Checkpoint<'_>,
+    proof: &ConsistencyProof<'_>,
+) -> Result<(), Refusal> {
+    verify_consistency_with_scheme(previous, current, proof, MerkleHashScheme::CanonicalJson)
+}
+
+/// Checks consistency under RFC 6962 / RFC 9162 binary tree framing.
+///
+/// # Errors
+///
+/// See [`verify_consistency_with_scheme`].
+pub fn rfc6962_verify_consistency(
+    previous: &Checkpoint<'_>,
+    current: &Checkpoint<'_>,
+    proof: &ConsistencyProof<'_>,
+) -> Result<(), Refusal> {
+    verify_consistency_with_scheme(previous, current, proof, MerkleHashScheme::Rfc6962Binary)
 }

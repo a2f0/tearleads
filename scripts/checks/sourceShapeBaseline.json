@@ -21,7 +21,6 @@
       "./documentAccess/documentAccess",
       "./documentAccess/documentAccessTypes",
       "./principalPolicy/principalPolicy",
-      "./transparency/transparency",
       "./transparency/transparencyTypes",
       "./writeHeader/writeHeader",
       "./writeHeader/writeHeaderTypes"
@@ -81,8 +80,8 @@
       "bytes": 20290
     },
     "packages/crypto/src/index.ts": {
-      "lines": 605,
-      "bytes": 19653
+      "lines": 587,
+      "bytes": 19087
     },
     "scripts/architecture/subsystems.ts": {
       "lines": 632,
