@@ -183,25 +183,35 @@ test("a PDF waits for its cached thumbnail without reading raw PDF bytes, and a 
       },
       id: "svg-1",
     },
+    {
+      avatar: {
+        byteLength: 1024,
+        mimeType: " IMAGE/PNG ; charset=binary ",
+        storageKey: "key-upper",
+      },
+      id: "upper-1",
+    },
   ];
   const view = renderHook(() => useAvatarUrlsFrom(entries, store, thumbnails));
 
   // The small SVG gallery avatar loads its own bytes without querying thumbnails;
+  // uppercase IMAGE/PNG checks thumbnails then falls back to its own bytes;
   // the PDF queries thumbnails and never reads raw PDF bytes.
   await waitFor(() =>
     expect(view.result.current).toEqual({
       "svg-1": expect.stringMatching(/^blob:/u),
+      "upper-1": expect.stringMatching(/^blob:/u),
     }),
   );
-  expect(thumbnails.reads).toEqual(["key-pdf@small"]);
-  expect(reads).toEqual(["key-svg"]);
+  expect(thumbnails.reads).toEqual(["key-pdf@small", "key-upper@small"]);
+  expect(reads).toEqual(["key-svg", "key-upper"]);
 
   // Repeated refreshes keep the PDF settled in `awaiting-thumbnail`.
   entries = [...entries];
   view.rerender();
   await Promise.resolve();
-  expect(thumbnails.reads).toEqual(["key-pdf@small"]);
-  expect(reads).toEqual(["key-svg"]);
+  expect(thumbnails.reads).toEqual(["key-pdf@small", "key-upper@small"]);
+  expect(reads).toEqual(["key-svg", "key-upper"]);
 
   // Once the PDF thumbnail finishes drawing, the cached image URL publishes.
   act(() => thumbnails.draw("key-pdf"));
@@ -209,7 +219,8 @@ test("a PDF waits for its cached thumbnail without reading raw PDF bytes, and a 
     expect(view.result.current).toEqual({
       "pdf-1": expect.stringMatching(/^blob:/u),
       "svg-1": expect.stringMatching(/^blob:/u),
+      "upper-1": expect.stringMatching(/^blob:/u),
     }),
   );
-  expect(reads).toEqual(["key-svg"]);
+  expect(reads).toEqual(["key-svg", "key-upper"]);
 });

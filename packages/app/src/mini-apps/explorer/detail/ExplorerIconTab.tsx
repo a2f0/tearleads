@@ -9,6 +9,7 @@ import type {
 } from "../../../components/icons/iconGlyph";
 import { MiniAppInfoSection } from "../../../components/mini-app/MiniAppLayout";
 import { DocumentAvatarImage } from "../../../document-types/shared/avatar/DocumentAvatarImage";
+import { ItemThumbnailImage } from "../../shared/explorer-items/itemVisual";
 import { EXPLORER_LABELS } from "../labels";
 import { ExplorerDocumentIcon } from "../shared/ExplorerDocumentIcon";
 import "../../../components/mini-app/item-view/MiniAppItemView.css";
@@ -96,21 +97,21 @@ export function ExplorerDocumentInfoHeaderVisual(props: {
       />
     );
   }
-  if (props.thumbnailUrl) {
-    return (
-      <img
-        alt=""
-        aria-hidden="true"
-        className="mini-app-item-thumb-image mini-app-item-thumb-image--summary"
-        src={props.thumbnailUrl}
-      />
-    );
-  }
-  return (
+  const fallbackIcon = (
     <ExplorerDocumentIcon
       className="explorer-detail-header-icon"
       documentKind={props.documentKind}
       icon={props.icon}
     />
   );
+  if (props.thumbnailUrl) {
+    return (
+      <ItemThumbnailImage
+        className="mini-app-item-thumb-image mini-app-item-thumb-image--summary"
+        fallback={fallbackIcon}
+        src={props.thumbnailUrl}
+      />
+    );
+  }
+  return fallbackIcon;
 }

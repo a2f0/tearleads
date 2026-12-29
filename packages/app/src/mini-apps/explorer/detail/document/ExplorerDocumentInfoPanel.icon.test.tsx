@@ -318,6 +318,14 @@ test("image document shows its thumbnail in info header, lets a custom icon over
     expect(img?.getAttribute("src")).toMatch(/^blob:/u);
   });
   expect(getHeaderIcon(view)).toBeUndefined();
+
+  // An undecodable small image falls back to the kind icon in the info header.
+  const restoredImg = view.container.querySelector(
+    ".mini-app-header img.mini-app-item-thumb-image",
+  );
+  if (restoredImg) fireEvent.error(restoredImg);
+  expect(view.container.querySelector(".mini-app-header img")).toBeNull();
+  expect(getHeaderIcon(view)).toBe("image");
 });
 
 test("a stale icon save resolving after navigating A -> B -> A does not override A's icon", async () => {

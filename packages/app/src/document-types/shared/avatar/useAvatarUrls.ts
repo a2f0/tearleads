@@ -1,6 +1,5 @@
 import {
   isAutomaticBlobPreviewAllowed,
-  isImageDocumentAttachmentBlob,
   readAutomaticPreviewBlobBytes,
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import {
@@ -39,11 +38,18 @@ export type AvatarThumbnailReader = Pick<
 
 type LoadableAvatar = DocumentAvatarRef & { storageKey: string };
 
+function isNormalizedImageMimeType(
+  mimeType: string | null | undefined,
+): boolean {
+  const essence = mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return essence.startsWith("image/");
+}
+
 function getLoadableAvatar(entry: AvatarEntry): LoadableAvatar | null {
   const avatar = entry.avatar;
   if (
     !avatar?.storageKey ||
-    (!isImageDocumentAttachmentBlob(avatar) &&
+    (!isNormalizedImageMimeType(avatar.mimeType) &&
       !isBlobThumbnailSourceType(avatar.mimeType))
   ) {
     return null;
@@ -110,7 +116,7 @@ async function loadAvatarObjectUrl(
       };
     }
     if (
-      !isImageDocumentAttachmentBlob(avatar) ||
+      !isNormalizedImageMimeType(avatar.mimeType) ||
       !isAutomaticBlobPreviewAllowed(avatar)
     ) {
       return {

@@ -32,8 +32,6 @@ fn content_sql() -> String {
     )
 }
 
-const FROM_SQL: &str = SUMMARY_FROM_SQL;
-
 /// Fingerprints rows in whatever order SQLite hands them over, which can differ
 /// between two queries. It is compared only with another one of the same list on
 /// the same device, so this needs speed, not strength.
@@ -65,7 +63,7 @@ pub(crate) fn digest_documents<S: StoragePort + ?Sized>(
         .exec(&SqlQuery {
             sql: format!(
                 "SELECT {SHARD_SQL} AS shard, COUNT(*) AS total, \
-                 {content} AS content {FROM_SQL} \
+                 {content} AS content {SUMMARY_FROM_SQL} \
                  WHERE {filter} GROUP BY 1 ORDER BY 1"
             ),
             bindings,

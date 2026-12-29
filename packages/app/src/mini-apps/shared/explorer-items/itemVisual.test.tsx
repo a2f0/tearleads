@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { getSharedItemDisplayName, renderSharedItemVisual } from "./itemVisual";
 import {
   isAttentionSyncStatus,
@@ -205,6 +205,55 @@ describe("renderSharedItemVisual", () => {
       ),
     );
     expect(note.container.querySelector("img")).toBeNull();
+  });
+
+  test("falls back to the document kind icon when a thumbnail fails to decode and recovers on a new URL", () => {
+    const row = {
+      documentKind: "image" as const,
+      icon: null,
+      itemKind: "document" as const,
+      localId: "heic-1",
+      name: "IMG_0001.HEIC",
+    };
+    const view = render(
+      renderSharedItemVisual(
+        {
+          avatarUrlByLocalId: {
+            "heic-1": "blob:https://example.test/raw-heic",
+          },
+          row,
+        },
+        "inline",
+      ),
+    );
+    const broken = view.container.querySelector(
+      "img.mini-app-item-thumb-image",
+    );
+    expect(broken).toBeTruthy();
+    if (broken) fireEvent.error(broken);
+
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(
+      view.container.querySelector("svg[data-icon]")?.getAttribute("data-icon"),
+    ).toBe("image");
+
+    view.rerender(
+      renderSharedItemVisual(
+        {
+          avatarUrlByLocalId: {
+            "heic-1": "blob:https://example.test/drawn-thumb",
+          },
+          row,
+        },
+        "inline",
+      ),
+    );
+    const recovered = view.container.querySelector(
+      "img.mini-app-item-thumb-image",
+    );
+    expect(recovered?.getAttribute("src")).toBe(
+      "blob:https://example.test/drawn-thumb",
+    );
   });
 
   test("renders any catalog icon assigned to a container", () => {

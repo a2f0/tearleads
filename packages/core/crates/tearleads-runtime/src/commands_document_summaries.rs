@@ -21,10 +21,12 @@ macro_rules! mime_essence_sql {
 /// Shared `FROM ... LEFT JOIN ...` clause for document summaries and shard
 /// digests. Every joined table is matched on its primary key, so a projection
 /// row stays one row. Photo-gallery kinds resolve their chosen slot from
-/// `document_avatar_projection`; file-backed `image` and `pdf` documents have
-/// no gallery projection and resolve their latest non-detached
-/// thumbnail-capable attachment directly so Explorer, Search, Favorites, and
-/// Document Info can display cached thumbnails without opening documents.
+/// `document_avatar_projection`; file-backed `image` and `pdf` documents carry
+/// one file attachment and have no gallery projection, so they resolve their
+/// non-detached thumbnail-capable attachment directly (`updated_at DESC,
+/// slot_id DESC` as a deterministic tie-breaker if multiple rows ever exist) so
+/// Explorer, Search, Favorites, and Document Info can display cached thumbnails
+/// without opening documents.
 macro_rules! summary_from_sql {
     () => {
         concat!(

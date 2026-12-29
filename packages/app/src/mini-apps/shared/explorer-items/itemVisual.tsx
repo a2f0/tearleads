@@ -1,5 +1,5 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { IconGlyph } from "../../../components/icons/iconGlyph";
 import { MiniAppItemThumb } from "../../../components/mini-app/item-view/MiniAppItemThumb";
 import { classNames } from "../../../components/shared/classNames";
@@ -110,6 +110,34 @@ function resolveSharedItemIcon(row: SharedVisualItem): {
   };
 }
 
+/**
+ * Renders a rectangular document thumbnail image and falls back to `fallback`
+ * if the browser cannot decode the image (such as a small HEIC, TIFF, or
+ * corrupt file whose thumbnail draw was refused). Tracks the failed URL so a
+ * later replacement URL (for example a newly drawn thumbnail) renders cleanly.
+ */
+export function ItemThumbnailImage(props: {
+  readonly className?: string | undefined;
+  readonly fallback: ReactNode;
+  readonly src: string;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  if (failedSrc === props.src) {
+    return props.fallback;
+  }
+
+  return (
+    <img
+      alt=""
+      aria-hidden="true"
+      className={props.className}
+      onError={() => setFailedSrc(props.src)}
+      src={props.src}
+    />
+  );
+}
+
 export function renderSharedItemVisual(
   ctx: {
     avatarUrlByLocalId: AvatarUrlById;
@@ -136,26 +164,7 @@ export function renderSharedItemVisual(
     );
   }
 
-  const thumbnailUrl =
-    row.itemKind === "document" && !itemIcon.hasCustomIcon
-      ? getDocumentThumbnailUrl(row, ctx.avatarUrlByLocalId)
-      : undefined;
-
-  if (thumbnailUrl) {
-    return (
-      <img
-        alt=""
-        aria-hidden="true"
-        className={classNames(
-          "mini-app-item-thumb-image",
-          ITEM_THUMB_IMAGE_SIZE_CLASSES[size],
-        )}
-        src={thumbnailUrl}
-      />
-    );
-  }
-
-  return (
+  const fallbackIcon = (
     <ItemIcon
       aria-hidden="true"
       className={classNames(
@@ -170,6 +179,26 @@ export function renderSharedItemVisual(
       weight={size === "fill" ? "light" : "regular"}
     />
   );
+
+  const thumbnailUrl =
+    row.itemKind === "document" && !itemIcon.hasCustomIcon
+      ? getDocumentThumbnailUrl(row, ctx.avatarUrlByLocalId)
+      : undefined;
+
+  if (thumbnailUrl) {
+    return (
+      <ItemThumbnailImage
+        className={classNames(
+          "mini-app-item-thumb-image",
+          ITEM_THUMB_IMAGE_SIZE_CLASSES[size],
+        )}
+        fallback={fallbackIcon}
+        src={thumbnailUrl}
+      />
+    );
+  }
+
+  return fallbackIcon;
 }
 
 export function renderSharedItemRowVisual(
