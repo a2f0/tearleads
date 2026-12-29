@@ -73,13 +73,13 @@ Option B):
 
 | Property | Target status once shipped (Option A) | Notes |
 | --- | --- | --- |
-| Global split-view detection | **Delayed (2–5 min normal; strictly <= `MAX_CHECKPOINT_AGE` = 24h per client via bounded unwitnessed queue; classical witness sigs)** | External C2SP witnesses refuse forks for the same `logId` within the quorum fault bound. Because quiet logs re-cosign unchanged `treeSize`, clients persist a bounded ordered queue of unwitnessed `(treeSize, firstSeenAt)` pairs per `logId`, warning past `MAX_WITNESS_LAG` (`15m`) and failing closed past `MAX_CHECKPOINT_AGE` (`24h`), preventing any forked suffix from outliving `24h`. Callers needing zero unwitnessed-suffix risk (e.g. `.tlproof` export) require inclusion directly in `witnessedCheckpoint`. |
-| Server database or backup rollback | **Closed for pinned clients; bounded by `MAX_CHECKPOINT_AGE` (24h) on cold start once newer state was witnessed** | Pinned clients reject smaller `treeSize` or conflicting roots immediately. Once witnesses cosign `n + k`, they refuse to re-cosign `n`, so cold clients can be served rolled-back `n` only until its cosignatures expire (`24h`). If a server never submitted any checkpoint past `n` to witnesses, quiet-log re-cosigning keeps `n` fresh for cold clients (withholding newer state); any client seeing state `> n` queues an unwitnessed entry and fails closed after `24h`. |
-| Log truncation | **Closed for pinned clients; bounded by `MAX_CHECKPOINT_AGE` (24h) on cold start once newer state was witnessed** | Mandatory RFC 9162 consistency proofs bind newer checkpoints to pinned checkpoints under ML-DSA-87 log signatures and witness cosignatures; cold-start truncation shares the witnessed-expiration boundary above. |
+| Global split-view detection | **Delayed (2–5 min normal; up to `24h + 5m` skew per client via bounded unwitnessed queue, assuming an honest local clock; classical witness sigs)** | External C2SP witnesses refuse forks for the same `logId` within the quorum fault bound. Because quiet logs re-cosign unchanged `treeSize`, clients persist a bounded ordered queue of unwitnessed `(treeSize, firstSeenAt)` pairs per `logId`, warning past `MAX_WITNESS_LAG` (`15m`) and failing closed past `MAX_CHECKPOINT_AGE` (`24h`), bounding forked suffixes to `24h + MAX_CLOCK_SKEW` (`5m`) assuming a correct local clock. Callers needing zero unwitnessed-suffix risk (e.g. `.tlproof` export) require inclusion directly in `witnessedCheckpoint`. |
+| Server database or backup rollback | **Closed for pinned clients; bounded by `24h + 5m` skew on cold start once newer state was witnessed** | Pinned clients reject smaller `treeSize` or conflicting roots immediately. Once witnesses cosign `n + k`, they refuse to re-cosign `n`, so cold clients can be served rolled-back `n` only until its cosignatures expire (`24h + MAX_CLOCK_SKEW`). If a server never submitted any checkpoint past `n` to witnesses, quiet-log re-cosigning keeps `n` fresh for cold clients (withholding newer state); any client seeing state `> n` queues an unwitnessed entry and fails closed after `24h`. |
+| Log truncation | **Closed for pinned clients; bounded by `24h + 5m` skew on cold start once newer state was witnessed** | Mandatory RFC 9162 consistency proofs bind newer checkpoints to pinned checkpoints under ML-DSA-87 log signatures and witness cosignatures; cold-start truncation shares the witnessed-expiration boundary above. |
 | Authenticated witnessed timestamps | **Closed (classical witness sigs)** | C2SP `cosignature/v1` signs `timestamp` alongside the checkpoint note, bounding inclusion time independently of unsigned server `createdAt`. |
-| Auditable monitor trail | **Partial on shared global `logId`; Closed for org-scoped leaves on per-org `logId` shard** | On a shared global `logId`, `/entries` is server-scoped, so completeness over hidden indices relies on honest server scoping or org clients surfacing leaf indices via gossip/export. Moving an org to its own `logId` shard closes completeness for org-scoped leaves by reconstructing `logRoot` over `0..treeSize` (for clients holding the shard cutover binding); cross-org user leaves stay on the global identity `logId`. |
-| Inline cold-start single-object currentness | **Open (Option B for org-scoped leaves with pinned shard cutover)** | An inclusion proof proves a state was logged at time `T`, not that no newer state followed it. |
-| Colluding revoked admin + compromised server | **Open inline (Option B for org-scoped leaves with pinned shard cutover)** | Auditable after the fact for org-scoped leaves on a dedicated per-org `logId` shard, or when a victim/gossip peer surfaces the leaf index; not prevented inline ([No Bricked Device](../../formal/tla/container-keying/NoBrickedDevice.md#boundary)). |
+| Auditable monitor trail | **Partial on shared global `logId`; Closed for org-scoped leaves on per-org `logId` shard** | On a shared global `logId`, `/entries` is server-scoped, so completeness over hidden indices relies on honest server scoping or org clients surfacing leaf indices via gossip/export. Moving an org to its own `logId` shard gives complete visibility over `0..treeSize` for org-scoped leaves by reconstructing `logRoot` (for clients holding the shard cutover binding); cross-org user leaves stay on the global identity `logId`. |
+| Inline cold-start single-object currentness | **Open (Option B for org-scoped leaves with out-of-band shard binding)** | An inclusion proof proves a state was logged at time `T`, not that no newer state followed it. |
+| Colluding revoked admin + compromised server | **Open inline (Option B for org-scoped leaves with out-of-band shard binding)** | Auditable after the fact for org-scoped leaves on a dedicated per-org `logId` shard, or when a victim/gossip peer surfaces the leaf index; not prevented inline ([No Bricked Device](../../formal/tla/container-keying/NoBrickedDevice.md#boundary)). |
 | Unanchored first-contact key substitution | **Open** | Requires out-of-band [identity links](../developer/client-sdk/trusted-user-identity.md#identity-links) or anchored vouching. |
 | Server availability and withholding | **Open** | Clients fail closed; withholding remains an availability failure ([boundaries](../security-guarantees/boundaries.md#availability-is-out-of-scope)). |
 
@@ -96,8 +96,9 @@ for `root_identity_pop` and first version/epoch entries):
 | `root_identity_pop` | `user:<userId>` | Always `null` (immutable root identity) | `userId`, `rootSigningKeyFingerprint`, `rootRecoveryKeyFingerprint`, `identityBundleFingerprint`, `statementHash` |
 | `user_device_state_head` | `device-chain:<userId>` | `null` at `version == 1`; prior `stateHash` otherwise | `userId`, `version`, `stateHash`, `keyEpoch`, `userEncryptionKeyFingerprint` |
 | `principal_policy_head` | `principal:<principalType>:<organizationId>:<principalId>` | `null` at `policyVersion == 1`; prior `stateHash` otherwise | `organizationId`, `principalType`, `principalId`, `policyVersion`, `keyEpoch`, `stateHash`, `keyFingerprint` |
-| `access_manifest_head` | `manifest:<objectKind>:<organizationId>:<objectId>` | `null` at `epoch == 1`; prior `manifestHash` otherwise | `objectKind` (`"container" \| "document" \| "blob"`), `objectId`, `organizationId`, `epoch`, `manifestHash` |
+| `access_manifest_head` | `manifest:<objectKind>:<organizationId>:<objectId>` | `null` at `epoch == 1`; prior `manifestHash` otherwise | `objectKind` (`"container" \| "document"`), `objectId`, `organizationId`, `epoch`, `manifestHash` |
 | `document_content_key_bundle` | `dek:<organizationId>:<documentId>` | `null` at `contentKeyEpoch == 1`; prior `bundleHash` otherwise | `documentId`, `organizationId`, `contentKeyEpoch`, `bundleHash`, `linkSetManifestHash`, `contentKeyCommitment` |
+| `attachment_binding_event` | `attachment:<organizationId>:<bindingId>` | `null` on `attachment.bind`; prior `bindEventHash` on `attachment.detach` (terminal) | `organizationId`, `documentId`, `blobId`, `bindingId`, `eventType` (`"attachment.bind" \| "attachment.detach"`), `eventHash`, `documentManifestHash` |
 | `purge_proof` | `manifest:<objectKind>:<organizationId>:<objectId>` *(terminal entry on the object's manifest key)* | Non-null last committed `manifestHash` (`terminalManifestHash`) of the purged container or document | `objectKind` (`"container" \| "document"`), `objectId`, `organizationId`, `eventHash` |
 | `document_content_head` *(reserved for `#4643` Phase 5)* | `content:<organizationId>:<documentId>` | `null` on first logged head; prior `writeHeaderHash` otherwise | `documentId`, `organizationId`, `sequence`, `writeHeaderHash`, `committedVersionVectorHash` |
 
@@ -106,11 +107,15 @@ Scope notes:
 - `principal_policy_head` sets `organizationId` to `principalId` for
   `"organization"` and to the owning org ID (from the signed org directory)
   for `"group"`, so `(leafKind, organizationId)` routing is self-contained.
-- `access_manifest_head` covers all three manifest scopes (`"container"`,
-  `"document"`, and `"blob"`, including `attachment.bind`/`attachment.detach`
-  manifest transitions); blob payloads have immutable epoch-1 content keys
-  authorized by their blob/document/container manifests with no separate
-  rotating DEK bundle.
+- `access_manifest_head` covers `"container"` and `"document"` manifests
+  (`access_manifests`). Because `BlobAccessManifest` is an unsigned derived
+  view with no epoch chain, blob attachment state is logged directly through
+  `attachment_binding_event` (`attachment.bind` creates the key;
+  `attachment.detach` terminates it). Per
+  [content keys](./content-keys.md#rewrap-versus-re-encryption), blob key
+  rewraps reuse the existing payload epoch and derive targets deterministically
+  from logged manifests and bindings, while replacing or re-encrypting blob
+  bytes creates a new blob write header and attachment binding event.
 - Sharing `manifest:<objectKind>:<organizationId>:<objectId>` between
   `access_manifest_head` and `purge_proof` makes `purge_proof` terminal on the
   object's lineage: `prevHash == terminalManifestHash` chains directly to the
@@ -144,34 +149,41 @@ unauthenticated raw keys.
     orgs and users they may read; other positions stay opaque 32-byte hashes.
     On a shared global `logId`, passive monitor completeness relies on honest
     server scoping (or client gossip/export surfacing missing indices);
-    dedicated per-org shards give unconditional completeness over `0..treeSize`
-    for org-scoped leaves.
-- **Authoritative scope-to-`logId` binding & shard cutover authority:**
+    dedicated per-org shards provide complete visibility over `0..treeSize`
+    for org-scoped leaves once a client holds the cutover binding.
+- **Authoritative scope-to-`logId` binding & non-circular shard cutover:**
   clients map `(leafKind, organizationId)` to one authoritative `logId`:
   - Initially, `transparency.tearleads.com/v1/<tier>` is the sole
     authoritative `logId` for all leaves.
   - **Authorized org shard cutover (future Option A-sharded / Option B):** an
     org cutover is authorized **exclusively** by a signed `organization`
-    `PrincipalPolicyState` transition (signed by a current org admin under
-    the verified monotonic `policyVersion` chain — never a standalone
-    unversioned record, so revoked admins cannot forge a cutover). That
-    signed policy commits the shard tuple (`shardLogId`, ML-DSA-87
-    `logKeyFingerprint`, witness public keys, quorum `M-of-N`,
-    `genesisTreeSize`, `genesisLogRoot`, and `sourceCheckpoint`). Logging
-    that policy's `principal_policy_head` on the source log serves as the
-    org's **terminal source-log cutover leaf**; clients switch only after
-    verifying its inclusion in a **witnessed** source-log checkpoint. Once
-    bound (via sync or out-of-band org onboarding / enterprise bundle),
-    clients accept org-scoped leaves **only** from `shardLogId` and global
-    user leaves (`root_identity_pop`, `user_device_state_head`) **only** from
-    the global identity `logId`.
-  - **Cold-start cutover boundary:** because the global log keeps growing, a
-    pre-cutover org head stays provable in fresh global checkpoints
-    indefinitely; an unconfigured cold client holding only the default global
-    trust manifest remains exposed to pre-cutover global-log views **until it
-    obtains the signed cutover binding** (via sync or out-of-band onboarding /
-    enterprise bundle). Orgs requiring cold-start shard enforcement or Option B
-    inline cold-start currentness provision the binding out-of-band.
+    `PrincipalPolicyState` transition (version `vN`, signed by a current org
+    admin under the verified monotonic `policyVersion` chain). To avoid
+    circular hashes and broken `prevHash` links, cutover proceeds in two
+    steps:
+    1. Freeze org-scoped writes on the source log at `sourceCheckpoint` (the
+       **last pre-cutover** witnessed source-log checkpoint, covering up to
+       policy `vN - 1`) and construct the shard's genesis snapshot
+       `[0, genesisTreeSize)` over every org-scoped live head and terminal
+       `purge_proof` / detached binding present at `sourceCheckpoint`,
+       yielding `genesisLogRoot`.
+    2. Sign policy `vN` committing the shard tuple (`shardLogId`, ML-DSA-87
+       `logKeyFingerprint`, witness keys, quorum `M-of-N`, `genesisTreeSize`,
+       `genesisLogRoot`, and `sourceCheckpoint`), append `vN` as the
+       **terminal** org leaf on the source log (verified in a witnessed
+       source-log checkpoint), and append `vN` as the **first post-genesis
+       leaf** (`leafIndex = genesisTreeSize`) on the shard (chaining cleanly
+       from `vN - 1` in genesis, so `vN + 1` chains cleanly from `vN`).
+    Clients already pinned past an admin's revocation reject backdated
+    cutovers signed by that revoked admin; for an unpinned cold-start client,
+    closing a colluding revoked-admin backdated cutover (and preventing
+    indefinite exposure to pre-cutover global-log views) requires an
+    out-of-band organization shard binding (onboarding link or enterprise
+    trust bundle). Once bound, clients accept org-scoped leaves (`principal_policy_head`,
+    `access_manifest_head`, `document_content_key_bundle`,
+    `attachment_binding_event`, `purge_proof`, `document_content_head`)
+    **only** from `shardLogId` and global user leaves (`root_identity_pop`,
+    `user_device_state_head`) **only** from the global identity `logId`.
   - Planned rotations and disaster-recovery `/r2` epochs follow the same
     single-authoritative-`logId` cutover rule: after cutover, live reads and
     writes are accepted only from the new `logId`.
@@ -252,11 +264,11 @@ Each `LogProofBundle` carries:
   `treeSize` match only when **both** `logRoot` and `mapRoot` are identical;
   any mismatch on `logRoot` or `mapRoot` is **proven equivocation** (fail
   closed + security incident). Enabling Option A+ `map-root` on an existing
-  log must therefore start at a strictly larger `treeSize`. Note that stock
-  C2SP hash-only witnesses compare only `(treeSize, logRoot)` and do **not**
-  refuse two different `map-root` lines for the same `(treeSize, logRoot)`;
-  under Option A+, `map-root` equivocation detection relies on client pin
-  comparison, cross-device gossip, or monitor log replay.
+  log must therefore start at a strictly larger `treeSize`. Stock C2SP
+  hash-only witnesses compare only `(treeSize, logRoot)` and do **not** refuse
+  two different `map-root` lines for the same `(treeSize, logRoot)`; under
+  Option A+, `map-root` equivocation detection relies on client pin comparison,
+  cross-device gossip, or monitor log replay.
   - If `currentCheckpoint.treeSize < requestSeenPin.treeSize` or
     `witnessedCheckpoint.treeSize < requestWitnessPin.treeSize`, fail closed
     immediately as proven rollback + security incident.
@@ -313,7 +325,9 @@ Each `LogProofBundle` carries:
    - **Per-cosignature timestamp validation:** freshness within bound `B`
      requires **at least `M` distinct pinned witnesses** each with a verified
      cosignature satisfying `now - ts <= B` and `ts <= now + MAX_CLOCK_SKEW`
-     (`5 minutes`), preventing one malicious witness from forging freshness.
+     (`5 minutes`), preventing one malicious witness from forging freshness
+     (effective age bound `B + MAX_CLOCK_SKEW`, assuming an honest local
+     clock).
    - **Bounded ordered unwitnessed queue (`unwitnessed_checkpoints`):** to
      close the 48-hour rollover gap under quiet-log re-cosigning, clients
      persist a bounded ordered list (cap 64) of `(treeSize, firstSeenAt)`
@@ -323,7 +337,8 @@ Each `LogProofBundle` carries:
      the queue reaches 64 entries, the two adjacent entries with the smallest
      timestamp gap `(s_a, t_a)` and `(s_b, t_b)` coalesce conservatively into
      `(s_b, t_a)` (keeping the larger size and **earlier** timestamp so the
-     bound never relaxes past `24h`). Effective witness lag is
+     bound never relaxes past `24h + MAX_CLOCK_SKEW`, assuming an honest local
+     clock). Effective witness lag is
      `max(quorum_cosignature_age, now - oldest_queued_firstSeenAt)`.
    - Within `MAX_WITNESS_LAG` (`15m`): normal verified operation. Between
      `15m` and `MAX_CHECKPOINT_AGE` (`24h`): writes continue and pinned +
@@ -334,21 +349,30 @@ Each `LogProofBundle` carries:
    cutover runs under greenfield reset so every account signs
    `root_identity_pop` at registration (never server-synthesized, with
    `genesisTreeSize = 0`). Whenever a fresh `logId` initializes over retained
-   live heads (planned rotation, org shard migration, or DR), the trust
-   manifest or signed org policy cutover commits **`(genesisTreeSize,
-   genesisLogRoot)`** AND **`sourceCheckpoint = (sourceLogId, sourceTreeSize,
-   sourceLogRoot)`** (for planned rotation/sharding: the final witnessed
-   predecessor checkpoint; for DR where the old log tail was lost on restore:
-   the last recoverable backup checkpoint, explicitly marked break-glass DR).
+   data (planned rotation, org shard migration, or DR), the trust manifest or
+   signed org policy cutover commits **`(genesisTreeSize, genesisLogRoot)`**
+   AND **`sourceCheckpoint = (sourceLogId, sourceTreeSize, sourceLogRoot)`**
+   (for planned rotation/sharding: the last pre-cutover witnessed predecessor
+   checkpoint; for DR where the old log tail was lost on restore: the last
+   recoverable backup checkpoint, marked break-glass DR). The genesis snapshot
+   imports BOTH retained live heads (`root_identity_pop`,
+   `user_device_state_head`, `principal_policy_head`, `access_manifest_head`,
+   `document_content_key_bundle`, active `attachment_binding_event` bind
+   leaves) AND all retained **terminal** `purge_proof` and detached
+   `attachment_binding_event` leaves so purged objects and detached bindings
+   can never be resurrected on the new `logId` via replayed epoch-1 manifests.
    Clients verify consistency with `(genesisTreeSize, genesisLogRoot)`, and
-   monitors verify every imported leaf in `[0, genesisTreeSize)` against
-   `sourceCheckpoint` to detect stale pre-revocation imports. Existing
-   `purged_object_reservations` rows have no `eventHash` or manifest hash and
-   stay enforced by the reservation table without unsigned `purge_proof`
-   leaves. Non-null genesis-anchor `prevHash` values are valid **only** in
+   monitors verify imported leaves against `sourceCheckpoint` (which proves
+   inclusion on a shared global source log; proving no *newer* leaf was
+   omitted requires a complete per-`objectKey` view, rated Partial on a shared
+   global log and Closed when migrating off a dedicated per-org shard).
+   Existing `purged_object_reservations` rows carry only unsigned billing-purge
+   reservations and stay enforced by the reservation table. Non-null
+   genesis-anchor `prevHash` values are valid **only** in
    `[0, genesisTreeSize)`; for `leafIndex >= genesisTreeSize`, the first leaf
    per `objectKey` must carry `prevHash == null` (version/epoch 1), and every
-   later leaf must chain `prevHash` to the prior logged leaf.
+   later leaf must chain `prevHash` to the prior logged leaf (and reject any
+   leaf after a terminal `purge_proof` or `attachment.detach`).
 
 ## Log-Key Lifecycle And Disaster Recovery
 
@@ -362,8 +386,9 @@ cutover boundary. Legitimate Postgres backup restore shrinks the tree (rightly
 refused on the old `logId`), so DR provisions a fresh `logId` (e.g.
 `transparency.tearleads.com/v1/prod/r2`) with a witnessed genesis snapshot
 committing `(genesisTreeSize, genesisLogRoot)` and the recovered backup
-`sourceCheckpoint`, authorized via a trust-manifest update and explicit
-recovery UX.
+`sourceCheckpoint` (including retained terminal `purge_proof` and detached
+binding leaves), authorized via a trust-manifest update and explicit recovery
+UX.
 
 ## Client Verification And Attribution Integration (`#4643`)
 
@@ -398,7 +423,8 @@ recovery UX.
    leaves). The witness subscribes to its org artifact feed and mirrors signed
    artifacts (before live purges remove rows) to validate transitions and
    `map-root` inline before cosigning. For org-scoped leaves on clients holding
-   the out-of-band or synced cutover binding, this closes inline cold-start
-   currentness, org-scoped monitor completeness, and the colluding-revoked-admin
-   residual without exposing org graph metadata to third parties; global user
-   leaves stay on the tier's global identity `logId`.
+   an out-of-band shard binding (or pinned past cutover), this closes inline
+   cold-start currentness, org-scoped monitor completeness, and the
+   colluding-revoked-admin residual without exposing org graph metadata to
+   third parties; global user leaves stay on the tier's global identity
+   `logId`.
