@@ -33,8 +33,9 @@ export function transparencyLeafScopeCheckSql(
   return sql`(${leafKind} IN (${sql.raw(TRANSPARENCY_USER_LEAF_KIND_SQL_LIST)}) AND ${userId} IS NOT NULL AND ${organizationId} IS NULL) OR (${leafKind} NOT IN (${sql.raw(TRANSPARENCY_USER_LEAF_KIND_SQL_LIST)}) AND ${organizationId} IS NOT NULL AND ${userId} IS NULL)`;
 }
 
-/** Lifecycle state of one transparency log (`active`, `frozen`, `retired`, `aborted`). */
-export type TransparencyLogStatus = "active" | "frozen" | "retired" | "aborted";
+/** Lifecycle state of one transparency log (`draft`, `active`, `frozen`, `retired`, `aborted`). */
+export type TransparencyLogStatus =
+  "draft" | "active" | "frozen" | "retired" | "aborted";
 
 /** The closed set of canonical `v1` transparency leaf kinds. */
 export type TransparencyLeafKind =
@@ -137,7 +138,8 @@ export type TransparencyObjectTipState =
  * Columns:
  * - `logId`: Canonical schema-less C2SP origin identifier (for example
  *   `transparency.tearleads.com/v1/prod`). Primary key.
- * - `status`: Lifecycle state (`active`, `frozen` during shard cutover,
+ * - `status`: Lifecycle state (`draft` for unactivated shard cutover drafts
+ *   ignored by active sweeps, `active`, `frozen` during shard cutover,
  *   `retired` after cutover/rotation, or `aborted` for canceled shard drafts).
  * - `logKeyFingerprint`: 64-character lowercase hex SHA-256 fingerprint of the
  *   log's authoritative ML-DSA-87 public key.
@@ -214,7 +216,7 @@ export const transparencyLogs = pgTable(
     ),
     check(
       "transparency_logs_status_check",
-      sql`${table.status} IN ('active', 'frozen', 'retired', 'aborted')`,
+      sql`${table.status} IN ('draft', 'active', 'frozen', 'retired', 'aborted')`,
     ),
     check(
       "transparency_logs_key_fp_hex",
@@ -250,15 +252,15 @@ export const transparencyLogs = pgTable(
     ),
     check(
       "transparency_logs_signed_checkpoint_check",
-      sql`(${table.signedCheckpoint} IS NOT NULL OR ${table.signedTreeSize} = 0) AND (${table.signedCheckpoint} IS NULL OR jsonb_typeof(${table.signedCheckpoint}) = 'object')`,
+      sql`(${table.signedCheckpoint} IS NOT NULL OR ${table.signedTreeSize} = 0) AND (${table.signedCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.signedCheckpoint}) = 'object' AND jsonb_typeof(${table.signedCheckpoint}->'treeSize') = 'number' AND (${table.signedCheckpoint}->>'treeSize') = ${table.signedTreeSize}::text, false))`,
     ),
     check(
       "transparency_logs_witnessed_checkpoint_check",
-      sql`(${table.witnessedCheckpoint} IS NOT NULL OR ${table.witnessedTreeSize} = 0) AND ((${table.witnessedCheckpoint} IS NULL) = (${table.witnessedAt} IS NULL)) AND (${table.witnessedCheckpoint} IS NULL OR (jsonb_typeof(${table.witnessedCheckpoint}) = 'object' AND ${table.signedCheckpoint} IS NOT NULL))`,
+      sql`(${table.witnessedCheckpoint} IS NOT NULL OR ${table.witnessedTreeSize} = 0) AND ((${table.witnessedCheckpoint} IS NULL) = (${table.witnessedAt} IS NULL)) AND (${table.witnessedCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.witnessedCheckpoint}) = 'object' AND ${table.signedCheckpoint} IS NOT NULL AND jsonb_typeof(${table.witnessedCheckpoint}->'treeSize') = 'number' AND (${table.witnessedCheckpoint}->>'treeSize') = ${table.witnessedTreeSize}::text, false))`,
     ),
     check(
       "transparency_logs_source_checkpoint_check",
-      sql`${table.sourceCheckpoint} IS NULL OR jsonb_typeof(${table.sourceCheckpoint}) = 'object'`,
+      sql`(${table.genesisTreeSize} = 0 OR ${table.sourceCheckpoint} IS NOT NULL) AND (${table.sourceCheckpoint} IS NULL OR jsonb_typeof(${table.sourceCheckpoint}) = 'object')`,
     ),
   ],
 );
@@ -331,7 +333,7 @@ export const transparencyLogObjectTips = pgTable(
     ),
     check(
       "transparency_log_object_tips_state_object",
-      sql`jsonb_typeof(${table.tipState}) = 'object' AND (${table.tipState}->>'commitmentHash') = ${table.latestLineageHash} AND ${table.isTerminal} = ((${table.tipState}->>'kind') = 'terminal')`,
+      sql`COALESCE(jsonb_typeof(${table.tipState}) = 'object' AND (${table.tipState}->>'commitmentHash') = ${table.latestLineageHash} AND (${table.tipState}->>'kind') IN ('counter', 'keyed_counter', 'slot', 'terminal') AND ${table.isTerminal} = ((${table.tipState}->>'kind') = 'terminal') AND (((${table.tipState}->>'kind') = 'slot' AND jsonb_typeof(${table.tipState}->'leafKind') IS NULL AND ${table.latestLeafKind} = 'attachment_binding_event') OR ((${table.tipState}->>'kind') <> 'slot' AND (${table.tipState}->>'leafKind') = ${table.latestLeafKind})), false)`,
     ),
   ],
 );

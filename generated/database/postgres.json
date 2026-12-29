@@ -8391,7 +8391,7 @@
         },
         {
           "name": "transparency_log_object_tips_state_object",
-          "expression": "jsonb_typeof(\"tip_state\") = 'object' AND (\"tip_state\"->>'commitmentHash') = \"latest_lineage_hash\" AND \"is_terminal\" = ((\"tip_state\"->>'kind') = 'terminal')",
+          "expression": "COALESCE(jsonb_typeof(\"tip_state\") = 'object' AND (\"tip_state\"->>'commitmentHash') = \"latest_lineage_hash\" AND (\"tip_state\"->>'kind') IN ('counter', 'keyed_counter', 'slot', 'terminal') AND \"is_terminal\" = ((\"tip_state\"->>'kind') = 'terminal') AND (((\"tip_state\"->>'kind') = 'slot' AND jsonb_typeof(\"tip_state\"->'leafKind') IS NULL AND \"latest_leaf_kind\" = 'attachment_binding_event') OR ((\"tip_state\"->>'kind') <> 'slot' AND (\"tip_state\"->>'leafKind') = \"latest_leaf_kind\")), false)",
           "description": null
         }
       ]
@@ -8773,7 +8773,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Lifecycle state (`active`, `frozen` during shard cutover,\n`retired` after cutover/rotation, or `aborted` for canceled shard drafts)."
+          "description": "Lifecycle state (`draft` for unactivated shard cutover drafts\nignored by active sweeps, `active`, `frozen` during shard cutover,\n`retired` after cutover/rotation, or `aborted` for canceled shard drafts)."
         },
         {
           "name": "log_key_fingerprint",
@@ -8940,7 +8940,7 @@
         },
         {
           "name": "transparency_logs_status_check",
-          "expression": "\"status\" IN ('active', 'frozen', 'retired', 'aborted')",
+          "expression": "\"status\" IN ('draft', 'active', 'frozen', 'retired', 'aborted')",
           "description": null
         },
         {
@@ -8985,17 +8985,17 @@
         },
         {
           "name": "transparency_logs_signed_checkpoint_check",
-          "expression": "(\"signed_checkpoint\" IS NOT NULL OR \"signed_tree_size\" = 0) AND (\"signed_checkpoint\" IS NULL OR jsonb_typeof(\"signed_checkpoint\") = 'object')",
+          "expression": "(\"signed_checkpoint\" IS NOT NULL OR \"signed_tree_size\" = 0) AND (\"signed_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"signed_checkpoint\") = 'object' AND jsonb_typeof(\"signed_checkpoint\"->'treeSize') = 'number' AND (\"signed_checkpoint\"->>'treeSize') = \"signed_tree_size\"::text, false))",
           "description": null
         },
         {
           "name": "transparency_logs_witnessed_checkpoint_check",
-          "expression": "(\"witnessed_checkpoint\" IS NOT NULL OR \"witnessed_tree_size\" = 0) AND ((\"witnessed_checkpoint\" IS NULL) = (\"witnessed_at\" IS NULL)) AND (\"witnessed_checkpoint\" IS NULL OR (jsonb_typeof(\"witnessed_checkpoint\") = 'object' AND \"signed_checkpoint\" IS NOT NULL))",
+          "expression": "(\"witnessed_checkpoint\" IS NOT NULL OR \"witnessed_tree_size\" = 0) AND ((\"witnessed_checkpoint\" IS NULL) = (\"witnessed_at\" IS NULL)) AND (\"witnessed_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"witnessed_checkpoint\") = 'object' AND \"signed_checkpoint\" IS NOT NULL AND jsonb_typeof(\"witnessed_checkpoint\"->'treeSize') = 'number' AND (\"witnessed_checkpoint\"->>'treeSize') = \"witnessed_tree_size\"::text, false))",
           "description": null
         },
         {
           "name": "transparency_logs_source_checkpoint_check",
-          "expression": "\"source_checkpoint\" IS NULL OR jsonb_typeof(\"source_checkpoint\") = 'object'",
+          "expression": "(\"genesis_tree_size\" = 0 OR \"source_checkpoint\" IS NOT NULL) AND (\"source_checkpoint\" IS NULL OR jsonb_typeof(\"source_checkpoint\") = 'object')",
           "description": null
         }
       ]

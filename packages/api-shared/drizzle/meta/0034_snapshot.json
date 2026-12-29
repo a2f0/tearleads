@@ -1,5 +1,5 @@
 {
-  "id": "73567fe3-1348-423f-8f1d-73335dfa1410",
+  "id": "7aecc91b-1b1d-4618-ae77-ea25b3feec20",
   "prevId": "cc131974-7a79-4f3a-8324-13ae19b8026a",
   "version": "7",
   "dialect": "postgresql",
@@ -7554,7 +7554,7 @@
         },
         "transparency_log_object_tips_state_object": {
           "name": "transparency_log_object_tips_state_object",
-          "value": "jsonb_typeof(\"transparency_log_object_tips\".\"tip_state\") = 'object' AND (\"transparency_log_object_tips\".\"tip_state\"->>'commitmentHash') = \"transparency_log_object_tips\".\"latest_lineage_hash\" AND \"transparency_log_object_tips\".\"is_terminal\" = ((\"transparency_log_object_tips\".\"tip_state\"->>'kind') = 'terminal')"
+          "value": "COALESCE(jsonb_typeof(\"transparency_log_object_tips\".\"tip_state\") = 'object' AND (\"transparency_log_object_tips\".\"tip_state\"->>'commitmentHash') = \"transparency_log_object_tips\".\"latest_lineage_hash\" AND (\"transparency_log_object_tips\".\"tip_state\"->>'kind') IN ('counter', 'keyed_counter', 'slot', 'terminal') AND \"transparency_log_object_tips\".\"is_terminal\" = ((\"transparency_log_object_tips\".\"tip_state\"->>'kind') = 'terminal') AND (((\"transparency_log_object_tips\".\"tip_state\"->>'kind') = 'slot' AND jsonb_typeof(\"transparency_log_object_tips\".\"tip_state\"->'leafKind') IS NULL AND \"transparency_log_object_tips\".\"latest_leaf_kind\" = 'attachment_binding_event') OR ((\"transparency_log_object_tips\".\"tip_state\"->>'kind') <> 'slot' AND (\"transparency_log_object_tips\".\"tip_state\"->>'leafKind') = \"transparency_log_object_tips\".\"latest_leaf_kind\")), false)"
         }
       },
       "isRLSEnabled": false
@@ -8023,7 +8023,7 @@
         },
         "transparency_logs_status_check": {
           "name": "transparency_logs_status_check",
-          "value": "\"transparency_logs\".\"status\" IN ('active', 'frozen', 'retired', 'aborted')"
+          "value": "\"transparency_logs\".\"status\" IN ('draft', 'active', 'frozen', 'retired', 'aborted')"
         },
         "transparency_logs_key_fp_hex": {
           "name": "transparency_logs_key_fp_hex",
@@ -8059,15 +8059,15 @@
         },
         "transparency_logs_signed_checkpoint_check": {
           "name": "transparency_logs_signed_checkpoint_check",
-          "value": "(\"transparency_logs\".\"signed_checkpoint\" IS NOT NULL OR \"transparency_logs\".\"signed_tree_size\" = 0) AND (\"transparency_logs\".\"signed_checkpoint\" IS NULL OR jsonb_typeof(\"transparency_logs\".\"signed_checkpoint\") = 'object')"
+          "value": "(\"transparency_logs\".\"signed_checkpoint\" IS NOT NULL OR \"transparency_logs\".\"signed_tree_size\" = 0) AND (\"transparency_logs\".\"signed_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"transparency_logs\".\"signed_checkpoint\") = 'object' AND jsonb_typeof(\"transparency_logs\".\"signed_checkpoint\"->'treeSize') = 'number' AND (\"transparency_logs\".\"signed_checkpoint\"->>'treeSize') = \"transparency_logs\".\"signed_tree_size\"::text, false))"
         },
         "transparency_logs_witnessed_checkpoint_check": {
           "name": "transparency_logs_witnessed_checkpoint_check",
-          "value": "(\"transparency_logs\".\"witnessed_checkpoint\" IS NOT NULL OR \"transparency_logs\".\"witnessed_tree_size\" = 0) AND ((\"transparency_logs\".\"witnessed_checkpoint\" IS NULL) = (\"transparency_logs\".\"witnessed_at\" IS NULL)) AND (\"transparency_logs\".\"witnessed_checkpoint\" IS NULL OR (jsonb_typeof(\"transparency_logs\".\"witnessed_checkpoint\") = 'object' AND \"transparency_logs\".\"signed_checkpoint\" IS NOT NULL))"
+          "value": "(\"transparency_logs\".\"witnessed_checkpoint\" IS NOT NULL OR \"transparency_logs\".\"witnessed_tree_size\" = 0) AND ((\"transparency_logs\".\"witnessed_checkpoint\" IS NULL) = (\"transparency_logs\".\"witnessed_at\" IS NULL)) AND (\"transparency_logs\".\"witnessed_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"transparency_logs\".\"witnessed_checkpoint\") = 'object' AND \"transparency_logs\".\"signed_checkpoint\" IS NOT NULL AND jsonb_typeof(\"transparency_logs\".\"witnessed_checkpoint\"->'treeSize') = 'number' AND (\"transparency_logs\".\"witnessed_checkpoint\"->>'treeSize') = \"transparency_logs\".\"witnessed_tree_size\"::text, false))"
         },
         "transparency_logs_source_checkpoint_check": {
           "name": "transparency_logs_source_checkpoint_check",
-          "value": "\"transparency_logs\".\"source_checkpoint\" IS NULL OR jsonb_typeof(\"transparency_logs\".\"source_checkpoint\") = 'object'"
+          "value": "(\"transparency_logs\".\"genesis_tree_size\" = 0 OR \"transparency_logs\".\"source_checkpoint\" IS NOT NULL) AND (\"transparency_logs\".\"source_checkpoint\" IS NULL OR jsonb_typeof(\"transparency_logs\".\"source_checkpoint\") = 'object')"
         }
       },
       "isRLSEnabled": false

@@ -39,7 +39,7 @@ CREATE TABLE "transparency_log_object_tips" (
 	CONSTRAINT "transparency_log_object_tips_kind_check" CHECK ("transparency_log_object_tips"."latest_leaf_kind" IN ('root_identity_pop', 'user_device_state_head', 'principal_policy_head', 'access_manifest_head', 'document_content_key_bundle', 'attachment_binding_event', 'purge_proof', 'document_content_head')),
 	CONSTRAINT "transparency_log_object_tips_lineage_hash_hex" CHECK ("transparency_log_object_tips"."latest_lineage_hash" ~ '^[0-9a-f]{64}$'),
 	CONSTRAINT "transparency_log_object_tips_terminal_check" CHECK ("transparency_log_object_tips"."is_terminal" = ("transparency_log_object_tips"."latest_leaf_kind" IN ('root_identity_pop', 'purge_proof'))),
-	CONSTRAINT "transparency_log_object_tips_state_object" CHECK (jsonb_typeof("transparency_log_object_tips"."tip_state") = 'object' AND ("transparency_log_object_tips"."tip_state"->>'commitmentHash') = "transparency_log_object_tips"."latest_lineage_hash" AND "transparency_log_object_tips"."is_terminal" = (("transparency_log_object_tips"."tip_state"->>'kind') = 'terminal'))
+	CONSTRAINT "transparency_log_object_tips_state_object" CHECK (COALESCE(jsonb_typeof("transparency_log_object_tips"."tip_state") = 'object' AND ("transparency_log_object_tips"."tip_state"->>'commitmentHash') = "transparency_log_object_tips"."latest_lineage_hash" AND ("transparency_log_object_tips"."tip_state"->>'kind') IN ('counter', 'keyed_counter', 'slot', 'terminal') AND "transparency_log_object_tips"."is_terminal" = (("transparency_log_object_tips"."tip_state"->>'kind') = 'terminal') AND ((("transparency_log_object_tips"."tip_state"->>'kind') = 'slot' AND jsonb_typeof("transparency_log_object_tips"."tip_state"->'leafKind') IS NULL AND "transparency_log_object_tips"."latest_leaf_kind" = 'attachment_binding_event') OR (("transparency_log_object_tips"."tip_state"->>'kind') <> 'slot' AND ("transparency_log_object_tips"."tip_state"->>'leafKind') = "transparency_log_object_tips"."latest_leaf_kind")), false))
 );
 --> statement-breakpoint
 CREATE TABLE "transparency_log_pending_leaves" (
@@ -96,7 +96,7 @@ CREATE TABLE "transparency_logs" (
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL,
 	CONSTRAINT "transparency_logs_id_non_empty" CHECK (char_length("transparency_logs"."log_id") >= 1),
-	CONSTRAINT "transparency_logs_status_check" CHECK ("transparency_logs"."status" IN ('active', 'frozen', 'retired', 'aborted')),
+	CONSTRAINT "transparency_logs_status_check" CHECK ("transparency_logs"."status" IN ('draft', 'active', 'frozen', 'retired', 'aborted')),
 	CONSTRAINT "transparency_logs_key_fp_hex" CHECK ("transparency_logs"."log_key_fingerprint" ~ '^[0-9a-f]{64}$'),
 	CONSTRAINT "transparency_logs_c2sp_vkey_check" CHECK ("transparency_logs"."c2sp_log_vkey" IS NULL OR char_length("transparency_logs"."c2sp_log_vkey") >= 1),
 	CONSTRAINT "transparency_logs_sequenced_size_range" CHECK ("transparency_logs"."sequenced_tree_size" >= 0 AND "transparency_logs"."sequenced_tree_size" <= 9007199254740991),
@@ -105,9 +105,9 @@ CREATE TABLE "transparency_logs" (
 	CONSTRAINT "transparency_logs_witnessed_size_order" CHECK ("transparency_logs"."witnessed_tree_size" >= 0 AND "transparency_logs"."witnessed_tree_size" <= "transparency_logs"."signed_tree_size"),
 	CONSTRAINT "transparency_logs_genesis_size_range" CHECK ("transparency_logs"."genesis_tree_size" >= 0 AND "transparency_logs"."genesis_tree_size" <= 9007199254740991),
 	CONSTRAINT "transparency_logs_genesis_root_hex" CHECK ("transparency_logs"."genesis_log_root" ~ '^[0-9a-f]{64}$'),
-	CONSTRAINT "transparency_logs_signed_checkpoint_check" CHECK (("transparency_logs"."signed_checkpoint" IS NOT NULL OR "transparency_logs"."signed_tree_size" = 0) AND ("transparency_logs"."signed_checkpoint" IS NULL OR jsonb_typeof("transparency_logs"."signed_checkpoint") = 'object')),
-	CONSTRAINT "transparency_logs_witnessed_checkpoint_check" CHECK (("transparency_logs"."witnessed_checkpoint" IS NOT NULL OR "transparency_logs"."witnessed_tree_size" = 0) AND (("transparency_logs"."witnessed_checkpoint" IS NULL) = ("transparency_logs"."witnessed_at" IS NULL)) AND ("transparency_logs"."witnessed_checkpoint" IS NULL OR (jsonb_typeof("transparency_logs"."witnessed_checkpoint") = 'object' AND "transparency_logs"."signed_checkpoint" IS NOT NULL))),
-	CONSTRAINT "transparency_logs_source_checkpoint_check" CHECK ("transparency_logs"."source_checkpoint" IS NULL OR jsonb_typeof("transparency_logs"."source_checkpoint") = 'object')
+	CONSTRAINT "transparency_logs_signed_checkpoint_check" CHECK (("transparency_logs"."signed_checkpoint" IS NOT NULL OR "transparency_logs"."signed_tree_size" = 0) AND ("transparency_logs"."signed_checkpoint" IS NULL OR COALESCE(jsonb_typeof("transparency_logs"."signed_checkpoint") = 'object' AND jsonb_typeof("transparency_logs"."signed_checkpoint"->'treeSize') = 'number' AND ("transparency_logs"."signed_checkpoint"->>'treeSize') = "transparency_logs"."signed_tree_size"::text, false))),
+	CONSTRAINT "transparency_logs_witnessed_checkpoint_check" CHECK (("transparency_logs"."witnessed_checkpoint" IS NOT NULL OR "transparency_logs"."witnessed_tree_size" = 0) AND (("transparency_logs"."witnessed_checkpoint" IS NULL) = ("transparency_logs"."witnessed_at" IS NULL)) AND ("transparency_logs"."witnessed_checkpoint" IS NULL OR COALESCE(jsonb_typeof("transparency_logs"."witnessed_checkpoint") = 'object' AND "transparency_logs"."signed_checkpoint" IS NOT NULL AND jsonb_typeof("transparency_logs"."witnessed_checkpoint"->'treeSize') = 'number' AND ("transparency_logs"."witnessed_checkpoint"->>'treeSize') = "transparency_logs"."witnessed_tree_size"::text, false))),
+	CONSTRAINT "transparency_logs_source_checkpoint_check" CHECK (("transparency_logs"."genesis_tree_size" = 0 OR "transparency_logs"."source_checkpoint" IS NOT NULL) AND ("transparency_logs"."source_checkpoint" IS NULL OR jsonb_typeof("transparency_logs"."source_checkpoint") = 'object'))
 );
 --> statement-breakpoint
 CREATE TABLE "user_root_identity_pops" (
