@@ -155,7 +155,7 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
         assert_eq!(ack.container_kek.container_key_epoch, 2);
     }
 
-    // Bob verifies rotated `target` + KEK history log and unwraps the 52-deep leaf chain.
+    // Bob verifies rotated `target` + KEK history log and unwraps the 4-intermediate leaf chain.
     let bob_after = {
         let mut client = bob.engine.http_client(&mut bob.http, &bob.clock).unwrap();
         bob.executor

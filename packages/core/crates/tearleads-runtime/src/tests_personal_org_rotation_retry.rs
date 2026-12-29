@@ -392,4 +392,23 @@ fn primary_payload_overrides_cleanup_delete_http_status() {
     ] {
         assert_eq!(classify_rotation_failure(http_fail, &payload), expected);
     }
+
+    for may_commit in [false, true] {
+        let diverged = crate::remote_tape_codec::encode_diverged_result(
+            "auth",
+            "rotatePersonalOrg",
+            None,
+            "remote workflow aborted: local state changed between HTTP steps",
+            may_commit,
+        );
+        assert_eq!(
+            classify_rotation_failure(None, &diverged),
+            RenewalFailure::Unclear,
+            "replay divergence must remain Unclear ({diverged})"
+        );
+        assert_eq!(
+            classify_rotation_failure(delete_403, &diverged),
+            RenewalFailure::Unclear
+        );
+    }
 }

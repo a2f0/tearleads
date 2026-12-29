@@ -262,22 +262,20 @@ pub(crate) fn classify_retry_failure(
         .and_then(Value::as_u64)
         .and_then(|n| u16::try_from(n).ok());
     let msg = result.get("error").and_then(Value::as_str).unwrap_or("");
-    // Classify rotation primary payloads ahead of `http_failure`, because a trailing
-    // best-effort stage-abandon `DELETE` can overwrite the last HTTP status.
+    // Classify structured rotation payloads (`status` or `errorCode`) ahead of
+    // `http_failure`, because a trailing stage-abandon `DELETE` can overwrite it.
     if retry_preparation_pending && (status.is_some() || code.is_some()) {
-        if matches!(
-            code,
+        return match code {
             Some(
                 "storage_busy"
-                    | "storage_full"
-                    | "preparation_exhausted"
-                    | "recipient_behind"
-                    | "network_error"
-            )
-        ) {
-            return RenewalFailure::Temporary;
-        }
-        return status.map_or(RenewalFailure::Final, |s| classify_rotation_status(s, code));
+                | "storage_full"
+                | "preparation_exhausted"
+                | "recipient_behind"
+                | "network_error",
+            ) => RenewalFailure::Temporary,
+            Some("replay_diverged" | "replay_diverged_outcome_unknown") => RenewalFailure::Unclear,
+            _ => status.map_or(RenewalFailure::Final, |s| classify_rotation_status(s, code)),
+        };
     }
     http_failure.unwrap_or_else(|| {
         if matches!(code, Some("storage_busy" | "storage_full"))
