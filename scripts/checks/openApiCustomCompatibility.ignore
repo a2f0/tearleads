@@ -1,5 +1,0 @@
-# Issue #3771: Gate 3 Slice 4 adds the new optional `X-Tearleads-Known-Checkpoints`
-# request header to `GET /auth/user-identity/{userId}`; existing clients omit the
-# header and are unaffected, while callers sending the header must pass JSON map
-# validation. Remove this entry as soon as main contains the new contract.
-GET /auth/user-identity/{userId}: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.

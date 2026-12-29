@@ -5,7 +5,8 @@
 #   1. Read the tier's Hyperdrive, migration, and blob storage outputs
 #   2. Build the Worker and upload its matching source map to Sentry
 #   3. Run database migrations with the migration login
-#   4. Provision or verify the active transparency log row when configured
+#   4. Provision or verify the active transparency log row and bootstrap its
+#      initial witnessed checkpoint when configured
 #   5. Sync the Worker's secrets from those outputs and the tier secrets
 #   6. Publish that exact Worker with its Hyperdrive binding
 #   7. Remove stale Worker secrets after the new code is live

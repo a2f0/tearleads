@@ -434,7 +434,7 @@ Deploy API (migrations), verify schema/empty data, deploy app/demo and website.
 Verify public health without creating accounts. Record step, plan, and reset summaries.
 When resetting both tiers, staging completes through restored service before prod starts.
 No native mobile/desktop builds or releases. Hostnames and downloads stay intact.
-Pre-cloud local preflight failures (credentials, frozen install, local builds) release the lock; fix and rerun (or prod only after staging).
+Pre-cloud local preflight failures (credentials, frozen install, transparency config, local builds) release the lock; fix and rerun (or prod only after staging).
 Cloud-phase, interrupted, or descendant-cleanup failures preserve a blocking lock; recovery is manual, never a blind rerun.`);
     break;
   case "invalid":

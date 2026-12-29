@@ -91,20 +91,20 @@ scope and binds apply to the inspected bytes. Ordinary saved replacements or
 resource removals are not reclassified as full teardowns by this command.
 
 Before cloud calls, the command checks local credentials and tools, runs
-`bun install --frozen-lockfile`, builds SQLite/SDK runtime dependencies,
-prepares **devkit configuration only** for website Astro discovery, and
-prebuilds website and both browser variants. Website prebuild validates existing
-screenshot provenance (missing, stale, dirty, or incomplete captures fail before
-cloud calls; use `capture-artifacts` outside the reset to repair them).
+`bun install --frozen-lockfile`, validates transparency config across target
+tiers (`transparency-config`), builds SQLite/SDK runtime dependencies, prepares
+**devkit configuration only** for website Astro discovery, and prebuilds website
+and both browser variants (missing/stale captures fail before cloud calls).
 
-Before downtime it then verifies database/branch, Cloudflare account, blob
-bucket/endpoint, migration role, unchanged hostnames, healthy API/app/demo/site
-endpoints, no actionable drift ([narrow exceptions](soft-reset-drift.md)),
-direct read-only TLS database access, authenticated blob listings, and an API
-Wrangler dry-run (no Sentry uploads, migrations, or secret sync). Saved
-destruction plans match explicit resource/action allowlists (database, roles,
-Hyperdrive, blob bucket config/token), avoiding `destroy-stack.sh`. Prebuilds do
-not guarantee later provider uploads will succeed.
+Before downtime it verifies database/branch, Cloudflare account, blob
+bucket/endpoint, migration role, unchanged hostnames, healthy endpoints, no
+actionable drift ([narrow exceptions](soft-reset-drift.md)), read-only TLS DB
+access, blob listings, Worker-held secret guards (export `*_RESET=1` flags for
+`bun run soft-reset` itself), and an API Wrangler dry-run. Register any fresh
+`logId` with its witnesses beforehand: `deploy-api` bootstraps initial
+witnessing (if witness quorum fails after teardown, rerun `deployApi.sh`).
+Saved destruction plans match explicit allowlists (database, roles, Hyperdrive,
+blob bucket config/token), avoiding `destroy-stack.sh`.
 
 The explicit data/deploy sequence is:
 
