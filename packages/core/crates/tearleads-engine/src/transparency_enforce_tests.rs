@@ -404,6 +404,12 @@ fn rollback_equivocation_and_bad_consistency_record_durable_security_incidents()
             panic!("expected SecurityViolation for {want_code:?}");
         };
         assert_eq!(incident.code, want_code);
+        assert!(incident.evidence_hashes.contains_key("durableSeenLogRoot"));
+        assert!(
+            incident
+                .evidence_hashes
+                .contains_key("durableWitnessedLogRoot")
+        );
         assert!(matches!(
             incident.incident_recording,
             IncidentRecordingOutcome::Recorded { .. }

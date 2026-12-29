@@ -1,20 +1,21 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::transparency::{
     MAX_CHECKPOINT_AGE_SECONDS, MAX_WITNESS_LAG_SECONDS, TransparencyFreshnessStatus,
-    TransparencyVerificationPolicy,
+    TransparencyProofEnvelope, TransparencyVerificationPolicy,
 };
 
 use crate::transparency::{
-    TransparencyEnforcementError, TransparencyEnforcementOutcome,
-    capture_all_manifest_transparency_pins,
+    CapturedTransparencyPins, TransparencyEnforcementError, TransparencyEnforcementOutcome,
+    capture_all_manifest_transparency_pins, enforce_transparency_proof_with_commit,
 };
 use crate::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, enforce_single, make_manifest, open_db, user_leaf,
+    EngineLogFixture, GLOBAL_LOG, enforce_single, make_ctx, make_manifest, open_db, user_leaf,
 };
 
 #[test]
@@ -110,8 +111,10 @@ fn freshness_degrades_expires_without_false_incidents_and_recovers_on_witness_ca
     );
     let l0 = user_leaf("u0", 30);
     let l1 = user_leaf("u1", 31);
+    let l2 = user_leaf("u2", 32);
     fx.append(&l0);
     fx.append(&l1);
+    fx.append(&l2);
     let manifest = make_manifest(&fx, None);
     let default_policy = TransparencyVerificationPolicy::default();
 
@@ -138,26 +141,52 @@ fn freshness_degrades_expires_without_false_incidents_and_recovers_on_witness_ca
         Some(TransparencyFreshnessStatus::Degraded { .. })
     ));
 
-    // t=1000+24h+10s: quiet-log re-cosign STILL fails closed as FreshnessExpired, ZERO incidents.
+    // t=1000+24h+10s: newer verified seen=3, wit=1 while expired -> refuses caller commit
+    // (`on_verified` MUST NOT run), records ZERO false incidents, AND durably pins seen=3
+    // so a later rollback to seen=2 is detected!
     let t_exp = 1_000 + MAX_CHECKPOINT_AGE_SECONDS + 10;
     let cap2 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
-    let b_exp = fx.bundle((2, 1), (2, 1), t_exp - 10, &[1], 2);
+    let env_exp = TransparencyProofEnvelope {
+        logs: vec![fx.bundle((3, 1), (2, 1), t_exp - 10, &[2], 3)],
+    };
+    let ctx_exp = make_ctx(
+        &manifest,
+        &cap2,
+        &env_exp,
+        std::slice::from_ref(&l2),
+        default_policy,
+        t_exp,
+    );
+    let mut caller_ran = false;
     assert!(matches!(
-        enforce_single(&mut db, &manifest, &cap2, b_exp, &l1, default_policy, t_exp).unwrap_err(),
+        enforce_transparency_proof_with_commit(&mut db, &ctx_exp, |_, _| {
+            caller_ran = true;
+            Ok(())
+        })
+        .unwrap_err(),
         TransparencyEnforcementError::FreshnessExpired { .. }
     ));
+    assert!(!caller_ran);
     assert_eq!(list_security_incidents(&mut db, 10).unwrap(), []);
+    let pinned_after_exp = get_transparency_log_pin(&mut db, GLOBAL_LOG)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        pinned_after_exp.latest_seen_checkpoint.unsigned.tree_size,
+        3
+    );
 
-    // Witness catches up to 2: queue prunes and strict_witnessed policy succeeds as Fresh!
-    let b_catchup = fx.bundle((2, 2), (2, 1), t_exp, &[1], 2);
+    // Witness catches up to 3: queue prunes and strict_witnessed policy succeeds as Fresh!
+    let cap3 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
+    let b_catchup = fx.bundle((3, 3), (3, 1), t_exp, &[2], 3);
     let TransparencyEnforcementOutcome::Committed {
         verified: caught, ..
     } = enforce_single(
         &mut db,
         &manifest,
-        &cap2,
+        &cap3,
         b_catchup,
-        &l1,
+        &l2,
         TransparencyVerificationPolicy::strict_witnessed(),
         t_exp + 5,
     )
@@ -170,4 +199,61 @@ fn freshness_degrades_expires_without_false_incidents_and_recovers_on_witness_ca
         .unwrap()
         .unwrap();
     assert_eq!(pin.unwitnessed_checkpoints.entries(), []);
+}
+
+#[test]
+fn uncaptured_log_refuses_explicitly_and_corrupt_durable_pin_marks_incident_evidence() {
+    let mut db = open_db();
+    let mut fx = EngineLogFixture::new(
+        GLOBAL_LOG,
+        [0x16u8; 32],
+        "w1.tearleads.com/v1",
+        [0x26u8; 32],
+    );
+    let l0 = user_leaf("u0", 40);
+    let l1 = user_leaf("u1", 41);
+    fx.append(&l0);
+    fx.append(&l1);
+    let manifest = make_manifest(&fx, None);
+    let default_policy = TransparencyVerificationPolicy::default();
+
+    // Passing empty CapturedTransparencyPins refuses with UncapturedLog (never infinite CAS loop).
+    let b1 = fx.bundle((1, 1), (0, 0), 1_000, &[0], 1);
+    let err = enforce_single(
+        &mut db,
+        &manifest,
+        &CapturedTransparencyPins::default(),
+        b1,
+        &l0,
+        default_policy,
+        1_050,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        TransparencyEnforcementError::UncapturedLog { ref log_id } if log_id == GLOBAL_LOG
+    ));
+
+    // Seed valid pin at (2, 2), capture it, corrupt durable SQLite row, then send rollback ->
+    // incident evidence MUST surface `durablePinReadError` instead of hiding it.
+    let cap0 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
+    let b2 = fx.bundle((2, 2), (0, 0), 1_000, &[0, 1], 2);
+    assert!(matches!(
+        enforce_single(&mut db, &manifest, &cap0, b2, &l0, default_policy, 1_050).unwrap(),
+        TransparencyEnforcementOutcome::Committed { .. }
+    ));
+    let cap2 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
+    let _ = db
+        .exec(&SqlQuery {
+            sql: r#"UPDATE "transparency_log_pins" SET "latest_seen_checkpoint_json" = '{corrupt' WHERE "log_id" = ?1"#.to_owned(),
+            bindings: vec![SqlValue::Text(GLOBAL_LOG.to_owned())],
+        })
+        .unwrap();
+    let rb = fx.bundle((1, 1), (0, 0), 1_100, &[0], 1);
+    let TransparencyEnforcementError::SecurityViolation { incident, .. } =
+        enforce_single(&mut db, &manifest, &cap2, rb, &l0, default_policy, 1_150).unwrap_err()
+    else {
+        panic!("expected SecurityViolation on rollback with corrupt durable row");
+    };
+    assert!(incident.evidence_hashes.contains_key("durablePinReadError"));
 }

@@ -38,7 +38,7 @@ fn insert_anchor_evidence(
 fn build_violation_evidence(
     ctx: &TransparencyEnforcementContext<'_>,
     log_id: &str,
-    durable_pin: Option<&TransparencyLogPin>,
+    durable_pin: Result<Option<&TransparencyLogPin>, &str>,
 ) -> StringMap<String> {
     let mut evidence = StringMap::new();
     let _ = evidence.insert("logId".to_owned(), log_id.to_owned());
@@ -62,15 +62,31 @@ fn build_violation_evidence(
             );
         }
     }
-    if let Some(pin) = durable_pin {
-        let seen = &pin.latest_seen_checkpoint.unsigned;
-        insert_anchor_evidence(
-            &mut evidence,
-            "durableSeen",
-            seen.tree_size,
-            &seen.log_root,
-            seen.map_root.as_deref(),
-        );
+    match durable_pin {
+        Ok(Some(pin)) => {
+            let seen = &pin.latest_seen_checkpoint.unsigned;
+            insert_anchor_evidence(
+                &mut evidence,
+                "durableSeen",
+                seen.tree_size,
+                &seen.log_root,
+                seen.map_root.as_deref(),
+            );
+            if let Some(wit_cp) = &pin.latest_witnessed_checkpoint {
+                let wit = &wit_cp.unsigned;
+                insert_anchor_evidence(
+                    &mut evidence,
+                    "durableWitnessed",
+                    wit.tree_size,
+                    &wit.log_root,
+                    wit.map_root.as_deref(),
+                );
+            }
+        }
+        Ok(None) => {}
+        Err(read_err) => {
+            let _ = evidence.insert("durablePinReadError".to_owned(), read_err.to_owned());
+        }
     }
     if let Some(bundle) = ctx.envelope.logs.iter().find(|b| b.log_id == log_id) {
         let cur = &bundle.current_checkpoint.unsigned;
@@ -99,8 +115,14 @@ pub(super) fn record_security_violation<S: StoragePort + ?Sized>(
     log_id: &str,
     refusal: KeyingRefusal,
 ) -> TransparencyEnforcementError {
-    let durable = get_transparency_log_pin(storage, log_id).ok().flatten();
-    let evidence_hashes = build_violation_evidence(ctx, log_id, durable.as_ref());
+    let durable_res = get_transparency_log_pin(storage, log_id);
+    let err_msg = durable_res.as_ref().err().map(ToString::to_string);
+    let durable_view = match (&durable_res, &err_msg) {
+        (Ok(pin), _) => Ok(pin.as_ref()),
+        (Err(_), Some(msg)) => Err(msg.as_str()),
+        (Err(_), None) => Err("unknown durable pin read error"),
+    };
+    let evidence_hashes = build_violation_evidence(ctx, log_id, durable_view);
     let code = verification_code(&refusal);
     let incident_recording = match append_security_incident(
         storage,

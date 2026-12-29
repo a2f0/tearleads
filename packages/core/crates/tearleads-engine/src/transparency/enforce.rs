@@ -198,7 +198,6 @@ where
     F: FnOnce(&mut S, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
 {
     let mut carry: Option<SavepointAbort<T>> = None;
-    let default_expected = ExpectedTransparencyPin::default();
 
     let sp_res = run_in_savepoint(storage, "enforce_transparency", |tx| {
         let mut committed_pins = BTreeMap::new();
@@ -208,11 +207,13 @@ where
         let mut expired_freshness: Option<SavepointAbort<T>> = None;
 
         for (log_id, bundle) in &verified_env.bundles {
-            let expected = ctx
-                .captured
-                .expected_pins
-                .get(log_id)
-                .unwrap_or(&default_expected);
+            let Some(expected) = ctx.captured.expected_pins.get(log_id) else {
+                carry = Some(SavepointAbort::Refused(KeyingRefusal::verification(
+                    KeyingVerificationCode::MissingDependency,
+                    format!("transparency logId {log_id} was not captured before request"),
+                )));
+                return Err(RepoError::invalid_input("uncaptured log rollback"));
+            };
             match advance_single_log_pin(tx, ctx, expected, bundle)? {
                 SingleLogAdvance::Advanced(pin, freshness) => {
                     if !ctx.policy.allow_expired_freshness
@@ -253,9 +254,12 @@ where
             carry = Some(SavepointAbort::Concurrent(moved_log_ids));
             return Err(RepoError::invalid_input("concurrent pin advance rollback"));
         }
+        // When all proofs & CAS checks succeeded but witness freshness is > 24h,
+        // skip `on_verified` (refusing caller state publication) while STILL
+        // committing the verified monotonic pins & `firstSeen` queue entries so
+        // anti-rollback and the 24h unwitnessed timer cannot be reset.
         if let Some(expired) = expired_freshness {
-            carry = Some(expired);
-            return Err(RepoError::invalid_input("freshness expired rollback"));
+            return Ok(expired);
         }
 
         let verified = VerifiedTransparencyEnforcement {
@@ -265,7 +269,7 @@ where
             verified_leaves: verified_env.verified_leaves.clone(),
         };
         match on_verified(tx, &verified) {
-            Ok(value) => Ok((verified, value)),
+            Ok(value) => Ok(SavepointAbort::Committed(verified, value)),
             Err(err) => {
                 carry = Some(SavepointAbort::CommitFailed(err));
                 Err(RepoError::invalid_input("caller commit rollback"))
@@ -274,7 +278,7 @@ where
     });
 
     match sp_res {
-        Ok((verified, value)) => Ok(SavepointAbort::Committed(verified, value)),
+        Ok(outcome) => Ok(outcome),
         Err(repo_err) => match carry {
             Some(abort) => Ok(abort),
             None => Err(repo_err),
@@ -297,6 +301,15 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
 {
+    ctx.manifest.validate()?;
+    for bundle in &ctx.envelope.logs {
+        let _ = ctx.manifest.resolve_trusted_log(&bundle.log_id)?;
+        if !ctx.captured.expected_pins.contains_key(&bundle.log_id) {
+            return Err(TransparencyEnforcementError::UncapturedLog {
+                log_id: bundle.log_id.clone(),
+            });
+        }
+    }
     let crypto_policy = TransparencyVerificationPolicy {
         require_witnessed_inclusion: ctx.policy.require_witnessed_inclusion,
         allow_expired_freshness: true,

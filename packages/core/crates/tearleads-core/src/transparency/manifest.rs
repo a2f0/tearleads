@@ -275,13 +275,16 @@ impl TrustedTransparencyLog {
                 "checkpoint logId does not match pinned trusted log",
             );
         }
+        // Authenticate the ML-DSA-87 log signature BEFORE reporting genesis
+        // Rollback or Equivocation so unauthenticated inputs cannot forge
+        // proven security violations.
+        let note = verify_checkpoint_log_signature(checkpoint, &self.log_ml_dsa87_public_key)?;
         if checkpoint.unsigned.tree_size < self.genesis_anchor.tree_size {
             return refuse(
                 KeyingVerificationCode::Rollback,
                 "checkpoint treeSize is smaller than pinned genesisTreeSize",
             );
         }
-        let note = verify_checkpoint_log_signature(checkpoint, &self.log_ml_dsa87_public_key)?;
         if checkpoint.unsigned.tree_size == self.genesis_anchor.tree_size
             && checkpoint.unsigned.log_root != self.genesis_anchor.log_root
         {

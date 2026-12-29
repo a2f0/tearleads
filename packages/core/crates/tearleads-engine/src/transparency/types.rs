@@ -146,6 +146,15 @@ pub enum TransparencyEnforcementError {
         /// Age of the oldest queued unwitnessed checkpoint, if any.
         unwitnessed_age_seconds: Option<u64>,
     },
+    /// Response included a pinned `logId` whose durable pin was not captured
+    /// in [`CapturedTransparencyPins`] before the request; caller must capture
+    /// pins for that log before retrying rather than looping on
+    /// `ConcurrentPinAdvance`.
+    #[error("transparency logId was not captured before request: {log_id}")]
+    UncapturedLog {
+        /// Pinned `logId` missing from `captured.expected_pins`.
+        log_id: String,
+    },
     /// Non-security-incident verification refusal (invalid shape, bad
     /// signature, insufficient witness quorum, missing inclusion proof, or
     /// unpinned `logId`).
@@ -177,6 +186,9 @@ impl TransparencyEnforcementError {
                 format!(
                     "transparency witness freshness expired on {log_id} ({effective_lag_seconds}s > 24h)"
                 ),
+            )),
+            Self::UncapturedLog { log_id } => SyncError::protocol(&format!(
+                "transparency logId {log_id} was not captured before request"
             )),
             Self::Repo(err) => SyncError::Repo(err),
             Self::CommitFailed(err) => err,

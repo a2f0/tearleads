@@ -45,6 +45,8 @@ mod checkpoint_tests;
 #[cfg(test)]
 mod envelope_policy_tests;
 #[cfg(test)]
+mod envelope_refusal_tests;
+#[cfg(test)]
 mod envelope_tests;
 #[cfg(test)]
 mod kat_tests;

@@ -230,7 +230,10 @@ impl TransparencyProofError {
         Self::new(log_id, kind, refusal)
     }
 
-    /// Classifies a failure originating from RFC 9162 consistency verification.
+    /// Classifies a failure originating from cryptographic RFC 9162 consistency
+    /// verification (after syntactic proof-hash parsing succeeded): only
+    /// `Equivocation`, `Rollback`, and root `HashMismatch` are proven security
+    /// violations; missing/truncated/extra-node shapes map to `Other`.
     pub(super) fn from_consistency_refusal(log_id: String, refusal: KeyingRefusal) -> Self {
         let kind = match refusal.kind {
             crate::keying::KeyingRefusalKind::Verification(
@@ -239,7 +242,10 @@ impl TransparencyProofError {
             crate::keying::KeyingRefusalKind::Verification(KeyingVerificationCode::Rollback) => {
                 TransparencyProofFailureKind::Rollback
             }
-            _ => TransparencyProofFailureKind::ConsistencyFailed,
+            crate::keying::KeyingRefusalKind::Verification(
+                KeyingVerificationCode::HashMismatch,
+            ) => TransparencyProofFailureKind::ConsistencyFailed,
+            _ => TransparencyProofFailureKind::Other,
         };
         Self::new(Some(log_id), kind, refusal)
     }
@@ -340,19 +346,11 @@ pub(super) fn parse_expected_anchors(
     Ok((seen_note, wit_note))
 }
 
-/// Verifies directional RFC 6962 consistency (`previous -> current`) and exact
-/// equal-`treeSize` `(logRoot, mapRoot)` equality for two checkpoint notes on
-/// `trusted_log`.
-///
-/// # Errors
-///
-/// Refuses with `object_mismatch`, `equivocation`, `rollback`,
-/// `invalid_shape`, `missing_dependency`, or `hash_mismatch`.
-pub fn verify_checkpoint_pair_consistency(
+pub(super) fn verify_checkpoint_pair_consistency_digests(
     trusted_log: &TrustedTransparencyLog,
     previous: &C2spCheckpointNote,
     current: &C2spCheckpointNote,
-    consistency_proof_hex: &[String],
+    node_hashes: &[Digest],
 ) -> KeyingResult<()> {
     if previous.origin != trusted_log.log_id || current.origin != trusted_log.log_id {
         return refuse(
@@ -367,11 +365,6 @@ pub fn verify_checkpoint_pair_consistency(
             "transparency checkpoint regressed below pinned treeSize",
         );
     }
-    let node_hashes = parse_digest_slice(
-        consistency_proof_hex,
-        MAX_CONSISTENCY_PROOF_LEN,
-        "transparency consistency proof",
-    )?;
     let prev_cp = Checkpoint {
         log_id: &previous.origin,
         tree_size: previous.tree_size,
@@ -385,9 +378,31 @@ pub fn verify_checkpoint_pair_consistency(
     let proof = ConsistencyProof {
         previous_tree_size: previous.tree_size,
         tree_size: current.tree_size,
-        node_hashes: &node_hashes,
+        node_hashes,
     };
     rfc6962_verify_consistency(&prev_cp, &curr_cp, &proof).map_err(map_tree_refusal)
+}
+
+/// Verifies directional RFC 6962 consistency (`previous -> current`) and exact
+/// equal-`treeSize` `(logRoot, mapRoot)` equality for two checkpoint notes on
+/// `trusted_log`.
+///
+/// # Errors
+///
+/// Refuses with `object_mismatch`, `equivocation`, `rollback`,
+/// `invalid_shape`, `missing_dependency`, or `hash_mismatch`.
+pub fn verify_checkpoint_pair_consistency(
+    trusted_log: &TrustedTransparencyLog,
+    previous: &C2spCheckpointNote,
+    current: &C2spCheckpointNote,
+    consistency_proof_hex: &[String],
+) -> KeyingResult<()> {
+    let node_hashes = parse_digest_slice(
+        consistency_proof_hex,
+        MAX_CONSISTENCY_PROOF_LEN,
+        "transparency consistency proof",
+    )?;
+    verify_checkpoint_pair_consistency_digests(trusted_log, previous, current, &node_hashes)
 }
 
 /// Verifies a bridge RFC 6962 consistency proof between `min(a, b)` and
@@ -413,26 +428,68 @@ pub fn verify_bridge_consistency(
     verify_checkpoint_pair_consistency(trusted_log, older, newer, consistency_proof_hex)
 }
 
-pub(super) fn check_floor_consistency(
+/// Verifies RFC 6962 consistency from a pinned `GenesisSnapshotAnchor` to
+/// `target_note` comparing ONLY `logRoot` at `genesisTreeSize` (genesis anchors
+/// do not commit a `mapRoot`, so Option A+/B checkpoints at `genesisTreeSize`
+/// with `mapRoot: Some` are valid).
+fn verify_genesis_consistency_digests(
+    trusted_log: &TrustedTransparencyLog,
+    genesis: &GenesisSnapshotAnchor,
+    target_note: &C2spCheckpointNote,
+    node_hashes: &[Digest],
+) -> KeyingResult<()> {
+    let genesis_root = digest_from_hex(&genesis.log_root).ok_or_else(|| {
+        KeyingRefusal::verification(
+            KeyingVerificationCode::HashMismatch,
+            "genesisSnapshotAnchor.logRoot must be 64-character lowercase hex",
+        )
+    })?;
+    let prev_cp = Checkpoint {
+        log_id: &trusted_log.log_id,
+        tree_size: genesis.tree_size,
+        root_hash: genesis_root,
+    };
+    let curr_cp = Checkpoint {
+        log_id: &target_note.origin,
+        tree_size: target_note.tree_size,
+        root_hash: target_note.log_root,
+    };
+    let proof = ConsistencyProof {
+        previous_tree_size: genesis.tree_size,
+        tree_size: target_note.tree_size,
+        node_hashes,
+    };
+    rfc6962_verify_consistency(&prev_cp, &curr_cp, &proof).map_err(map_tree_refusal)
+}
+
+pub(super) fn check_floor_consistency_digests(
     trusted_log: &TrustedTransparencyLog,
     expected_pin: Option<&C2spCheckpointNote>,
-    genesis_note: Option<&C2spCheckpointNote>,
     target_note: &C2spCheckpointNote,
-    proof_hex: &[String],
+    node_hashes: &[Digest],
 ) -> KeyingResult<()> {
-    let floor = expected_pin.or(genesis_note);
-    match floor {
-        Some(anchor) if anchor.tree_size > 0 => {
-            verify_checkpoint_pair_consistency(trusted_log, anchor, target_note, proof_hex)
+    if let Some(pin) = expected_pin {
+        if pin.tree_size > 0 {
+            return verify_checkpoint_pair_consistency_digests(
+                trusted_log,
+                pin,
+                target_note,
+                node_hashes,
+            );
         }
-        _ => {
-            if !proof_hex.is_empty() {
-                return refuse(
-                    KeyingVerificationCode::InvalidShape,
-                    "transparency consistency proof from empty tree must be empty",
-                );
-            }
-            Ok(())
-        }
+    } else if trusted_log.genesis_anchor.tree_size > 0 {
+        return verify_genesis_consistency_digests(
+            trusted_log,
+            &trusted_log.genesis_anchor,
+            target_note,
+            node_hashes,
+        );
     }
+    if !node_hashes.is_empty() {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "transparency consistency proof from empty tree must be empty",
+        );
+    }
+    Ok(())
 }

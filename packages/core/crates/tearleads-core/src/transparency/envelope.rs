@@ -19,14 +19,18 @@ pub use super::envelope_types::{
     verify_checkpoint_pair_consistency,
 };
 use super::envelope_types::{
-    check_floor_consistency, map_tree_refusal, parse_digest_slice, parse_expected_anchors,
+    check_floor_consistency_digests, map_tree_refusal, parse_digest_slice, parse_expected_anchors,
+    verify_checkpoint_pair_consistency_digests,
 };
 use super::frame::{digest_from_hex, rfc6962_leaf_hash};
 use super::freshness::evaluate_transparency_freshness;
 use super::leaf::{MAX_TRANSPARENCY_SAFE_INT, TransparencyLeaf};
 use super::manifest::{TransparencyTrustManifest, TrustedTransparencyLog};
 use super::verify::rfc6962_verify_inclusion;
-use super::{Checkpoint, Digest, InclusionProof, MAX_INCLUSION_PATH_LEN};
+use super::witness::verify_witness_quorum;
+use super::{
+    Checkpoint, Digest, InclusionProof, MAX_CONSISTENCY_PROOF_LEN, MAX_INCLUSION_PATH_LEN,
+};
 use crate::encode_lower_hex;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
 
@@ -117,20 +121,13 @@ fn verify_required_inclusions(
     Ok(verified)
 }
 
-fn check_equivocation_rollback_and_order(
+fn check_current_against_pins(
     current_note: &C2spCheckpointNote,
-    witnessed_note: &C2spCheckpointNote,
     expected_seen: Option<&C2spCheckpointNote>,
     expected_wit: Option<&C2spCheckpointNote>,
-    genesis_note: Option<&C2spCheckpointNote>,
 ) -> KeyingResult<()> {
-    check_checkpoint_pair_equivocation(current_note, witnessed_note)?;
-    for anchor in [expected_seen, expected_wit, genesis_note]
-        .into_iter()
-        .flatten()
-    {
+    for anchor in [expected_seen, expected_wit].into_iter().flatten() {
         check_checkpoint_pair_equivocation(anchor, current_note)?;
-        check_checkpoint_pair_equivocation(anchor, witnessed_note)?;
     }
     if let Some(seen) = expected_seen
         && current_note.tree_size < seen.tree_size
@@ -139,6 +136,19 @@ fn check_equivocation_rollback_and_order(
             KeyingVerificationCode::Rollback,
             "transparency currentCheckpoint regressed below pinned seen treeSize",
         );
+    }
+    Ok(())
+}
+
+fn check_witnessed_against_pins_and_current(
+    current_note: &C2spCheckpointNote,
+    witnessed_note: &C2spCheckpointNote,
+    expected_seen: Option<&C2spCheckpointNote>,
+    expected_wit: Option<&C2spCheckpointNote>,
+) -> KeyingResult<()> {
+    check_checkpoint_pair_equivocation(current_note, witnessed_note)?;
+    for anchor in [expected_seen, expected_wit].into_iter().flatten() {
+        check_checkpoint_pair_equivocation(anchor, witnessed_note)?;
     }
     if let Some(wit) = expected_wit
         && witnessed_note.tree_size < wit.tree_size
@@ -164,28 +174,40 @@ fn verify_bundle_consistency_proofs(
     witnessed_note: &C2spCheckpointNote,
     expected_seen: Option<&C2spCheckpointNote>,
     expected_wit: Option<&C2spCheckpointNote>,
-    genesis_note: Option<&C2spCheckpointNote>,
-) -> KeyingResult<()> {
-    verify_checkpoint_pair_consistency(
-        trusted_log,
-        witnessed_note,
-        current_note,
+) -> Result<(), TransparencyProofError> {
+    let lid = trusted_log.log_id.clone();
+    let map_parse = |err| TransparencyProofError::from_refusal(Some(lid.clone()), err);
+    let wit_nodes = parse_digest_slice(
         &bundle.witness_consistency_proof,
-    )?;
-    check_floor_consistency(
-        trusted_log,
-        expected_seen,
-        genesis_note,
-        current_note,
-        &bundle.client_consistency_proof,
-    )?;
-    check_floor_consistency(
-        trusted_log,
-        expected_wit,
-        genesis_note,
-        witnessed_note,
-        &bundle.client_witness_consistency_proof,
+        MAX_CONSISTENCY_PROOF_LEN,
+        "witnessConsistencyProof",
     )
+    .map_err(map_parse)?;
+    let client_nodes = parse_digest_slice(
+        &bundle.client_consistency_proof,
+        MAX_CONSISTENCY_PROOF_LEN,
+        "clientConsistencyProof",
+    )
+    .map_err(map_parse)?;
+    let client_wit_nodes = parse_digest_slice(
+        &bundle.client_witness_consistency_proof,
+        MAX_CONSISTENCY_PROOF_LEN,
+        "clientWitnessConsistencyProof",
+    )
+    .map_err(map_parse)?;
+
+    let map_cons = |err| TransparencyProofError::from_consistency_refusal(lid.clone(), err);
+    verify_checkpoint_pair_consistency_digests(
+        trusted_log,
+        witnessed_note,
+        current_note,
+        &wit_nodes,
+    )
+    .map_err(map_cons)?;
+    check_floor_consistency_digests(trusted_log, expected_seen, current_note, &client_nodes)
+        .map_err(map_cons)?;
+    check_floor_consistency_digests(trusted_log, expected_wit, witnessed_note, &client_wit_nodes)
+        .map_err(map_cons)
 }
 
 fn verify_log_proof_bundle_detailed(
@@ -213,29 +235,36 @@ fn verify_log_proof_bundle_detailed(
     }
     let (expected_seen, expected_wit) =
         parse_expected_anchors(trusted_log, expected).map_err(map_other)?;
-    let genesis_note = if trusted_log.genesis_anchor.tree_size > 0 {
-        Some(
-            TransparencyPinAnchor::from_genesis(&trusted_log.genesis_anchor)
-                .to_note(&trusted_log.log_id)
-                .map_err(map_other)?,
-        )
-    } else {
-        None
-    };
 
+    // Authenticate currentCheckpoint with the log's ML-DSA-87 key and compare
+    // against pins BEFORE witness quorum verification so a validly log-signed
+    // fork or rollback is never masked by a missing or bad witness quorum.
     let current_note = trusted_log
         .verify_signed_checkpoint(&bundle.current_checkpoint)
         .map_err(map_other)?;
-    let (witnessed_note, verified_quorum) = trusted_log
-        .verify_witnessed_checkpoint(&bundle.witnessed_checkpoint, now_unix_seconds)
+    check_current_against_pins(&current_note, expected_seen.as_ref(), expected_wit.as_ref())
         .map_err(map_other)?;
 
-    check_equivocation_rollback_and_order(
+    // Authenticate witnessedCheckpoint with the log's ML-DSA-87 key and check
+    // equivocation/rollback/ordering BEFORE witness quorum verification.
+    let witnessed_note = trusted_log
+        .verify_signed_checkpoint(&bundle.witnessed_checkpoint)
+        .map_err(map_other)?;
+    check_witnessed_against_pins_and_current(
         &current_note,
         &witnessed_note,
         expected_seen.as_ref(),
         expected_wit.as_ref(),
-        genesis_note.as_ref(),
+    )
+    .map_err(map_other)?;
+
+    let witnessed_note_body = witnessed_note.to_note_body().map_err(map_other)?;
+    let verified_quorum = verify_witness_quorum(
+        &witnessed_note_body,
+        &bundle.witnessed_checkpoint.witness_cosignatures,
+        &trusted_log.witnesses,
+        trusted_log.required_witnesses,
+        now_unix_seconds,
     )
     .map_err(map_other)?;
 
@@ -246,9 +275,7 @@ fn verify_log_proof_bundle_detailed(
         &witnessed_note,
         expected_seen.as_ref(),
         expected_wit.as_ref(),
-        genesis_note.as_ref(),
-    )
-    .map_err(|err| TransparencyProofError::from_consistency_refusal(lid.clone(), err))?;
+    )?;
 
     let inclusion_index = index_inclusions(&bundle.inclusions).map_err(map_other)?;
     let verified_leaves = verify_required_inclusions(
