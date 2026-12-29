@@ -103,6 +103,110 @@ describe("renderSharedItemVisual", () => {
     expect(container.querySelector("svg[data-icon]")).toBeNull();
   });
 
+  test("renders rectangular thumbnails for image and pdf documents without a custom icon", () => {
+    for (const [documentKind, size, expectedClass] of [
+      ["image", "inline", "mini-app-item-thumb-image--inline"],
+      ["pdf", "summary", "mini-app-item-thumb-image--summary"],
+      ["pdf", "fill", null],
+    ] as const) {
+      const { container } = render(
+        renderSharedItemVisual(
+          {
+            avatarUrlByLocalId: {
+              "doc-1": "blob:https://example.test/thumb",
+            },
+            row: {
+              documentKind,
+              icon: null,
+              itemKind: "document",
+              localId: "doc-1",
+              name: "file",
+            },
+          },
+          size,
+        ),
+      );
+      const image = container.querySelector("img.mini-app-item-thumb-image");
+      expect(image?.getAttribute("src")).toBe(
+        "blob:https://example.test/thumb",
+      );
+      expect(container.querySelector(".document-avatar")).toBeNull();
+      if (expectedClass) {
+        expect(image?.classList.contains(expectedClass)).toBe(true);
+      }
+      cleanup();
+    }
+  });
+
+  test("falls back to the document kind icon or custom icon for image and pdf documents", () => {
+    const missing = render(
+      renderSharedItemVisual(
+        {
+          avatarUrlByLocalId: {},
+          row: {
+            documentKind: "pdf",
+            icon: null,
+            itemKind: "document",
+            localId: "pdf-1",
+            name: "manual.pdf",
+          },
+        },
+        "inline",
+      ),
+    );
+    expect(missing.container.querySelector("img")).toBeNull();
+    expect(
+      missing.container
+        .querySelector("svg[data-icon]")
+        ?.getAttribute("data-icon"),
+    ).toBe("pdf");
+    cleanup();
+
+    const custom = render(
+      renderSharedItemVisual(
+        {
+          avatarUrlByLocalId: {
+            "img-1": "blob:https://example.test/photo-thumb",
+          },
+          row: {
+            documentKind: "image",
+            icon: "phosphor:star",
+            itemKind: "document",
+            localId: "img-1",
+            name: "photo.jpg",
+          },
+        },
+        "inline",
+      ),
+    );
+    expect(custom.container.querySelector("img")).toBeNull();
+    expect(
+      custom.container
+        .querySelector("svg[data-icon]")
+        ?.getAttribute("data-icon"),
+    ).toBe("phosphor:star");
+    cleanup();
+
+    const note = render(
+      renderSharedItemVisual(
+        {
+          avatarUrlByLocalId: {
+            "note-1": "blob:https://example.test/ignored",
+          },
+          row: {
+            documentKind: "note",
+            icon: null,
+            itemKind: "document",
+            localId: "note-1",
+            name: "Notes",
+          },
+        },
+        "inline",
+      ),
+    );
+    expect(note.container.querySelector("img")).toBeNull();
+  });
+
   test("renders any catalog icon assigned to a container", () => {
     const { container } = render(
       renderSharedItemVisual(

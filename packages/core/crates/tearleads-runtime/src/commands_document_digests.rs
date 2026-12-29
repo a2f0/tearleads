@@ -9,6 +9,7 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 use tearleads_proto::engine::v1::{DocumentFolderDigest, DocumentShardDigest};
 
+use crate::commands_document_summaries::SUMMARY_FROM_SQL;
 use crate::commands_queries::{
     HYDRATED_SQL, ListAllDocumentsCoreInput, all_documents_filter, sql_raw_str, sql_str, sql_u64,
 };
@@ -31,11 +32,7 @@ fn content_sql() -> String {
     )
 }
 
-const FROM_SQL: &str = r#"FROM "document_projection" p
-LEFT JOIN "documents" d ON d.app_kind = 'documents' AND d.local_id = p.local_id
-LEFT JOIN "document_avatar_projection" av ON av.local_id = p.local_id
-LEFT JOIN "document_attachment_blob_projection" ab
-  ON ab.local_id = av.local_id AND ab.slot_id = av.slot_id AND ab.detached_at IS NULL"#;
+const FROM_SQL: &str = SUMMARY_FROM_SQL;
 
 /// Fingerprints rows in whatever order SQLite hands them over, which can differ
 /// between two queries. It is compared only with another one of the same list on

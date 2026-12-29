@@ -134,6 +134,27 @@
   --document-avatar-size: var(--mini-app-item-icon-size-summary);
 }
 
+/* Rectangular file thumbnails (image and PDF documents) sized to the same
+   visual tokens as avatars and Blob Browser thumbnails; in `large-rows` and
+   `grid` the surrounding `.mini-app-item-thumb` / `.mini-app-item-tile-visual`
+   stretches `> *` to 100%. */
+.mini-app-item-thumb-image {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  object-fit: cover;
+  border: var(--border);
+}
+
+.mini-app-item-thumb-image--inline {
+  width: var(--mini-app-item-visual-size-row);
+  height: var(--mini-app-item-visual-size-row);
+}
+
+.mini-app-item-thumb-image--summary {
+  width: var(--mini-app-item-icon-size-summary);
+  height: var(--mini-app-item-icon-size-summary);
+}
+
 /* Hit/tooltip target around a shared per-object sync glyph. */
 .mini-app-item-sync-badge {
   display: inline-flex;

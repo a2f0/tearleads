@@ -11,6 +11,63 @@ use crate::commands_queries::{
     DocAvatarMeta, DocExtraMeta, document_summary_proto, sql_str, sql_u64,
 };
 
+macro_rules! mime_essence_sql {
+    () => {
+        "lower(trim(substr(COALESCE(a.mime_type, ''), 1, \
+         instr(COALESCE(a.mime_type, '') || ';', ';') - 1)))"
+    };
+}
+
+/// Shared `FROM ... LEFT JOIN ...` clause for document summaries and shard
+/// digests. Every joined table is matched on its primary key, so a projection
+/// row stays one row. Photo-gallery kinds resolve their chosen slot from
+/// `document_avatar_projection`; file-backed `image` and `pdf` documents have
+/// no gallery projection and resolve their latest non-detached
+/// thumbnail-capable attachment directly so Explorer, Search, Favorites, and
+/// Document Info can display cached thumbnails without opening documents.
+macro_rules! summary_from_sql {
+    () => {
+        concat!(
+            r#"FROM "document_projection" p
+LEFT JOIN "documents" d
+  ON d.app_kind = 'documents' AND d.local_id = p.local_id
+LEFT JOIN "document_avatar_projection" av ON av.local_id = p.local_id
+LEFT JOIN "document_attachment_blob_projection" ab
+  ON ab.local_id = p.local_id
+ AND ab.detached_at IS NULL
+ AND ab.slot_id = COALESCE(
+       av.slot_id,
+       CASE
+         WHEN p.document_kind IN ('image', 'pdf') THEN (
+           SELECT a.slot_id
+           FROM "document_attachment_blob_projection" a
+           WHERE a.local_id = p.local_id
+             AND a.detached_at IS NULL
+             AND a.storage_key <> ''
+             AND (
+               (p.document_kind = 'image' AND "#,
+            mime_essence_sql!(),
+            r#" LIKE 'image/%' AND "#,
+            mime_essence_sql!(),
+            r#" <> 'image/svg+xml')
+               OR (p.document_kind = 'pdf' AND "#,
+            mime_essence_sql!(),
+            r#" = 'application/pdf')
+             )
+           ORDER BY a.updated_at DESC, a.slot_id DESC
+           LIMIT 1
+         )
+         ELSE NULL
+       END
+     )"#
+        )
+    };
+}
+
+/// Shared `FROM` clause reused by `digest_documents` so shard digests track
+/// the exact same summary columns as `list_summaries` and `EXTRA_META_SQL`.
+pub(crate) const SUMMARY_FROM_SQL: &str = summary_from_sql!();
+
 /// Selects `$columns` of `document_projection p` and the extra columns of
 /// each row, up to a `WHERE` the caller completes. Every joined table is
 /// matched on its primary key, so a projection row stays one row. A document
@@ -25,14 +82,9 @@ macro_rules! summaries_sql {
        (SELECT MIN(h.created_at) FROM "document_history_updates" h
         WHERE h.app_kind = 'documents' AND h.local_id = d.local_id) AS created_at,
        ab.blob_id, ab.storage_key, ab.mime_type, ab.byte_length
-FROM "document_projection" p
-LEFT JOIN "documents" d
-  ON d.app_kind = 'documents' AND d.local_id = p.local_id
-LEFT JOIN "document_avatar_projection" av ON av.local_id = p.local_id
-LEFT JOIN "document_attachment_blob_projection" ab
-  ON ab.local_id = av.local_id AND ab.slot_id = av.slot_id
- AND ab.detached_at IS NULL
-WHERE "#
+"#,
+            summary_from_sql!(),
+            "\nWHERE "
         )
     };
 }

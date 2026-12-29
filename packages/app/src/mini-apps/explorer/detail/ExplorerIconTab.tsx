@@ -11,6 +11,7 @@ import { MiniAppInfoSection } from "../../../components/mini-app/MiniAppLayout";
 import { DocumentAvatarImage } from "../../../document-types/shared/avatar/DocumentAvatarImage";
 import { EXPLORER_LABELS } from "../labels";
 import { ExplorerDocumentIcon } from "../shared/ExplorerDocumentIcon";
+import "../../../components/mini-app/item-view/MiniAppItemView.css";
 
 const ICON_COUNT_FORMATTER = new Intl.NumberFormat();
 
@@ -84,6 +85,7 @@ export function ExplorerDocumentInfoHeaderVisual(props: {
   readonly avatarUrl: string | undefined;
   readonly documentKind: StoredDocumentKind;
   readonly icon: string | null;
+  readonly thumbnailUrl?: string | undefined;
 }) {
   if (props.avatarUrl && props.avatarFallbackIcon) {
     return (
@@ -91,6 +93,16 @@ export function ExplorerDocumentInfoHeaderVisual(props: {
         fallbackIcon={props.avatarFallbackIcon}
         imageUrl={props.avatarUrl}
         size="medium"
+      />
+    );
+  }
+  if (props.thumbnailUrl) {
+    return (
+      <img
+        alt=""
+        aria-hidden="true"
+        className="mini-app-item-thumb-image mini-app-item-thumb-image--summary"
+        src={props.thumbnailUrl}
       />
     );
   }

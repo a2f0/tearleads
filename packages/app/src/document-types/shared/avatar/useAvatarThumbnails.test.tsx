@@ -162,3 +162,47 @@ test("a rejected thumbnail read on a large avatar retries on the next list refre
   );
   expect(thumbnails.reads).toEqual(["key-flaky@small", "key-flaky@small"]);
 });
+
+test("a PDF waits for its cached thumbnail without reading raw PDF bytes, and SVG is ignored", async () => {
+  const thumbnails = new FakeThumbnails();
+  const { reads, store } = recordingStore();
+  let entries: ReadonlyArray<AvatarEntry> = [
+    {
+      avatar: {
+        byteLength: 1024,
+        mimeType: "application/pdf",
+        storageKey: "key-pdf",
+      },
+      id: "pdf-1",
+    },
+    {
+      avatar: {
+        byteLength: 1024,
+        mimeType: "image/svg+xml",
+        storageKey: "key-svg",
+      },
+      id: "svg-1",
+    },
+  ];
+  const view = renderHook(() => useAvatarUrlsFrom(entries, store, thumbnails));
+
+  await waitFor(() => expect(thumbnails.reads).toEqual(["key-pdf@small"]));
+  expect(view.result.current).toEqual({});
+  // Never reads raw PDF bytes as an image, and never queries thumbnails for SVG.
+  expect(reads).toEqual([]);
+
+  // Repeated refreshes keep the PDF settled in `awaiting-thumbnail`.
+  entries = [...entries];
+  view.rerender();
+  await Promise.resolve();
+  expect(thumbnails.reads).toEqual(["key-pdf@small"]);
+
+  // Once the PDF thumbnail finishes drawing, the cached image URL publishes.
+  act(() => thumbnails.draw("key-pdf"));
+  await waitFor(() =>
+    expect(view.result.current).toEqual({
+      "pdf-1": expect.stringMatching(/^blob:/u),
+    }),
+  );
+  expect(reads).toEqual([]);
+});

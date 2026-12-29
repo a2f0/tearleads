@@ -1,8 +1,13 @@
 import {
   isAutomaticBlobPreviewAllowed,
+  isImageDocumentAttachmentBlob,
   readAutomaticPreviewBlobBytes,
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
-import type { BlobStore, Thumbnails } from "@tearleads/client-sdk";
+import {
+  type BlobStore,
+  isBlobThumbnailSourceType,
+  type Thumbnails,
+} from "@tearleads/client-sdk";
 import { useEffect, useRef, useState } from "react";
 import { getOrCreateEngineThumbnails } from "../../../providers/engine/engineThumbnails";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
@@ -36,7 +41,7 @@ type LoadableAvatar = DocumentAvatarRef & { storageKey: string };
 
 function getLoadableAvatar(entry: AvatarEntry): LoadableAvatar | null {
   const avatar = entry.avatar;
-  if (!avatar?.storageKey || avatar.mimeType?.startsWith("image/") !== true) {
+  if (!avatar?.storageKey || !isBlobThumbnailSourceType(avatar.mimeType)) {
     return null;
   }
 
@@ -96,8 +101,14 @@ async function loadAvatarObjectUrl(
         url: objectUrl(thumbnail.bytes, thumbnail.mimeType),
       };
     }
-    if (!isAutomaticBlobPreviewAllowed(avatar)) {
-      return { awaitingThumbnail: thumbnailReadSucceeded, url: null };
+    if (
+      !isImageDocumentAttachmentBlob(avatar) ||
+      !isAutomaticBlobPreviewAllowed(avatar)
+    ) {
+      return {
+        awaitingThumbnail: thumbnails !== null && thumbnailReadSucceeded,
+        url: null,
+      };
     }
     const blobBytes = await readAutomaticPreviewBlobBytes(
       blobStore,

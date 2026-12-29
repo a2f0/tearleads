@@ -310,3 +310,30 @@ fn a_change_is_read_back_from_its_own_shard() -> TestRes<()> {
     assert_eq!(none.total_count, 0);
     Ok(())
 }
+
+#[test]
+fn file_thumbnail_attachment_changes_update_document_shard_digests() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    let root = boot_root(&mut h, "root-d", "org-d")?.container_id;
+    save(&mut h, &root, "photo-01", "image")?;
+    save(&mut h, &root, "report-02", "pdf")?;
+
+    let mut previous = shards(&mut h, Some(&root), None)?;
+    for (id, key, mime) in [
+        ("photo-01", "img-key-1", "image/jpeg"),
+        ("report-02", "pdf-key-1", "application/pdf"),
+    ] {
+        sql(
+            &h,
+            &format!(
+                "INSERT INTO document_attachment_blob_projection \
+                 (local_id, slot_id, storage_key, mime_type, byte_length, content_sha256, updated_at) \
+                 VALUES ('{id}', 'file-1', '{key}', '{mime}', 1200, 'h1', '2026-01-01')"
+            ),
+        )?;
+        let next = shards(&mut h, Some(&root), None)?;
+        assert_ne!(previous, next, "{id}");
+        previous = next;
+    }
+    Ok(())
+}

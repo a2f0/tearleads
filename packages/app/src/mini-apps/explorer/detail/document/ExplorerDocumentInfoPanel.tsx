@@ -370,6 +370,7 @@ export function ExplorerDocumentInfoPanel(params: Props) {
             avatarUrl={iconState.avatarUrl}
             documentKind={model.documentKind}
             icon={iconState.effectiveIcon}
+            thumbnailUrl={iconState.thumbnailUrl}
           />
         }
         subject={model.title}

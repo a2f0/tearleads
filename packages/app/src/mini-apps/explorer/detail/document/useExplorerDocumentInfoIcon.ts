@@ -12,6 +12,7 @@ import {
 } from "../../../../document-types/registry";
 import { useListedDocumentAvatarUrls } from "../../../../document-types/shared/avatar/useListedDocumentAvatarUrls";
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
+import { isThumbnailDocumentKind } from "../../../shared/explorer-items/documentAvatar";
 import { canWriteDocumentSummary } from "../../model/containerRules";
 import {
   INITIAL_SAVED_ICON_OVERRIDE_STATE,
@@ -115,6 +116,11 @@ export function useExplorerDocumentInfoIcon(params: {
       : (documentInfo?.local.icon ?? null);
   const { beginRequest, commitIfCurrent, effectiveIcon } =
     useSavedIconOverrideState(localId, storedIcon);
+  const selectedIcon = normalizeStoredIcon(effectiveIcon);
+  const thumbnailUrl =
+    !photoCapability && isThumbnailDocumentKind(documentKind) && !selectedIcon
+      ? avatarUrlByLocalId[localId]
+      : undefined;
   const isReadOnly =
     isContainerReadOnly?.(activeContainerId ?? containerId) ?? false;
   const canManageIcon =
@@ -159,6 +165,7 @@ export function useExplorerDocumentInfoIcon(params: {
     effectiveIcon,
     handleSelectIcon,
     hasAvatar: Boolean(avatarUrl),
-    selectedIcon: normalizeStoredIcon(effectiveIcon),
+    selectedIcon,
+    thumbnailUrl,
   };
 }

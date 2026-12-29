@@ -7,7 +7,7 @@ import { DocumentAvatarImage } from "../../../document-types/shared/avatar/Docum
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { getViewerRelativeContactDocumentLabel } from "../../../stores/contacts/contactLabels";
 import { getContainerIcon } from "../containers/containerIcons";
-import { getDocumentAvatar } from "./documentAvatar";
+import { getDocumentAvatar, getDocumentThumbnailUrl } from "./documentAvatar";
 import { resolveDocumentIcon } from "./documentIcons";
 
 export type SharedVisualItem =
@@ -48,6 +48,14 @@ const ITEM_AVATAR_SIZE_CLASSES: Readonly<
   fill: undefined,
   inline: "mini-app-item-avatar--inline",
   summary: "mini-app-item-avatar--summary",
+};
+
+const ITEM_THUMB_IMAGE_SIZE_CLASSES: Readonly<
+  Record<SharedItemVisualSize, string | undefined>
+> = {
+  fill: undefined,
+  inline: "mini-app-item-thumb-image--inline",
+  summary: "mini-app-item-thumb-image--summary",
 };
 
 export function getSharedItemDisplayName(ctx: {
@@ -124,6 +132,25 @@ export function renderSharedItemVisual(
         fallbackIcon={avatar.fallbackIcon}
         imageUrl={avatar.imageUrl}
         size={size === "inline" ? "small" : "medium"}
+      />
+    );
+  }
+
+  const thumbnailUrl =
+    row.itemKind === "document" && !itemIcon.hasCustomIcon
+      ? getDocumentThumbnailUrl(row, ctx.avatarUrlByLocalId)
+      : undefined;
+
+  if (thumbnailUrl) {
+    return (
+      <img
+        alt=""
+        aria-hidden="true"
+        className={classNames(
+          "mini-app-item-thumb-image",
+          ITEM_THUMB_IMAGE_SIZE_CLASSES[size],
+        )}
+        src={thumbnailUrl}
       />
     );
   }
