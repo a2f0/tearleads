@@ -36,6 +36,21 @@ function resolvePrecomputedContactsV2Slot(
     : null;
 }
 
+function shouldReadEngineEnrollment(input: {
+  readonly apiBaseUrl: string | null | undefined;
+  readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
+  readonly hasSeedlessEngineIdentity: boolean;
+  readonly isAuthenticated: boolean;
+  readonly userId: string | null | undefined;
+}): boolean {
+  return Boolean(
+    input.engineClient &&
+      input.apiBaseUrl &&
+      ((input.isAuthenticated && input.userId) ||
+        input.hasSeedlessEngineIdentity),
+  );
+}
+
 export function UserSystemContainersProvider({ children }: PropsWithChildren) {
   const runtime = useTearleadsRuntime();
   const tearleads = useTearleads();
@@ -58,11 +73,13 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
   const { enrollment, loaded: enrollmentLoaded } = useEngineDeviceEnrollment({
     allowAnyUser: hasSeedlessEngineIdentity,
     apiBaseUrl: hostConfig?.apiBaseUrl,
-    enabled: Boolean(
-      engineClient &&
-        hostConfig?.apiBaseUrl &&
-        (runtime.auth.userId || hasSeedlessEngineIdentity),
-    ),
+    enabled: shouldReadEngineEnrollment({
+      apiBaseUrl: hostConfig?.apiBaseUrl,
+      engineClient,
+      hasSeedlessEngineIdentity,
+      isAuthenticated: runtime.auth.isAuthenticated,
+      userId: runtime.auth.userId,
+    }),
     engineClient,
     userId: runtime.auth.userId,
   });
