@@ -8,6 +8,12 @@ Core server tables:
 
 - `user_device_states`
 - `user_devices`
+- `user_root_identity_pops`
+- `transparency_logs`
+- `transparency_log_pending_leaves`
+- `transparency_log_entries`
+- `transparency_log_object_tips`
+- `transparency_log_tiles`
 - `principal_states`
 - `principal_state_payloads`
 - `principal_membership_projection`
@@ -41,7 +47,11 @@ Projection/cache tables include:
 
 Identity pins and monotonic checkpoints live in client-local storage; the
 server stores signed user device chains in `user_device_states` and
-`user_devices`, and has no transparency-log tables.
+`user_devices`, and defines the Gate 2 transparency-log and
+`user_root_identity_pops` tables (`transparency_logs`,
+`transparency_log_pending_leaves`, `transparency_log_entries`,
+`transparency_log_object_tips`, `transparency_log_tiles`) though API writers
+and client enforcement are not wired yet.
 
 Projection tables are caches; the verifier must be able to reject a projection
 that does not match signed manifests.

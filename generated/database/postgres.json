@@ -35,7 +35,8 @@
     "0030_blob_bytes_missing_at",
     "0031_complex_ronan",
     "0032_carried_rekey_stages",
-    "0033_blob_deletion_document_provenance"
+    "0033_blob_deletion_document_provenance",
+    "0034_transparency_log"
   ],
   "tables": [
     {
@@ -7994,6 +7995,1007 @@
       "checks": []
     },
     {
+      "name": "transparency_log_entries",
+      "kind": "table",
+      "source": "packages/api-shared/src/schema/transparencyLogEntries.ts",
+      "description": "Dense, immutable append-only Merkle log entries (`0..sequencedTreeSize - 1`)\nfor each transparency log (`#3771`).\n\nEvery row stores the exact canonical `v1` leaf payload (`text`, preserving\nUTF-16 key order and canonical number formatting) alongside its RFC 6962\n`leafHash`, lineage pointers (`prevHash`, `lineageHash`), and tenant-scoping\nforeign identifiers (`organizationId` or `userId`) used by the authenticated\nmonitor feed (`GET /transparency/logs/:logId/entries`). Historical leaves\nremain immutable after object purge because leaves carry only IDs, counters,\nand cryptographic hashes (never cleartext).\n\nIndexes:\n- `transparency_log_entries_object_idx` backs per-`objectKey` lineage reads\n  in leaf-index order.\n- `transparency_log_entries_leaf_hash_idx` enforces unique RFC 6962 leaf\n  hashes per log and resolves inclusion proof positions from\n  `(logId, leafHash)`.\n- `transparency_log_entries_org_idx` scopes monitor entry reads to authorized\n  organizations.\n- `transparency_log_entries_user_idx` scopes monitor entry reads to\n  authorized users.",
+      "columns": [
+        {
+          "name": "log_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Owning transparency log (`transparency_logs.log_id`)."
+        },
+        {
+          "name": "leaf_index",
+          "type": "bigint",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Dense zero-based position in the RFC 9162 Merkle tree."
+        },
+        {
+          "name": "leaf_kind",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical `v1` leaf kind."
+        },
+        {
+          "name": "object_key",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical `v1` object key."
+        },
+        {
+          "name": "organization_id",
+          "type": "uuid",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Owning organization id for org-scoped leaves; `null` for\nglobal user-scoped leaves."
+        },
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Owning user id for global user-scoped leaves; `null` for\norg-scoped leaves."
+        },
+        {
+          "name": "leaf_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "64-character lowercase hex RFC 6962 leaf digest\n(`SHA-256(0x00 || canonicalLeafFrameBytes)`)."
+        },
+        {
+          "name": "prev_hash",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Optional 64-character lowercase hex predecessor digest (`null`\non initial leaves and always `null` on `root_identity_pop`; always non-null\non `purge_proof`)."
+        },
+        {
+          "name": "lineage_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "64-character lowercase hex digest that the next leaf for\nthis `objectKey` must reference in `prevHash`."
+        },
+        {
+          "name": "canonical_leaf_json",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Exact canonical UTF-8 JSON leaf payload text."
+        },
+        {
+          "name": "is_terminal",
+          "type": "boolean",
+          "notNull": true,
+          "default": "false",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "`true` iff `leafKind` is `root_identity_pop` or\n`purge_proof`."
+        },
+        {
+          "name": "sequenced_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": "now()",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server timestamp when the sequencer assigned `leafIndex`."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "transparency_log_entries_pkey",
+          "columns": [
+            "log_id",
+            "leaf_index"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "transparency_log_entries_object_idx",
+          "unique": false,
+          "columns": [
+            "log_id",
+            "object_key",
+            "leaf_index"
+          ],
+          "where": null,
+          "method": "btree",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_leaf_hash_idx",
+          "unique": true,
+          "columns": [
+            "log_id",
+            "leaf_hash"
+          ],
+          "where": null,
+          "method": "btree",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_org_idx",
+          "unique": false,
+          "columns": [
+            "log_id",
+            "organization_id",
+            "leaf_index"
+          ],
+          "where": "\"organization_id\" IS NOT NULL",
+          "method": "btree",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_user_idx",
+          "unique": false,
+          "columns": [
+            "log_id",
+            "user_id",
+            "leaf_index"
+          ],
+          "where": "\"user_id\" IS NOT NULL",
+          "method": "btree",
+          "description": null
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "transparency_log_entries_log_id_transparency_logs_log_id_fk",
+          "columns": [
+            "log_id"
+          ],
+          "foreignTable": "transparency_logs",
+          "foreignColumns": [
+            "log_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action",
+          "description": null
+        }
+      ],
+      "checks": [
+        {
+          "name": "transparency_log_entries_leaf_index_range",
+          "expression": "\"leaf_index\" >= 0 AND \"leaf_index\" <= 9007199254740991",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_kind_check",
+          "expression": "\"leaf_kind\" IN ('root_identity_pop', 'user_device_state_head', 'principal_policy_head', 'access_manifest_head', 'document_content_key_bundle', 'attachment_binding_event', 'purge_proof', 'document_content_head')",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_object_key_non_empty",
+          "expression": "char_length(\"object_key\") >= 1",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_leaf_hash_hex",
+          "expression": "\"leaf_hash\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_prev_hash_hex",
+          "expression": "\"prev_hash\" IS NULL OR \"prev_hash\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_lineage_hash_hex",
+          "expression": "\"lineage_hash\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_json_non_empty",
+          "expression": "char_length(\"canonical_leaf_json\") >= 2",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_terminal_check",
+          "expression": "\"is_terminal\" = (\"leaf_kind\" IN ('root_identity_pop', 'purge_proof'))",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_prev_hash_kind_check",
+          "expression": "(\"leaf_kind\" <> 'root_identity_pop' OR \"prev_hash\" IS NULL) AND (\"leaf_kind\" <> 'purge_proof' OR \"prev_hash\" IS NOT NULL)",
+          "description": null
+        },
+        {
+          "name": "transparency_log_entries_scope_check",
+          "expression": "(\"leaf_kind\" IN ('root_identity_pop', 'user_device_state_head') AND \"user_id\" IS NOT NULL AND \"organization_id\" IS NULL) OR (\"leaf_kind\" NOT IN ('root_identity_pop', 'user_device_state_head') AND \"organization_id\" IS NOT NULL AND \"user_id\" IS NULL)",
+          "description": null
+        }
+      ]
+    },
+    {
+      "name": "transparency_log_object_tips",
+      "kind": "table",
+      "source": "packages/api-shared/src/schema/transparencyLogs.ts",
+      "description": "Latest committed lineage tip per `(logId, objectKey)` (`#3771`).\n\nAllows the short-lived batch sequencer transaction to enforce per-object\n`prevHash` chaining, monotonic versions/epochs, historical key reuse refusal,\nattachment-slot `blobId`/`bindingId` continuity, and document-purge\ntermination without scanning historical log entries.",
+      "columns": [
+        {
+          "name": "log_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Transparency log owning this tip (`transparency_logs.log_id`)."
+        },
+        {
+          "name": "object_key",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical `v1` object key (for example\n`manifest:document:<org>:<doc>`)."
+        },
+        {
+          "name": "latest_leaf_index",
+          "type": "bigint",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Dense leaf index of the latest committed entry for this\n`objectKey`."
+        },
+        {
+          "name": "latest_leaf_kind",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical `v1` leaf kind of that entry."
+        },
+        {
+          "name": "latest_lineage_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "64-character lowercase hex digest that any direct\nsuccessor leaf's `prevHash` must match."
+        },
+        {
+          "name": "is_terminal",
+          "type": "boolean",
+          "notNull": true,
+          "default": "false",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "`true` iff `latestLeafKind` is immutable or terminal\n(`root_identity_pop` or `purge_proof`), blocking any further appends to\nthis key (and, for document purges, sibling `dek:`, `attachment-slot:*`,\nand `content:` keys)."
+        },
+        {
+          "name": "tip_state",
+          "type": "jsonb",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Structured `TransparencyObjectTipState` snapshot matching\n`tearleads-core::transparency::ObjectLineageTip`."
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": "now()",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server timestamp when the tip last advanced."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "transparency_log_object_tips_pkey",
+          "columns": [
+            "log_id",
+            "object_key"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [
+        {
+          "name": "transparency_log_object_tips_log_id_transparency_logs_log_id_fk",
+          "columns": [
+            "log_id"
+          ],
+          "foreignTable": "transparency_logs",
+          "foreignColumns": [
+            "log_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action",
+          "description": null
+        }
+      ],
+      "checks": [
+        {
+          "name": "transparency_log_object_tips_key_non_empty",
+          "expression": "char_length(\"object_key\") >= 1",
+          "description": null
+        },
+        {
+          "name": "transparency_log_object_tips_leaf_index_range",
+          "expression": "\"latest_leaf_index\" >= 0 AND \"latest_leaf_index\" <= 9007199254740991",
+          "description": null
+        },
+        {
+          "name": "transparency_log_object_tips_kind_check",
+          "expression": "\"latest_leaf_kind\" IN ('root_identity_pop', 'user_device_state_head', 'principal_policy_head', 'access_manifest_head', 'document_content_key_bundle', 'attachment_binding_event', 'purge_proof', 'document_content_head')",
+          "description": null
+        },
+        {
+          "name": "transparency_log_object_tips_lineage_hash_hex",
+          "expression": "\"latest_lineage_hash\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        },
+        {
+          "name": "transparency_log_object_tips_state_object",
+          "expression": "COALESCE(jsonb_typeof(\"tip_state\") = 'object' AND (\"tip_state\"->>'commitmentHash') = \"latest_lineage_hash\" AND (((\"tip_state\"->>'kind') = 'counter' AND (\"tip_state\"->>'leafKind') = \"latest_leaf_kind\" AND \"latest_leaf_kind\" IN ('access_manifest_head', 'document_content_key_bundle', 'document_content_head') AND NOT \"is_terminal\") OR ((\"tip_state\"->>'kind') = 'keyed_counter' AND (\"tip_state\"->>'leafKind') = \"latest_leaf_kind\" AND \"latest_leaf_kind\" IN ('user_device_state_head', 'principal_policy_head') AND NOT \"is_terminal\") OR ((\"tip_state\"->>'kind') = 'slot' AND jsonb_typeof(\"tip_state\"->'leafKind') IS NULL AND \"latest_leaf_kind\" = 'attachment_binding_event' AND NOT \"is_terminal\") OR ((\"tip_state\"->>'kind') = 'terminal' AND (\"tip_state\"->>'leafKind') = \"latest_leaf_kind\" AND \"latest_leaf_kind\" IN ('root_identity_pop', 'purge_proof') AND \"is_terminal\")), false)",
+          "description": null
+        }
+      ]
+    },
+    {
+      "name": "transparency_log_pending_leaves",
+      "kind": "table",
+      "source": "packages/api-shared/src/schema/transparencyLogEntries.ts",
+      "description": "Lock-free transactional pending-leaf queue for the transparency log (`#3771`).\n\nAuthoritative business transactions (registration, device-state commits,\nprincipal policy commits, access manifest transitions, content-key bundles,\nattachment slot binds/detaches, and client-signed purges) insert validated\ncanonical `v1` leaf preimages here without acquiring a global log lock. A\nseparate short-lived sequencer transaction drains `status = 'pending'` rows\nin strict `pendingSeq` order per `logId`, appending valid leaves to\n`transparency_log_entries` and marking any lineage-violating leaf\n`quarantined` so independent `objectKey`s continue progressing without global\nlog DoS while reads for the quarantined `objectKey` fail closed.\n\nIndexes:\n- `transparency_log_pending_leaves_drain_idx` backs O(batch) sequencer drains\n  over `status = 'pending'` rows in `(logId, pendingSeq)` order.\n- `transparency_log_pending_leaves_object_pending_idx` lets read-your-writes\n  detect pending leaves for a specific `(logId, objectKey)`.\n- `transparency_log_pending_leaves_quarantined_idx` backs fail-closed reads\n  and operator alerts for quarantined `(logId, objectKey)` lineages.\n- `transparency_log_pending_leaves_sequenced_leaf_idx` enforces at most one\n  sequenced pending row per `(logId, sequencedLeafIndex)`.",
+      "columns": [
+        {
+          "name": "pending_seq",
+          "type": "bigint",
+          "notNull": true,
+          "default": "generated always as identity",
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Database-assigned monotonic identity sequence preserving\ncausal write order without global locking. Primary key."
+        },
+        {
+          "name": "log_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Target transparency log (`transparency_logs.log_id`)."
+        },
+        {
+          "name": "leaf_kind",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical `v1` leaf kind (`root_identity_pop`,\n`user_device_state_head`, `principal_policy_head`, `access_manifest_head`,\n`document_content_key_bundle`, `attachment_binding_event`, `purge_proof`,\nor `document_content_head`)."
+        },
+        {
+          "name": "object_key",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical `v1` object key derived from the leaf payload."
+        },
+        {
+          "name": "organization_id",
+          "type": "uuid",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Owning organization id for org-scoped leaf kinds; `null`\nfor global user-scoped leaves (`root_identity_pop`,\n`user_device_state_head`)."
+        },
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Owning user id for global user-scoped leaves; `null` for\norg-scoped leaf kinds."
+        },
+        {
+          "name": "leaf_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "64-character lowercase hex RFC 6962 leaf digest\n(`SHA-256(0x00 || canonicalLeafFrameBytes)`)."
+        },
+        {
+          "name": "canonical_leaf_json",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Exact canonical UTF-8 JSON leaf payload text (stored\nas `text` rather than `jsonb` so key order and number formatting stay\nbyte-exact)."
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "notNull": true,
+          "default": "'pending'",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Queue state (`pending`, `sequenced`, or `quarantined`)."
+        },
+        {
+          "name": "sequenced_leaf_index",
+          "type": "bigint",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Assigned dense `leaf_index` in\n`transparency_log_entries` once `status = 'sequenced'`; `null` otherwise."
+        },
+        {
+          "name": "quarantine_reason",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Diagnostic refusal code/message when\n`status = 'quarantined'`; `null` otherwise."
+        },
+        {
+          "name": "enqueued_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": "now()",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Timestamp when the committing business transaction inserted\nthe row."
+        },
+        {
+          "name": "processed_at",
+          "type": "timestamp",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Timestamp when the sequencer marked the row `sequenced` or\n`quarantined`; `null` while `pending`."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "transparency_log_pending_leaves_drain_idx",
+          "unique": false,
+          "columns": [
+            "log_id",
+            "pending_seq"
+          ],
+          "where": "\"status\" = 'pending'",
+          "method": "btree",
+          "description": null
+        },
+        {
+          "name": "transparency_log_pending_leaves_object_pending_idx",
+          "unique": false,
+          "columns": [
+            "log_id",
+            "object_key",
+            "pending_seq"
+          ],
+          "where": "\"status\" = 'pending'",
+          "method": "btree",
+          "description": null
+        },
+        {
+          "name": "transparency_log_pending_leaves_quarantined_idx",
+          "unique": false,
+          "columns": [
+            "log_id",
+            "object_key",
+            "pending_seq"
+          ],
+          "where": "\"status\" = 'quarantined'",
+          "method": "btree",
+          "description": null
+        },
+        {
+          "name": "transparency_log_pending_leaves_sequenced_leaf_idx",
+          "unique": true,
+          "columns": [
+            "log_id",
+            "sequenced_leaf_index"
+          ],
+          "where": "\"status\" = 'sequenced'",
+          "method": "btree",
+          "description": null
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "transparency_log_pending_leaves_log_id_transparency_logs_log_id_fk",
+          "columns": [
+            "log_id"
+          ],
+          "foreignTable": "transparency_logs",
+          "foreignColumns": [
+            "log_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action",
+          "description": null
+        }
+      ],
+      "checks": [
+        {
+          "name": "transparency_log_pending_leaves_kind_check",
+          "expression": "\"leaf_kind\" IN ('root_identity_pop', 'user_device_state_head', 'principal_policy_head', 'access_manifest_head', 'document_content_key_bundle', 'attachment_binding_event', 'purge_proof', 'document_content_head')",
+          "description": null
+        },
+        {
+          "name": "transparency_log_pending_leaves_object_key_non_empty",
+          "expression": "char_length(\"object_key\") >= 1",
+          "description": null
+        },
+        {
+          "name": "transparency_log_pending_leaves_leaf_hash_hex",
+          "expression": "\"leaf_hash\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        },
+        {
+          "name": "transparency_log_pending_leaves_json_non_empty",
+          "expression": "char_length(\"canonical_leaf_json\") >= 2",
+          "description": null
+        },
+        {
+          "name": "transparency_log_pending_leaves_scope_check",
+          "expression": "(\"leaf_kind\" IN ('root_identity_pop', 'user_device_state_head') AND \"user_id\" IS NOT NULL AND \"organization_id\" IS NULL) OR (\"leaf_kind\" NOT IN ('root_identity_pop', 'user_device_state_head') AND \"organization_id\" IS NOT NULL AND \"user_id\" IS NULL)",
+          "description": null
+        },
+        {
+          "name": "transparency_log_pending_leaves_status_check",
+          "expression": "(\"status\" = 'pending' AND \"sequenced_leaf_index\" IS NULL AND \"quarantine_reason\" IS NULL AND \"processed_at\" IS NULL) OR (\"status\" = 'sequenced' AND \"sequenced_leaf_index\" IS NOT NULL AND \"sequenced_leaf_index\" >= 0 AND \"sequenced_leaf_index\" <= 9007199254740991 AND \"quarantine_reason\" IS NULL AND \"processed_at\" IS NOT NULL) OR (\"status\" = 'quarantined' AND \"sequenced_leaf_index\" IS NULL AND \"quarantine_reason\" IS NOT NULL AND char_length(\"quarantine_reason\") >= 1 AND \"processed_at\" IS NOT NULL)",
+          "description": null
+        }
+      ]
+    },
+    {
+      "name": "transparency_log_tiles",
+      "kind": "table",
+      "source": "packages/api-shared/src/schema/transparencyLogs.ts",
+      "description": "Compact RFC 6962 / C2SP `tlog-tiles` Merkle subtree storage (tile height 8,\nwidth `1..=256`, levels `0..=7`) (`#3771`).\n\nStores strictly opaque 32-byte RFC 6962 subtree hashes (concatenated as\nlowercase hex) with zero tenant, organization, user, or object metadata so\npublic tile reads and C2SP witnesses never see application metadata. Each\nrow holds the complete subtree hashes at tree height `tileLevel * 8` starting\nat subtree index `tileIndex * 256`; previously committed prefixes never\nchange when `tileWidth` grows toward 256, so any historical partial tile\nwidth `W <= tileWidth` is the exact `W * 64`-hex-character prefix.",
+      "columns": [
+        {
+          "name": "log_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Owning transparency log (`transparency_logs.log_id`)."
+        },
+        {
+          "name": "tile_level",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Tile level `0..=7` (tree height `tileLevel * 8`; 8 levels\ncover `2^64` leaves)."
+        },
+        {
+          "name": "tile_index",
+          "type": "bigint",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Zero-based tile index within `tileLevel`."
+        },
+        {
+          "name": "tile_width",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Number of complete 32-byte subtree hashes stored (`1..=256`)."
+        },
+        {
+          "name": "hashes_hex",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Concatenation of `tileWidth` 64-character lowercase hex\nRFC 6962 subtree digests (`char_length = tileWidth * 64`)."
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": "now()",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server timestamp when this tile last grew."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "transparency_log_tiles_pkey",
+          "columns": [
+            "log_id",
+            "tile_level",
+            "tile_index"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [
+        {
+          "name": "transparency_log_tiles_log_id_transparency_logs_log_id_fk",
+          "columns": [
+            "log_id"
+          ],
+          "foreignTable": "transparency_logs",
+          "foreignColumns": [
+            "log_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action",
+          "description": null
+        }
+      ],
+      "checks": [
+        {
+          "name": "transparency_log_tiles_level_range",
+          "expression": "\"tile_level\" >= 0 AND \"tile_level\" <= 7",
+          "description": null
+        },
+        {
+          "name": "transparency_log_tiles_index_range",
+          "expression": "\"tile_index\" >= 0 AND \"tile_index\" <= 9007199254740991",
+          "description": null
+        },
+        {
+          "name": "transparency_log_tiles_width_range",
+          "expression": "\"tile_width\" >= 1 AND \"tile_width\" <= 256",
+          "description": null
+        },
+        {
+          "name": "transparency_log_tiles_hashes_hex_check",
+          "expression": "char_length(\"hashes_hex\") = \"tile_width\" * 64 AND \"hashes_hex\" ~ '^[0-9a-f]+$'",
+          "description": null
+        }
+      ]
+    },
+    {
+      "name": "transparency_logs",
+      "kind": "table",
+      "source": "packages/api-shared/src/schema/transparencyLogs.ts",
+      "description": "Per-`logId` transparency log metadata, sequencer frontier, genesis/cutover\ncommitments, and latest log-signed and witness-cosigned checkpoints (`#3771`).\n\nThe batch sequencer acquires a short-lived `FOR NO KEY UPDATE` row lock on\nthis table to drain `transparency_log_pending_leaves`, write dense entries\nand RFC 6962 tiles, advance `sequencedTreeSize` and `sequencedLogRoot`, and\nthen releases the lock before performing ML-DSA-87 and C2SP note signing\n(`FOR NO KEY UPDATE` avoids blocking `FOR KEY SHARE` foreign-key locks taken\nby concurrent pending-leaf inserts). Signed and witnessed checkpoints advance\nmonotonically outside the sequencer lock; any crash between sequencing and\nsigning leaves `sequencedTreeSize > signedTreeSize` for automatic recovery.\n\nIndexes:\n- `transparency_logs_status_idx` lets the witness cron and crash-recovery\n  sweep scan active logs cleanly.",
+      "columns": [
+        {
+          "name": "log_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical schema-less C2SP origin identifier (for example\n`transparency.tearleads.com/v1/prod`). Primary key."
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Lifecycle state (`draft` for unactivated shard cutover drafts\nignored by active sweeps, `active`, `frozen` during shard cutover,\n`retired` after cutover/rotation, or `aborted` for canceled shard drafts)."
+        },
+        {
+          "name": "log_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "64-character lowercase hex SHA-256 fingerprint of the\nlog's authoritative ML-DSA-87 public key."
+        },
+        {
+          "name": "c2sp_log_vkey",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Optional C2SP `0x01` Ed25519 verifying key string for\nexternal C2SP witness interoperability (`null` on PQ-only Option B shards)."
+        },
+        {
+          "name": "sequenced_tree_size",
+          "type": "bigint",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Total leaves committed in `transparency_log_entries`\nand `transparency_log_tiles` (`0..=2^53 - 1`)."
+        },
+        {
+          "name": "sequenced_log_root",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "64-character lowercase hex RFC 6962 root hash covering\nthe first `sequencedTreeSize` leaves."
+        },
+        {
+          "name": "signed_tree_size",
+          "type": "bigint",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Highest tree size covered by `signedCheckpoint`\n(`<= sequencedTreeSize`)."
+        },
+        {
+          "name": "signed_checkpoint",
+          "type": "jsonb",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Latest ML-DSA-87-signed `v1` checkpoint JSON; `null`\nonly before the log's first checkpoint is signed at size 0."
+        },
+        {
+          "name": "witnessed_tree_size",
+          "type": "bigint",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Highest tree size covered by `witnessedCheckpoint`\n(`<= signedTreeSize`)."
+        },
+        {
+          "name": "witnessed_checkpoint",
+          "type": "jsonb",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Latest quorum-verified witness-cosigned `v1`\ncheckpoint JSON (updated on growth and refreshed in place on quiet-log\nre-cosigning); `null` before first witness quorum."
+        },
+        {
+          "name": "witnessed_at",
+          "type": "timestamp",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server timestamp when `witnessedCheckpoint` was last\nrefreshed with valid witness cosignatures."
+        },
+        {
+          "name": "genesis_tree_size",
+          "type": "bigint",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Size of the imported genesis snapshot (`0` for a\ngreenfield log)."
+        },
+        {
+          "name": "genesis_log_root",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "64-character lowercase hex RFC 6962 root hash at\n`genesisTreeSize`."
+        },
+        {
+          "name": "source_checkpoint",
+          "type": "jsonb",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Optional predecessor log checkpoint committed on\nplanned rotation, org shard cutover, or break-glass DR (`null` on\ngreenfield logs)."
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": "now()",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server-side lifecycle timestamps."
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": "now()",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server-side lifecycle timestamps."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "transparency_logs_status_idx",
+          "unique": false,
+          "columns": [
+            "status",
+            "log_id"
+          ],
+          "where": null,
+          "method": "btree",
+          "description": null
+        }
+      ],
+      "foreignKeys": [],
+      "checks": [
+        {
+          "name": "transparency_logs_id_non_empty",
+          "expression": "char_length(\"log_id\") >= 1",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_status_check",
+          "expression": "\"status\" IN ('draft', 'active', 'frozen', 'retired', 'aborted')",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_key_fp_hex",
+          "expression": "\"log_key_fingerprint\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_c2sp_vkey_check",
+          "expression": "\"c2sp_log_vkey\" IS NULL OR char_length(\"c2sp_log_vkey\") >= 1",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_sequenced_size_range",
+          "expression": "\"sequenced_tree_size\" >= 0 AND \"sequenced_tree_size\" <= 9007199254740991",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_sequenced_root_hex",
+          "expression": "\"sequenced_log_root\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_signed_size_order",
+          "expression": "\"signed_tree_size\" >= 0 AND \"signed_tree_size\" <= \"sequenced_tree_size\"",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_witnessed_size_order",
+          "expression": "\"witnessed_tree_size\" >= 0 AND \"witnessed_tree_size\" <= \"signed_tree_size\"",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_genesis_size_range",
+          "expression": "\"genesis_tree_size\" >= 0 AND \"genesis_tree_size\" <= 9007199254740991 AND (\"status\" IN ('draft', 'aborted') OR \"genesis_tree_size\" <= \"sequenced_tree_size\")",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_genesis_root_hex",
+          "expression": "\"genesis_log_root\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_signed_checkpoint_check",
+          "expression": "(\"signed_checkpoint\" IS NOT NULL OR \"signed_tree_size\" = 0) AND (\"signed_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"signed_checkpoint\") = 'object' AND (\"signed_checkpoint\"->>'logId') = \"log_id\" AND jsonb_typeof(\"signed_checkpoint\"->'treeSize') = 'number' AND (\"signed_checkpoint\"->>'treeSize') = \"signed_tree_size\"::text, false))",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_witnessed_checkpoint_check",
+          "expression": "(\"witnessed_checkpoint\" IS NOT NULL OR \"witnessed_tree_size\" = 0) AND ((\"witnessed_checkpoint\" IS NULL) = (\"witnessed_at\" IS NULL)) AND (\"witnessed_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"witnessed_checkpoint\") = 'object' AND \"signed_checkpoint\" IS NOT NULL AND (\"witnessed_checkpoint\"->>'logId') = \"log_id\" AND jsonb_typeof(\"witnessed_checkpoint\"->'treeSize') = 'number' AND (\"witnessed_checkpoint\"->>'treeSize') = \"witnessed_tree_size\"::text, false))",
+          "description": null
+        },
+        {
+          "name": "transparency_logs_source_checkpoint_check",
+          "expression": "(\"genesis_tree_size\" = 0 OR \"source_checkpoint\" IS NOT NULL) AND (\"source_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"source_checkpoint\") = 'object' AND char_length(\"source_checkpoint\"->>'sourceLogId') >= 1 AND jsonb_typeof(\"source_checkpoint\"->'sourceTreeSize') = 'number' AND (\"source_checkpoint\"->>'sourceTreeSize') ~ '^[0-9]+$' AND (\"source_checkpoint\"->>'sourceLogRoot') ~ '^[0-9a-f]{64}$' AND jsonb_typeof(\"source_checkpoint\"->'breakGlassDr') = 'boolean', false))",
+          "description": null
+        }
+      ]
+    },
+    {
       "name": "user_device_states",
       "kind": "table",
       "source": "packages/api-shared/src/schema/userDeviceStates.ts",
@@ -8298,6 +9300,200 @@
         }
       ],
       "checks": []
+    },
+    {
+      "name": "user_root_identity_pops",
+      "kind": "table",
+      "source": "packages/api-shared/src/schema/userRootIdentityPops.ts",
+      "description": "Root-signed identity proof-of-possession statements (`root_identity_pop`),\nstored 1:1 with `users` (`#3771` Gate 2).\n\nEvery account's root ML-DSA-87 signing key signs this statement at\nregistration, binding `userId`, `identityTrustDomain`,\n`rootSigningKeyFingerprint`, `rootRecoveryKeyFingerprint`, and the\nidentity-link v1 `identityBundleFingerprint`. Served on\n`GET /auth/user-identity/:userId` and committed into `transparency_log_entries`\nas an immutable `root_identity_pop` leaf so transparency logs prove key\npossession rather than recording raw unsigned keys.\n\nIndexes:\n- `user_root_identity_pops_statement_hash_idx` enforces global uniqueness of\n  `statementHash` and supports reverse lookups from transparency leaves.",
+      "columns": [
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Owning user id (`users.id`). Primary key; immutable once stored."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Wire format version (`1`)."
+        },
+        {
+          "name": "suite",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Signing suite (`ml-dsa87-root-identity-pop-v1`)."
+        },
+        {
+          "name": "identity_trust_domain",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical deployment identity trust domain bound\ninto `identityBundleFingerprint`."
+        },
+        {
+          "name": "root_signing_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "64-character lowercase hex SHA-256 fingerprint\nof the user's root ML-DSA-87 signing public key."
+        },
+        {
+          "name": "root_recovery_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "64-character lowercase hex SHA-256\nfingerprint of the user's root ML-KEM-1024 recovery/encapsulation key."
+        },
+        {
+          "name": "identity_bundle_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "64-character lowercase hex identity-link v1\nbundle commitment."
+        },
+        {
+          "name": "signed_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical UTC ISO-8601 signing timestamp\n(`YYYY-MM-DDTHH:MM:SS.sssZ`)."
+        },
+        {
+          "name": "signature",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Base64 ML-DSA-87 signature verbatim as signed."
+        },
+        {
+          "name": "statement_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "64-character lowercase hex domain-separated SHA-256 hash\nof the canonical `root_identity_pop` payload (`tearleads.keying.root-identity-pop`),\nmatching the `statementHash` committed in the `root_identity_pop`\ntransparency leaf."
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": "now()",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server-side insertion timestamp; not part of the signed\nstatement."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "user_root_identity_pops_statement_hash_idx",
+          "unique": true,
+          "columns": [
+            "statement_hash"
+          ],
+          "where": null,
+          "method": "btree",
+          "description": null
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "user_root_identity_pops_user_id_users_id_fk",
+          "columns": [
+            "user_id"
+          ],
+          "foreignTable": "users",
+          "foreignColumns": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action",
+          "description": null
+        }
+      ],
+      "checks": [
+        {
+          "name": "user_root_identity_pops_version_check",
+          "expression": "\"version\" = 1",
+          "description": null
+        },
+        {
+          "name": "user_root_identity_pops_suite_check",
+          "expression": "\"suite\" = 'ml-dsa87-root-identity-pop-v1'",
+          "description": null
+        },
+        {
+          "name": "user_root_identity_pops_trust_domain_check",
+          "expression": "char_length(\"identity_trust_domain\") >= 1",
+          "description": null
+        },
+        {
+          "name": "user_root_identity_pops_signing_fp_hex",
+          "expression": "\"root_signing_key_fingerprint\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        },
+        {
+          "name": "user_root_identity_pops_recovery_fp_hex",
+          "expression": "\"root_recovery_key_fingerprint\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        },
+        {
+          "name": "user_root_identity_pops_bundle_fp_hex",
+          "expression": "\"identity_bundle_fingerprint\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        },
+        {
+          "name": "user_root_identity_pops_signed_at_format",
+          "expression": "\"signed_at\" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$'",
+          "description": null
+        },
+        {
+          "name": "user_root_identity_pops_signature_non_empty",
+          "expression": "char_length(\"signature\") >= 1",
+          "description": null
+        },
+        {
+          "name": "user_root_identity_pops_statement_hash_hex",
+          "expression": "\"statement_hash\" ~ '^[0-9a-f]{64}$'",
+          "description": null
+        }
+      ]
     },
     {
       "name": "user_two_factor",
