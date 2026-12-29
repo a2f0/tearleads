@@ -62,17 +62,22 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
       parseCredentialsIdentity(await buildCheck("credentials", sibling));
     return { identity, hygiene };
   });
+  const localBuild = (args: string[]) =>
+    run.exec(args, "bounded-command", {}, run.root, "local-build-tail");
   await run.localStep("install-dependencies", () =>
-    run.exec(["bun", "install", "--frozen-lockfile"], "bounded-command"),
+    localBuild(["bun", "install", "--frozen-lockfile"]),
   );
   await run.localStep("runtime-build", () =>
-    run.exec(["bun", "run", "build:runtime"], "bounded-command"),
+    localBuild(["bun", "run", "build:runtime"]),
   );
   await run.localStep("devkit-config", () =>
-    run.exec(
-      ["bun", "run", "--cwd", "packages/app-electrobun", "prepare:devkit"],
-      "bounded-command",
-    ),
+    localBuild([
+      "bun",
+      "run",
+      "--cwd",
+      "packages/app-electrobun",
+      "prepare:devkit",
+    ]),
   );
   await run.localStep("website-readiness", async () => {
     try {
@@ -80,8 +85,12 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
     } catch (error) {
       if (run.isInterrupted || error instanceof DescendantCleanupError)
         throw error;
+      const detail =
+        error instanceof Error
+          ? error.message
+          : "Website readiness failed; inspect private logs.";
       throw new Error(
-        "Website readiness failed; inspect private logs. For stale/incomplete provenance use the managed take-screenshots skill before starting a new authorized run.",
+        `${detail}\nWebsite readiness failed. For stale/incomplete provenance use the managed take-screenshots skill before starting a new authorized run.`,
       );
     }
   });

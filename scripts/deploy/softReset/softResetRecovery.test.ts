@@ -24,12 +24,17 @@ test("screenshot/build readiness failure explains recovery before cloud calls an
     writeFileSync(join(f.root, "fail-website"), "");
     const result = f.run();
     expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain("take-screenshots");
-    expect(result.stderr.toString()).toContain(
+    const stderr = result.stderr.toString();
+    expect(stderr).toContain("take-screenshots");
+    expect(stderr).toContain("exit code 7");
+    expect(stderr).toContain("softResetPreflight.sh prod website");
+    expect(stderr).toContain("/private/command-");
+    expect(stderr).not.toContain("SECRET_CANARY");
+    expect(stderr).toContain(
       "Stopped at website-readiness, before any cloud call",
     );
-    expect(result.stderr.toString()).toContain(`Released lock: ${lock}`);
-    expect(result.stderr.toString()).not.toContain("do not rerun");
+    expect(stderr).toContain(`Released lock: ${lock}`);
+    expect(stderr).not.toContain("do not rerun");
     expect(
       f
         .records()
@@ -130,6 +135,17 @@ for (const { cause, step, file, expectNoCallsFile } of preCloudFailures) {
       );
       expect(failed.stderr.toString()).toContain(`Released lock: ${lock}`);
       expect(failed.stderr.toString()).not.toContain("do not rerun");
+      expect(failed.stderr.toString()).not.toContain("SECRET_CANARY");
+      if (step === "runtime-build") {
+        expect(failed.stderr.toString()).toContain("exit code 8");
+        expect(failed.stderr.toString()).toContain("bun run build:runtime");
+        expect(failed.stderr.toString()).toContain(
+          "LOCAL_BUILD_STDERR_DIAGNOSTIC",
+        );
+        expect(failed.stderr.toString()).toContain(
+          "LOCAL_BUILD_STDOUT_DIAGNOSTIC",
+        );
+      }
 
       rmSync(file(f));
       const rerun = f.run();

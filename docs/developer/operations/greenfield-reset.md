@@ -72,12 +72,12 @@ Use the pinned repository build/Terraform tools, Bash, AWS CLI, curl, jq, and
 a `psql` supporting `sslrootcert=system` (libpq 17 or newer).
 Configure the selected tier's existing Terraform backend, Cloudflare,
 PlanetScale, billing, healthcheck, and optional Sentry credentials through the
-normal deployment helpers. An existing cursor signing key is required; the
-command never requests key rotation. Provider output and command failures go
-to private files, not the terminal. Inherited AWS profiles and session tokens
-are removed, not blanked, before blob probes use the inspected credentials.
-`TEARLEADS_TEARDOWN_TIER` is passed only to the maintenance, drop-owned, and
-empty-R2 helpers, never to ordinary builds or deployments.
+normal deployment helpers. An existing cursor signing key is required; it
+never rotates keys. Provider/credentialed output stays private (terminal
+prints exit code, command, and log paths); secret-free local builds also
+print a bounded failure tail. Inherited AWS profiles/tokens are removed, not
+blanked, before blob probes. `TEARLEADS_TEARDOWN_TIER` is passed only to the
+maintenance, drop-owned, and empty-R2 helpers.
 
 Authorization belongs to this command's exact apply confirmation, which is
 checked before creating a run or planning destruction. An inherited teardown

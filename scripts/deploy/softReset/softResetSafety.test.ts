@@ -31,6 +31,9 @@ test("first command failure retains failed-step/total timings and blocks a fresh
     expect(record.elapsedMs).toBeGreaterThan(0);
     expect(result.stdout.toString()).toContain("total\tfailed");
     expect(result.stderr.toString()).toContain("No rollback");
+    expect(result.stderr.toString()).toContain("exit code 9");
+    expect(result.stderr.toString()).toContain("drop-postgres-owned.sh prod");
+    expect(result.stderr.toString()).toContain("/private/command-");
     expect(result.stderr.toString()).not.toContain("SECRET_CANARY");
     expect(existsSync(join(dir, "private/postgres-delete.tfplan"))).toBe(true);
     const calls = f.calls();

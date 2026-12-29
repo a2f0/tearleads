@@ -127,6 +127,7 @@ export async function publicHealth(
 ) {
   for (const url of urls) {
     let ok = false;
+    let lastCode = "";
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const code = await run.exec(
         [
@@ -143,13 +144,21 @@ export async function publicHealth(
         ],
         "bounded-command",
       );
+      lastCode = code;
       if (code === "200") {
         ok = true;
         break;
       }
       if (attempt < maxAttempts) await Bun.sleep(retryDelayMs);
     }
-    if (!ok) throw new Error("Public health check did not return HTTP 200.");
+    if (!ok) {
+      const status = /^\d{3}$/.test(lastCode)
+        ? `HTTP ${lastCode}`
+        : "an unexpected status";
+      throw new Error(
+        `Public health check did not return HTTP 200 (${url}/ returned ${status}).`,
+      );
+    }
   }
 }
 
@@ -179,8 +188,10 @@ export async function maintenanceHealth(run: ResetRun, urls: string[]) {
     /^x-tearleads-maintenance:\s*reset$/i.test(line.trim()),
   );
   if (code !== "503" || !servingMaintenance) {
+    const status =
+      code && /^\d{3}$/.test(code) ? `HTTP ${code}` : "an unexpected status";
     throw new Error(
-      "API maintenance response is not active or hostname did not resolve.",
+      `API maintenance response is not active or hostname did not resolve (${apiUrl}/ returned ${status}, x-tearleads-maintenance=${servingMaintenance ? "reset" : "missing"}).`,
     );
   }
   await publicHealth(run, otherUrls, 4, 1500);
