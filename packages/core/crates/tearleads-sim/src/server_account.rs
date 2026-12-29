@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn a_device_chain_is_paged_like_the_api() {
         let mut srv = SimServer::default();
-        let _ = srv.register_account("ada", "org", &[1], None, &[2]);
+        assert!(srv.register_account("ada", "org", &[1], None, &[2]).is_ok());
         if let Some(account) = srv.accounts.get_mut("ada") {
             account.chain.links = (1..=70)
                 .map(|version| json!({ "state": { "version": version } }))

@@ -173,6 +173,50 @@ fn verify_bundle_consistency_proofs(
         .map_err(map_cons)
 }
 
+fn authenticate_bundle_checkpoints(
+    trusted_log: &TrustedTransparencyLog,
+    bundle: &LogProofBundle,
+    expected_seen: Option<&C2spCheckpointNote>,
+    expected_wit: Option<&C2spCheckpointNote>,
+) -> Result<(C2spCheckpointNote, C2spCheckpointNote), TransparencyProofError> {
+    let lid = &trusted_log.log_id;
+    let map_unauth = |err| TransparencyProofError::from_refusal(Some(lid.clone()), err);
+    let map_cur_auth = |err| {
+        TransparencyProofError::from_refusal(Some(lid.clone()), err)
+            .with_current_authenticated(true)
+    };
+    let map_auth = |err| {
+        TransparencyProofError::from_refusal(Some(lid.clone()), err)
+            .with_current_authenticated(true)
+            .with_witnessed_authenticated(true)
+    };
+    // Authenticate each checkpoint's ML-DSA-87 signature BEFORE checking genesis
+    // and pin invariants so signed forks/rollbacks always carry authenticated
+    // evidence flags and are never masked by witness quorum failures.
+    let current_note = trusted_log
+        .verify_checkpoint_signature_only(&bundle.current_checkpoint)
+        .map_err(map_unauth)?;
+    trusted_log
+        .check_genesis_anchor(&bundle.current_checkpoint)
+        .map_err(map_cur_auth)?;
+    check_current_against_pins(&current_note, expected_seen, expected_wit).map_err(map_cur_auth)?;
+
+    let witnessed_note = trusted_log
+        .verify_checkpoint_signature_only(&bundle.witnessed_checkpoint)
+        .map_err(map_cur_auth)?;
+    trusted_log
+        .check_genesis_anchor(&bundle.witnessed_checkpoint)
+        .map_err(map_auth)?;
+    check_witnessed_against_pins_and_current(
+        &current_note,
+        &witnessed_note,
+        expected_seen,
+        expected_wit,
+    )
+    .map_err(map_auth)?;
+    Ok((current_note, witnessed_note))
+}
+
 fn verify_log_proof_bundle_detailed(
     trusted_log: &TrustedTransparencyLog,
     expected: &ExpectedLogPinAnchor,
@@ -183,10 +227,6 @@ fn verify_log_proof_bundle_detailed(
 ) -> Result<VerifiedLogProofBundle, TransparencyProofError> {
     let lid = trusted_log.log_id.clone();
     let map_unauth = |err| TransparencyProofError::from_refusal(Some(lid.clone()), err);
-    let map_cur_auth = |err| {
-        TransparencyProofError::from_refusal(Some(lid.clone()), err)
-            .with_current_authenticated(true)
-    };
     let map_auth = |err| {
         TransparencyProofError::from_refusal(Some(lid.clone()), err)
             .with_current_authenticated(true)
@@ -207,28 +247,12 @@ fn verify_log_proof_bundle_detailed(
     }
     let (expected_seen, expected_wit) =
         parse_expected_anchors(trusted_log, expected).map_err(map_unauth)?;
-
-    // Authenticate currentCheckpoint with the log's ML-DSA-87 key and compare
-    // against pins BEFORE witness quorum verification so a validly log-signed
-    // fork or rollback is never masked by a missing or bad witness quorum.
-    let current_note = trusted_log
-        .verify_signed_checkpoint(&bundle.current_checkpoint)
-        .map_err(map_unauth)?;
-    check_current_against_pins(&current_note, expected_seen.as_ref(), expected_wit.as_ref())
-        .map_err(map_cur_auth)?;
-
-    // Authenticate witnessedCheckpoint with the log's ML-DSA-87 key and check
-    // equivocation/rollback/ordering BEFORE witness quorum verification.
-    let witnessed_note = trusted_log
-        .verify_signed_checkpoint(&bundle.witnessed_checkpoint)
-        .map_err(map_cur_auth)?;
-    check_witnessed_against_pins_and_current(
-        &current_note,
-        &witnessed_note,
+    let (current_note, witnessed_note) = authenticate_bundle_checkpoints(
+        trusted_log,
+        bundle,
         expected_seen.as_ref(),
         expected_wit.as_ref(),
-    )
-    .map_err(map_auth)?;
+    )?;
 
     let witnessed_note_body = witnessed_note.to_note_body().map_err(map_auth)?;
     let verified_quorum = verify_witness_quorum(

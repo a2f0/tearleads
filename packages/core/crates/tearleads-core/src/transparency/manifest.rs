@@ -256,16 +256,7 @@ impl TrustedTransparencyLog {
         Ok(())
     }
 
-    /// Verifies that `checkpoint` belongs to this `log_id`, covers at least
-    /// `genesis_anchor.tree_size`, and carries a valid authoritative ML-DSA-87
-    /// signature from this log's pinned key.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with `object_mismatch`, `rollback`, `equivocation`,
-    /// `signer_mismatch`, `signature_mismatch`, `hash_mismatch`, or
-    /// `invalid_shape`.
-    pub fn verify_signed_checkpoint(
+    pub(super) fn verify_checkpoint_signature_only(
         &self,
         checkpoint: &SignedTransparencyCheckpoint,
     ) -> KeyingResult<C2spCheckpointNote> {
@@ -275,10 +266,13 @@ impl TrustedTransparencyLog {
                 "checkpoint logId does not match pinned trusted log",
             );
         }
-        // Authenticate the ML-DSA-87 log signature BEFORE reporting genesis
-        // Rollback or Equivocation so unauthenticated inputs cannot forge
-        // proven security violations.
-        let note = verify_checkpoint_log_signature(checkpoint, &self.log_ml_dsa87_public_key)?;
+        verify_checkpoint_log_signature(checkpoint, &self.log_ml_dsa87_public_key)
+    }
+
+    pub(super) fn check_genesis_anchor(
+        &self,
+        checkpoint: &SignedTransparencyCheckpoint,
+    ) -> KeyingResult<()> {
         if checkpoint.unsigned.tree_size < self.genesis_anchor.tree_size {
             return refuse(
                 KeyingVerificationCode::Rollback,
@@ -293,6 +287,19 @@ impl TrustedTransparencyLog {
                 "checkpoint at genesisTreeSize disagrees with pinned genesisLogRoot",
             );
         }
+        Ok(())
+    }
+
+    /// Verifies `log_id`, ML-DSA-87 signature, and `genesis_anchor` bounds.
+    ///
+    /// # Errors
+    /// Refuses on log mismatch, invalid signature, or genesis rollback/equivocation.
+    pub fn verify_signed_checkpoint(
+        &self,
+        checkpoint: &SignedTransparencyCheckpoint,
+    ) -> KeyingResult<C2spCheckpointNote> {
+        let note = self.verify_checkpoint_signature_only(checkpoint)?;
+        self.check_genesis_anchor(checkpoint)?;
         Ok(note)
     }
 
