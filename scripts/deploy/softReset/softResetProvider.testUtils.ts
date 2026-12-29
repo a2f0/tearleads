@@ -140,7 +140,7 @@ if (tool === "bun") {
       [
         process.execPath,
         "-e",
-        `const { writeFileSync } = require("node:fs"); process.on("SIGTERM", () => process.exit(0)); writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setInterval(() => {}, 1000);`,
+        `const { renameSync, writeFileSync } = require("node:fs"); const ready = ${JSON.stringify(ready)}; process.on("SIGTERM", () => process.exit(0)); writeFileSync(ready + ".tmp", String(process.pid)); renameSync(ready + ".tmp", ready); setInterval(() => {}, 1000);`,
       ],
       { stdout: "ignore", stderr: "ignore" },
     );

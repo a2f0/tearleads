@@ -26,14 +26,15 @@ export async function naturalFixture(
   writeFileSync(
     script,
     `
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, renameSync, writeFileSync } from "node:fs";
 const root = ${JSON.stringify(root)};
 if (process.argv.includes("--worker")) {
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
     appendFileSync(root + "/signals", signal + "\\n");
     ${cooperative ? "process.exit(0);" : ""}
   });
-  writeFileSync(root + "/ready.json", JSON.stringify({ pid: process.pid, leader: process.ppid }));
+  writeFileSync(root + "/ready.json.tmp", JSON.stringify({ pid: process.pid, leader: process.ppid }));
+  renameSync(root + "/ready.json.tmp", root + "/ready.json");
   setInterval(() => { if (existsSync(root + "/release")) process.exit(0); }, 10);
 } else {
   Bun.spawn([process.execPath, import.meta.path, "--worker"], { stdout: "ignore", stderr: "ignore" });

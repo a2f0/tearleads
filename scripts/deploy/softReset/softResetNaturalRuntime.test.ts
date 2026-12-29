@@ -14,16 +14,18 @@ function leftoverRun(cooperative: boolean, code: number) {
   writeFileSync(
     script,
     `
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, renameSync, writeFileSync } from "node:fs";
+const ready = ${JSON.stringify(ready)};
 if (process.argv.includes("--worker")) {
   process.on("SIGTERM", () => {
     appendFileSync(${JSON.stringify(signals)}, "SIGTERM\\n");
     ${cooperative ? "process.exit(0);" : ""}
   });
-  writeFileSync(${JSON.stringify(ready)}, JSON.stringify({ pid: process.pid, leader: process.ppid }));
+  writeFileSync(ready + ".tmp", JSON.stringify({ pid: process.pid, leader: process.ppid }));
+  renameSync(ready + ".tmp", ready);
 } else {
   Bun.spawn([process.execPath, import.meta.path, "--worker"], { stdout: "ignore", stderr: "ignore" });
-  setInterval(() => { if (existsSync(${JSON.stringify(ready)})) process.exit(${code}); }, 10);
+  setInterval(() => { if (existsSync(ready)) process.exit(${code}); }, 10);
 }
 setInterval(() => {}, 1000);
 `,

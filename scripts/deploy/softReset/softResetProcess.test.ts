@@ -90,14 +90,16 @@ test.each(["after", "before"] as const)(
     writeFileSync(
       script,
       `
-import { writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
+const ready = ${JSON.stringify(ready)};
 if (process.argv.includes("--worker")) {
   process.on("SIGINT", () => {});
-  writeFileSync(${JSON.stringify(ready)}, JSON.stringify({ pid: process.pid, wrapper: process.ppid }));
+  writeFileSync(ready + ".tmp", JSON.stringify({ pid: process.pid, wrapper: process.ppid }));
+  renameSync(ready + ".tmp", ready);
 } else {
   process.on("SIGINT", () => process.exit(0));
   Bun.spawn([process.execPath, import.meta.path, "--worker"], { stdout: "ignore", stderr: "ignore" });
-  ${exitBeforeInterrupt ? "setTimeout(() => process.exit(0), 100);" : ""}
+  ${exitBeforeInterrupt ? "setInterval(() => { if (existsSync(ready)) process.exit(0); }, 10);" : ""}
 }
 setInterval(() => {}, 100);
 `,
@@ -119,21 +121,36 @@ setInterval(() => {}, 100);
         };
       },
     });
-    let settled = false;
-    const completed = command.completed.then(() => {
-      settled = true;
+    let leaderClosed = false;
+    child.once("close", () => {
+      leaderClosed = true;
     });
+    child.once("error", () => {
+      leaderClosed = true;
+    });
+    let settled = false;
+    let finalized = false;
+    const completed = command.completed.then(
+      () => {
+        settled = true;
+        finalized = true;
+      },
+      (error) => {
+        finalized = true;
+        throw error;
+      },
+    );
     let pid: number | undefined;
     try {
       await waitFor(() => existsSync(ready));
       const record = JSON.parse(readFileSync(ready, "utf8"));
       pid = record.pid;
       if (exitBeforeInterrupt) {
-        await waitFor(() => !alive(record.wrapper));
+        await waitFor(() => !alive(record.wrapper) && leaderClosed);
         expect(settled).toBe(false);
       }
       command.interrupt();
-      await waitFor(() => !alive(record.wrapper));
+      await waitFor(() => !alive(record.wrapper) && leaderClosed);
       expect(alive(record.pid)).toBe(true);
       expect(settled).toBe(false);
       now = 59_999;
@@ -146,10 +163,15 @@ setInterval(() => {}, 100);
       // Keep the intended survivor assertion visible in a guard-removal control.
       await waitFor(() => !alive(record.pid), 1000).catch(() => {});
       expect(alive(record.pid)).toBe(false);
+      if (child.pid !== undefined) {
+        const pgid = child.pid;
+        await waitFor(() => !alive(-pgid));
+      }
       tick();
       await completed;
       expect(stopped).toBe(true);
     } finally {
+      completed.catch(() => {});
       if (child.pid) {
         try {
           process.kill(-child.pid, "SIGKILL");
@@ -161,14 +183,17 @@ setInterval(() => {}, 100);
       // brought the test here with a bare timeout (CI, #3191 and #3224).
       const workerPid = pid;
       if (workerPid) await waitFor(() => !alive(workerPid)).catch(() => {});
-      // Step past every deadline. A single tick can find the group it just
-      // killed not yet reaped and leave the supervisor draining, with nothing
-      // left to tick it, so `completed` would never settle.
-      for (let step = 0; step < 3; step += 1) {
+      // Advance the fake clock across polling turns so `child`'s async `close`
+      // event can land before stepping past every deadline. Ticking only
+      // synchronously before `close` leaves the machine in `running` and then
+      // stalls in `observing` once `close` arrives with an unreaped descendant.
+      await waitFor(() => {
+        if (finalized) return true;
         now += 61_000;
         tick();
-      }
-      await completed.catch(() => {});
+        return finalized;
+      }, 2000).catch(() => {});
+      if (finalized) await completed.catch(() => {});
       rmSync(root, { recursive: true, force: true });
     }
   },
