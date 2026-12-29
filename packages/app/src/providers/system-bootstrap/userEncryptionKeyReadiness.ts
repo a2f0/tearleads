@@ -48,12 +48,17 @@ export function isAwaitingUserEncryptionKeysForRuntime(input: {
     runtime.auth.isAuthenticated &&
     runtime.auth.userId
   ) {
+    if (
+      !engineEnrollment.loaded ||
+      engineEnrollment.enrollment?.status === "pending"
+    ) {
+      return true;
+    }
     const engineHasUserEncryptionKeys =
       engineEnrollment.enrollment?.status === "enrolled" &&
       (engineEnrollment.enrollment.keyEpochCount ?? 0) > 0;
     return (
-      !engineEnrollment.loaded ||
-      (!engineHasUserEncryptionKeys && isAwaitingUserEncryptionKeys(runtime))
+      !engineHasUserEncryptionKeys && isAwaitingUserEncryptionKeys(runtime)
     );
   }
   return isAwaitingUserEncryptionKeys(runtime);
