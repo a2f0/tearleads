@@ -37,20 +37,12 @@ const COSIGNATURE_KEYS: [&str; 4] = [
     "witnessId",
 ];
 
-/// Strictly parses a [`SignedTransparencyCheckpoint`] from JSON, optionally
-/// requiring exact canonical JSON formatting.
-pub(crate) fn parse_signed_transparency_checkpoint_inner(
-    json: &str,
-    require_canonical: bool,
+/// Strictly parses a [`SignedTransparencyCheckpoint`] from an already-parsed
+/// [`CanonicalJson`] value.
+pub(super) fn parse_signed_transparency_checkpoint_value(
+    value: &CanonicalJson<'_>,
 ) -> KeyingResult<SignedTransparencyCheckpoint> {
-    let value = parse_canonical_json_within(json, MAX_KEYING_ARTIFACT_VALUES)?;
-    if require_canonical && value.to_canonical_string() != json {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "transparency checkpoint JSON must be canonical",
-        );
-    }
-    let record = expect_exact_object(&value, &CHECKPOINT_KEYS, CHECKPOINT_LABEL)?;
+    let record = expect_exact_object(value, &CHECKPOINT_KEYS, CHECKPOINT_LABEL)?;
     check_version(record, TRANSPARENCY_CHECKPOINT_VERSION, CHECKPOINT_LABEL)?;
     let unsigned = UnsignedTransparencyCheckpoint {
         log_id: read_string(record, "logId", CHECKPOINT_LABEL)?,
@@ -84,6 +76,22 @@ pub(crate) fn parse_signed_transparency_checkpoint_inner(
         c2sp_note_signature,
         witness_cosignatures,
     })
+}
+
+/// Strictly parses a [`SignedTransparencyCheckpoint`] from JSON, optionally
+/// requiring exact canonical JSON formatting.
+pub(crate) fn parse_signed_transparency_checkpoint_inner(
+    json: &str,
+    require_canonical: bool,
+) -> KeyingResult<SignedTransparencyCheckpoint> {
+    let value = parse_canonical_json_within(json, MAX_KEYING_ARTIFACT_VALUES)?;
+    if require_canonical && value.to_canonical_string() != json {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "transparency checkpoint JSON must be canonical",
+        );
+    }
+    parse_signed_transparency_checkpoint_value(&value)
 }
 
 /// Strictly parses a [`SignedTransparencyCheckpoint`] from JSON.

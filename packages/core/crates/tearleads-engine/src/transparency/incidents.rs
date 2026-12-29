@@ -1,0 +1,135 @@
+//! Durable `security_incidents` evidence assembly and persistence for proven
+//! transparency rollback, equivocation, and consistency violations.
+
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_client::repos::transparency_pins::{TransparencyLogPin, get_transparency_log_pin};
+use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
+
+use super::types::{
+    TransparencyEnforcementContext, TransparencyEnforcementError, TransparencyIncidentReport,
+};
+use crate::backup::IncidentRecordingOutcome;
+
+const TRANSPARENCY_INCIDENT_OBJECT_KIND: &str = "unknown";
+
+fn verification_code(refusal: &KeyingRefusal) -> KeyingVerificationCode {
+    match refusal.kind {
+        KeyingRefusalKind::Verification(code) => code,
+        _ => KeyingVerificationCode::InvalidShape,
+    }
+}
+
+fn insert_anchor_evidence(
+    evidence: &mut StringMap<String>,
+    prefix: &str,
+    tree_size: u64,
+    log_root: &str,
+    map_root: Option<&str>,
+) {
+    let _ = evidence.insert(format!("{prefix}TreeSize"), tree_size.to_string());
+    let _ = evidence.insert(format!("{prefix}LogRoot"), log_root.to_owned());
+    if let Some(root) = map_root {
+        let _ = evidence.insert(format!("{prefix}MapRoot"), root.to_owned());
+    }
+}
+
+fn build_violation_evidence(
+    ctx: &TransparencyEnforcementContext<'_>,
+    log_id: &str,
+    durable_pin: Option<&TransparencyLogPin>,
+) -> StringMap<String> {
+    let mut evidence = StringMap::new();
+    let _ = evidence.insert("logId".to_owned(), log_id.to_owned());
+    if let Some(exp) = ctx.captured.expected_pins.get(log_id) {
+        if let Some(seen) = &exp.seen {
+            insert_anchor_evidence(
+                &mut evidence,
+                "expectedSeen",
+                seen.tree_size,
+                &seen.log_root,
+                seen.map_root.as_deref(),
+            );
+        }
+        if let Some(wit) = &exp.witnessed {
+            insert_anchor_evidence(
+                &mut evidence,
+                "expectedWitnessed",
+                wit.tree_size,
+                &wit.log_root,
+                wit.map_root.as_deref(),
+            );
+        }
+    }
+    if let Some(pin) = durable_pin {
+        let seen = &pin.latest_seen_checkpoint.unsigned;
+        insert_anchor_evidence(
+            &mut evidence,
+            "durableSeen",
+            seen.tree_size,
+            &seen.log_root,
+            seen.map_root.as_deref(),
+        );
+    }
+    if let Some(bundle) = ctx.envelope.logs.iter().find(|b| b.log_id == log_id) {
+        let cur = &bundle.current_checkpoint.unsigned;
+        let wit = &bundle.witnessed_checkpoint.unsigned;
+        insert_anchor_evidence(
+            &mut evidence,
+            "candidateSeen",
+            cur.tree_size,
+            &cur.log_root,
+            cur.map_root.as_deref(),
+        );
+        insert_anchor_evidence(
+            &mut evidence,
+            "candidateWitnessed",
+            wit.tree_size,
+            &wit.log_root,
+            wit.map_root.as_deref(),
+        );
+    }
+    evidence
+}
+
+pub(super) fn record_security_violation<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    ctx: &TransparencyEnforcementContext<'_>,
+    log_id: &str,
+    refusal: KeyingRefusal,
+) -> TransparencyEnforcementError {
+    let durable = get_transparency_log_pin(storage, log_id).ok().flatten();
+    let evidence_hashes = build_violation_evidence(ctx, log_id, durable.as_ref());
+    let code = verification_code(&refusal);
+    let incident_recording = match append_security_incident(
+        storage,
+        &SecurityIncidentWrite {
+            trust_domain: ctx.trust_domain.map(str::to_owned),
+            code: code.as_str().to_owned(),
+            operation: ctx.operation.to_owned(),
+            object_kind: TRANSPARENCY_INCIDENT_OBJECT_KIND.to_owned(),
+            object_id: Some(log_id.to_owned()),
+            organization_id: ctx.organization_id.map(str::to_owned),
+            evidence_hashes: evidence_hashes.clone(),
+            detected_at: ctx.now_iso.to_owned(),
+            last_detected_at: ctx.now_iso.to_owned(),
+            occurrence_count: 1,
+        },
+    ) {
+        Ok(Some(rec)) => IncidentRecordingOutcome::Recorded {
+            incident_id: rec.id,
+        },
+        Ok(None) => IncidentRecordingOutcome::NotRetained,
+        Err(err) => IncidentRecordingOutcome::Failed(err.to_string()),
+    };
+    TransparencyEnforcementError::SecurityViolation {
+        refusal,
+        incident: Box::new(TransparencyIncidentReport {
+            log_id: log_id.to_owned(),
+            code,
+            evidence_hashes,
+            incident_recording,
+        }),
+    }
+}

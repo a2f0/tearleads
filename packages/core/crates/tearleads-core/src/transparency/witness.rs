@@ -199,6 +199,10 @@ impl VerifiedWitnessCosignature {
 /// Verified witness quorum over a checkpoint note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedWitnessQuorum {
+    /// Parsed C2SP checkpoint note (`origin`, `tree_size`, `log_root`, optional
+    /// `map_root`) that every entry in `verified_witnesses` cryptographically
+    /// signed, binding this quorum to that exact checkpoint identity.
+    pub note: C2spCheckpointNote,
     /// Quorum threshold `M` satisfied by `verified_witnesses`.
     pub required_witnesses: usize,
     /// Distinct pinned witnesses with valid non-future cosignatures, sorted by
@@ -250,7 +254,7 @@ pub fn verify_witness_quorum(
     required_witnesses: usize,
     now_unix_seconds: u64,
 ) -> KeyingResult<VerifiedWitnessQuorum> {
-    let _ = C2spCheckpointNote::parse(note_body)?;
+    let note = C2spCheckpointNote::parse(note_body)?;
     if cosignatures.len() > MAX_WITNESS_COSIGNATURES {
         return refuse(
             KeyingVerificationCode::InvalidShape,
@@ -314,6 +318,7 @@ pub fn verify_witness_quorum(
         now_unix_seconds.saturating_sub(quorum_timestamp_unix_seconds);
 
     Ok(VerifiedWitnessQuorum {
+        note,
         required_witnesses,
         verified_witnesses: accepted.into_values().collect(),
         quorum_timestamp_unix_seconds,
