@@ -175,8 +175,8 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   syncRequestDocumentSync: SYNC_RUNTIME_SLICES,
   syncSetOnline: SYNC_RUNTIME_SLICES,
   recordSecurityIncident: ["system-monitor"],
-  syncSetSession: SYNC_RUNTIME_SLICES,
-  syncStart: SYNC_RUNTIME_SLICES,
+  syncSetSession: SYNC_CREDENTIALS_SLICES,
+  syncStart: SYNC_CREDENTIALS_SLICES,
   syncWantGroupNames: SYNC_RUNTIME_SLICES,
   upsertContainer: [
     "explorer",

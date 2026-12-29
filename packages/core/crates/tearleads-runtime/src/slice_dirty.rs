@@ -321,14 +321,14 @@ fn dirty_slices_for_sync_command(
     sync_status_changed: bool,
 ) -> Vec<SliceId> {
     match method {
-        "syncInit" | "syncSetSession" | "syncSetOnline" => {
+        "syncSetOnline" => {
             vec![
                 SliceId::Runtime,
                 SliceId::SyncQueues,
                 SliceId::SystemMonitor,
             ]
         }
-        "syncInstallCredentials" | "syncLogout" => {
+        "syncInit" | "syncSetSession" | "syncInstallCredentials" | "syncLogout" => {
             vec![
                 SliceId::Runtime,
                 SliceId::SyncQueues,

@@ -269,20 +269,25 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
         backfillChanged: true,
       }),
     ).toEqual(["explorer", "calendar", "system-monitor"]);
-    expect(dirtyEngineSlicesForMethod("syncInstallCredentials")).toEqual([
+    const syncCredentialSlices = [
       "runtime",
       "sync-queues",
       "system-monitor",
       "document-session",
       "document-history",
-    ]);
-    expect(dirtyEngineSlicesForMethod("syncLogout")).toEqual([
-      "runtime",
-      "sync-queues",
-      "system-monitor",
-      "document-session",
-      "document-history",
-    ]);
+    ];
+    expect(dirtyEngineSlicesForMethod("syncInstallCredentials")).toEqual(
+      syncCredentialSlices,
+    );
+    expect(dirtyEngineSlicesForMethod("syncLogout")).toEqual(
+      syncCredentialSlices,
+    );
+    expect(dirtyEngineSlicesForMethod("syncSetSession")).toEqual(
+      syncCredentialSlices,
+    );
+    expect(dirtyEngineSlicesForMethod("syncStart")).toEqual(
+      syncCredentialSlices,
+    );
   });
 
   test("syncInstallCredentials sets credentialsInstalled, defaults runtimePeerSeed, and clears on logout", async () => {

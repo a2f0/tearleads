@@ -12,8 +12,8 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_proto::engine::v1::{
     SyncAuthorCredentials, SyncCallerUnwrapKeys, SyncGroupPrincipalPolicy,
-    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncTrustedSignerPublicKey,
-    SyncUserEncryptionTarget,
+    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncStatus,
+    SyncTrustedSignerPublicKey, SyncUserEncryptionTarget,
 };
 use tearleads_viewmodels::slice::SliceId;
 use zeroize::Zeroizing;
@@ -30,9 +30,11 @@ use crate::proto_remote_auth_shared::{
     opt_string, resolve_open_root_identity, verify_root_matches_signing_public_key,
 };
 use crate::proto_sync_helpers::encode_current_status;
+use crate::session_state::WasmEngineState;
 
-/// Credential install/logout changes the active signing identity used to project
-/// `local_uncommitted` attribution spans on document session & history slices.
+/// Credential install/logout/session replacement changes the active signing
+/// identity used to project `local_uncommitted` attribution spans on document
+/// session & history slices.
 pub(crate) const SYNC_CREDENTIALS_SLICES: &[SliceId] = &[
     SliceId::Runtime,
     SliceId::SyncQueues,
@@ -40,6 +42,14 @@ pub(crate) const SYNC_CREDENTIALS_SLICES: &[SliceId] = &[
     SliceId::DocumentSession,
     SliceId::DocumentHistory,
 ];
+
+pub(crate) fn status_after_credential_change(
+    state: &mut WasmEngineState,
+) -> Result<Option<SyncStatus>, EngineProtoError> {
+    let status = encode_current_status(state, &[], None)?;
+    state.bump_slices(SYNC_CREDENTIALS_SLICES);
+    Ok(status)
+}
 
 pub(crate) fn handle_install_credentials<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
