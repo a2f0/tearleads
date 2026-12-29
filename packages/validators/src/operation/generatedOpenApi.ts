@@ -2161,6 +2161,106 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/transparency/logs/{logId}/checkpoint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the latest transparency log checkpoint
+         * @description Returns the latest log-signed and witness-cosigned checkpoints together with frontier tree sizes and genesis metadata for a published transparency log. Draft and aborted logs are refused with 404, and no session is required.
+         */
+        get: operations["transparency.checkpoint.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transparency/logs/{logId}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List tenant-scoped transparency log monitor entries
+         * @description Returns a contiguous page of transparency log entries up to the signed tree size. The authenticated caller receives canonical leaf preimages only for authorized organizations and users; every other index is redacted to its leafIndex and opaque leafHash.
+         */
+        get: operations["transparency.entries.list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transparency/logs/{logId}/proofs/consistency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an RFC 9162 consistency proof between two tree sizes
+         * @description Builds an RFC 9162 Merkle consistency proof showing that the transparency log at first is an exact append-only prefix of the log at second, both bounded by the log's signed tree size.
+         */
+        get: operations["transparency.proofs.consistency.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transparency/logs/{logId}/proofs/inclusion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an RFC 9162 inclusion proof for a transparency leaf
+         * @description Builds an RFC 9162 Merkle inclusion proof for one leaf identified by either leafIndex or leafHash against a committed treeSize at or below the log's signed tree size, using stored height-8 tiles.
+         */
+        get: operations["transparency.proofs.inclusion.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transparency/logs/{logId}/tiles/{tileLevel}/{tileIndex}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an opaque RFC 6962 transparency Merkle tile
+         * @description Returns one opaque height-8 RFC 6962 subtree tile (levels 0 through 7, width 1 through 256) bounded by the log's signed tree size, exposing zero tenant metadata. An optional width query returns a shorter prefix of a grown tile.
+         */
+        get: operations["transparency.tiles.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 };
 export type webhooks = Record<string, never>;
 export type components = {
@@ -6652,6 +6752,204 @@ export type components = {
         SyncWatermark: {
             id: string;
             updatedAt: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Dual-signed RFC 6962 / C2SP transparency log checkpoint with optional witness cosignatures. */
+        TransparencyCheckpointResponse: {
+            /** @description Optional auxiliary Ed25519 C2SP signed-note signature for external witness interoperability. */
+            c2spNoteSignature: string | null;
+            /** @description Canonical UTC ISO-8601 timestamp when the log signed the checkpoint. */
+            issuedAt: string;
+            /** @description Canonical schema-less C2SP origin identifying the transparency log. */
+            logId: string;
+            /** @description SHA-256 hex fingerprint of the log's authoritative ML-DSA-87 public key. */
+            logKeyFingerprint: string;
+            /** @description 64-character lowercase hex RFC 6962 Merkle tree root hash. */
+            logRoot: string;
+            /** @description Optional 64-character lowercase hex verifiable map root (null in Option A). */
+            mapRoot: string | null;
+            /** @description Authoritative canonical base64 ML-DSA-87 log signature. */
+            signature: string;
+            /** @description Number of leaves committed by `logRoot`. */
+            treeSize: number;
+            /**
+             * @description Checkpoint wire format version (`1`).
+             * @constant
+             */
+            version: 1;
+            /** @description Up to 64 attached witness cosignatures over the canonical checkpoint note. */
+            witnessCosignatures: components["schemas"]["TransparencyWitnessCosignatureResponse"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description RFC 9162 Merkle consistency proof showing an older transparency tree is a prefix of a newer one. */
+        TransparencyConsistencyProofResponse: {
+            /** @description Older tree size (`0 <= firstTreeSize <= secondTreeSize`). */
+            firstTreeSize: number;
+            /** @description Canonical transparency log identifier. */
+            logId: string;
+            /** @description Ordered 64-character lowercase hex RFC 6962 consistency digests. */
+            nodeHashes: string[];
+            /** @description Newer committed tree size. */
+            secondTreeSize: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description RFC 9162 Merkle inclusion proof binding one leaf hash to a committed transparency tree size. */
+        TransparencyInclusionProofResponse: {
+            /** @description Ordered 64-character lowercase hex RFC 6962 sibling digests. */
+            auditPath: string[];
+            /** @description 64-character lowercase hex RFC 6962 leaf digest. */
+            leafHash: string;
+            /** @description Zero-based dense leaf index in the transparency log. */
+            leafIndex: number;
+            /** @description Canonical transparency log identifier. */
+            logId: string;
+            /** @description Committed tree size the proof verifies against. */
+            treeSize: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Latest transparency log frontier metadata, log-signed checkpoint, and witness-cosigned checkpoint. */
+        TransparencyLogCheckpointResponse: {
+            /** @description Optional C2SP Ed25519 verifying key string for external witness interoperability. */
+            c2spLogVkey: string | null;
+            /** @description RFC 6962 root hash at `genesisTreeSize`. */
+            genesisLogRoot: string;
+            /** @description Size of the imported genesis snapshot (`0` on greenfield logs). */
+            genesisTreeSize: number;
+            /** @description Canonical schema-less C2SP origin identifying the transparency log. */
+            logId: string;
+            /** @description SHA-256 hex fingerprint of the log's authoritative ML-DSA-87 public key. */
+            logKeyFingerprint: string;
+            /** @description Total leaves committed in dense log storage. */
+            sequencedTreeSize: number;
+            /** @description Latest ML-DSA-87-signed checkpoint, or null before the first checkpoint is signed. */
+            signedCheckpoint: components["schemas"]["TransparencyCheckpointResponse"] | null;
+            /** @description Highest tree size covered by `signedCheckpoint`. */
+            signedTreeSize: number;
+            /** @description Predecessor log checkpoint for non-greenfield logs, or null on greenfield logs. */
+            sourceCheckpoint: components["schemas"]["TransparencySourceCheckpointResponse"] | null;
+            /**
+             * @description Log lifecycle state (`active`, `frozen`, or `retired` on public reads).
+             * @enum {string}
+             */
+            status: "draft" | "active" | "frozen" | "retired" | "aborted";
+            /** @description UTC ISO-8601 server timestamp when `witnessedCheckpoint` was last refreshed, or null. */
+            witnessedAt: string | null;
+            /** @description Latest quorum-verified witness-cosigned checkpoint, or null before first witness quorum. */
+            witnessedCheckpoint: components["schemas"]["TransparencyCheckpointResponse"] | null;
+            /** @description Highest tree size covered by `witnessedCheckpoint`. */
+            witnessedTreeSize: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A contiguous page of tenant-scoped transparency log entries bounded by the signed tree size. */
+        TransparencyMonitorEntriesResponse: {
+            /** @description Contiguous monitor entries starting at `startIndex`. */
+            entries: components["schemas"]["TransparencyMonitorEntryResponse"][];
+            /** @description True when additional signed entries exist after this page. */
+            hasMore: boolean;
+            /** @description Canonical transparency log identifier. */
+            logId: string;
+            /** @description Next leaf index to fetch when `hasMore` is true, or null at the end of the signed tree. */
+            nextStartIndex: number | null;
+            /** @description First dense leaf index requested for this page. */
+            startIndex: number;
+            /** @description Signed tree size bounding this page. */
+            treeSize: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description One entry in a tenant-scoped transparency monitor page: either full authorized leaf data or an opaque hash. */
+        TransparencyMonitorEntryResponse: components["schemas"]["TransparencyVisibleEntryResponse"] | components["schemas"]["TransparencyRedactedEntryResponse"];
+        /** @description An unauthorized transparency log entry redacted to its opaque index and leaf hash. */
+        TransparencyRedactedEntryResponse: {
+            /** @description 64-character lowercase hex RFC 6962 leaf digest. */
+            leafHash: string;
+            /** @description Zero-based dense position in the transparency log. */
+            leafIndex: number;
+            /**
+             * @description Discriminator indicating this entry is outside the caller's authorized scope.
+             * @constant
+             */
+            visible: false;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Predecessor transparency log checkpoint committed at shard cutover, rotation, or disaster recovery. */
+        TransparencySourceCheckpointResponse: {
+            /** @description True when initialized from a break-glass disaster-recovery backup restore. */
+            breakGlassDr: boolean;
+            /** @description Predecessor log identifier. */
+            sourceLogId: string;
+            /** @description 64-character lowercase hex RFC 6962 root of the predecessor log. */
+            sourceLogRoot: string;
+            /** @description Predecessor tree size at the cutover boundary. */
+            sourceTreeSize: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Opaque height-8 RFC 6962 / C2SP Merkle subtree tile carrying zero tenant metadata. */
+        TransparencyTileResponse: {
+            /** @description Concatenation of `tileWidth` 64-character lowercase hex RFC 6962 subtree digests. */
+            hashesHex: string;
+            /** @description Canonical transparency log identifier. */
+            logId: string;
+            /** @description Zero-based tile index within `tileLevel`. */
+            tileIndex: number;
+            /** @description Tile level `0..=7` (tree height `tileLevel * 8`). */
+            tileLevel: number;
+            /** @description Number of complete 32-byte subtree hashes in this tile (`1..=256`). */
+            tileWidth: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description An authorized transparency log entry exposing its canonical leaf payload and lineage digests. */
+        TransparencyVisibleEntryResponse: {
+            /** @description Exact canonical UTF-8 JSON leaf payload whose framed RFC 6962 digest equals `leafHash`. */
+            canonicalLeafJson: string;
+            /** @description True when the leaf terminates or locks its `objectKey` (`root_identity_pop` or `purge_proof`). */
+            isTerminal: boolean;
+            /** @description 64-character lowercase hex RFC 6962 leaf digest. */
+            leafHash: string;
+            /** @description Zero-based dense position in the transparency log. */
+            leafIndex: number;
+            /**
+             * @description Canonical `v1` transparency leaf kind.
+             * @enum {string}
+             */
+            leafKind: "root_identity_pop" | "user_device_state_head" | "principal_policy_head" | "access_manifest_head" | "document_content_key_bundle" | "attachment_binding_event" | "purge_proof" | "document_content_head";
+            /** @description 64-character lowercase hex digest that any direct successor on `objectKey` must cite in `prevHash`. */
+            lineageHash: string;
+            /** @description Canonical `v1` object lineage key. */
+            objectKey: string;
+            /** @description Prior committed lineage digest, or null on an initial leaf. */
+            prevHash: string | null;
+            /** @description UTC ISO-8601 server timestamp when the entry was sequenced. */
+            sequencedAt: string;
+            /**
+             * @description Discriminator indicating the caller is authorized to inspect this leaf.
+             * @constant
+             */
+            visible: true;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description One verified witness cosignature over a transparency checkpoint note and Unix timestamp. */
+        TransparencyWitnessCosignatureResponse: {
+            /**
+             * @description Cosignature algorithm tag (`ed25519-cosignature-v1` or `tearleads-ml-dsa-87`).
+             * @enum {string}
+             */
+            algorithm: "ed25519-cosignature-v1" | "tearleads-ml-dsa-87";
+            /** @description Canonical base64 witness cosignature bytes. */
+            signature: string;
+            /** @description Witness-signed POSIX timestamp in seconds bound inside the cosignature payload. */
+            timestampUnixSeconds: number;
+            /** @description Pinned witness identifier / C2SP verifying key name. */
+            witnessId: string;
         } & {
             [key: string]: unknown;
         };
@@ -16203,6 +16501,319 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "transparency.checkpoint.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                logId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransparencyLogCheckpointResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "transparency.entries.list": {
+        parameters: {
+            query?: {
+                limit?: number;
+                start?: number;
+            };
+            header?: never;
+            path: {
+                logId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransparencyMonitorEntriesResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "transparency.proofs.consistency.get": {
+        parameters: {
+            query: {
+                first: number;
+                second: number;
+            };
+            header?: never;
+            path: {
+                logId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransparencyConsistencyProofResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "transparency.proofs.inclusion.get": {
+        parameters: {
+            query: {
+                leafHash?: string;
+                leafIndex?: number;
+                treeSize: number;
+            };
+            header?: never;
+            path: {
+                logId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransparencyInclusionProofResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "transparency.tiles.get": {
+        parameters: {
+            query?: {
+                width?: number;
+            };
+            header?: never;
+            path: {
+                logId: string;
+                tileIndex: number;
+                tileLevel: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransparencyTileResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

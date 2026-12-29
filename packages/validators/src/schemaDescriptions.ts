@@ -13,6 +13,7 @@ import "./schemaDescriptions/organizationGroupConflicts";
 import "./schemaDescriptions/organizations";
 import "./schemaDescriptions/root";
 import "./schemaDescriptions/rootJobs";
+import "./schemaDescriptions/transparency";
 import "./schemaDescriptions/twoFactor";
 import "./schemaDescriptions/userDeviceState";
 import "./schemaDescriptions/writerProjectionQueries";

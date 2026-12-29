@@ -4,7 +4,11 @@
   "tasks": {
     "test": {
       "env": ["TEARLEADS_TEST_FAST_SIGNATURES"],
-      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/generated/openapi.json"]
+      "inputs": [
+        "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/formal/lean/vectors/transparency.json",
+        "$TURBO_ROOT$/generated/openapi.json"
+      ]
     }
   }
 }
