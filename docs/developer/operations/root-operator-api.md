@@ -46,7 +46,8 @@ every number in its summary (as `counts`), and what it threw. Console output a
 step writes is captured with `AsyncLocalStorage`, so requests the same isolate
 serves meanwhile are never mixed in. Output is capped at 200 lines and 64 KiB
 per run, each line at 4,000 characters. The Worker's secrets (the Healthchecks
-ping URL, database URL and password, Stripe, RevenueCat, and S3 keys, and the
+ping URL, database URL and password, Stripe, RevenueCat, and S3 keys,
+`TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` and its nested seeds, and the
 server HMAC keys) are redacted from the output and from recorded errors. A
 value shorter than eight characters is left as is, since it would match by
 chance; deployed secrets are far longer.

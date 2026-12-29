@@ -9,8 +9,8 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },
-  // Removes the billing and blob garbage-collection Cron Triggers, so no
-  // scheduled writer runs while the data is replaced.
+  // Removes the billing, transparency witnessing, and blob garbage-collection
+  // Cron Triggers, so no scheduled writer runs while the data is replaced.
   "triggers": { "crons": [] },
   // Deleting the classes deletes every object in them: sessions, login
   // challenges, WebSocket tickets, and hibernated socket state. The next

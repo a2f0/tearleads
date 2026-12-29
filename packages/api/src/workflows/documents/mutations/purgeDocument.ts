@@ -28,6 +28,7 @@ import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../organ
 import { assertRosterProfileDocumentUnbound } from "../../organizations/rosterProfileBindingInvariant";
 import { runPrincipalHistoryTransaction } from "../../principals/principalHistoryTransaction";
 import { loadPurgePolicyEvidence } from "../../principals/purgePolicyEvidence";
+import { enqueueDocumentPurgeProofLeaf } from "../../transparency/activeLog";
 import { loadDocumentContainerDependencyMaterial } from "../writerProjectionManifestDependencies";
 import { loadDocumentPurgeProofMaterial } from "../writerProjectionPurgeProof";
 import { lockDocumentLifecycleInTransaction } from "./documentLifecycleLock";
@@ -385,6 +386,12 @@ async function purgeDocumentWithExecutor(input: {
     verifiedPurge.event,
     input.executor,
   );
+  await enqueueDocumentPurgeProofLeaf(input.executor, {
+    documentId: input.documentId,
+    documentManifestHash: verifiedPurge.documentManifest.manifestHash,
+    eventHash: verifiedPurge.event.eventHash,
+    organizationId,
+  });
   await deleteDocumentRows({
     documentIds: [input.documentId],
     executor: input.executor,
@@ -398,9 +405,6 @@ async function purgeDocumentWithExecutor(input: {
     updatedAt: purgedAt,
   });
 
-  // Orphaned blobs are soft-deleted (bytes retained), so nothing is reclaimed
-  // synchronously; the GC sweep reclaims object-store bytes after re-checking
-  // reachability. Always empty until that sweep exists.
   return buildPurgeDocumentWorkflowResult(
     containerId,
     input.documentId,

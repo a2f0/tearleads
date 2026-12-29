@@ -5,8 +5,9 @@ import {
   transparencyLogEntries,
   transparencyLogObjectTips,
   transparencyLogPendingLeaves,
+  transparencyLogs,
 } from "@tearleads/api-shared/schema";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, min, sql } from "drizzle-orm";
 import { parseCanonicalTransparencyLeaf } from "./leafParser";
 import {
   type CanonicalTransparencyLeaf,
@@ -65,10 +66,32 @@ export function documentManifestKeyFromObjectKey(
   return null;
 }
 
+export async function findFirstPendingTransparencyLeafSeq(
+  executor: DatabaseSession,
+  logId: string,
+): Promise<number | null> {
+  const [row] = await executor
+    .select({ firstSeq: min(transparencyLogPendingLeaves.pendingSeq) })
+    .from(transparencyLogPendingLeaves)
+    .where(
+      and(
+        eq(transparencyLogPendingLeaves.logId, logId),
+        eq(transparencyLogPendingLeaves.status, "pending"),
+      ),
+    );
+  return row?.firstSeq ?? null;
+}
+
 /**
  * Lock-free transactional writer that validates canonical `v1` leaves and
  * appends them to `transparency_log_pending_leaves` inside the caller's
- * business transaction without acquiring any global log lock.
+ * business transaction whenever `logId` is `active`.
+ *
+ * Joining `transparency_logs` with `FOR KEY SHARE` does not contend with other
+ * concurrent writers or with the sequencer's `FOR NO KEY UPDATE`, yet
+ * serializes with `freezeActiveTransparencyLogs`'s `FOR UPDATE` so a racing
+ * write on an opted-out Worker re-checks `status = 'active'` under Read
+ * Committed EvalPlanQual and inserts zero rows once frozen.
  */
 export async function enqueuePendingTransparencyLeaves(
   executor: DatabaseSession,
@@ -83,25 +106,77 @@ export async function enqueuePendingTransparencyLeaves(
   const prepared = await Promise.all(
     input.leaves.map((leaf) => prepareCanonicalTransparencyLeaf(leaf)),
   );
-  return executor
-    .insert(transparencyLogPendingLeaves)
-    .values(
-      prepared.map((item) => ({
-        canonicalLeafJson: item.canonicalLeafJson,
-        leafHash: item.leafHash,
-        leafKind: item.leafKind,
-        logId: input.logId,
-        objectKey: item.objectKey,
-        organizationId: item.organizationId,
-        status: "pending" as const,
-        userId: item.userId,
-      })),
+  const valuesSql = sql.join(
+    prepared.map(
+      (item, index) =>
+        sql`(${index}::integer, ${item.objectKey}::text, ${item.leafKind}::text, ${item.leafHash}::text, ${item.canonicalLeafJson}::text, ${item.organizationId}::uuid, ${item.userId}::uuid)`,
+    ),
+    sql`, `,
+  );
+  const inserted = await executor.execute<{
+    readonly leaf_hash: string;
+    readonly object_key: string;
+    readonly pending_seq: string | number;
+  }>(sql`
+    WITH active_log AS (
+      SELECT log_id
+      FROM transparency_logs
+      WHERE log_id = ${input.logId} AND status = 'active'
+      FOR KEY SHARE
     )
-    .returning({
-      leafHash: transparencyLogPendingLeaves.leafHash,
-      objectKey: transparencyLogPendingLeaves.objectKey,
-      pendingSeq: transparencyLogPendingLeaves.pendingSeq,
-    });
+    INSERT INTO transparency_log_pending_leaves (
+      log_id,
+      object_key,
+      leaf_kind,
+      leaf_hash,
+      canonical_leaf_json,
+      organization_id,
+      user_id,
+      status
+    )
+    SELECT
+      active_log.log_id,
+      v.object_key,
+      v.leaf_kind,
+      v.leaf_hash,
+      v.canonical_leaf_json,
+      v.organization_id,
+      v.user_id,
+      'pending'
+    FROM (VALUES ${valuesSql}) AS v(
+      ord,
+      object_key,
+      leaf_kind,
+      leaf_hash,
+      canonical_leaf_json,
+      organization_id,
+      user_id
+    )
+    INNER JOIN active_log ON true
+    ORDER BY v.ord
+    RETURNING leaf_hash, object_key, pending_seq
+  `);
+  if (inserted.rows.length === 0) {
+    const [existingLog] = await executor
+      .select({ status: transparencyLogs.status })
+      .from(transparencyLogs)
+      .where(eq(transparencyLogs.logId, input.logId))
+      .limit(1);
+    if (!existingLog) {
+      throw new Error(
+        `Transparency log '${input.logId}' does not exist in transparency_logs`,
+      );
+    }
+    console.warn(
+      `[transparency.enqueue] skipped ${prepared.length} leaf(s) for non-active log '${input.logId}' (status='${existingLog.status}')`,
+    );
+    return [];
+  }
+  return inserted.rows.map((row) => ({
+    leafHash: String(row.leaf_hash),
+    objectKey: String(row.object_key),
+    pendingSeq: Number(row.pending_seq),
+  }));
 }
 
 export async function markPendingLeavesSequenced(

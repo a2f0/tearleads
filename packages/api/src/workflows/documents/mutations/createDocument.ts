@@ -27,11 +27,14 @@ import {
   applyContainerRekeys,
 } from "../../containers/mutations";
 import type { ContainerWriterProjectionContext } from "../../containers/writerProjection/types";
-
 import {
   loadRequestSignerPublicKey,
   outgoingWriteHeaderSigners,
 } from "../../signerPublicKey";
+import {
+  enqueueDocumentContentKeyBundleTransparencyLeaf,
+  enqueueDocumentManifestTransparencyLeaf,
+} from "../../transparency/activeLog";
 import { markStoredDocumentManifest } from "../markStoredDocumentManifest";
 import { lockDocumentLifecycleInTransaction } from "./documentLifecycleLock";
 import { DocumentMutationError, toMutationError } from "./errors";
@@ -311,6 +314,7 @@ async function persistCreatedDocumentArtifacts(
     { verifiedManifest: manifest },
     input.executor,
   );
+  await enqueueDocumentManifestTransparencyLeaf(input.executor, manifest);
   // Epoch-1 document creates always have a single linked container (enforced
   // by `verifyDocumentLinkSetManifest`), so only `document.link` can reach >= 2
   // links and grow the organization's carried-rekey closure.
@@ -337,6 +341,10 @@ async function persistCreatedDocumentArtifacts(
       carried: { kind: "identifierInserted" },
     },
     input.executor,
+  );
+  await enqueueDocumentContentKeyBundleTransparencyLeaf(
+    input.executor,
+    contentKeyBundle,
   );
   return { contentKeyBundle, document };
 }

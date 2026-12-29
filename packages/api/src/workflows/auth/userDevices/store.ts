@@ -31,6 +31,7 @@ import {
   advisoryLockPair,
   userDeviceChainLockName,
 } from "../../../utils/transactionLocks";
+import { enqueueUserDeviceStateTransparencyLeaf } from "../../transparency/activeLog";
 
 /** The registered root identity a user's device chain is verified against. */
 export async function loadUserRootIdentity(
@@ -253,6 +254,14 @@ export async function insertUserDeviceState(
         ),
       );
   }
+  await enqueueUserDeviceStateTransparencyLeaf(tx, {
+    deviceStateVersion: head.version,
+    keyEpoch: head.keyEpoch,
+    prevStateHash: head.prevStateHash,
+    stateHash,
+    userEncryptionKeyFingerprint: head.userEncryptionKeyFingerprint,
+    userId,
+  });
 }
 
 export interface UserDeviceChainHead {

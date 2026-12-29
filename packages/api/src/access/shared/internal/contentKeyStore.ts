@@ -15,6 +15,11 @@ import type {
 } from "./contentKeyStoreTypes";
 import { targetEnvelopeBundlesEqual } from "./targetEnvelopeBundles";
 
+type StoredContentKeyBundleWithMeta<TBundle, TCurrentTargets> = TBundle & {
+  readonly currentTargets: TCurrentTargets;
+  readonly epochCreated: boolean;
+};
+
 class ContentKeyStore<
   TTarget,
   TInput extends ContentKeyStoreInput<TTarget>,
@@ -109,7 +114,7 @@ class ContentKeyStore<
     input: TInput,
     executor: DatabaseSession,
     preparation: TPreparation,
-  ): Promise<TBundle> {
+  ): Promise<{ readonly bundle: TBundle; readonly epochCreated: boolean }> {
     const identifier = this.options.getIdentifier(input);
     const insertedEpochRow = await this.options.insertEpochRow(
       input,
@@ -126,12 +131,14 @@ class ContentKeyStore<
     if (!epochRow) {
       throw this.options.createMissingEpochError();
     }
-    return this.storeBundleTargets(
+    const epochCreated = insertedEpochRow !== null;
+    const bundle = await this.storeBundleTargets(
       input,
       executor,
       epochRow,
-      insertedEpochRow !== null,
+      epochCreated,
     );
+    return { bundle, epochCreated };
   }
 
   /**
@@ -164,21 +171,14 @@ class ContentKeyStore<
         this.options.sortTargetEnvelopes,
         this.options.targetEnvelopeEqual,
       )
-    ) {
+    )
       throw this.options.createBundleConflictError();
-    }
 
     return storedBundle;
   }
 
-  /**
-   * The first bundle of an identifier this transaction inserted (see
-   * `ContentKeyStoreCarriedState`, `identifierInserted`): planned against
-   * nothing stored, without the latest-epoch read. Non-1 epochs fall through
-   * to `loadStoreBundles` so stray epochs reconcile identically while empty
-   * documents still fail with 400 in `prepareStore`. `insertFirstEpochRow`
-   * inserts only while no epoch exists; otherwise the ordinary path runs.
-   */
+  // First bundle of an identifier this transaction inserted (`identifierInserted`):
+  // planned against nothing stored; non-1 epochs fall through to loadStoreBundles.
   private async createFirstBundle(
     input: TInput,
     executor: DatabaseSession,
@@ -201,7 +201,7 @@ class ContentKeyStore<
     input: TInput,
     executor: DatabaseTransaction,
     carried: ContentKeyStoreCarriedState<TBundle> = { kind: "none" },
-  ): Promise<TBundle & { readonly currentTargets: TCurrentTargets }> {
+  ): Promise<StoredContentKeyBundleWithMeta<TBundle, TCurrentTargets>> {
     const identifier = this.options.getIdentifier(input);
     const currentTargets = await this.options.validateCurrentTargets(
       input,
@@ -213,7 +213,9 @@ class ContentKeyStore<
         executor,
         currentTargets,
       );
-      if (firstBundle) return { ...firstBundle, currentTargets };
+      if (firstBundle) {
+        return { ...firstBundle, currentTargets, epochCreated: true };
+      }
     }
     const { existingBundle, latestBundle } = await this.loadStoreBundles(
       identifier,
@@ -226,41 +228,40 @@ class ContentKeyStore<
       input,
       latestBundle,
     });
-
-    let bundle: TBundle;
     if (!existingBundle) {
-      bundle = await this.createBundle(input, executor, preparation);
-    } else if (
-      targetEnvelopeBundlesEqual(
-        existingBundle.targets,
-        input.targets,
-        this.options.sortTargetEnvelopes,
-        this.options.targetEnvelopeEqual,
-      )
-    ) {
-      bundle = await this.options.refreshExistingBundleMetadata({
-        existingBundle,
-        nextBundle: input,
-        executor,
-      });
-    } else {
-      bundle = await this.options.reconcileExistingBundle({
+      const created = await this.createBundle(input, executor, preparation);
+      return {
+        ...created.bundle,
         currentTargets,
-        existingBundle,
-        executor,
-        input,
-        latestBundle,
-        preparation,
-      });
+        epochCreated: created.epochCreated,
+      };
     }
-
-    return { ...bundle, currentTargets };
+    const bundle = targetEnvelopeBundlesEqual(
+      existingBundle.targets,
+      input.targets,
+      this.options.sortTargetEnvelopes,
+      this.options.targetEnvelopeEqual,
+    )
+      ? await this.options.refreshExistingBundleMetadata({
+          existingBundle,
+          nextBundle: input,
+          executor,
+        })
+      : await this.options.reconcileExistingBundle({
+          currentTargets,
+          existingBundle,
+          executor,
+          input,
+          latestBundle,
+          preparation,
+        });
+    return { ...bundle, currentTargets, epochCreated: false };
   }
 
   store(
     input: TInput,
     database: ApiDatabase,
-  ): Promise<TBundle & { readonly currentTargets: TCurrentTargets }> {
+  ): Promise<StoredContentKeyBundleWithMeta<TBundle, TCurrentTargets>> {
     return database.transaction((tx) => this.storeInTransaction(input, tx));
   }
 }

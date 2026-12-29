@@ -14,19 +14,16 @@ import { basename, join } from "node:path";
 const {
   PGDATABASE: pgDatabase,
   SOFT_RESET_FIXTURE: root,
+  SOFT_RESET_FIXTURE_API_DIR: apiDir,
   TEARLEADS_TEARDOWN_TIER: teardownTier,
 } = process.env;
 if (!root) throw new Error("fixture only");
 const tool = basename(process.argv[2] ?? "");
 const args = process.argv.slice(3);
-appendFileSync(
-  join(root, "calls.jsonl"),
-  `${JSON.stringify([tool, ...args])}\n`,
-);
-appendFileSync(
-  join(root, "teardown-tier.jsonl"),
-  `${JSON.stringify({ tool, tier: teardownTier ?? null })}\n`,
-);
+const logJson = (file: string, value: unknown) =>
+  appendFileSync(join(root, file), `${JSON.stringify(value)}\n`);
+logJson("calls.jsonl", [tool, ...args]);
+logJson("teardown-tier.jsonl", { tool, tier: teardownTier ?? null });
 const account = "a".repeat(32);
 const tier =
   args[0] === "prod" || args[0] === "staging"
@@ -427,6 +424,14 @@ if (tool.startsWith("run-")) {
   }
   const sql = args.at(-1) ?? "";
   if (sql.includes("current_database()")) output(`tearleads-${tier}`);
+  else if (sql.includes("to_regclass('public.transparency_logs')"))
+    output(!fault("no-transparency-table"));
+  else if (sql.includes("FROM public.transparency_logs"))
+    output(
+      fault("reused-transparency-log")
+        ? ["transparency.example.test/v1/prod"]
+        : [],
+    );
   else if (sql.includes("pg_tables"))
     output(fault("wrong-schema") ? tables.slice(0, -1) : tables);
   else if (sql.includes("__drizzle_migrations")) {
@@ -480,9 +485,15 @@ if (tool.startsWith("run-")) {
 } else if (tool === "deployApi.sh") {
   if (fault("fail-staging-deploy-api") && tier === "staging") process.exit(11);
   markTierState("api-deployed");
-} else if (
-  tool === "bun" &&
-  args[0] === "scripts/workerDefines.ts" &&
-  !fault("empty-worker-defines")
-)
-  console.log("ENVIRONMENT:production");
+} else if (tool === "bun") {
+  if (args[1]?.includes("validateTransparencyEnvConfig")) {
+    const cwd = apiDir ?? join(root, "repo/packages/api");
+    const run = Bun.spawnSync([process.execPath, ...args], {
+      cwd,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    process.exit(run.exitCode ?? 1);
+  }
+  if (args[0] === "scripts/workerDefines.ts" && !fault("empty-worker-defines"))
+    console.log("ENVIRONMENT:production");
+}

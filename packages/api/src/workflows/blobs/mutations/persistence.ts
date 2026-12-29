@@ -26,6 +26,7 @@ async function loadActiveAttachmentBindingsForSlot(input: {
 }) {
   return input.executor
     .select({
+      attachmentEventHash: attachmentBindings.attachmentEventHash,
       blobId: attachmentBindings.blobId,
       documentId: attachmentBindings.documentId,
       id: attachmentBindings.id,
@@ -64,6 +65,7 @@ export async function loadActiveAttachmentBindingById(input: {
 }) {
   const [binding] = await input.executor
     .select({
+      attachmentEventHash: attachmentBindings.attachmentEventHash,
       bindDocumentVersion: attachmentBindings.bindDocumentVersion,
       blobId: attachmentBindings.blobId,
       documentId: attachmentBindings.documentId,

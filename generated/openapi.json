@@ -12775,6 +12775,78 @@
             "$ref": "#/components/schemas/CommitUserDeviceStateRequest",
             "description": "Genesis signed user device state bundle enrolling the registering install's first device and opening user key epoch 1."
           },
+          "rootIdentityPop": {
+            "type": "object",
+            "properties": {
+              "identityBundleFingerprint": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string",
+                "description": "SHA-256 identity-link v1 commitment binding `identityTrustDomain`, `userId`, and both root public keys."
+              },
+              "identityTrustDomain": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string",
+                "description": "Canonical deployment identity trust domain bound into `identityBundleFingerprint`."
+              },
+              "rootRecoveryKeyFingerprint": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string",
+                "description": "SHA-256 fingerprint of the root identity's ML-KEM-1024 recovery key."
+              },
+              "rootSigningKeyFingerprint": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string",
+                "description": "SHA-256 fingerprint of the root identity's ML-DSA-87 signing key."
+              },
+              "signature": {
+                "maxLength": 6172,
+                "minLength": 6172,
+                "pattern": "^(?:[A-Za-z0-9+/]{4}){1542}[A-Za-z0-9+/][AQgw]==$",
+                "type": "string",
+                "description": "Base64 ML-DSA-87 signature by the root signing key over the canonical `root_identity_pop` payload."
+              },
+              "signedAt": {
+                "pattern": "^(?:19[7-9]\\d|[2-9]\\d{3})-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                "type": "string",
+                "description": "Canonical UTC ISO-8601 signing timestamp."
+              },
+              "suite": {
+                "type": "string",
+                "const": "ml-dsa87-root-identity-pop-v1",
+                "description": "Signing suite (`ml-dsa87-root-identity-pop-v1`)."
+              },
+              "userId": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string",
+                "description": "Registered user id committed into the proof of possession."
+              },
+              "version": {
+                "type": "number",
+                "const": 1,
+                "description": "Wire format version (`1`)."
+              }
+            },
+            "required": [
+              "identityBundleFingerprint",
+              "identityTrustDomain",
+              "rootRecoveryKeyFingerprint",
+              "rootSigningKeyFingerprint",
+              "signature",
+              "signedAt",
+              "suite",
+              "userId",
+              "version"
+            ],
+            "additionalProperties": {},
+            "description": "Optional root-signed proof-of-possession statement stored on the user identity and queued into the transparency log."
+          },
           "signingPublicKey": {
             "maxLength": 3456,
             "minLength": 3456,
@@ -17818,6 +17890,78 @@
           "encapsulationPublicKey": {
             "type": "string",
             "description": "Base64 ML-KEM-1024 public key."
+          },
+          "rootIdentityPop": {
+            "type": "object",
+            "properties": {
+              "identityBundleFingerprint": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string",
+                "description": "SHA-256 identity-link v1 commitment binding `identityTrustDomain`, `userId`, and both root public keys."
+              },
+              "identityTrustDomain": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string",
+                "description": "Canonical deployment identity trust domain bound into `identityBundleFingerprint`."
+              },
+              "rootRecoveryKeyFingerprint": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string",
+                "description": "SHA-256 fingerprint of the root identity's ML-KEM-1024 recovery key."
+              },
+              "rootSigningKeyFingerprint": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string",
+                "description": "SHA-256 fingerprint of the root identity's ML-DSA-87 signing key."
+              },
+              "signature": {
+                "maxLength": 6172,
+                "minLength": 6172,
+                "pattern": "^(?:[A-Za-z0-9+/]{4}){1542}[A-Za-z0-9+/][AQgw]==$",
+                "type": "string",
+                "description": "Base64 ML-DSA-87 signature by the root signing key over the canonical `root_identity_pop` payload."
+              },
+              "signedAt": {
+                "pattern": "^(?:19[7-9]\\d|[2-9]\\d{3})-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                "type": "string",
+                "description": "Canonical UTC ISO-8601 signing timestamp."
+              },
+              "suite": {
+                "type": "string",
+                "const": "ml-dsa87-root-identity-pop-v1",
+                "description": "Signing suite (`ml-dsa87-root-identity-pop-v1`)."
+              },
+              "userId": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string",
+                "description": "Registered user id committed into the proof of possession."
+              },
+              "version": {
+                "type": "number",
+                "const": 1,
+                "description": "Wire format version (`1`)."
+              }
+            },
+            "required": [
+              "identityBundleFingerprint",
+              "identityTrustDomain",
+              "rootRecoveryKeyFingerprint",
+              "rootSigningKeyFingerprint",
+              "signature",
+              "signedAt",
+              "suite",
+              "userId",
+              "version"
+            ],
+            "additionalProperties": {},
+            "description": "Root-signed proof-of-possession statement submitted at registration, when present."
           },
           "signingKeyFingerprint": {
             "maxLength": 64,

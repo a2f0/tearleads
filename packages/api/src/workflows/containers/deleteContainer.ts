@@ -98,6 +98,7 @@ async function deleteContainerWithExecutor(input: {
   const { event, executor, userId } = input;
   await assertEventDeletes({ ...input, principalPolicies, verifiedPath });
   return commitContainerDeletion({
+    eventHash: event.eventHash,
     executor,
     storeEvent: async () => {
       await runConflictBoundary(() =>

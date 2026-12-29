@@ -2,15 +2,16 @@
 
 Part of the [keying design](../keying-design.md).
 
-**Status: accepted (Gate 2 in progress)**
+**Status: accepted (Gate 2 complete; Gate 3 in progress)**
 ([#3771](https://github.com/a2f0/tearleads/issues/3771),
 [#4643](https://github.com/a2f0/tearleads/issues/4643)). Locks Gate 1 of
 Security Part C and Phase 0 of the Rust-first attribution roadmap. The Rust
-core leaf/PoP/checkpoint primitives, Postgres schema tables, height-8 tile
-read/proof routes, batch sequencer, outside-lock checkpoint signer, and
-isolated `*/2 * * * *` C2SP witnessing cron are landed; business-transaction
-pending-leaf writers, `root_identity_pop` registration, and client enforcement
-are still in progress (see
+core leaf/PoP/checkpoint primitives and full Gate 2 server transparency
+pipeline (Postgres schema tables, height-8 tile read/proof/monitor routes,
+batch sequencer, outside-lock checkpoint signer, isolated `*/2 * * * *` C2SP
+witnessing cron, `root_identity_pop` registration/readback, and business-route
+pending-leaf writers) are landed; Gate 3 client persistence and enforcement
+remain in progress (see
 [storage and scaling](./storage-and-scaling.md#storage-state)).
 
 ## Decision
@@ -58,12 +59,13 @@ optional organization-operated semantic witnesses (**Option B**).
   so incompatible formats never coexist.
 - **Zero new Tearleads infrastructure for Option A:** the pending-leaf queue,
   dense log, Merkle tiles, and object-key index live in PlanetScale Postgres;
-  leaf framing, lineage validation, and checkpoint/witness signatures run in
-  the existing API Cloudflare Worker via `tearleads-wasm`, while height-8 RFC
-  6962 tile proof assembly runs directly in the Worker over standard SHA-256
-  (`0x01 || left || right`, verified against every honest Lean 4 vector and
-  the pinned Rust KAT roots); C2SP witnessing runs on an isolated Worker Cron
-  Trigger.
+  ML-DSA-87/C2SP checkpoint signing, `root_identity_pop` verification, RFC 6962
+  leaf hashing, and witness cosignature verification run in the existing API
+  Cloudflare Worker via `tearleads-wasm`, while canonical `v1` leaf framing,
+  post-genesis lineage validation, and height-8 RFC 6962 tile assembly run
+  directly in TypeScript (kept in lockstep with `tearleads-core` via pinned
+  Rust KAT leaf/root vectors and all 3,735 Lean 4 proof vectors); C2SP
+  witnessing runs on an isolated Worker Cron Trigger.
 - **Forward-compatible contracts, greenfield cutover:** checkpoints follow C2SP
   `tlog-checkpoint` with schema-less URL origin
   `transparency.tearleads.com/v1/<tier>` and optional `map-root <64-hex>`

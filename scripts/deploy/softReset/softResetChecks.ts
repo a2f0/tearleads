@@ -233,7 +233,7 @@ export function recordResetSummary(
   const retained = [
     "Terraform backend state and immutable R2 download buckets",
     "Code-signing keys, mobile store registrations, and external Stripe/store billing records",
-    `Persistent .secrets/${run.tier}/worker.env keys (DOCUMENT_SYNC_CURSOR_HMAC_KEY, TWO_FACTOR_SECRET_KEY unless rotated separately)`,
+    `Persistent .secrets/${run.tier}/worker.env keys (DOCUMENT_SYNC_CURSOR_HMAC_KEY, TWO_FACTOR_SECRET_KEY, TRANSPARENCY_LOG_SIGNING_CONFIG_JSON, and TRANSPARENCY_WITNESS_CONFIG_JSON unless rotated separately; TRANSPARENCY_ACTIVE_LOG_ID must be rotated to a fresh logId whenever the live database holds an existing transparency log)`,
   ];
   const followUp = [
     "Existing client devices keep local identity-trust pins and must clear local app data before registering or logging in.",
@@ -311,11 +311,15 @@ export async function emptyBucket(
   }
 }
 
-// deploy-api enables every API Worker Cron Trigger, each of which records its
-// firing in job_runs even on an empty database.
-export const POST_DEPLOY_CRON_TABLES: ReadonlySet<string> = new Set([
-  "job_runs",
-]);
+// deploy-api enables every API Worker Cron Trigger (which records its firing
+// in job_runs even on an empty database) and provisions at most one active
+// transparency_logs metadata row when TRANSPARENCY_ACTIVE_LOG_ID is configured.
+// All leaf, entry, tile, and user/organization application tables stay empty.
+export const POST_DEPLOY_EXEMPT_TABLES: ReadonlyMap<string, number | null> =
+  new Map([
+    ["job_runs", null],
+    ["transparency_logs", 1],
+  ]);
 
 function parseRowCountEntry(entry: unknown): readonly [string, number] {
   if (!entry || typeof entry !== "object" || Array.isArray(entry))
@@ -331,11 +335,11 @@ function parseRowCountEntry(entry: unknown): readonly [string, number] {
   return [name, count];
 }
 
-export function validatePostMigrationRowCounts(
+function parseRowCountMap(
   rows: unknown,
-  expectedNames: readonly string[],
-): Readonly<Record<string, number>> {
-  if (!Array.isArray(rows) || rows.length !== expectedNames.length)
+  expectedLength: number,
+): Map<string, number> {
+  if (!Array.isArray(rows) || rows.length !== expectedLength)
     throw new Error("Invalid database verification result.");
   const counted = new Map<string, number>();
   for (const entry of rows) {
@@ -344,26 +348,35 @@ export function validatePostMigrationRowCounts(
       throw new Error("Invalid database verification result.");
     counted.set(name, count);
   }
-  const cronTableRows: Record<string, number> = {};
+  return counted;
+}
+
+export function validatePostMigrationRowCounts(
+  rows: unknown,
+  expectedNames: readonly string[],
+): Readonly<Record<string, number>> {
+  const counted = parseRowCountMap(rows, expectedNames.length);
+  const exemptTableRows: Record<string, number> = {};
   let hasApplicationData = false;
   for (const name of expectedNames) {
     const count = counted.get(name);
     if (count === undefined)
       throw new Error("Invalid database verification result.");
-    if (POST_DEPLOY_CRON_TABLES.has(name)) cronTableRows[name] = count;
-    else if (count !== 0) hasApplicationData = true;
+    if (!POST_DEPLOY_EXEMPT_TABLES.has(name)) {
+      if (count !== 0) hasApplicationData = true;
+      continue;
+    }
+    const maxRows = POST_DEPLOY_EXEMPT_TABLES.get(name) ?? null;
+    if (maxRows !== null && count > maxRows) hasApplicationData = true;
+    else exemptTableRows[name] = count;
   }
   if (hasApplicationData)
     throw new Error("Application data is not empty after migration.");
-  return cronTableRows;
+  return exemptTableRows;
 }
 
-export async function databaseCheck(
-  run: ResetRun,
-  connection: ProviderRecord,
-  expected: "reachable" | "empty" | ResetSchema,
-) {
-  const env = {
+function readOnlyPostgresEnv(connection: ProviderRecord) {
+  return {
     PGHOST: String(connection.postgres_host),
     PGPORT: "5432",
     PGDATABASE: String(connection.postgres_db),
@@ -374,18 +387,32 @@ export async function databaseCheck(
     PGCONNECT_TIMEOUT: "15",
     PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=15000",
   };
-  const query = async (sql: string): Promise<unknown> => {
-    const text = await run.exec(
-      ["psql", "-X", "-w", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql],
-      "bounded-command",
-      env,
-    );
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new Error("Invalid database verification result.");
-    }
-  };
+}
+
+export async function runReadOnlyPostgresJsonQuery(
+  run: ResetRun,
+  connection: ProviderRecord,
+  sql: string,
+): Promise<unknown> {
+  const text = await run.exec(
+    ["psql", "-X", "-w", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql],
+    "bounded-command",
+    readOnlyPostgresEnv(connection),
+  );
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("Invalid database verification result.");
+  }
+}
+
+export async function databaseCheck(
+  run: ResetRun,
+  connection: ProviderRecord,
+  expected: "reachable" | "empty" | ResetSchema,
+) {
+  const query = (sql: string) =>
+    runReadOnlyPostgresJsonQuery(run, connection, sql);
   if (expected === "reachable") {
     if (
       (await query("SELECT to_json(current_database())")) !==

@@ -12,7 +12,6 @@ import {
 import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
 import { asc, eq } from "drizzle-orm";
 import {
-  runTransparencySequenceAndSignSweep,
   sequenceAndSignTransparencyLog,
   signTransparencyLogFrontier,
 } from "./checkpointSigner";
@@ -36,6 +35,7 @@ import {
   testDocManifestChain,
   testDocManifestLeaf,
 } from "./sequencerWitness.testFixtures";
+import { runTransparencySequenceAndSignSweep } from "./sequenceSweep";
 import {
   referenceRfc6962Root,
   verifyRfc6962ConsistencyProof,

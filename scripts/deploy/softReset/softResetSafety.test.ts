@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -125,6 +126,8 @@ test("plan bytes cannot change while Terraform renders the inspected JSON", () =
 }, 30_000);
 
 test.each([
+  ["missing-transparency-signing", "api-readiness", "deployApiMaintenance.sh"],
+  ["reused-transparency-log", "data-access", "deployApiMaintenance.sh"],
   ["old-relations", "verify-dropped", "empty-r2-bucket.sh"],
   ["old-blobs", "empty-blobs", "deployApi.sh"],
   ["old-branch", "verify-fresh", "deployApi.sh"],
@@ -142,10 +145,21 @@ test.each([
       writeFileSync(join(f.root, fault), "");
       const result = f.run();
       expect(result.exitCode).toBe(1);
-      expect(f.records().record.steps.at(-1)).toMatchObject({
+      const { dir, record } = f.records();
+      expect(record.steps.at(-1)).toMatchObject({
         label,
         status: "failed",
       });
+      if (fault === "missing-transparency-signing") {
+        const privateDir = join(dir, "private");
+        const errLogs = readdirSync(privateDir)
+          .filter((name) => name.endsWith(".err"))
+          .map((name) => readFileSync(join(privateDir, name), "utf8"))
+          .join("\n");
+        expect(errLogs).toContain(
+          "has no matching entry in TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
+        );
+      }
       expect(f.calls().some((call) => call[0] === forbidden)).toBe(false);
     } finally {
       rmSync(f.root, { recursive: true, force: true });

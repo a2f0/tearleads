@@ -1,4 +1,4 @@
-import { appendFile, chmod, mkdir, readFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readFile, symlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { commitDeploymentFixture } from "./deploymentGit.testUtils";
 import {
@@ -39,6 +39,9 @@ export async function deployFixture(
     "packages/api/scripts/sentryBuild.sh",
     "packages/api/wrangler.jsonc",
     "packages/api/src/billing/returnOrigins.ts",
+    "packages/api/src/apiTransparencyLogId.ts",
+    "packages/api/src/workflows/transparency/c2spNote.ts",
+    "packages/api/src/workflows/transparency/configValidation.ts",
   ]);
   await chmod(script, 0o755);
   await mkdir(resolve(root, "packages/api-cli"), { recursive: true });
@@ -115,6 +118,20 @@ export async function deployFixture(
       "  'src/index.ts migrate')",
       `    printf 'migrate|%s|%s|%s|%s|%s|%s\\n' "\${POSTGRES_HOST:-}" "\${POSTGRES_PORT:-}" "\${POSTGRES_USER:-}" "\${POSTGRES_DATABASE:-}" "\${DATABASE_URL:-unset}" "\${POSTGRES_URL:-unset}" >> "$API_DEPLOY_TEST_LOG"`,
       "    ;;",
+      "  'scripts/ensureTransparencyLog.ts')",
+      `    printf 'ensure-transparency-log|%s|%s|%s\\n' "\${POSTGRES_HOST:-}" "\${POSTGRES_PORT:-}" "\${TRANSPARENCY_ACTIVE_LOG_ID:-}" >> "$API_DEPLOY_TEST_LOG"`,
+      `    [[ "\${API_DEPLOY_TEST_TRANSPARENCY_LOG_FAIL:-}" != 1 ]] || exit 1`,
+      "    ;;",
+      "  'scripts/ensureTransparencyLog.ts --freeze-active')",
+      `    printf 'freeze-transparency-log|%s|%s\\n' "\${POSTGRES_HOST:-}" "\${POSTGRES_PORT:-}" >> "$API_DEPLOY_TEST_LOG"`,
+      "    ;;",
+      "  'scripts/ensureTransparencyLog.ts --check-freeze-ready')",
+      `    printf 'check-freeze-ready|%s|%s\\n' "\${POSTGRES_HOST:-}" "\${POSTGRES_PORT:-}" >> "$API_DEPLOY_TEST_LOG"`,
+      `    [[ "\${API_DEPLOY_TEST_TRANSPARENCY_LOG_FAIL:-}" != 1 ]] || exit 1`,
+      "    ;;",
+      "  'scripts/ensureTransparencyLog.ts --check-disabled')",
+      `    [[ "\${API_DEPLOY_TEST_CHECK_DISABLED_FAIL:-}" != 1 ]] || exit 1`,
+      "    ;;",
       "  'scripts/workerDefines.ts')",
       "    printenv GIT_REPLACE_REF_BASE >/dev/null && exit 91",
       '    printf \'API_BUILD_VERSION:123\\nAPI_DIAGNOSTICS_BUILD:{"commit":"abc"}\\n\'',
@@ -178,6 +195,22 @@ export async function deployFixture(
     root,
     "checkout",
     "packages/api/scripts/deployApi.sh",
+  );
+  await symlink(
+    resolve(import.meta.dir, "../../../node_modules"),
+    resolve(root, "node_modules"),
+  );
+  await symlink(
+    resolve(import.meta.dir, "../../../packages/api/node_modules"),
+    resolve(root, "packages/api/node_modules"),
+  );
+  await symlink(
+    resolve(import.meta.dir, "../../../packages/validators"),
+    resolve(root, "packages/validators"),
+  );
+  await appendFile(
+    resolve(root, ".git/info/exclude"),
+    "\nnode_modules\npackages/api/node_modules\npackages/validators\n",
   );
   if (options.dirty) await appendFile(script, "\n# fixture change\n");
   const command = options.trace

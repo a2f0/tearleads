@@ -464,6 +464,7 @@ export async function requireAndRefreshCurrentDocumentContentKeyBundle(input: {
     return {
       ...storedBundle,
       currentTargets,
+      epochCreated: false,
     };
   }
   assertStoredTargetsMatchCurrent({
@@ -474,5 +475,6 @@ export async function requireAndRefreshCurrentDocumentContentKeyBundle(input: {
   return {
     ...bundle,
     currentTargets,
+    epochCreated: false,
   };
 }

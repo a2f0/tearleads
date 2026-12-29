@@ -45,6 +45,7 @@ import {
 } from "./services/organizations/readModelNotifications";
 import type { ApiServiceRuntime } from "./services/runtime";
 import { collectOrganizationReadModelChanges } from "./workflows/organizations/readModelChanges";
+import { withActiveTransparencyLogId } from "./workflows/transparency/activeLog";
 
 interface RouteAppOptions {
   /** The build stamped on every response; null omits the header. */
@@ -97,9 +98,13 @@ function createReadModelHintMiddleware(
   runtime: ApiServiceRuntime,
 ): MiddlewareHandler<SessionEnv> {
   return async (c, next) => {
+    const runNext = () =>
+      runtime.transparencyLogId === undefined
+        ? next()
+        : withActiveTransparencyLogId(runtime.transparencyLogId, () => next());
     const { observedChanges } = await collectOrganizationReadModelChanges(
       async () => {
-        await next();
+        await runNext();
       },
     );
     if (observedChanges.length === 0) {

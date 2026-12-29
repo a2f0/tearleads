@@ -11,7 +11,7 @@ Part of the [security guarantees](../security-guarantees.md).
 | **First-contact identity trust** | Exact durable full-bundle pins (`self`/`link`), signed `identityBundleFingerprint` in `projectionRoot`, anchored `Members` vouching chains | Observed first-sight pins for signers; careless or malicious vouching admins; a restored backup, which adds identities only as `observed` pins, but whose [waiting work](../backup-and-restore.md#restore-a-backup) the device signs and sends (a password keeps out changes by anybody who does not know it, but shows only that the writer of the file knew it) |
 | **Projection rows** | Derived targets recomputed from signed manifests and verified principal policies | Clients that trust projection rows directly remain outside the guarantee |
 | **Principal shrink atomicity** | Client authors complete container batch; API compares signed `grantRoot` union and rejects incomplete batches atomically | Removed members retain already-learned historical keys |
-| **Transparency proofs** | RFC 6962 inclusion/consistency proofs, canonical `v1` leaves, lineage checks, `root_identity_pop`, C2SP checkpoints, witness quorum/freshness, and trust-manifest routing in `tearleads-core` (server publication and client enforcement pending) | Clients do not persist transparency checkpoints yet; cold clients need a pinned checkpoint, witness, or gossip peer |
+| **Transparency proofs** | RFC 6962 inclusion/consistency proofs, canonical `v1` leaves, lineage checks, `root_identity_pop`, C2SP checkpoints, witness quorum/freshness, and trust-manifest routing in `tearleads-core`, plus Gate 2 API log publication, sequencing, witnessing, and write hooks (Gate 3 client enforcement pending) | Clients do not persist transparency checkpoints yet; cold clients need a pinned checkpoint, witness, or gossip peer |
 | **Availability** | Fail-closed refusal, peer-ownership checks, 3-lifetime Loro failure ledger, DEK/KEK wrap backstops | Server withholding/omission, browser shared-process tab crashes, malicious authorized writers signing undecryptable artifacts |
 
 ### No Universal Compromised-Server Detection
@@ -223,15 +223,16 @@ The shared verifier currently provides RFC 6962 inclusion-proof,
 consistency-proof, canonical `v1` leaf, lineage-validation, `root_identity_pop`,
 C2SP signed checkpoint, witness cosignature quorum/freshness, bounded
 unwitnessed queue, and versioned trust-manifest primitives in `tearleads-core`,
-and the API implements the transparency-log schema, read/proof/monitor routes,
-sequencer, checkpoint signing, and external C2SP witnessing; business-route
-leaf emission hooks and client persistence/enforcement remain pending under
-Gate 2 and Gate 3. Even once shipped,
+and the API implements the Gate 2 transparency-log schema, read/proof/monitor
+routes, sequencer, checkpoint signing, external C2SP witnessing,
+`root_identity_pop` registration/readback, and business-route pending-leaf
+writers; Gate 3 client persistence and enforcement remain pending. Even once
+shipped,
 Merkle proofs prove that a returned leaf is in a logged view and that a newer
 view extends a prior pinned checkpoint; they do not, by themselves, prevent
 withholding or first-contact split views without a prior checkpoint, witness
-quorum, or gossip peer. The accepted (not yet implemented) witness-backed
-transparency log architecture is specified in the
+quorum, or gossip peer. The accepted witness-backed transparency log
+architecture is specified in the
 [transparency architecture ADR](../keying-design/transparency-adr.md).
 
 ### Availability Is Out Of Scope

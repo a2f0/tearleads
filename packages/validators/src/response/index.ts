@@ -13,6 +13,7 @@ export {
   isTransparencyLogCheckpointResponse,
   isTransparencyMonitorEntriesResponse,
   isTransparencyTileResponse,
+  isValidTransparencyLogId,
   MAX_TRANSPARENCY_ENTRIES_LIMIT,
   MAX_TRANSPARENCY_LOG_ID_LENGTH,
   MAX_TRANSPARENCY_PROOF_NODES,
