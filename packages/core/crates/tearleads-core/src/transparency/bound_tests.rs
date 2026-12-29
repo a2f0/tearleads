@@ -69,3 +69,43 @@ fn the_longest_consistency_proof_is_65_nodes_at_any_u64_size() {
         assert_eq!(verify(previous, current, 0), RefusalCode::MissingDependency);
     }
 }
+
+#[test]
+fn duplicate_witness_keeps_fresher_timestamp_and_matching_verifying_signature() {
+    let note_body = C2spCheckpointNote {
+        origin: "transparency.tearleads.com/v1/prod".to_owned(),
+        tree_size: 4,
+        log_root: [0x22u8; DIGEST_LEN],
+        map_root: None,
+    }
+    .to_note_body()
+    .unwrap();
+    let seed = [0x33u8; 32];
+    let pinned = PinnedWitnessKey {
+        witness_id: "w1.tearleads.com/v1".to_owned(),
+        algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+        public_key: ed25519_public_key_from_seed(&seed).to_vec(),
+    };
+    let older =
+        sign_witness_cosignature_ed25519(&pinned.witness_id, &seed, &note_body, 1_700_000_000)
+            .unwrap();
+    let fresher =
+        sign_witness_cosignature_ed25519(&pinned.witness_id, &seed, &note_body, 1_700_000_500)
+            .unwrap();
+    assert_ne!(older.signature, fresher.signature);
+
+    let quorum = verify_witness_quorum(
+        &note_body,
+        &[older, fresher.clone()],
+        std::slice::from_ref(&pinned),
+        1,
+        1_700_000_600,
+    )
+    .unwrap();
+    assert_eq!(quorum.verified_witnesses.len(), 1);
+    assert_eq!(quorum.quorum_timestamp_unix_seconds, 1_700_000_500);
+    let kept = &quorum.verified_witnesses[0];
+    assert_eq!(kept.timestamp_unix_seconds, 1_700_000_500);
+    assert_eq!(kept.signature, fresher.signature);
+    assert!(pinned.verify_cosignature(&note_body, &kept.to_witness_cosignature()));
+}

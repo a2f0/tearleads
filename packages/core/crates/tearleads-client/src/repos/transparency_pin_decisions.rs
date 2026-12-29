@@ -10,7 +10,7 @@ use tearleads_core::transparency::{
 };
 
 use super::transparency_pin_codec::{
-    validate_transparency_log_pin_fields, validate_transparency_pin_checkpoints,
+    validate_transparency_log_pin_fields, validate_transparency_pin_checkpoint_shapes,
 };
 use super::transparency_pins::TransparencyLogPin;
 
@@ -211,6 +211,9 @@ fn check_candidate_equivocation(
     cand_seen: &TransparencyCheckpointFingerprint,
     cand_wit: Option<&TransparencyCheckpointFingerprint>,
 ) -> Result<(), String> {
+    if let Some(wit) = cand_wit {
+        cand_seen.check_equal_size_match(wit, "candidate seen vs witnessed")?;
+    }
     let check_against =
         |label: &str, fp: &TransparencyCheckpointFingerprint| -> Result<(), String> {
             fp.check_equal_size_match(cand_seen, label)?;
@@ -268,7 +271,7 @@ fn validate_advance_inputs(
         None => None,
     };
     let log_id = &candidate_seen.unsigned.log_id;
-    let _ = validate_transparency_pin_checkpoints(
+    let _ = validate_transparency_pin_checkpoint_shapes(
         log_id,
         candidate_seen,
         sanitized_witnessed.as_ref().map(|(cp, _, _)| cp),
@@ -385,7 +388,13 @@ pub fn decide_transparency_pin_advance(
         {
             stored.latest_seen_checkpoint.clone()
         }
-        _ => candidate_seen.clone(),
+        _ => {
+            let mut sanitized_seen = candidate_seen.clone();
+            // Witness cosignatures are persisted only on `latest_witnessed_checkpoint`
+            // after quorum verification; strip any unverified wire entries on `seen`.
+            sanitized_seen.witness_cosignatures.clear();
+            sanitized_seen
+        }
     };
     let next_witnessed = match (
         existing.and_then(|p| p.latest_witnessed_checkpoint.as_ref()),

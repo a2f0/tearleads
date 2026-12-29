@@ -223,3 +223,7 @@ pub fn advance_transparency_log_pin_cas<S: StoragePort + ?Sized>(
 #[cfg(test)]
 #[path = "transparency_pins_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "transparency_pin_quorum_tests.rs"]
+mod quorum_tests;

@@ -43,12 +43,12 @@ pub(crate) fn encode_unwitnessed_checkpoint_queue_json(
         .map_err(|_| "failed to encode unwitnessed checkpoint queue")
 }
 
-/// Validates checkpoint-only invariants (`log_id`, `updated_at`, `seen`,
-/// optional `witnessed` with non-empty unique witness cosignatures,
-/// `witnessed.treeSize <= seen.treeSize`, and equal-size `(logRoot, mapRoot)`
-/// consistency) without checking an unwitnessed suffix queue.
+/// Validates checkpoint-only shape and ordering invariants (`log_id`,
+/// `updated_at`, `seen`, optional `witnessed` with non-empty unique witness
+/// cosignatures, and `witnessed.treeSize <= seen.treeSize`) without checking
+/// equal-size root equivocation or an unwitnessed suffix queue.
 #[inline(never)]
-pub(crate) fn validate_transparency_pin_checkpoints(
+pub(crate) fn validate_transparency_pin_checkpoint_shapes(
     log_id: &str,
     seen: &SignedTransparencyCheckpoint,
     witnessed: Option<&SignedTransparencyCheckpoint>,
@@ -83,8 +83,6 @@ pub(crate) fn validate_transparency_pin_checkpoints(
                     return Err("invalid transparency log pin");
                 }
             }
-            check_checkpoint_pair_equivocation(&seen_note, &wit_note)
-                .map_err(|_| "invalid transparency log pin")?;
             Some(wit_note)
         }
         None => None,
@@ -93,7 +91,8 @@ pub(crate) fn validate_transparency_pin_checkpoints(
 }
 
 /// Validates all cross-field invariants on a persisted or backup
-/// `transparency_log_pins` record, including unwitnessed queue completeness:
+/// `transparency_log_pins` record, including equal-size root consistency and
+/// unwitnessed queue completeness:
 /// - when `seen.treeSize > witnessed_floor`, every entry lies in
 ///   `(witnessed_floor, seen.treeSize]` AND the tail entry equals
 ///   `seen.treeSize`;
@@ -107,7 +106,11 @@ pub(crate) fn validate_transparency_log_pin_fields(
     updated_at: &str,
 ) -> Result<(C2spCheckpointNote, Option<C2spCheckpointNote>), &'static str> {
     let (seen_note, witnessed_note) =
-        validate_transparency_pin_checkpoints(log_id, seen, witnessed, updated_at)?;
+        validate_transparency_pin_checkpoint_shapes(log_id, seen, witnessed, updated_at)?;
+    if let Some(wit_note) = witnessed_note.as_ref() {
+        check_checkpoint_pair_equivocation(&seen_note, wit_note)
+            .map_err(|_| "invalid transparency log pin")?;
+    }
     let witnessed_floor = witnessed.map_or(0, |w| w.unsigned.tree_size);
     let entries = queue.entries();
     for entry in entries {
