@@ -1,5 +1,8 @@
 import { db } from "@tearleads/api-shared/postgres";
-import { serializeKeyingCanonicalJson } from "@tearleads/crypto";
+import {
+  computePrincipalStateHash,
+  serializeKeyingCanonicalJson,
+} from "@tearleads/crypto";
 import {
   verifyC2spCosignatureLine,
   verifyTransparencyCheckpoint,
@@ -7,15 +10,19 @@ import {
   verifyTransparencyInclusionProof,
 } from "@tearleads/crypto/transparency";
 import { base64ToBytes } from "@tearleads/encoding";
-import { createTestUser } from "@tearleads/test-utils";
+import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME } from "@tearleads/validators/request";
 import {
   type TransparencyCheckpointResponse,
   type TransparencyLogProofBundle,
   TransparencyProofEnvelopeSchema,
 } from "@tearleads/validators/response";
+import invariant from "invariant";
+import { getCurrentPrincipalState } from "../../src/access/read/principalStateStore";
 import { createRouteApp } from "../../src/routeApp";
 import { getDefaultApiServiceRuntime } from "../../src/services/runtime";
+import { loadAuthoritativeOrganizationGroupHeads } from "../../src/workflows/organizations/organizationGroupDirectoryValidation";
+import { getPrincipalPolicyForStateWithExecutor } from "../../src/workflows/principals/getCurrentPrincipalPolicy";
 import { withActiveTransparencyLogId } from "../../src/workflows/transparency/activeLog";
 import {
   C2SP_COSIGNATURE_V1_SIG_TYPE,
@@ -28,6 +35,13 @@ import {
   provisionTestTransparencyLog,
   witnessCurrentFrontierForTest,
 } from "../../src/workflows/transparency/sequencerWitness.testFixtures";
+import { withGroupMembershipContainerMutations } from "./organizationMembershipGrants";
+import { loadVerifiedPrincipalPolicy } from "./principalPolicy";
+import { signPrincipalStateBundle } from "./principalState";
+import {
+  type loadDefaultOrganization,
+  signDirectoryPolicySuccessor,
+} from "./principals/compoundPolicyFixtures";
 import { registerAndAuthenticate } from "./registerUser";
 
 export function transparencyAuthHeaders(
@@ -267,4 +281,77 @@ export async function verifyProofEnvelopeInRust(input: {
     });
   }
   return bundle;
+}
+
+export async function buildCustomGroupPolicyCommitBody(input: {
+  readonly actor: TestUser;
+  readonly groupId: string;
+  readonly org: Awaited<ReturnType<typeof loadDefaultOrganization>>;
+  readonly signedAt: string;
+  readonly orgSignedAt: string;
+}) {
+  const customState = await getCurrentPrincipalState(
+    "group",
+    input.groupId,
+    db,
+  );
+  invariant(customState, "expected custom group state");
+  const customBundle = await getPrincipalPolicyForStateWithExecutor(
+    db,
+    customState,
+  );
+  const nextGroupPolicy = await signPrincipalStateBundle({
+    encapsulationPublicKey: customState.encapsulationPublicKey,
+    externalAuthority: null,
+    grants: customBundle.currentGrants,
+    keyEpoch: customState.keyEpoch,
+    keyFingerprint: customState.keyFingerprint,
+    memberEnvelopes: customBundle.currentMemberEnvelopes.envelopes,
+    members: customBundle.currentProjection.map(({ userId }) => ({ userId })),
+    payloadCiphertext: customBundle.currentPayload.ciphertext,
+    prevStateHash: customState.stateHash,
+    principalId: input.groupId,
+    principalType: "group",
+    projection: customBundle.currentProjection,
+    signedAt: input.signedAt,
+    signerUserId: input.actor.userId,
+    signerUserKeyFingerprint: input.actor.fingerprint,
+    signingPrivateKey: input.actor.signing.signingPrivateKey,
+    version: customState.version + 1,
+  });
+  const nextGroupHead = {
+    keyEpoch: nextGroupPolicy.state.keyEpoch,
+    keyFingerprint: nextGroupPolicy.state.keyFingerprint,
+    principalId: input.groupId,
+    principalType: "group" as const,
+    stateHash: await computePrincipalStateHash(nextGroupPolicy.state),
+    version: nextGroupPolicy.state.version,
+  };
+  const currentHeads = await loadAuthoritativeOrganizationGroupHeads({
+    executor: db,
+    organizationId: input.org.organizationId,
+  });
+  const { organizationPolicy, previousOrganizationStateHash } =
+    await signDirectoryPolicySuccessor({
+      actor: input.actor,
+      groupHeads: currentHeads.map((head) =>
+        head.principalId === input.groupId ? nextGroupHead : head,
+      ),
+      organization: input.org,
+      signedAt: input.orgSignedAt,
+    });
+  return {
+    groupPolicy: await withGroupMembershipContainerMutations({
+      actor: input.actor,
+      currentPolicy: await loadVerifiedPrincipalPolicy(
+        db,
+        "group",
+        input.groupId,
+      ),
+      signedState: nextGroupPolicy,
+    }),
+    organizationPolicy,
+    previousGroupStateHash: customState.stateHash,
+    previousOrganizationStateHash,
+  };
 }

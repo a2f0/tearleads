@@ -34,7 +34,7 @@ export async function getPrincipalMemberEnvelopes(
         },
       ],
     },
-    knownCheckpoints,
+    { knownCheckpoints },
   );
   return {
     ...result,

@@ -1,4 +1,4 @@
-# Gate 3 Slice 5 (#3771): optional X-Tearleads-Known-Checkpoints header refinement on device-chain and principal/group policy routes (existing clients omit the header and are unaffected).
+# Gate 3 Slice 5 (#3771): optional X-Tearleads-Known-Checkpoints header refinement on device-chain and principal/group policy routes (existing clients omit the header and are unaffected). Remove these entries once main contains the updated contract.
 DELETE /organizations/{organizationId}/groups/{groupId}: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
 GET /auth/device-state/keys: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.
 GET /auth/device-states/{userId}: request refinement 'request.transparency-known-checkpoints-header' was added; existing clients were not rejected by it.

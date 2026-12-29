@@ -49,17 +49,40 @@ export function resolveRuntimeActiveTransparencyLogId(
     : runtime.transparencyLogId;
 }
 
+export interface TransparencyProofResolutionOptions {
+  readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
+  /**
+   * When `true`, the caller has already committed a database mutation before
+   * resolving its transparency proof. Any proof-resolution failure (including
+   * quarantined-leaf `409` or shape/limit `400`) is normalized to `503` so
+   * clients never mistake a post-commit proof error for a pre-commit refusal
+   * or lost concurrency race.
+   */
+  readonly postCommit?: boolean | undefined;
+}
+
+function normalizeProofErrorStatus(
+  status: 400 | 404 | 409 | 500 | 503,
+  postCommit: boolean,
+): 400 | 409 | 500 | 503 {
+  if (postCommit) {
+    return 503;
+  }
+  return status === 404 ? 503 : status;
+}
+
 /**
  * Resolves a deduplicated multi-log Gate 3 [`TransparencyProofEnvelope`] for
  * `leaves` when an active transparency log is configured. Maps missing/inactive
  * log `404`s to `503` so business routes reserve `404` exclusively for missing
- * domain resources.
+ * domain resources, and maps every failure to `503` when `postCommit: true`.
  */
 export async function resolveServiceTransparencyProof(
   runtime: ApiServiceRuntime,
   leaves: readonly CanonicalTransparencyLeaf[],
-  knownCheckpoints?: KnownTransparencyCheckpoints | undefined,
+  options: TransparencyProofResolutionOptions = {},
 ): Promise<TransparencyProofEnvelope | undefined> {
+  const { knownCheckpoints, postCommit = false } = options;
   const activeLogId = resolveRuntimeActiveTransparencyLogId(runtime);
   if (activeLogId === null || leaves.length === 0) {
     return undefined;
@@ -85,7 +108,7 @@ export async function resolveServiceTransparencyProof(
     if (error instanceof TransparencyLogError) {
       throw new TransparencyProofServiceError(
         error.message,
-        error.status === 404 ? 503 : error.status,
+        normalizeProofErrorStatus(error.status, postCommit),
         { cause: error },
       );
     }
@@ -161,11 +184,12 @@ export async function resolveUserDeviceStateTransparencyProof(
   runtime: ApiServiceRuntime,
   userId: string,
   versions: readonly number[],
-  knownCheckpoints?: KnownTransparencyCheckpoints | undefined,
+  options: TransparencyProofResolutionOptions = {},
 ): Promise<TransparencyProofEnvelope | undefined> {
   if (resolveRuntimeActiveTransparencyLogId(runtime) === null) {
     return undefined;
   }
+  const postCommit = options.postCommit ?? false;
   const uniqueVersions = [...new Set(versions)];
   if (uniqueVersions.length === 0) {
     return undefined;
@@ -190,7 +214,7 @@ export async function resolveUserDeviceStateTransparencyProof(
   if (rows.length < uniqueVersions.length) {
     throw new TransparencyProofServiceError(
       "Required user device state is unavailable for transparency proof",
-      409,
+      normalizeProofErrorStatus(409, postCommit),
     );
   }
   return resolveServiceTransparencyProof(
@@ -205,7 +229,7 @@ export async function resolveUserDeviceStateTransparencyProof(
         userId: row.userId,
       }),
     ),
-    knownCheckpoints,
+    options,
   );
 }
 
@@ -385,11 +409,12 @@ export async function resolvePrincipalPolicyTransparencyProof(
     readonly containerManifestHashes?: readonly string[] | undefined;
     readonly principalRefs: readonly PrincipalPolicyTransparencyRef[];
   },
-  knownCheckpoints?: KnownTransparencyCheckpoints | undefined,
+  options: TransparencyProofResolutionOptions = {},
 ): Promise<TransparencyProofEnvelope | undefined> {
   if (resolveRuntimeActiveTransparencyLogId(runtime) === null) {
     return undefined;
   }
+  const postCommit = options.postCommit ?? false;
   const refMap = new Map<string, PrincipalPolicyTransparencyRef>();
   for (const ref of input.principalRefs) {
     refMap.set(principalRefKey(ref), ref);
@@ -401,7 +426,7 @@ export async function resolvePrincipalPolicyTransparencyProof(
   // envelope and cap inline container manifests to the remaining budget so a
   // committed revocation never fails with 400 on first attempt or replay;
   // callers can verify any overflow manifests against the same signed
-  // checkpoint via GET /transparency/logs/{logId}/inclusion.
+  // checkpoint via GET /transparency/logs/{logId}/proofs/inclusion.
   const manifestBudget = Math.max(
     0,
     MAX_ENVELOPE_REQUIRED_LEAVES - uniqueRefs.length,
@@ -412,13 +437,22 @@ export async function resolvePrincipalPolicyTransparencyProof(
   if (uniqueRefs.length === 0 && uniqueManifestHashes.length === 0) {
     return undefined;
   }
-  const [policyLeaves, manifestLeaves] = await Promise.all([
-    loadPrincipalPolicyLeaves(runtime.db, uniqueRefs),
-    loadAccessManifestLeavesByHash(runtime.db, uniqueManifestHashes),
-  ]);
-  return resolveServiceTransparencyProof(
-    runtime,
-    [...policyLeaves, ...manifestLeaves],
-    knownCheckpoints,
-  );
+  try {
+    const [policyLeaves, manifestLeaves] = await Promise.all([
+      loadPrincipalPolicyLeaves(runtime.db, uniqueRefs),
+      loadAccessManifestLeavesByHash(runtime.db, uniqueManifestHashes),
+    ]);
+    return await resolveServiceTransparencyProof(
+      runtime,
+      [...policyLeaves, ...manifestLeaves],
+      options,
+    );
+  } catch (error) {
+    if (error instanceof TransparencyProofServiceError && postCommit) {
+      throw new TransparencyProofServiceError(error.message, 503, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
 }

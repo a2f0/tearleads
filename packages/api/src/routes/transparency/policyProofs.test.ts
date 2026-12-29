@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import { computePrincipalStateHash } from "@tearleads/crypto";
 import type {
   CommitOrganizationGroupPolicyResponse,
   CreateOrganizationGroupResponse,
@@ -17,28 +15,18 @@ import {
   addMemberGroupUser,
   removeMemberGroupUser,
 } from "../../../test/helpers/organizationMember";
-import { withGroupMembershipContainerMutations } from "../../../test/helpers/organizationMembershipGrants";
+import { buildOrganizationGroupDeletionRequest } from "../../../test/helpers/principalPolicy";
+import { loadDefaultOrganization } from "../../../test/helpers/principals/compoundPolicyFixtures";
 import {
-  buildOrganizationGroupDeletionRequest,
-  loadVerifiedPrincipalPolicy,
-} from "../../../test/helpers/principalPolicy";
-import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
-import {
-  loadDefaultOrganization,
-  signDirectoryPolicySuccessor,
-} from "../../../test/helpers/principals/compoundPolicyFixtures";
-import {
+  buildCustomGroupPolicyCommitBody,
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,
   transparencyAuthHeaders,
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
-import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
-import { loadAuthoritativeOrganizationGroupHeads } from "../../workflows/organizations/organizationGroupDirectoryValidation";
-import { getPrincipalPolicyForStateWithExecutor } from "../../workflows/principals/getCurrentPrincipalPolicy";
 import { witnessCurrentFrontierForTest } from "../../workflows/transparency/sequencerWitness.testFixtures";
 
 describe("Gate 3 Slice 5 principal and organization policy transparencyProof serving", () => {
@@ -150,69 +138,17 @@ describe("Gate 3 Slice 5 principal and organization policy transparencyProof ser
     expect(bCreate.clientConsistencyProof.length).toBeGreaterThan(0);
 
     // 4. PUT /organizations/:orgId/groups/:groupId/policy-commit (group v2 + org v3).
-    const customState = await getCurrentPrincipalState("group", groupId, db);
-    invariant(customState, "expected custom group state");
-    const customBundle = await getPrincipalPolicyForStateWithExecutor(
-      db,
-      customState,
-    );
-    const nextGroupPolicy = await signPrincipalStateBundle({
-      encapsulationPublicKey: customState.encapsulationPublicKey,
-      externalAuthority: null,
-      grants: customBundle.currentGrants,
-      keyEpoch: customState.keyEpoch,
-      keyFingerprint: customState.keyFingerprint,
-      memberEnvelopes: customBundle.currentMemberEnvelopes.envelopes,
-      members: customBundle.currentProjection.map(({ userId }) => ({ userId })),
-      payloadCiphertext: customBundle.currentPayload.ciphertext,
-      prevStateHash: customState.stateHash,
-      principalId: groupId,
-      principalType: "group",
-      projection: customBundle.currentProjection,
+    const commitPolBody = await buildCustomGroupPolicyCommitBody({
+      actor: alice,
+      groupId,
+      org,
+      orgSignedAt: "2026-12-29T13:06:01.000Z",
       signedAt: "2026-12-29T13:06:00.000Z",
-      signerUserId: alice.userId,
-      signerUserKeyFingerprint: alice.fingerprint,
-      signingPrivateKey: alice.signing.signingPrivateKey,
-      version: customState.version + 1,
     });
-    const nextGroupHead = {
-      keyEpoch: nextGroupPolicy.state.keyEpoch,
-      keyFingerprint: nextGroupPolicy.state.keyFingerprint,
-      principalId: groupId,
-      principalType: "group" as const,
-      stateHash: await computePrincipalStateHash(nextGroupPolicy.state),
-      version: nextGroupPolicy.state.version,
-    };
-    const currentHeads = await loadAuthoritativeOrganizationGroupHeads({
-      executor: db,
-      organizationId: org.organizationId,
-    });
-    const { organizationPolicy, previousOrganizationStateHash } =
-      await signDirectoryPolicySuccessor({
-        actor: alice,
-        groupHeads: currentHeads.map((head) =>
-          head.principalId === groupId ? nextGroupHead : head,
-        ),
-        organization: org,
-        signedAt: "2026-12-29T13:06:01.000Z",
-      });
     const commitPolRes = await app.request(
       `/organizations/${org.organizationId}/groups/${groupId}/policy-commit`,
       {
-        body: JSON.stringify({
-          groupPolicy: await withGroupMembershipContainerMutations({
-            actor: alice,
-            currentPolicy: await loadVerifiedPrincipalPolicy(
-              db,
-              "group",
-              groupId,
-            ),
-            signedState: nextGroupPolicy,
-          }),
-          organizationPolicy,
-          previousGroupStateHash: customState.stateHash,
-          previousOrganizationStateHash,
-        }),
+        body: JSON.stringify(commitPolBody),
         headers: transparencyAuthHeaders(alice.token, pinned, true),
         method: "PUT",
       },

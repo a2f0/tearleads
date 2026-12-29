@@ -39,7 +39,7 @@ export async function getOrganizationPolicyHistory(
   const transparencyProof = await resolvePrincipalPolicyTransparencyProof(
     runtime,
     { principalRefs },
-    knownCheckpoints,
+    { knownCheckpoints },
   );
   return {
     ...result,

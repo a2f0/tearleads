@@ -49,7 +49,7 @@ export async function attachCommitOrganizationGroupPolicyTransparencyProof(
   const transparencyProof = await resolvePrincipalPolicyTransparencyProof(
     runtime,
     { containerManifestHashes, principalRefs },
-    knownCheckpoints,
+    { knownCheckpoints, postCommit: true },
   );
   if (transparencyProof === undefined) {
     return policy;

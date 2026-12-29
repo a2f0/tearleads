@@ -33,7 +33,7 @@ export async function getCurrentPrincipalPolicy(
   const transparencyProof = await resolvePrincipalPolicyTransparencyProof(
     runtime,
     { principalRefs },
-    knownCheckpoints,
+    { knownCheckpoints },
   );
   return {
     ...result,

@@ -35,7 +35,7 @@ export async function getProjectionPolicyHistory(
         ...page.previousStates.map((entry) => entry.state),
       ],
     },
-    knownCheckpoints,
+    { knownCheckpoints },
   );
   return {
     ...page,

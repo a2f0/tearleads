@@ -197,7 +197,7 @@ export async function createOrganizationGroup(
       ),
       principalRefs,
     },
-    knownCheckpoints,
+    { knownCheckpoints, postCommit: true },
   );
   return {
     ...result,
@@ -230,7 +230,7 @@ export async function deleteOrganizationGroup(
       ),
       principalRefs: [result.organizationPolicy.head],
     },
-    knownCheckpoints,
+    { knownCheckpoints, postCommit: true },
   );
   return {
     ...result,

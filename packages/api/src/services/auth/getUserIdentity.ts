@@ -78,7 +78,7 @@ export async function getUserIdentity(
         userId: user.popUserId,
       },
     ],
-    options.knownCheckpoints,
+    { knownCheckpoints: options.knownCheckpoints },
   );
 
   return {

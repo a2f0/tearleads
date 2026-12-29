@@ -264,7 +264,7 @@ export async function commitUserDeviceState(
     runtime,
     caller.userId,
     [head.version],
-    knownCheckpoints,
+    { knownCheckpoints, postCommit: true },
   );
   return {
     head,
@@ -293,7 +293,7 @@ export async function getUserDeviceChain(
     runtime,
     userId,
     versions,
-    knownCheckpoints,
+    { knownCheckpoints },
   );
   return {
     ...page,
@@ -314,7 +314,7 @@ export async function getUserDeviceKeys(
     runtime,
     userId,
     [keys.head.version],
-    knownCheckpoints,
+    { knownCheckpoints },
   );
   return {
     ...keys,
