@@ -167,6 +167,15 @@ function resolveContainerRules(
   return null;
 }
 
+// A system folder carries a systemSlot even before its rules load; treat an
+// unresolved system slot as restricted rather than as an ordinary user folder.
+function isUnresolvedSystemContainer(
+  container: ContainerRulesNode | undefined,
+  rules: UserSystemContainerRules | null,
+): boolean {
+  return container?.systemSlot != null && rules === null;
+}
+
 export function hasContainerRules(
   context: ExplorerContainerRulesContext,
   container: ContainerRulesNode | undefined,
@@ -267,10 +276,13 @@ export function canCreateChildContainerByRules(
   context: ExplorerContainerRulesContext,
   container: ContainerRulesNode | undefined,
 ): boolean {
-  return allowedByContainerRule(
-    context,
-    container,
-    "protectFromChildContainerCreation",
+  if (!canWriteContainerNode(container)) {
+    return false;
+  }
+  const rules = resolveContainerRules(context, container);
+  return (
+    !isUnresolvedSystemContainer(container, rules) &&
+    rules?.protectFromChildContainerCreation !== true
   );
 }
 
@@ -403,13 +415,16 @@ export function canAddDocumentToContainerByRules(
   destinationContainer: ContainerRulesNode | undefined,
   document: Pick<DocumentSummary, "documentKind"> | undefined,
 ): boolean {
-  const acceptedDocumentKinds =
-    resolveContainerRules(context, destinationContainer)
-      ?.acceptedDocumentKinds ?? null;
   if (!canWriteContainerNode(destinationContainer)) {
     return false;
   }
 
+  const rules = resolveContainerRules(context, destinationContainer);
+  if (isUnresolvedSystemContainer(destinationContainer, rules)) {
+    return false;
+  }
+
+  const acceptedDocumentKinds = rules?.acceptedDocumentKinds ?? null;
   if (acceptedDocumentKinds === null) {
     return true;
   }

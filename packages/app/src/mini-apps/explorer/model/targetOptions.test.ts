@@ -429,3 +429,61 @@ test("recovery is never a container, document move, or link target", () => {
   expect(documentMoveTargetIds).not.toContain(EXPLORER_ORPHANED_DOCUMENTS_ID);
   expect(documentLinkTargetIds).not.toContain(EXPLORER_ORPHANED_DOCUMENTS_ID);
 });
+
+test("system-slotted folders whose rules are unresolved are excluded from link, move, and folder-move targets", () => {
+  const unresolvedRulesContext = createExplorerContainerRulesContext({
+    contactsContainerId: null,
+    contactsSystemSlot: null,
+    currentOrganizationId: "org-1",
+    selfContactIdentity,
+    trashSystemSlot: null,
+  });
+  const photo = documentSummary({
+    containerId: "user-container",
+    documentKind: "file",
+    id: "photo-doc",
+  });
+  const contact = documentSummary({
+    containerId: "user-container",
+    documentKind: "contact",
+    id: "contact-doc",
+  });
+
+  const photoLinkIds = linkTargets(
+    nodes,
+    [photo],
+    photo.id,
+    ["user-container"],
+    unresolvedRulesContext,
+  ).map((option) => option.id);
+  const contactLinkIds = linkTargets(
+    nodes,
+    [contact],
+    contact.id,
+    ["user-container"],
+    unresolvedRulesContext,
+  ).map((option) => option.id);
+  const photoMoveIds = moveTargets(
+    nodes,
+    [photo],
+    photo.id,
+    unresolvedRulesContext,
+  ).map((option) => option.id);
+  const folderMoveIds = getMoveTargetOptions(
+    nodes,
+    "user-container",
+    createExplorerTargetLookups(nodes, [photo]),
+    unresolvedRulesContext,
+  ).map((option) => option.id);
+
+  expect(photoLinkIds).not.toContain(CONTACTS_CONTAINER_ID);
+  expect(photoLinkIds).not.toContain(TRASH_CONTAINER_ID);
+  expect(photoLinkIds).toContain("root-container");
+  expect(contactLinkIds).not.toContain(CONTACTS_CONTAINER_ID);
+  expect(photoMoveIds).not.toContain(CONTACTS_CONTAINER_ID);
+  expect(photoMoveIds).not.toContain(TRASH_CONTAINER_ID);
+  expect(photoMoveIds).toContain("root-container");
+  expect(folderMoveIds).not.toContain(CONTACTS_CONTAINER_ID);
+  expect(folderMoveIds).not.toContain(TRASH_CONTAINER_ID);
+  expect(folderMoveIds).toContain("root-container");
+});

@@ -109,8 +109,8 @@ function failContainerItemWindowLoad(
 
 interface ExplorerContainerItemWindowParams {
   accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
-  // The current container nodes; its reference changes whenever the container
-  // tree is rebuilt, which is used purely as a refetch signal (not read).
+  // The current visible container nodes; used to detect child-tree changes and
+  // mirror visible Contacts slots before user slots finish loading.
   containerNodes: ReadonlyArray<ContainerNode>;
   currentOrganizationId: string | null | undefined;
   documentListRevision: number;
@@ -125,14 +125,30 @@ interface ExplorerContainerItemWindowParams {
 
 function serializeVisibleSlots(
   visibleSystemSlots: ReadonlySet<string>,
-  organizationId: string,
+  containerNodes: ReadonlyArray<ContainerNode>,
+  selectedNode: Pick<ContainerNode, "id" | "organizationId">,
   currentOrganizationId: string | null | undefined,
 ): string {
   const slots = new Set(visibleSystemSlots);
-  if (organizationId && organizationId !== currentOrganizationId) {
-    if (currentOrganizationId)
+  const { organizationId } = selectedNode;
+  if (organizationId) {
+    if (currentOrganizationId && organizationId !== currentOrganizationId) {
       slots.delete(deriveOrganizationTrashSystemSlot(currentOrganizationId));
+    }
     slots.add(deriveOrganizationTrashSystemSlot(organizationId));
+  }
+  // Mirror getVisibleExplorerNodes before user system slots resolve so root
+  // listings do not hide Contacts while the sidebar tree already shows it.
+  if (visibleSystemSlots.size === 0) {
+    for (const node of containerNodes) {
+      if (
+        node.parentId === selectedNode.id &&
+        node.systemSlot &&
+        node.name === CONTACTS_CONTAINER_NAME
+      ) {
+        slots.add(node.systemSlot);
+      }
+    }
   }
   return Array.from(slots).sort().join("\u0000");
 }
@@ -210,7 +226,8 @@ export function useExplorerContainerItemWindow(
   );
   const serializedSystemSlots = serializeVisibleSlots(
     params.visibleSystemSlots,
-    selectedNode.organizationId,
+    containerNodes,
+    selectedNode,
     params.currentOrganizationId,
   );
   const childContainerSignature = useMemo(
