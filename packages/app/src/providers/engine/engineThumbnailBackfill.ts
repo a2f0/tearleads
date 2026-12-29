@@ -308,12 +308,19 @@ export function bindEngineThumbnails(
     unheldKeys.clear();
     scheduler.scheduleDrain();
   });
+  const unsubStaleEvictions = thumbnails.subscribeStaleEvictions(
+    (storageKey) => {
+      unheldKeys.delete(storageKey);
+      scheduler.scheduleDrain();
+    },
+  );
   const unbindBackend = thumbnailsFacade.bindBackend(databaseKey, backend);
 
   return () => {
     disposed = true;
     scheduler.clearAll();
     unsubChanges();
+    unsubStaleEvictions();
     unbindBackend();
   };
 }
