@@ -8,7 +8,14 @@ used. For how they fit together see [keying-design.md](./keying-design.md) and
 Public-key operations in the application E2EE / keying protocol are post-quantum
 only (NIST FIPS 203 / 204): no X25519, Ed25519, RSA, ECDH, or NaCl. This covers
 the client and API keying path, not deployment tooling, which uses conventional
-SSH host keys (Ed25519, and RSA/ECDSA in the Terraform stacks).
+SSH host keys (Ed25519, and RSA/ECDSA in the Terraform stacks). One narrowly
+scoped protocol-boundary exception is accepted (not yet implemented) in the
+[transparency architecture ADR](./keying-design/transparency-adr.md): Option A
+uses auxiliary Ed25519 C2SP `signed-note` and `cosignature/v1` signatures
+strictly to interoperate with stock external hash-only C2SP witnesses, while
+authoritative log checkpoints, E2EE confidentiality, and all keying/manifest
+signatures remain ML-KEM-1024 / ML-DSA-87 (and Option B organization-operated
+witnesses use ML-DSA-87).
 
 ## Primitives
 

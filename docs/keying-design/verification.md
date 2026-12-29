@@ -5,8 +5,12 @@ Part of the [keying design](../keying-design.md).
 ## Transparency And Checkpointing
 
 Signed manifests prevent unauthorized mutation but do not alone prove
-latest-state freshness. The protocol uses local monotonic checkpoints first,
-with an optional transparency log for cross-client append-only proofs.
+latest-state freshness. The protocol currently relies on local monotonic
+checkpoints, with a mandatory transparency log and witness verification
+accepted in the [transparency architecture ADR](./transparency-adr.md) (not
+yet implemented; tracked in
+[#3771](https://github.com/a2f0/tearleads/issues/3771)). Once Gate 3 ships,
+proof verification is required and fails closed on online key-seeding reads.
 
 Minimum:
 
@@ -35,12 +39,18 @@ Verifier rules are fail-closed:
 - a user's device chain and a group's policy are compared right before a key is
  wrapped for them, and a policy right before the next one is signed.
 
-Stronger, as optional hardening:
+Accepted transparency architecture (mandatory once Gate 3 of
+[#3771](https://github.com/a2f0/tearleads/issues/3771) ships; see
+[transparency-adr.md](./transparency-adr.md)):
 
-- append identity states, principal policy heads, and object manifest heads to
- an append-only Merkle log;
-- return inclusion and consistency proofs with API responses;
-- let clients gossip or compare signed tree heads across devices.
+- append root identity proofs of possession, user device-state heads, principal
+  policy heads, object manifest heads, document content-key bundles, attachment
+  binding events, and client-signed purge proofs to an append-only RFC 9162
+  Merkle log;
+- return deduplicated inclusion, witness consistency, and client consistency
+  proofs with API responses;
+- verify pinned external witness cosignatures and let clients optionally gossip
+  checkpoints across devices.
 
 The shared verifier's transparency primitives use signed tree heads plus compact
 Merkle proofs. Identity state heads, principal policy heads, and access manifest

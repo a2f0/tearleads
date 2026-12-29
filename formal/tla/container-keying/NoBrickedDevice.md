@@ -189,8 +189,10 @@ is the documented residual a revoked ancestor member keeps until the next
 legitimate event on the descendant. A device that accepts such a head holds a
 branch the model does not track, so it takes no further step. Detecting that
 split view requires transparency witnessing, not a refusal rule; the system
-does not implement witnessing
-([#2186](https://github.com/a2f0/tearleads/issues/2186)). Signatures,
+does not yet ship live witnessing
+([#3771](https://github.com/a2f0/tearleads/issues/3771),
+[transparency architecture ADR](../../../docs/keying-design/transparency-adr.md)).
+Signatures,
 hashes, the grant algebra, and the checkpoint persistence are outside the
 abstraction. The model serves a policy projection as one atomic tuple, where
 production makes separate reads (the organization, its Admins group, the

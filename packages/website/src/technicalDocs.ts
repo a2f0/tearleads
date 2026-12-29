@@ -176,6 +176,12 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
       "Transparency, checkpoints, client verification, and attack outcomes.",
     ],
     [
+      "transparency-adr",
+      "docs/keying-design/transparency-adr.md",
+      "Keying design: transparency architecture ADR",
+      "Accepted Option A transparency log architecture, forward-compatible checkpoint format, witnessing, and Rust client-engine alignment.",
+    ],
+    [
       "storage-and-scaling",
       "docs/keying-design/storage-and-scaling.md",
       "Keying design: storage and scaling",

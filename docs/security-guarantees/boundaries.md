@@ -226,6 +226,9 @@ that a newer log view extends a previous pinned tree head. They do not, by
 themselves, prevent withholding or first-contact split views: a client with no
 prior tree head, witness, gossip peer, or external checkpoint can still be
 shown a self-consistent signed log view differing from another client's view.
+The accepted (not yet implemented) witness-backed transparency log architecture
+is specified in the
+[transparency architecture ADR](../keying-design/transparency-adr.md).
 
 ### Availability Is Out Of Scope
 
@@ -467,7 +470,9 @@ Every API response and app workflow that drives encryption should require the
 signed manifest, verified referenced principal policies, local checkpoint
 comparison, and derived target hash before encrypting or decrypting.
 
-Clients do not persist transparency tree heads. Split-view resistance beyond
-the local monotonic checkpoints requires comparing signed tree heads through
-device sync, gossip, witnesses, or an independently auditable checkpoint
-stream.
+Clients do not yet persist transparency tree heads. Split-view resistance
+beyond the local monotonic checkpoints is accepted (not yet implemented) in the
+[transparency architecture ADR](../keying-design/transparency-adr.md)
+([#3771](https://github.com/a2f0/tearleads/issues/3771)), using a witnessed
+RFC 9162 log, durable per-`logId` client checkpoints, and optional cross-device
+checkpoint gossip.

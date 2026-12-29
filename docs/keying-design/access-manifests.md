@@ -120,7 +120,9 @@ Clients verify:
 - cross-object dependencies, such as parent container, linked container, or
  active attachment binding heads;
 - monotonic local checkpoint rules;
-- optional transparency inclusion and consistency proofs.
+- transparency inclusion and consistency proofs (accepted as mandatory once
+  Gate 3 of [#3771](https://github.com/a2f0/tearleads/issues/3771) ships; see
+  [transparency-adr.md](./transparency-adr.md)).
 
 This turns "the API returned a self-consistent grant view" into "the API
 returned a verifiable signed state transition."

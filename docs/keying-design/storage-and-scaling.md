@@ -116,8 +116,10 @@ Deployment boundaries:
  workflows that bypass them are outside the protocol guarantee.
 2. Offline structural creation depends on signed local intents until the server
  accepts authoritative manifests and KEK targets.
-3. Transparency log inclusion and consistency proofs are optional hardening
- around the core signed-state protocol.
+3. Transparency log inclusion and consistency proofs are not yet live; once
+   the accepted [transparency architecture ADR](./transparency-adr.md) ships
+   ([#3771](https://github.com/a2f0/tearleads/issues/3771)), proof verification
+   becomes mandatory and fails closed on online key-seeding reads.
 4. First-contact identity trust depends on identity links exchanged out of
  band, invitations, key transparency, or another external trust root.
 
