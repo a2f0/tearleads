@@ -3,17 +3,11 @@ import type {
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
 import {
-  blobContentMetadataHash,
   readKeyingCanonicalJson,
   verifyAttachmentBindingEvent,
-  verifyWriteHeader,
 } from "@tearleads/crypto";
-import { listBlobContentWriteHeaders } from "../../../access/read/blobContentKeyStore";
 import { storeVerifiedAttachmentBindingInTransaction } from "../../../access/write/attachmentBindingStore";
-import {
-  storeBlobContentKeyBundleInTransaction,
-  storeBlobContentWriteHeader,
-} from "../../../access/write/blobContentKeyStore";
+import { storeBlobContentKeyBundleInTransaction } from "../../../access/write/blobContentKeyStore";
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
 import type { ParsedDocumentVersionFrontier } from "../../../documents/documentUpdateStore";
 import { appendAttachmentBindDocumentSync } from "../../documents/mutations";
@@ -29,6 +23,10 @@ import {
   verifyAttachmentAuthorizationProof,
 } from "./authorization";
 import { bindRequestSigners } from "./bindRequestSigners";
+import {
+  requireBlobWriteHeader,
+  verifyAndStoreStagedBlobWriteHeader,
+} from "./bindWriteHeader";
 import { registerAttachmentBlobs } from "./blobAuditRegistry";
 import { lockBlobMutationRows } from "./blobMutationLocks";
 import {
@@ -44,14 +42,7 @@ import {
   requireSingleActiveAttachmentBindingForSlot,
   reviveBlobIfDereferenced,
 } from "./persistence";
-import {
-  type ResolvedBlobKekTargets,
-  readWriteHeader,
-  toBindResponse,
-  toBlobWriteAuthorization,
-  toStoredContentKeyBundleInput,
-  verifiedBlobKekTargetsFromResolved,
-} from "./records";
+import { toBindResponse, toStoredContentKeyBundleInput } from "./records";
 import {
   type BindBlobAttachmentInput,
   type BindBlobAttachmentWorkflowResult,
@@ -59,115 +50,6 @@ import {
   BlobMutationError,
   type PrevalidatedMultipartBlobStage,
 } from "./types";
-
-async function verifyAndStoreStagedBlobWriteHeader(input: {
-  readonly blobId: string;
-  readonly blobKekTargets: ResolvedBlobKekTargets;
-  readonly proof: AttachmentAuthorizationProof;
-  readonly request: BindBlobAttachmentInput["request"];
-  readonly signingPublicKey: Uint8Array;
-  readonly stagedBlob: Pick<
-    PrevalidatedMultipartBlobStage,
-    "sha256" | "envelopeHeader"
-  > | null;
-  readonly userId: string;
-  readonly executor: DatabaseTransaction;
-}): Promise<string | undefined> {
-  if (!input.request.stagedBlob) {
-    return undefined;
-  }
-  if (!input.stagedBlob) {
-    throw new BlobMutationError("Blob stage is required", 400);
-  }
-
-  const header = readWriteHeader(
-    input.request.stagedBlob.writeHeader,
-    "Blob write header",
-  );
-  if (
-    header.writerUserId !== input.userId ||
-    header.contentKeyEpoch !== input.request.contentKeyBundle.contentKeyEpoch ||
-    header.contentRecordId !== input.blobId
-  ) {
-    throw new BlobMutationError(
-      "Blob write header does not match request",
-      400,
-    );
-  }
-  if (header.ciphertextHash !== input.stagedBlob.sha256) {
-    throw new BlobMutationError(
-      "Blob write header ciphertext hash does not match staged bytes",
-      409,
-    );
-  }
-
-  const verified = await verifyWriteHeader({
-    blobAuthorization: {
-      authorizingContainerPaths: input.proof.authorizingContainerPaths,
-      blobKekTargets: verifiedBlobKekTargetsFromResolved(input.blobKekTargets),
-      principalPolicies: input.proof.principalPolicies,
-    },
-    expectedAccessManifestHash: input.blobKekTargets.blobAccessManifestHash,
-    expectedObject: {
-      objectKind: "blob",
-      objectId: input.blobId,
-      organizationId: input.blobKekTargets.organizationId,
-    },
-    expectedTargetHash: input.blobKekTargets.blobKeyTargetHash,
-    header,
-    writerPublicKey: input.signingPublicKey,
-  });
-  if (!verified.ok) {
-    throw verified.error;
-  }
-
-  const envelope = input.stagedBlob.envelopeHeader;
-  if (
-    envelope.blobId !== header.objectId ||
-    envelope.contentKeyEpoch !== header.contentKeyEpoch ||
-    envelope.contentRecordId !== header.contentRecordId ||
-    envelope.metadataHash !== header.metadataHash ||
-    envelope.nonceDomainHash !== header.nonceDomainHash
-  ) {
-    throw new BlobMutationError(
-      "Blob encrypted envelope does not match its signed write header",
-      400,
-    );
-  }
-
-  if (envelope.metadataHash !== (await blobContentMetadataHash(envelope))) {
-    throw new BlobMutationError(
-      "Blob encrypted envelope metadata hash is invalid",
-      400,
-    );
-  }
-
-  await storeBlobContentWriteHeader(
-    {
-      authorization: toBlobWriteAuthorization(input.blobKekTargets),
-      blobId: input.blobId,
-      header: verified.value.header,
-      headerHash: verified.value.headerHash,
-      recordId: input.blobId,
-    },
-    input.executor,
-  );
-
-  return verified.value.headerHash;
-}
-
-async function requireBlobWriteHeader(
-  blobId: string,
-  executor: DatabaseTransaction,
-) {
-  const stored = (await listBlobContentWriteHeaders([blobId], executor)).get(
-    blobId,
-  );
-  if (!stored) {
-    throw new BlobMutationError("Blob write header is missing", 409);
-  }
-  return stored;
-}
 
 async function verifyBindEvent(input: {
   readonly activeBinding: Awaited<
@@ -318,14 +200,8 @@ async function appendCarriedSyncAndFinalizeBind(input: {
   readonly proof: AttachmentAuthorizationProof;
   readonly signingPublicKey: Uint8Array;
   readonly tx: DatabaseTransaction;
-  readonly verifiedBinding: Awaited<ReturnType<typeof verifyBindEvent>>;
 }): Promise<readonly string[] | null> {
   const { documentId, organizationId } = input.proof.documentManifest.state;
-  await enqueueAttachmentBindTransparencyLeaf(input.tx, {
-    activeBinding: input.activeBinding,
-    organizationId,
-    verifiedBinding: input.verifiedBinding,
-  });
   const carriedSync = input.bindInput.request.documentSync
     ? await appendAttachmentBindDocumentSync({
         documentId,
@@ -348,6 +224,34 @@ async function appendCarriedSyncAndFinalizeBind(input: {
     skipTargetsTouch: (carriedSync?.insertedUpdateIds.length ?? 0) > 0,
   });
   return carriedSync?.acceptedOutgoingUpdateIds ?? null;
+}
+
+async function promoteOrVerifyBindBlob(input: {
+  readonly bindInput: BindBlobAttachmentInput & {
+    readonly prevalidatedMultipartStage: PrevalidatedMultipartBlobStage | null;
+  };
+  readonly organizationId: string;
+  readonly tx: DatabaseTransaction;
+}) {
+  const stagedBlob = await promoteStagedBlobIfPresent({
+    blobId: input.bindInput.blobId,
+    executor: input.tx,
+    expectedOrganizationId: input.organizationId,
+    prevalidatedMultipartStage: input.bindInput.prevalidatedMultipartStage,
+    request: input.bindInput.request,
+    userId: input.bindInput.userId,
+  });
+  if (!input.bindInput.request.stagedBlob) {
+    // An absent blob cannot be row-locked during the earlier authorization
+    // checks. ensureBlobExists above has now locked the row, so repeat the
+    // ownership check in case another organization created it in that window.
+    await assertStoredBlobOrganizationMatches({
+      blobId: input.bindInput.blobId,
+      executor: input.tx,
+      expectedOrganizationId: input.organizationId,
+    });
+  }
+  return stagedBlob;
 }
 
 async function bindBlobAttachmentTransaction(
@@ -385,42 +289,39 @@ async function bindBlobAttachmentTransaction(
     rejectForeignUncommittedPeersForUserId: input.userId,
     version: input.documentVersion,
   });
-  const stagedBlob = await promoteStagedBlobIfPresent({
-    blobId: input.blobId,
-    executor: tx,
-    expectedOrganizationId: proof.documentManifest.state.organizationId,
-    prevalidatedMultipartStage: input.prevalidatedMultipartStage,
-    request: input.request,
-    userId: input.userId,
+  const stagedBlob = await promoteOrVerifyBindBlob({
+    bindInput: input,
+    organizationId: proof.documentManifest.state.organizationId,
+    tx,
   });
-  if (!input.request.stagedBlob) {
-    // An absent blob cannot be row-locked during the earlier authorization
-    // checks. ensureBlobExists above has now locked the row, so repeat the
-    // ownership check in case another organization created it in that window.
-    await assertStoredBlobOrganizationMatches({
-      blobId: input.blobId,
-      executor: tx,
-      expectedOrganizationId: proof.documentManifest.state.organizationId,
-    });
-  }
   await detachActiveSlotBinding({ activeBinding, executor: tx });
   await storeVerifiedAttachmentBindingInTransaction(verifiedBinding, tx, {
     bindDocumentVersion: input.documentVersion.frontierJson,
   });
+  await enqueueAttachmentBindTransparencyLeaf(tx, {
+    activeBinding,
+    organizationId: proof.documentManifest.state.organizationId,
+    verifiedBinding,
+  });
+  // The blob now has an active binding again; clear any prior purge soft-delete
+  // so the GC sweep does not reclaim a blob this bind just re-referenced.
   await reviveBlobIfDereferenced({ blobId: input.blobId, executor: tx });
   const contentKeyBundle = await storeBindingKeys(input, verifiedBinding, tx);
   const { currentTargets } = contentKeyBundle;
-  const writeHeaderHash =
-    (await verifyAndStoreStagedBlobWriteHeader({
-      blobId: input.blobId,
-      blobKekTargets: currentTargets,
-      executor: tx,
-      proof,
-      request: input.request,
-      signingPublicKey,
-      stagedBlob,
-      userId: input.userId,
-    })) ?? (await requireBlobWriteHeader(input.blobId, tx)).headerHash;
+  const writeHeaderHash = await verifyAndStoreStagedBlobWriteHeader({
+    blobId: input.blobId,
+    blobKekTargets: currentTargets,
+    executor: tx,
+    proof,
+    request: input.request,
+    signingPublicKey,
+    stagedBlob,
+    userId: input.userId,
+  });
+  // Intentional verification flag day: a legacy blob without a persisted
+  // signed write header cannot be re-bound because the receiving client would
+  // have no independent proof of who wrote its ciphertext.
+  const storedWriteHeader = await requireBlobWriteHeader(input.blobId, tx);
   await registerAttachmentBlobs({
     blobIds: [verifiedBinding.blobId, activeBinding?.blobId ?? null],
     executor: tx,
@@ -434,7 +335,6 @@ async function bindBlobAttachmentTransaction(
     proof,
     signingPublicKey,
     tx,
-    verifiedBinding,
   });
   return {
     acceptedOutgoingUpdateIds,
@@ -446,7 +346,7 @@ async function bindBlobAttachmentTransaction(
       blobId: input.blobId,
       contentKeyBundle,
       currentTargets,
-      writeHeaderHash,
+      writeHeaderHash: writeHeaderHash ?? storedWriteHeader.headerHash,
     }),
   };
 }

@@ -30,6 +30,7 @@ export async function getUserIdentity(
       popSignature: userRootIdentityPops.signature,
       popSignedAt: userRootIdentityPops.signedAt,
       popSuite: userRootIdentityPops.suite,
+      popUserId: userRootIdentityPops.userId,
       popVersion: userRootIdentityPops.version,
       signingPublicKey: users.signingPublicKey,
       signingKeyFingerprint: users.fingerprint,
@@ -50,7 +51,8 @@ export async function getUserIdentity(
     user.popRootRecoveryKeyFingerprint !== null &&
     user.popIdentityBundleFingerprint !== null &&
     user.popSignedAt !== null &&
-    user.popSignature !== null
+    user.popSignature !== null &&
+    user.popUserId !== null
       ? {
           identityBundleFingerprint: user.popIdentityBundleFingerprint,
           identityTrustDomain: user.popIdentityTrustDomain,
@@ -59,7 +61,7 @@ export async function getUserIdentity(
           signature: user.popSignature,
           signedAt: user.popSignedAt,
           suite: "ml-dsa87-root-identity-pop-v1" as const,
-          userId,
+          userId: user.popUserId,
           version: 1 as const,
         }
       : undefined;

@@ -39,6 +39,7 @@ const baseConfig = {
         // Spawned live Hono + PGlite + WebSocket parity server for Rust host tests.
         "test/helpers/rustLiveApiParityServer.ts",
         "scripts/blobGc.ts",
+        "scripts/ensureTransparencyLog.ts",
         "scripts/stripeSeatSync.ts",
         "scripts/workerDefines.ts",
       ],
@@ -282,6 +283,7 @@ const productionConfig = {
         // Published by scripts/deployApiMaintenance.sh from its own config.
         "src/worker/maintenanceModeWorker.ts!",
         "scripts/blobGc.ts!",
+        "scripts/ensureTransparencyLog.ts!",
         "scripts/stripeSeatSync.ts!",
         "scripts/workerDefines.ts!",
       ],

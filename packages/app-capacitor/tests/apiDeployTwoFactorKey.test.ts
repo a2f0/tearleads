@@ -117,3 +117,72 @@ test("TRANSPARENCY_ACTIVE_LOG_ID without matching signing config stops before mi
   expect(run.stderr).toContain("TRANSPARENCY_ACTIVE_LOG_ID");
   expect(run.calls).toEqual([]);
 });
+
+test("configured active transparency log runs provisioning after migrations and before secret sync", async () => {
+  const seed = Buffer.alloc(32, 0x33).toString("base64");
+  const logId = "transparency.tearleads.com/v1/staging";
+  const run = await deployFixture({
+    TRANSPARENCY_ACTIVE_LOG_ID: logId,
+    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([
+      { logId, mlDsa87SeedBase64: seed },
+    ]),
+  });
+  expect(run.exitCode, run.stderr).toBe(0);
+  const migrateIndex = run.calls.findIndex((c) => c.startsWith("migrate|"));
+  const ensureIndex = run.calls.indexOf(
+    `ensure-transparency-log|fixture.pg.psdb.cloud|5432|${logId}`,
+  );
+  const secretIndex = run.calls.indexOf("secret-bulk|staging");
+  const deployIndex = run.calls.findIndex((c) => c.startsWith("deploy|"));
+  expect(migrateIndex).toBeGreaterThanOrEqual(0);
+  expect(ensureIndex).toBeGreaterThan(migrateIndex);
+  expect(secretIndex).toBeGreaterThan(ensureIndex);
+  expect(deployIndex).toBeGreaterThan(secretIndex);
+});
+
+test("active transparency log provisioning failure stops before secret sync or publish", async () => {
+  const seed = Buffer.alloc(32, 0x33).toString("base64");
+  const logId = "transparency.tearleads.com/v1/staging";
+  const run = await deployFixture({
+    API_DEPLOY_TEST_TRANSPARENCY_LOG_FAIL: "1",
+    TRANSPARENCY_ACTIVE_LOG_ID: logId,
+    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([
+      { logId, mlDsa87SeedBase64: seed },
+    ]),
+  });
+  expect(run.exitCode).toBe(1);
+  expect(run.calls).toContain(
+    `ensure-transparency-log|fixture.pg.psdb.cloud|5432|${logId}`,
+  );
+  expect(run.calls).not.toContain("secret-bulk|staging");
+  expect(run.calls.some((c) => c.startsWith("deploy|"))).toBe(false);
+});
+
+test("witness config without c2spEd25519SeedBase64 stops before migrations", async () => {
+  const seed = Buffer.alloc(32, 0x33).toString("base64");
+  const witnessPub = Buffer.alloc(32, 0x44).toString("base64");
+  const logId = "transparency.tearleads.com/v1/staging";
+  const run = await deployFixture({
+    TRANSPARENCY_ACTIVE_LOG_ID: logId,
+    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([
+      { logId, mlDsa87SeedBase64: seed },
+    ]),
+    TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify([
+      {
+        logId,
+        maxColludingFaults: 0,
+        requiredWitnesses: 1,
+        witnesses: [
+          {
+            ed25519PublicKeyBase64: witnessPub,
+            submissionUrl: "https://witness.example/v1",
+            witnessId: "witness.example/v1",
+          },
+        ],
+      },
+    ]),
+  });
+  expect(run.exitCode).toBe(1);
+  expect(run.stderr).toContain("c2spEd25519SeedBase64");
+  expect(run.calls).toEqual([]);
+});

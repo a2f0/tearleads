@@ -439,10 +439,10 @@ no old session can survive the reset. The edge stack apply in those scripts
 changes nothing, because the hostnames stayed attached; a plan that would
 create or replace a custom domain means something detached one. Record
 `dig +short api.<domain> @1.1.1.1` (and the app and demo hostnames) before,
-during, and after the reset. Cursor HMAC, two-factor, and transparency signing
-keys live in `.secrets/<tier>/worker.env`; rotate only the target key with
-`TWO_FACTOR_SECRET_KEY_RESET=1` or `TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1`,
-and choose a new `logId` after wiping a witnessed log.
+during, and after the reset. Cursor HMAC, two-factor, and transparency keys live
+in `.secrets/<tier>/worker.env`; rotate with `TWO_FACTOR_SECRET_KEY_RESET=1` or
+`TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1`, and pick a new `logId` after a wipe;
+`deployApi.sh` provisions and verifies the active `transparency_logs` row.
 
 Verify schema initialization and empty application tables before creating test
 identities, matching the latest snapshot and full migration history via

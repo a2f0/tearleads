@@ -14,27 +14,29 @@ test("exempt cron tables exist in the shipped migration snapshot", () => {
   }
 });
 
-test("post-migration row verification allows job_runs cron ticks only", () => {
-  const names = ["job_runs", "users"];
+test("post-migration row verification allows job_runs and transparency_logs metadata only", () => {
+  const names = ["job_runs", "transparency_logs", "users"];
   expect(
     validatePostMigrationRowCounts(
       [
         { name: "job_runs", rows: 0 },
+        { name: "transparency_logs", rows: 1 },
         { name: "users", rows: 0 },
       ],
       names,
     ),
-  ).toEqual({ job_runs: 0 });
+  ).toEqual({ job_runs: 0, transparency_logs: 1 });
 
   expect(
     validatePostMigrationRowCounts(
       [
         { name: "job_runs", rows: 3 },
+        { name: "transparency_logs", rows: 0 },
         { name: "users", rows: 0 },
       ],
       names,
     ),
-  ).toEqual({ job_runs: 3 });
+  ).toEqual({ job_runs: 3, transparency_logs: 0 });
 
   expect(
     validatePostMigrationRowCounts([{ name: "users", rows: 0 }], ["users"]),
@@ -44,6 +46,7 @@ test("post-migration row verification allows job_runs cron ticks only", () => {
     validatePostMigrationRowCounts(
       [
         { name: "job_runs", rows: 0 },
+        { name: "transparency_logs", rows: 1 },
         { name: "users", rows: 1 },
       ],
       names,
@@ -54,6 +57,7 @@ test("post-migration row verification allows job_runs cron ticks only", () => {
     validatePostMigrationRowCounts(
       [
         { name: "job_runs", rows: 1 },
+        { name: "transparency_logs", rows: 0 },
         { name: "users", rows: 1 },
       ],
       names,

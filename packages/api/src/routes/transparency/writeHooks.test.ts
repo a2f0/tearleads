@@ -4,8 +4,10 @@ import {
   transparencyLogEntries,
   userRootIdentityPops,
 } from "@tearleads/api-shared/schema";
+import { serializeKeyingCanonicalJson } from "@tearleads/crypto";
 import {
   signRootIdentityPop,
+  verifyRootIdentityPop,
   verifyTransparencyCheckpoint,
 } from "@tearleads/crypto/transparency";
 import { isUserIdentityResponse } from "@tearleads/validators/response";
@@ -24,8 +26,17 @@ import {
   postContainerDelete,
 } from "../../../test/helpers/containerDelete";
 import { createReciteScenario } from "../../../test/helpers/containerRecite";
+import {
+  buildDocumentUnlinkRequest,
+  commitDocumentLinkSet,
+  linkDocumentToChild,
+  rootDocumentWithChild,
+} from "../../../test/helpers/documentLinkMutation";
 import { postDocumentPurge } from "../../../test/helpers/documentPurge";
-import { registeredRootDocument } from "../../../test/helpers/keyingWriterProjectionKit";
+import {
+  asVerifiedContainerManifest,
+  registeredRootDocument,
+} from "../../../test/helpers/keyingWriterProjectionKit";
 import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { withActiveTransparencyLogId } from "../../workflows/transparency/activeLog";
@@ -98,14 +109,32 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
     expect(storedPop?.statementHash).toBe(signedPop.statementHash);
 
     const token = await authenticateKey(reg);
-    const idRes = await app.request(`/auth/user-identity/${reg.body.userId}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      method: "GET",
-    });
+    // Query with an uppercase UUID path parameter to verify rootIdentityPop.userId
+    // comes from the stored canonical lowercase row and still verifies cleanly.
+    const idRes = await app.request(
+      `/auth/user-identity/${reg.body.userId.toUpperCase()}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        method: "GET",
+      },
+    );
     expect(idRes.status).toBe(200);
     const identityBody = await idRes.json();
     expect(isUserIdentityResponse(identityBody)).toBe(true);
     expect(identityBody.rootIdentityPop).toEqual(validPop);
+    const verifiedServedPop = await verifyRootIdentityPop({
+      expectedIdentityTrustDomain: trustDomain,
+      expectedUserId: reg.body.userId,
+      rootRecoveryPublicKey: reg.publicKey,
+      rootSigningPublicKey: reg.signingPublicKey,
+      signedJson: serializeKeyingCanonicalJson(identityBody.rootIdentityPop),
+    });
+    expect(verifiedServedPop.ok).toBe(true);
+    if (verifiedServedPop.ok) {
+      expect(verifiedServedPop.value.statementHash).toBe(
+        signedPop.statementHash,
+      );
+    }
 
     // Sequencer drains every emitted registration leaf with zero quarantines.
     const seqOutcome = await sequenceAndSignTransparencyLog(db, {
@@ -140,109 +169,139 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
     expect(popEntry?.objectKey).toBe(`user:${reg.body.userId}`);
   });
 
-  test("emits valid lineage-chained attachment slot and purge_proof leaves across real mutations with zero quarantines", async () => {
+  test("emits valid lineage-chained link/unlink DEK rotation, attachment slot, and purge_proof leaves with zero quarantines", async () => {
     const provisioned = await provisionTestTransparencyLog({
       prefix: "hooks-muts",
     });
 
-    const { childId, docId } = await withActiveTransparencyLogId(
-      provisioned.logId,
-      async () => {
-        // 1. Document creation + attachment slot bind -> replace -> detach -> re-bind + document.purge.
-        const { created, owner, root } = await registeredRootDocument();
-        const slotId = "hooks-slot:primary";
-        const blob1 = crypto.randomUUID();
-        const blob2 = crypto.randomUUID();
-        const blob3 = crypto.randomUUID();
-        const stage1 = await stageBlob(owner, blob1);
-        const stage2 = await stageBlob(owner, blob2);
-        const stage3 = await stageBlob(owner, blob3);
+    const {
+      childId,
+      childMetadataDocId,
+      childOrgId,
+      docId,
+      docOrgId,
+      linkedDocId,
+      linkedDocOrgId,
+    } = await withActiveTransparencyLogId(provisioned.logId, async () => {
+      // 1. Document link (epoch 2 manifest) + unlink (epoch 3 manifest + epoch 2 DEK rotation).
+      const linkFixture = await rootDocumentWithChild();
+      const { linkedDocument } = await linkDocumentToChild(linkFixture);
+      const unlinkRequest = await buildDocumentUnlinkRequest({
+        child: linkFixture.child,
+        linkedDocument,
+        owner: linkFixture.owner,
+        root: linkFixture.root,
+      });
+      await commitDocumentLinkSet({
+        documentId: linkFixture.createdDocument.id,
+        operation: "unlink",
+        owner: linkFixture.owner,
+        request: unlinkRequest,
+      });
 
-        const bind1 = await buildBind({
-          blobId: blob1,
-          document: created,
-          owner,
-          root,
-          slotId,
-          stagedBlob: stage1,
-        });
-        await bindForTest({
-          blobId: blob1,
-          owner,
-          request: bind1.request,
-        });
+      // 2. Document creation + attachment bind -> replace -> detach -> sequence -> re-bind + document.purge.
+      const { created, owner, root } = await registeredRootDocument();
+      const slotId = "hooks-slot:primary";
+      const blob1 = crypto.randomUUID();
+      const blob2 = crypto.randomUUID();
+      const blob3 = crypto.randomUUID();
+      const stage1 = await stageBlob(owner, blob1);
+      const stage2 = await stageBlob(owner, blob2);
+      const stage3 = await stageBlob(owner, blob3);
 
-        const bind2 = await buildBind({
-          blobId: blob2,
-          document: created,
-          expectedBindingId: bind1.binding.bindingId,
-          owner,
-          root,
-          slotId,
-          stagedBlob: stage2,
-        });
-        await bindForTest({
-          blobId: blob2,
-          owner,
-          request: bind2.request,
-        });
+      const bind1 = await buildBind({
+        blobId: blob1,
+        document: created,
+        owner,
+        root,
+        slotId,
+        stagedBlob: stage1,
+      });
+      await bindForTest({ blobId: blob1, owner, request: bind1.request });
 
-        const detachReq = await buildDetach({
-          binding: bind2.binding,
-          document: created,
-          owner,
-          root,
-        });
-        await detachForTest({
-          binding: bind2.binding,
-          blobId: blob2,
-          owner,
-          request: detachReq,
-        });
+      const bind2 = await buildBind({
+        blobId: blob2,
+        document: created,
+        expectedBindingId: bind1.binding.bindingId,
+        owner,
+        root,
+        slotId,
+        stagedBlob: stage2,
+      });
+      await bindForTest({ blobId: blob2, owner, request: bind2.request });
 
-        const bind3 = await buildBind({
-          blobId: blob3,
-          document: created,
-          owner,
-          root,
-          slotId,
-          stagedBlob: stage3,
-        });
-        await bindForTest({
-          blobId: blob3,
-          owner,
-          request: bind3.request,
-        });
+      const detachReq = await buildDetach({
+        binding: bind2.binding,
+        document: created,
+        owner,
+        root,
+      });
+      await detachForTest({
+        binding: bind2.binding,
+        blobId: blob2,
+        owner,
+        request: detachReq,
+      });
 
-        const purgeRes = await postDocumentPurge({
-          documentId: created.id,
-          documentManifestHash: created.manifestHash,
-          owner,
-          root,
-          token: owner.token,
-        });
-        expect(purgeRes.status).toBe(200);
+      // Sequence before re-binding so the post-detach re-bind proves the
+      // transparency_log_object_tips fallback when the pending queue is empty.
+      const midSeq = await sequenceAndSignTransparencyLog(db, {
+        logId: provisioned.logId,
+        signingKey: provisioned.signingKey,
+      });
+      expect(midSeq.quarantinedEvents).toEqual([]);
 
-        // 2. Container create + container.delete (emits container + paired metadata document purge_proofs).
-        const {
-          child,
-          owner: delOwner,
-          root: delRoot,
-        } = await createReciteScenario();
-        const delReq = await buildContainerDeleteRequest({
-          path: [delRoot.bundle, child.accessManifest],
-          signer: delOwner,
-        });
-        const delRes = await postContainerDelete(
-          child.containerId,
-          delOwner,
-          delReq,
-        );
-        expect(delRes.status, await delRes.clone().text()).toBe(200);
+      const bind3 = await buildBind({
+        blobId: blob3,
+        document: created,
+        owner,
+        root,
+        slotId,
+        stagedBlob: stage3,
+      });
+      await bindForTest({ blobId: blob3, owner, request: bind3.request });
 
-        return { childId: child.containerId, docId: created.id };
-      },
-    );
+      const purgeRes = await postDocumentPurge({
+        documentId: created.id,
+        documentManifestHash: created.manifestHash,
+        owner,
+        root,
+        token: owner.token,
+      });
+      expect(purgeRes.status).toBe(200);
+
+      // 3. Container create + container.delete (emits container + paired metadata document purge_proofs).
+      const {
+        child,
+        owner: delOwner,
+        root: delRoot,
+      } = await createReciteScenario();
+      const childMetadataDocId = asVerifiedContainerManifest(
+        child.accessManifest,
+      ).state.metadataDocumentId;
+      const delReq = await buildContainerDeleteRequest({
+        path: [delRoot.bundle, child.accessManifest],
+        signer: delOwner,
+      });
+      const delRes = await postContainerDelete(
+        child.containerId,
+        delOwner,
+        delReq,
+      );
+      expect(delRes.status, await delRes.clone().text()).toBe(200);
+
+      return {
+        childId: child.containerId,
+        childMetadataDocId,
+        childOrgId: asVerifiedContainerManifest(delRoot.bundle).state
+          .organizationId,
+        docId: created.id,
+        docOrgId: asVerifiedContainerManifest(root.bundle).state.organizationId,
+        linkedDocId: linkFixture.createdDocument.id,
+        linkedDocOrgId: asVerifiedContainerManifest(linkFixture.root.bundle)
+          .state.organizationId,
+      };
+    });
 
     const seqOutcome = await sequenceAndSignTransparencyLog(db, {
       logId: provisioned.logId,
@@ -253,6 +312,7 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
 
     const entries = await db
       .select({
+        canonicalLeafJson: transparencyLogEntries.canonicalLeafJson,
         leafHash: transparencyLogEntries.leafHash,
         leafIndex: transparencyLogEntries.leafIndex,
         leafKind: transparencyLogEntries.leafKind,
@@ -262,29 +322,78 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
       .where(eq(transparencyLogEntries.logId, provisioned.logId))
       .orderBy(asc(transparencyLogEntries.leafIndex));
 
+    // Verify document link/unlink manifest chain (epochs 1 -> 2 -> 3) and DEK rotation (epochs 1 -> 2).
+    const linkedDocManifests = entries
+      .filter(
+        (e) =>
+          e.leafKind === "access_manifest_head" &&
+          e.objectKey === `manifest:document:${linkedDocOrgId}:${linkedDocId}`,
+      )
+      .map(
+        (e) =>
+          JSON.parse(e.canonicalLeafJson) as {
+            readonly epoch: number;
+            readonly manifestHash: string;
+            readonly prevHash: string | null;
+          },
+      );
+    expect(linkedDocManifests.map((m) => m.epoch)).toEqual([1, 2, 3]);
+    expect(linkedDocManifests[0]?.prevHash).toBeNull();
+    expect(linkedDocManifests[1]?.prevHash).toBe(
+      linkedDocManifests[0]?.manifestHash,
+    );
+    expect(linkedDocManifests[2]?.prevHash).toBe(
+      linkedDocManifests[1]?.manifestHash,
+    );
+
+    const rotatedDeks = entries
+      .filter(
+        (e) =>
+          e.leafKind === "document_content_key_bundle" &&
+          e.objectKey === `dek:${linkedDocOrgId}:${linkedDocId}`,
+      )
+      .map(
+        (e) =>
+          JSON.parse(e.canonicalLeafJson) as {
+            readonly bundleHash: string;
+            readonly contentKeyEpoch: number;
+            readonly prevHash: string | null;
+          },
+      );
+    expect(rotatedDeks.map((d) => d.contentKeyEpoch)).toEqual([1, 2]);
+    expect(rotatedDeks[0]?.prevHash).toBeNull();
+    expect(rotatedDeks[1]?.prevHash).toBe(rotatedDeks[0]?.bundleHash);
+
     const attachmentEntries = entries.filter(
       (entry) => entry.leafKind === "attachment_binding_event",
     );
     expect(attachmentEntries).toHaveLength(4);
 
-    const purgeEntries = entries.filter(
-      (entry) => entry.leafKind === "purge_proof",
+    const purgeEntries = entries
+      .filter((entry) => entry.leafKind === "purge_proof")
+      .map((entry) => ({
+        leaf: JSON.parse(entry.canonicalLeafJson) as {
+          readonly objectId: string;
+          readonly objectKind: string;
+          readonly sourceContainerId: string | null;
+        },
+        leafHash: entry.leafHash,
+        leafIndex: entry.leafIndex,
+        objectKey: entry.objectKey,
+      }));
+    const docPurge = purgeEntries.find(
+      (e) => e.objectKey === `manifest:document:${docOrgId}:${docId}`,
     );
-    expect(
-      purgeEntries.some(
-        (e) =>
-          e.objectKey.includes(`:document:`) &&
-          e.objectKey.endsWith(`:${docId}`),
-      ),
-    ).toBe(true);
-    expect(
-      purgeEntries.some(
-        (e) =>
-          e.objectKey.includes(`:container:`) &&
-          e.objectKey.endsWith(`:${childId}`),
-      ),
-    ).toBe(true);
-    expect(purgeEntries.length).toBeGreaterThanOrEqual(3);
+    expect(docPurge?.leaf.sourceContainerId).toBeNull();
+    const containerPurge = purgeEntries.find(
+      (e) => e.objectKey === `manifest:container:${childOrgId}:${childId}`,
+    );
+    expect(containerPurge?.leaf.sourceContainerId).toBeNull();
+    const metadataPurge = purgeEntries.find(
+      (e) =>
+        e.objectKey === `manifest:document:${childOrgId}:${childMetadataDocId}`,
+    );
+    expect(metadataPurge?.leaf.sourceContainerId).toBe(childId);
 
     // Verify signed checkpoint and inclusion proof for every emitted leaf kind.
     const cp = await runGetTransparencyCheckpointWorkflow(

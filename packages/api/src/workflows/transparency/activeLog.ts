@@ -15,7 +15,7 @@ import {
   type VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
 import type { VerifiedRootIdentityPop } from "@tearleads/crypto/transparency";
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { StoredDocumentContentKeyBundleWithTargets } from "../../access/write/documentContentKeyStore";
 import type { StoredPrincipalState } from "../../access/write/principalStateStore";
 import { readApiTransparencyLogId } from "../../apiTransparencyLogId";
@@ -270,7 +270,7 @@ async function resolvePriorAttachmentSlotEventHash(
       and(
         eq(transparencyLogPendingLeaves.logId, logId),
         eq(transparencyLogPendingLeaves.objectKey, objectKey),
-        ne(transparencyLogPendingLeaves.status, "quarantined"),
+        eq(transparencyLogPendingLeaves.status, "pending"),
       ),
     )
     .orderBy(desc(transparencyLogPendingLeaves.pendingSeq))

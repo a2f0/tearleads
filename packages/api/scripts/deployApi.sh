@@ -87,21 +87,8 @@ if [[ -n "${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}${TRANSPARENCY_WITNESS_CONFIG
     TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
     TRANSPARENCY_ACTIVE_LOG_ID="${TRANSPARENCY_ACTIVE_LOG_ID:-}" \
     bun -e '
-      import { readApiTransparencyLogId } from "./src/apiTransparencyLogId";
-      import {
-        readTransparencySigningConfigFromEnv,
-        readTransparencyWitnessConfigFromEnv,
-      } from "./src/workflows/transparency/config";
-      const signing = readTransparencySigningConfigFromEnv(process.env);
-      readTransparencyWitnessConfigFromEnv(process.env);
-      const activeLogId = readApiTransparencyLogId(process.env);
-      if (activeLogId !== null && !signing.has(activeLogId)) {
-        throw new Error(
-          "TRANSPARENCY_ACTIVE_LOG_ID (" +
-            activeLogId +
-            ") has no matching entry in TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
-        );
-      }
+      import { validateTransparencyEnvConfig } from "./src/workflows/transparency/config";
+      validateTransparencyEnvConfig(process.env);
     ')
 fi
 
@@ -226,8 +213,14 @@ echo "Running $TIER database migrations..."
   POSTGRES_DATABASE="$(read_connection postgres postgres_db)"
   export POSTGRES_SSL=true
   export POSTGRES_SSL_REJECT_UNAUTHORIZED=true
-  cd "$REPO_ROOT/packages/api-cli"
-  bun src/index.ts migrate
+  (cd "$REPO_ROOT/packages/api-cli" && bun src/index.ts migrate)
+  if [[ -n "${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
+    echo "Provisioning and verifying $TIER active transparency log..."
+    export TRANSPARENCY_ACTIVE_LOG_ID
+    export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}"
+    export TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}"
+    (cd "$API_DIR" && bun scripts/ensureTransparencyLog.ts)
+  fi
 )
 
 echo "Syncing $TIER Worker secrets..."

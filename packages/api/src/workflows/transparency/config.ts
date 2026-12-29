@@ -1,9 +1,11 @@
 import { generateSigningKeyPair } from "@tearleads/crypto";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import { MAX_TRANSPARENCY_WITNESS_COSIGNATURES } from "@tearleads/validators/response";
+import { readApiTransparencyLogId } from "../../apiTransparencyLogId";
 import {
   C2SP_COSIGNATURE_V1_SIG_TYPE,
   decodeCanonicalBase64ExactLength,
+  deriveC2spLogVkeyFromSeed,
   isValidC2spKeyName,
   isValidC2spOrigin,
   parseC2spVkey,
@@ -428,4 +430,46 @@ export function readTransparencyWitnessConfigFromEnv(
   return parseTransparencyWitnessConfigJson(
     env[TRANSPARENCY_WITNESS_CONFIG_ENV_KEY],
   );
+}
+
+/**
+ * Parses and cross-validates `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`,
+ * `TRANSPARENCY_WITNESS_CONFIG_JSON`, and `TRANSPARENCY_ACTIVE_LOG_ID` before
+ * migrations or log provisioning run.
+ */
+export function validateTransparencyEnvConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): {
+  readonly activeLogId: string | null;
+  readonly signingConfigs: ReadonlyMap<string, TransparencyLogSigningKeyConfig>;
+  readonly witnessConfigs: ReadonlyMap<
+    string,
+    TransparencyLogWitnessPolicyConfig
+  >;
+} {
+  const signingConfigs = readTransparencySigningConfigFromEnv(env);
+  const witnessConfigs = readTransparencyWitnessConfigFromEnv(env);
+  const activeLogId = readApiTransparencyLogId(env);
+  if (activeLogId !== null && !signingConfigs.has(activeLogId)) {
+    throw new Error(
+      `TRANSPARENCY_ACTIVE_LOG_ID (${activeLogId}) has no matching entry in ${TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY}`,
+    );
+  }
+  for (const [logId, policy] of witnessConfigs) {
+    const signing = signingConfigs.get(logId);
+    if (!signing) {
+      continue;
+    }
+    if (signing.c2spEd25519Seed === undefined) {
+      throw new Error(
+        `Transparency log '${logId}' configures witnesses but is missing c2spEd25519SeedBase64 in ${TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY}`,
+      );
+    }
+    const { publicKey } = deriveC2spLogVkeyFromSeed(
+      logId,
+      signing.c2spEd25519Seed,
+    );
+    validateTransparencyWitnessPolicy(policy, publicKey);
+  }
+  return { activeLogId, signingConfigs, witnessConfigs };
 }

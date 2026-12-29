@@ -300,10 +300,13 @@ export async function emptyBucket(
   }
 }
 
-// deploy-api enables every API Worker Cron Trigger, each of which records its
-// firing in job_runs even on an empty database.
+// deploy-api enables every API Worker Cron Trigger (which records its firing
+// in job_runs even on an empty database) and provisions the active
+// transparency_logs metadata row when TRANSPARENCY_ACTIVE_LOG_ID is configured.
+// All leaf, entry, tile, and user/organization application tables stay empty.
 export const POST_DEPLOY_CRON_TABLES: ReadonlySet<string> = new Set([
   "job_runs",
+  "transparency_logs",
 ]);
 
 function parseRowCountEntry(entry: unknown): readonly [string, number] {
