@@ -35,6 +35,10 @@ export interface EngineThumbnailService
     readonly status: EngineBlobThumbnailRecord["status"];
     readonly storageKey: string;
   }): Promise<EngineBlobThumbnailRecord | null>;
+  subscribeStaleEvictions(
+    listener: (storageKey: string) => void,
+    options?: { readonly canRedraw?: (() => boolean) | undefined },
+  ): () => void;
 }
 
 function toArrayBufferBytes(bytes: Uint8Array): BlobBytes {
@@ -111,18 +115,32 @@ class EngineBackedBlobStore implements BlobStore {
   }
 }
 
+interface StaleEvictionSubscription {
+  readonly canRedraw: () => boolean;
+  readonly listener: (storageKey: string) => void;
+}
+
+interface ReadGenerationToken {
+  readonly clearGeneration: number;
+  readonly keyGeneration: number;
+}
+
 class EngineBackedThumbnails implements EngineThumbnailService {
   private readonly listeners = new Set<(storageKey: string | null) => void>();
+  private readonly staleEvictionSubscriptions =
+    new Set<StaleEvictionSubscription>();
   private readonly inFlightReads = new Map<
     string,
     {
-      readonly generation: number;
+      readonly clearGeneration: number;
+      readonly keyGeneration: number;
       readonly promise: Promise<AttachmentThumbnail | null>;
     }
   >();
+  private readonly keyGenerations = new Map<string, number>();
   private readonly readQueue: Array<() => void> = [];
   private activeReads = 0;
-  private readGeneration = 0;
+  private clearGeneration = 0;
 
   constructor(private readonly client: EngineClient) {}
 
@@ -136,8 +154,64 @@ class EngineBackedThumbnails implements EngineThumbnailService {
     }
   }
 
-  private bumpReadGeneration(): void {
-    this.readGeneration += 1;
+  private canRedrawStale(): boolean {
+    for (const sub of Array.from(this.staleEvictionSubscriptions)) {
+      try {
+        if (sub.canRedraw()) {
+          return true;
+        }
+      } catch {
+        // Guard errors must not starve sibling subscribers.
+      }
+    }
+    return false;
+  }
+
+  private notifyStaleEviction(storageKey: string): void {
+    for (const sub of Array.from(this.staleEvictionSubscriptions)) {
+      try {
+        if (sub.canRedraw()) {
+          sub.listener(storageKey);
+        }
+      } catch {
+        // Subscriber errors must not starve sibling listeners.
+      }
+    }
+  }
+
+  private captureKeyGeneration(storageKey: string): ReadGenerationToken {
+    return {
+      clearGeneration: this.clearGeneration,
+      keyGeneration: this.keyGenerations.get(storageKey) ?? 0,
+    };
+  }
+
+  private isSameKeyGeneration(
+    storageKey: string,
+    token: ReadGenerationToken,
+  ): boolean {
+    return (
+      this.clearGeneration === token.clearGeneration &&
+      (this.keyGenerations.get(storageKey) ?? 0) === token.keyGeneration
+    );
+  }
+
+  private bumpKeyGeneration(storageKey: string): void {
+    this.keyGenerations.set(
+      storageKey,
+      (this.keyGenerations.get(storageKey) ?? 0) + 1,
+    );
+    this.inFlightReads.delete(
+      engineBlobThumbnailStorageKey(storageKey, "small"),
+    );
+    this.inFlightReads.delete(
+      engineBlobThumbnailStorageKey(storageKey, "large"),
+    );
+  }
+
+  private bumpClearGeneration(): void {
+    this.clearGeneration += 1;
+    this.keyGenerations.clear();
     this.inFlightReads.clear();
   }
 
@@ -176,6 +250,7 @@ class EngineBackedThumbnails implements EngineThumbnailService {
   private async performRead(
     storageKey: string,
     size: BlobThumbnailSize,
+    token: ReadGenerationToken,
   ): Promise<AttachmentThumbnail | null> {
     const metadata = await this.getMetadata(storageKey);
     if (metadata?.status !== "ready" || !metadata.mimeType) {
@@ -185,7 +260,34 @@ class EngineBackedThumbnails implements EngineThumbnailService {
       method: "readBlob",
       storageKey: engineBlobThumbnailStorageKey(storageKey, size),
     });
-    if (blobRes.kind !== "blobRead" || !blobRes.bytes) {
+    if (blobRes.kind !== "blobRead") {
+      return null;
+    }
+    if (!blobRes.bytes) {
+      // Only evict when a redraw can follow and no concurrent mutation on this
+      // key (or global clear) superseded this read.
+      if (
+        this.isSameKeyGeneration(storageKey, token) &&
+        this.canRedrawStale()
+      ) {
+        let shouldRedraw = false;
+        try {
+          const deleteRes = await this.client.dispatch({
+            method: "deleteBlobThumbnail",
+            storageKey,
+          });
+          shouldRedraw =
+            deleteRes.kind === "blobThumbnailDeleted" && deleteRes.deleted;
+        } catch {
+          // Rust marks the row `retryable` before deleting derived files, so a
+          // partial delete failure can still leave a row ready to redraw.
+          shouldRedraw = true;
+        }
+        if (shouldRedraw) {
+          this.bumpKeyGeneration(storageKey);
+          this.notifyStaleEviction(storageKey);
+        }
+      }
       return null;
     }
     return {
@@ -199,20 +301,28 @@ class EngineBackedThumbnails implements EngineThumbnailService {
     size: BlobThumbnailSize,
   ): Promise<AttachmentThumbnail | null> {
     const cacheKey = engineBlobThumbnailStorageKey(storageKey, size);
-    const generation = this.readGeneration;
+    const token = this.captureKeyGeneration(storageKey);
     const existing = this.inFlightReads.get(cacheKey);
-    if (existing && existing.generation === generation) {
+    if (
+      existing &&
+      existing.clearGeneration === token.clearGeneration &&
+      existing.keyGeneration === token.keyGeneration
+    ) {
       return existing.promise;
     }
     const promise = this.runQueuedRead(() =>
-      this.performRead(storageKey, size),
+      this.performRead(storageKey, size, token),
     ).finally(() => {
       const current = this.inFlightReads.get(cacheKey);
       if (current?.promise === promise) {
         this.inFlightReads.delete(cacheKey);
       }
     });
-    this.inFlightReads.set(cacheKey, { generation, promise });
+    this.inFlightReads.set(cacheKey, {
+      clearGeneration: token.clearGeneration,
+      keyGeneration: token.keyGeneration,
+      promise,
+    });
     return promise;
   }
 
@@ -247,7 +357,7 @@ class EngineBackedThumbnails implements EngineThumbnailService {
       status: input.status,
       storageKey: input.storageKey,
     });
-    this.bumpReadGeneration();
+    this.bumpKeyGeneration(input.storageKey);
     this.notify(input.storageKey);
     return response.kind === "blobThumbnail" ? response.thumbnail : null;
   }
@@ -262,7 +372,7 @@ class EngineBackedThumbnails implements EngineThumbnailService {
         ? response.deleted
         : false;
     } finally {
-      this.bumpReadGeneration();
+      this.bumpKeyGeneration(storageKey);
       this.notify(storageKey);
     }
   }
@@ -276,7 +386,7 @@ class EngineBackedThumbnails implements EngineThumbnailService {
         ? response.clearedCount
         : 0;
     } finally {
-      this.bumpReadGeneration();
+      this.bumpClearGeneration();
       this.notify(null);
     }
   }
@@ -303,6 +413,20 @@ class EngineBackedThumbnails implements EngineThumbnailService {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  subscribeStaleEvictions(
+    listener: (storageKey: string) => void,
+    options?: { readonly canRedraw?: (() => boolean) | undefined },
+  ): () => void {
+    const subscription: StaleEvictionSubscription = {
+      canRedraw: options?.canRedraw ?? (() => true),
+      listener,
+    };
+    this.staleEvictionSubscriptions.add(subscription);
+    return () => {
+      this.staleEvictionSubscriptions.delete(subscription);
     };
   }
 }
