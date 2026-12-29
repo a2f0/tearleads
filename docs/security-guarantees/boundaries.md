@@ -11,7 +11,7 @@ Part of the [security guarantees](../security-guarantees.md).
 | **First-contact identity trust** | Exact durable full-bundle pins (`self`/`link`), signed `identityBundleFingerprint` in `projectionRoot`, anchored `Members` vouching chains | Observed first-sight pins for signers; careless or malicious vouching admins; a restored backup, which adds identities only as `observed` pins, but whose [waiting work](../backup-and-restore.md#restore-a-backup) the device signs and sends (a password keeps out changes by anybody who does not know it, but shows only that the writer of the file knew it) |
 | **Projection rows** | Derived targets recomputed from signed manifests and verified principal policies | Clients that trust projection rows directly remain outside the guarantee |
 | **Principal shrink atomicity** | Client authors complete container batch; API compares signed `grantRoot` union and rejects incomplete batches atomically | Removed members retain already-learned historical keys |
-| **Transparency proofs** | Signed tree heads, inclusion proofs, and consistency proofs in the shared verifier | Clients do not persist transparency tree heads; cold clients need a pinned tree head, witness, or gossip peer |
+| **Transparency proofs** | RFC 6962 inclusion/consistency proofs, canonical `v1` leaves, lineage checks, and `root_identity_pop` in `tearleads-core` (C2SP checkpoint/cosignature verification pending) | Clients do not persist transparency checkpoints yet; cold clients need a pinned checkpoint, witness, or gossip peer |
 | **Availability** | Fail-closed refusal, peer-ownership checks, 3-lifetime Loro failure ledger, DEK/KEK wrap backstops | Server withholding/omission, browser shared-process tab crashes, malicious authorized writers signing undecryptable artifacts |
 
 ### No Universal Compromised-Server Detection
@@ -219,15 +219,16 @@ can tell. Otherwise it stays, and the user sees which folder was left out.
 
 ### Transparency Requires A Pinned View Or Witnessing
 
-The shared verifier has signed tree-head, inclusion-proof, and consistency
-proof primitives for identity state heads, principal policy heads, and access
-manifest heads. These prove that a returned leaf is in a signed log view and
-that a newer log view extends a previous pinned tree head. They do not, by
-themselves, prevent withholding or first-contact split views: a client with no
-prior tree head, witness, gossip peer, or external checkpoint can still be
-shown a self-consistent signed log view differing from another client's view.
-The accepted (not yet implemented) witness-backed transparency log architecture
-is specified in the
+The shared verifier currently provides RFC 6962 inclusion-proof,
+consistency-proof, canonical `v1` leaf, lineage-validation, and
+`root_identity_pop` primitives in `tearleads-core`, while C2SP signed
+checkpoint and witness cosignature verification, server log publication, and
+client enforcement remain pending under Gate 2 and Gate 3. Even once shipped,
+Merkle proofs prove that a returned leaf is in a logged view and that a newer
+view extends a prior pinned checkpoint; they do not, by themselves, prevent
+withholding or first-contact split views without a prior checkpoint, witness
+quorum, or gossip peer. The accepted (partially implemented) witness-backed
+transparency log architecture is specified in the
 [transparency architecture ADR](../keying-design/transparency-adr.md).
 
 ### Availability Is Out Of Scope

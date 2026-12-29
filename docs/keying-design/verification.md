@@ -52,12 +52,17 @@ Accepted transparency architecture (mandatory once Gate 3 of
 - verify pinned external witness cosignatures and let clients optionally gossip
   checkpoints across devices.
 
-The shared verifier's transparency primitives use signed tree heads plus compact
-Merkle proofs. Identity state heads, principal policy heads, and access manifest
-heads are encoded as domain-separated transparency leaves. Inclusion proofs bind
-a leaf to a signed tree head. Consistency proofs bind a newer signed tree head
-to a previous pinned tree head. A first-contact client that has no pinned tree
-head, gossip peer, or witness can still be shown a self-consistent split view.
+The shared verifier's transparency primitives currently provide RFC 6962
+inclusion and consistency verification over tree checkpoints, canonical `v1`
+leaf encoding (`root_identity_pop`, `user_device_state_head`,
+`principal_policy_head`, `access_manifest_head`, `document_content_key_bundle`,
+`attachment_binding_event`, `purge_proof`, and reserved
+`document_content_head`), lineage validation, and ML-DSA-87 `root_identity_pop`
+verification (C2SP signed checkpoint and witness cosignature verification land
+in the next Gate 2 slice). Inclusion proofs bind a leaf to a checkpoint root;
+consistency proofs bind a newer checkpoint to a previous pinned checkpoint. A
+first-contact client with no pinned checkpoint, gossip peer, or witness can
+still be shown a self-consistent split view.
 
 Public blockchain anchoring is optional. It can timestamp an aggregate log root
 and make server equivocation harder to hide, but it does not authorize object

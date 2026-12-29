@@ -219,6 +219,15 @@ fn lineage_enforces_attachment_slot_bind_replace_detach_and_rebind() {
         KeyingVerificationCode::InvalidShape,
     );
 
+    // Post-detach re-bind reusing the detached bindingId must fail with Equivocation.
+    assert_refused(
+        tracker.apply_leaf(
+            5,
+            &slot_leaf(&slot, "blob-3", "bind-2", None, Bind, Some('6'), '7'),
+        ),
+        KeyingVerificationCode::Equivocation,
+    );
+
     tracker
         .apply_leaf(
             5,
@@ -243,14 +252,55 @@ fn document_and_container_purge_proofs_terminate_all_child_lineages() {
         .unwrap();
 
     let purge = purge_proof(Document, "doc-1", '1', '8', Some("container-1"));
-    verify_container_delete_metadata_purge(&purge, "org-1", "container-1", "doc-1", &hex64('8'))
+    let event_hex = hex64('8');
+    let wrong_event_hex = hex64('9');
+    verify_container_delete_metadata_purge(&purge, "org-1", "container-1", "doc-1", &event_hex)
         .unwrap();
-    for (org, doc) in [("org-other", "doc-1"), ("org-1", "doc-other")] {
-        assert_refused(
-            verify_container_delete_metadata_purge(&purge, org, "container-1", doc, &hex64('8')),
+    for (org, cid, doc, ev, code) in [
+        (
+            "org-other",
+            "container-1",
+            "doc-1",
+            event_hex.as_str(),
             KeyingVerificationCode::ObjectMismatch,
+        ),
+        (
+            "org-1",
+            "container-other",
+            "doc-1",
+            event_hex.as_str(),
+            KeyingVerificationCode::ObjectMismatch,
+        ),
+        (
+            "org-1",
+            "container-1",
+            "doc-other",
+            event_hex.as_str(),
+            KeyingVerificationCode::ObjectMismatch,
+        ),
+        (
+            "org-1",
+            "container-1",
+            "doc-1",
+            wrong_event_hex.as_str(),
+            KeyingVerificationCode::HashMismatch,
+        ),
+    ] {
+        assert_refused(
+            verify_container_delete_metadata_purge(&purge, org, cid, doc, ev),
+            code,
         );
     }
+    assert_refused(
+        verify_container_delete_metadata_purge(
+            &purge_proof(Container, "container-1", 'd', 'e', None),
+            "org-1",
+            "container-1",
+            "doc-1",
+            &hex64('e'),
+        ),
+        KeyingVerificationCode::ObjectMismatch,
+    );
     tracker
         .apply_leaf(3, &TransparencyLeaf::PurgeProof(purge))
         .unwrap();
@@ -341,6 +391,48 @@ fn lineage_blocks_root_pop_substitution_counter_rollback_and_counter_gaps() {
         tracker.apply_leaf(4, &content_leaf("doc-live", 5, Some('d'), 'f')),
         KeyingVerificationCode::Rollback,
     );
+
+    // Non-dense index, first counter > 1, first slot detach, and orphan purge_proof all fail.
+    let slot = kat_slot_id_hash();
+    let fresh_cases = [
+        (
+            99,
+            device_leaf(1, None, '1'),
+            KeyingVerificationCode::InvalidShape,
+        ),
+        (
+            4,
+            device_leaf(2, Some('1'), '2'),
+            KeyingVerificationCode::StalePredecessor,
+        ),
+        (
+            4,
+            slot_leaf(
+                &slot,
+                "blob-9",
+                "bind-9",
+                None,
+                TransparencyAttachmentEventType::Detach,
+                Some('1'),
+                '2',
+            ),
+            KeyingVerificationCode::StalePredecessor,
+        ),
+        (
+            4,
+            TransparencyLeaf::PurgeProof(purge_proof(
+                TransparencyManifestObjectKind::Document,
+                "doc-unknown",
+                '1',
+                '2',
+                None,
+            )),
+            KeyingVerificationCode::MissingDependency,
+        ),
+    ];
+    for (idx, leaf, code) in fresh_cases {
+        assert_refused(tracker.apply_leaf(idx, &leaf), code);
+    }
 }
 
 #[test]
