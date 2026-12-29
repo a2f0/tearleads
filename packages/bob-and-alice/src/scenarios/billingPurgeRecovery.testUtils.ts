@@ -229,3 +229,51 @@ export async function recoverAndRepublishDocument(input: {
     recoveredFolder,
   };
 }
+
+/** Recovers a fresh owner device onto the winning replacement org and waits for its document history to settle. */
+export async function adoptAndSyncFreshOwnerDevice(input: {
+  readonly device: Device;
+  readonly localDocId: string;
+  readonly oldOrgId: string;
+  readonly owner: User;
+  readonly recoveredDocumentId: string;
+  readonly recoveredFolderId: string;
+  readonly recoveredOrgId: string;
+  readonly world: World;
+}) {
+  const recovered = await recoverPersonalOrganization(
+    input.device,
+    input.oldOrgId,
+    { expectBillingRequired: false },
+  );
+  expect(recovered.organizationId).toBe(input.recoveredOrgId);
+  const reloaded = await input.world.reloadDevice(input.owner, input.device);
+  const tree = await reloaded.tree();
+  await tree.refresh();
+  tree.requestSync();
+  await reloaded.idle();
+
+  const activeLocalId =
+    (await reloaded.sdk.documents.findLocalIdByDocumentId(
+      input.recoveredDocumentId,
+    )) ?? input.localDocId;
+  const beforeWrites = reloaded.transport.history.length;
+  const store = reloaded.sdk.documents.open({
+    containerId: input.recoveredFolderId,
+    localId: activeLocalId,
+  });
+  await store.ensureInitialized();
+  await store.requestRemoteSyncAndWait(new AbortController().signal);
+  await reloaded.idle();
+  await until(
+    async () =>
+      store.getSnapshot().documentId === input.recoveredDocumentId &&
+      !(
+        await reloaded.sdk.containerContents
+          .documentQueries()
+          .listPendingWrites()
+      ).some((item) => item.localId === activeLocalId),
+    "fresh owner device to adopt replacement document and merge its history",
+  );
+  return { beforeWrites, device: reloaded, store };
+}

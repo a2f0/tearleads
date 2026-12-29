@@ -6,8 +6,8 @@ import { documentWrite } from "../harness/transport";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 import {
+  adoptAndSyncFreshOwnerDevice,
   recoverAndRepublishDocument,
-  recoverPersonalOrganization,
 } from "./billingPurgeRecovery.testUtils";
 
 let world: World | null = null;
@@ -15,53 +15,6 @@ afterEach(() => {
   world?.dispose();
   world = null;
 });
-
-async function adoptAndSyncFreshOwnerDevice(input: {
-  readonly device: Awaited<ReturnType<World["newDevice"]>>;
-  readonly localDocId: string;
-  readonly oldOrgId: string;
-  readonly owner: Awaited<ReturnType<World["register"]>>;
-  readonly recoveredDocumentId: string;
-  readonly recoveredFolderId: string;
-  readonly recoveredOrgId: string;
-  readonly world: World;
-}) {
-  const recovered = await recoverPersonalOrganization(
-    input.device,
-    input.oldOrgId,
-    { expectBillingRequired: false },
-  );
-  expect(recovered.organizationId).toBe(input.recoveredOrgId);
-  const reloaded = await input.world.reloadDevice(input.owner, input.device);
-  const tree = await reloaded.tree();
-  await tree.refresh();
-  tree.requestSync();
-  await reloaded.idle();
-
-  const activeLocalId =
-    (await reloaded.sdk.documents.findLocalIdByDocumentId(
-      input.recoveredDocumentId,
-    )) ?? input.localDocId;
-  const beforeWrites = reloaded.transport.history.length;
-  const store = reloaded.sdk.documents.open({
-    containerId: input.recoveredFolderId,
-    localId: activeLocalId,
-  });
-  await store.ensureInitialized();
-  await store.requestRemoteSyncAndWait(new AbortController().signal);
-  await reloaded.idle();
-  await until(
-    async () =>
-      store.getSnapshot().documentId === input.recoveredDocumentId &&
-      !(
-        await reloaded.sdk.containerContents
-          .documentQueries()
-          .listPendingWrites()
-      ).some((item) => item.localId === activeLocalId),
-    "fresh owner device to adopt replacement document and merge its history",
-  );
-  return { beforeWrites, device: reloaded, store };
-}
 
 // Regression test for 3-device personal-org billing-purge recovery under
 // per-device `document_peer_owners`:
