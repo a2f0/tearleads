@@ -102,18 +102,10 @@ test("refreshes enrollment when a runtime slice invalidation arrives while the r
 
     // Enrollment commits and invalidates "runtime" before the cold runtime
     // slice finishes its first hydration fetch.
-    enrollment = {
-      chainStateHash: "hash-1",
-      chainVersion: 1,
-      contactsSystemSlotV2:
-        "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      deviceId: "dev-1",
-      identityTrustDomain: "https://api.test",
-      keyEpochCount: 1,
-      status: "enrolled",
-      updatedAt: "2026-12-29T00:00:00Z",
-      userId: "user-1",
-    };
+    enrollment = makeEnrolledRecord(
+      "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      { deviceId: "dev-1" },
+    );
     await act(async () => {
       harness.emitInvalidate(["runtime"]);
       releaseRuntimeSnapshot();
@@ -138,18 +130,9 @@ test("allowAnyUser reads persisted enrollment with an empty userId when userId i
     dispatch: async (command) => {
       dispatched.push(command);
       return {
-        enrollment: {
-          chainStateHash: "hash-1",
-          chainVersion: 1,
-          contactsSystemSlotV2:
-            "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          deviceId: "dev-paired",
-          identityTrustDomain: "https://api.test",
-          keyEpochCount: 1,
-          status: "enrolled",
-          updatedAt: "2026-12-29T00:00:00Z",
-          userId: "user-1",
-        },
+        enrollment: makeEnrolledRecord(
+          "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        ),
         kind: "deviceEnrollment",
       } as unknown as EngineClientCommandResult;
     },
@@ -191,19 +174,50 @@ test("allowAnyUser reads persisted enrollment with an empty userId when userId i
   ]);
 });
 
-test("keeps a loaded enrollment when session restoration populates the matching userId", async () => {
-  const dispatchedUserIds: string[] = [];
-  const enrollment = {
+function makeEnrolledRecord(
+  contactsSystemSlotV2: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
     chainStateHash: "hash-1",
     chainVersion: 1,
-    contactsSystemSlotV2: "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc",
+    contactsSystemSlotV2,
     deviceId: "dev-paired",
     identityTrustDomain: "https://api.test",
     keyEpochCount: 1,
     status: "enrolled",
     updatedAt: "2026-12-29T00:00:00Z",
     userId: "user-1",
+    ...overrides,
   };
+}
+
+function renderAllowAnyUserHook(
+  client: ReturnType<typeof createFakeEngineClient>["client"],
+  initialUserId: string | null,
+  onState: (state: ReturnType<typeof useEngineDeviceEnrollment>) => void,
+) {
+  return renderHook(
+    ({ userId }: { readonly userId: string | null }) => {
+      const state = useEngineDeviceEnrollment({
+        allowAnyUser: true,
+        apiBaseUrl: "https://api.test",
+        enabled: true,
+        engineClient: client,
+        userId,
+      });
+      onState(state);
+      return state;
+    },
+    { initialProps: { userId: initialUserId } },
+  );
+}
+
+test("keeps a loaded enrollment when session restoration populates the matching userId", async () => {
+  const dispatchedUserIds: string[] = [];
+  const enrollment = makeEnrolledRecord(
+    "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc",
+  );
   const { client } = createFakeEngineClient({
     dispatch: async (command) => {
       if (command.method === "getDeviceEnrollment") {
@@ -217,20 +231,9 @@ test("keeps a loaded enrollment when session restoration populates the matching 
   });
 
   const seen: Array<[boolean, string | null]> = [];
-  const view = renderHook(
-    ({ userId }: { readonly userId: string | null }) => {
-      const state = useEngineDeviceEnrollment({
-        allowAnyUser: true,
-        apiBaseUrl: "https://api.test",
-        enabled: true,
-        engineClient: client,
-        userId,
-      });
-      seen.push([state.loaded, state.enrollment?.contactsSystemSlotV2 ?? null]);
-      return state;
-    },
-    { initialProps: { userId: null as string | null } },
-  );
+  const view = renderAllowAnyUserHook(client, null, (state) => {
+    seen.push([state.loaded, state.enrollment?.contactsSystemSlotV2 ?? null]);
+  });
 
   await waitFor(() => {
     expect(view.result.current.enrollment?.status).toBe("enrolled");
@@ -247,4 +250,53 @@ test("keeps a loaded enrollment when session restoration populates the matching 
     enrollment: expect.objectContaining({ userId: "user-1" }),
     loaded: true,
   });
+});
+
+test("clears a cached enrollment after switching to another scope before that scope answers", async () => {
+  let enrollment = makeEnrolledRecord(
+    "sys_v1_ddddddddddddddddddddddddddddddddddddddddddd",
+  );
+  let holdSecondRead = false;
+  let releaseSecondRead: () => void = () => undefined;
+  const { client } = createFakeEngineClient({
+    dispatch: async () => {
+      if (holdSecondRead) {
+        await new Promise<void>((resolve) => {
+          releaseSecondRead = resolve;
+        });
+      }
+      return {
+        enrollment,
+        kind: "deviceEnrollment",
+      } as unknown as EngineClientCommandResult;
+    },
+  });
+
+  const seen: Array<[boolean, string | null]> = [];
+  const view = renderAllowAnyUserHook(client, "user-1", (state) => {
+    seen.push([state.loaded, state.enrollment?.status ?? null]);
+  });
+
+  await waitFor(() => {
+    expect(view.result.current.enrollment?.status).toBe("enrolled");
+  });
+
+  // Switch away to scope B ("") while its read stays pending, then return to A.
+  holdSecondRead = true;
+  view.rerender({ userId: null });
+  await act(async () => undefined);
+
+  enrollment = makeEnrolledRecord(
+    "sys_v1_ddddddddddddddddddddddddddddddddddddddddddd",
+    { keyEpochCount: 0, status: "removed" },
+  );
+  holdSecondRead = false;
+  seen.length = 0;
+  view.rerender({ userId: "user-1" });
+  await waitFor(() => {
+    expect(view.result.current.enrollment?.status).toBe("removed");
+  });
+
+  expect(seen[0]).toEqual([false, null]);
+  releaseSecondRead();
 });

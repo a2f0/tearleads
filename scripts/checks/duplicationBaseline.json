@@ -101,7 +101,7 @@
     "packages/app/src/mini-apps/shared/blob-pick/blob-list": 241,
     "packages/app/src/mini-apps/shared/search": 265,
     "packages/app/src/mini-apps/system-monitor/report": 185,
-    "packages/app/src/providers/engine": 220,
+    "packages/app/src/providers/engine": 210,
     "packages/app/src/providers/identity": 144,
     "packages/app/src/providers/sdk": 136,
     "packages/app/src/providers/seed": 113,

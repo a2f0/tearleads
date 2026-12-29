@@ -26,23 +26,80 @@ const EMPTY_SCOPED_STATE: ScopedEnrollmentState = {
   scopeKey: null,
 };
 
+const ENROLLMENT_COMPARE_KEYS: ReadonlyArray<
+  keyof EngineDeviceEnrollmentSummary
+> = [
+  "identityTrustDomain",
+  "userId",
+  "status",
+  "deviceId",
+  "chainVersion",
+  "chainStateHash",
+  "keyEpochCount",
+  "contactsSystemSlotV2",
+  "updatedAt",
+];
+
 function enrollmentEqual(
   a: EngineDeviceEnrollmentSummary | null,
   b: EngineDeviceEnrollmentSummary | null,
 ): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
+  return ENROLLMENT_COMPARE_KEYS.every((key) => a[key] === b[key]);
+}
+
+function canReuseScopedEnrollment(
+  scoped: ScopedEnrollmentState,
+  target: {
+    readonly apiOrigin: string | null;
+    readonly effectiveUserId: string | null;
+    readonly engineClient: EngineClient | null;
+    readonly scopeKey: string;
+  },
+): boolean {
+  if (!scoped.loaded || scoped.engineClient !== target.engineClient) {
+    return false;
+  }
+  if (scoped.scopeKey === target.scopeKey) {
+    return true;
+  }
+  // Keep a record already loaded under the empty userId while session
+  // restoration narrows the scope to that same user, so consumers do not flash
+  // empty slots before the follow-up read completes.
   return (
-    a.identityTrustDomain === b.identityTrustDomain &&
-    a.userId === b.userId &&
-    a.status === b.status &&
-    a.deviceId === b.deviceId &&
-    a.chainVersion === b.chainVersion &&
-    a.chainStateHash === b.chainStateHash &&
-    a.keyEpochCount === b.keyEpochCount &&
-    a.contactsSystemSlotV2 === b.contactsSystemSlotV2 &&
-    a.updatedAt === b.updatedAt
+    scoped.apiOrigin === target.apiOrigin &&
+    scoped.scopeKey === `${target.apiOrigin}|` &&
+    scoped.enrollment !== null &&
+    scoped.enrollment.userId === target.effectiveUserId
   );
+}
+
+function applyEnrollmentAnswer(
+  prev: ScopedEnrollmentState,
+  next: EngineDeviceEnrollmentSummary | null,
+  target: {
+    readonly apiOrigin: string;
+    readonly engineClient: EngineClient;
+    readonly scopeKey: string;
+  },
+): ScopedEnrollmentState {
+  const sameEnrollment = enrollmentEqual(prev.enrollment, next);
+  if (
+    prev.scopeKey === target.scopeKey &&
+    prev.engineClient === target.engineClient &&
+    prev.loaded &&
+    sameEnrollment
+  ) {
+    return prev;
+  }
+  return {
+    apiOrigin: target.apiOrigin,
+    engineClient: target.engineClient,
+    enrollment: sameEnrollment ? prev.enrollment : next,
+    loaded: true,
+    scopeKey: target.scopeKey,
+  };
 }
 
 /**
@@ -88,30 +145,19 @@ export function useEngineDeviceEnrollment(input: {
       setScoped(EMPTY_SCOPED_STATE);
       return undefined;
     }
+    const target = { apiOrigin, effectiveUserId, engineClient, scopeKey };
+    // Drop any cached enrollment from a retired scope unless we are strictly
+    // carrying an empty-userId read forward to its matching restored userId.
+    setScoped((prev) =>
+      canReuseScopedEnrollment(prev, target) ? prev : EMPTY_SCOPED_STATE,
+    );
     // A read that fails says nothing about the device. Taken for an install
     // without one, a removed device would sign with the root key of the page.
     const { readAgain, stop } = startRetriedEngineRead({
       engineClient,
       onAnswer: (res) => {
         const next = res.kind === "deviceEnrollment" ? res.enrollment : null;
-        setScoped((prev) => {
-          const sameEnrollment = enrollmentEqual(prev.enrollment, next);
-          if (
-            prev.scopeKey === scopeKey &&
-            prev.engineClient === engineClient &&
-            prev.loaded &&
-            sameEnrollment
-          ) {
-            return prev;
-          }
-          return {
-            apiOrigin,
-            engineClient,
-            enrollment: sameEnrollment ? prev.enrollment : next,
-            loaded: true,
-            scopeKey,
-          };
-        });
+        setScoped((prev) => applyEnrollmentAnswer(prev, next, target));
       },
       read: () =>
         engineClient.dispatch({
@@ -134,22 +180,8 @@ export function useEngineDeviceEnrollment(input: {
   if (!scopeKey) {
     return { enrollment: null, loaded: true };
   }
-  // Keep a record already loaded under the empty userId while session
-  // restoration narrows the scope to that same user, so consumers do not flash
-  // empty slots before the follow-up read completes.
-  const carriesRestoredUser =
-    scoped.loaded &&
-    scoped.engineClient === engineClient &&
-    scoped.apiOrigin === apiOrigin &&
-    scoped.enrollment !== null &&
-    scoped.enrollment.userId === effectiveUserId;
-  if (
-    !(
-      (scoped.scopeKey === scopeKey && scoped.engineClient === engineClient) ||
-      carriesRestoredUser
-    )
-  ) {
-    return { enrollment: null, loaded: false };
-  }
-  return { enrollment: scoped.enrollment, loaded: scoped.loaded };
+  const target = { apiOrigin, effectiveUserId, engineClient, scopeKey };
+  return canReuseScopedEnrollment(scoped, target)
+    ? { enrollment: scoped.enrollment, loaded: scoped.loaded }
+    : { enrollment: null, loaded: false };
 }
