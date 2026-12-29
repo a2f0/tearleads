@@ -21,6 +21,7 @@ export const WORKFLOW_ENGINE_METHODS = new Set<string>([
   "listDownloadHistory",
   "clearDownloadHistory",
   "listBlobInfo",
+  "listDocumentAttribution",
   "inspectDocumentBlame",
   "measureOrgDeviceDataUsage",
   "clearRemoteSyncState",
@@ -302,6 +303,17 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
         validSort &&
         isOptNonNegInt(prop(input, "limit")) &&
         isOptNonNegInt(prop(input, "offset"))
+      );
+    },
+  ],
+  [
+    "listDocumentAttribution",
+    (obj) => {
+      const params = prop(obj, "params");
+      return (
+        isPlainRecord(params) &&
+        isNonEmptyString(prop(params, "localId")) &&
+        isOptStr(prop(params, "appKind"))
       );
     },
   ],

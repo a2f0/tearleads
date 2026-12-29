@@ -1,5 +1,7 @@
 import type {
+  DocumentAttributionAuthorityKind,
   DocumentInfo,
+  DocumentInfoAttributionDetails,
   EngineClient,
   EngineClientCommandResult,
 } from "@tearleads/client-sdk";
@@ -109,18 +111,84 @@ function describeDocumentSyncState(
 
 export interface LocalEngineDocumentInfo {
   readonly attachments: DocumentInfoAttachment[];
+  readonly attribution: DocumentInfoAttributionDetails | null;
   readonly contentSnapshot: string | null;
   readonly local: DocumentInfoLocalDetails;
+}
+
+function normalizeBlameAuthorityKind(
+  value: string | null,
+): DocumentAttributionAuthorityKind | null {
+  if (value === "direct" || value === "local_uncommitted") return value;
+  return null;
+}
+
+async function loadEngineDocumentAttributionDetails(
+  engineClient: EngineClient,
+  localId: string,
+): Promise<DocumentInfoAttributionDetails | null> {
+  const [attrRes, blameRes] = await Promise.all([
+    engineClient
+      .dispatch({ method: "listDocumentAttribution", params: { localId } })
+      .catch(() => null),
+    engineClient
+      .dispatch({ method: "inspectDocumentBlame", params: { localId } })
+      .catch(() => null),
+  ]);
+  if (attrRes?.kind !== "documentAttribution") {
+    return null;
+  }
+  const blame =
+    blameRes?.kind === "documentBlame" ? blameRes.result.blame : null;
+  const textBlame = blame?.textBlame ?? null;
+  return {
+    blameRanges: textBlame
+      ? textBlame.ranges.map((range) => ({
+          authorityKind: normalizeBlameAuthorityKind(range.authorityKind),
+          endIndex: range.endIndex,
+          startIndex: range.startIndex,
+          text: range.text,
+          writerKeyFingerprint: range.writerKeyFingerprint,
+          writerUserId: range.writerUserId,
+        }))
+      : null,
+    characterBlame: textBlame
+      ? {
+          totalCharacterCount: textBlame.totalCharacterCount,
+          unattributedCharacterCount: textBlame.unattributedCharacterCount,
+          writers: textBlame.writers.map((writer) => ({
+            characterCount: writer.characterCount,
+            writerKeyFingerprint: writer.writerKeyFingerprint,
+            writerUserId: writer.writerUserId,
+          })),
+        }
+      : null,
+    contributors: attrRes.result.contributors.map((contributor) => ({
+      opCount: contributor.opCount,
+      writerKeyFingerprint: contributor.writerKeyFingerprint,
+      writerUserId: contributor.writerUserId,
+    })),
+    fieldBlame:
+      blame && blame.fieldBlame.length > 0
+        ? blame.fieldBlame.map((entry) => ({
+            fieldKey: entry.fieldKey,
+            writerKeyFingerprint: entry.writerKeyFingerprint,
+            writerUserId: entry.writerUserId,
+          }))
+        : null,
+    spans: [...attrRes.result.spans],
+  };
 }
 
 export async function loadEngineLocalDocumentInfo(
   engineClient: EngineClient,
   localId: string,
 ): Promise<LocalEngineDocumentInfo> {
-  const [summary, syncStateRes, blobInfo] = await Promise.all([
+  const [summary, syncStateRes, blobInfo, attribution] = await Promise.all([
     loadEngineDocumentSummary(engineClient, localId),
     engineClient.dispatch({ localId, method: "loadDocumentSyncState" }),
     listEngineBlobInfo(engineClient, { limit: 999 }),
+    loadEngineDocumentAttributionDetails(engineClient, localId),
   ]);
   const voidUpdateIds = summary?.documentId
     ? await listEngineDocumentFinalVoidUpdateIds(
@@ -145,12 +213,13 @@ export async function loadEngineLocalDocumentInfo(
     updatedAt: summary?.updatedAt ?? null,
     voidUpdateCount: voidUpdateIds.length,
   };
-  return { attachments, contentSnapshot: null, local };
+  return { attachments, attribution, contentSnapshot: null, local };
 }
 
 export function emptyDocumentInfo(localId: string): DocumentInfo {
   return {
     attachments: [],
+    attribution: null,
     local: {
       ...NO_SECURITY_VALUES,
       accessStateHash: null,
@@ -179,6 +248,7 @@ export function localOnlyDocumentInfo(
 ): DocumentInfo {
   return {
     attachments: localDocumentInfo.attachments,
+    attribution: localDocumentInfo.attribution,
     local: localDocumentInfo.local,
     remoteInfo: null,
   };

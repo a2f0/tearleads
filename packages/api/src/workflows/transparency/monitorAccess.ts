@@ -85,7 +85,7 @@ async function loadCandidateOrganizationsForCaller(
   return byOrgId;
 }
 
-async function findPeerCandidatePeersByOrg(
+async function findCandidatePeersByOrg(
   executor: DatabaseSession,
   candidateByOrgId: ReadonlyMap<string, CandidateOrganizationGroups>,
   peerUserIds: readonly string[],
@@ -253,7 +253,7 @@ export async function resolveTransparencyMonitorScope(input: {
     };
   }
 
-  const peerCandidatesByOrgId = await findPeerCandidatePeersByOrg(
+  const peerCandidatesByOrgId = await findCandidatePeersByOrg(
     input.executor,
     candidateByOrgId,
     peerUserIds,

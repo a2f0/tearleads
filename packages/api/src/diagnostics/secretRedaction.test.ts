@@ -12,6 +12,7 @@ const UPLOADED_NON_SECRETS = new Set([
   "STRIPE_SYNC_SOLO_PRICE_ID",
   "STRIPE_SYNC_TEAM_10_PRICE_ID",
   "STRIPE_SYNC_TEAM_5_PRICE_ID",
+  "TRANSPARENCY_WITNESS_CONFIG_JSON",
 ]);
 
 test("every secret the deploy uploads to the Worker is covered by API_SECRET_ENV_KEYS", async () => {
@@ -55,4 +56,24 @@ test("redactApiSecrets removes configured Worker secrets across URL, password, a
   expect(redacted).toBe(
     'Stripe [redacted] failed; ping [redacted]/fail; db [redacted] {"url":"[redacted]"}',
   );
+});
+
+test("redactApiSecrets removes both the whole transparency signing JSON and nested seed values", () => {
+  const mlDsaSeed = "MLDSA87_SEED_SECRET_VALUE_44_BYTES_PADDING==";
+  const c2spSeed = "C2SP_ED25519_SEED_SECRET_VALUE_44_PADDING===";
+  const rawConfig = JSON.stringify([
+    {
+      c2spEd25519SeedBase64: c2spSeed,
+      logId: "transparency.tearleads.com/v1/prod",
+      mlDsa87SeedBase64: mlDsaSeed,
+    },
+  ]);
+  const env: NodeJS.ProcessEnv = {
+    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: rawConfig,
+  };
+  const message = `whole=${rawConfig} mldsa=${mlDsaSeed} c2sp=${c2spSeed}`;
+  const redacted = redactApiSecrets(message, env);
+  expect(redacted).not.toContain(mlDsaSeed);
+  expect(redacted).not.toContain(c2spSeed);
+  expect(redacted).toBe("whole=[redacted] mldsa=[redacted] c2sp=[redacted]");
 });

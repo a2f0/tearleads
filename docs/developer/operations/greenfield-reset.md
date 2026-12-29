@@ -338,8 +338,8 @@ deploy:
 - every API request answers 503 with `Retry-After` and
   `x-tearleads-maintenance: reset`; CORS preflights still succeed, so browsers
   read the refusal instead of reporting a network error;
-- the billing and hourly storage-maintenance (blob GC and `job_runs` retention)
-  Cron Triggers are removed;
+- the billing, transparency witnessing, and hourly storage-maintenance (blob GC
+  and `job_runs` retention) Cron Triggers are removed;
 - its `exports` `deleted` tombstones wipe `KeyValueStore` and
   [`RealtimeHub`](../../../packages/api/src/worker/realtimeHubObject.ts)
   (sessions, challenges, tickets, 2FA devices, pairing, rate limits, sockets).

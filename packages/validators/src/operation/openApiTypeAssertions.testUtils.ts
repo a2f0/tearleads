@@ -96,13 +96,6 @@ export type OperationQueryParams<Id extends OperationId> =
       : NonNullable<Query>
     : MissingContract<"query">;
 
-export type OperationHeaderParams<Id extends OperationId> =
-  operations[Id] extends { parameters: { header?: infer Headers } }
-    ? [NonNullable<Headers>] extends [never]
-      ? MissingContract<"header">
-      : NonNullable<Headers>
-    : MissingContract<"header">;
-
 export type PathOperationMatches<
   Path extends keyof paths,
   Method extends keyof paths[Path],

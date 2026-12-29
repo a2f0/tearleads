@@ -1,7 +1,6 @@
 use tearleads_proto::Message as _;
 use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
 use tearleads_proto::viewmodels::v1::{
-    AttributionPreviousSource, AttributionReadEventKind, AttributionReadStatus,
     ContactAddressEventKind, ContactAddressStatus, DocHistoryCopyEventKind, DocHistoryCopyStatus,
     DocHistoryEventKind, DocHistoryRestoreEventKind, DocHistoryRestoreStatus, DocHistorySource,
     DocHistoryStatus, DocHistoryVerificationEffectKind, DocHistoryVerificationEventKind,
@@ -11,7 +10,6 @@ use tearleads_proto::viewmodels::v1::{
     QueueItemsSource, QueueReadEventKind, QueueReadLoopEventKind, QueueReadLoopRerun,
     QueueReadLoopStatus, QueueReadStatus, RosterBindingsSource, RosterHydrationEventKind,
     RosterHydrationStatus, SelfContactEventKind, SelfContactStatus, StringFieldEntry,
-    TransitionAttributionReadRequest, TransitionAttributionReadResponse,
     TransitionContactAddressCreationRequest, TransitionContactAddressCreationResponse,
     TransitionDocumentHistoryCopyRequest, TransitionDocumentHistoryCopyResponse,
     TransitionDocumentHistoryRequest, TransitionDocumentHistoryResponse,
@@ -246,24 +244,6 @@ fn queues_and_explorer_slice_machines_round_trip() {
 
 #[test]
 fn documents_contacts_and_org_slice_machines_round_trip_and_validate() {
-    let attr: TransitionAttributionReadResponse = call_rpc(
-        "tearleads.viewmodels.v1.SliceViewModelService/TransitionAttributionRead",
-        &TransitionAttributionReadRequest {
-            status: AttributionReadStatus::Ready.into(),
-            current_prior_settled: false,
-            event_kind: AttributionReadEventKind::Request.into(),
-            event_has_request: true,
-            event_same_request: false,
-            event_same_scope: true,
-        },
-    );
-    assert_eq!(attr.status, i32::from(AttributionReadStatus::Loading));
-    assert!(attr.next_prior_settled);
-    assert_eq!(
-        attr.previous_source,
-        i32::from(AttributionPreviousSource::StateResult)
-    );
-
     let addr: TransitionContactAddressCreationResponse = call_rpc(
         "tearleads.viewmodels.v1.SliceViewModelService/TransitionContactAddressCreation",
         &TransitionContactAddressCreationRequest {

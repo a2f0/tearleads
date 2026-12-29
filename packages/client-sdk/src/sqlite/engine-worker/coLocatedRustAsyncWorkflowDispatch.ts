@@ -224,6 +224,55 @@ async function dispatchAsyncPolicyJournalCommand(
   }
 }
 
+async function dispatchAsyncDownloadAndAttributionCommand(
+  engine: DispatchEngineHost,
+  command: Extract<
+    AsyncProjectionAndRemoteCommand,
+    {
+      method:
+        | "listPendingDownloads"
+        | "listDownloadHistory"
+        | "clearDownloadHistory"
+        | "listBlobInfo"
+        | "listDocumentAttribution"
+        | "inspectDocumentBlame";
+    }
+  >,
+): Promise<EngineClientCommandResult> {
+  switch (command.method) {
+    case "listPendingDownloads":
+      return {
+        items: await engine.listPendingDownloads(),
+        kind: "pendingDownloads",
+      };
+    case "listDownloadHistory":
+      return {
+        items: await engine.listDownloadHistory(),
+        kind: "downloadHistory",
+      };
+    case "clearDownloadHistory":
+      return {
+        cleared: (await engine.clearDownloadHistory()).cleared,
+        kind: "downloadHistoryCleared",
+      };
+    case "listBlobInfo":
+      return {
+        kind: "blobInfoList",
+        result: await engine.listBlobInfo(command.input),
+      };
+    case "listDocumentAttribution":
+      return {
+        kind: "documentAttribution",
+        result: await engine.listDocumentAttribution(command.params),
+      };
+    case "inspectDocumentBlame":
+      return {
+        kind: "documentBlame",
+        result: await engine.inspectDocumentBlame(command.params),
+      };
+  }
+}
+
 async function dispatchAsyncProjectionAndRemoteCommand(
   engine: DispatchEngineHost,
   command: AsyncProjectionAndRemoteCommand,
@@ -244,6 +293,13 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "abandonPolicyJournal":
     case "discardUnreadablePolicyJournal":
       return dispatchAsyncPolicyJournalCommand(engine, command);
+    case "listPendingDownloads":
+    case "listDownloadHistory":
+    case "clearDownloadHistory":
+    case "listBlobInfo":
+    case "listDocumentAttribution":
+    case "inspectDocumentBlame":
+      return dispatchAsyncDownloadAndAttributionCommand(engine, command);
     case "setContainerPrimaryDocument": {
       const result = await editFolderThenKickAfterWrite(
         () => sync.kickAfterWrite(),
@@ -277,31 +333,6 @@ async function dispatchAsyncProjectionAndRemoteCommand(
           command.organizationId,
           command.expectedRevision,
         ),
-      };
-    case "listPendingDownloads":
-      return {
-        items: await engine.listPendingDownloads(),
-        kind: "pendingDownloads",
-      };
-    case "listDownloadHistory":
-      return {
-        items: await engine.listDownloadHistory(),
-        kind: "downloadHistory",
-      };
-    case "clearDownloadHistory":
-      return {
-        cleared: (await engine.clearDownloadHistory()).cleared,
-        kind: "downloadHistoryCleared",
-      };
-    case "listBlobInfo":
-      return {
-        kind: "blobInfoList",
-        result: await engine.listBlobInfo(command.input),
-      };
-    case "inspectDocumentBlame":
-      return {
-        kind: "documentBlame",
-        result: await engine.inspectDocumentBlame(command.params),
       };
     case "measureOrgDeviceDataUsage":
       return {

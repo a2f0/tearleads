@@ -8,15 +8,13 @@ use tearleads_core::canonical::StringMap;
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRow, RawFieldValue};
 use tearleads_engine::editing::{
-    DocumentAttributionInterval, DocumentBlameReport, DocumentFoundingUpdate,
-    DocumentHistoryChange, DocumentHistoryStop, DocumentHistoryView, DocumentSessionSnapshot,
-    DocumentSessionWriteAccess,
+    DocumentBlameReport, DocumentFoundingUpdate, DocumentHistoryChange, DocumentHistoryStop,
+    DocumentHistoryView, DocumentSessionSnapshot, DocumentSessionWriteAccess,
 };
 use tearleads_engine::projectors::DocumentFieldValidationIssue;
 use tearleads_proto::engine::v1::{
     BlobEncryptionOverride, DocumentAttachmentCopy, DocumentAttachmentInfo,
-    DocumentAttributionInterval as ProtoDocumentAttributionInterval, DocumentBlameContributor,
-    DocumentBlameReport as ProtoDocumentBlameReport, DocumentFieldBlame,
+    DocumentBlameContributor, DocumentBlameReport as ProtoDocumentBlameReport, DocumentFieldBlame,
     DocumentFoundingUpdate as ProtoDocumentFoundingUpdate, DocumentHistoryAttachmentsChange,
     DocumentHistoryChange as ProtoDocumentHistoryChange, DocumentHistoryRowFieldChange,
     DocumentHistoryRowsChange, DocumentHistoryStop as ProtoDocumentHistoryStop,
@@ -94,31 +92,6 @@ pub(crate) fn decode_opt_stop_index(
             })
         })
         .transpose()
-}
-
-pub(crate) fn decode_attribution_intervals(
-    items: &[ProtoDocumentAttributionInterval],
-) -> Result<Vec<DocumentAttributionInterval>, EngineProtoError> {
-    let mut out = Vec::with_capacity(items.len());
-    for seg in items {
-        let peer_id = require_non_empty(&seg.peer_id, "peerId")?.to_owned();
-        let writer_user_id = require_non_empty(&seg.writer_user_id, "writerUserId")?.to_owned();
-        let writer_key_fingerprint =
-            require_non_empty(&seg.writer_key_fingerprint, "writerKeyFingerprint")?.to_owned();
-        let authority_kind =
-            validate_opt_non_empty(seg.authority_kind.as_deref(), "authorityKind")?
-                .unwrap_or("direct")
-                .to_owned();
-        out.push(DocumentAttributionInterval {
-            peer_id,
-            start_counter: seg.start_counter,
-            end_counter: seg.end_counter,
-            writer_user_id,
-            writer_key_fingerprint,
-            authority_kind,
-        });
-    }
-    Ok(out)
 }
 
 pub(crate) fn encode_raw_field_value(value: RawFieldValue) -> DocumentRawFieldValue {

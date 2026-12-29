@@ -29,9 +29,9 @@
     "@electric-sql/pglite": "./src/worker/stubs/pglite.ts"
   },
   "triggers": {
-    // Billing maintenance every minute and blob garbage collection hourly.
-    // `scheduled` branches on the cron.
-    "crons": ["* * * * *", "0 * * * *"]
+    // Billing maintenance every minute, transparency witnessing every 2 minutes,
+    // and blob garbage collection hourly. `scheduled` branches on the cron.
+    "crons": ["* * * * *", "*/2 * * * *", "0 * * * *"]
   },
   // Declarative Durable Object lifecycle: a deploy creates a missing namespace
   // and keeps an existing one. A greenfield reset deletes both through the

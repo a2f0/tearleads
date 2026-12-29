@@ -14,7 +14,6 @@ import {
   MiniAppTabList,
   MiniAppTabPanel,
 } from "../../../../components/mini-app/MiniAppLayout";
-import type { ExplorerDocumentAttributionRangesLoader } from "../../../../stores/explorer/documentInfo";
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { EXPLORER_LABELS } from "../../labels";
@@ -73,7 +72,6 @@ interface Props {
   fallbackDocumentSummary: DocumentSummary | null;
   isContainerReadOnly?: ((containerId: string | null) => boolean) | undefined;
   linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>;
-  loadDocumentAttributionRanges: ExplorerDocumentAttributionRangesLoader;
   loadDocumentInfo: (localId: string) => Promise<DocumentInfo>;
   loadDocumentSummary: (localId: string) => Promise<DocumentSummary | null>;
   localId: string;
@@ -143,7 +141,6 @@ function ExplorerDocumentInfoTabPanel(params: {
   idPrefix: string;
   isLoadingDocumentSummary: boolean;
   linkedContainerIds: ReadonlyArray<string>;
-  loadDocumentAttributionRanges: ExplorerDocumentAttributionRangesLoader;
   localId: string;
   logError: (message: string | Error, cause?: unknown) => void;
   nodes: ReadonlyArray<ContainerNode>;
@@ -193,7 +190,6 @@ function ExplorerDocumentInfoTabPanel(params: {
         <ExplorerDocumentInfoAttributionSections
           attributionUserLabelResolver={params.attributionUserLabelResolver}
           documentInfo={params.documentInfo}
-          loadDocumentAttributionRanges={params.loadDocumentAttributionRanges}
           requestAttributionProfileHydration={
             params.requestAttributionProfileHydration
           }
@@ -246,15 +242,13 @@ function useDocumentAttributionProfileHydration(
   requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester,
 ) {
   useEffect(() => {
-    if (!documentInfo?.remoteInfo) {
+    const contributors = documentInfo?.attribution?.contributors;
+    if (!contributors || contributors.length === 0) {
       return;
     }
-    const contributorUserIds = documentInfo.remoteInfo.contributors.map(
+    const contributorUserIds = contributors.map(
       (contributor) => contributor.writerUserId,
     );
-    if (contributorUserIds.length === 0) {
-      return;
-    }
     requestAttributionProfileHydration({
       contributorUserIds,
       documentId: documentInfo.local.documentId ?? documentInfo.local.localId,
@@ -408,7 +402,6 @@ export function ExplorerDocumentInfoPanel(params: Props) {
           idPrefix={model.tabIdPrefix}
           isLoadingDocumentSummary={model.isLoadingDocumentSummary}
           linkedContainerIds={model.linkedContainerIds}
-          loadDocumentAttributionRanges={params.loadDocumentAttributionRanges}
           localId={params.localId}
           logError={params.logError}
           nodes={params.nodes}

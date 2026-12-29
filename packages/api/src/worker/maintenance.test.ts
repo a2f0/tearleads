@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { SCHEDULED_JOBS, scheduledJobForCron } from "../jobs/catalog";
 import { parseCron } from "../jobs/cron";
-import { storageMaintenanceSteps } from "./maintenancePhases";
+import {
+  storageMaintenanceSteps,
+  transparencyWitnessingSteps,
+} from "./maintenancePhases";
 
 async function registeredCrons(): Promise<readonly string[]> {
   const text = await readFile(
@@ -42,5 +45,15 @@ test("the storage job's steps are the ones the catalog lists, in order", () => {
     SCHEDULED_JOBS.find((job) => job.id === "storage-maintenance")?.steps.map(
       (step) => step.name,
     ) ?? [],
+  );
+  expect(
+    transparencyWitnessingSteps({
+      sequenceAndSign: idle,
+      witnessCheckpoints: idle,
+    }).map((step) => step.name),
+  ).toEqual(
+    SCHEDULED_JOBS.find(
+      (job) => job.id === "transparency-witnessing",
+    )?.steps.map((step) => step.name) ?? [],
   );
 });

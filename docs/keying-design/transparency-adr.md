@@ -6,8 +6,11 @@ Part of the [keying design](../keying-design.md).
 ([#3771](https://github.com/a2f0/tearleads/issues/3771),
 [#4643](https://github.com/a2f0/tearleads/issues/4643)). Locks Gate 1 of
 Security Part C and Phase 0 of the Rust-first attribution roadmap. The Rust
-core leaf/PoP primitives and Postgres schema tables are landed; no production
-API writers, witnessing cron, or client enforcement exist yet (see
+core leaf/PoP/checkpoint primitives, Postgres schema tables, height-8 tile
+read/proof routes, batch sequencer, outside-lock checkpoint signer, and
+isolated `*/2 * * * *` C2SP witnessing cron are landed; business-transaction
+pending-leaf writers, `root_identity_pop` registration, and client enforcement
+are still in progress (see
 [storage and scaling](./storage-and-scaling.md#storage-state)).
 
 ## Decision
@@ -251,9 +254,10 @@ transparency.tearleads.com/v1/prod
   `tearleads.keying.transparency-checkpoint-signing`. Clients always require
   this post-quantum signature.
 - **Witness-interoperability note signature (C2SP `signed-note` Ed25519):**
-  signs the exact note body above with `TRANSPARENCY_LOG_C2SP_SIGNING_KEY`
-  strictly for stock external C2SP `tlog-witness` submission; clients never
-  accept it in place of ML-DSA-87.
+  signs the exact note body above using the log's 32-byte C2SP Ed25519 seed
+  from `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` (alongside its 32-byte ML-DSA-87
+  seed) strictly for stock external C2SP `tlog-witness` submission; clients
+  never accept it in place of ML-DSA-87.
 - **Witness cosignatures (`ed25519-cosignature-v1` and Option B
   `tearleads-ml-dsa-87`):** stock external C2SP witnesses sign:
 

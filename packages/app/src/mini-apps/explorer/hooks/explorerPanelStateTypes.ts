@@ -6,7 +6,6 @@ import type {
 import type { MouseEvent } from "react";
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import type { LoadContainerInfo } from "../../../stores/explorer/containerInfo";
-import type { ExplorerDocumentAttributionRangesLoader } from "../../../stores/explorer/documentInfo";
 import type { SetExplorerDocumentIcon } from "../../../stores/explorer/useSetExplorerDocumentIcon";
 import type {
   ExplorerContainerContextMenuVariant,
@@ -59,7 +58,6 @@ export interface ExplorerPanelState {
   uploadManager: ExplorerUploadManager;
   loadBlobInfo: ExplorerBlobInfoLoader;
   loadContainerInfo: LoadContainerInfo;
-  loadDocumentAttributionRanges: ExplorerDocumentAttributionRangesLoader;
   loadDocumentInfo: (localId: string) => Promise<DocumentInfo>;
   loadDocumentSummary: (localId: string) => Promise<DocumentSummary | null>;
   modalState: ExplorerDocumentModalState;

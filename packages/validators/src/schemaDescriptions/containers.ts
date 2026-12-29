@@ -30,7 +30,6 @@ import {
   ListContainerDocumentsResponseSchema,
   ListContainerParentLanesResponseSchema,
   ListContainersResponseSchema,
-  ListDocumentEditAttributionRangesResponseSchema,
 } from "../response";
 import { ContainerKekKeyringWireRecordSchema } from "../util";
 
@@ -311,9 +310,4 @@ describeSchema(
     containerManifestHistory:
       "Manifest citations of the level, kept so the response's bundle bookkeeping stays exact.",
   },
-);
-
-describeSchema(
-  ListDocumentEditAttributionRangesResponseSchema,
-  "One page of a document's complete edit attribution.",
 );

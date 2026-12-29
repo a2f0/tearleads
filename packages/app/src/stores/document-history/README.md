@@ -48,72 +48,54 @@ and a nested document under the past version sees its own live state.
 ## Who uploaded a change, and when
 
 Until the history is [verified](#verifying-history), both come from the
-server's record of signed uploads, read through the live document: nothing
-here is taken from what a change says about itself. Offline, unsynced, and
-unauthenticated documents have neither.
+device's SQLite-backed Rust verified attribution ledger
+(`document_verified_attribution`, plus own-peer `local_uncommitted` spans),
+read from the live document's `"document-session"` ViewModel slice
+([`useDocumentAttributionSpans`](../documents/useDocumentRowWriters.ts)):
+nothing here is taken from what a change says about itself, no HTTP attribution
+requests are made, and attribution remains available offline.
 
 - **Who.** The timeline names the signed uploader of the selected change
   ([`documentHistoryWriter`](documentHistoryWriter.ts)), resolved from the
-  document's compact edit-attribution segments by the change's exact
-  operations. The same attribution builds the stacked uploader activity heatmap
-  integrated with the history scrubber
+  document's verified attribution spans by the change's exact operations. The
+  same attribution builds the stacked uploader activity heatmap integrated with
+  the history scrubber
   ([`documentHistoryActivity`](documentHistoryActivity.ts),
   [`DocumentHistoryHeatmapTrack`](../../mini-apps/explorer/detail/history/DocumentHistoryHeatmapTrack.tsx)):
   one lane per signing user (or a single `Activity` lane when no stops are
   attributed, plus an `Unattributed` lane when attributed and unattributed
   stops mix), with logarithmic operation-count intensity along the stop index
-  axis. A change is credited only when every one of its operations was
-  first delivered by an ordinary upload from one signing identity. Offline,
-  unsynced, and ambiguous changes show no name. As everywhere else, this is
-  the uploader, not proof of who typed the change.
+  axis. A change is credited only when every one of its operations was first
+  delivered by one signing identity. Signed-out, unverified, and ambiguous
+  changes show no name. As everywhere else, this is the uploader, not proof of
+  who typed the change.
 - **When.** A change records its writing device's own time, and a change
   cannot have been made after the server stored it. So the time shown is the
   lesser of the two
   ([`documentHistoryUploadTime`](documentHistoryUploadTime.ts)): the device's
-  time, unless it is later than the upload that delivered the change's first
-  operation, in which case the upload's. Past a minute's difference the
-  timeline says a device's clock was ahead. A document never records a time
-  earlier than the newest one it holds, so one fast clock moves every later
-  change forward; each is bounded by its own upload. A clock that runs behind
-  cannot be told, a change no upload has delivered keeps its device's time,
-  and steps are still ordered causally, not by these times.
+  time, unless it is later than the verified upload that delivered the change's
+  first operation (`serverCreatedAt`), in which case the upload's. Past a
+  minute's difference the timeline says a device's clock was ahead. A document
+  never records a time earlier than the newest one it holds, so one fast clock
+  moves every later change forward; each is bounded by its own upload. A clock
+  that runs behind cannot be told, an uncommitted or offline change without a
+  server upload timestamp keeps its device's time, and steps are still ordered
+  causally, not by these times.
 
-The upload times come from the per-upload attribution ranges
-([`useDocumentAttributionRanges`](../documents/useDocumentAttributionRanges.ts)),
-read page by page at one attribution revision when History opens. They are
-asked for again when the server has all of another version of the document, or
-when it syncs after a read that failed, and a one-range probe settles it: the
-same revision and first update mean nothing was uploaded and what is held
-stands, at the cost of one small request; otherwise the read goes on from the
-probe in full pages. A range never changes once read, so the ranges held stay
-in use while a refresh loads or fails, and the time on screen does not
-flicker on each change; another document or session never sees them. The
-read's state machine keeps them
-([`attributionReadMachine`](../documents/attributionReadMachine.ts)): a
-read records its `prior` in the scope, either its first read or one after a
-read settled, carrying the last result as `previous`. A document
-with more ranges than the read allows (20,000, counted in ranges so a probe
-does not move the limit) is treated as having none rather than some. Uploads
-only add ranges, so that outcome stands for the document and session without
-another request. A read that is superseded stops before its next page.
-
-The ranges are read under the live document, which History opens with its
-first ready history and keeps open while History reloads after a restore or
-"Load newer edits", so a reload does not read them again
+The verified attribution spans are read under the live document, which History
+opens with its first ready history and keeps open while History reloads after a
+restore or "Load newer edits"
 ([`ExplorerDocumentHistoryPanel`](../../mini-apps/explorer/detail/history/ExplorerDocumentHistoryPanel.tsx)).
-Until their first read settles, the timeline says the time is being checked
-rather than show the device's own, which could be a day ahead. A Restore or
-Save as copy confirmation names the time shown when it was opened, or none if
-it opened before the time was known, and keeps that text while it is open
-([`documentHistoryRestoreMachine`](documentHistoryRestoreMachine.ts),
-[`documentHistoryCopyMachine`](documentHistoryCopyMachine.ts)). Once a read
-has settled, loaded or failed, later refreshes in the same scope never
-withhold the time again. The scope is the document, account, session, and
-sign-in, while online. Another scope, such as a refreshed sign-in or coming
-back online, starts with a first read of its own.
+Until the Rust slice's first snapshot settles, the timeline says the time is
+being checked rather than show the device's own, which could be a day ahead. A
+Restore or Save as copy confirmation names the time shown when it was opened,
+or none if it opened before the time was known, and keeps that text while it is
+open ([`documentHistoryRestoreMachine`](documentHistoryRestoreMachine.ts),
+[`documentHistoryCopyMachine`](documentHistoryCopyMachine.ts)).
 
 Once a check has [verified the history](#verifying-history) on this device,
-its ranges take the place of both reads for as long as its verdict stands.
+its ranges take the place of the local ledger spans for as long as its verdict
+stands.
 
 ## Verifying history
 

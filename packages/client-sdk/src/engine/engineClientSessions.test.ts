@@ -236,7 +236,6 @@ describe("EngineClient session, history, backfill, syncInstallCredentials, and d
         id: 5,
         method: "inspectDocumentHistory",
         params: {
-          attributionSegments: [{ peerId: "1" }],
           includeBlame: true,
           localId: "doc-1",
           stopIndex: -1,
@@ -368,23 +367,21 @@ describe("EngineClient session, history, backfill, syncInstallCredentials, and d
         },
       ),
     ).toContain("contacts");
+    const emptyBackfill = {
+      done: true,
+      failedDocuments: 0,
+      nextDocumentCursor: null,
+      processedContainers: 0,
+      processedDocuments: 0,
+      prunedContainerOrphans: 0,
+      prunedDocumentOrphans: 0,
+      remainingContainers: 0,
+      remainingDocuments: 0,
+    };
     expect(
       dirtySlicesForRustCommand(
         { method: "runIndexBackfillBatch" },
-        {
-          kind: "indexBackfillBatch",
-          result: {
-            done: true,
-            failedDocuments: 0,
-            nextDocumentCursor: null,
-            processedContainers: 0,
-            processedDocuments: 0,
-            prunedContainerOrphans: 0,
-            prunedDocumentOrphans: 0,
-            remainingContainers: 0,
-            remainingDocuments: 0,
-          },
-        },
+        { kind: "indexBackfillBatch", result: emptyBackfill },
       ),
     ).toEqual([]);
     expect(
@@ -392,17 +389,7 @@ describe("EngineClient session, history, backfill, syncInstallCredentials, and d
         { method: "runIndexBackfillBatch" },
         {
           kind: "indexBackfillBatch",
-          result: {
-            done: true,
-            failedDocuments: 0,
-            nextDocumentCursor: null,
-            processedContainers: 0,
-            processedDocuments: 2,
-            prunedContainerOrphans: 0,
-            prunedDocumentOrphans: 0,
-            remainingContainers: 0,
-            remainingDocuments: 0,
-          },
+          result: { ...emptyBackfill, processedDocuments: 2 },
         },
       ),
     ).toEqual(["explorer", "calendar", "system-monitor"]);
@@ -411,7 +398,13 @@ describe("EngineClient session, history, backfill, syncInstallCredentials, and d
         credentials: { author: SAMPLE_AUTHOR },
         method: "syncInstallCredentials",
       }),
-    ).toEqual(["runtime", "sync-queues", "system-monitor"]);
+    ).toEqual([
+      "runtime",
+      "sync-queues",
+      "system-monitor",
+      "document-session",
+      "document-history",
+    ]);
   });
 
   test("wires optional deleteDatabase across workerEngineTransport and EngineClient", async () => {

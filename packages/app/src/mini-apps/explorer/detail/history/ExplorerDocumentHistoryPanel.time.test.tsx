@@ -13,7 +13,6 @@ import * as Registry from "../../../../document-types/registry";
 import * as History from "../../../../stores/document-history/useDocumentHistory";
 import * as Verification from "../../../../stores/document-history/useDocumentHistoryVerification";
 import * as Documents from "../../../../stores/documents/DocumentsProvider";
-import * as Ranges from "../../../../stores/documents/useDocumentAttributionRanges";
 import * as RowWriters from "../../../../stores/documents/useDocumentRowWriters";
 import { formatMiniAppDateTimeSeconds } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
@@ -74,19 +73,24 @@ const LIVE_DOCUMENT = {
   subscribe: () => () => undefined,
 } as unknown as DocumentStore;
 
-/** The upload ranges History is given: none, or one stored at `storedAt`. */
+/** The attribution spans History is given: none, or one stored at `storedAt`. */
 function uploadsStoredAt(storedAt: string | null) {
   return storedAt === null
     ? []
     : [
         {
           authorityKind: "direct" as const,
-          createdAt: storedAt,
           endCounter: 5,
           peerId: "7",
+          receiveOrder: 1,
+          serverCreatedAt: storedAt,
           signedAt: storedAt,
           startCounter: 0,
+          transparencyLeafIndex: null,
+          transparencyLogId: null,
+          transparencyTreeSize: null,
           updateId: "update-1",
+          writerDeviceId: "dev-ada",
           writerKeyFingerprint: "0123456789abcdef0123456789abcdef",
           writerUserId: "ada",
         },
@@ -161,14 +165,12 @@ function mountChange(input: {
         {children}
       </Documents.DocumentContext.Provider>
     )),
-    spyOn(Ranges, "useDocumentAttributionRanges").mockImplementation(() => {
+    spyOn(RowWriters, "useDocumentAttributionSpans").mockImplementation(() => {
       useEffect(() => {
         uploadReadMounts += 1;
       }, []);
       return current.uploads;
     }),
-    // Who uploaded the change is a separate read, not under test here.
-    spyOn(RowWriters, "useDocumentAttributionSegments").mockReturnValue([]),
     spyOn(Registry, "getDocumentTypeDefinition").mockReturnValue({
       App: () => <div data-testid="document-at-stop" />,
     } as unknown as ReturnType<typeof Registry.getDocumentTypeDefinition>),

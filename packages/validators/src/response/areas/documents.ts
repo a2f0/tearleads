@@ -5,18 +5,8 @@ export {
   ContainerDocumentSummaryResponseSchema,
   type ContainerDocumentSyncTombstone,
   ContainerDocumentSyncTombstoneResponseSchema,
-  type DocumentEditAttributionRangeResponse,
-  DocumentEditAttributionRangeResponseSchema,
-  type DocumentEditAttributionResponse,
-  DocumentEditAttributionResponseSchema,
-  type DocumentEditAttributionSegmentResponse,
-  DocumentEditAttributionSegmentResponseSchema,
-  isDocumentEditAttributionResponse,
-  isListDocumentEditAttributionRangesResponse,
   type ListContainerDocumentsResponse,
   ListContainerDocumentsResponseSchema,
-  type ListDocumentEditAttributionRangesResponse,
-  ListDocumentEditAttributionRangesResponseSchema,
 } from "../document";
 export {
   type DocumentContentKeyBundleResponse,

@@ -18,11 +18,6 @@ import type { OrganizationMemberships, Organizations } from "../organizations";
 import type { UserDevices } from "../session/installDevice";
 import type { Session } from "../session/sessionTypes";
 import {
-  type EngineShellDocumentFinalVoidUpdateIdsLoader,
-  loadShellDocumentAttributionRanges,
-  loadShellDocumentEditAttribution,
-} from "./engineRuntimeShellAttribution";
-import {
   createIdleContainerDocumentLinks,
   createIdleContainerDocumentQueries,
   createIdleDocumentStore,
@@ -213,23 +208,13 @@ export function createShellDocuments(input: {
 }
 
 export function createShellContainerContents(input: {
-  readonly apiClient: ApiClient;
   readonly containerRuntime: () => ContainerContentsStoreRuntime;
   readonly documentsRuntime: (
     containerId?: string | null | undefined,
   ) => DocumentsRuntime;
   readonly idleDeviceFirst: DeviceFirstContainerContents;
-  readonly loadDocumentFinalVoidUpdateIds?:
-    | EngineShellDocumentFinalVoidUpdateIdsLoader
-    | undefined;
 }): ContainerContents {
-  const {
-    apiClient,
-    containerRuntime,
-    documentsRuntime,
-    idleDeviceFirst,
-    loadDocumentFinalVoidUpdateIds,
-  } = input;
+  const { containerRuntime, documentsRuntime, idleDeviceFirst } = input;
   const idleDocumentQueries = createIdleContainerDocumentQueries();
   return {
     discoverContainerDocuments: retiredLegacyAsyncMethod(
@@ -251,19 +236,6 @@ export function createShellContainerContents(input: {
     ),
     listBlobInfo: EMPTY_BLOB_INFO,
     listCalendarSources: EMPTY_CALENDAR_SOURCES,
-    loadDocumentAttributionRanges: (query) =>
-      loadShellDocumentAttributionRanges(
-        apiClient,
-        query,
-        loadDocumentFinalVoidUpdateIds,
-      ),
-    loadDocumentEditAttribution: (documentId, requestKey) =>
-      loadShellDocumentEditAttribution(
-        apiClient,
-        documentId,
-        loadDocumentFinalVoidUpdateIds,
-        requestKey,
-      ),
     openTree: () => idleDeviceFirst.containerStore,
     pullDocumentContent: NOOP,
     queryCalendarItems: EMPTY_CALENDAR_ITEMS,

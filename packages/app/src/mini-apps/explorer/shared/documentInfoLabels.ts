@@ -39,17 +39,9 @@ export const EXPLORER_DOCUMENT_INFO_LABELS = {
   documentInfoContributorsHeading: "Contributors",
   documentInfoAttributionUnavailable:
     "Edit attribution could not be loaded. Try again after the next refresh.",
-  documentInfoAttributionTruncated:
-    "Edit attribution is too large for a complete summary.",
   documentInfoEditRangesHeading: "Edit Ranges",
-  documentInfoEditRangesDocumentChanged:
-    "The edit-range response belonged to a different document. Try again.",
   documentInfoEditRangesEmpty: "No edit ranges.",
   documentInfoEditRangesHide: "Hide edit ranges",
-  documentInfoEditRangesLoading: "Loading edit ranges...",
-  documentInfoEditRangesLoadMore: "Load more",
-  documentInfoEditRangesRevisionChanged:
-    "Edit attribution changed while loading. Try again.",
   documentInfoEditRangesShow: "Show edit ranges",
   documentInfoEditRangeWriterColumn: "Writer",
   documentInfoEditRangePeerColumn: "Peer",
@@ -58,6 +50,7 @@ export const EXPLORER_DOCUMENT_INFO_LABELS = {
   documentInfoEditRangeUploadColumn: "Upload",
   documentInfoEditRangeAuthorityColumn: "Authority",
   documentInfoEditRangeAuthorityDirect: "Direct",
+  documentInfoEditRangeAuthorityLocalUncommitted: "Local (uncommitted)",
   documentInfoCurrentManifestHashRow: "Current Manifest Hash",
   documentInfoDocumentIdRow: "Document ID",
   documentInfoDocumentKekTargetCountOne: "KEK target",
@@ -98,8 +91,6 @@ export const EXPLORER_DOCUMENT_INFO_LABELS = {
   documentInfoNoAttachments: "No attachments or blob bindings.",
   documentInfoNoAuthorizingContainers: "No authorizing containers.",
   documentInfoNoContributors: "No edit attribution available.",
-  documentInfoNoRemoteAttribution:
-    "Remote document attribution info is unavailable.",
   documentInfoNoRemoteInfo: "Remote document security info is unavailable.",
   documentInfoPathLabel: "Path",
   documentInfoPathLevelCountOne: "level",

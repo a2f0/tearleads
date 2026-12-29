@@ -11,8 +11,15 @@ import {
   type ApiServiceRuntime,
   getDefaultApiServiceRuntime,
 } from "../services/runtime";
+import {
+  runTransparencySequenceAndSignMaintenance,
+  runTransparencyWitnessMaintenance,
+} from "../services/transparency/maintenance";
 import { withHealthcheck } from "./healthchecks";
-import { storageMaintenanceSteps } from "./maintenancePhases";
+import {
+  storageMaintenanceSteps,
+  transparencyWitnessingSteps,
+} from "./maintenancePhases";
 
 const blobGcHealthcheckUrlEnvKey = "BLOB_GC_HEALTHCHECK_URL";
 
@@ -37,6 +44,16 @@ const jobSteps: Record<
       expiredCarriedRekeyStages: () =>
         cleanupExpiredCarriedRekeyStages(runtime, {}),
       jobRunRetention: () => runJobRunRetention(runtime),
+    }),
+  "transparency-witnessing": async (runtime) =>
+    transparencyWitnessingSteps({
+      sequenceAndSign: () =>
+        runTransparencySequenceAndSignMaintenance(
+          runtime,
+          reportBackgroundFailure,
+        ),
+      witnessCheckpoints: () =>
+        runTransparencyWitnessMaintenance(runtime, reportBackgroundFailure),
     }),
 };
 

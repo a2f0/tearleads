@@ -82,6 +82,7 @@ function createPushClient(summaryRef?: { current: SummaryFixture }) {
 function makeDocumentInfo(summary: SummaryFixture): DocumentInfo {
   return {
     attachments: [],
+    attribution: null,
     local: {
       accessEpoch: null,
       accessStateHash: null,

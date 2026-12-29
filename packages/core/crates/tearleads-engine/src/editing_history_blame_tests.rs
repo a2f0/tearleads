@@ -349,7 +349,7 @@ fn build_multi_peer_blame_fixture()
 fn blame_covers_text_emoji_fields_rows_ambiguous_peers_and_char_cap()
 -> Result<(), Box<dyn std::error::Error>> {
     let (doc_c, segments) = build_multi_peer_blame_fixture()?;
-    let report = compute_document_blame_report(&doc_c, &segments, MAX_BLAME_CHARACTER_COUNT)?;
+    let report = compute_document_blame_report(&doc_c, &segments, &[], MAX_BLAME_CHARACTER_COUNT)?;
     assert_eq!(report.document_kind, "todo_list");
 
     let tb = report.text_blame.ok_or("expected text blame")?;
@@ -397,7 +397,59 @@ fn blame_covers_text_emoji_fields_rows_ambiguous_peers_and_char_cap()
     );
 
     // Tight character cap suppresses prose blame cleanly without error.
-    let capped = compute_document_blame_report(&doc_c, &segments, 2)?;
+    let capped = compute_document_blame_report(&doc_c, &segments, &[], 2)?;
     assert!(capped.text_blame.is_none());
+    Ok(())
+}
+
+#[test]
+fn blame_excludes_pre_v36_baseline_peers_from_peer_level_fields_and_rows()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (doc_c, segments) = build_multi_peer_blame_fixture()?;
+    let baseline = vec!["100".to_owned()];
+    let report =
+        compute_document_blame_report(&doc_c, &segments, &baseline, MAX_BLAME_CHARACTER_COUNT)?;
+
+    // Peer 100 is excluded from peer-only field and row blame even though it
+    // has verified spans, while non-baseline peer 200 still resolves.
+    let title_fb = report
+        .field_blame
+        .iter()
+        .find(|f| f.field_key == "title")
+        .ok_or("missing title field blame")?;
+    assert!(title_fb.writer_user_id.is_none());
+    let sub_fb = report
+        .field_blame
+        .iter()
+        .find(|f| f.field_key == "subtitle")
+        .ok_or("missing subtitle field blame")?;
+    assert_eq!(sub_fb.writer_user_id.as_deref(), Some("bob"));
+
+    let row_b = report.row_blame.first().ok_or("missing row blame")?;
+    assert!(row_b.created_by.is_none());
+    assert_eq!(
+        row_b.updated_by.as_ref().map(|w| w.writer_user_id.as_str()),
+        Some("bob")
+    );
+    assert!(
+        row_b
+            .field_blame
+            .iter()
+            .all(|cell| cell.writer_user_id.as_deref() != Some("alice"))
+    );
+
+    // Counter-exact contributors and prose blame continue to credit peer 100.
+    assert!(
+        report
+            .contributors
+            .iter()
+            .any(|c| c.writer_user_id == "alice")
+    );
+    let tb = report.text_blame.ok_or("expected text blame")?;
+    assert!(
+        tb.blame_ranges
+            .iter()
+            .any(|r| r.writer_user_id.as_deref() == Some("alice"))
+    );
     Ok(())
 }

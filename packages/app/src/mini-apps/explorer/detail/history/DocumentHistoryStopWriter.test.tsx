@@ -1,10 +1,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
+import type { DocumentVerifiedAttributionSpan } from "@tearleads/client-sdk";
 import { cleanup, render } from "@testing-library/react";
 import * as RowWriters from "../../../../stores/documents/useDocumentRowWriters";
 import { DocumentHistoryStopWriter } from "./DocumentHistoryStopWriter";
-
-type Segments = DocumentEditAttributionResponse["segments"];
 
 const restorers: Array<() => void> = [];
 afterEach(() => {
@@ -19,25 +17,32 @@ const STOP = {
   peerId: "7",
   startCounter: 2,
 };
-const ADA: Segments = [
+const ADA: ReadonlyArray<DocumentVerifiedAttributionSpan> = [
   {
     authorityKind: "direct",
     endCounter: 10,
     peerId: "7",
+    receiveOrder: 1,
+    serverCreatedAt: "2030-01-01T10:00:01Z",
+    signedAt: "2030-01-01T10:00:00Z",
     startCounter: 0,
+    transparencyLeafIndex: null,
+    transparencyLogId: null,
+    transparencyTreeSize: null,
+    updateId: "upd-ada",
+    writerDeviceId: "dev-ada",
     writerKeyFingerprint: "0123456789abcdef0123456789abcdef",
     writerUserId: "ada",
   },
 ];
 
 function mount(
-  segments: Segments,
+  spans: ReadonlyArray<DocumentVerifiedAttributionSpan>,
   resolveUserLabel?: (userId: string | null | undefined) => string | null,
 ) {
-  const spy = spyOn(
-    RowWriters,
-    "useDocumentAttributionSegments",
-  ).mockReturnValue(segments);
+  const spy = spyOn(RowWriters, "useDocumentAttributionSpans").mockReturnValue(
+    spans,
+  );
   restorers.push(() => spy.mockRestore());
   return render(
     <DocumentHistoryStopWriter
