@@ -1,21 +1,26 @@
 // Provisions or verifies the active `transparency_logs` row configured by
-// `TRANSPARENCY_ACTIVE_LOG_ID` and `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`, or
-// freezes active rows when invoked with `--freeze-active` on an explicit
-// `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1` opt-out.
-// Invoked by `packages/api/scripts/deployApi.sh` after migrations and before
-// Worker secret sync or publication so hooked writes never hit an absent or
-// mismatched `transparency_logs` foreign key.
+// `TRANSPARENCY_ACTIVE_LOG_ID` and `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`,
+// verifies disabled/opt-out pre-publish readiness (`--check-disabled` /
+// `--check-freeze-ready`), or drains and freezes active rows after
+// `TRANSPARENCY_ACTIVE_LOG_ID` has been deleted (`--freeze-active`).
+// Invoked by `packages/api/scripts/deployApi.sh`.
 const apiDatabaseEnvKey = "API_DATABASE";
 process.env[apiDatabaseEnvKey] ??= "postgres";
 
-const freezeActive = process.argv.includes("--freeze-active");
+const args = new Set(process.argv.slice(2));
+const freezeActive = args.has("--freeze-active");
+const checkFreezeReady = args.has("--check-freeze-ready");
+const checkDisabled = args.has("--check-disabled");
 
 const { closeApiDatabase, db } = await import("@tearleads/api-shared/postgres");
 const { readTransparencySigningConfigFromEnv } = await import(
   "../src/workflows/transparency/config"
 );
-const { ensureActiveTransparencyLogFromEnv, freezeActiveTransparencyLogs } =
-  await import("../src/workflows/transparency/provisionActiveLog");
+const {
+  assertDisabledTransparencyLogReady,
+  ensureActiveTransparencyLogFromEnv,
+  freezeActiveTransparencyLogs,
+} = await import("../src/workflows/transparency/provisionActiveLog");
 
 try {
   if (freezeActive) {
@@ -26,6 +31,12 @@ try {
         ? "No active transparency logs to freeze."
         : `Froze active transparency log(s): ${frozen.join(", ")}.`,
     );
+  } else if (checkFreezeReady || checkDisabled) {
+    const signingConfigs = readTransparencySigningConfigFromEnv(process.env);
+    await assertDisabledTransparencyLogReady(db, {
+      expectOptOut: checkFreezeReady,
+      signingConfigs,
+    });
   } else {
     const result = await ensureActiveTransparencyLogFromEnv(db);
     if (result === null) {

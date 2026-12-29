@@ -2,15 +2,16 @@
 
 Part of the [keying design](../keying-design.md).
 
-**Status: accepted (Gate 2 in progress)**
+**Status: accepted (Gate 2 complete; Gate 3 in progress)**
 ([#3771](https://github.com/a2f0/tearleads/issues/3771),
 [#4643](https://github.com/a2f0/tearleads/issues/4643)). Locks Gate 1 of
 Security Part C and Phase 0 of the Rust-first attribution roadmap. The Rust
-core leaf/PoP/checkpoint primitives, Postgres schema tables, height-8 tile
-read/proof routes, batch sequencer, outside-lock checkpoint signer, and
-isolated `*/2 * * * *` C2SP witnessing cron are landed; business-transaction
-pending-leaf writers, `root_identity_pop` registration, and client enforcement
-are still in progress (see
+core leaf/PoP/checkpoint primitives and full Gate 2 server transparency
+pipeline (Postgres schema tables, height-8 tile read/proof/monitor routes,
+batch sequencer, outside-lock checkpoint signer, isolated `*/2 * * * *` C2SP
+witnessing cron, `root_identity_pop` registration/readback, and business-route
+pending-leaf writers) are landed; Gate 3 client persistence and enforcement
+remain in progress (see
 [storage and scaling](./storage-and-scaling.md#storage-state)).
 
 ## Decision

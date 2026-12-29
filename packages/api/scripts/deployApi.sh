@@ -251,6 +251,12 @@ if [[ -n "${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
     TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" \
     TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
     run_with_migration_postgres "$API_DIR" bun scripts/ensureTransparencyLog.ts
+elif [[ "${TRANSPARENCY_ACTIVE_LOG_ID_RESET:-}" == 1 ]]; then
+  echo "Checking $TIER active transparency log freeze readiness..."
+  TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" \
+    run_with_migration_postgres "$API_DIR" bun scripts/ensureTransparencyLog.ts --check-freeze-ready
+else
+  run_with_migration_postgres "$API_DIR" bun scripts/ensureTransparencyLog.ts --check-disabled
 fi
 
 echo "Syncing $TIER Worker secrets..."

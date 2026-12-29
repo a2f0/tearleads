@@ -51,9 +51,9 @@ server stores signed user device chains in `user_device_states` and
 (`transparency_logs`, `transparency_log_pending_leaves`,
 `transparency_log_entries`, `transparency_log_object_tips`,
 `transparency_log_tiles`, `user_root_identity_pops`), read/proof/monitor
-routes, pending-leaf sequencer, checkpoint signing, and external C2SP
-witnessing, while business-route leaf emission hooks and client enforcement
-remain pending.
+routes, pending-leaf sequencer, checkpoint signing, external C2SP witnessing,
+`root_identity_pop` registration/readback, and business-route pending-leaf
+writers; Gate 3 client persistence and enforcement remain pending.
 
 Projection tables are caches; the verifier must be able to reject a projection
 that does not match signed manifests.

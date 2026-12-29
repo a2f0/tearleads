@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createDefaultManagedApiDatabase } from "@tearleads/api-shared/postgres";
 import {
   organizations,
+  transparencyLogPendingLeaves,
   transparencyLogs,
   users,
 } from "@tearleads/api-shared/schema";
@@ -16,6 +17,7 @@ import {
 import { readTransparencySigningConfigFromEnv } from "./config";
 import { enqueuePendingTransparencyLeaves } from "./pendingQueue";
 import {
+  assertDisabledTransparencyLogReady,
   ensureActiveTransparencyLog,
   ensureActiveTransparencyLogFromEnv,
   freezeActiveTransparencyLogs,
@@ -181,6 +183,20 @@ describe("ensureActiveTransparencyLog", () => {
         logId,
       });
 
+      // Pre-publish opt-out check refuses when disabled without reset flag,
+      // and refuses opt-out when pending leaves lack a signing key.
+      await expect(
+        assertDisabledTransparencyLogReady(isolatedDb, {
+          expectOptOut: false,
+        }),
+      ).rejects.toThrow("still has active row");
+      await expect(
+        assertDisabledTransparencyLogReady(isolatedDb, {
+          expectOptOut: true,
+          signingConfigs: new Map(),
+        }),
+      ).rejects.toThrow("no matching signing key");
+
       // Missing signing key while pending leaves exist must refuse and keep log active.
       await expect(
         freezeActiveTransparencyLogs(isolatedDb, { signingConfigs: new Map() }),
@@ -192,6 +208,10 @@ describe("ensureActiveTransparencyLog", () => {
       expect(stillActive?.status).toBe("active");
 
       const signingConfigs = readTransparencySigningConfigFromEnv(env);
+      await assertDisabledTransparencyLogReady(isolatedDb, {
+        expectOptOut: true,
+        signingConfigs,
+      });
       expect(
         await freezeActiveTransparencyLogs(isolatedDb, {
           batchSize: 1,
@@ -199,6 +219,9 @@ describe("ensureActiveTransparencyLog", () => {
           signingConfigs,
         }),
       ).toEqual([logId]);
+      await assertDisabledTransparencyLogReady(isolatedDb, {
+        expectOptOut: false,
+      });
 
       const cp = await runGetTransparencyCheckpointWorkflow(isolatedDb, logId);
       expect(cp.sequencedTreeSize).toBe(5);
@@ -215,9 +238,9 @@ describe("ensureActiveTransparencyLog", () => {
       });
       expect(witnessSweep.failed).toBe(0);
 
-      // A leaf queued after freezing is reported as a sweep failure instead of
-      // being silently ignored.
-      await enqueuePendingTransparencyLeaves(isolatedDb, {
+      // Enqueueing against a frozen log inserts 0 rows (no leaves stranded by
+      // stale Workers racing opt-out).
+      const racingEnqueue = await enqueuePendingTransparencyLeaves(isolatedDb, {
         leaves: [
           testDocManifestLeaf({
             docId,
@@ -228,6 +251,19 @@ describe("ensureActiveTransparencyLog", () => {
           }),
         ],
         logId,
+      });
+      expect(racingEnqueue).toEqual([]);
+
+      // A manually stranded pending row on a frozen log is still reported as a
+      // sweep failure instead of being silently ignored.
+      await isolatedDb.insert(transparencyLogPendingLeaves).values({
+        canonicalLeafJson: "{}",
+        leafHash: "ab".repeat(32),
+        leafKind: "access_manifest_head",
+        logId,
+        objectKey: `manifest:document:${orgId}:${docId}`,
+        organizationId: orgId,
+        status: "pending",
       });
       const reported: string[] = [];
       const seqSweep = await runTransparencySequenceAndSignSweep(isolatedDb, {

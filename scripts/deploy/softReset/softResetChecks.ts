@@ -378,7 +378,7 @@ function readOnlyPostgresEnv(connection: ProviderRecord) {
   };
 }
 
-async function runReadOnlyPostgresJsonQuery(
+export async function runReadOnlyPostgresJsonQuery(
   run: ResetRun,
   connection: ProviderRecord,
   sql: string,
@@ -393,47 +393,6 @@ async function runReadOnlyPostgresJsonQuery(
   } catch {
     throw new Error("Invalid database verification result.");
   }
-}
-
-export function validateSoftResetTransparencyLogIds(
-  existingLogIds: unknown,
-  configuredLogId: string,
-  tier: string,
-): readonly string[] {
-  if (
-    !Array.isArray(existingLogIds) ||
-    !existingLogIds.every((item) => typeof item === "string" && item.length > 0)
-  ) {
-    throw new Error("Invalid database verification result.");
-  }
-  if (existingLogIds.includes(configuredLogId)) {
-    throw new Error(
-      `TRANSPARENCY_ACTIVE_LOG_ID (${configuredLogId}) already exists in the ${tier} database; configure a fresh logId in .secrets/${tier}/worker.env before soft-resetting so witnesses and clients never observe a split history.`,
-    );
-  }
-  return existingLogIds;
-}
-
-export async function assertTransparencyLogIdNotReused(
-  run: ResetRun,
-  connection: ProviderRecord,
-  configuredLogId: string,
-): Promise<void> {
-  const existing = await runReadOnlyPostgresJsonQuery(
-    run,
-    connection,
-    "SELECT CASE WHEN to_regclass('public.transparency_logs') IS NULL THEN '[]'::json ELSE coalesce((SELECT json_agg(log_id ORDER BY log_id) FROM public.transparency_logs), '[]'::json) END",
-  );
-  const existingLogIds = validateSoftResetTransparencyLogIds(
-    existing,
-    configuredLogId,
-    run.tier,
-  );
-  writeFileSync(
-    join(run.dir, "transparency-logs-before.json"),
-    JSON.stringify({ configuredLogId, existingLogIds }, null, 2),
-    { mode: 0o600 },
-  );
 }
 
 export async function databaseCheck(

@@ -349,7 +349,11 @@ them requires retiring the affected log and cutting over to a new `logId` with a
 genesis snapshot. The deploy refuses to drop Worker-held
 `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` or `TRANSPARENCY_ACTIVE_LOG_ID` unless
 `TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1` or `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`
-is explicitly set (each independent of `TWO_FACTOR_SECRET_KEY_RESET`).
+is explicitly set (each independent of `TWO_FACTOR_SECRET_KEY_RESET`). On a
+never-published tier whose Worker has no secrets yet, pass all applicable
+`*_RESET=1` flags (`TWO_FACTOR_SECRET_KEY_RESET=1`,
+`TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1`, `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`)
+on the first deploy when those variables are intentionally absent.
 
 Neither tier deployment applies the downloads stack. After a teardown, apply it
 from a saved plan before publishing a desktop release. The wrapper runs

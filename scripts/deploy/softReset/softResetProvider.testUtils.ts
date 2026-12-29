@@ -420,7 +420,9 @@ if (tool.startsWith("run-")) {
   }
   const sql = args.at(-1) ?? "";
   if (sql.includes("current_database()")) output(`tearleads-${tier}`);
-  else if (sql.includes("transparency_logs"))
+  else if (sql.includes("to_regclass('public.transparency_logs')"))
+    output(!fault("no-transparency-table"));
+  else if (sql.includes("FROM public.transparency_logs"))
     output(
       fault("reused-transparency-log")
         ? ["transparency.example.test/v1/prod"]
@@ -479,21 +481,18 @@ if (tool.startsWith("run-")) {
 } else if (tool === "deployApi.sh") {
   if (fault("fail-staging-deploy-api") && tier === "staging") process.exit(11);
   markTierState("api-deployed");
-} else if (
-  tool === "bun" &&
-  args[0] === "-e" &&
-  args[1]?.includes("validateTransparencyEnvConfig")
-) {
-  const { SOFT_RESET_FIXTURE_API_DIR } = process.env;
-  const result = Bun.spawnSync([process.execPath, ...args], {
-    cwd: SOFT_RESET_FIXTURE_API_DIR ?? join(root, "repo/packages/api"),
-    env: process.env,
-    stdio: ["ignore", "inherit", "inherit"],
-  });
-  process.exit(result.exitCode ?? 1);
-} else if (
-  tool === "bun" &&
-  args[0] === "scripts/workerDefines.ts" &&
-  !fault("empty-worker-defines")
-)
-  console.log("ENVIRONMENT:production");
+} else if (tool === "bun") {
+  if (args[1]?.includes("validateTransparencyEnvConfig")) {
+    const {
+      SOFT_RESET_FIXTURE_API_DIR: cwd = join(root, "repo/packages/api"),
+    } = process.env;
+    const { exitCode } = Bun.spawnSync([process.execPath, ...args], {
+      cwd,
+      env: process.env,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    process.exit(exitCode ?? 1);
+  }
+  if (args[0] === "scripts/workerDefines.ts" && !fault("empty-worker-defines"))
+    console.log("ENVIRONMENT:production");
+}

@@ -244,9 +244,10 @@ async function tryFreezeActiveLogUnderLock(
   hasSigningKey: boolean,
 ): Promise<"already_inactive" | "frozen" | "needs_drain"> {
   return database.transaction(async (tx) => {
-    // FOR UPDATE conflicts with FOR KEY SHARE taken by concurrent pending-leaf
-    // inserts referencing transparency_logs(log_id), preventing in-flight
-    // writes from slipping past the final empty-queue check before freezing.
+    // FOR UPDATE serializes against enqueuePendingTransparencyLeaves's
+    // `WHERE status = 'active' FOR KEY SHARE` join, so any racing enqueue
+    // either commits before this check (and triggers another drain round) or
+    // re-checks `status = 'active'` after freeze commits and inserts 0 rows.
     const [locked] = await tx
       .select()
       .from(transparencyLogs)
@@ -305,6 +306,61 @@ async function freezeSingleActiveLog(
   throw new Error(
     `Failed to freeze active transparency log '${input.logId}' after ${MAX_FREEZE_DRAIN_ROUNDS} rounds while writes remained active`,
   );
+}
+
+/**
+ * Pre-publish guard when `TRANSPARENCY_ACTIVE_LOG_ID` is unset:
+ * - When `expectOptOut` is `false`, refuses if any `active` log row remains in
+ *   `transparency_logs` (catching an interrupted prior opt-out so a later
+ *   deploy cannot leave an active log with emission disabled).
+ * - When `expectOptOut` is `true` (`TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`),
+ *   verifies before secret deletion/publication that every `active` log with
+ *   pending or unsigned leaves has its signing key available so the post-delete
+ *   `--freeze-active` step cannot fail after secrets were already removed.
+ */
+export async function assertDisabledTransparencyLogReady(
+  database: ApiDatabase,
+  options: {
+    readonly expectOptOut: boolean;
+    readonly signingConfigs?:
+      | ReadonlyMap<string, TransparencyLogSigningKeyConfig>
+      | undefined;
+  },
+): Promise<void> {
+  const activeRows = await database
+    .select({
+      logId: transparencyLogs.logId,
+      sequencedTreeSize: transparencyLogs.sequencedTreeSize,
+      signedCheckpoint: transparencyLogs.signedCheckpoint,
+      signedTreeSize: transparencyLogs.signedTreeSize,
+    })
+    .from(transparencyLogs)
+    .where(eq(transparencyLogs.status, "active"));
+
+  if (activeRows.length === 0) {
+    return;
+  }
+  if (!options.expectOptOut) {
+    const ids = activeRows.map((row) => row.logId).join(", ");
+    throw new Error(
+      `TRANSPARENCY_ACTIVE_LOG_ID is unset, but transparency_logs still has active row(s): ${ids}. Restore TRANSPARENCY_ACTIVE_LOG_ID or rerun with TRANSPARENCY_ACTIVE_LOG_ID_RESET=1 to drain and freeze them cleanly.`,
+    );
+  }
+  for (const row of activeRows) {
+    const pendingExists =
+      (await findFirstPendingTransparencyLeafSeq(database, row.logId)) !== null;
+    const unsignedFrontier =
+      row.sequencedTreeSize > row.signedTreeSize ||
+      (row.sequencedTreeSize > 0 && row.signedCheckpoint === null);
+    if (
+      (pendingExists || unsignedFrontier) &&
+      options.signingConfigs?.get(row.logId) === undefined
+    ) {
+      throw new Error(
+        `Cannot disable TRANSPARENCY_ACTIVE_LOG_ID: active log '${row.logId}' has pending or unsigned leaves and no matching signing key in TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`,
+      );
+    }
+  }
 }
 
 /**

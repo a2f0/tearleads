@@ -2,7 +2,6 @@
 // Intentionally explicit: a reset is not a retryable deployment workflow.
 import { resolve } from "node:path";
 import {
-  assertTransparencyLogIdNotReused,
   bindConnection,
   databaseCheck,
   emptyBucket,
@@ -31,6 +30,7 @@ import {
 import { DescendantCleanupError } from "./softResetProcess";
 import type { InterruptPolicy } from "./softResetProcessState";
 import { ResetRun, refuseOverrides } from "./softResetRuntime";
+import { assertTransparencyLogIdNotReused } from "./softResetTransparencyChecks";
 
 function parseCredentialsIdentity(output: string): Identity {
   const { account, organization, domain, transparencyActiveLogId } =

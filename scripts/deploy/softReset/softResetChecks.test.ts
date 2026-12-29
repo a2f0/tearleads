@@ -1,11 +1,17 @@
 import { expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import {
   POST_DEPLOY_EXEMPT_TABLES,
   validatePostMigrationRowCounts,
-  validateSoftResetTransparencyLogIds,
 } from "./softResetChecks";
+import type { ResetRun } from "./softResetRuntime";
 import { readResetSchema } from "./softResetSchema";
+import {
+  assertTransparencyLogIdNotReused,
+  validateSoftResetTransparencyLogIds,
+} from "./softResetTransparencyChecks";
 
 test("exempt post-deploy tables exist in the shipped migration snapshot", () => {
   const root = resolve(import.meta.dir, "../../..");
@@ -114,4 +120,44 @@ test("soft-reset transparency log reuse guard refuses reusing an existing logId 
       "prod",
     ),
   ).toThrow("Invalid database verification result.");
+});
+
+test("assertTransparencyLogIdNotReused skips querying transparency_logs when to_regclass is null", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "soft-reset-regclass-"));
+  try {
+    const queries: string[] = [];
+    const run = {
+      dir,
+      tier: "staging",
+      exec: async (args: readonly string[]) => {
+        const sql = args.at(-1) ?? "";
+        queries.push(sql);
+        if (sql.includes("to_regclass('public.transparency_logs')")) {
+          return "false";
+        }
+        throw new Error(`unexpected query when table absent: ${sql}`);
+      },
+    } as unknown as ResetRun;
+    await assertTransparencyLogIdNotReused(
+      run,
+      {
+        postgres_db: "db",
+        postgres_host: "host",
+        postgres_migration_password: "pw",
+        postgres_migration_user: "user",
+      },
+      "transparency.example.test/v1/fresh",
+    );
+    expect(queries).toHaveLength(1);
+    expect(
+      JSON.parse(
+        readFileSync(join(dir, "transparency-logs-before.json"), "utf8"),
+      ),
+    ).toEqual({
+      configuredLogId: "transparency.example.test/v1/fresh",
+      existingLogIds: [],
+    });
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
 });
