@@ -344,9 +344,24 @@ describe("Gate 3 transparencyProof envelope builder and identity proof serving",
     expect(
       aheadBody.transparencyProof?.logs[0]?.clientWitnessConsistencyProof,
     ).toEqual([]);
+
+    // Misconfigured/missing active log fails closed with 503 (never 404, which
+    // clients reserve for an unknown user).
+    const badLogApp = createRouteApp({
+      runtime: {
+        ...getDefaultApiServiceRuntime(),
+        transparencyLogId: "transparency.tearleads.com/v1/test/nonexistent",
+      },
+    });
+    const badLogRes = await requestUserIdentity(
+      badLogApp,
+      regA.body.userId,
+      tokenA,
+    );
+    expect(badLogRes.status).toBe(503);
   });
 
-  test("refuses missing/quarantined leaves with 409 and emits genesis-anchor consistency proofs for unpinned clients on non-greenfield logs", async () => {
+  test("refuses missing leaves with 409 and emits genesis-anchor consistency proofs for unpinned clients on non-greenfield logs", async () => {
     const provisioned = await provisionTestTransparencyLog({
       c2spFillByte: 0x64,
       prefix: "proof-gen",

@@ -18,6 +18,23 @@ export type SequenceFailureReporter = (
   operation: ApiDiagnosticOperation,
 ) => void;
 
+export function createQuarantinedLeafReporter(
+  onQuarantinedLeaf?:
+    | ((event: QuarantinedPendingLeafEvent) => void)
+    | undefined,
+  report?: SequenceFailureReporter | undefined,
+): (event: QuarantinedPendingLeafEvent) => void {
+  return (event) => {
+    onQuarantinedLeaf?.(event);
+    report?.(
+      new Error(
+        `Transparency leaf quarantined on '${event.logId}' (${event.objectKey}, pendingSeq=${event.pendingSeq}): ${event.reason}`,
+      ),
+      "transparency.sequence",
+    );
+  };
+}
+
 export interface TransparencySequenceSweepSummary {
   readonly failed: number;
   readonly logsExamined: number;
@@ -183,15 +200,10 @@ export async function runTransparencySequenceAndSignSweep(
     .where(whereClause)
     .orderBy(asc(transparencyLogs.logId));
 
-  const handleQuarantinedLeaf = (event: QuarantinedPendingLeafEvent) => {
-    input.onQuarantinedLeaf?.(event);
-    input.report?.(
-      new Error(
-        `Transparency leaf quarantined on '${event.logId}' (${event.objectKey}, pendingSeq=${event.pendingSeq}): ${event.reason}`,
-      ),
-      "transparency.sequence",
-    );
-  };
+  const handleQuarantinedLeaf = createQuarantinedLeafReporter(
+    input.onQuarantinedLeaf,
+    input.report,
+  );
 
   let failed = 0;
   let quarantinedLeaves = 0;

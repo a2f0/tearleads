@@ -11,6 +11,7 @@ import {
 import { publish } from "../adapters/pubSub";
 import { readApiIdentityTrustDomain } from "../apiIdentityTrustDomain";
 import { readApiTransparencyLogId } from "../apiTransparencyLogId";
+import { reportBackgroundFailure } from "../diagnostics/reportBackgroundFailure";
 import {
   createSession,
   destroyUserSession,
@@ -20,6 +21,7 @@ import type { PublishedRealtimeEvent } from "../realtime/publishedRealtimeEvents
 import { readDocumentSyncCursorHmacKey } from "../utils/serverSecrets";
 import type { SessionCreateInput } from "../validators/session";
 import type { TransparencyLogSigningKeyConfig } from "../workflows/transparency/config";
+import type { SequenceFailureReporter } from "../workflows/transparency/sequenceSweep";
 
 export interface KeyValueStore {
   del: (key: string) => Promise<void>;
@@ -44,6 +46,7 @@ export interface SessionTokenIssuer {
 
 export interface ApiServiceRuntime {
   readonly identityTrustDomain: string | null;
+  readonly reportTransparencyFailure?: SequenceFailureReporter | undefined;
   readonly transparencyLogId?: string | null | undefined;
   readonly transparencySigningKeys?:
     | ReadonlyMap<string, TransparencyLogSigningKeyConfig>
@@ -60,6 +63,7 @@ function buildDefaultApiServiceRuntime(): ApiServiceRuntime {
   const transparencyLogId = readApiTransparencyLogId();
   return {
     identityTrustDomain: readApiIdentityTrustDomain(),
+    reportTransparencyFailure: reportBackgroundFailure,
     ...(transparencyLogId === null ? {} : { transparencyLogId }),
     blobObjectStore: createDefaultBlobObjectStore(),
     db,

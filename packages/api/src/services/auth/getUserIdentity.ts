@@ -5,6 +5,7 @@ import type {
   UserIdentityResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import { resolveActiveTransparencyLogId } from "../../workflows/transparency/activeLog";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import {
@@ -56,15 +57,23 @@ async function resolveIdentityTransparencyProof(
       db: runtime.db,
       ...(knownCheckpoints === undefined ? {} : { knownCheckpoints }),
       logId: activeLogId,
+      reportFailure:
+        runtime.reportTransparencyFailure ?? reportBackgroundFailure,
       requiredLeafHashes: [leaf.leafHash],
-      signingKey: resolveTransparencySigningKey(
-        activeLogId,
-        runtime.transparencySigningKeys,
-      ),
+      signingKey: () =>
+        resolveTransparencySigningKey(
+          activeLogId,
+          runtime.transparencySigningKeys,
+        ),
     });
   } catch (error) {
     if (error instanceof TransparencyLogError) {
-      throw new GetUserIdentityError(error.message, error.status);
+      // Reserve 404 exclusively for unknown users (`device_chain_history.rs`
+      // treats 404 as user-not-found); map missing/inactive log config to 503.
+      throw new GetUserIdentityError(
+        error.message,
+        error.status === 404 ? 503 : error.status,
+      );
     }
     throw error;
   }
