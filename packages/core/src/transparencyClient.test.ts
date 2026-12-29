@@ -406,8 +406,9 @@ describe("Hardened TransparencyServiceClient over Rust WASM", () => {
     const logEd = makeEdKey();
     const witEd = makeEdKey();
 
+    const logId = "transparency.tearleads.com/v1/prod";
     const signedCp = transparency.signTransparencyCheckpoint({
-      logId: "transparency.tearleads.com/v1/prod",
+      logId,
       treeSize: 5n,
       logRoot: new Uint8Array(32).fill(0xab),
       issuedAt: "2026-12-28T20:00:00.000Z",
@@ -417,7 +418,18 @@ describe("Hardened TransparencyServiceClient over Rust WASM", () => {
     });
     expect(signedCp.outcome.case).toBe("signed");
     if (signedCp.outcome.case !== "signed") return;
-    expect(signedCp.outcome.value.c2spSignedNote).toBeDefined();
+    const expectedNoteKeyId = createHash("sha256")
+      .update(Buffer.concat([Buffer.from(`${logId}\n\x01`), logEd.publicKey]))
+      .digest()
+      .subarray(0, 4);
+    const expectedNoteSig = nodeSign(
+      null,
+      Buffer.from(signedCp.outcome.value.c2spNoteBody),
+      logEd.privateKey,
+    );
+    expect(signedCp.outcome.value.c2spSignedNote).toBe(
+      `${signedCp.outcome.value.c2spNoteBody}\n\u2014 ${logId} ${Buffer.concat([expectedNoteKeyId, expectedNoteSig]).toString("base64")}\n`,
+    );
 
     const verifiedCp = transparency.verifyTransparencyCheckpoint({
       checkpointJson: signedCp.outcome.value.checkpointJson,

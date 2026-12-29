@@ -2,35 +2,8 @@ import {
   createTransparencyServiceClient,
   type TransparencyServiceClient,
 } from "./generated/tearleads/core/v1/transparency_client";
+import { withMlDsa87HedgeRandomness } from "./mlDsa87Hedge";
 import type { CoreWasmTransport } from "./transport";
-
-const ML_DSA87_HEDGE_RANDOMNESS_BYTES = 32;
-
-function withHedgeRandomness<
-  TRequest extends {
-    readonly deterministic?: boolean;
-    readonly randomness?: Uint8Array;
-  },
-  TResult,
->(
-  request: TRequest | undefined,
-  invoke: (request: TRequest) => TResult,
-): TResult {
-  const deterministic = request?.deterministic === true;
-  const generatedRandomness =
-    deterministic || request?.randomness !== undefined
-      ? undefined
-      : crypto.getRandomValues(new Uint8Array(ML_DSA87_HEDGE_RANDOMNESS_BYTES));
-  const randomness = generatedRandomness ?? request?.randomness;
-  try {
-    return invoke({
-      ...(request as TRequest),
-      ...(randomness === undefined ? {} : { randomness }),
-    });
-  } finally {
-    generatedRandomness?.fill(0);
-  }
-}
 
 /**
  * Wraps the generated Sans-I/O `TransparencyServiceClient` with host CSPRNG
@@ -43,9 +16,21 @@ export function createTransparencyClient(
   const raw = createTransparencyServiceClient(transport);
   return {
     ...raw,
-    signRootIdentityPop: (request) =>
-      withHedgeRandomness(request, raw.signRootIdentityPop),
-    signTransparencyCheckpoint: (request) =>
-      withHedgeRandomness(request, raw.signTransparencyCheckpoint),
+    signRootIdentityPop(request) {
+      return withMlDsa87HedgeRandomness(request, (randomness) =>
+        raw.signRootIdentityPop({
+          ...request,
+          ...(randomness === undefined ? {} : { randomness }),
+        }),
+      );
+    },
+    signTransparencyCheckpoint(request) {
+      return withMlDsa87HedgeRandomness(request, (randomness) =>
+        raw.signTransparencyCheckpoint({
+          ...request,
+          ...(randomness === undefined ? {} : { randomness }),
+        }),
+      );
+    },
   };
 }

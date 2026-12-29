@@ -102,25 +102,25 @@ export interface ParsedC2spCosignature {
   readonly signatureBase64: string;
 }
 
-function unwrapOutcome<
-  TCase extends string,
-  TOutcome extends
-    | { readonly case: TCase; readonly value: unknown }
+function unwrapKeyingOutcome<TValue>(
+  outcome:
+    | {
+        readonly case: "signed" | "verified" | "cosignature";
+        readonly value: TValue;
+      }
     | { readonly case: "refusal"; readonly value: KeyingRefusal }
     | { readonly case: undefined; readonly value?: undefined },
->(
-  expected: TCase,
-  outcome: TOutcome,
-): Extract<TOutcome, { readonly case: TCase }>["value"] {
-  if (outcome.case === expected) {
-    return outcome.value as Extract<
-      TOutcome,
-      { readonly case: TCase }
-    >["value"];
+): NonNullable<TValue> {
+  if (
+    (outcome.case === "signed" ||
+      outcome.case === "verified" ||
+      outcome.case === "cosignature") &&
+    outcome.value !== undefined &&
+    outcome.value !== null
+  ) {
+    return outcome.value;
   }
-  throwCoreRefusal(
-    outcome.case === "refusal" ? (outcome.value as KeyingRefusal) : undefined,
-  );
+  throwCoreRefusal(outcome.case === "refusal" ? outcome.value : undefined);
 }
 
 function wireSigningOptions(input: {
@@ -142,8 +142,7 @@ function wireSigningOptions(input: {
 export async function signRootIdentityPop(
   input: SignRootIdentityPopInput,
 ): Promise<SignedRootIdentityPopResult> {
-  const signed = unwrapOutcome(
-    "signed",
+  const signed = unwrapKeyingOutcome(
     transparencyClient.signRootIdentityPop({
       userId: wireWellFormedString(input.userId, "root_identity_pop.userId"),
       identityTrustDomain: wireWellFormedString(
@@ -186,8 +185,7 @@ export async function verifyRootIdentityPop(
       statementHash,
       leafFrameJson,
       rfc6962LeafHash,
-    } = unwrapOutcome(
-      "verified",
+    } = unwrapKeyingOutcome(
       transparencyClient.verifyRootIdentityPop({
         signedJson: wireWellFormedString(
           input.signedJson,
@@ -242,8 +240,7 @@ export async function signTransparencyCheckpoint(
           ED25519_KEY_BYTES,
           "transparency checkpoint.c2spEd25519Seed",
         );
-  const signed = unwrapOutcome(
-    "signed",
+  const signed = unwrapKeyingOutcome(
     transparencyClient.signTransparencyCheckpoint({
       logId: wireWellFormedString(input.logId, "transparency checkpoint.logId"),
       treeSize: wireSafeNonNegativeInteger(
@@ -280,8 +277,7 @@ export async function verifyTransparencyCheckpoint(
   input: VerifyTransparencyCheckpointInput,
 ): Promise<KeyingVerificationResult<VerifiedTransparencyCheckpoint>> {
   return runVerifier(async () => {
-    const v = unwrapOutcome(
-      "verified",
+    const v = unwrapKeyingOutcome(
       transparencyClient.verifyTransparencyCheckpoint({
         checkpointJson: wireWellFormedString(
           input.checkpointJson,
@@ -348,8 +344,7 @@ export async function parseC2spCosignatureLine(
 ): Promise<KeyingVerificationResult<ParsedC2spCosignature>> {
   return runVerifier(async () =>
     unpackCosignature(
-      unwrapOutcome(
-        "cosignature",
+      unwrapKeyingOutcome(
         transparencyClient.parseC2spCosignatureLine({
           line: wireWellFormedString(line, "C2SP cosignature line"),
         }).outcome,
@@ -367,8 +362,7 @@ export async function verifyC2spCosignatureLine(
 ): Promise<KeyingVerificationResult<ParsedC2spCosignature>> {
   return runVerifier(async () =>
     unpackCosignature(
-      unwrapOutcome(
-        "cosignature",
+      unwrapKeyingOutcome(
         transparencyClient.parseC2spCosignatureLine({
           line: wireWellFormedString(input.line, "C2SP cosignature line"),
           noteBody: wireWellFormedString(

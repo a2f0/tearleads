@@ -16,8 +16,9 @@ use tearleads_proto::v1::{
 use crate::handlers::testing::{assert_malformed, assert_verification_refusal, rpc_call};
 use crate::pqc::ml_dsa87_keygen;
 use crate::transparency::{
-    C2SP_COSIGNATURE_V1_SIG_TYPE, MAX_TRANSPARENCY_SAFE_INT, c2sp_key_id,
-    ed25519_public_key_from_seed, format_c2sp_cosignature_line, sign_witness_cosignature_ed25519,
+    C2SP_COSIGNATURE_V1_SIG_TYPE, C2SP_ED25519_SIG_TYPE, MAX_TRANSPARENCY_SAFE_INT, c2sp_key_id,
+    ed25519_public_key_from_seed, ed25519_sign, format_c2sp_cosignature_line,
+    sign_witness_cosignature_ed25519,
 };
 
 const SERVICE: &str = "tearleads.core.v1.TransparencyService";
@@ -191,12 +192,20 @@ fn checkpoint_rpcs_sign_verify_and_refuse_missing_or_wrong_keys() {
     .unwrap() else {
         panic!("expected signed checkpoint");
     };
-    assert!(
-        signed
-            .c2sp_signed_note
-            .as_deref()
-            .unwrap()
-            .contains("\u{2014} ")
+    let log_id = "transparency.tearleads.com/v1/prod";
+    let expected_sig = ed25519_sign(&c2sp_seed, signed.c2sp_note_body.as_bytes());
+    let expected_key_id = c2sp_key_id(log_id, C2SP_ED25519_SIG_TYPE, &c2sp_public);
+    let mut expected_payload = Vec::with_capacity(4 + 64);
+    expected_payload.extend_from_slice(&expected_key_id);
+    expected_payload.extend_from_slice(&expected_sig);
+    let expected_note = format!(
+        "{}\n\u{2014} {log_id} {}\n",
+        signed.c2sp_note_body,
+        crate::keying::base64::encode_canonical_base64(&expected_payload)
+    );
+    assert_eq!(
+        signed.c2sp_signed_note.as_deref(),
+        Some(expected_note.as_str())
     );
 
     let verify_ok: VerifyTransparencyCheckpointResponse = rpc_call(

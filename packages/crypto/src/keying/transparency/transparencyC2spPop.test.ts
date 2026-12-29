@@ -213,8 +213,9 @@ describe("@tearleads/crypto/transparency", () => {
     const logRoot = "aa".repeat(32);
     const mapRoot = "bb".repeat(32);
 
+    const logId = "transparency.tearleads.com/v1/prod";
     const signed = await signTransparencyCheckpoint({
-      logId: "transparency.tearleads.com/v1/prod",
+      logId,
       treeSize: 19,
       logRoot,
       mapRoot,
@@ -223,7 +224,20 @@ describe("@tearleads/crypto/transparency", () => {
       logMlDsa87SecretKey: logSigning.signingPrivateKey,
       c2spEd25519Seed: logEdSeed,
     });
-    expect(signed.c2spSignedNote).toBeDefined();
+    const expectedLogKeyId = createHash("sha256")
+      .update(`${logId}\n`)
+      .update(Uint8Array.of(0x01))
+      .update(logEd.publicKey)
+      .digest()
+      .subarray(0, 4);
+    const expectedLogSig = nodeSign(
+      null,
+      Buffer.from(signed.c2spNoteBody),
+      logEd.privateKey,
+    );
+    expect(signed.c2spSignedNote).toBe(
+      `${signed.c2spNoteBody}\n\u2014 ${logId} ${Buffer.concat([expectedLogKeyId, expectedLogSig]).toString("base64")}\n`,
+    );
 
     const verified = await verifyTransparencyCheckpoint({
       checkpointJson: signed.checkpointJson,

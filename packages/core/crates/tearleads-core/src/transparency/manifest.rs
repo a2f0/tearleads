@@ -212,8 +212,8 @@ impl TrustedTransparencyLog {
     ///
     /// # Errors
     ///
-    /// Refuses with `invalid_shape`, `hash_mismatch`, `duplicate_entry`, or
-    /// `missing_dependency`.
+    /// Refuses with `invalid_shape`, `hash_mismatch`, `duplicate_entry`,
+    /// `missing_dependency`, or `unauthorized`.
     pub fn validate(&self) -> KeyingResult<()> {
         validate_c2sp_origin(&self.log_id)?;
         if self.log_ml_dsa87_public_key.len() != ML_DSA87_PUBLIC_KEY_BYTES {
@@ -340,7 +340,7 @@ impl TransparencyTrustManifest {
     /// # Errors
     ///
     /// Refuses with `invalid_domain`, `invalid_shape`, `duplicate_entry`,
-    /// `hash_mismatch`, or `missing_dependency`.
+    /// `hash_mismatch`, `missing_dependency`, or `unauthorized`.
     pub fn validate(&self) -> KeyingResult<()> {
         if self.version != TRANSPARENCY_TRUST_MANIFEST_VERSION {
             return refuse(
@@ -376,16 +376,10 @@ impl TransparencyTrustManifest {
         for (org_id, shard) in &self.org_shards {
             validate_key_segment(org_id, "transparency trust manifest org_shards key")?;
             shard.validate()?;
-            let Some(shard_id) = shard.log_id.strip_prefix(&shard_prefix) else {
+            if !shard.log_id.starts_with(&shard_prefix) {
                 return refuse(
                     KeyingVerificationCode::InvalidShape,
                     "org shard logId must sit under the manifest tier's /shards/<id> namespace",
-                );
-            };
-            if shard_id.is_empty() {
-                return refuse(
-                    KeyingVerificationCode::InvalidShape,
-                    "org shard logId must include a non-empty shard identifier",
                 );
             }
             if !seen_log_ids.insert(shard.log_id.as_str()) {
