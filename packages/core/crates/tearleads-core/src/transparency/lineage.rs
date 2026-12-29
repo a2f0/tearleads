@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::leaf::{
     PurgeProofLeaf, TransparencyLeaf, TransparencyLeafKind, TransparencyManifestObjectKind,
 };
-use super::lineage_transition::{tip_from_leaf, transition_post_genesis};
+use super::lineage_transition::{advance_tip, validate_post_genesis};
 use crate::keying::{KeyingResult, KeyingVerificationCode, refuse};
 
 /// State of an attachment slot after its latest logged event.
@@ -56,6 +56,10 @@ pub enum ObjectLineageTip {
         key_epoch: u64,
         /// Public key fingerprint bound to `key_epoch`.
         key_fingerprint: String,
+        /// Key fingerprints visible in this log for this `objectKey` so none
+        /// may be reused across epochs (fingerprints retired before a genesis
+        /// snapshot are not known to this tracker).
+        seen_key_fingerprints: BTreeSet<String>,
     },
     /// Attachment-slot lineage (`attachment_binding_event`).
     Slot {
@@ -63,7 +67,10 @@ pub enum ObjectLineageTip {
         commitment_hash: String,
         /// Current slot occupancy state.
         state: AttachmentSlotState,
-        /// All `bindingId`s observed in this slot so none may be reused.
+        /// All `bindingId`s visible in this log for this slot (including a
+        /// `previousBindingId` cited by a genesis-imported replacement bind)
+        /// so none may be reused; IDs older than a genesis snapshot are not
+        /// known to this tracker.
         seen_binding_ids: BTreeSet<String>,
     },
     /// Terminal or immutable lineage (`root_identity_pop` or `purge_proof`).
@@ -180,13 +187,18 @@ impl TransparencyLineageTracker {
             );
         }
 
-        let next_tip = if in_genesis {
+        if in_genesis {
             self.validate_genesis_leaf(&object_key, leaf)?;
-            tip_from_leaf(leaf, None)
         } else {
-            transition_post_genesis(self.tips.get(&object_key), leaf)?
-        };
+            validate_post_genesis(self.tips.get(&object_key), leaf)?;
+        }
 
+        let prior = if in_genesis {
+            None
+        } else {
+            self.tips.remove(&object_key)
+        };
+        let next_tip = advance_tip(prior, leaf);
         self.tips.insert(object_key, next_tip);
         if let TransparencyLeaf::PurgeProof(purge) = leaf
             && purge.object_kind == TransparencyManifestObjectKind::Document

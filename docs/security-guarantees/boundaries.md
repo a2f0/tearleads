@@ -471,7 +471,7 @@ Every API response and app workflow that drives encryption should require the
 signed manifest, verified referenced principal policies, local checkpoint
 comparison, and derived target hash before encrypting or decrypting.
 
-Clients do not yet persist transparency tree heads. Split-view resistance
+Clients do not yet persist transparency checkpoints. Split-view resistance
 beyond the local monotonic checkpoints is accepted (not yet implemented) in the
 [transparency architecture ADR](../keying-design/transparency-adr.md)
 ([#3771](https://github.com/a2f0/tearleads/issues/3771)), using a witnessed

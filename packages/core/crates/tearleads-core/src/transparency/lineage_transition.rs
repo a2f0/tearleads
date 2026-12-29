@@ -1,4 +1,5 @@
-//! Pure post-genesis lineage transition function for [`ObjectLineageTip`].
+//! Pure post-genesis lineage validation and O(1)-move state advancement for
+//! [`ObjectLineageTip`].
 
 use std::collections::BTreeSet;
 
@@ -9,14 +10,13 @@ use super::leaf::{
 use super::lineage::{AttachmentSlotState, ObjectLineageTip};
 use crate::keying::{KeyingResult, KeyingVerificationCode, refuse};
 
-/// Pure transition function advancing one `objectKey` post-genesis.
-pub(super) fn transition_post_genesis(
+/// Pure read-only validation of one post-genesis `objectKey` transition.
+pub(super) fn validate_post_genesis(
     prior: Option<&ObjectLineageTip>,
     leaf: &TransparencyLeaf,
-) -> KeyingResult<ObjectLineageTip> {
+) -> KeyingResult<()> {
     let Some(prior) = prior else {
-        validate_first_post_genesis_leaf(leaf)?;
-        return Ok(tip_from_leaf(leaf, None));
+        return validate_first_post_genesis_leaf(leaf);
     };
 
     if matches!(prior, ObjectLineageTip::Terminal { .. }) {
@@ -39,7 +39,7 @@ pub(super) fn transition_post_genesis(
                 ..
             },
             TransparencyLeaf::PurgeProof(_),
-        ) => {}
+        ) => Ok(()),
         (
             ObjectLineageTip::Counter {
                 kind: prior_kind,
@@ -47,23 +47,29 @@ pub(super) fn transition_post_genesis(
                 ..
             },
             leaf,
-        ) if *prior_kind == leaf.kind() => {
-            validate_counter_advance(*prior_counter, leaf)?;
-        }
+        ) if *prior_kind == leaf.kind() => validate_counter_advance(*prior_counter, leaf),
         (
             ObjectLineageTip::KeyedCounter {
                 kind: prior_kind,
                 counter: prior_counter,
                 key_epoch: prior_epoch,
                 key_fingerprint: prior_fp,
+                seen_key_fingerprints,
                 ..
             },
             leaf,
         ) if *prior_kind == leaf.kind() => {
             validate_counter_advance(*prior_counter, leaf)?;
             if let Some((next_epoch, next_fp)) = leaf_key_epoch(leaf) {
-                validate_key_epoch_continuity(*prior_epoch, prior_fp, next_epoch, next_fp)?;
+                validate_key_epoch_continuity(
+                    *prior_epoch,
+                    prior_fp,
+                    seen_key_fingerprints,
+                    next_epoch,
+                    next_fp,
+                )?;
             }
+            Ok(())
         }
         (
             ObjectLineageTip::Slot {
@@ -72,17 +78,12 @@ pub(super) fn transition_post_genesis(
                 ..
             },
             TransparencyLeaf::AttachmentBindingEvent(next),
-        ) => {
-            validate_attachment_slot_transition(state, seen_binding_ids, next)?;
-        }
-        _ => {
-            return refuse(
-                KeyingVerificationCode::Equivocation,
-                "transparency leaf kind is incompatible with prior objectKey lineage",
-            );
-        }
+        ) => validate_attachment_slot_transition(state, seen_binding_ids, next),
+        _ => refuse(
+            KeyingVerificationCode::Equivocation,
+            "transparency leaf kind is incompatible with prior objectKey lineage",
+        ),
     }
-    Ok(tip_from_leaf(leaf, Some(prior)))
 }
 
 fn leaf_counter(leaf: &TransparencyLeaf) -> Option<(u64, &'static str, bool)> {
@@ -115,6 +116,7 @@ fn leaf_key_epoch(leaf: &TransparencyLeaf) -> Option<(u64, &str)> {
 fn validate_key_epoch_continuity(
     prev_epoch: u64,
     prev_fp: &str,
+    seen_key_fingerprints: &BTreeSet<String>,
     next_epoch: u64,
     next_fp: &str,
 ) -> KeyingResult<()> {
@@ -140,6 +142,12 @@ fn validate_key_epoch_continuity(
         return refuse(
             KeyingVerificationCode::KeyEpochReuse,
             "transparency leaf.keyEpoch advanced without rotating key material",
+        );
+    }
+    if next_epoch > prev_epoch && seen_key_fingerprints.contains(next_fp) {
+        return refuse(
+            KeyingVerificationCode::KeyEpochReuse,
+            "transparency leaf key fingerprint was already used in an earlier keyEpoch",
         );
     }
     Ok(())
@@ -288,19 +296,30 @@ fn validate_attachment_slot_transition(
     }
 }
 
-pub(super) fn tip_from_leaf(
+/// Pure total state transition that consumes `prior` so `seen_*` sets move in
+/// O(1) without cloning across long-lived histories.
+pub(super) fn advance_tip(
+    prior: Option<ObjectLineageTip>,
     leaf: &TransparencyLeaf,
-    prior: Option<&ObjectLineageTip>,
 ) -> ObjectLineageTip {
     let commitment_hash = leaf.commitment_hash().to_owned();
     if let Some((counter, _, _)) = leaf_counter(leaf) {
         if let Some((key_epoch, key_fp)) = leaf_key_epoch(leaf) {
+            let mut seen_key_fingerprints = match prior {
+                Some(ObjectLineageTip::KeyedCounter {
+                    seen_key_fingerprints,
+                    ..
+                }) => seen_key_fingerprints,
+                _ => BTreeSet::new(),
+            };
+            seen_key_fingerprints.insert(key_fp.to_owned());
             return ObjectLineageTip::KeyedCounter {
                 kind: leaf.kind(),
                 commitment_hash,
                 counter,
                 key_epoch,
                 key_fingerprint: key_fp.to_owned(),
+                seen_key_fingerprints,
             };
         }
         return ObjectLineageTip::Counter {
@@ -314,9 +333,12 @@ pub(super) fn tip_from_leaf(
             let mut seen_binding_ids = match prior {
                 Some(ObjectLineageTip::Slot {
                     seen_binding_ids, ..
-                }) => seen_binding_ids.clone(),
+                }) => seen_binding_ids,
                 _ => BTreeSet::new(),
             };
+            if let Some(prev_id) = &event.previous_binding_id {
+                seen_binding_ids.insert(prev_id.clone());
+            }
             seen_binding_ids.insert(event.binding_id.clone());
             let state = match event.event_type {
                 TransparencyAttachmentEventType::Bind => AttachmentSlotState::Bound {

@@ -280,33 +280,47 @@ fn lineage_blocks_root_pop_substitution_counter_and_key_epoch_violations() {
     tracker
         .apply_leaf(1, &device_leaf(1, None, '5', 1, '6'))
         .unwrap();
+    // Same-epoch version bump (e.g., adding a device without rotation) is valid.
     tracker
-        .apply_leaf(2, &device_leaf(2, Some('5'), '7', 2, '9'))
+        .apply_leaf(2, &device_leaf(2, Some('5'), '7', 1, '6'))
+        .unwrap();
+    // Jump (1 -> 3 at version 3, passing keyEpoch <= version) is caught by continuity.
+    assert_refused(
+        tracker.apply_leaf(3, &device_leaf(3, Some('7'), '8', 3, 'a')),
+        KeyingVerificationCode::KeyEpochReuse,
+    );
+    tracker
+        .apply_leaf(3, &device_leaf(3, Some('7'), '8', 2, '9'))
         .unwrap();
 
     assert_refused(
-        tracker.apply_leaf(3, &device_leaf(2, Some('7'), '8', 2, '9')),
+        tracker.apply_leaf(4, &device_leaf(3, Some('8'), '9', 2, '9')),
         KeyingVerificationCode::Rollback,
     );
     assert_refused(
-        tracker.apply_leaf(3, &device_leaf(4, Some('7'), '8', 2, '9')),
+        tracker.apply_leaf(4, &device_leaf(5, Some('8'), '9', 2, '9')),
         KeyingVerificationCode::StalePredecessor,
     );
-    // Decrease, jump, same-epoch key change, and epoch advance without key change all fail.
-    for (epoch, fp) in [(1, '6'), (4, 'a'), (2, 'a'), (3, '9')] {
+    // Decrease, same-epoch key change, and epoch advance without key change all fail.
+    for (epoch, fp) in [(1, '6'), (2, 'a'), (3, '9')] {
         assert_refused(
-            tracker.apply_leaf(3, &device_leaf(3, Some('7'), '8', epoch, fp)),
+            tracker.apply_leaf(4, &device_leaf(4, Some('8'), '9', epoch, fp)),
             KeyingVerificationCode::KeyEpochReuse,
         );
     }
 
     tracker
-        .apply_leaf(3, &content_leaf("doc-live", 5, None, 'd'))
+        .apply_leaf(4, &content_leaf("doc-live", 5, None, 'd'))
         .unwrap();
     assert_refused(
-        tracker.apply_leaf(4, &content_leaf("doc-live", 5, Some('d'), 'f')),
+        tracker.apply_leaf(5, &content_leaf("doc-live", 5, Some('d'), 'f')),
         KeyingVerificationCode::Rollback,
     );
+}
+
+#[test]
+fn lineage_blocks_invalid_first_post_genesis_and_non_dense_leaves() {
+    let mut tracker = TransparencyLineageTracker::new(0);
 
     // Unseen keys must reach the first-post-genesis guards (not prior-tip prevHash).
     for (leaf, expected_substr) in [
@@ -316,7 +330,7 @@ fn lineage_blocks_root_pop_substitution_counter_and_key_epoch_violations() {
             "must have null prevHash",
         ),
     ] {
-        let err = tracker.apply_leaf(4, &leaf).unwrap_err();
+        let err = tracker.apply_leaf(0, &leaf).unwrap_err();
         assert_eq!(
             err.verification_code(),
             Some(KeyingVerificationCode::StalePredecessor)
@@ -333,7 +347,7 @@ fn lineage_blocks_root_pop_substitution_counter_and_key_epoch_violations() {
             KeyingVerificationCode::InvalidShape,
         ),
         (
-            4,
+            0,
             slot_leaf(
                 &slot,
                 "blob-9",
@@ -346,7 +360,7 @@ fn lineage_blocks_root_pop_substitution_counter_and_key_epoch_violations() {
             KeyingVerificationCode::StalePredecessor,
         ),
         (
-            4,
+            0,
             TransparencyLeaf::PurgeProof(purge_proof(
                 TransparencyManifestObjectKind::Document,
                 "doc-unknown",
@@ -402,4 +416,54 @@ fn genesis_snapshot_blocks_duplicates_mixed_live_and_purge_and_resurrection() {
         tracker.apply_leaf(2, &manifest_leaf(Document, "doc-purged", 1, None, '8')),
         KeyingVerificationCode::Unauthorized,
     );
+}
+
+#[test]
+fn lineage_blocks_key_epoch_exceeding_version_and_historical_key_reuse() {
+    let policy_bad = |version: u64, prev: Option<char>, key_epoch: u64| {
+        TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
+            organization_id: "org-1".to_owned(),
+            principal_type: ManagedPrincipalKind::Group,
+            principal_id: "group-1".to_owned(),
+            policy_version: version,
+            prev_hash: prev.map(hex64),
+            key_epoch,
+            state_hash: hex64('2'),
+            key_fingerprint: hex64('3'),
+        })
+    };
+
+    // Stateless validation rejects keyEpoch > version for both initial and genesis leaves.
+    for invalid in [
+        device_leaf(1, None, '1', 5, '6'),
+        device_leaf(2, Some('1'), '2', 3, '7'),
+        policy_bad(1, None, 5),
+        policy_bad(2, Some('1'), 3),
+    ] {
+        assert_refused(invalid.validate(), KeyingVerificationCode::InvalidShape);
+        assert_refused(
+            TransparencyLineageTracker::new(0).apply_leaf(0, &invalid),
+            KeyingVerificationCode::InvalidShape,
+        );
+        assert_refused(
+            TransparencyLineageTracker::new(1).apply_leaf(0, &invalid),
+            KeyingVerificationCode::InvalidShape,
+        );
+    }
+
+    // Historical key reuse across epochs (A -> B -> A) is refused as KeyEpochReuse.
+    let mut tracker = TransparencyLineageTracker::new(0);
+    tracker
+        .apply_leaf(0, &device_leaf(1, None, '1', 1, 'a'))
+        .unwrap();
+    tracker
+        .apply_leaf(1, &device_leaf(2, Some('1'), '2', 2, 'b'))
+        .unwrap();
+    assert_refused(
+        tracker.apply_leaf(2, &device_leaf(3, Some('2'), '3', 3, 'a')),
+        KeyingVerificationCode::KeyEpochReuse,
+    );
+    tracker
+        .apply_leaf(2, &device_leaf(3, Some('2'), '3', 3, 'c'))
+        .unwrap();
 }

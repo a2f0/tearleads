@@ -150,3 +150,61 @@ fn lineage_enforces_attachment_slot_detach_blob_match_and_rebind() {
         )
         .unwrap();
 }
+
+#[test]
+fn genesis_slot_replacement_blocks_reusing_cited_previous_binding_id() {
+    use TransparencyAttachmentEventType::{Bind, Detach};
+
+    let slot = kat_slot_id_hash();
+    let mut tracker = TransparencyLineageTracker::new(1);
+    tracker
+        .apply_leaf(
+            0,
+            &slot_leaf(
+                &slot,
+                "blob-2",
+                "bind-2",
+                Some("bind-1"),
+                Bind,
+                Some('1'),
+                '2',
+            ),
+        )
+        .unwrap();
+
+    // Reusing `bind-1` cited by the genesis replacement bind fails both directly and after detach.
+    assert_refused(
+        tracker.apply_leaf(
+            1,
+            &slot_leaf(
+                &slot,
+                "blob-3",
+                "bind-1",
+                Some("bind-2"),
+                Bind,
+                Some('2'),
+                '3',
+            ),
+        ),
+        KeyingVerificationCode::Equivocation,
+    );
+    tracker
+        .apply_leaf(
+            1,
+            &slot_leaf(&slot, "blob-2", "bind-2", None, Detach, Some('2'), '3'),
+        )
+        .unwrap();
+    assert_refused(
+        tracker.apply_leaf(
+            2,
+            &slot_leaf(&slot, "blob-3", "bind-1", None, Bind, Some('3'), '4'),
+        ),
+        KeyingVerificationCode::Equivocation,
+    );
+    tracker
+        .apply_leaf(
+            2,
+            &slot_leaf(&slot, "blob-3", "bind-3", None, Bind, Some('3'), '4'),
+        )
+        .unwrap();
+}
