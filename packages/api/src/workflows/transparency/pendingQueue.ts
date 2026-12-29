@@ -8,6 +8,7 @@ import {
   transparencyLogs,
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray, min, sql } from "drizzle-orm";
+import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import { parseCanonicalTransparencyLeaf } from "./leafParser";
 import {
   type CanonicalTransparencyLeaf,
@@ -167,9 +168,9 @@ export async function enqueuePendingTransparencyLeaves(
         `Transparency log '${input.logId}' does not exist in transparency_logs`,
       );
     }
-    console.warn(
-      `[transparency.enqueue] skipped ${prepared.length} leaf(s) for non-active log '${input.logId}' (status='${existingLog.status}')`,
-    );
+    const warningMessage = `[transparency.enqueue] skipped ${prepared.length} leaf(s) for non-active log '${input.logId}' (status='${existingLog.status}')`;
+    console.warn(warningMessage);
+    reportBackgroundFailure(new Error(warningMessage), "transparency.enqueue");
     return [];
   }
   return inserted.rows.map((row) => ({

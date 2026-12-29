@@ -70,28 +70,22 @@ async function verifyDataAccess(
   await emptyBucket(run, before.storage, false);
 }
 
-async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
-  const buildCheck = (mode: string, tier: ResetTier = run.tier) =>
-    run.exec(
-      ["bash", "scripts/deploy/softReset/softResetPreflight.sh", tier, mode],
-      mode === "api" ? "terraform-state" : "bounded-command",
-    );
-  const { identity, hygiene } = await run.localStep("credentials", async () => {
-    refuseOverrides(run);
-    for (const sibling of siblingTiers)
-      refuseOverrides({ root: run.root, tier: sibling });
-    const hygiene = checkResetHygiene(run.root);
-    await verifyMergedOriginHead(run);
-    const identity = parseCredentialsIdentity(await buildCheck("credentials"));
-    for (const sibling of siblingTiers)
-      parseCredentialsIdentity(await buildCheck("credentials", sibling));
-    return { identity, hygiene };
-  });
+async function runLocalBuilds(
+  run: ResetRun,
+  buildCheck: (mode: string, tier?: ResetTier) => Promise<string>,
+  siblingTiers: readonly ResetTier[],
+) {
   const localBuild = (args: string[]) =>
     run.exec(args, "bounded-command", {}, run.root, "local-build-tail");
   await run.localStep("install-dependencies", () =>
     localBuild(["bun", "install", "--frozen-lockfile"]),
   );
+  await run.localStep("transparency-config", async () => {
+    await buildCheck("transparency-config");
+    for (const sibling of siblingTiers) {
+      await buildCheck("transparency-config", sibling);
+    }
+  });
   await run.localStep("runtime-build", () =>
     localBuild(["bun", "run", "build:runtime"]),
   );
@@ -120,6 +114,26 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
     }
   });
   await run.localStep("web-readiness", () => buildCheck("web"));
+}
+
+async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
+  const buildCheck = (mode: string, tier: ResetTier = run.tier) =>
+    run.exec(
+      ["bash", "scripts/deploy/softReset/softResetPreflight.sh", tier, mode],
+      mode === "api" ? "terraform-state" : "bounded-command",
+    );
+  const { identity, hygiene } = await run.localStep("credentials", async () => {
+    refuseOverrides(run);
+    for (const sibling of siblingTiers)
+      refuseOverrides({ root: run.root, tier: sibling });
+    const hygiene = checkResetHygiene(run.root);
+    await verifyMergedOriginHead(run);
+    const identity = parseCredentialsIdentity(await buildCheck("credentials"));
+    for (const sibling of siblingTiers)
+      parseCredentialsIdentity(await buildCheck("credentials", sibling));
+    return { identity, hygiene };
+  });
+  await runLocalBuilds(run, buildCheck, siblingTiers);
   const before = await run.step("inventory", async () => {
     const snapshot = await inventory(run, identity);
     recordInventory(run, "before", snapshot);
@@ -420,7 +434,7 @@ Deploy API (migrations), verify schema/empty data, deploy app/demo and website.
 Verify public health without creating accounts. Record step, plan, and reset summaries.
 When resetting both tiers, staging completes through restored service before prod starts.
 No native mobile/desktop builds or releases. Hostnames and downloads stay intact.
-Pre-cloud local preflight failures (credentials, frozen install, local builds) release the lock; fix and rerun (or prod only after staging).
+Pre-cloud local preflight failures (credentials, frozen install, transparency config, local builds) release the lock; fix and rerun (or prod only after staging).
 Cloud-phase, interrupted, or descendant-cleanup failures preserve a blocking lock; recovery is manual, never a blind rerun.`);
     break;
   case "invalid":

@@ -5,9 +5,9 @@ set +x
 TIER="${1:-}"
 MODE="${2:-}"
 case "$TIER:$MODE" in
-  prod:credentials | staging:credentials | prod:api | staging:api | \
-    prod:web | staging:web | prod:website | staging:website) ;;
-  *) echo 'Usage: softResetPreflight.sh <prod|staging> <credentials|api|web|website>' >&2; exit 1 ;;
+  prod:credentials | staging:credentials | prod:transparency-config | staging:transparency-config | \
+    prod:api | staging:api | prod:web | staging:web | prod:website | staging:website) ;;
+  *) echo 'Usage: softResetPreflight.sh <prod|staging> <credentials|transparency-config|api|web|website>' >&2; exit 1 ;;
 esac
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
 REPO_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
@@ -62,6 +62,17 @@ case "$MODE" in
         "$TF_VAR_cloudflare_account_id" "$ORGANIZATION" "$TF_VAR_domain"
     fi
     ;;
+  transparency-config)
+    if [[ -n "${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}${TRANSPARENCY_WITNESS_CONFIG_JSON:-}${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
+      (
+        cd "$REPO_ROOT/packages/api"
+        TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" \
+          TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
+          TRANSPARENCY_ACTIVE_LOG_ID="${TRANSPARENCY_ACTIVE_LOG_ID:-}" \
+          bun -e 'import { validateTransparencyEnvConfig } from "./src/workflows/transparency/configValidation"; validateTransparencyEnvConfig(process.env);'
+      )
+    fi
+    ;;
   website)
     export PUBLIC_ENVIRONMENT=production
     if [[ "$TIER" == staging ]]; then
@@ -83,15 +94,6 @@ case "$MODE" in
     done
     ;;
   api)
-    if [[ -n "${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}${TRANSPARENCY_WITNESS_CONFIG_JSON:-}${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
-      (
-        cd "$REPO_ROOT/packages/api"
-        export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" \
-          TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
-          TRANSPARENCY_ACTIVE_LOG_ID="${TRANSPARENCY_ACTIVE_LOG_ID:-}"
-        bun -e 'import { validateTransparencyEnvConfig } from "./src/workflows/transparency/configValidation"; validateTransparencyEnvConfig(process.env);'
-      )
-    fi
     umask 077
     CONFIG="$(mktemp "$REPO_ROOT/packages/api/wrangler.deploy.XXXXXX")"
     mv "$CONFIG" "$CONFIG.jsonc"
@@ -103,6 +105,11 @@ case "$MODE" in
     HYPERDRIVE_ID="$("$REPO_ROOT/terraform/scripts/run-postgres-stack.sh" "$TIER" output -raw hyperdrive_id)"
     [[ "$HYPERDRIVE_ID" =~ ^[a-f0-9]{32}$ ]] || { echo 'Invalid Hyperdrive ID.' >&2; exit 1; }
     sed "s/HYPERDRIVE_ID_$TIER/$HYPERDRIVE_ID/g" "$REPO_ROOT/packages/api/wrangler.jsonc" >"$CONFIG"
+    # shellcheck source=packages/api/scripts/workerSecretGuards.sh
+    source "$REPO_ROOT/packages/api/scripts/workerSecretGuards.sh"
+    WORKER_ENV_FILE="$REPO_ROOT/.secrets/$TIER/worker.env"
+    guard_two_factor_worker_secret "$REPO_ROOT/packages/api" "$TIER" "$CONFIG" "$WORKER_ENV_FILE"
+    guard_transparency_worker_secrets "$REPO_ROOT/packages/api" "$TIER" "$CONFIG" "$WORKER_ENV_FILE"
     cd "$REPO_ROOT/packages/api"
     DEFINES=()
     DEFINES_TEXT="$(bun scripts/workerDefines.ts)"

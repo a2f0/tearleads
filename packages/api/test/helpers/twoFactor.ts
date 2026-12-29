@@ -60,6 +60,10 @@ export function twoFactorRequest(
 export async function verifyWithSecondFactor(
   user: TestUser,
   secondFactor: {
+    readonly signer?: {
+      readonly fingerprint: string;
+      readonly signingPrivateKey: Uint8Array;
+    };
     readonly twoFactor?: {
       readonly code: string;
       readonly method: "recovery_code" | "totp";
@@ -69,22 +73,26 @@ export async function verifyWithSecondFactor(
     readonly twoFactorDeviceToken?: string;
   } = {},
 ): Promise<Response> {
-  const challengeResponse = await requestChallenge(user.fingerprint);
+  const { signer, ...bodyFields } = secondFactor;
+  const fingerprint = signer?.fingerprint ?? user.fingerprint;
+  const signingPrivateKey =
+    signer?.signingPrivateKey ?? user.signing.signingPrivateKey;
+  const challengeResponse = await requestChallenge(fingerprint);
   const { challenge } = await challengeResponse.json();
   invariant(typeof challenge === "string", "expected challenge string");
   const signature = sign(
     authChallengeSigningBytes({
       apiOrigin: "http://localhost",
       challengeHex: challenge,
-      fingerprint: user.fingerprint,
+      fingerprint,
     }),
-    user.signing.signingPrivateKey,
+    signingPrivateKey,
   );
   return routeApp.request("/auth/verify", {
     body: JSON.stringify({
-      fingerprint: user.fingerprint,
+      fingerprint,
       signature: bytesToBase64(signature),
-      ...secondFactor,
+      ...bodyFields,
     }),
     headers: { "Content-Type": "application/json" },
     method: "POST",
