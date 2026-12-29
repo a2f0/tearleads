@@ -27,6 +27,7 @@ fn credit_history_updates_handles_overlaps_gaps_and_numeric_peer_ordering()
             partial_start_version_vector: encode_version_vector_counters(&s_map)?,
             signed_at: "2026-11-25T00:00:00.000Z".to_owned(),
             update_id: id.to_owned(),
+            writer_device_id: format!("{id}-dev"),
             writer_key_fingerprint: format!("{id}-key"),
             writer_user_id: format!("{id}-user"),
         })

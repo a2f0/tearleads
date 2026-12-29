@@ -264,6 +264,7 @@ fn finalize_promoted_local_document<S: StoragePort + ?Sized, R: RngPort + ?Sized
         && committed_doc_id.as_deref() == Some(prepared.plan.document_id.as_str())
         && create_ack.accepted_seed_update_id.as_deref() == Some(s.update_id.as_str())
     {
+        let seed_attr = s.to_committed_attribution(&create_ack.created_at);
         settle_committed_initial_seed_update(
             storage,
             doc_spec.app_kind,
@@ -272,6 +273,7 @@ fn finalize_promoted_local_document<S: StoragePort + ?Sized, R: RngPort + ?Sized
             &s.update_id,
             &s.frontier_vv,
             create_ack.seed_commit_lsn.as_deref(),
+            Some(&seed_attr),
             doc_spec.now_iso,
         )?;
     }

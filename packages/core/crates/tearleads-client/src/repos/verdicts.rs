@@ -8,6 +8,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
+use super::document_attribution::clear_attribution_if_progress_rebound;
 pub use super::document_loro::{LoroRuntimeAttemptInput, record_loro_runtime_attempt};
 use super::verdicts_types::{
     CursorTransition, PullPremise, apply_advanced_transition, compute_cursor_transition,
@@ -170,6 +171,7 @@ pub fn record_committed_seed_progress<S: StoragePort + ?Sized>(
                 "refusing seed progress for document {document_id} on local row bound to {bound_id}"
             )));
         }
+        let _ = clear_attribution_if_progress_rebound(tx, app_kind, local_id, document_id)?;
         let _ = exec_sql(
             tx,
             r#"INSERT INTO "document_sync_progress" (
@@ -388,6 +390,12 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
     match transition {
         CursorTransition::Unchanged => Ok(()),
         CursorTransition::Pulling(premise) => {
+            let _ = clear_attribution_if_progress_rebound(
+                tx,
+                input.app_kind,
+                input.local_id,
+                input.document_id,
+            )?;
             let _ = exec_sql(
                 tx,
                 r#"INSERT INTO "document_sync_progress" (
@@ -414,6 +422,12 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
             Ok(())
         }
         CursorTransition::Abandoned => {
+            let _ = clear_attribution_if_progress_rebound(
+                tx,
+                input.app_kind,
+                input.local_id,
+                input.document_id,
+            )?;
             let _ = exec_sql(
                 tx,
                 r#"UPDATE "document_sync_progress"

@@ -187,6 +187,7 @@ where
         for table in [
             "document_history_updates",
             "document_history_checkpoints",
+            "document_verified_attribution",
             "documents",
         ] {
             tx.exec(&SqlQuery {
@@ -378,6 +379,7 @@ fn delete_folded_old_document_rows<S: StoragePort + ?Sized>(
     for table in [
         "document_history_updates",
         "document_history_checkpoints",
+        "document_verified_attribution",
         "documents",
     ] {
         tx.exec(&SqlQuery {
@@ -409,6 +411,7 @@ pub(super) fn remap_archived_canonical_document_local_ids<S: StoragePort + ?Size
             "document_history_checkpoints",
             "document_history_updates",
             "document_recorded_attachment_slots",
+            "document_verified_attribution",
         ] {
             tx.exec(&SqlQuery {
                 sql: format!(

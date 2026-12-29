@@ -81,6 +81,8 @@ pub mod current_folder;
 #[cfg(test)]
 mod deleted_folder_names_tests;
 pub(crate) mod device_keys;
+/// Local-first verified attribution ledger settlement and offline synthesis.
+pub mod document_attribution;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
 mod document_link_set_authority;
@@ -104,6 +106,7 @@ mod document_pull_settle;
 /// Outgoing queue push, settlement, and 409 conflict handling.
 pub mod document_push;
 mod document_push_seed;
+mod document_push_settle;
 mod document_queue_merge;
 /// Stale document content-key bundle heal and automatic ancestor KEK repair push coordination.
 pub mod document_stale_heal;
@@ -346,6 +349,7 @@ mod step_doc_refused_tests;
 mod step_doc_settle;
 /// Resumable read-only raw signed-history verification step machine.
 pub mod step_doc_verify;
+mod step_doc_verify_report;
 /// Target-neutral HTTP builders and progress types for resumable sync step machines.
 pub mod step_http;
 mod step_key_logs;

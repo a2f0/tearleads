@@ -381,6 +381,7 @@ pub fn delete_document_local_records<S: StoragePort + ?Sized>(
             r#"DELETE FROM "document_history_checkpoints" WHERE app_kind = ?1 AND local_id = ?2"#,
             r#"DELETE FROM "document_recorded_attachment_slots" WHERE app_kind = ?1 AND local_id = ?2"#,
             r#"DELETE FROM "document_sync_progress" WHERE app_kind = ?1 AND local_id = ?2"#,
+            r#"DELETE FROM "document_verified_attribution" WHERE app_kind = ?1 AND local_id = ?2"#,
             r#"DELETE FROM "document_void_updates" WHERE app_kind = ?1 AND local_id = ?2"#,
             r#"DELETE FROM "document_peer_preemptions" WHERE app_kind = ?1 AND local_id = ?2"#,
             r#"DELETE FROM "document_loro_isolation" WHERE app_kind = ?1 AND local_id = ?2"#,

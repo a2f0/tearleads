@@ -152,13 +152,22 @@ async function parseEngineVerifyOutcome(
   const status = readRecordField(data, "status");
   if (status === "unavailable") {
     const reason = readRecordField(data, "reason");
-    if (reason !== "not_synced" && reason !== "unsettled") {
-      input.log(
-        `Unexpected engine document history verification unavailable reason: ${String(reason)}`,
-      );
+    if (
+      reason === "not_synced" ||
+      reason === "rejected" ||
+      reason === "too_large" ||
+      reason === "unsettled"
+    ) {
+      return {
+        reason,
+        status: "unavailable",
+      };
     }
+    input.log(
+      `Unexpected engine document history verification unavailable reason: ${String(reason)}`,
+    );
     return {
-      reason: reason === "not_synced" ? "not_synced" : "unsettled",
+      reason: "unsettled",
       status: "unavailable",
     };
   }

@@ -155,3 +155,30 @@ pub(super) fn step_35_add_container_signed_access<S: StoragePort + ?Sized>(
     }
     Ok(())
 }
+
+pub(super) fn step_36_add_document_verified_attribution<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    exec_plain(
+        storage,
+        r#"CREATE TABLE IF NOT EXISTS "document_verified_attribution" (
+  "app_kind" TEXT NOT NULL,
+  "local_id" TEXT NOT NULL,
+  "peer_id" TEXT NOT NULL,
+  "start_counter" INTEGER NOT NULL,
+  "end_counter" INTEGER NOT NULL,
+  "update_id" TEXT NOT NULL,
+  "receive_order" INTEGER NOT NULL,
+  "writer_user_id" TEXT NOT NULL,
+  "writer_device_id" TEXT NOT NULL,
+  "writer_key_fingerprint" TEXT NOT NULL,
+  "authority_kind" TEXT NOT NULL,
+  "signed_at" TEXT NOT NULL,
+  "server_created_at" TEXT NOT NULL,
+  "transparency_log_id" TEXT,
+  "transparency_tree_size" INTEGER,
+  "transparency_leaf_index" INTEGER,
+  PRIMARY KEY ("app_kind", "local_id", "peer_id", "start_counter")
+)"#,
+    )
+}

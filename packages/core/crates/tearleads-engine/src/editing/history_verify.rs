@@ -3,6 +3,10 @@
 
 use loro::{ExportMode, IdSpan, LoroDoc, VersionVector};
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::document_attribution::{
+    AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
+    TransparencyProofCoords, reduce_verified_attribution_spans,
+};
 use tearleads_client::repos::history::{get_history_checkpoint, list_history_tail_updates};
 use zeroize::Zeroizing;
 
@@ -216,6 +220,8 @@ pub struct CreditedHistoryUpdate {
     pub signed_at: String,
     /// Server update identifier.
     pub update_id: String,
+    /// Writer device ID from the verified write header.
+    pub writer_device_id: String,
     /// Writer signing key fingerprint from the verified write header.
     pub writer_key_fingerprint: String,
     /// Writer user ID from the verified write header.
@@ -240,57 +246,22 @@ pub struct DocumentHistoryVerifiedRange {
     pub start_counter: i32,
     /// Server update identifier that first carried this run.
     pub update_id: String,
+    /// Writer device ID from the verified write header.
+    pub writer_device_id: String,
     /// Writer signing key fingerprint.
     pub writer_key_fingerprint: String,
     /// Writer user ID.
     pub writer_user_id: String,
 }
 
-/// Returns sub-ranges of `span` not yet covered by `covered`.
-/// Caller invariant: `covered` is sorted ascending by start and non-overlapping
-/// (maintained by `cover_counter_span`).
-fn uncovered_counter_spans(covered: &[(i32, i32)], span: (i32, i32)) -> Vec<(i32, i32)> {
-    let mut gaps = Vec::new();
-    let mut cursor = span.0;
-    for &(held_start, held_end) in covered {
-        if cursor >= span.1 || held_start >= span.1 {
-            break;
-        }
-        if held_end <= cursor {
-            continue;
-        }
-        if held_start > cursor {
-            gaps.push((cursor, held_start));
-        }
-        cursor = held_end;
-    }
-    if cursor < span.1 {
-        gaps.push((cursor, span.1));
-    }
-    gaps
-}
-
-fn cover_counter_span(covered: &[(i32, i32)], span: (i32, i32)) -> Vec<(i32, i32)> {
-    let mut ordered = Vec::with_capacity(covered.len().saturating_add(1));
-    ordered.extend_from_slice(covered);
-    ordered.push(span);
-    tearleads_core::canonical::sort_stable_by_key(&mut ordered, |&(start, _)| start);
-    let mut merged: Vec<(i32, i32)> = Vec::with_capacity(ordered.len());
-    for next in ordered {
-        if let Some(last) = merged.last_mut()
-            && next.0 <= last.1
-        {
-            last.1 = last.1.max(next.1);
-        } else {
-            merged.push(next);
-        }
-    }
-    merged
-}
-
 /// Credits every operation of a raw history to the earliest accepted update
 /// that carried it, returning ranges ordered numerically by peer ID, then by
 /// start counter (`creditDocumentHistoryUpdates`).
+///
+/// Delegates directly to the pure Sans-I/O reducer in
+/// `tearleads_client::repos::document_attribution::reduce_verified_attribution_spans`
+/// so on-demand `verifyHistory` and the incremental SQLite ledger share one
+/// single source of truth.
 ///
 /// # Errors
 /// Returns [`EngineCrdtError`] if any update's version vectors fail to decode
@@ -298,44 +269,48 @@ fn cover_counter_span(covered: &[(i32, i32)], span: (i32, i32)) -> Vec<(i32, i32
 pub fn credit_document_history_updates(
     updates: &[CreditedHistoryUpdate],
 ) -> Result<Vec<DocumentHistoryVerifiedRange>, EngineCrdtError> {
-    let mut covered_by_peer: tearleads_core::canonical::StringMap<Vec<(i32, i32)>> =
-        tearleads_core::canonical::StringMap::new();
-    let mut ranges = Vec::new();
+    let mut incoming = Vec::with_capacity(updates.len());
     for update in updates {
         let spans = list_version_vector_spans(
             &update.partial_start_version_vector,
             &update.partial_end_version_vector,
         )?;
-        for span in spans {
-            let claim = (span.start_counter, span.end_counter);
-            let covered = covered_by_peer
-                .get(&span.peer_id)
-                .map_or(&[][..], Vec::as_slice);
-            for (start_counter, end_counter) in uncovered_counter_spans(covered, claim) {
-                ranges.push(DocumentHistoryVerifiedRange {
-                    authority_kind: "direct",
-                    created_at: update.created_at.clone(),
-                    end_counter,
-                    peer_id: span.peer_id.clone(),
-                    signed_at: update.signed_at.clone(),
-                    start_counter,
-                    update_id: update.update_id.clone(),
-                    writer_key_fingerprint: update.writer_key_fingerprint.clone(),
-                    writer_user_id: update.writer_user_id.clone(),
-                });
-            }
-            let next_covered = cover_counter_span(covered, claim);
-            let _ = covered_by_peer.insert(span.peer_id, next_covered);
-        }
+        incoming.push(IncomingAttributionUpdate {
+            update_id: update.update_id.clone(),
+            writer_user_id: update.writer_user_id.clone(),
+            writer_device_id: update.writer_device_id.clone(),
+            writer_key_fingerprint: update.writer_key_fingerprint.clone(),
+            authority_kind: AttributionAuthorityKind::Direct,
+            signed_at: update.signed_at.clone(),
+            server_created_at: update.created_at.clone(),
+            transparency: TransparencyProofCoords::default(),
+            spans: spans
+                .into_iter()
+                .map(|span| IncomingAttributionSpan {
+                    peer_id: span.peer_id,
+                    start_counter: span.start_counter,
+                    end_counter: span.end_counter,
+                })
+                .collect(),
+        });
     }
-    tearleads_core::canonical::sort_stable_by(&mut ranges, |left, right| {
-        left.peer_id
-            .len()
-            .cmp(&right.peer_id.len())
-            .then_with(|| left.peer_id.cmp(&right.peer_id))
-            .then_with(|| left.start_counter.cmp(&right.start_counter))
-    });
-    Ok(ranges)
+    let plan = reduce_verified_attribution_spans(&[], &incoming);
+    Ok(plan
+        .insert_rows
+        .into_iter()
+        .map(|row| DocumentHistoryVerifiedRange {
+            authority_kind: row.authority_kind.as_str(),
+            created_at: row.server_created_at,
+            end_counter: row.end_counter,
+            peer_id: row.peer_id,
+            signed_at: row.signed_at,
+            start_counter: row.start_counter,
+            update_id: row.update_id,
+            writer_device_id: row.writer_device_id,
+            writer_key_fingerprint: row.writer_key_fingerprint,
+            writer_user_id: row.writer_user_id,
+        })
+        .collect())
 }
 
 /// Compares `local_doc` against `signed_doc` on the meet of their operation

@@ -9,6 +9,7 @@ use loro::LoroDoc;
 use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::document_attribution::replace_document_verified_attribution;
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::{
     HistoryUpdateState, get_history_checkpoint, has_queued_history_updates,
@@ -26,6 +27,7 @@ use crate::editing::local_projection_queries::write_shown_metadata;
 
 use super::SyncError;
 use super::containers::container_roles::{is_signed_name_of, require_signed_name};
+use super::document_attribution::{VerifiedSpanUpdateInput, build_verified_incoming_update};
 use super::document_write::random_uuid_v4;
 use super::executor_doc_pull::{
     PeerRecoveryCommit, commit_peer_recovery_cas, sample_fresh_peer_salt,
@@ -211,12 +213,31 @@ impl DocumentSyncStepMachine {
         };
         let name = [&*self.app_kind, &*self.local_id, &*self.document_id];
         // The document may have been asked for once more while its pages were read.
-        if read.is_incomplete
+        if read.is_incomplete()
             || !self.holds_signed_name()
             || !replace_stored_history(deps, name, &read.signed, &write_shown)?
         {
             return Err(damage);
         }
+        let mut incoming_attr = Vec::with_capacity(read.credited.len());
+        for item in &read.credited {
+            incoming_attr.push(build_verified_incoming_update(&VerifiedSpanUpdateInput {
+                update_id: &item.update_id,
+                partial_start_vv: &item.partial_start_version_vector,
+                partial_end_vv: &item.partial_end_version_vector,
+                writer_user_id: &item.writer_user_id,
+                writer_device_id: &item.writer_device_id,
+                writer_key_fingerprint: &item.writer_key_fingerprint,
+                signed_at: &item.signed_at,
+                server_created_at: &item.created_at,
+            })?);
+        }
+        let _ = replace_document_verified_attribution(
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            &incoming_attr,
+        )?;
         // Another pass would only read once more if the changes still have to wait.
         if has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
             && !self.edits_wait(deps)?

@@ -235,6 +235,7 @@ fn forget_sent_updates<S: StoragePort + ?Sized>(
     })?;
     for table in [
         "document_sync_progress",
+        "document_verified_attribution",
         "document_void_updates",
         "document_peer_preemptions",
     ] {

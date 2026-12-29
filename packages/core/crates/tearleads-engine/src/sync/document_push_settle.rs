@@ -1,0 +1,260 @@
+//! Push-ack settlement, verified attribution persistence, bounded `409`
+//! rekeying, and structured conflict handling for [`super::document_push`].
+
+use serde_json::Value;
+use tearleads_client::ports::{RngPort, StoragePort};
+use tearleads_client::repos::document_attribution::{
+    LocalUncommittedAuthor, record_document_verified_attribution,
+};
+use tearleads_client::repos::documents::{get_document, upsert_document};
+use tearleads_client::repos::history::{rekey_queued_history_update, settle_queued_history_update};
+use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::sync::settlement::{
+    OutgoingSettlementDecision, OutgoingSettlementPass, settle_outgoing_pass_and_decide_rearm,
+};
+
+use crate::crdt::merge_version_vectors;
+
+use super::SyncError;
+use super::document_attribution::{
+    VerifiedSpanUpdateInput, build_verified_incoming_update, persist_queued_local_uncommitted_in_tx,
+};
+use super::document_push::{
+    DocumentPushOutcome, DocumentPushRequest, MAX_PENDING_UPDATE_REKEY_COUNT, SentUpdateMeta,
+};
+use super::document_sync_wire::{
+    DocumentSyncConflictKind, parse_document_sync_conflict, parse_document_sync_response,
+};
+use super::document_write::random_uuid_v4;
+use super::tail_settlement::{PeerRefusalKind, record_accepted_queued_own_peers};
+
+pub(super) fn settle_push_success<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    req: &DocumentPushRequest<'_>,
+    resp_val: &Value,
+    sent_meta: &[SentUpdateMeta],
+    total_queued: usize,
+) -> Result<DocumentPushOutcome, SyncError> {
+    let response = parse_document_sync_response(
+        resp_val,
+        &req.frontier.document_id,
+        req.frontier.content_key_epoch,
+    )?;
+    let sent_set: tearleads_core::canonical::StringSet =
+        tearleads_core::canonical::StringSet::from_iter(
+            sent_meta.iter().map(|meta| meta.update_id.clone()),
+        );
+    for acc_id in &response.accepted_outgoing_update_ids {
+        if !sent_set.contains(acc_id.as_str()) {
+            return Err(SyncError::Protocol(format!(
+                "server acknowledged unsent outgoing update id {acc_id}"
+            )));
+        }
+    }
+    let echoed_created_at: tearleads_core::canonical::StringMap<&str> =
+        tearleads_core::canonical::StringMap::from_pairs(
+            response
+                .updates
+                .iter()
+                .map(|u| (u.id.clone(), u.created_at.as_str())),
+        );
+    let local_author = LocalUncommittedAuthor {
+        writer_user_id: req.writer_user_id.to_owned(),
+        writer_device_id: req.writer_device_id.to_owned(),
+        writer_key_fingerprint: sent_meta
+            .first()
+            .map(|m| m.writer_key_fingerprint.clone())
+            .unwrap_or_default(),
+    };
+    let settled_count = run_in_savepoint(storage, "settle_push_success", |tx| {
+        settle_push_in_tx(
+            tx,
+            req,
+            &response,
+            sent_meta,
+            &echoed_created_at,
+            &local_author,
+        )
+    })?;
+    // `OutgoingQueueMerge` requires `outgoing_update_count` to reflect all
+    // queued local updates (`total_queued`, matching `syncRequest.ts`
+    // `queuedUpdateCount`), so a 64-update / 16 MiB capped batch re-arms.
+    let settlement = settle_outgoing_pass_and_decide_rearm(
+        req.rekey_only_pass_count,
+        OutgoingSettlementPass {
+            exhausted_pending_update_count: 0,
+            outgoing_update_count: u32::try_from(total_queued).unwrap_or(u32::MAX),
+            rekeyed_update_count: 0,
+            settled_update_count: settled_count,
+        },
+    );
+    Ok(DocumentPushOutcome::Synced {
+        response,
+        settled_count,
+        settlement,
+    })
+}
+
+fn settle_push_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    req: &DocumentPushRequest<'_>,
+    response: &super::document_sync_wire::DocumentSyncResponseWire,
+    sent_meta: &[SentUpdateMeta],
+    echoed_created_at: &tearleads_core::canonical::StringMap<&str>,
+    local_author: &LocalUncommittedAuthor,
+) -> Result<u32, RepoError> {
+    record_accepted_queued_own_peers(
+        tx,
+        req.app_kind,
+        req.local_id,
+        &req.frontier.document_id,
+        &response.accepted_outgoing_update_ids,
+    )?;
+    let mut count = 0_u32;
+    let mut committed_vvs: Vec<&str> = Vec::new();
+    let mut verified_incoming = Vec::with_capacity(response.accepted_outgoing_update_ids.len());
+    for acc_id in &response.accepted_outgoing_update_ids {
+        if settle_queued_history_update(tx, req.app_kind, req.local_id, acc_id)? {
+            count = count.saturating_add(1);
+        }
+        if let Some(meta) = sent_meta.iter().find(|m| m.update_id == *acc_id) {
+            committed_vvs.push(meta.partial_end_vv.as_str());
+            let server_created_at = echoed_created_at
+                .get(acc_id.as_str())
+                .copied()
+                .unwrap_or(req.now_iso);
+            verified_incoming.push(build_verified_incoming_update(&VerifiedSpanUpdateInput {
+                update_id: &meta.update_id,
+                partial_start_vv: &meta.partial_start_vv,
+                partial_end_vv: &meta.partial_end_vv,
+                writer_user_id: &meta.writer_user_id,
+                writer_device_id: &meta.writer_device_id,
+                writer_key_fingerprint: &meta.writer_key_fingerprint,
+                signed_at: &meta.signed_at,
+                server_created_at,
+            })?);
+        }
+    }
+    if !verified_incoming.is_empty() {
+        let _ = record_document_verified_attribution(
+            tx,
+            req.app_kind,
+            req.local_id,
+            &verified_incoming,
+        )?;
+    }
+    persist_queued_local_uncommitted_in_tx(tx, req.app_kind, req.local_id, local_author)?;
+    if let Some(mut doc_row) = get_document(tx, req.app_kind, req.local_id)? {
+        if let Some(bound_doc_id) = doc_row.document_id.as_deref()
+            && bound_doc_id != req.frontier.document_id
+        {
+            return Err(RepoError::InvalidInput(format!(
+                "refusing to settle push for {} on local row ({}, {}) already bound to {bound_doc_id}",
+                req.frontier.document_id, req.app_kind, req.local_id
+            )));
+        }
+        if response.commit_lsn_tracked
+            && let Some(ref lsn) = response.commit_lsn
+        {
+            doc_row.last_commit_lsn = Some(lsn.clone());
+        }
+        if !committed_vvs.is_empty() {
+            let mut all_vvs = Vec::with_capacity(committed_vvs.len() + 1);
+            if let Some(prev) = doc_row.committed_version.as_deref() {
+                all_vvs.push(prev);
+            }
+            all_vvs.extend(committed_vvs);
+            let merged = merge_version_vectors(&all_vvs).map_err(|err| {
+                RepoError::corrupt_row("documents", "committed_version", err.to_string())
+            })?;
+            doc_row.committed_version = Some(merged);
+        }
+        req.now_iso.clone_into(&mut doc_row.updated_at);
+        let _ = upsert_document(tx, &doc_row)?;
+    }
+    Ok(count)
+}
+
+#[inline(never)]
+pub(super) fn rekey_sent_updates_after_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    storage: &mut S,
+    rng: &mut R,
+    app_kind: &str,
+    local_id: &str,
+    rekey_only_pass_count: u32,
+    sent_meta: &[SentUpdateMeta],
+    total_queued: usize,
+) -> Result<(u32, OutgoingSettlementDecision), SyncError> {
+    let mut rekey_plan: Vec<(&str, String)> = Vec::new();
+    let mut exhausted = 0_u32;
+    for meta in sent_meta {
+        if meta.rekey_count >= MAX_PENDING_UPDATE_REKEY_COUNT {
+            exhausted = exhausted.saturating_add(1);
+            continue;
+        }
+        rekey_plan.push((meta.update_id.as_str(), random_uuid_v4(rng)?));
+    }
+    let rekeyed = run_in_savepoint(storage, "rekey_push_conflict", |tx| {
+        let mut rekeyed_count = 0_u32;
+        for (old_id, fresh_id) in &rekey_plan {
+            if rekey_queued_history_update(tx, app_kind, local_id, old_id, fresh_id)? {
+                rekeyed_count = rekeyed_count.saturating_add(1);
+            }
+        }
+        Ok(rekeyed_count)
+    })?;
+    let settlement = settle_outgoing_pass_and_decide_rearm(
+        rekey_only_pass_count,
+        OutgoingSettlementPass {
+            exhausted_pending_update_count: exhausted,
+            outgoing_update_count: u32::try_from(total_queued).unwrap_or(u32::MAX),
+            rekeyed_update_count: rekeyed,
+            settled_update_count: 0,
+        },
+    );
+    Ok((rekeyed, settlement))
+}
+
+pub(super) fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    storage: &mut S,
+    rng: &mut R,
+    req: &DocumentPushRequest<'_>,
+    sent_meta: &[SentUpdateMeta],
+    total_queued: usize,
+    code: Option<&str>,
+    body: Option<&Value>,
+) -> Result<DocumentPushOutcome, SyncError> {
+    match parse_document_sync_conflict(code, body)? {
+        DocumentSyncConflictKind::UpdateIdConflict => {
+            let (rekeyed, settlement) = rekey_sent_updates_after_conflict(
+                storage,
+                rng,
+                req.app_kind,
+                req.local_id,
+                req.rekey_only_pass_count,
+                sent_meta,
+                total_queued,
+            )?;
+            Ok(DocumentPushOutcome::RekeyedForRetry {
+                rekeyed_count: rekeyed,
+                settlement,
+            })
+        }
+        DocumentSyncConflictKind::PeerOwned { peer_frontiers } => {
+            Ok(DocumentPushOutcome::PeerRefusal {
+                kind: PeerRefusalKind::PeerOwned,
+                peer_frontiers,
+            })
+        }
+        DocumentSyncConflictKind::DependencyUncommitted { peer_frontiers } => {
+            Ok(DocumentPushOutcome::PeerRefusal {
+                kind: PeerRefusalKind::DependencyUncommitted,
+                peer_frontiers,
+            })
+        }
+        DocumentSyncConflictKind::StateStale { principal_heads } => {
+            Ok(DocumentPushOutcome::StateStale { principal_heads })
+        }
+        other => Ok(DocumentPushOutcome::Conflict(other)),
+    }
+}

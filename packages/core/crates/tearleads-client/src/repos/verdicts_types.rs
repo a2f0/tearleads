@@ -5,6 +5,7 @@
 use crate::ports::{SqlValue, StoragePort};
 use tearleads_core::canonical::StringSet;
 
+use super::document_attribution::clear_attribution_if_progress_rebound;
 use super::{RepoError, exec_sql, opt_i64_bind, opt_text, opt_text_bind};
 
 /// Maximum process lifetimes that may fail an update with a Loro runtime
@@ -279,6 +280,12 @@ pub(super) fn apply_advanced_transition<S: StoragePort + ?Sized>(
             ],
         )?;
     }
+    let _ = clear_attribution_if_progress_rebound(
+        tx,
+        input.app_kind,
+        input.local_id,
+        input.document_id,
+    )?;
     let (uid, count, ver, judge_val) = match through {
         Some((u, c, v)) => (Some(u), Some(c), Some(v), Some(input.judge)),
         None => (None, None, None, None),

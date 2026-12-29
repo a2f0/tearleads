@@ -36,7 +36,8 @@
     "add_document_attachment_repair_requested_at",
     "add_organization_policy_directories",
     "add_document_sync_reconcile_lost_ops",
-    "add_container_signed_access"
+    "add_container_signed_access",
+    "add_document_verified_attribution"
   ],
   "tables": [
     {
@@ -3681,6 +3682,193 @@
       "checks": [],
       "ddl": [
         "CREATE TABLE IF NOT EXISTS \"document_typed_places\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"container_id\" TEXT NOT NULL,\n  \"path\" TEXT NOT NULL,\n  \"held_path\" TEXT,\n  PRIMARY KEY (\"app_kind\", \"local_id\", \"container_id\")\n)"
+      ]
+    },
+    {
+      "name": "document_verified_attribution",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_sync.rs",
+      "description": "Earliest-accepted verified write-header attribution spans for a local\ndocument (`(app_kind, local_id)`), persisted atomically during sync pull\nand push-ack settlement. Provisional unsynced own-peer edits are recorded\nwith `authority_kind = 'local_uncommitted'` and upgraded in place once the\nserver acknowledges a signed upload covering those counters.",
+      "columns": [
+        {
+          "name": "app_kind",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Local document scope matching `documents`."
+        },
+        {
+          "name": "local_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Local document scope matching `documents`."
+        },
+        {
+          "name": "peer_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical decimal Loro `PeerID` whose counters are attributed."
+        },
+        {
+          "name": "start_counter",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Half-open Loro op counter interval\n`[start_counter, end_counter)` credited to this span."
+        },
+        {
+          "name": "end_counter",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Half-open Loro op counter interval\n`[start_counter, end_counter)` credited to this span."
+        },
+        {
+          "name": "update_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server update identifier of the earliest accepted signed\nupload that carried the span (or local queued update id while uncommitted)."
+        },
+        {
+          "name": "receive_order",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Monotonic per-document acceptance sequence (`>= 1` for\nverified spans; `0` for provisional `local_uncommitted` spans)."
+        },
+        {
+          "name": "writer_user_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified\nsigner identity from the authenticated `WriteHeader`."
+        },
+        {
+          "name": "writer_device_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified\nsigner identity from the authenticated `WriteHeader`."
+        },
+        {
+          "name": "writer_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified\nsigner identity from the authenticated `WriteHeader`."
+        },
+        {
+          "name": "authority_kind",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Attribution authority (`direct` or `local_uncommitted`)."
+        },
+        {
+          "name": "signed_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Writer-signed ISO-8601 timestamp from `WriteHeader.signedAt`."
+        },
+        {
+          "name": "server_created_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server-recorded upload timestamp (unsigned until\nwitnessed transparency timestamps supersede it)."
+        },
+        {
+          "name": "transparency_log_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Nullable #3771 Gate 3 transparency proof\ncoordinates reserved for witnessed log inclusion."
+        },
+        {
+          "name": "transparency_tree_size",
+          "type": "integer",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Nullable #3771 Gate 3 transparency proof\ncoordinates reserved for witnessed log inclusion."
+        },
+        {
+          "name": "transparency_leaf_index",
+          "type": "integer",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Nullable #3771 Gate 3 transparency proof\ncoordinates reserved for witnessed log inclusion."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "document_verified_attribution_app_kind_local_id_peer_id_start_counter_pk",
+          "columns": [
+            "app_kind",
+            "local_id",
+            "peer_id",
+            "start_counter"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"document_verified_attribution\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"peer_id\" TEXT NOT NULL,\n  \"start_counter\" INTEGER NOT NULL,\n  \"end_counter\" INTEGER NOT NULL,\n  \"update_id\" TEXT NOT NULL,\n  \"receive_order\" INTEGER NOT NULL,\n  \"writer_user_id\" TEXT NOT NULL,\n  \"writer_device_id\" TEXT NOT NULL,\n  \"writer_key_fingerprint\" TEXT NOT NULL,\n  \"authority_kind\" TEXT NOT NULL,\n  \"signed_at\" TEXT NOT NULL,\n  \"server_created_at\" TEXT NOT NULL,\n  \"transparency_log_id\" TEXT,\n  \"transparency_tree_size\" INTEGER,\n  \"transparency_leaf_index\" INTEGER,\n  PRIMARY KEY (\"app_kind\", \"local_id\", \"peer_id\", \"start_counter\")\n)"
       ]
     },
     {

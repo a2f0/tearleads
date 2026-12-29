@@ -25,6 +25,7 @@ use crate::sync::step_doc_verify::{VerifyDocumentHistoryStepMachine, VerifyPhase
 
 const NO_REBUILD: Option<usize> = Some(0);
 const LIMIT_OF_PAGES: usize = 64;
+const REPEATED_CURSOR_READS: usize = 2;
 
 /// A device that holds what `server` has, and that writes with the number of `writer`.
 fn twin_of(writer: &mut Device, seed: u8, server: &mut Server) -> Device {
@@ -142,8 +143,46 @@ fn a_check_without_an_end_gives_no_verdict() {
     let report = check(&mut writer, &mut server, None);
 
     assert_eq!(report["status"], "unavailable");
-    assert_eq!(report["reason"], "unsettled");
-    assert_eq!(server.reads, LIMIT_OF_PAGES);
+    assert_eq!(report["reason"], "rejected");
+    assert_eq!(server.reads, REPEATED_CURSOR_READS);
+}
+
+#[test]
+fn a_check_streams_past_64_pages_and_respects_configured_update_cap() {
+    let (mut server, _, mut writer) = renamed_elsewhere(158);
+    server.page_size = 32;
+    for idx in 0..68_u8 {
+        // `TestRng` has an 8-bit state; seed each iteration distinctly so all
+        // 70 update IDs (and pagination cursors) are unique.
+        writer.rng.0 = idx.wrapping_add(10);
+        writer.rename(&format!("Name-{idx}")).unwrap();
+        writer.sync_name(&mut server).unwrap();
+    }
+    assert_eq!(server.updates.len(), 70);
+    server.page_size = 1;
+
+    // Streams cleanly past the legacy 64-page ceiling (70 single-update pages).
+    let mut verify = VerifyDocumentHistoryStepMachine::new(KIND, FOLDER, NAME);
+    verify.phase = VerifyPhase::Drain(with_new_document(whole_read(None)));
+    server.reads = 0;
+    let report = writer
+        .run_with_budget(&mut server, 128, |deps, inc| verify.step(deps, inc), |_| ())
+        .unwrap();
+    assert_eq!(server.reads, 70);
+    assert_eq!(report["status"], "verified");
+    assert_eq!(report["servedUpdateCount"], 70);
+
+    // Enforces configured max_updates bound cleanly with `reason: "too_large"`.
+    let mut capped = VerifyDocumentHistoryStepMachine::new(KIND, FOLDER, NAME).with_max_updates(10);
+    let mut drain = whole_read(None);
+    drain.verify.as_mut().unwrap().max_updates = 10;
+    capped.phase = VerifyPhase::Drain(with_new_document(drain));
+    server.reads = 0;
+    let capped_report = writer
+        .run_with_budget(&mut server, 32, |deps, inc| capped.step(deps, inc), |_| ())
+        .unwrap();
+    assert_eq!(capped_report["status"], "unavailable");
+    assert_eq!(capped_report["reason"], "too_large");
 }
 
 #[test]
@@ -177,7 +216,7 @@ fn a_damaged_name_without_an_end_stays() {
         &mut device,
         name_sync(),
         DAMAGE,
-        LIMIT_OF_PAGES,
+        REPEATED_CURSOR_READS,
     );
 }
 

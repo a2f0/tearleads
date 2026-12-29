@@ -287,7 +287,7 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
             opt_text_bind(slot),
         ],
     )?;
-    let _ = exec_sql(
+    let rebound = exec_sql(
         storage,
         r#"UPDATE "documents" SET document_id = ?3, access_state_hash = NULL,
              last_commit_lsn = NULL, pull_continuation = NULL, committed_version = NULL,
@@ -302,6 +302,13 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
             SqlValue::Text(signed.metadata_document_id.to_owned()),
         ],
     )?;
+    if rebound.rows_affected > 0 {
+        let _ = super::document_attribution::delete_document_verified_attribution(
+            storage,
+            CONTAINER_METADATA_APP_KIND,
+            signed.container_id,
+        )?;
+    }
     save_container_role_claim(storage, signed.container_id, None)?;
     // The user's own move of the folder starts from there. It goes back there if it is
     // cancelled, so a listing alone cannot say it.

@@ -372,6 +372,15 @@ fn assert_write_header_binds_update_record(
     Ok(())
 }
 
+/// Verified signer identity and timestamp extracted from an authenticated `WriteHeader`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct VerifiedWriteHeaderMeta {
+    pub(super) writer_user_id: String,
+    pub(super) writer_device_id: String,
+    pub(super) writer_key_fingerprint: String,
+    pub(super) signed_at: String,
+}
+
 pub(super) fn verify_update_write_header(
     update: &DocumentSyncUpdateWire,
     organization_id: &str,
@@ -379,11 +388,12 @@ pub(super) fn verify_update_write_header(
     document_authorizations: &tearleads_core::canonical::StringMap<
         DocumentWriteAuthorizationEvidence,
     >,
-) -> Result<(), SyncError> {
+) -> Result<VerifiedWriteHeaderMeta, SyncError> {
     assert_write_header_binds_update_record(update)?;
     let writer_user_id = req_str(&update.write_header, "writerUserId", "writeHeader")?;
     let writer_device_id = req_str(&update.write_header, "writerDeviceId", "writeHeader")?;
     let fp = req_str(&update.write_header, "writerKeyFingerprint", "writeHeader")?;
+    let signed_at = req_str(&update.write_header, "signedAt", "writeHeader")?;
     if update.author_fingerprint != fp {
         return Err(SyncError::Crypto(
             "server authorFingerprint disagrees with signed writeHeader.writerKeyFingerprint"
@@ -452,7 +462,12 @@ pub(super) fn verify_update_write_header(
     )?;
     verify_obligations(&obligations)?;
     res?;
-    Ok(())
+    Ok(VerifiedWriteHeaderMeta {
+        writer_user_id: writer_user_id.to_owned(),
+        writer_device_id: writer_device_id.to_owned(),
+        writer_key_fingerprint: fp.to_owned(),
+        signed_at: signed_at.to_owned(),
+    })
 }
 
 /// Generates a lowercase RFC 4122 version-4 UUID from `rng`.
