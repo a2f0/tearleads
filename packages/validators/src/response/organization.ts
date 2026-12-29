@@ -9,6 +9,7 @@ import {
 } from "../schema";
 import { OrganizationLeaveRequestSchema } from "../util/organizationLeaveRequest";
 import { PrincipalPolicyMutationResponseSchema } from "./principal";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 const OrganizationRoleSchema = z.literal(["member", "admin"]);
 const OrganizationRosterStatusSchema = z.literal(["active", "disabled"]);
@@ -144,6 +145,7 @@ export const DeleteOrganizationGroupResponseSchema = loosePlainObject({
   groupId: z.string(),
   organizationPolicy: PrincipalPolicyMutationResponseSchema,
   organizationId: z.string(),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type DeleteOrganizationGroupResponse = z.infer<

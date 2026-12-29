@@ -6,9 +6,11 @@ import {
   UserDeviceStateHeadSchema,
   UserKeyEnvelopesSchema,
 } from "../../userDeviceStateSchemas";
+import { TransparencyProofEnvelopeSchema } from "../transparencyProofEnvelope";
 
 export const CommitUserDeviceStateResponseSchema = loosePlainObject({
   head: UserDeviceStateHeadSchema,
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type CommitUserDeviceStateResponse = z.infer<
@@ -19,6 +21,7 @@ export type CommitUserDeviceStateResponse = z.infer<
 export const UserDeviceChainResponseSchema = loosePlainObject({
   head: UserDeviceStateHeadSchema.nullable(),
   links: UserDeviceChainLinksSchema,
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type UserDeviceChainResponse = z.infer<
@@ -30,6 +33,7 @@ export const UserDeviceKeysResponseSchema = loosePlainObject({
   head: UserDeviceStateHeadSchema,
   keyEnvelopes: UserKeyEnvelopesSchema,
   sealedUserKeyring: SealedUserKeyringSchema.nullable(),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type UserDeviceKeysResponse = z.infer<

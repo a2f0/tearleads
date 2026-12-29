@@ -4,6 +4,7 @@ import { organizationReadModelResponseRuntimeRefinements } from "../organization
 import {
   CommitOrganizationGroupPolicyRequestSchema,
   isCommitOrganizationGroupPolicyRequest,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
   OrganizationReadModelHeldCursorQuerySchema,
 } from "../request";
 import {
@@ -23,6 +24,7 @@ import {
   principalHistoryRollbackRefinement,
 } from "../response/principalHistoryPreparation";
 import { sha256HexStringSchema, uuidV4StringSchema } from "../schema";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { defineJsonOperation, operationFailures } from "./definition";
 import { PrincipalPolicyPageQuerySchema } from "./principalPolicyPageQuery";
 
@@ -51,6 +53,7 @@ const preparationResponseDescriptions = {
 export const getPrincipalPolicyOperation = defineJsonOperation({
   auth: "session",
   ...operationFailures([400, 401, 403, 409, 500]),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "principals.policy.get",
   summary: "Get a principal policy bundle",
   description:
@@ -64,6 +67,7 @@ export const getPrincipalPolicyOperation = defineJsonOperation({
     200: PrincipalPolicyReadResponseSchema,
     202: PrincipalHistoryPreparationResponseSchema,
   },
+  runtimeRefinements: [...transparencyProofOperationRefinements],
 });
 
 export const PrincipalMemberEnvelopesQuerySchema = z.strictObject({
@@ -77,6 +81,7 @@ export type PrincipalMemberEnvelopesQuery = z.infer<
 export const getPrincipalMemberEnvelopesOperation = defineJsonOperation({
   auth: "session",
   ...operationFailures([400, 401, 403, 404, 409, 500]),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "principals.policy.memberEnvelopes.get",
   summary: "Get the member envelopes of one principal state",
   description:
@@ -90,6 +95,7 @@ export const getPrincipalMemberEnvelopesOperation = defineJsonOperation({
     200: CurrentPrincipalMemberEnvelopesResponseSchema,
     202: PrincipalHistoryPreparationResponseSchema,
   },
+  runtimeRefinements: [...transparencyProofOperationRefinements],
 });
 
 export const commitOrganizationGroupPolicyOperation = defineJsonOperation({
@@ -102,6 +108,7 @@ export const commitOrganizationGroupPolicyOperation = defineJsonOperation({
     409: CommitOrganizationGroupPolicyConflictResponseSchema,
     503: PrincipalHistoryPreparationFailureResponseSchema,
   }),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "organizations.groups.policy.commit",
   summary: "Advance a group policy and its signed directory head",
   description:
@@ -119,6 +126,7 @@ export const commitOrganizationGroupPolicyOperation = defineJsonOperation({
     organizationProvisioningContainerKeyringRefinement,
     principalHistoryRollbackRefinement,
     ...organizationReadModelResponseRuntimeRefinements,
+    ...transparencyProofOperationRefinements,
   ],
 });
 

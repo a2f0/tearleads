@@ -390,6 +390,9 @@ pub fn verify_transparency_proof_envelope_detailed(
         let Some(expected) = expected_pins.get(log_id) else {
             if first_violation.is_none()
                 && let Err(err) = authenticate_bundle_checkpoints(trusted_log, bundle, None, None)
+                    .and_then(|(c, w)| {
+                        verify_bundle_consistency_proofs(trusted_log, bundle, &c, &w, None, None)
+                    })
                 && err.is_security_violation()
             {
                 first_violation = Some(err.with_bundle_index(bundle_idx));

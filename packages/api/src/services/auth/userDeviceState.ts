@@ -1,4 +1,7 @@
-import type { CommitUserDeviceStateRequest } from "@tearleads/validators/request";
+import type {
+  CommitUserDeviceStateRequest,
+  KnownTransparencyCheckpoints,
+} from "@tearleads/validators/request";
 import type {
   CommitUserDeviceStateResponse,
   UserDeviceChainResponse,
@@ -23,6 +26,7 @@ import {
   runStampMemberKeyEpochChangeWorkflow,
 } from "../../workflows/organizations/memberKeyEpochChange";
 import type { ApiServiceRuntime } from "../runtime";
+import { resolveUserDeviceStateTransparencyProof } from "../transparency/proofAttachment";
 import { isPairingDevice } from "./devicePairing";
 import { consumeFixedWindowQuota } from "./fixedWindowRateLimit";
 
@@ -223,6 +227,7 @@ export async function commitUserDeviceState(
   sessions: UserDeviceSessionStore,
   caller: UserDeviceStateCaller,
   request: CommitUserDeviceStateRequest,
+  knownCheckpoints?: KnownTransparencyCheckpoints | undefined,
 ): Promise<CommitUserDeviceStateResponse> {
   await enforceCommitRateLimit(runtime, caller, request);
   const {
@@ -255,13 +260,23 @@ export async function commitUserDeviceState(
     );
   }
   if (opensKeyEpoch) await announceNewUserKey(runtime, caller, userKeyEpoch);
-  return { head };
+  const transparencyProof = await resolveUserDeviceStateTransparencyProof(
+    runtime,
+    caller.userId,
+    [head.version],
+    { knownCheckpoints, postCommit: true },
+  );
+  return {
+    head,
+    ...(transparencyProof === undefined ? {} : { transparencyProof }),
+  };
 }
 
 export async function getUserDeviceChain(
   runtime: ApiServiceRuntime,
   userId: string,
   afterVersion: number,
+  knownCheckpoints?: KnownTransparencyCheckpoints | undefined,
 ): Promise<UserDeviceChainResponse> {
   const page = await loadUserDeviceChainPage(runtime.db, {
     afterVersion,
@@ -271,16 +286,38 @@ export async function getUserDeviceChain(
   if (!page.head && !(await userExists(runtime.db, userId))) {
     throw new UserDeviceStateNotFoundError("User not found");
   }
-  return page;
+  const versions = page.head
+    ? [...page.links.map((link) => link.state.version), page.head.version]
+    : [];
+  const transparencyProof = await resolveUserDeviceStateTransparencyProof(
+    runtime,
+    userId,
+    versions,
+    { knownCheckpoints },
+  );
+  return {
+    ...page,
+    ...(transparencyProof === undefined ? {} : { transparencyProof }),
+  };
 }
 
 export async function getUserDeviceKeys(
   runtime: ApiServiceRuntime,
   userId: string,
+  knownCheckpoints?: KnownTransparencyCheckpoints | undefined,
 ): Promise<UserDeviceKeysResponse> {
   const keys = await loadUserDeviceKeys(runtime.db, userId);
   if (!keys) {
     throw new UserDeviceStateNotFoundError("User has no device chain");
   }
-  return keys;
+  const transparencyProof = await resolveUserDeviceStateTransparencyProof(
+    runtime,
+    userId,
+    [keys.head.version],
+    { knownCheckpoints },
+  );
+  return {
+    ...keys,
+    ...(transparencyProof === undefined ? {} : { transparencyProof }),
+  };
 }

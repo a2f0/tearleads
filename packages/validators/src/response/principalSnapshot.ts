@@ -7,6 +7,7 @@ import {
   sha256HexStringSchema,
 } from "../schema";
 import { MAX_USER_KEY_EPOCH } from "../util";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 export const PrincipalStateExternalAuthorityResponseSchema = loosePlainObject({
   keyEpoch: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
@@ -101,6 +102,7 @@ export const CurrentPrincipalMemberEnvelopesResponseSchema = loosePlainObject({
   principalId: z.string(),
   principalType: z.literal(["group", "organization"]),
   stateHash: z.string(),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type CurrentPrincipalMemberEnvelopesResponse = z.infer<

@@ -2675,6 +2675,7 @@ export type components = {
             organizationPolicy: components["schemas"]["PrincipalPolicyMutationResponse"];
             /** @description The read-model delta a feed read from `readModelCursor` returns once the commit lands. Present only when that cursor was the head the commit advanced from and the caller may read the feed. */
             readModel?: components["schemas"]["OrganizationReadModelDelta"];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -2803,6 +2804,7 @@ export type components = {
             } & {
                 [key: string]: unknown;
             };
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3409,6 +3411,7 @@ export type components = {
             organizationPolicy: components["schemas"]["PrincipalPolicyMutationResponse"];
             /** @description The read-model delta a feed read from `readModelCursor` returns once the group exists. Present only when that cursor was the head the create advanced from and the caller may read the feed. */
             readModel?: components["schemas"]["OrganizationReadModelDelta"];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3488,6 +3491,7 @@ export type components = {
             /** @enum {string} */
             principalType: "group" | "organization";
             stateHash: string;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3555,6 +3559,7 @@ export type components = {
             groupId: string;
             organizationId: string;
             organizationPolicy: components["schemas"]["PrincipalPolicyMutationResponse"];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -4645,6 +4650,7 @@ export type components = {
             organizationId: string;
             /** @description The organization head the history ends at. */
             stateHash: string;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -5311,6 +5317,7 @@ export type components = {
                 [key: string]: unknown;
             };
             previousStates: components["schemas"]["PrincipalPolicyStateChainEntryResponse"][];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -5343,6 +5350,7 @@ export type components = {
                 [key: string]: unknown;
             };
             previousStates: components["schemas"]["PrincipalPolicyStateChainEntryResponse"][];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -5367,8 +5375,11 @@ export type components = {
         /** @description The answer to a conditional read whose named head is still current. It is not evidence; the client verifies the head it already holds. */
         PrincipalPolicyUnchangedResponse: {
             head: components["schemas"]["ReferencedPrincipalStateResponse"];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             /** @constant */
             unchanged: true;
+        } & {
+            [key: string]: unknown;
         };
         /** @description One member of a principal and their role. */
         PrincipalProjectionMemberResponse: {
@@ -7130,6 +7141,7 @@ export type components = {
             } & {
                 [key: string]: unknown;
             })[];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -7187,6 +7199,7 @@ export type components = {
             } & {
                 [key: string]: unknown;
             }) | null;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -7926,7 +7939,9 @@ export interface operations {
     "auth.deviceState.commit": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8022,7 +8037,9 @@ export interface operations {
     "auth.deviceState.keys": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8037,6 +8054,15 @@ export interface operations {
                     "application/json": components["schemas"]["UserDeviceKeysResponse"];
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Unauthorized */
             401: {
                 headers: {
@@ -8048,6 +8074,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8080,7 +8115,9 @@ export interface operations {
             query?: {
                 afterVersion?: number;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 userId: string;
             };
@@ -8117,6 +8154,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13969,7 +14015,9 @@ export interface operations {
             query?: {
                 readModelCursor?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 organizationId: string;
             };
@@ -14076,7 +14124,9 @@ export interface operations {
     "organizations.groups.delete": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 groupId: string;
                 organizationId: string;
@@ -14186,7 +14236,9 @@ export interface operations {
             query?: {
                 readModelCursor?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 groupId: string;
                 organizationId: string;
@@ -14298,7 +14350,9 @@ export interface operations {
                 beforeVersion?: number;
                 stateHash: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 organizationId: string;
             };
@@ -14736,7 +14790,9 @@ export interface operations {
                 resume?: boolean;
                 stateHash?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 principalId: string;
                 principalType: "group" | "organization";
@@ -14824,7 +14880,9 @@ export interface operations {
             query: {
                 stateHash: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 principalId: string;
                 principalType: "group" | "organization";
@@ -14923,7 +14981,9 @@ export interface operations {
                 grant: string;
                 knownStateHash?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
