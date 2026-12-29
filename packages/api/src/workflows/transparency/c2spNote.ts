@@ -264,7 +264,7 @@ export function deriveC2spLogVkeyFromSeed(
     key: Buffer.concat([ED25519_PKCS8_PREFIX, Buffer.from(c2spEd25519Seed)]),
     type: "pkcs8",
   });
-  const jwk = privateKey.export({ format: "jwk" }) as { readonly x?: string };
+  const jwk = privateKey.export({ format: "jwk" });
   if (typeof jwk.x !== "string") {
     throw new Error("Failed to derive Ed25519 public key from C2SP seed");
   }
