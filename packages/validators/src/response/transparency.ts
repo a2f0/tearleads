@@ -13,6 +13,7 @@ import {
   nonEmptyStringSchema,
   safeNonNegativeIntegerSchema,
   sha256HexStringSchema,
+  uuidStringSchema,
 } from "../schema";
 import {
   transparencyCheckpointInvariantsRefinement,
@@ -87,11 +88,9 @@ const tileHashesHexSchema = registerJsonSchemaFragment(
 );
 
 export const TransparencyLogStatusSchema = z.literal([
-  "draft",
   "active",
   "frozen",
   "retired",
-  "aborted",
 ]);
 
 export type TransparencyLogStatusResponse = z.infer<
@@ -427,6 +426,10 @@ const TransparencyMonitorEntriesResponseViewSchema = loosePlainObject({
   nextStartIndex: safeNonNegativeIntegerSchema.nullable(),
   startIndex: safeNonNegativeIntegerSchema,
   treeSize: safeNonNegativeIntegerSchema,
+  twoFactorWithheldOrganizationIds: arraySchema(
+    uuidStringSchema,
+    MAX_TRANSPARENCY_ENTRIES_LIMIT,
+  ),
 });
 
 export const TransparencyMonitorEntriesResponseSchema =

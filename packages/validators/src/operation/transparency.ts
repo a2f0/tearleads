@@ -301,11 +301,11 @@ export const getTransparencyConsistencyProofOperation = defineJsonOperation({
 
 export const listTransparencyEntriesOperation = defineJsonOperation({
   auth: "session",
-  ...operationFailures([400, 401, 404, 500]),
+  ...operationFailures([400, 401, 404, 409, 500]),
   id: "transparency.entries.list",
   summary: "List tenant-scoped transparency log monitor entries",
   description:
-    "Returns a contiguous page of transparency log entries up to the signed tree size. The authenticated caller receives canonical leaf preimages only for authorized organizations and users; every other index is redacted to its leafIndex and opaque leafHash.",
+    "Returns a contiguous page of transparency log entries up to the signed tree size. The authenticated caller receives canonical leaf preimages only for authorized organizations and users; every other index is redacted to its leafIndex and opaque leafHash, with twoFactorWithheldOrganizationIds naming any member organization withheld for step-up authentication and 409 returned if a member organization's signed policy fails integrity verification.",
   method: "GET",
   params: TransparencyLogPathParamsSchema,
   path: "/transparency/logs/{logId}/entries",

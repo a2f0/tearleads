@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   organizationRosterEntries,
+  principalStates,
   transparencyLogEntries,
   transparencyLogs,
 } from "@tearleads/api-shared/schema";
@@ -138,6 +139,7 @@ describe("transparency monitor entries route", () => {
     expect(alicePage.treeSize).toBe(signedSize);
     expect(alicePage.hasMore).toBe(false);
     expect(alicePage.nextStartIndex).toBeNull();
+    expect(alicePage.twoFactorWithheldOrganizationIds).toEqual([]);
     expect(alicePage.entries).toHaveLength(5);
 
     expect(alicePage.entries[0]?.visible).toBe(true);
@@ -188,6 +190,7 @@ describe("transparency monitor entries route", () => {
     const bobPage = TransparencyMonitorEntriesResponseSchema.parse(
       await bobRes.json(),
     );
+    expect(bobPage.twoFactorWithheldOrganizationIds).toEqual([sharedOrgId]);
     expect(bobPage.entries[0]).toEqual({
       leafHash: leafHashes[0] ?? "",
       leafIndex: 0,
@@ -201,5 +204,37 @@ describe("transparency monitor entries route", () => {
       visible: false,
     });
     expect(bobPage.entries[4]?.visible).toBe(false);
+
+    // Tamper with sharedOrg's signed principal policy signature: a member's
+    // monitor request MUST fail closed with 409 rather than silently redacting
+    // the damaged organization's entries as if they belonged to another tenant.
+    await db
+      .update(principalStates)
+      .set({ signature: "corrupted-signature" })
+      .where(
+        and(
+          eq(principalStates.principalType, "organization"),
+          eq(principalStates.principalId, sharedOrgId),
+        ),
+      );
+    const damagedRes = await routeApp.request(
+      encodedTransparencyLogPath(logId, "/entries?start=0&limit=10"),
+      { headers: { Authorization: `Bearer ${alice.token}` } },
+    );
+    expect(damagedRes.status).toBe(409);
+
+    // Outsider Charlie is not a member of sharedOrg, so Charlie never triggers
+    // verification on sharedOrg and still receives 200 with sharedOrg redacted.
+    const charlieRes = await routeApp.request(
+      encodedTransparencyLogPath(logId, "/entries?start=0&limit=10"),
+      { headers: { Authorization: `Bearer ${charlie.token}` } },
+    );
+    expect(charlieRes.status).toBe(200);
+    const charliePage = TransparencyMonitorEntriesResponseSchema.parse(
+      await charlieRes.json(),
+    );
+    expect(charliePage.entries[2]?.visible).toBe(true);
+    expect(charliePage.entries[3]?.visible).toBe(false);
+    expect(charliePage.entries[4]?.visible).toBe(true);
   });
 });

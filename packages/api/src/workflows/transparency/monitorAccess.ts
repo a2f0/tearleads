@@ -14,12 +14,23 @@ import { currentPrincipalStateHashSql } from "../principals/currentPrincipalStat
 export interface TransparencyMonitorScope {
   readonly authorizedOrganizationIds: ReadonlySet<string>;
   readonly authorizedUserIds: ReadonlySet<string>;
+  readonly twoFactorWithheldOrganizationIds: readonly string[];
 }
 
 interface CandidateOrganizationGroups {
   readonly adminGroupId: string;
   readonly memberGroupId: string;
 }
+
+type VerifiedOrganizationOutcome =
+  | {
+      readonly access: Awaited<
+        ReturnType<typeof requireDirectOrganizationAccess>
+      >;
+      readonly status: "authorized";
+    }
+  | { readonly status: "denied" }
+  | { readonly status: "two_factor_withheld" };
 
 async function loadCandidateOrganizationsForCaller(
   executor: DatabaseSession,
@@ -106,24 +117,30 @@ async function findPeerCandidateOrganizationIds(
   return peerOrgIds;
 }
 
-async function tryVerifyOrganizationAccess(
+async function verifyOrganizationAccessForMonitor(
   executor: DatabaseSession,
   organizationId: string,
   callerUserId: string,
-): Promise<Awaited<ReturnType<typeof requireDirectOrganizationAccess>> | null> {
+): Promise<VerifiedOrganizationOutcome> {
   try {
-    return await requireDirectOrganizationAccess({
+    const access = await requireDirectOrganizationAccess({
       executor,
       organizationId,
       userId: callerUserId,
     });
+    return { access, status: "authorized" };
   } catch (error) {
-    if (
-      error instanceof OrganizationManagerError ||
-      error instanceof OrganizationTwoFactorRequiredError
-    ) {
-      return null;
+    if (error instanceof OrganizationTwoFactorRequiredError) {
+      return { status: "two_factor_withheld" };
     }
+    if (
+      error instanceof OrganizationManagerError &&
+      (error.status === 403 || error.status === 404)
+    ) {
+      return { status: "denied" };
+    }
+    // Propagate 409 signed-policy integrity failures and unexpected DB errors
+    // so damaged organizations are never silently hidden as redacted entries.
     throw error;
   }
 }
@@ -155,11 +172,12 @@ async function collectVerifiedPeers(
  * Resolves the subset of organizations and users referenced on a transparency
  * monitor page that `callerUserId` is authorized to inspect.
  *
- * Uses the signed principal access plane (`requireDirectOrganizationAccess`,
- * which verifies organization directory heads, signed admin/member group
- * policies, and per-organization two-factor standing). Unauthorized,
- * two-factor-gated, or inconsistent organizations stay redacted rather than
- * failing the monitor page; unexpected database errors propagate.
+ * Callers run this inside one read-only repeatable-read transaction so
+ * candidate discovery, signed principal policy verification, and co-member
+ * reachability share one snapshot. Non-membership (403/404) stays redacted,
+ * two-factor step-up refusals are reported in
+ * `twoFactorWithheldOrganizationIds`, and 409 policy-integrity failures
+ * propagate so damaged organizations are never silently skipped.
  */
 export async function resolveTransparencyMonitorScope(input: {
   readonly callerUserId: string;
@@ -169,11 +187,16 @@ export async function resolveTransparencyMonitorScope(input: {
 }): Promise<TransparencyMonitorScope> {
   const authorizedOrganizationIds = new Set<string>();
   const authorizedUserIds = new Set<string>([input.callerUserId]);
+  const twoFactorWithheldOrganizationIds: string[] = [];
   const peerUserIds = [...input.pageUserIds].filter(
     (userId) => userId !== input.callerUserId,
   );
   if (input.pageOrganizationIds.size === 0 && peerUserIds.length === 0) {
-    return { authorizedOrganizationIds, authorizedUserIds };
+    return {
+      authorizedOrganizationIds,
+      authorizedUserIds,
+      twoFactorWithheldOrganizationIds,
+    };
   }
 
   const candidateByOrgId = await loadCandidateOrganizationsForCaller(
@@ -181,7 +204,11 @@ export async function resolveTransparencyMonitorScope(input: {
     input.callerUserId,
   );
   if (candidateByOrgId.size === 0) {
-    return { authorizedOrganizationIds, authorizedUserIds };
+    return {
+      authorizedOrganizationIds,
+      authorizedUserIds,
+      twoFactorWithheldOrganizationIds,
+    };
   }
 
   const peerCandidateOrgIds = await findPeerCandidateOrganizationIds(
@@ -198,24 +225,33 @@ export async function resolveTransparencyMonitorScope(input: {
 
   const peerUserIdSet = new Set(peerUserIds);
   for (const organizationId of orgIdsToVerify) {
-    const access = await tryVerifyOrganizationAccess(
+    const outcome = await verifyOrganizationAccessForMonitor(
       input.executor,
       organizationId,
       input.callerUserId,
     );
-    if (!access) {
+    if (outcome.status === "two_factor_withheld") {
+      twoFactorWithheldOrganizationIds.push(organizationId);
+      continue;
+    }
+    if (outcome.status !== "authorized") {
       continue;
     }
     authorizedOrganizationIds.add(organizationId);
     if (peerCandidateOrgIds.has(organizationId)) {
       await collectVerifiedPeers(
         input.executor,
-        access.organization,
+        outcome.access.organization,
         peerUserIdSet,
         authorizedUserIds,
       );
     }
   }
 
-  return { authorizedOrganizationIds, authorizedUserIds };
+  twoFactorWithheldOrganizationIds.sort();
+  return {
+    authorizedOrganizationIds,
+    authorizedUserIds,
+    twoFactorWithheldOrganizationIds,
+  };
 }

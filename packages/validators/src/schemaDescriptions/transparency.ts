@@ -81,8 +81,7 @@ describeSchema(
     signedTreeSize: "Highest tree size covered by `signedCheckpoint`.",
     sourceCheckpoint:
       "Predecessor log checkpoint for non-greenfield logs, or null on greenfield logs.",
-    status:
-      "Log lifecycle state (`active`, `frozen`, or `retired` on public reads).",
+    status: "Published log lifecycle state (`active`, `frozen`, or `retired`).",
     witnessedAt:
       "UTC ISO-8601 server timestamp when `witnessedCheckpoint` was last refreshed, or null.",
     witnessedCheckpoint:
@@ -177,5 +176,7 @@ describeSchema(
       "Next leaf index to fetch when `hasMore` is true, or null at the end of the signed tree.",
     startIndex: "First dense leaf index requested for this page.",
     treeSize: "Signed tree size bounding this page.",
+    twoFactorWithheldOrganizationIds:
+      "Sorted organization ids where the caller is a verified member whose session lacks required two-factor authentication, so those entries were withheld on this page.",
   },
 );

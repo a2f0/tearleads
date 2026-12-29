@@ -14,6 +14,7 @@ import {
   type TransparencyTileResponse,
 } from "@tearleads/validators/response";
 import { and, asc, eq, gte, lt, or } from "drizzle-orm";
+import { OrganizationManagerError } from "../organizations/errors";
 import { resolveTransparencyMonitorScope } from "./monitorAccess";
 import {
   buildConsistencyProofFromTiles,
@@ -32,7 +33,7 @@ const DEFAULT_TRANSPARENCY_ENTRIES_LIMIT = 64;
 export class TransparencyLogError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 404 | 500,
+    readonly status: 400 | 404 | 409 | 500,
   ) {
     super(message);
     this.name = "TransparencyLogError";
@@ -48,7 +49,7 @@ async function loadReadableLog(db: ApiDatabase, logId: string) {
   if (!row || row.status === "draft" || row.status === "aborted") {
     throw new TransparencyLogError("Transparency log not found", 404);
   }
-  return row;
+  return { ...row, status: row.status };
 }
 
 async function loadTilesByCoordinates(
@@ -410,6 +411,7 @@ export async function runListTransparencyEntriesWorkflow(
       nextStartIndex: null,
       startIndex,
       treeSize,
+      twoFactorWithheldOrganizationIds: [],
     };
   }
 
@@ -431,12 +433,24 @@ export async function runListTransparencyEntriesWorkflow(
     startIndex,
     endExclusive - startIndex,
   );
-  const scope = await resolveTransparencyMonitorScope({
-    callerUserId: input.callerUserId,
-    executor: db,
-    pageOrganizationIds,
-    pageUserIds,
-  });
+  let scope: Awaited<ReturnType<typeof resolveTransparencyMonitorScope>>;
+  try {
+    scope = await db.transaction(
+      (tx) =>
+        resolveTransparencyMonitorScope({
+          callerUserId: input.callerUserId,
+          executor: tx,
+          pageOrganizationIds,
+          pageUserIds,
+        }),
+      { accessMode: "read only", isolationLevel: "repeatable read" },
+    );
+  } catch (error) {
+    if (error instanceof OrganizationManagerError && error.status === 409) {
+      throw new TransparencyLogError(error.message, 409);
+    }
+    throw error;
+  }
 
   const hasMore = endExclusive < treeSize;
   return {
@@ -452,5 +466,8 @@ export async function runListTransparencyEntriesWorkflow(
     nextStartIndex: hasMore ? endExclusive : null,
     startIndex,
     treeSize,
+    twoFactorWithheldOrganizationIds: [
+      ...scope.twoFactorWithheldOrganizationIds,
+    ],
   };
 }

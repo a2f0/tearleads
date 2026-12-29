@@ -2190,7 +2190,7 @@ export type paths = {
         };
         /**
          * List tenant-scoped transparency log monitor entries
-         * @description Returns a contiguous page of transparency log entries up to the signed tree size. The authenticated caller receives canonical leaf preimages only for authorized organizations and users; every other index is redacted to its leafIndex and opaque leafHash.
+         * @description Returns a contiguous page of transparency log entries up to the signed tree size. The authenticated caller receives canonical leaf preimages only for authorized organizations and users; every other index is redacted to its leafIndex and opaque leafHash, with twoFactorWithheldOrganizationIds naming any member organization withheld for step-up authentication and 409 returned if a member organization's signed policy fails integrity verification.
          */
         get: operations["transparency.entries.list"];
         put?: never;
@@ -6832,10 +6832,10 @@ export type components = {
             /** @description Predecessor log checkpoint for non-greenfield logs, or null on greenfield logs. */
             sourceCheckpoint: components["schemas"]["TransparencySourceCheckpointResponse"] | null;
             /**
-             * @description Log lifecycle state (`active`, `frozen`, or `retired` on public reads).
+             * @description Published log lifecycle state (`active`, `frozen`, or `retired`).
              * @enum {string}
              */
-            status: "draft" | "active" | "frozen" | "retired" | "aborted";
+            status: "active" | "frozen" | "retired";
             /** @description UTC ISO-8601 server timestamp when `witnessedCheckpoint` was last refreshed, or null. */
             witnessedAt: string | null;
             /** @description Latest quorum-verified witness-cosigned checkpoint, or null before first witness quorum. */
@@ -6859,6 +6859,8 @@ export type components = {
             startIndex: number;
             /** @description Signed tree size bounding this page. */
             treeSize: number;
+            /** @description Sorted organization ids where the caller is a verified member whose session lacks required two-factor authentication, so those entries were withheld on this page. */
+            twoFactorWithheldOrganizationIds: string[];
         } & {
             [key: string]: unknown;
         };
@@ -16629,6 +16631,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

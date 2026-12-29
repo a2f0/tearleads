@@ -216,6 +216,18 @@ describe("transparency operation contracts", () => {
         witnessedAt: null,
       }),
     ).toBe(false);
+    expect(
+      isGetTransparencyCheckpointOperationResponse({
+        ...validCheckpointResponse,
+        status: "draft",
+      }),
+    ).toBe(false);
+    expect(
+      isGetTransparencyCheckpointOperationResponse({
+        ...validCheckpointResponse,
+        status: "aborted",
+      }),
+    ).toBe(false);
 
     expect(
       isGetTransparencyTileOperationResponse({
@@ -298,6 +310,7 @@ describe("transparency operation contracts", () => {
         nextStartIndex: 2,
         startIndex: 0,
         treeSize: 5,
+        twoFactorWithheldOrganizationIds: [],
       }),
     ).toBe(true);
     expect(
@@ -314,6 +327,7 @@ describe("transparency operation contracts", () => {
         nextStartIndex: null,
         startIndex: 0,
         treeSize: 5,
+        twoFactorWithheldOrganizationIds: [],
       }),
     ).toBe(false);
   });

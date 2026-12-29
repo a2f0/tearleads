@@ -1,13 +1,25 @@
 import { createHash } from "node:crypto";
 import {
-  RFC6962_EMPTY_TREE_HASH,
-  rfc6962NodeHashHex,
   type StoredTransparencyTile,
   TRANSPARENCY_MAX_TILE_LEVEL,
   TRANSPARENCY_TILE_HEIGHT,
   TRANSPARENCY_TILE_WIDTH,
   tileCoordinateKey,
 } from "./tileEngine";
+
+const INDEPENDENT_RFC6962_EMPTY_TREE_HASH = createHash("sha256").digest("hex");
+
+/** Independent RFC 6962 interior node hash (`SHA-256(0x01 || left || right)`). */
+function independentRfc6962NodeHashHex(
+  leftHex: string,
+  rightHex: string,
+): string {
+  return createHash("sha256")
+    .update(Buffer.from([0x01]))
+    .update(Buffer.from(leftHex, "hex"))
+    .update(Buffer.from(rightHex, "hex"))
+    .digest("hex");
+}
 
 /** RFC 6962 leaf hash: `SHA-256(0x00 || payload)`. */
 export function rfc6962TestLeafHash(label: string): string {
@@ -28,7 +40,7 @@ function largestPowerOfTwoLessThan(value: number): number {
 /** Direct recursive RFC 6962 Merkle tree root for test verification. */
 export function referenceRfc6962Root(leafHashes: readonly string[]): string {
   if (leafHashes.length === 0) {
-    return RFC6962_EMPTY_TREE_HASH;
+    return INDEPENDENT_RFC6962_EMPTY_TREE_HASH;
   }
   if (leafHashes.length === 1) {
     const only = leafHashes[0];
@@ -38,7 +50,7 @@ export function referenceRfc6962Root(leafHashes: readonly string[]): string {
     return only;
   }
   const split = largestPowerOfTwoLessThan(leafHashes.length);
-  return rfc6962NodeHashHex(
+  return independentRfc6962NodeHashHex(
     referenceRfc6962Root(leafHashes.slice(0, split)),
     referenceRfc6962Root(leafHashes.slice(split)),
   );
@@ -77,10 +89,10 @@ export function verifyRfc6962InclusionProof(input: {
       return false;
     }
     if ((fn & 1) === 1 || fn === sn) {
-      hash = rfc6962NodeHashHex(sibling, hash);
+      hash = independentRfc6962NodeHashHex(sibling, hash);
       [fn, sn] = shiftOutTrailingZeros(fn, sn);
     } else {
-      hash = rfc6962NodeHashHex(hash, sibling);
+      hash = independentRfc6962NodeHashHex(hash, sibling);
     }
     fn >>= 1;
     sn >>= 1;
@@ -111,11 +123,11 @@ function foldConsistencyPath(
       return null;
     }
     if ((fn & 1) === 1 || fn === sn) {
-      fr = rfc6962NodeHashHex(node, fr);
-      sr = rfc6962NodeHashHex(node, sr);
+      fr = independentRfc6962NodeHashHex(node, fr);
+      sr = independentRfc6962NodeHashHex(node, sr);
       [fn, sn] = shiftOutTrailingZeros(fn, sn);
     } else {
-      sr = rfc6962NodeHashHex(sr, node);
+      sr = independentRfc6962NodeHashHex(sr, node);
     }
     fn >>= 1;
     sn >>= 1;
@@ -137,7 +149,8 @@ export function verifyRfc6962ConsistencyProof(input: {
   }
   if (firstTreeSize === 0) {
     return (
-      nodeHashes.length === 0 && input.firstRoot === RFC6962_EMPTY_TREE_HASH
+      nodeHashes.length === 0 &&
+      input.firstRoot === INDEPENDENT_RFC6962_EMPTY_TREE_HASH
     );
   }
   if (firstTreeSize === secondTreeSize) {
@@ -166,7 +179,7 @@ function foldFullTileRoot(hashes: readonly string[]): string {
       if (left === undefined || right === undefined) {
         throw new Error("Expected complete power-of-two tile width");
       }
-      next.push(rfc6962NodeHashHex(left, right));
+      next.push(independentRfc6962NodeHashHex(left, right));
     }
     current = next;
   }

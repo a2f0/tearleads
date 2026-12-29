@@ -55,8 +55,11 @@ optional organization-operated semantic witnesses (**Option B**).
   so incompatible formats never coexist.
 - **Zero new Tearleads infrastructure for Option A:** the pending-leaf queue,
   dense log, Merkle tiles, and object-key index live in PlanetScale Postgres;
-  proofs and feeds run in the existing API Cloudflare Worker via
-  `tearleads-wasm`; C2SP witnessing runs on an isolated Worker Cron Trigger.
+  leaf framing, lineage validation, and checkpoint/witness signatures run in
+  the existing API Cloudflare Worker via `tearleads-wasm`, while height-8 RFC
+  6962 tile proof assembly runs directly in the Worker over standard SHA-256
+  (`0x01 || left || right`, verified against the same 3,735 Lean 4 vectors and
+  Rust KAT roots); C2SP witnessing runs on an isolated Worker Cron Trigger.
 - **Forward-compatible contracts, greenfield cutover:** checkpoints follow C2SP
   `tlog-checkpoint` with schema-less URL origin
   `transparency.tearleads.com/v1/<tier>` and optional `map-root <64-hex>`

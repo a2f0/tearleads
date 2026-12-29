@@ -16796,13 +16796,11 @@
           "status": {
             "type": "string",
             "enum": [
-              "draft",
               "active",
               "frozen",
-              "retired",
-              "aborted"
+              "retired"
             ],
-            "description": "Log lifecycle state (`active`, `frozen`, or `retired` on public reads)."
+            "description": "Published log lifecycle state (`active`, `frozen`, or `retired`)."
           },
           "witnessedAt": {
             "anyOf": [
@@ -16897,6 +16895,15 @@
             "minimum": 0,
             "type": "integer",
             "description": "Signed tree size bounding this page."
+          },
+          "twoFactorWithheldOrganizationIds": {
+            "type": "array",
+            "items": {
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+              "type": "string"
+            },
+            "maxItems": 256,
+            "description": "Sorted organization ids where the caller is a verified member whose session lacks required two-factor authentication, so those entries were withheld on this page."
           }
         },
         "required": [
@@ -16905,7 +16912,8 @@
           "logId",
           "nextStartIndex",
           "startIndex",
-          "treeSize"
+          "treeSize",
+          "twoFactorWithheldOrganizationIds"
         ],
         "additionalProperties": {},
         "description": "A contiguous page of tenant-scoped transparency log entries bounded by the signed tree size."
@@ -31794,7 +31802,7 @@
       "get": {
         "operationId": "transparency.entries.list",
         "summary": "List tenant-scoped transparency log monitor entries",
-        "description": "Returns a contiguous page of transparency log entries up to the signed tree size. The authenticated caller receives canonical leaf preimages only for authorized organizations and users; every other index is redacted to its leafIndex and opaque leafHash.",
+        "description": "Returns a contiguous page of transparency log entries up to the signed tree size. The authenticated caller receives canonical leaf preimages only for authorized organizations and users; every other index is redacted to its leafIndex and opaque leafHash, with twoFactorWithheldOrganizationIds naming any member organization withheld for step-up authentication and 409 returned if a member organization's signed policy fails integrity verification.",
         "tags": [
           "Transparency"
         ],
@@ -31876,6 +31884,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "500": {
             "content": {
