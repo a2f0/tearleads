@@ -87,14 +87,22 @@ function NoteAttachmentFileInput({
 
 function useNoteFindController(params: {
   readonly editorRef: RefObject<HTMLTextAreaElement | null>;
+  readonly enabled: boolean;
   readonly readOnly: boolean;
   readonly readOnlyBodyRef: RefObject<HTMLElement | null>;
   readonly ready: boolean;
   readonly surfaceRef: RefObject<HTMLDivElement | null>;
   readonly text: string;
 }) {
-  const { editorRef, readOnly, readOnlyBodyRef, ready, surfaceRef, text } =
-    params;
+  const {
+    editorRef,
+    enabled,
+    readOnly,
+    readOnlyBodyRef,
+    ready,
+    surfaceRef,
+    text,
+  } = params;
   const activeDocument = useContext(DocumentContext);
 
   const getSelectedNoteText = useCallback((): string | null => {
@@ -142,6 +150,7 @@ function useNoteFindController(params: {
     containerRef: surfaceRef,
     disabled: !ready,
     documentKey: activeDocument,
+    enabled,
     getSelectedText: getSelectedNoteText,
     onClose: handleFindClose,
     text,
@@ -318,8 +327,13 @@ function useNoteEditorSurfaceState(props: NoteEditorFieldsProps) {
     props.dragActive && "note-document-dropzone--active",
     !interactive && "note-document-dropzone--disabled",
   );
+  const inlineBlame = useInlineDocumentBlame({
+    enabled: props.ready,
+    id: "note-document-blame",
+  });
   const { bodyFind, find } = useNoteFindController({
     editorRef,
+    enabled: !inlineBlame.isOpen,
     readOnly: props.readOnly,
     readOnlyBodyRef,
     ready: props.ready,
@@ -333,10 +347,6 @@ function useNoteEditorSurfaceState(props: NoteEditorFieldsProps) {
   const handleUploadAttachment = useCallback(() => {
     props.fileInputRef.current?.click();
   }, [props.fileInputRef]);
-  const inlineBlame = useInlineDocumentBlame({
-    enabled: props.ready,
-    id: "note-document-blame",
-  });
   const preview = useNoteAttachmentPreview(props.attachments);
   const removal = useRemoveAttachmentConfirmation(
     props.attachments,

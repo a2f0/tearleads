@@ -43,8 +43,16 @@ export function DriverLicenseFields(params: {
     return (
       <StructuredDocumentReadFields
         fields={[
-          { label: "License ID Number", value: fields.licenseId },
-          { label: "Expiration Date", value: fields.expirationDate },
+          {
+            fieldKey: "licenseId",
+            label: "License ID Number",
+            value: fields.licenseId,
+          },
+          {
+            fieldKey: "expirationDate",
+            label: "Expiration Date",
+            value: fields.expirationDate,
+          },
         ]}
       />
     );

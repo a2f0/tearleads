@@ -214,7 +214,7 @@ function StructuredDocumentReadField(
 ) {
   const blame = useStructuredDocumentBlameContext();
   const writerBadge = blame.active
-    ? blame.resolveFieldWriter(params.fieldKey, params.label)
+    ? blame.resolveFieldWriter(params.fieldKey)
     : null;
   const value = params.value ?? "";
   const trimmed = value.trim();

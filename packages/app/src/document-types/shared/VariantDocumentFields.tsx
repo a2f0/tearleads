@@ -62,6 +62,7 @@ function VariantReadFields<Key extends string>(
       fields={[
         {
           displayValue: optionDisplayValue(typeField.options, variant),
+          fieldKey: typeField.key,
           label: typeField.label,
           value: variant,
         },
@@ -71,6 +72,7 @@ function VariantReadFields<Key extends string>(
             displayValue: field.options
               ? optionDisplayValue(field.options, value)
               : undefined,
+            fieldKey: field.key,
             label,
             value,
           };

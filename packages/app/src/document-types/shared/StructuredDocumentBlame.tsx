@@ -22,7 +22,6 @@ export interface StructuredDocumentBlameContextValue {
   readonly active: boolean;
   readonly resolveFieldWriter: (
     fieldKey: string | undefined,
-    label: string,
   ) => ResolvedFieldBlameBadge | null;
 }
 
@@ -70,21 +69,13 @@ export function buildStructuredDocumentBlameContext(
     return { active: true, resolveFieldWriter: () => null };
   }
   const byExactKey = new Map<string, ResolvedFieldBlameBadge>();
-  const byLabel = new Map<string, ResolvedFieldBlameBadge>();
   for (const entry of report.fieldBlame) {
-    const badge = formatFieldBadge(entry, currentAuthorId);
-    byExactKey.set(entry.fieldKey, badge);
-    byLabel.set(humanizeBlameFieldKey(entry.fieldKey).toLowerCase(), badge);
+    byExactKey.set(entry.fieldKey, formatFieldBadge(entry, currentAuthorId));
   }
   return {
     active: true,
-    resolveFieldWriter: (fieldKey, label) => {
-      if (fieldKey !== undefined) {
-        const direct = byExactKey.get(fieldKey);
-        if (direct) return direct;
-      }
-      return byLabel.get(label.trim().toLowerCase()) ?? null;
-    },
+    resolveFieldWriter: (fieldKey) =>
+      fieldKey !== undefined ? (byExactKey.get(fieldKey) ?? null) : null,
   };
 }
 

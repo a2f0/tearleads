@@ -161,14 +161,24 @@ export function EquipmentFields(params: EquipmentFieldsProps) {
         fields={[
           {
             displayValue: typeLabel.length > 0 ? typeLabel : undefined,
+            fieldKey: "equipmentType",
             label: "Type",
             value: fields.equipmentType,
           },
-          { label: "Make", value: fields.make },
-          { label: "Model", value: fields.model },
-          { label: "Serial Number", value: fields.serialNumber },
-          { label: "Purchase Date", value: fields.purchaseDate },
+          { fieldKey: "make", label: "Make", value: fields.make },
+          { fieldKey: "model", label: "Model", value: fields.model },
           {
+            fieldKey: "serialNumber",
+            label: "Serial Number",
+            value: fields.serialNumber,
+          },
+          {
+            fieldKey: "purchaseDate",
+            label: "Purchase Date",
+            value: fields.purchaseDate,
+          },
+          {
+            fieldKey: "warrantyExpirationDate",
             label: "Warranty Expiration",
             value: fields.warrantyExpirationDate,
           },

@@ -8,8 +8,8 @@ use crate::crdt::document_shape::{DOCUMENT_ROWS_LIST_KEY, DOCUMENT_TEXT_KEY};
 
 use super::blame::OpIdResolver;
 use super::blame_oplog::{
-    ROW_CREATED_AT_KEY, build_row_container_index, collect_map_winners, elem_key, export_oplog,
-    is_root_container, op_lamport,
+    MapKeyWinner, ROW_CREATED_AT_KEY, build_row_container_index, collect_map_winners, elem_key,
+    export_oplog, is_root_container, op_lamport,
 };
 use super::blame_types::{DeletedRowTombstone, DeletedTextRegion, DocumentAttributionInterval};
 use super::error::EditingError;
@@ -170,6 +170,18 @@ pub fn inspect_deleted_rows(
     let resolver = OpIdResolver::new(segments);
     let idx = build_row_container_index(&schema);
     let winners = collect_map_winners(&schema);
+    let mut winners_by_container: StringMap<Vec<(&str, &MapKeyWinner)>> = StringMap::new();
+    for (composite, winner) in &winners {
+        if let Some((cid, key)) = composite.split_once('\0')
+            && !cid.is_empty()
+        {
+            if let Some(list) = winners_by_container.get_mut(cid) {
+                list.push((key, winner));
+            } else {
+                let _ = winners_by_container.insert(cid.to_owned(), vec![(key, winner)]);
+            }
+        }
+    }
 
     let mut keyed: Vec<(u32, DeletedRowTombstone)> = Vec::new();
     for change in &schema.changes {
@@ -193,17 +205,15 @@ pub fn inspect_deleted_rows(
                 let row_id = idx.cid_to_row_id.get(cid_key).cloned().unwrap_or_default();
                 let mut fields = StringMap::new();
                 let mut created_by = None;
-                let prefix = format!("{cid_key}\0");
-                for (composite, w) in &winners {
-                    let Some(k) = composite.strip_prefix(&prefix) else {
-                        continue;
-                    };
-                    if k == ROW_CREATED_AT_KEY {
-                        created_by = resolver.resolve(&w.peer.to_string(), w.counter);
-                    } else if !k.starts_with('@')
-                        && let Some(val) = &w.value
-                    {
-                        let _ = fields.insert(k.to_owned(), val.clone());
+                if let Some(entries) = winners_by_container.get(cid_key) {
+                    for &(k, w) in entries {
+                        if k == ROW_CREATED_AT_KEY {
+                            created_by = resolver.resolve(&w.peer.to_string(), w.counter);
+                        } else if !k.starts_with('@')
+                            && let Some(val) = &w.value
+                        {
+                            let _ = fields.insert(k.to_owned(), val.clone());
+                        }
                     }
                 }
                 if created_by.is_none() {

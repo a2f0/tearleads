@@ -79,6 +79,7 @@ export type {
   DocumentInfo,
   DocumentInfoAttributionDetails,
   DocumentPeerWriterAttribution,
+  DocumentRowBlame,
   DocumentSearchBackfillProgress,
   DocumentSearchContainerRow,
   DocumentSearchDocumentRow,
