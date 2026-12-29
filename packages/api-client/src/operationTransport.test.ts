@@ -2,13 +2,12 @@ import { expect, test } from "bun:test";
 import {
   BlobBytesResponseHeadersSchema,
   challengeOperation,
-  DevicePairingStatusRequestHeadersSchema,
   DocumentAttachmentsPathParamsSchema,
   defineJsonOperation,
   getHealthOperation,
   getOrganizationReadModelOperation,
-  getUserDeviceChainOperation,
   StripeWebhookHeadersSchema,
+  userIdentityOperation,
 } from "@tearleads/validators/operation";
 import { KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY } from "@tearleads/validators/request";
 import { droppedJsonStream } from "../test/helpers/client/httpTestHelpers";
@@ -24,6 +23,7 @@ import type {
 import {
   createJsonOperationTransport,
   deriveJsonOperationRequest,
+  deriveRuntimeOperationRequest,
 } from "./operationTransport";
 import type { ResponseRequestValidationFailureInput } from "./types";
 
@@ -86,11 +86,26 @@ type NotModifiedConditionalGetResponse = Extract<
   { readonly status: 304 }
 >;
 
+type AllowsOmittedReadModelQuery =
+  {
+    readonly params: { readonly organizationId: string };
+  } extends JsonOperationRequestInput<typeof getOrganizationReadModelOperation>
+    ? true
+    : false;
+type AllowsOmittedUserIdentityHeaders =
+  {
+    readonly params: { readonly userId: string };
+  } extends JsonOperationRequestInput<typeof userIdentityOperation>
+    ? true
+    : false;
+
 function assertType<Condition extends true>(_condition?: Condition): void {}
 
 assertType<AcceptsChallengeBody<{ fingerprint: string }>>();
 assertType<AcceptsChallengeBody<number> extends false ? true : false>();
 assertType<AcceptsConditionalGetQuery<{ cursor: "opaque" }>>();
+assertType<AllowsOmittedReadModelQuery extends false ? true : false>();
+assertType<AllowsOmittedUserIdentityHeaders>();
 assertType<
   ConditionalGetResponseEnvelope["status"] extends 200 | 304 ? true : false
 >();
@@ -314,49 +329,38 @@ test("reports malformed declared response headers", async () => {
   });
 });
 
-test("allows omitting all-optional operation headers while still requiring mandatory headers", () => {
-  const withoutOptionalHeaders = deriveJsonOperationRequest(
-    getUserDeviceChainOperation,
-    { params: { userId: documentId }, query: { afterVersion: 0 } },
-  );
-  expect(withoutOptionalHeaders.headers).toBeUndefined();
-
-  const checkpointsJson = JSON.stringify({
-    "transparency.tearleads.com/v1/staging": {
-      seenTreeSize: 2,
-      witnessedTreeSize: 1,
-    },
-  });
-  const withOptionalHeaders = deriveJsonOperationRequest(
-    getUserDeviceChainOperation,
-    {
-      headers: {
-        [KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY]: checkpointsJson,
-      },
-      params: { userId: documentId },
-      query: { afterVersion: 0 },
-    },
-  );
-  expect(withOptionalHeaders.headers).toEqual({
-    [KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY]: checkpointsJson,
-  });
-
-  const requiredHeaderOperation = defineJsonOperation({
-    auth: "session",
-    description: "Test operation with a required header.",
-    failureStatuses: [400],
-    headers: DevicePairingStatusRequestHeadersSchema,
-    id: "test.requiredHeader",
-    method: "GET",
-    params: DocumentAttachmentsPathParamsSchema,
-    path: "/documents/{documentId}/required-header",
-    responses: { 200: getHealthOperation.responses[200] },
-    summary: "Required header test",
-  });
-  expect(() =>
-    deriveJsonOperationRequest(requiredHeaderOperation, {
-      headers: undefined as never,
-      params: { documentId },
+test("derives all-optional operation headers when omitted or supplied", () => {
+  expect(
+    deriveJsonOperationRequest(userIdentityOperation, {
+      params: { userId: "user-1" },
     }),
-  ).toThrow("Invalid request headers for test.requiredHeader");
+  ).toEqual({
+    method: "GET",
+    path: "/auth/user-identity/user-1",
+  });
+
+  const checkpoints = JSON.stringify({
+    "transparency.tearleads.com/v1/prod": {
+      seenTreeSize: 4,
+      witnessedTreeSize: 4,
+    },
+  });
+  expect(
+    deriveJsonOperationRequest(userIdentityOperation, {
+      headers: { [KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY]: checkpoints },
+      params: { userId: "user-1" },
+    }),
+  ).toEqual({
+    headers: { [KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY]: checkpoints },
+    method: "GET",
+    path: "/auth/user-identity/user-1",
+  });
+
+  // Only all-optional headers may be omitted; query remains required even when
+  // every field inside the query schema is optional.
+  expect(() =>
+    deriveRuntimeOperationRequest(getOrganizationReadModelOperation, {
+      params: { organizationId },
+    }),
+  ).toThrow("Invalid query parameters for organizations.readModel.get");
 });

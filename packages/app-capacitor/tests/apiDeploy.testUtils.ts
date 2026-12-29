@@ -37,6 +37,7 @@ export async function deployFixture(
   await copyRepoFiles(root, [
     "packages/api/scripts/deployApi.sh",
     "packages/api/scripts/sentryBuild.sh",
+    "packages/api/scripts/workerSecretGuards.sh",
     "packages/api/wrangler.jsonc",
     "packages/api/src/billing/returnOrigins.ts",
     "packages/api/src/apiTransparencyLogId.ts",

@@ -41,6 +41,7 @@ test("authorized reset completes only the application sequence with private timi
     expect(record.steps.map((step: { label: string }) => step.label)).toEqual([
       "credentials",
       "install-dependencies",
+      "transparency-config",
       "runtime-build",
       "devkit-config",
       "website-readiness",

@@ -93,18 +93,20 @@ function createApiCorsMiddleware(origins: ApiCorsOrigins) {
   });
 }
 
+function createTransparencyLogScopeMiddleware(
+  logId: string | null,
+): MiddlewareHandler<SessionEnv> {
+  return (_c, next) => withActiveTransparencyLogId(logId, next);
+}
+
 function createReadModelHintMiddleware(
   publish: (event: PublishedRealtimeEvent) => Promise<void>,
   runtime: ApiServiceRuntime,
 ): MiddlewareHandler<SessionEnv> {
   return async (c, next) => {
-    const runNext = () =>
-      runtime.transparencyLogId === undefined
-        ? next()
-        : withActiveTransparencyLogId(runtime.transparencyLogId, () => next());
     const { observedChanges } = await collectOrganizationReadModelChanges(
       async () => {
-        await runNext();
+        await next();
       },
     );
     if (observedChanges.length === 0) {
@@ -283,6 +285,12 @@ export function createRouteApp(
       log: options.requestCostLog ?? readApiRequestCostLog(),
     }),
   );
+  if (deps.runtime.transparencyLogId !== undefined) {
+    routeApp.use(
+      "*",
+      createTransparencyLogScopeMiddleware(deps.runtime.transparencyLogId),
+    );
+  }
   routeApp.use("*", createReadModelHintMiddleware(deps.publish, deps.runtime));
 
   mountRouters(

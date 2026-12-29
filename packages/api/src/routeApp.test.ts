@@ -106,6 +106,7 @@ describe("createRouteApp", () => {
         ?.toLowerCase();
       expect(headers).toContain("authorization");
       expect(headers).toContain("content-type");
+      expect(headers).toContain("x-tearleads-known-checkpoints");
       expect(preflight.headers.get("Access-Control-Allow-Methods")).toContain(
         "POST",
       );

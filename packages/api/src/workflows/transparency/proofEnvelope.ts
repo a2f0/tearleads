@@ -22,7 +22,6 @@ import {
   readTransparencySigningConfigFromEnv,
   type TransparencyLogSigningKeyConfig,
 } from "./config";
-import { TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY } from "./configValidation";
 import { TransparencyLogError } from "./readLog";
 import {
   createQuarantinedLeafReporter,
@@ -144,14 +143,9 @@ function collectTileCoordinates(input: {
   return [...dedup.values()];
 }
 
-let cachedEnvSigningRaw: string | undefined;
-let cachedEnvSigningKeys:
-  | ReadonlyMap<string, TransparencyLogSigningKeyConfig>
-  | undefined;
-
 /**
- * Lazily resolves and memoizes the ML-DSA-87 signing key for `logId` from
- * explicit runtime overrides or `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` so
+ * Lazily resolves the ML-DSA-87 signing key for `logId` from explicit runtime
+ * overrides or the memoized `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` reader so
  * read-your-writes draining avoids touching WASM at Worker startup and avoids
  * re-deriving keys on repeated drains.
  */
@@ -164,12 +158,7 @@ export function resolveTransparencySigningKey(
   if (runtimeKeys !== undefined) {
     return runtimeKeys.get(logId);
   }
-  const raw = process.env[TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY];
-  if (cachedEnvSigningKeys === undefined || cachedEnvSigningRaw !== raw) {
-    cachedEnvSigningKeys = readTransparencySigningConfigFromEnv();
-    cachedEnvSigningRaw = raw;
-  }
-  return cachedEnvSigningKeys.get(logId);
+  return readTransparencySigningConfigFromEnv().get(logId);
 }
 
 interface ResolvedLeafEntry {

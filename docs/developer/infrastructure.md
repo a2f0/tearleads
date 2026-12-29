@@ -345,9 +345,11 @@ file; `deployApi.sh` validates all three settings before migrations and runs
 after migrations to create or verify the active `transparency_logs` row
 (auto-creating tree size 0 only on an empty database, and refusing to publish on
 a populated database without a genesis snapshot, a non-`active` log, or a key
-mismatch). Keep an offline backup of those signing seeds: losing or rotating
-them requires retiring the affected log and cutting over to a new `logId` with a
-genesis snapshot. The deploy refuses to drop Worker-held
+mismatch) and bootstrap its initial witnessed checkpoint (including tree size 0)
+before publishing the Worker; first deploys therefore fail closed if witness
+quorum cannot be reached. Keep an offline backup of those signing seeds: losing
+or rotating them requires retiring the affected log and cutting over to a new
+`logId` with a genesis snapshot. The deploy refuses to drop Worker-held
 `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` or `TRANSPARENCY_ACTIVE_LOG_ID` unless
 `TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1` or `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`
 is explicitly set (each independent of `TWO_FACTOR_SECRET_KEY_RESET`). On a

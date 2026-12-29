@@ -27,16 +27,16 @@ export interface RuntimeOperationRequestInput {
 type SchemaInputProperty<Operation, Key extends "body" | "headers" | "query"> =
   Operation extends Record<Key, infer Schema>
     ? Key extends "headers"
-      ? Record<never, never> extends OperationSchemaInput<
+      ? Record<string, never> extends OperationSchemaInput<
           Extract<Schema, HttpOperation["params"]>
         >
         ? {
-            readonly headers?:
-              | OperationSchemaInput<Extract<Schema, HttpOperation["params"]>>
-              | undefined;
+            readonly [Property in Key]?: OperationSchemaInput<
+              Extract<Schema, HttpOperation["params"]>
+            >;
           }
         : {
-            readonly headers: OperationSchemaInput<
+            readonly [Property in Key]: OperationSchemaInput<
               Extract<Schema, HttpOperation["params"]>
             >;
           }
@@ -122,7 +122,7 @@ function requestHeaders(
     }
     headers[name] = value;
   }
-  return Object.keys(headers).length > 0 ? headers : undefined;
+  return Object.keys(headers).length === 0 ? undefined : headers;
 }
 
 function requestBody(

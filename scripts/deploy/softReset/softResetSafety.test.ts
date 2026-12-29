@@ -125,8 +125,28 @@ test("plan bytes cannot change while Terraform renders the inspected JSON", () =
   }
 }, 30_000);
 
+const EXPECTED_PREFLIGHT_DIAGNOSTICS: Readonly<Record<string, string>> = {
+  "held-transparency-active-log": "Worker holds a TRANSPARENCY_ACTIVE_LOG_ID",
+  "held-transparency-signing-config":
+    "Worker holds a TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
+  "held-two-factor-key": "Worker holds a TWO_FACTOR_SECRET_KEY",
+  "missing-transparency-signing":
+    "has no matching entry in TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
+};
+
 test.each([
-  ["missing-transparency-signing", "api-readiness", "deployApiMaintenance.sh"],
+  [
+    "missing-transparency-signing",
+    "transparency-config",
+    "deployApiMaintenance.sh",
+  ],
+  ["held-two-factor-key", "api-readiness", "deployApiMaintenance.sh"],
+  [
+    "held-transparency-signing-config",
+    "api-readiness",
+    "deployApiMaintenance.sh",
+  ],
+  ["held-transparency-active-log", "api-readiness", "deployApiMaintenance.sh"],
   ["reused-transparency-log", "data-access", "deployApiMaintenance.sh"],
   ["old-relations", "verify-dropped", "empty-r2-bucket.sh"],
   ["old-blobs", "empty-blobs", "deployApi.sh"],
@@ -146,19 +166,37 @@ test.each([
       const result = f.run();
       expect(result.exitCode).toBe(1);
       const { dir, record } = f.records();
-      expect(record.steps.at(-1)).toMatchObject({
+      const failedStep = record.steps.find(
+        (step: { status: string }) => step.status === "failed",
+      );
+      expect(failedStep).toMatchObject({
         label,
         status: "failed",
       });
-      if (fault === "missing-transparency-signing") {
+      const expectedDiagnostic = EXPECTED_PREFLIGHT_DIAGNOSTICS[fault];
+      if (expectedDiagnostic !== undefined) {
         const privateDir = join(dir, "private");
         const errLogs = readdirSync(privateDir)
           .filter((name) => name.endsWith(".err"))
           .map((name) => readFileSync(join(privateDir, name), "utf8"))
           .join("\n");
-        expect(errLogs).toContain(
-          "has no matching entry in TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
-        );
+        expect(errLogs).toContain(expectedDiagnostic);
+      }
+      if (fault === "missing-transparency-signing") {
+        expect(record.steps.at(-1)).toMatchObject({
+          label: "release-lock",
+          status: "succeeded",
+        });
+        expect(
+          existsSync(
+            join(f.root, "home/.local/state/tearleads-soft-reset/prod.lock"),
+          ),
+        ).toBe(false);
+      } else {
+        expect(record.steps.at(-1)).toMatchObject({
+          label,
+          status: "failed",
+        });
       }
       expect(f.calls().some((call) => call[0] === forbidden)).toBe(false);
     } finally {
@@ -167,6 +205,27 @@ test.each([
   },
   30_000,
 );
+
+test("explicit *_RESET=1 flags pass through ResetRun to clear held Worker secret guards", () => {
+  const f = fixture();
+  const markers = [
+    "held-two-factor-key",
+    "held-transparency-signing-config",
+    "held-transparency-active-log",
+  ];
+  for (const marker of markers) writeFileSync(join(f.root, marker), "");
+  const resetEnv = {
+    ...f.env,
+    TRANSPARENCY_ACTIVE_LOG_ID_RESET: "1",
+    TRANSPARENCY_LOG_SIGNING_CONFIG_RESET: "1",
+    TWO_FACTOR_SECRET_KEY_RESET: "1",
+  };
+  const result = Bun.spawnSync(f.command, { cwd: f.repo, env: resetEnv });
+  const status = result.exitCode === 0 ? f.records().record.status : "failed";
+  rmSync(f.root, { recursive: true, force: true });
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  expect(status).toBe("succeeded");
+}, 30_000);
 
 test("unusable direct database access fails before maintenance", () => {
   const f = fixture();
