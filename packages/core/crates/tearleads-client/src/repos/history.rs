@@ -329,7 +329,8 @@ pub fn replace_queued_history_updates<S: StoragePort + ?Sized>(
         let updated = exec_sql(
             tx,
             r#"UPDATE "document_history_updates"
-               SET update_id = ?4,
+               SET id = 'local:' || ?4,
+                   update_id = ?4,
                    update_data = ?5,
                    partial_start_version_vector = ?6,
                    partial_end_version_vector = ?7,

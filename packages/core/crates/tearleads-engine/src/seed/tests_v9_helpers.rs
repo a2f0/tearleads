@@ -5,21 +5,31 @@
 use loro::LoroDoc;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::ContainerRecord;
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
+};
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
+use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::MemoryBlobStore;
-use crate::crdt::{encode_base64, encode_version_vector, export_full_history_snapshot};
+use crate::crdt::document_shape::{initialize_document_kind, write_structured_fields};
+use crate::crdt::{
+    create_document_with_peer_id, encode_base64, encode_version_vector,
+    export_full_history_snapshot,
+};
 use crate::editing::{
     CONTAINER_METADATA_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit,
     DocumentSessionManager, OpenDocumentSessionOptions,
 };
+use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::deterministic::seed_system_container_id;
-use super::runner::{SeedContinuityLocalInput, SeedContinuityLocalReport, seed_continuity_local};
+use super::runner::{
+    LocalSeedSyncMode, SeedContinuityLocalInput, SeedContinuityLocalReport, seed_continuity_local,
+};
 use super::spec::MemoryAssetSource;
 use super::verify::{VerifySeedLocalInput, VerifySeedReport, verify_seed_local};
 
@@ -99,6 +109,7 @@ pub(super) fn v9_local_input<'a>(
         owner_self_contact_local_id: None,
         owner_encapsulation_public_key_b64: None,
         runtime_peer_seed: Some(peer_seed),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     }
 }
 
@@ -251,6 +262,61 @@ pub(super) fn read_container_meta_string(
     match recon.doc.get_map("container").get(field) {
         Some(loro::ValueOrContainer::Value(loro::LoroValue::String(s))) => Some((*s).clone()),
         _ => None,
+    }
+}
+
+pub(super) fn seed_v9_remote_doc(
+    db: &mut impl StoragePort,
+    doc_kind: &str,
+    local_id: &str,
+    doc_id: &str,
+    container_id: Option<&str>,
+    peer_id: u64,
+    fields: &[(&str, &str)],
+) {
+    let doc = create_document_with_peer_id(peer_id).unwrap();
+    initialize_document_kind(&doc, doc_kind).unwrap();
+    let initial = StringMap::from_pairs(
+        fields
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), Some((*v).to_owned()))),
+    );
+    write_structured_fields(&doc, &initial).unwrap();
+    doc.commit();
+    let vv = encode_version_vector(&doc);
+    let mut rec = v9_base_doc_record(
+        "documents",
+        local_id,
+        Some(doc_id.to_owned()),
+        vv,
+        "2026-03-01T00:00:00.000Z",
+    );
+    rec.access_state_hash = Some("manifest-hash-1".to_owned());
+    rec.peer_salt = Some("salt".to_owned());
+    upsert_document(db, &rec).unwrap();
+    save_v9_doc_checkpoint(
+        db,
+        "documents",
+        local_id,
+        &doc,
+        "remote-v1",
+        "2026-03-01T00:00:00.000Z",
+    );
+    if let Some(cid) = container_id {
+        let _ = materialize_document_projections(
+            db,
+            &doc,
+            &DocumentMaterializationInput {
+                local_id,
+                document_id: Some(doc_id),
+                container_id: Some(cid),
+                organization_id: Some("org-1"),
+                icon: None,
+                updated_at: "2026-03-01T00:00:00.000Z",
+            },
+        )
+        .unwrap();
+        replace_document_container_links(db, local_id, &[cid], "2026-03-01T00:00:00.000Z").unwrap();
     }
 }
 

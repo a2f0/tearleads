@@ -60,6 +60,7 @@ fn founding_seed_matches_todo_list_across_roster_and_non_roster_assignee_modes()
         signing_private_key: &[9_u8; 32],
         writer_user_id: "user-maya",
         timestamp_iso: "2026-04-01T00:00:00.000Z",
+        runtime_peer_seed: None,
         strict_validation: true,
     })
     .unwrap();

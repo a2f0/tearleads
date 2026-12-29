@@ -15,8 +15,9 @@ use super::documents::{
     ContinuityFolder, ContinuityFolderCalendar, SeedDocument, continuity_seed_tag,
     prepare_continuity_attachments, resolve_seed_document_for_account, with_continuity_avatar,
 };
-use super::runner::{SeedContinuityLocalInput, SeedContinuityLocalReport};
+use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, SeedContinuityLocalReport};
 use super::runner_local_additions::{apply_local_file_additions, apply_local_note_additions};
+use super::runner_local_links::encode_seeded_doc_ref;
 use super::spec::{LoadedContinuityAssets, SeedAssetSource};
 
 #[allow(clippy::too_many_arguments)]
@@ -64,12 +65,14 @@ where
     let doc_with_avatar = with_continuity_avatar(&resolved_doc, &prepared);
     let seed_tag = continuity_seed_tag(&doc_with_avatar, &prepared);
 
+    let stored_document_id =
+        (input.sync_mode == LocalSeedSyncMode::OfflineOnly).then_some(document_id.as_str());
     let outcome = create_seeded_document_local(
         storage,
         blob_store,
         &LocalSeedDocumentParams {
             local_id: &local_id,
-            document_id: Some(&document_id),
+            document_id: stored_document_id,
             container_id,
             organization_id: input.organization_id,
             timestamp_iso,
@@ -82,21 +85,26 @@ where
             signing_private_key: input.signing_private_key,
             writer_user_id: input.writer_user_id,
             timestamp_iso,
+            runtime_peer_seed: input.runtime_peer_seed,
             strict_validation: true,
         },
     )?;
     match outcome {
         LocalSeedDocumentOutcome::Created {
+            local_id: actual_local_id,
             attachments_written,
             ..
         } => {
             report.documents_created += 1;
             report.attachments_written += attachments_written;
-            Ok(Some((local_id, document_id)))
+            Ok(Some((actual_local_id, document_id)))
         }
-        LocalSeedDocumentOutcome::SkippedExisting { .. } => {
+        LocalSeedDocumentOutcome::SkippedExisting {
+            local_id: actual_local_id,
+            ..
+        } => {
             report.documents_skipped_existing += 1;
-            Ok(Some((local_id, document_id)))
+            Ok(Some((actual_local_id, document_id)))
         }
         LocalSeedDocumentOutcome::SkippedPurged { .. } => {
             report.documents_skipped_purged += 1;
@@ -116,7 +124,7 @@ pub(super) fn seed_folder_contents_local<S, B, A>(
     folder_ids_by_path: &StringMap<String>,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_ids_by_symbolic_id: &mut StringMap<String>,
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
     input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityLocalReport,
@@ -140,7 +148,7 @@ where
             folder_id,
             reference_date,
             resolve_assignee,
-            doc_ids_by_symbolic_id,
+            doc_refs_by_symbolic_id,
             input,
             timestamp_iso,
             report,
@@ -155,7 +163,7 @@ where
             folder_ids_by_path,
             reference_date,
             resolve_assignee,
-            doc_ids_by_symbolic_id,
+            doc_refs_by_symbolic_id,
             input,
             timestamp_iso,
             report,
@@ -174,7 +182,7 @@ fn seed_one_folder_docs_local<S, B, A>(
     folder_id: &str,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_ids_by_symbolic_id: &mut StringMap<String>,
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
     input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityLocalReport,
@@ -199,9 +207,12 @@ where
             timestamp_iso,
             report,
         )? {
-            if let Some(ref sym_id) = note.document.id {
-                doc_ids_by_symbolic_id.insert(sym_id.clone(), doc_id);
-            }
+            record_seeded_doc_ref(
+                doc_refs_by_symbolic_id,
+                note.document.id.as_deref(),
+                &local_id,
+                &doc_id,
+            );
             if input.apply_member_additions && !note.additions.is_empty() {
                 report.note_additions_applied += apply_local_note_additions(
                     storage,
@@ -209,6 +220,9 @@ where
                     folder_id,
                     input.organization_id,
                     &note.additions,
+                    input.signing_private_key,
+                    input.runtime_peer_seed,
+                    input.sync_mode,
                     timestamp_iso,
                 )?;
             }
@@ -229,9 +243,12 @@ where
             timestamp_iso,
             report,
         )? {
-            if let Some(ref sym_id) = file.document.id {
-                doc_ids_by_symbolic_id.insert(sym_id.clone(), doc_id.clone());
-            }
+            record_seeded_doc_ref(
+                doc_refs_by_symbolic_id,
+                file.document.id.as_deref(),
+                &local_id,
+                &doc_id,
+            );
             if input.apply_member_additions && !file.additions.is_empty() {
                 let rel_keys: Vec<String> = if file.document.kind == "todo_list" {
                     vec!["dueDate".to_owned()]
@@ -251,6 +268,8 @@ where
                     resolve_assignee,
                     input.signing_private_key,
                     input.writer_user_id,
+                    input.runtime_peer_seed,
+                    input.sync_mode,
                     timestamp_iso,
                 )?;
             }
@@ -327,8 +346,24 @@ where
             resolve_assignee,
             input.signing_private_key,
             input.writer_user_id,
+            input.runtime_peer_seed,
+            input.sync_mode,
             timestamp_iso,
         )?;
     }
     Ok(())
+}
+
+fn record_seeded_doc_ref(
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
+    symbolic_id: Option<&str>,
+    local_id: &str,
+    expected_document_id: &str,
+) {
+    if let Some(sym_id) = symbolic_id {
+        doc_refs_by_symbolic_id.insert(
+            sym_id.to_owned(),
+            encode_seeded_doc_ref(local_id, expected_document_id),
+        );
+    }
 }

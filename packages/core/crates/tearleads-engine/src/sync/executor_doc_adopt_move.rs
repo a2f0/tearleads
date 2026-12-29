@@ -4,32 +4,32 @@
 //! (pure birth-manifest classification and link-delta planning live in
 //! [`super::adopt_decisions`]).
 
+use crate::auth::derive_stable_document_id;
+use crate::editing::document_relink_intent::{
+    DocumentPlacementIntentWrite, is_replayable_placement_intent, write_document_placement_intent,
+};
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::document_runtime::IntentLinkOperation;
+use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, find_document_by_server_id, get_document, get_document_projection,
     list_document_create_targets, set_document_sync_failure,
 };
-use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::intent_ops::{get_local_intent, reset_local_intent_to_pending_cas};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
     FULL_RESCAN_REVALIDATION_PREFIX, is_full_rescan_revalidation,
     request_document_lane_revalidations, save_container_sync_watermark,
     settle_document_lane_revalidation, touch_container_sync_watermark_checked_at,
 };
-use tearleads_core::canonical::compare_canonical_strings;
 
-use crate::auth::derive_stable_document_id;
-use crate::editing::document_relink_intent::{
-    DocumentPlacementIntentWrite, is_replayable_placement_intent, write_document_placement_intent,
-};
-
-use super::adopt_decisions::plan_adopted_document_link_delta;
 pub(super) use super::adopt_decisions::{BirthManifestMatch, classify_birth_manifest_match};
+use super::adopt_decisions::{
+    merge_wanted_links_into_adopted_move, plan_adopted_document_link_delta,
+};
 use super::containers_wire::SyncWatermarkWire;
 use super::executor_doc_adopt::update_local_document_projection_and_links;
 use super::executor_doc_promote::PreparedPromoteAttempt;
@@ -89,7 +89,28 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
         && let Some(delta) =
             plan_adopted_document_link_delta(spec.birth_linked, spec.server_linked, desired)
     {
-        let local_links: Vec<&str> = delta.local_links.iter().map(String::as_str).collect();
+        let existing_intent =
+            get_local_intent(tx, LocalIntentLane::DocumentPlacement, spec.document_id)?;
+        let existing_wanted: Vec<String> = match existing_intent
+            .as_ref()
+            .filter(|prev| is_replayable_placement_intent(prev))
+        {
+            Some(prev) => list_intent_link_targets(tx, std::slice::from_ref(&prev.id))?
+                .remove(&prev.id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|t| t.operation.is_wanted())
+                .map(|t| t.container_id)
+                .collect(),
+            None => Vec::new(),
+        };
+        let (merged_links, targets, source_cid) = merge_wanted_links_into_adopted_move(
+            &delta,
+            spec.server_linked,
+            desired,
+            &existing_wanted,
+        );
+        let local_links: Vec<&str> = merged_links.iter().map(String::as_str).collect();
         update_local_document_projection_and_links(
             tx,
             spec.local_id,
@@ -98,30 +119,21 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
             &local_links,
             spec.now_iso,
         )?;
-        let existing_intent =
-            get_local_intent(tx, LocalIntentLane::DocumentPlacement, spec.document_id)?;
         let old_intent_id = existing_intent
             .as_ref()
             .map_or_else(|| spec.move_intent_id.to_owned(), |prev| prev.id.clone());
-        let mut targets: Vec<(IntentLinkOperation, String)> =
-            Vec::with_capacity(delta.unlink_container_ids.len() + 1);
-        // Always include `desired` (`Link` when absent, `Keep` when already linked)
-        // so replay ensures `desired` is linked before executing any `Unlink`.
-        targets.push((
-            if delta.desired_already_linked {
-                IntentLinkOperation::Keep
-            } else {
-                IntentLinkOperation::Link
-            },
-            desired.to_owned(),
-        ));
-        for cid in &delta.unlink_container_ids {
-            targets.push((IntentLinkOperation::Unlink, cid.clone()));
+        let mut blocked = target_ctr.server_created_at.is_none();
+        if !blocked {
+            for (op, cid) in &targets {
+                if op.is_wanted()
+                    && cid != desired
+                    && get_container(tx, cid)?.is_none_or(|c| c.server_created_at.is_none())
+                {
+                    blocked = true;
+                    break;
+                }
+            }
         }
-        tearleads_core::canonical::sort_stable_by(&mut targets, |a, b| {
-            compare_canonical_strings(&a.1, &b.1)
-        });
-        let source_cid = delta.unlink_container_ids.first().cloned();
         write_document_placement_intent(
             tx,
             DocumentPlacementIntentWrite {
@@ -137,7 +149,7 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
                 target_container_id: desired,
                 source_container_id: source_cid,
                 replace_linked_containers: false,
-                blocked_by_local_target: target_ctr.server_created_at.is_none(),
+                blocked_by_local_target: blocked,
                 created_at: existing_intent
                     .map_or_else(|| spec.now_iso.to_owned(), |prev| prev.created_at),
                 now_iso: spec.now_iso,
@@ -146,7 +158,13 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
         )?;
         return Ok(());
     }
-    let link_refs: Vec<&str> = spec.server_linked.iter().map(String::as_str).collect();
+    let merged_links = merge_replayable_placement_links_and_unblock(
+        tx,
+        spec.document_id,
+        spec.server_linked,
+        spec.now_iso,
+    )?;
+    let link_refs: Vec<&str> = merged_links.iter().map(String::as_str).collect();
     update_local_document_projection_and_links(
         tx,
         spec.local_id,
@@ -155,6 +173,54 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
         &link_refs,
         spec.now_iso,
     )
+}
+
+fn merge_replayable_placement_links_and_unblock<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    document_id: &str,
+    server_linked: &[String],
+    now_iso: &str,
+) -> Result<Vec<String>, RepoError> {
+    let mut merged_links: Vec<String> = server_linked.to_vec();
+    let Some(existing_intent) =
+        get_local_intent(tx, LocalIntentLane::DocumentPlacement, document_id)?
+    else {
+        return Ok(merged_links);
+    };
+    if !is_replayable_placement_intent(&existing_intent) {
+        return Ok(merged_links);
+    }
+    let targets = list_intent_link_targets(tx, std::slice::from_ref(&existing_intent.id))?
+        .remove(&existing_intent.id)
+        .unwrap_or_default();
+    let mut all_wanted_synced = true;
+    for target in &targets {
+        if !target.operation.is_wanted() {
+            continue;
+        }
+        if !merged_links.iter().any(|cid| cid == &target.container_id) {
+            merged_links.push(target.container_id.clone());
+        }
+        if get_container(tx, &target.container_id)?
+            .is_none_or(|ctr| ctr.server_created_at.is_none())
+        {
+            all_wanted_synced = false;
+        }
+    }
+    if existing_intent.sync_status == LocalIntentSyncStatus::Blocked
+        && existing_intent.failure_code.is_none()
+        && all_wanted_synced
+    {
+        let _ = reset_local_intent_to_pending_cas(
+            tx,
+            LocalIntentLane::DocumentPlacement,
+            document_id,
+            &existing_intent.id,
+            &existing_intent.updated_at,
+            now_iso,
+        )?;
+    }
+    Ok(merged_links)
 }
 
 pub(super) fn build_primed_doc_projection_from_create(

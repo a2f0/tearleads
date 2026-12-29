@@ -3,6 +3,9 @@
 //! writes that a waiting move held back.
 
 use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::attachments::list_pending_attachments;
+use tearleads_client::repos::documents::{DocumentSyncFailure, get_document};
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::typed_places::has_held_place;
 use tearleads_client::repos::waiting_moves::{container_waits_for_move, document_waits_for_move};
@@ -255,6 +258,33 @@ impl WasmSyncRuntime {
             }
         }
         None
+    }
+
+    /// Enqueues an `AttachmentSync` lane for `(local_id, document_id)` when the
+    /// synced document still has outbound `document_pending_attachments` rows
+    /// and is not blocked by a non-sendable sync failure (preserves backoff).
+    pub(crate) fn enqueue_pending_attachments_for_doc<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
+    ) {
+        let sendable = get_document(storage, app_kind, local_id)
+            .ok()
+            .flatten()
+            .is_some_and(|doc| {
+                doc.document_id.as_deref() == Some(document_id)
+                    && (matches!(doc.sync_failure, DocumentSyncFailure::None)
+                        || doc.sync_failure.is_blob_bytes_missing())
+            });
+        if !sendable {
+            return;
+        }
+        if list_pending_attachments(storage, local_id).is_ok_and(|rows| !rows.is_empty()) {
+            self.engine
+                .request_attachment_sync(local_id.to_owned(), document_id.to_owned());
+        }
     }
 
     pub(crate) fn rearm_attachment_repair_if_needed(&mut self, op: &AttachmentSyncOpState) {

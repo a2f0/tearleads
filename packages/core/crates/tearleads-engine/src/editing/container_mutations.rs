@@ -140,8 +140,8 @@ struct InitialContainerMetaRows {
     outbox_row: DocumentHistoryUpdate,
 }
 
-fn build_initial_container_meta_rows<R: RngPort + ?Sized>(
-    rng: &mut R,
+fn build_initial_container_meta_rows(
+    rng: &mut dyn RngPort,
     record: &ContainerRecord,
     trimmed_name: &str,
     normalized_icon: Option<&str>,
@@ -228,9 +228,9 @@ fn validate_child_parent<'a>(
 /// # Errors
 /// Returns [`EditingError`] if the parent is missing/unwritable, organization
 /// mismatches, path depth exceeds `MAX_CONTAINER_PATH_LENGTH`, or SQLite fails.
-pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub fn create_child_container<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &CreateChildContainerInput<'_>,
 ) -> Result<CreateChildContainerResult, EditingError> {
     let trimmed_name = input.name.trim();
@@ -325,9 +325,9 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     })
 }
 
-fn backfill_system_container_metadata<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+fn backfill_system_container_metadata<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     found: &mut ContainerRecord,
     input: &EnsureSystemContainerInput<'_>,
 ) -> Result<bool, EditingError> {
@@ -391,9 +391,9 @@ fn backfill_system_container_metadata<S: StoragePort + ?Sized, R: RngPort + ?Siz
 }
 
 /// The folder itself, for [`super::ensure_system_container`].
-pub(super) fn find_or_create_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub(super) fn find_or_create_system_container<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &EnsureSystemContainerInput<'_>,
     local_copy: Option<&LocalCopy>,
 ) -> Result<EnsureSystemContainerResult, EditingError> {

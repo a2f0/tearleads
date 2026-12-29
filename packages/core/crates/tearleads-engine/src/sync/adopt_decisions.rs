@@ -7,6 +7,8 @@
 
 use serde_json::Value;
 use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_client::repos::document_runtime::IntentLinkOperation;
+use tearleads_core::canonical::compare_canonical_strings;
 
 use super::local_root_reconcile::{
     collect_projection_bundles_by_hash, trace_create_manifest_bundle,
@@ -176,6 +178,64 @@ pub fn plan_adopted_document_link_delta(
     })
 }
 
+/// Merges any wanted container links from an existing replayable
+/// `document.placement` intent into an adopted-document move delta so switching
+/// the primary folder while `POST /documents` is in flight never drops queued
+/// sibling links or unlinks a birth folder the existing intent still wants.
+#[must_use]
+pub(super) fn merge_wanted_links_into_adopted_move(
+    delta: &AdoptedLinkDelta,
+    server_linked: &[String],
+    desired: &str,
+    existing_wanted: &[String],
+) -> (
+    Vec<String>,
+    Vec<(IntentLinkOperation, String)>,
+    Option<String>,
+) {
+    let mut local_links = delta.local_links.clone();
+    let mut targets: Vec<(IntentLinkOperation, String)> = Vec::new();
+    targets.push((
+        if delta.desired_already_linked {
+            IntentLinkOperation::Keep
+        } else {
+            IntentLinkOperation::Link
+        },
+        desired.to_owned(),
+    ));
+    let mut source_cid: Option<String> = None;
+    for cid in &delta.unlink_container_ids {
+        if existing_wanted.iter().any(|w| w == cid) {
+            if !local_links.iter().any(|l| l == cid) {
+                local_links.push(cid.clone());
+            }
+            targets.push((IntentLinkOperation::Keep, cid.clone()));
+        } else {
+            if source_cid.is_none() {
+                source_cid = Some(cid.clone());
+            }
+            targets.push((IntentLinkOperation::Unlink, cid.clone()));
+        }
+    }
+    for cid in existing_wanted {
+        if !local_links.iter().any(|l| l == cid) {
+            local_links.push(cid.clone());
+        }
+        if cid != desired && !targets.iter().any(|(_, t)| t == cid) {
+            let op = if server_linked.iter().any(|s| s == cid) {
+                IntentLinkOperation::Keep
+            } else {
+                IntentLinkOperation::Link
+            };
+            targets.push((op, cid.clone()));
+        }
+    }
+    tearleads_core::canonical::sort_stable_by(&mut targets, |a, b| {
+        compare_canonical_strings(&a.1, &b.1)
+    });
+    (local_links, targets, source_cid)
+}
+
 /// Returns `true` iff adopting a committed container create requires queuing an
 /// owed `container.move` intent to `desired_parent_id`. Returning to
 /// `birth_parent_id` never overrides a peer move, and matching `head_parent_id`
@@ -332,4 +392,56 @@ pub fn verify_adoptable_container_identity(
         birth_parent_id.to_owned(),
         head_parent_id.to_owned(),
     ))
+}
+
+#[cfg(test)]
+mod merge_move_tests {
+    use tearleads_client::repos::document_runtime::IntentLinkOperation;
+
+    use super::{merge_wanted_links_into_adopted_move, plan_adopted_document_link_delta};
+
+    #[test]
+    fn switching_primary_in_flight_preserves_existing_sibling_links_and_wanted_birth_folder() {
+        let birth = vec!["ctr-a".to_owned()];
+        let server = vec!["ctr-a".to_owned()];
+        let delta = plan_adopted_document_link_delta(&birth, &server, "ctr-b").unwrap();
+
+        // Case 1: existing replayable intent wants B and C (not birth A) ->
+        // keeps B and C linked and still unlinks A.
+        let (links, targets, source) = merge_wanted_links_into_adopted_move(
+            &delta,
+            &server,
+            "ctr-b",
+            &["ctr-b".to_owned(), "ctr-c".to_owned()],
+        );
+        assert_eq!(links, vec!["ctr-b", "ctr-c"]);
+        assert_eq!(source.as_deref(), Some("ctr-a"));
+        assert_eq!(
+            targets,
+            vec![
+                (IntentLinkOperation::Unlink, "ctr-a".to_owned()),
+                (IntentLinkOperation::Link, "ctr-b".to_owned()),
+                (IntentLinkOperation::Link, "ctr-c".to_owned()),
+            ]
+        );
+
+        // Case 2: existing replayable intent still wants birth A alongside B and C ->
+        // birth A is kept (not unlinked) and source is None (`document.link`).
+        let (links2, targets2, source2) = merge_wanted_links_into_adopted_move(
+            &delta,
+            &server,
+            "ctr-b",
+            &["ctr-a".to_owned(), "ctr-b".to_owned(), "ctr-c".to_owned()],
+        );
+        assert_eq!(links2, vec!["ctr-b", "ctr-a", "ctr-c"]);
+        assert_eq!(source2, None);
+        assert_eq!(
+            targets2,
+            vec![
+                (IntentLinkOperation::Keep, "ctr-a".to_owned()),
+                (IntentLinkOperation::Link, "ctr-b".to_owned()),
+                (IntentLinkOperation::Link, "ctr-c".to_owned()),
+            ]
+        );
+    }
 }

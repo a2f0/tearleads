@@ -123,6 +123,7 @@ where
         signing_private_key: input.signing_private_key,
         writer_user_id: &input.mutation_ctx.author.signer_user_id,
         timestamp_iso,
+        runtime_peer_seed: None,
         strict_validation: true,
     })?;
     let container_proj = current_container_projection(

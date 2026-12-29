@@ -9,7 +9,6 @@ use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, list_attachment_blob_projections, upsert_pending_attachment,
 };
 use tearleads_client::repos::document_runtime::record_attachment_slots;
-use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::sync::hex_lower;
@@ -22,9 +21,12 @@ use crate::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_
 use crate::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
+use crate::tests_seed_local::sync_tests::mock_server::docs::{
+    mock_attachment_bind_response, mock_doc_sync_response, mock_multipart_stage_response,
+};
 
 #[path = "tests_live_sync_attach_refused.rs"]
-mod refused;
+pub(crate) mod refused;
 #[path = "tests_live_sync_attach_restored.rs"]
 mod restored;
 
@@ -34,7 +36,7 @@ struct AttachmentHttpTrace {
     expected_blob_id: String,
 }
 
-pub(crate) fn seed_pending_attachment_doc(
+pub(crate) fn seed_doc_with_pending_attachment(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     local_id: &str,
@@ -90,6 +92,17 @@ pub(crate) fn seed_pending_attachment_doc(
         },
     )
     .unwrap();
+    sha
+}
+
+pub(crate) fn seed_pending_attachment_doc(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    plaintext: &[u8],
+    storage_key: &str,
+) -> String {
+    let sha = seed_doc_with_pending_attachment(host, state, local_id, plaintext, storage_key);
     let _ = call_ok(
         host,
         state,
@@ -116,36 +129,12 @@ fn respond_attachment_bind(
         .unwrap()
         .to_owned();
     trace.expected_blob_id.clone_from(&blob_id);
-    let event_json = serde_json::to_string(&body["event"]).unwrap();
-    let event_canon = parse_canonical_json(&event_json).unwrap();
-    let event_hash = hex_lower(&keying_domain_hash(
-        KeyingHashDomain::AccessEvent,
-        &event_canon,
-    ));
-    let hdr_json = serde_json::to_string(&body["stagedBlob"]["writeHeader"]).unwrap();
-    let hdr_canon = parse_canonical_json(&hdr_json).unwrap();
-    let write_header_hash = hex_lower(&keying_domain_hash(
-        KeyingHashDomain::WriteHeader,
-        &hdr_canon,
-    ));
     deliver_http_json(
         host,
         state,
         rid,
         200,
-        &json!({
-            "bindingId": body["body"]["bindingId"],
-            "blobId": blob_id,
-            "documentId": DOC_ID,
-            "slotId": "slot-1",
-            "previousBindingId": Value::Null,
-            "documentManifestHash": body["body"]["documentManifestHash"],
-            "blobAccessManifestHash": body["stagedBlob"]["writeHeader"]["accessManifestHash"],
-            "blobKeyTargetHash": body["contentKeyBundle"]["targetHash"],
-            "contentKeyEpoch": body["contentKeyBundle"]["contentKeyEpoch"],
-            "eventHash": event_hash,
-            "writeHeaderHash": write_header_hash,
-        }),
+        &mock_attachment_bind_response(&blob_id, body),
     )
 }
 
@@ -190,35 +179,21 @@ fn drive_attachment_sync_with(
                 state,
                 rid,
                 200,
-                &json!({
-                    "documentId": DOC_ID, "commitLsn": "0/0", "commitLsnMode": "untracked",
-                    "acceptedOutgoingUpdateIds": committed, "contentKeyBundles": [], "updates": [],
-                    "pullPage": { "hasMore": false, "nextCursor": Value::Null, "throughUpdateCount": 0, "throughUpdateId": Value::Null },
-                }),
+                &mock_doc_sync_response(DOC_ID, "0/0", "untracked", &committed),
             );
         } else if method == "POST" && url.ends_with("/blobs/stages/multipart") {
             trace.seen_steps.push("multipart_init");
-            let part = &body["firstParts"].as_array().unwrap()[0];
             step = deliver_http_json(
                 host,
                 state,
                 rid,
                 200,
-                &json!({
-                    "stageId": "stage-1", "uploadId": "up-1", "organizationId": ORG_ID,
-                    "byteLength": body["byteLength"], "sha256": body["sha256"],
-                    "completed": false, "expiresAt": "2026-04-08T00:00:00.000Z",
-                    "uploadedParts": [],
-                    "partUploads": [{
-                        "partNumber": part["partNumber"], "byteLength": part["byteLength"],
-                        "contentMd5": part["contentMd5"],
-                        "source": {
-                            "kind": "signed-url",
-                            "url": "https://r2.example/upload/part-1",
-                            "expiresAt": "2026-04-08T00:00:00.000Z",
-                        },
-                    }],
-                }),
+                &mock_multipart_stage_response(
+                    "stage-1",
+                    "up-1",
+                    "https://r2.example/upload/part-1",
+                    &body,
+                ),
             );
         } else if method == "PUT" && url.contains("r2.example/upload/part-1") {
             trace.seen_steps.push("part_put");

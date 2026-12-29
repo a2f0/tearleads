@@ -10,7 +10,7 @@ mod backfill_queries;
 pub mod blame;
 mod blame_types;
 pub(crate) mod cancelled_moves;
-mod container_metadata_ops;
+pub(crate) mod container_metadata_ops;
 /// Container move, cancel-move, and blocked-create discard mutations.
 pub mod container_move;
 /// Device-first container create, system-container ensure, rename, and icon mutations.
