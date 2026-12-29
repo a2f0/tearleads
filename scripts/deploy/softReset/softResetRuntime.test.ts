@@ -156,6 +156,7 @@ process.exitCode = await run.finish(false);`,
     expect(result.exitCode).toBe(1);
     const stderr = result.stderr.toString();
     expect(stderr).toContain("--- stderr tail");
+    expect(stderr).toContain(f.home);
     for (const canary of [
       "INHERITED_CF_SECRET_CANARY",
       "INHERITED_PS_SECRET_CANARY",

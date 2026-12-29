@@ -8,10 +8,12 @@ const MAX_TAIL_BYTES = 4096;
 const MAX_COMMAND_DISPLAY_CHARS = 160;
 
 const LOCAL_BUILD_ENV_ALLOWLIST =
-  /^(?:HOME|PATH|TMPDIR|TEMP|TMP|USER|LOGNAME|SHELL|TERM|LANG|TZ|CI|NO_COLOR|FORCE_COLOR|CC|CXX|AR|RANLIB|SDKROOT|DEVELOPER_DIR|MACOSX_DEPLOYMENT_TARGET|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|ALL_PROXY|http_proxy|https_proxy|no_proxy|all_proxy|SOFT_RESET_FIXTURE|LC_[A-Z0-9_]+|XDG_[A-Z0-9_]+|CARGO_[A-Z0-9_]+|RUST[A-Z0-9_]*|BUN_[A-Z0-9_]+|TURBO_[A-Z0-9_]+|MISE_[A-Z0-9_]+|BINARYEN_[A-Z0-9_]+|CMAKE_[A-Z0-9_]+|PKG_CONFIG_[A-Z0-9_]+|HOMEBREW_[A-Z0-9_]+|TEARLEADS_(?:CORE|WASM|PAGE_WASM|ENGINE_WASM|DEV_ENGINE_WASM)_[A-Z0-9_]+)$/;
+  /^(?:HOME|PATH|TMPDIR|TEMP|TMP|USER|LOGNAME|SHELL|TERM|LANG|TZ|CI|NO_COLOR|FORCE_COLOR|CC|CXX|AR|RANLIB|SDKROOT|DEVELOPER_DIR|MACOSX_DEPLOYMENT_TARGET|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|ALL_PROXY|http_proxy|https_proxy|no_proxy|all_proxy|LC_[A-Z0-9_]+|XDG_[A-Z0-9_]+|CARGO_[A-Z0-9_]+|RUST[A-Z0-9_]*|BUN_[A-Z0-9_]+|TURBO_[A-Z0-9_]+|MISE_[A-Z0-9_]+|BINARYEN_[A-Z0-9_]+|CMAKE_[A-Z0-9_]+|PKG_CONFIG_[A-Z0-9_]+|HOMEBREW_[A-Z0-9_]+|TEARLEADS_(?:CORE|WASM|PAGE_WASM|ENGINE_WASM|DEV_ENGINE_WASM)_[A-Z0-9_]+)$/;
 
 const SECRET_ENV_NAME =
   /(?:TOKEN|SECRET|PASSWORD|PASSWD|KEY|AUTH|CREDENTIAL|COOKIE|SESSION|WEBHOOK|DSN)/i;
+
+const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+)@/gi;
 
 export function buildLocalTailEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(
@@ -44,9 +46,24 @@ function skipOscSequence(text: string, start: number): number {
   let i = start;
   while (i < text.length) {
     const current = text.charCodeAt(i);
+    if (current === 0x0a) return i;
     if (current === 0x07 || current === 0x9c) return i + 1;
     if (current === 0x1b && text.charCodeAt(i + 1) === 0x5c) return i + 2;
     i += 1;
+  }
+  return i;
+}
+
+function skipEscSequence(text: string, start: number): number {
+  let i = start;
+  while (i < text.length) {
+    const current = text.charCodeAt(i);
+    if (current >= 0x20 && current <= 0x2f) {
+      i += 1;
+      continue;
+    }
+    if (current >= 0x30 && current <= 0x7e) return i + 1;
+    return i;
   }
   return i;
 }
@@ -62,7 +79,7 @@ function skipControlSequence(
   const next = text.charCodeAt(index + 1);
   if (next === 0x5b) return skipCsiSequence(text, index + 2);
   if (next === 0x5d) return skipOscSequence(text, index + 2);
-  return index + 1;
+  return skipEscSequence(text, index + 1);
 }
 
 function isPrintableOrWhitespace(code: number): boolean {
@@ -174,7 +191,7 @@ export function readBoundedTail(
   }
   const decoded = sanitizeTerminalText(
     buffer.subarray(0, totalRead).toString("utf8"),
-  );
+  ).replace(URL_USERINFO_RE, "$1<redacted>@");
   const trimmed = decoded.endsWith("\n") ? decoded.slice(0, -1) : decoded;
   let lines = trimmed.split("\n");
   let truncated = startOffset > 0;

@@ -93,12 +93,12 @@ test("readBoundedTail bounds lines and bytes and strips ANSI escape sequences", 
 
     const ansi = join(dir, "ansi.log");
     const ansiInput =
-      "\u001b[31merror:\u001b[0m \u001b]0;title\u0007\u009b32mbuild\u009b0m \u009d0;osc\u009c\u0085failed\r\nnext\rline\n";
+      "\u001b[31merror:\u001b[0m \u001b(B\u001b]0;title\u0007\u009b32mbuild\u009b0m \u009d0;osc\u009c\u0085failed\r\n\u001b]0;unterminated\nproxy http://user:PROXY_CANARY@proxy.test and https://TOKEN_CANARY@reg.test\rline\n";
     writeFileSync(ansi, ansiInput);
     expect(readBoundedTail(ansi)).toEqual({
-      text: "error: build failed\nnext\nline",
+      text: "error: build failed\n\nproxy http://<redacted>@proxy.test and https://<redacted>@reg.test\nline",
       sizeBytes: Buffer.byteLength(ansiInput),
-      shownLines: 3,
+      shownLines: 4,
       truncated: false,
     });
 
