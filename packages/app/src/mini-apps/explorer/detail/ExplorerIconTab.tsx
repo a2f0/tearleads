@@ -8,9 +8,12 @@ import type {
   ThemedIcon,
 } from "../../../components/icons/iconGlyph";
 import { MiniAppInfoSection } from "../../../components/mini-app/MiniAppLayout";
+import { classNames } from "../../../components/shared/classNames";
 import { DocumentAvatarImage } from "../../../document-types/shared/avatar/DocumentAvatarImage";
+import { ItemThumbnailImage } from "../../shared/explorer-items/itemVisual";
 import { EXPLORER_LABELS } from "../labels";
 import { ExplorerDocumentIcon } from "../shared/ExplorerDocumentIcon";
+import "../../../components/mini-app/item-view/MiniAppItemView.css";
 
 const ICON_COUNT_FORMATTER = new Intl.NumberFormat();
 
@@ -84,6 +87,7 @@ export function ExplorerDocumentInfoHeaderVisual(props: {
   readonly avatarUrl: string | undefined;
   readonly documentKind: StoredDocumentKind;
   readonly icon: string | null;
+  readonly thumbnailUrl?: string | undefined;
 }) {
   if (props.avatarUrl && props.avatarFallbackIcon) {
     return (
@@ -94,11 +98,25 @@ export function ExplorerDocumentInfoHeaderVisual(props: {
       />
     );
   }
-  return (
+  const fallbackIcon = (
     <ExplorerDocumentIcon
       className="explorer-detail-header-icon"
       documentKind={props.documentKind}
       icon={props.icon}
     />
   );
+  if (props.thumbnailUrl) {
+    return (
+      <ItemThumbnailImage
+        className={classNames(
+          "mini-app-item-thumb-image",
+          "mini-app-item-thumb-image--summary",
+          props.documentKind === "pdf" && "mini-app-item-thumb-image--pdf",
+        )}
+        fallback={fallbackIcon}
+        src={props.thumbnailUrl}
+      />
+    );
+  }
+  return fallbackIcon;
 }

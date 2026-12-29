@@ -1,5 +1,5 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { IconGlyph } from "../../../components/icons/iconGlyph";
 import { MiniAppItemThumb } from "../../../components/mini-app/item-view/MiniAppItemThumb";
 import { classNames } from "../../../components/shared/classNames";
@@ -7,7 +7,7 @@ import { DocumentAvatarImage } from "../../../document-types/shared/avatar/Docum
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { getViewerRelativeContactDocumentLabel } from "../../../stores/contacts/contactLabels";
 import { getContainerIcon } from "../containers/containerIcons";
-import { getDocumentAvatar } from "./documentAvatar";
+import { getDocumentAvatar, getDocumentThumbnailUrl } from "./documentAvatar";
 import { resolveDocumentIcon } from "./documentIcons";
 
 export type SharedVisualItem =
@@ -48,6 +48,14 @@ const ITEM_AVATAR_SIZE_CLASSES: Readonly<
   fill: undefined,
   inline: "mini-app-item-avatar--inline",
   summary: "mini-app-item-avatar--summary",
+};
+
+const ITEM_THUMB_IMAGE_SIZE_CLASSES: Readonly<
+  Record<SharedItemVisualSize, string | undefined>
+> = {
+  fill: undefined,
+  inline: "mini-app-item-thumb-image--inline",
+  summary: "mini-app-item-thumb-image--summary",
 };
 
 export function getSharedItemDisplayName(ctx: {
@@ -102,6 +110,47 @@ function resolveSharedItemIcon(row: SharedVisualItem): {
   };
 }
 
+/**
+ * Renders a rectangular document thumbnail image and falls back to `fallback`
+ * if the browser cannot decode the image (such as a small HEIC, TIFF, or
+ * corrupt file whose thumbnail draw was refused). Tracks the failed URL so a
+ * later replacement URL (for example a newly drawn thumbnail) renders cleanly.
+ */
+export function ItemThumbnailImage(props: {
+  readonly className?: string | undefined;
+  readonly fallback: ReactNode;
+  readonly src: string;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  if (failedSrc === props.src) {
+    return props.fallback;
+  }
+
+  return (
+    <img
+      alt=""
+      aria-hidden="true"
+      className={props.className}
+      draggable={false}
+      onError={() => setFailedSrc(props.src)}
+      src={props.src}
+    />
+  );
+}
+
+function resolveDocumentThumbnail(
+  row: SharedVisualItem,
+  hasCustomIcon: boolean,
+  avatarUrlByLocalId: AvatarUrlById,
+): { readonly isPdf: boolean; readonly url: string } | null {
+  if (row.itemKind !== "document" || hasCustomIcon) {
+    return null;
+  }
+  const url = getDocumentThumbnailUrl(row, avatarUrlByLocalId);
+  return url ? { isPdf: row.documentKind === "pdf", url } : null;
+}
+
 export function renderSharedItemVisual(
   ctx: {
     avatarUrlByLocalId: AvatarUrlById;
@@ -128,7 +177,7 @@ export function renderSharedItemVisual(
     );
   }
 
-  return (
+  const fallbackIcon = (
     <ItemIcon
       aria-hidden="true"
       className={classNames(
@@ -143,6 +192,28 @@ export function renderSharedItemVisual(
       weight={size === "fill" ? "light" : "regular"}
     />
   );
+
+  const thumbnail = resolveDocumentThumbnail(
+    row,
+    itemIcon.hasCustomIcon,
+    ctx.avatarUrlByLocalId,
+  );
+
+  if (thumbnail) {
+    return (
+      <ItemThumbnailImage
+        className={classNames(
+          "mini-app-item-thumb-image",
+          ITEM_THUMB_IMAGE_SIZE_CLASSES[size],
+          thumbnail.isPdf && "mini-app-item-thumb-image--pdf",
+        )}
+        fallback={fallbackIcon}
+        src={thumbnail.url}
+      />
+    );
+  }
+
+  return fallbackIcon;
 }
 
 export function renderSharedItemRowVisual(

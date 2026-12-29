@@ -180,42 +180,70 @@ test("read-only and trashed documents show a read-only icon tab", async () => {
   }
 });
 
+const AVATAR_NOTICE =
+  "This document has an avatar photo, which takes precedence over its assigned icon.";
+
+function renderVisualInfoPanel(options: {
+  readonly documentKind: string;
+  readonly fallbackAvatar?: {
+    byteLength: number;
+    mimeType: string;
+    storageKey: string;
+  };
+  readonly icon: string | null;
+  readonly loadedAvatar?: {
+    byteLength: number;
+    mimeType: string;
+    storageKey: string;
+  };
+  readonly storageKey: string;
+}) {
+  const baseSummary = {
+    ...documentSummary,
+    documentKind: options.documentKind,
+    icon: options.icon,
+  };
+  return renderDocumentInfoPanel({
+    avatarBlobStore: avatarBlobStore(options.storageKey),
+    fallbackDocumentSummary: options.fallbackAvatar
+      ? { ...baseSummary, avatar: options.fallbackAvatar }
+      : baseSummary,
+    loadDocumentInfo: async () => ({
+      ...documentInfo,
+      local: {
+        ...documentInfo.local,
+        ...(options.loadedAvatar ? { avatar: options.loadedAvatar } : {}),
+        documentKind: options.documentKind,
+        icon: options.icon,
+      },
+    }),
+    loadDocumentSummary: async () =>
+      options.loadedAvatar
+        ? { ...baseSummary, avatar: options.loadedAvatar }
+        : baseSummary,
+    setDocumentIcon: async (input) => ({
+      icon: input.icon,
+      saved: true,
+      summary: {
+        ...baseSummary,
+        ...(options.loadedAvatar ? { avatar: options.loadedAvatar } : {}),
+        icon: input.icon,
+      },
+    }),
+  });
+}
+
 test("document avatar takes precedence over custom icon in info header and displays notice on icon tab", async () => {
   const avatar = {
     byteLength: 4,
     mimeType: "image/png",
     storageKey: "blob-avatar-1",
   };
-  const view = renderDocumentInfoPanel({
-    avatarBlobStore: avatarBlobStore("blob-avatar-1"),
-    fallbackDocumentSummary: {
-      ...documentSummary,
-      documentKind: "tool",
-      icon: "phosphor:star",
-    },
-    loadDocumentInfo: async () => ({
-      ...documentInfo,
-      local: {
-        ...documentInfo.local,
-        avatar,
-        documentKind: "tool",
-        icon: "phosphor:star",
-      },
-    }),
-    loadDocumentSummary: async () => ({
-      ...documentSummary,
-      documentKind: "tool",
-      icon: "phosphor:star",
-    }),
-    setDocumentIcon: async (input) => ({
-      icon: input.icon,
-      saved: true,
-      summary: {
-        ...documentSummary,
-        documentKind: "tool",
-        icon: input.icon,
-      },
-    }),
+  const view = renderVisualInfoPanel({
+    documentKind: "tool",
+    icon: "phosphor:star",
+    loadedAvatar: avatar,
+    storageKey: "blob-avatar-1",
   });
 
   await waitFor(() => {
@@ -226,50 +254,21 @@ test("document avatar takes precedence over custom icon in info header and displ
   expect(getHeaderIcon(view)).toBeUndefined();
 
   openIconTab(view);
-  expect(
-    view.getByText(
-      "This document has an avatar photo, which takes precedence over its assigned icon.",
-    ),
-  ).toBeTruthy();
+  expect(view.getByText(AVATAR_NOTICE)).toBeTruthy();
   expect(getCurrentPickerIconName(view)).toBe("Star");
 });
 
 test("photo-capable document without an avatar renders its custom icon in the info header", async () => {
   // A list summary may still name a removed avatar; the loaded info decides.
-  const view = renderDocumentInfoPanel({
-    avatarBlobStore: avatarBlobStore("blob-stale"),
-    fallbackDocumentSummary: {
-      ...documentSummary,
-      avatar: {
-        byteLength: 4,
-        mimeType: "image/png",
-        storageKey: "blob-stale",
-      },
-      documentKind: "tool",
-      icon: "phosphor:star",
+  const view = renderVisualInfoPanel({
+    documentKind: "tool",
+    fallbackAvatar: {
+      byteLength: 4,
+      mimeType: "image/png",
+      storageKey: "blob-stale",
     },
-    loadDocumentInfo: async () => ({
-      ...documentInfo,
-      local: {
-        ...documentInfo.local,
-        documentKind: "tool",
-        icon: "phosphor:star",
-      },
-    }),
-    loadDocumentSummary: async () => ({
-      ...documentSummary,
-      documentKind: "tool",
-      icon: "phosphor:star",
-    }),
-    setDocumentIcon: async (input) => ({
-      icon: input.icon,
-      saved: true,
-      summary: {
-        ...documentSummary,
-        documentKind: "tool",
-        icon: input.icon,
-      },
-    }),
+    icon: "phosphor:star",
+    storageKey: "blob-stale",
   });
 
   await view.findByText("General Details");
@@ -277,11 +276,56 @@ test("photo-capable document without an avatar renders its custom icon in the in
   expect(view.container.querySelector(".mini-app-header img")).toBeNull();
 
   openIconTab(view);
-  expect(
-    view.queryByText(
-      "This document has an avatar photo, which takes precedence over its assigned icon.",
-    ),
-  ).toBeNull();
+  expect(view.queryByText(AVATAR_NOTICE)).toBeNull();
+});
+
+test("image document shows its thumbnail in info header, lets a custom icon override it, and restores it on Use Default", async () => {
+  const avatar = {
+    byteLength: 4,
+    mimeType: "image/png",
+    storageKey: "blob-photo-1",
+  };
+  const view = renderVisualInfoPanel({
+    documentKind: "image",
+    fallbackAvatar: avatar,
+    icon: null,
+    loadedAvatar: avatar,
+    storageKey: "blob-photo-1",
+  });
+
+  await waitFor(() => {
+    const img = view.container.querySelector(
+      ".mini-app-header img.mini-app-item-thumb-image",
+    );
+    expect(img?.getAttribute("src")).toMatch(/^blob:/u);
+  });
+  expect(getHeaderIcon(view)).toBeUndefined();
+
+  openIconTab(view);
+  expect(view.queryByText(AVATAR_NOTICE)).toBeNull();
+
+  await pickBundledIcon(view, "rocket launch", "Rocket Launch");
+  await waitFor(() =>
+    expect(getHeaderIcon(view)).toBe("phosphor:rocket-launch"),
+  );
+  expect(view.container.querySelector(".mini-app-header img")).toBeNull();
+
+  fireEvent.click(view.getByRole("button", { name: "Use Default" }));
+  await waitFor(() => {
+    const img = view.container.querySelector(
+      ".mini-app-header img.mini-app-item-thumb-image",
+    );
+    expect(img?.getAttribute("src")).toMatch(/^blob:/u);
+  });
+  expect(getHeaderIcon(view)).toBeUndefined();
+
+  // An undecodable small image falls back to the kind icon in the info header.
+  const restoredImg = view.container.querySelector(
+    ".mini-app-header img.mini-app-item-thumb-image",
+  );
+  if (restoredImg) fireEvent.error(restoredImg);
+  expect(view.container.querySelector(".mini-app-header img")).toBeNull();
+  expect(getHeaderIcon(view)).toBe("image");
 });
 
 test("a stale icon save resolving after navigating A -> B -> A does not override A's icon", async () => {

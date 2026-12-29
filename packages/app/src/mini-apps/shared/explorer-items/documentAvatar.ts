@@ -1,3 +1,5 @@
+import { IMAGE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/image/imageDocumentDefinition";
+import { PDF_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/pdf/pdfDocumentDefinition";
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import type { IconGlyph } from "../../../components/icons/iconGlyph";
 import { getDocumentPhotoCapability } from "../../../document-types/registry";
@@ -13,6 +15,10 @@ interface DocumentAvatarCandidate {
   readonly localId: string;
 }
 
+export function isThumbnailDocumentKind(kind: StoredDocumentKind): boolean {
+  return kind === IMAGE_DOCUMENT_KIND || kind === PDF_DOCUMENT_KIND;
+}
+
 export function getDocumentAvatar(
   row: DocumentAvatarCandidate,
   avatarUrlByLocalId: AvatarUrlById,
@@ -24,4 +30,13 @@ export function getDocumentAvatar(
         imageUrl: avatarUrlByLocalId[row.localId],
       }
     : null;
+}
+
+export function getDocumentThumbnailUrl(
+  row: DocumentAvatarCandidate,
+  avatarUrlByLocalId: AvatarUrlById,
+): string | undefined {
+  return isThumbnailDocumentKind(row.documentKind)
+    ? avatarUrlByLocalId[row.localId]
+    : undefined;
 }
