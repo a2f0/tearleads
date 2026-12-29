@@ -157,6 +157,7 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
                 container_ids: Vec::new(),
                 attribution_spans: Vec::new(),
                 peer_writers: std::collections::HashMap::new(),
+                attribution_baseline_peers: Vec::new(),
             });
         };
         let document = match self.read_document(ReadDocumentRequest {
@@ -171,14 +172,14 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
                 local_id: local_id.clone(),
             })?
             .container_ids;
-        let (attribution_spans, peer_writers) =
-            read_document_slice_attribution_proto(self.host, self.state, &local_id)?;
+        let attribution = read_document_slice_attribution_proto(self.host, self.state, &local_id)?;
         Ok(DocumentSessionSliceState {
             local_id: Some(local_id),
             document,
             container_ids,
-            attribution_spans,
-            peer_writers,
+            attribution_spans: attribution.spans,
+            peer_writers: attribution.peer_writers,
+            attribution_baseline_peers: attribution.baseline_peers,
         })
     }
 
@@ -202,12 +203,11 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
                 limit: p.limit,
             })?
             .updates;
-        let (attribution_spans, _) =
-            read_document_slice_attribution_proto(self.host, self.state, &local_id)?;
+        let attribution = read_document_slice_attribution_proto(self.host, self.state, &local_id)?;
         Ok(DocumentHistorySliceState {
             local_id: Some(local_id),
             updates,
-            attribution_spans,
+            attribution_spans: attribution.spans,
         })
     }
 

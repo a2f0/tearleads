@@ -7,12 +7,15 @@ use std::collections::HashMap;
 use tearleads_client::repos::document_attribution::{
     LocalUncommittedAuthor, VerifiedAttributionSpan,
 };
+use tearleads_core::canonical::{StringSet, compare_canonical_strings};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::editing::{
     DOCUMENTS_APP_KIND, DocumentAttributionInterval, summarize_document_contributors,
     writer_by_peer_id,
 };
-use tearleads_engine::sync::document_attribution::read_document_attribution_ledger;
+use tearleads_engine::sync::document_attribution::{
+    read_attribution_baseline_spans, read_document_attribution_ledger,
+};
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     DocumentBlameContributor, DocumentVerifiedAttributionSpan, ListDocumentAttributionRequest,
@@ -137,26 +140,56 @@ pub(crate) fn encode_peer_writers_proto(
         .collect()
 }
 
+fn read_attribution_baseline_peers<H: EngineHostCallbacks>(
+    host: &H,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<Vec<String>, EngineProtoError> {
+    let mut storage = HostStoragePort::new(host);
+    let baseline = read_attribution_baseline_spans(&mut storage, app_kind, local_id)
+        .map_err(|err| EngineProtoError::from_cmd_err(("storage_error", err.to_string())))?;
+    let mut unique = StringSet::new();
+    for span in baseline {
+        if span.end_counter > span.start_counter && !span.peer_id.is_empty() {
+            unique.insert(span.peer_id);
+        }
+    }
+    let mut peers: Vec<String> = unique.into_iter().collect();
+    tearleads_core::canonical::sort_stable_by(&mut peers, |l, r| compare_canonical_strings(l, r));
+    Ok(peers)
+}
+
+pub(crate) struct DocumentSliceAttributionProto {
+    pub(crate) spans: Vec<DocumentVerifiedAttributionSpan>,
+    pub(crate) peer_writers: HashMap<String, PeerWriterAttribution>,
+    pub(crate) baseline_peers: Vec<String>,
+}
+
 pub(crate) fn read_document_slice_attribution_proto<H: EngineHostCallbacks>(
     host: &H,
     state: &WasmEngineState,
     local_id: &str,
-) -> Result<
-    (
-        Vec<DocumentVerifiedAttributionSpan>,
-        HashMap<String, PeerWriterAttribution>,
-    ),
-    EngineProtoError,
-> {
+) -> Result<DocumentSliceAttributionProto, EngineProtoError> {
     let spans = read_runtime_document_attribution_spans(host, state, DOCUMENTS_APP_KIND, local_id)
         .map_err(EngineProtoError::from_cmd_err)?;
+    let baseline_peers = read_attribution_baseline_peers(host, DOCUMENTS_APP_KIND, local_id)?;
     let intervals = spans_to_attribution_intervals(&spans);
-    let peer_writers = encode_peer_writers_proto(&intervals);
+    let mut peer_writers = encode_peer_writers_proto(&intervals);
+    // Any peer covered by a pre-v36 `attribution_baseline_version` holds
+    // unindexed pre-ledger counters, so omit it from unambiguous `peer_writers`
+    // and report it via `attribution_baseline_peers` (resolved as `unknown`).
+    for peer in &baseline_peers {
+        let _ = peer_writers.remove(peer);
+    }
     let proto_spans = spans
         .into_iter()
         .map(encode_verified_attribution_span_proto)
         .collect();
-    Ok((proto_spans, peer_writers))
+    Ok(DocumentSliceAttributionProto {
+        spans: proto_spans,
+        peer_writers,
+        baseline_peers,
+    })
 }
 
 pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(

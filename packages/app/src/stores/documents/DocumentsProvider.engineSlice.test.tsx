@@ -45,6 +45,7 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
           revision,
           slice: "document-session",
           state: {
+            attributionBaselinePeers: [],
             attributionSpans: [],
             containerIds: ["folder-1"],
             document: {

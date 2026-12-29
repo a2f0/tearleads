@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     TransparencyProofCoords, replace_document_verified_attribution,
@@ -403,4 +404,90 @@ fn proto_slices_and_list_document_attribution_read_sqlite_ledger() -> TestRes<()
     assert_eq!(text_blame.writers[0].writer_user_id, "user-alice");
 
     assert_note_slices_include_alice_attribution(&mut h, "note-attr-1", &peer_id)
+}
+
+fn fetch_document_session_slice(
+    h: &mut ProtoHarness,
+    local_id: &str,
+) -> TestRes<tearleads_proto::engine::v1::DocumentSessionSliceState> {
+    let snap: GetSliceSnapshotResponse = h.call(
+        "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot",
+        &GetSliceSnapshotRequest {
+            params: Some(get_slice_snapshot_request::Params::DocumentSession(
+                DocumentSessionSliceParams {
+                    local_id: Some(local_id.to_owned()),
+                },
+            )),
+        },
+    )?;
+    match snap.state {
+        Some(get_slice_snapshot_response::State::DocumentSession(state)) => Ok(state),
+        _ => Err("expected DocumentSession slice".into()),
+    }
+}
+
+#[test]
+fn proto_document_session_slice_exposes_pre_v36_attribution_baseline_peers() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    upsert_slice_folder(&mut h)?;
+    save_doc_proto(&mut h, "pre-v36-doc", "note", Some("Pre-v36 note"), &[])?;
+    let initial_vv = fetch_document_session_slice(&mut h, "pre-v36-doc")?
+        .document
+        .ok_or("missing saved doc")?
+        .version_vector
+        .clone();
+    let mut hist_req = InspectDocumentHistoryRequest::default();
+    hist_req.local_id = "pre-v36-doc".to_owned();
+    let history: InspectDocumentHistoryResponse = h.call(
+        "tearleads.engine.v1.EngineDocumentSessionService/InspectDocumentHistory",
+        &hist_req,
+    )?;
+    let peer_id = history
+        .stops
+        .first()
+        .map(|s| s.peer_id.clone())
+        .ok_or("missing history stop peer")?;
+
+    // Rewind the DB to pre-v36 synced state and re-run `MigrateSchema` so the
+    // real v36 migration populates `attribution_baseline_version`.
+    {
+        let mut storage = HostStoragePort::new(&h.host);
+        let _ = storage.exec(&SqlQuery {
+            sql: r#"UPDATE "documents" SET document_id = 'srv-pre-v36', committed_version = ?1 WHERE app_kind = 'documents' AND local_id = 'pre-v36-doc'"#.to_owned(),
+            bindings: vec![SqlValue::Text(initial_vv.clone())],
+        })?;
+        let _ = storage.exec(&SqlQuery {
+            sql: r#"INSERT OR REPLACE INTO "document_sync_progress" (app_kind, local_id, document_id, through_update_id, through_version, attribution_baseline_version) VALUES ('documents', 'pre-v36-doc', 'srv-pre-v36', 'u-pre', ?1, NULL)"#.to_owned(),
+            bindings: vec![SqlValue::Text(initial_vv)],
+        })?;
+        let _ = storage.exec(&SqlQuery {
+            sql: r#"DROP TABLE "document_verified_attribution""#.to_owned(),
+            bindings: Vec::new(),
+        })?;
+        let _ = storage.exec(&SqlQuery {
+            sql: r#"DELETE FROM "local_schema_migrations" WHERE version >= 36"#.to_owned(),
+            bindings: Vec::new(),
+        })?;
+    }
+
+    let _: MigrateSchemaResponse = h.call(
+        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
+        &MigrateSchemaRequest {},
+    )?;
+
+    let upgraded = fetch_document_session_slice(&mut h, "pre-v36-doc")?;
+    assert_eq!(upgraded.attribution_baseline_peers, vec![peer_id.clone()]);
+    assert_eq!(upgraded.peer_writers.len(), 0);
+
+    seed_alice_note_attribution(&h, "pre-v36-doc", peer_id.clone())?;
+    let backfilled = fetch_document_session_slice(&mut h, "pre-v36-doc")?;
+    assert_eq!(backfilled.attribution_baseline_peers.len(), 0);
+    assert_eq!(
+        backfilled
+            .peer_writers
+            .get(&peer_id)
+            .map(|w| w.writer_user_id.as_str()),
+        Some("user-alice")
+    );
+    Ok(())
 }

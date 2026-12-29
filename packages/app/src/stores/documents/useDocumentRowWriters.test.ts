@@ -8,6 +8,7 @@ import type {
 import { cleanup, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { versionOf } from "../../../test/helpers/attributionReads";
+import { inEveryOrder } from "../../../test/helpers/everyOrder";
 import {
   provenWriter,
   UNKNOWN_WRITER,
@@ -60,24 +61,43 @@ const ALICE_SPAN: DocumentVerifiedAttributionSpan = {
 
 function readySessionSlice(
   peerWriters: DocumentPeerWriters,
-  attributionSpans: ReadonlyArray<DocumentVerifiedAttributionSpan> = [
-    ALICE_SPAN,
-  ],
+  options: {
+    readonly attributionBaselinePeers?: ReadonlyArray<string>;
+    readonly attributionSpans?: ReadonlyArray<DocumentVerifiedAttributionSpan>;
+    readonly versionVector?: string;
+  } = {},
 ): EngineSliceView<"document-session"> {
   return {
     error: null,
     revision: 1,
     slice: "document-session",
     state: {
-      attributionSpans,
+      attributionBaselinePeers: options.attributionBaselinePeers ?? [],
+      attributionSpans: options.attributionSpans ?? [ALICE_SPAN],
       containerIds: [],
-      document: null,
+      document: {
+        attachments: [],
+        documentKind: "contact",
+        fields: {},
+        localId: "doc-local-1",
+        rows: [],
+        text: "",
+        versionVector: options.versionVector ?? versionOf(["7", 5]),
+      },
       localId: "doc-local-1",
       peerWriters,
     },
     status: "ready",
   };
 }
+
+const ERROR_SLICE: EngineSliceView<"document-session"> = {
+  error: "slice failed",
+  revision: null,
+  slice: "document-session",
+  state: null,
+  status: "error",
+};
 
 const LOADING_SLICE: EngineSliceView<"document-session"> = {
   error: null,
@@ -131,7 +151,9 @@ test("an unsent document prefers Rust local_uncommitted peer attribution and fal
   expect(signedOut("7", "")).toEqual(UNKNOWN_WRITER);
 });
 
-test("useDocumentRowWriters and useDocumentAttributionSpans read directly from the Rust document-session slice", () => {
+function syncedDocumentWrapper(
+  slice: EngineSliceView<"document-session"> | null,
+) {
   const snapshot: Partial<DocumentSnapshot> = {
     currentAuthorId: "user-alice",
     documentId: "srv-doc-1",
@@ -144,26 +166,25 @@ test("useDocumentRowWriters and useDocumentAttributionSpans read directly from t
     getSnapshot: () => snapshot,
     subscribe: () => () => undefined,
   } as unknown as DocumentStore;
-
-  const wrapper =
-    (slice: EngineSliceView<"document-session">) =>
-    ({ children }: { children: ReactNode }) =>
+  return ({ children }: { children: ReactNode }) =>
+    createElement(
+      DocumentContext.Provider,
+      { value: store },
       createElement(
-        DocumentContext.Provider,
-        { value: store },
-        createElement(
-          DocumentEngineSliceContext.Provider,
-          { value: slice },
-          children,
-        ),
-      );
+        DocumentEngineSliceContext.Provider,
+        { value: slice },
+        children,
+      ),
+    );
+}
 
+test("useDocumentRowWriters and useDocumentAttributionSpans read directly from the Rust document-session slice", () => {
   const loadingView = renderHook(
     () => ({
       resolve: useDocumentRowWriters(true),
       spans: useDocumentAttributionSpans(true),
     }),
-    { wrapper: wrapper(LOADING_SLICE) },
+    { wrapper: syncedDocumentWrapper(LOADING_SLICE) },
   );
   expect(loadingView.result.current.resolve("7")).toEqual(UNKNOWN_WRITER);
   expect(loadingView.result.current.spans).toBeNull();
@@ -174,7 +195,7 @@ test("useDocumentRowWriters and useDocumentAttributionSpans read directly from t
       resolve: useDocumentRowWriters(true),
       spans: useDocumentAttributionSpans(true),
     }),
-    { wrapper: wrapper(readySessionSlice(ALICE_WRITERS)) },
+    { wrapper: syncedDocumentWrapper(readySessionSlice(ALICE_WRITERS)) },
   );
   expect(readyView.result.current.resolve("7")).toEqual(
     provenWriter("user-alice"),
@@ -225,4 +246,118 @@ test("useRowWritersForDocument subscribes to the Rust slice for Contacts without
   expect(requestedIds.at(-1)).toBe("contact-1");
   expect(enabled.result.current("7")).toEqual(provenWriter("user-alice"));
   expect(enabled.result.current("9")).toEqual(UNPROVEN_WRITER);
+});
+
+test("pre-v36 attribution baseline peers resolve to unknown instead of unproven", () => {
+  const baseline = new Set(["7"]);
+  const synced = createRowWriterResolver({}, true, baseline);
+  expect(synced("7")).toEqual(UNKNOWN_WRITER);
+  expect(synced("9")).toEqual(UNPROVEN_WRITER);
+
+  const serverCopy = serverCopyOf({
+    documentId: "srv-doc-1",
+    hasPendingLocalWrites: false,
+    ready: true,
+    syncing: false,
+    versionVector: versionOf(["7", 5]),
+  });
+  const upgraded = renderHook(() =>
+    useRowWritersForDocument({
+      currentAuthorId: "user-alice",
+      enabled: true,
+      engineSlice: readySessionSlice({}, { attributionBaselinePeers: ["7"] }),
+      localId: "contact-1",
+      serverCopy,
+    }),
+  );
+  expect(upgraded.result.current("7")).toEqual(UNKNOWN_WRITER);
+  expect(upgraded.result.current("9")).toEqual(UNPROVEN_WRITER);
+});
+
+test("useDocumentAttributionSpans settles to empty on slice error or missing engine", () => {
+  const fallbackSpy = spyOn(
+    SessionSlice,
+    "useDocumentSessionEngineSlice",
+  ).mockReturnValue(null);
+  restorers.push(() => fallbackSpy.mockRestore());
+
+  const errored = renderHook(() => useDocumentAttributionSpans(true), {
+    wrapper: syncedDocumentWrapper(ERROR_SLICE),
+  });
+  expect(errored.result.current).toEqual([]);
+  errored.unmount();
+
+  const missingEngine = renderHook(() => useDocumentAttributionSpans(true), {
+    wrapper: syncedDocumentWrapper(null),
+  });
+  expect(missingEngine.result.current).toEqual([]);
+});
+
+test("every interleaving of store and slice updates avoids false unproven and stale reused writers", async () => {
+  const v1 = versionOf(["7", 5]);
+  const v2 = versionOf(["7", 8], ["9", 3]);
+  const storeV1 = serverCopyOf({
+    documentId: "srv-doc-1",
+    hasPendingLocalWrites: false,
+    ready: true,
+    syncing: false,
+    versionVector: v1,
+  });
+  const storeV2 = serverCopyOf({
+    documentId: "srv-doc-1",
+    hasPendingLocalWrites: false,
+    ready: true,
+    syncing: false,
+    versionVector: v2,
+  });
+  const sliceV1 = readySessionSlice(ALICE_WRITERS, { versionVector: v1 });
+  // At v2, peer 7 became ambiguous (reused) and peer 9 was signed by Bob.
+  const sliceV2 = readySessionSlice(
+    {
+      "9": { writerKeyFingerprint: "fp-bob", writerUserId: "user-bob" },
+    },
+    { versionVector: v2 },
+  );
+
+  const runs = await inEveryOrder(async (choose) => {
+    let serverCopy = storeV1;
+    let engineSlice: EngineSliceView<"document-session"> = sliceV1;
+    const view = renderHook(
+      ({ copy, slice }) =>
+        useRowWritersForDocument({
+          currentAuthorId: "user-alice",
+          enabled: true,
+          engineSlice: slice,
+          localId: "contact-1",
+          serverCopy: copy,
+        }),
+      { initialProps: { copy: serverCopy, slice: engineSlice } },
+    );
+
+    const pending = [
+      () => {
+        serverCopy = storeV2;
+      },
+      () => {
+        engineSlice = sliceV2;
+      },
+    ];
+    while (pending.length > 0) {
+      const next = pending.splice(choose(pending.length), 1)[0];
+      next?.();
+      view.rerender({ copy: serverCopy, slice: engineSlice });
+      const atV2 = serverCopy === storeV2 && engineSlice === sliceV2;
+      if (atV2) {
+        expect(view.result.current("7")).toEqual(UNPROVEN_WRITER);
+        expect(view.result.current("9")).toEqual(provenWriter("user-bob"));
+      } else {
+        // While versions diverge, neither the new peer 9 flashes unproven nor
+        // does reused peer 7 keep its stale v1 Alice writer.
+        expect(view.result.current("9")).toEqual(UNKNOWN_WRITER);
+        expect(view.result.current("7")).toEqual(UNKNOWN_WRITER);
+      }
+    }
+    view.unmount();
+  });
+  expect(runs).toBe(2);
 });

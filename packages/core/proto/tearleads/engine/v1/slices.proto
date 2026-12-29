@@ -119,6 +119,7 @@ message DocumentSessionSliceState {
   repeated string container_ids = 3;
   repeated DocumentVerifiedAttributionSpan attribution_spans = 4;
   map<string, PeerWriterAttribution> peer_writers = 5;
+  repeated string attribution_baseline_peers = 6;
 }
 
 message DocumentHistorySliceState {

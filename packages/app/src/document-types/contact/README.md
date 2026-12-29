@@ -133,14 +133,17 @@ compatibility shim, migration, or reset follows from these contracts.
 Each address's details show the last-editor attribution for its current cells,
 plus created/updated metadata. The
 [row-writer resolver](../../stores/documents/useDocumentRowWriters.ts) resolves
-Loro peers against the server's signed-upload attribution. The details never
-repeat the user ID in the row, which any writer of the contact can set. They show
-only the time while the writer is not known yet: offline, signed out, with
-truncated attribution, or before a change is sent and its attribution is read.
-They say that the writer is not verified only when the server has the whole
-contact and still nothing, or something ambiguous, stands for the writer. Only
-while the server has no copy of the contact does an address that names the reader
-show as their own.
+Loro peers against the local SQLite verified attribution ledger
+(`document_verified_attribution`) served by Rust ViewModel slices, plus this
+signed-in device's uncommitted own-peer edits. The details never repeat the
+user ID in the row, which any writer of the contact can set. They show only the
+time while the writer is not known yet: while the slice is loading or lagging
+behind a synced version, before a change is sent and settled, or for pre-v36
+baseline peers whose history predated the local ledger. They say that the
+writer is not verified only when the server has the whole contact, the slice
+matches that version, and still nothing—or something ambiguous—stands for the
+writer. Only while the server has no copy of the contact does an address that
+names the reader show as their own without a verified ledger entry.
 
 This identifies signed uploaders, not proof of who originally typed a value.
 Peer-based cell attribution is less precise than operation-counter-based text

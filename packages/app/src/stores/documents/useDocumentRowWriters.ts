@@ -1,3 +1,4 @@
+import { versionVectorsEqual } from "@tearleads/app-domain/utils/versionVector";
 import type {
   DocumentPeerWriterAttribution,
   DocumentVerifiedAttributionSpan,
@@ -38,16 +39,31 @@ export type RowWriterResolver = (
   claimedUserId?: string,
 ) => RowWriter;
 
+function sameVersionVector(
+  left: string | null | undefined,
+  right: string | null | undefined,
+): boolean {
+  if (left == null || right == null) return false;
+  try {
+    return versionVectorsEqual(left, right);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Builds a peer -> writer resolver from Rust's canonical `peerWriters` map
  * (computed from `document_verified_attribution` + own-peer `local_uncommitted`
  * spans). A peer whose ops span conflicting signing identities is omitted by
  * Rust `writer_by_peer_id` and stays fail-closed (`unproven` when synced,
- * `unknown` while syncing).
+ * `unknown` while syncing). Peers listed in `baselinePeers` come from a
+ * pre-v36 upgraded document baseline and stay `unknown` rather than falsely
+ * showing `unproven`.
  */
 export function createRowWriterResolver(
   peerWriters: DocumentPeerWriters | null,
   isComplete: boolean,
+  baselinePeers?: ReadonlySet<string> | null,
 ): RowWriterResolver {
   if (peerWriters === null) {
     return () => UNKNOWN_WRITER;
@@ -55,9 +71,13 @@ export function createRowWriterResolver(
   const withoutWriter = isComplete ? UNPROVEN_WRITER : UNKNOWN_WRITER;
   return (peer) => {
     const writer = peer !== null ? peerWriters[peer] : undefined;
-    return writer
-      ? { status: "proven", userId: writer.writerUserId }
-      : withoutWriter;
+    if (writer) {
+      return { status: "proven", userId: writer.writerUserId };
+    }
+    if (peer !== null && baselinePeers?.has(peer)) {
+      return UNKNOWN_WRITER;
+    }
+    return withoutWriter;
   };
 }
 
@@ -112,7 +132,8 @@ export function useDocumentRowWriters(enabled: boolean): RowWriterResolver {
 /**
  * Reads the open document's verified attribution spans (plus own-peer
  * `local_uncommitted` spans) from the Rust `"document-session"` slice. Returns
- * `null` while the slice is loading or unavailable, or an array once settled.
+ * `null` while the slice is loading, or a settled array once ready, errored,
+ * disabled, or without an engine.
  */
 export function useDocumentAttributionSpans(
   enabled: boolean,
@@ -123,8 +144,10 @@ export function useDocumentAttributionSpans(
     localId,
     engineSlice ?? undefined,
   );
-  if (!enabled) return NO_SPANS;
-  if (slice?.status !== "ready") return null;
+  if (!enabled || slice === null || slice.status === "error") {
+    return NO_SPANS;
+  }
+  if (slice.status !== "ready") return null;
   return slice.state.attributionSpans;
 }
 
@@ -147,17 +170,34 @@ export function useRowWritersForDocument({
   readonly serverCopy: ServerCopy;
 }): RowWriterResolver {
   const slice = useResolvedAttributionSlice(enabled, localId, engineSlice);
-  const peerWriters =
-    enabled && slice?.status === "ready" ? slice.state.peerWriters : null;
   const unsent = serverCopy.status === "none";
-  const isComplete = completeVersionOf(serverCopy) !== null;
+  const completeVersion = completeVersionOf(serverCopy);
+  const sliceReady = enabled && slice?.status === "ready";
+  const sliceVersion = sliceReady
+    ? (slice.state.document?.versionVector ?? null)
+    : null;
+  const isComplete =
+    completeVersion !== null &&
+    sameVersionVector(sliceVersion, completeVersion);
+  const sliceStaleForComplete = completeVersion !== null && !isComplete;
+  const peerWriters =
+    sliceReady && !sliceStaleForComplete ? slice.state.peerWriters : null;
+  const baselinePeers = useMemo(
+    () =>
+      sliceReady &&
+      !sliceStaleForComplete &&
+      slice.state.attributionBaselinePeers.length > 0
+        ? new Set(slice.state.attributionBaselinePeers)
+        : null,
+    [slice, sliceReady, sliceStaleForComplete],
+  );
   return useMemo(
     () =>
       !enabled
         ? () => UNKNOWN_WRITER
         : unsent
           ? createUnsentRowWriterResolver(currentAuthorId, peerWriters)
-          : createRowWriterResolver(peerWriters, isComplete),
-    [currentAuthorId, enabled, isComplete, peerWriters, unsent],
+          : createRowWriterResolver(peerWriters, isComplete, baselinePeers),
+    [baselinePeers, currentAuthorId, enabled, isComplete, peerWriters, unsent],
   );
 }

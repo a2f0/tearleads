@@ -142,9 +142,9 @@ export type DocumentRowData = Message<"tearleads.engine.v1.DocumentRowData"> & {
   updatedAt?: string | undefined;
 
   /**
-   * Loro peer ids, in decimal as in `DocumentAttributionInterval`. The signed
-   * intervals say whose a peer is. `created_by` and `updated_by` are only what
-   * the writing device said.
+   * Loro peer ids, in decimal as in `DocumentVerifiedAttributionSpan`. The
+   * verified spans say whose a peer is. `created_by` and `updated_by` are only
+   * what the writing device said.
    *
    * @generated from field: optional string created_by_peer = 7;
    */

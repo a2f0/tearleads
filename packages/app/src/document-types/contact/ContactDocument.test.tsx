@@ -18,6 +18,7 @@ import {
 } from "@testing-library/react";
 import {
   contactRow,
+  contactSessionSlice,
   documentFixture,
 } from "../../../test/helpers/contactDocumentFixture";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
@@ -375,37 +376,23 @@ test("Explorer resolves address attribution from Rust document-session slice pee
   context.runtime.auth.isAuthenticated = true;
   context.runtime.state.online = true;
   const fixture = documentFixture();
-  fixture.publish({
-    rows: [
-      {
-        ...contactRow("home-id", {
-          recordType: "postalAddress",
-          street: "Explorer street",
-        }),
-        // No verified peer entry covers peer 9, and only the row itself names a writer.
-        fieldEditors: { locality: "9", street: "7" },
-        createdAt: "2026-01-01T10:00:00Z",
-        createdByPeer: "7",
-        updatedAt: "2026-01-02T10:00:00Z",
-        updatedByPeer: "9",
-      },
-    ],
-  });
-  const engineSlice: EngineSliceView<"document-session"> = {
-    error: null,
-    revision: 1,
-    slice: "document-session",
-    state: {
-      attributionSpans: [],
-      containerIds: [],
-      document: null,
-      localId: "contact",
-      peerWriters: {
-        "7": { writerKeyFingerprint: "fingerprint", writerUserId: "uploader" },
-      },
-    },
-    status: "ready",
+  const row = {
+    ...contactRow("home-id", {
+      recordType: "postalAddress",
+      street: "Explorer street",
+    }),
+    // No verified peer entry covers peer 9, and only the row itself names a writer.
+    fieldEditors: { locality: "9", street: "7" },
+    createdAt: "2026-01-01T10:00:00Z",
+    createdByPeer: "7",
+    updatedAt: "2026-01-02T10:00:00Z",
+    updatedByPeer: "9",
   };
+  fixture.publish({ rows: [row] });
+  const engineSlice = contactSessionSlice(
+    { "7": { writerKeyFingerprint: "fingerprint", writerUserId: "uploader" } },
+    [row],
+  );
   const view = render(documentTree(fixture.store, false, false, engineSlice));
   fireEvent.click(view.getByRole("button", { name: "Details / attribution" }));
   const detail = within(

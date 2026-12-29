@@ -91,6 +91,7 @@ export interface EngineDocumentSessionSliceState {
   readonly containerIds: ReadonlyArray<string>;
   readonly attributionSpans: ReadonlyArray<EngineDocumentVerifiedAttributionSpan>;
   readonly peerWriters: Readonly<Record<string, EnginePeerWriterAttribution>>;
+  readonly attributionBaselinePeers: ReadonlyArray<string>;
 }
 
 export interface EngineDocumentHistorySliceParams {
