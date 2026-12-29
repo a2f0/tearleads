@@ -339,13 +339,17 @@ fn converted_transparency_sync_errors_do_not_trigger_duplicate_or_false_incident
     assert_eq!(list_security_incidents(&mut db, 10).unwrap(), []);
 
     // A SecurityViolation whose initial durable incident write Failed MUST
-    // preserve the Failed outcome and remain retryable via keying_incident_code.
+    // preserve the full TransparencyIncidentReport (log_id + evidence_hashes)
+    // and remain retryable via keying_incident_code / record_keying_security_incident.
+    let mut failed_evidence = StringMap::new();
+    let _ = failed_evidence.insert("logId".to_owned(), GLOBAL_LOG.to_owned());
+    let _ = failed_evidence.insert("candidateSeenTreeSize".to_owned(), "1".to_owned());
     let failed_err = TransparencyEnforcementError::SecurityViolation {
         refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
         incident: Box::new(TransparencyIncidentReport {
             log_id: GLOBAL_LOG.to_owned(),
             code: KeyingVerificationCode::Rollback,
-            evidence_hashes: StringMap::new(),
+            evidence_hashes: failed_evidence.clone(),
             incident_recording: IncidentRecordingOutcome::Failed("sqlite busy".to_owned()),
         }),
     }
@@ -355,17 +359,24 @@ fn converted_transparency_sync_errors_do_not_trigger_duplicate_or_false_incident
         &mut db,
         Some("https://api.tearleads.test"),
         "sync.test",
-        "unknown",
-        Some(GLOBAL_LOG),
+        "container",
+        Some("caller-obj-ignored"),
         None,
         &failed_err,
         "2026-12-29T12:00:00.000Z",
     );
-    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 1);
+    let retried = list_security_incidents(&mut db, 10).unwrap();
+    assert_eq!(retried.len(), 1);
+    assert_eq!(retried[0].object_kind, "unknown");
+    assert_eq!(retried[0].object_id.as_deref(), Some(GLOBAL_LOG));
+    let parsed_ev: serde_json::Value =
+        serde_json::from_str(&retried[0].evidence_hashes_json).unwrap();
+    assert_eq!(parsed_ev["logId"], GLOBAL_LOG);
+    assert_eq!(parsed_ev["candidateSeenTreeSize"], "1");
 }
 
-struct FailRollbackStorage<'a, S: StoragePort> {
-    inner: &'a mut S,
+pub(crate) struct FailRollbackStorage<'a, S: StoragePort> {
+    pub(crate) inner: &'a mut S,
 }
 
 impl<S: StoragePort> StoragePort for FailRollbackStorage<'_, S> {

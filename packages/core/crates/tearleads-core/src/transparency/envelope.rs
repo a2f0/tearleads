@@ -15,7 +15,7 @@ pub use super::envelope_consistency::{
     verify_bridge_consistency, verify_checkpoint_pair_consistency,
 };
 use super::envelope_parse::{LogProofBundle, TransparencyProofEnvelope};
-use super::envelope_routing::collect_envelope_routing;
+use super::envelope_routing::{check_duplicate_bundle_equivocation, collect_envelope_routing};
 pub use super::envelope_types::{
     ExpectedLogPinAnchor, TransparencyPinAnchor, TransparencyProofError,
     TransparencyProofFailureKind, TransparencyVerificationPolicy, VerifiedLeafInclusion,
@@ -135,7 +135,10 @@ fn verify_bundle_consistency_proofs(
     expected_wit: Option<&C2spCheckpointNote>,
 ) -> Result<(), TransparencyProofError> {
     let lid = trusted_log.log_id.clone();
-    let map_parse = |err| TransparencyProofError::from_refusal(Some(lid.clone()), err);
+    let map_parse = |err| {
+        TransparencyProofError::from_refusal(Some(lid.clone()), err)
+            .with_witnessed_authenticated(true)
+    };
     let wit_nodes = parse_digest_slice(
         &bundle.witness_consistency_proof,
         MAX_CONSISTENCY_PROOF_LEN,
@@ -339,11 +342,23 @@ pub fn verify_transparency_proof_envelope_detailed(
     let mut verified_bundles = BTreeMap::new();
     let mut leaf_results: Vec<Option<VerifiedLeafInclusion>> = vec![None; required_leaves.len()];
     let mut first_violation: Option<TransparencyProofError> = None;
+    let mut dup_seen_notes: BTreeMap<&str, Vec<C2spCheckpointNote>> = BTreeMap::new();
 
     for (bundle_idx, log_id, bundle) in routing.bundles {
         let trusted_log = manifest
             .resolve_trusted_log(log_id)
             .map_err(|err| TransparencyProofError::from_refusal(Some(log_id.to_owned()), err))?;
+        if routing.duplicate_logs.contains(log_id)
+            && first_violation.is_none()
+            && let Err(violation) = check_duplicate_bundle_equivocation(
+                trusted_log,
+                bundle,
+                dup_seen_notes.entry(log_id).or_default(),
+                bundle_idx,
+            )
+        {
+            first_violation = Some(violation);
+        }
         let Some(expected) = expected_pins.get(log_id) else {
             if first_other.is_none() {
                 first_other = Some(

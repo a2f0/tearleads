@@ -62,12 +62,20 @@ const OWN_EDIT: Edit = Edit {
 
 /// An account as `GET /auth/user-identity/{userId}` answers for it.
 fn identity_response(account: &UserActor) -> Value {
+    let pop = crate::sync::user_identity_step::test_signed_root_identity_pop(
+        "https://api.example",
+        &account.author.signer_user_id,
+        &account.author.signer_public_key,
+        &account.author.signer_secret_key,
+        &account.target.public_key,
+    );
     json!({
         "userId": account.author.signer_user_id,
         "signingPublicKey": encode_canonical_base64(&account.author.signer_public_key),
         "signingKeyFingerprint": account.author.signer_key_fingerprint(),
         "encapsulationPublicKey": encode_canonical_base64(&account.target.public_key),
         "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&account.target.public_key)),
+        "rootIdentityPop": pop,
     })
 }
 

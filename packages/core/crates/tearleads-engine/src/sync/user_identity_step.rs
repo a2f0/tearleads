@@ -16,14 +16,14 @@ use super::verified_read::{
 };
 use super::{SyncError, artifact_from_json, validate_path_segment};
 
-/// Verifies an optional `rootIdentityPop` statement returned by
+/// Verifies the required `rootIdentityPop` statement returned by
 /// `GET /auth/user-identity/:userId` against the verified root public keys,
 /// `api_origin`, and `user_id`.
 ///
-/// Absent `rootIdentityPop` is allowed during Gate 2 -> Gate 3 rollout; when
-/// the field is present (including `null` or non-object shapes), it is
-/// verified fail-closed.
-pub(super) fn verify_optional_root_identity_pop(
+/// Refuses fail-closed on missing, `null`, non-object, mismatched, or invalid
+/// `rootIdentityPop` statements so a dishonest server cannot strip the proof of
+/// possession and substitute an attacker's encapsulation key.
+pub(super) fn verify_required_root_identity_pop(
     api_origin: &str,
     user_id: &str,
     signing_pk: &[u8],
@@ -31,7 +31,10 @@ pub(super) fn verify_optional_root_identity_pop(
     resp: &Value,
 ) -> Result<(), SyncError> {
     let Some(pop_val) = resp.get("rootIdentityPop") else {
-        return Ok(());
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::MissingDependency,
+            "user-identity response missing required rootIdentityPop",
+        )));
     };
     if !pop_val.is_object() {
         return Err(SyncError::Keying(KeyingRefusal::verification(
@@ -48,6 +51,64 @@ pub(super) fn verify_optional_root_identity_pop(
         Some(user_id),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn test_signed_root_identity_pop(
+    api_origin: &str,
+    user_id: &str,
+    signing_pub: &[u8],
+    signing_secret: &[u8],
+    enc_pk: &[u8],
+) -> Value {
+    let unsigned = tearleads_core::transparency::UnsignedRootIdentityPop::from_root_keys(
+        user_id,
+        api_origin,
+        signing_pub,
+        enc_pk,
+        "2026-04-07T00:00:00.000Z",
+    )
+    .expect("valid test root_identity_pop inputs");
+    let signed =
+        tearleads_core::transparency::sign_root_identity_pop(unsigned, signing_secret, &[], true)
+            .expect("sign test root_identity_pop");
+    serde_json::from_str(&signed.to_canonical_json().expect("canonical pop json"))
+        .expect("parse test root_identity_pop json")
+}
+
+#[cfg(test)]
+pub(crate) fn test_signed_user_identity_json(
+    api_origin: &str,
+    user_id: &str,
+    signing_pub: &[u8],
+    signing_secret: &[u8],
+    enc_pk: &[u8],
+) -> Value {
+    let pop =
+        test_signed_root_identity_pop(api_origin, user_id, signing_pub, signing_secret, enc_pk);
+    serde_json::json!({
+        "userId": user_id,
+        "signingPublicKey": tearleads_core::keying::base64::encode_canonical_base64(signing_pub),
+        "signingKeyFingerprint": crate::sync::hex_lower(&tearleads_core::hash::sha256_bytes(signing_pub)),
+        "encapsulationPublicKey": tearleads_core::keying::base64::encode_canonical_base64(enc_pk),
+        "encapsulationKeyFingerprint": crate::sync::hex_lower(&tearleads_core::hash::sha256_bytes(enc_pk)),
+        "rootIdentityPop": pop,
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn test_signed_root_identity_json(
+    api_origin: &str,
+    user_id: &str,
+    root: &crate::auth::device_enrollment::RootKeyMaterial,
+) -> Value {
+    test_signed_user_identity_json(
+        api_origin,
+        user_id,
+        &root.signing_public_key,
+        &root.signing_secret_key,
+        &root.recovery_public_key,
+    )
 }
 
 /// Fetches, checks, and pins one user's root identity.

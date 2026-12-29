@@ -37,6 +37,7 @@ use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::user_identity_step::test_signed_root_identity_json;
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -265,9 +266,7 @@ impl RosterUser {
     }
 
     pub(crate) fn identity_response(&self) -> Value {
-        let (sp, sf, ep, ef) = self.root_key_strings();
-        json!({ "userId": self.user_id, "signingPublicKey": sp, "signingKeyFingerprint": sf,
-                "encapsulationPublicKey": ep, "encapsulationKeyFingerprint": ef })
+        test_signed_root_identity_json(ORIGIN, self.user_id, &self.root)
     }
 
     pub(crate) fn pin(&self, provenance: IdentityPinProvenance) -> TrustedUserIdentityPin {

@@ -40,7 +40,7 @@ fn insert_anchor_evidence(
 fn build_violation_evidence(
     ctx: &TransparencyEnforcementContext<'_>,
     log_id: &str,
-    durable_pin: Result<Option<&TransparencyLogPin>, ()>,
+    durable_pin: Result<Option<&TransparencyLogPin>, &'static str>,
     witnessed_authenticated: bool,
     bundle_index: Option<usize>,
 ) -> StringMap<String> {
@@ -88,11 +88,8 @@ fn build_violation_evidence(
             }
         }
         Ok(None) => {}
-        Err(()) => {
-            let _ = evidence.insert(
-                "durablePinReadStatus".to_owned(),
-                "corrupt_or_unreadable".to_owned(),
-            );
+        Err(status_token) => {
+            let _ = evidence.insert("durablePinReadStatus".to_owned(), status_token.to_owned());
         }
     }
     let offending_bundle = bundle_index
@@ -155,7 +152,7 @@ pub(super) fn record_security_violation<S: StoragePort + ?Sized>(
     let durable_res = get_transparency_log_pin(storage, log_id);
     let durable_view = match &durable_res {
         Ok(pin) => Ok(pin.as_ref()),
-        Err(_) => Err(()),
+        Err(_) => Err("corrupt_or_unreadable"),
     };
     let evidence_hashes = build_violation_evidence(
         ctx,
@@ -193,6 +190,30 @@ pub(super) fn record_security_violation<S: StoragePort + ?Sized>(
             code,
             evidence_hashes,
             incident_recording,
+        }),
+    }
+}
+
+/// Constructs a fail-closed [`TransparencyEnforcementError::SecurityViolation`]
+/// without writing to SQLite when savepoint rollback aborted the outer
+/// transaction, preserving the full evidence and `Failed(rollback_error)`
+/// recording outcome for out-of-band retry.
+pub(super) fn security_violation_without_write(
+    ctx: &TransparencyEnforcementContext<'_>,
+    log_id: &str,
+    refusal: KeyingRefusal,
+    rollback_error: String,
+) -> TransparencyEnforcementError {
+    let evidence_hashes =
+        build_violation_evidence(ctx, log_id, Err("savepoint_rollback_aborted"), true, None);
+    let code = verification_code(&refusal);
+    TransparencyEnforcementError::SecurityViolation {
+        refusal,
+        incident: Box::new(TransparencyIncidentReport {
+            log_id: log_id.to_owned(),
+            code,
+            evidence_hashes,
+            incident_recording: IncidentRecordingOutcome::Failed(rollback_error),
         }),
     }
 }

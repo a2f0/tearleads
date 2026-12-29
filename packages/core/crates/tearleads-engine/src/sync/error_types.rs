@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::KeyingRefusal;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use thiserror::Error;
 
 use super::SyncError;
@@ -82,14 +82,29 @@ pub struct BlobExceedsHydrationLimitError {
     pub limit_bytes: u64,
 }
 
+/// Durable `security_incidents` audit record emitted when a transparency
+/// rollback, equivocation, or consistency violation fails closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransparencyIncidentReport {
+    /// Offending `logId`.
+    pub log_id: String,
+    /// Keying verification refusal code (`rollback`, `equivocation`, etc.).
+    pub code: KeyingVerificationCode,
+    /// Canonical evidence hash entries persisted with the incident.
+    pub evidence_hashes: StringMap<String>,
+    /// Durability status of the `security_incidents` write.
+    pub incident_recording: IncidentRecordingOutcome,
+}
+
 /// Boxed payload for [`SyncError::TransparencySecurityViolation`](super::SyncError::TransparencySecurityViolation).
 #[derive(Debug, Error)]
-#[error("transparency security violation: {refusal}")]
+#[error("transparency security violation on {log_id}: {refusal}", log_id = .incident.log_id)]
 pub struct TransparencySecurityViolationError {
     /// Underlying keying verification refusal (`rollback`, `equivocation`, etc.).
     pub refusal: KeyingRefusal,
-    /// Durability outcome of the transparency `security_incidents` write.
-    pub incident_recording: IncidentRecordingOutcome,
+    /// Full incident report (`log_id`, `evidence_hashes`, and recording outcome)
+    /// preserved so failed durable writes can be retried with full evidence.
+    pub incident: TransparencyIncidentReport,
 }
 
 impl SyncError {

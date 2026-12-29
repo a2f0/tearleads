@@ -212,12 +212,20 @@ fn build_served_peer_target(
             .unwrap(),
     )
     .unwrap();
+    let pop = crate::tests_http_slot_races::test_root_identity_pop(
+        "https://api.example",
+        user_id,
+        &verify_key,
+        &root.signing_secret_key,
+        &encap_key,
+    );
     let identity = json!({
         "userId": user_id,
         "signingPublicKey": encode_canonical_base64(&verify_key),
         "signingKeyFingerprint": hex_lower(&sha256_bytes(&verify_key)),
         "encapsulationPublicKey": encode_canonical_base64(&encap_key),
         "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&encap_key)),
+        "rootIdentityPop": pop,
     });
     let devices = json!({
         "head": {

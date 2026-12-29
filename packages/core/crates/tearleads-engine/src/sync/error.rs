@@ -19,7 +19,8 @@ pub use error_types::PaymentRequiredError;
 pub(crate) use error_types::run_best_effort_savepoint;
 pub use error_types::{
     BlobExceedsHydrationLimitError, HttpStatusError, PreparationExhaustedError,
-    SessionActorChangedError, TransparencySecurityViolationError, TwoFactorRequiredError,
+    SessionActorChangedError, TransparencyIncidentReport, TransparencySecurityViolationError,
+    TwoFactorRequiredError,
 };
 
 #[path = "http_error.rs"]

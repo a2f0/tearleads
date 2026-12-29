@@ -432,6 +432,30 @@ fn multi_log_envelope_surfaces_security_violation_over_harmless_failure_in_other
     .unwrap_err();
     assert_eq!(err2.log_id.as_deref(), Some(GLOBAL_LOG));
     assert_eq!(err2.kind, TransparencyProofFailureKind::Rollback);
+
+    // Case 3: duplicate logId bundles where EACH bundle is self-consistent and
+    // validly signed at the SAME treeSize above the pin (size 2 vs pin 0) but
+    // the two bundles disagree on mapRoot MUST surface Equivocation instead of
+    // harmless DuplicateEntry!
+    let mut dup_fork = global_fx.build_bundle((2, 2), (0, 0), 1_050, &[], 2);
+    let forked_map = Some(encode_lower_hex(&[0xdd; 32]));
+    dup_fork.current_checkpoint = global_fx.checkpoint_at(2, forked_map.clone(), None);
+    dup_fork.witnessed_checkpoint = global_fx.checkpoint_at(2, forked_map, Some(1_050));
+    let dup_ok = global_fx.build_bundle((2, 2), (0, 0), 1_050, &[], 2);
+    let err3 = verify_transparency_proof_envelope_detailed(
+        &manifest,
+        &unpinned_map(&[GLOBAL_LOG]),
+        &TransparencyProofEnvelope {
+            logs: vec![dup_ok, dup_fork],
+        },
+        &[],
+        &[],
+        TransparencyVerificationPolicy::default(),
+        1_100,
+    )
+    .unwrap_err();
+    assert_eq!(err3.log_id.as_deref(), Some(GLOBAL_LOG));
+    assert_eq!(err3.kind, TransparencyProofFailureKind::Equivocation);
 }
 
 #[test]

@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::transparency_pins::{ExpectedTransparencyPin, TransparencyLogPin};
-use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::keying::KeyingRefusal;
 use tearleads_core::transparency::{
     ExpectedLogPinAnchor, KnownLogCheckpoint, TransparencyFreshnessStatus, TransparencyLeaf,
     TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
@@ -14,8 +13,8 @@ use tearleads_core::transparency::{
 };
 use thiserror::Error;
 
-use crate::backup::IncidentRecordingOutcome;
 use crate::sync::SyncError;
+pub use crate::sync::error::TransparencyIncidentReport;
 use crate::sync::error::TransparencySecurityViolationError;
 
 /// Scope whose authoritative `logId` pin should be captured before an online
@@ -155,20 +154,6 @@ pub enum TransparencyEnforcementOutcome<T> {
     },
 }
 
-/// Durable `security_incidents` audit record emitted when a transparency
-/// rollback, equivocation, or consistency violation fails closed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TransparencyIncidentReport {
-    /// Offending `logId`.
-    pub log_id: String,
-    /// Keying verification refusal code (`rollback`, `equivocation`, etc.).
-    pub code: KeyingVerificationCode,
-    /// Canonical evidence hash entries persisted with the incident.
-    pub evidence_hashes: StringMap<String>,
-    /// Durability status of the `security_incidents` write.
-    pub incident_recording: IncidentRecordingOutcome,
-}
-
 /// Structured fail-closed error returned by engine transparency enforcement.
 #[derive(Debug, Error)]
 pub enum TransparencyEnforcementError {
@@ -204,7 +189,7 @@ pub enum TransparencyEnforcementError {
     /// `ConcurrentPinAdvance`.
     #[error("transparency logId was not captured before request: {log_id}")]
     UncapturedLog {
-        /// Pinned `logId` missing from `captured.expected_pins`.
+        /// Pinned `logId` missing from `captured`.
         log_id: String,
     },
     /// Non-security-incident verification refusal (invalid shape, bad
@@ -223,11 +208,12 @@ pub enum TransparencyEnforcementError {
 
 impl TransparencyEnforcementError {
     /// Converts this error into a [`SyncError`] for sync/auth callers while
-    /// preserving incident-recording semantics for
+    /// preserving the full [`TransparencyIncidentReport`] for
     /// `record_keying_security_incident`:
     /// - `SecurityViolation` maps to `TransparencySecurityViolation` carrying
-    ///   `incident.incident_recording` (skipped on `Recorded`/`NotRetained`,
-    ///   retried only when `Failed`);
+    ///   `incident` (`log_id`, `evidence_hashes`, and `incident_recording`;
+    ///   skipped on `Recorded`/`NotRetained`, retried with full evidence only
+    ///   when `Failed`);
     /// - `FreshnessExpired` maps to `TransparencyWitnessFreshnessExpired`
     ///   (transient availability outage, never a security incident);
     /// - `Refused` maps to `TransparencyProofRefused` (non-violation refusal).
@@ -238,7 +224,7 @@ impl TransparencyEnforcementError {
                 SyncError::TransparencySecurityViolation(Box::new(
                     TransparencySecurityViolationError {
                         refusal,
-                        incident_recording: incident.incident_recording,
+                        incident: *incident,
                     },
                 ))
             }

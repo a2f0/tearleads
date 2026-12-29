@@ -47,20 +47,42 @@ pub(super) fn introduce(
     request: &HttpRequest,
 ) -> Option<HttpResponse> {
     if asks_who(request) {
-        let identity = identity(person.user_id, &person.root_sign_pk, &person.root_rec_pk);
+        let origin = request
+            .url
+            .split("/auth/user-identity/")
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(ORIGIN);
+        let identity = identity(
+            origin,
+            person.user_id,
+            &person.root_sign_pk,
+            &person.root_sign_priv,
+            &person.root_rec_pk,
+        );
         return Some(json_resp(200, &identity));
     }
     answer(person, false, request)
 }
 
 /// The identity of `user_id`, as the server sends it.
-pub(super) fn identity(user_id: &str, signing: &[u8], recovery: &[u8]) -> Value {
+pub(super) fn identity(
+    origin: &str,
+    user_id: &str,
+    signing: &[u8],
+    signing_sk: &[u8],
+    recovery: &[u8],
+) -> Value {
+    let pop = crate::sync::user_identity_step::test_signed_root_identity_pop(
+        origin, user_id, signing, signing_sk, recovery,
+    );
     json!({
         "userId": user_id,
         "signingPublicKey": encode_canonical_base64(signing),
         "signingKeyFingerprint": hex_lower(&sha256_bytes(signing)),
         "encapsulationPublicKey": encode_canonical_base64(recovery),
         "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(recovery)),
+        "rootIdentityPop": pop,
     })
 }
 
@@ -68,8 +90,15 @@ pub(super) fn identity(user_id: &str, signing: &[u8], recovery: &[u8]) -> Value 
 pub(super) fn introduce_signer(person: &UserActor, request: &HttpRequest) -> Option<HttpResponse> {
     let id = &person.author.signer_user_id;
     if request.url.ends_with(&format!("/auth/user-identity/{id}")) {
-        let (signing, recovery) = (&person.author.signer_public_key, &person.target.public_key);
-        return Some(json_resp(200, &identity(id, signing, recovery)));
+        let (signing, signing_sk, recovery) = (
+            &person.author.signer_public_key,
+            &person.author.signer_secret_key,
+            &person.target.public_key,
+        );
+        return Some(json_resp(
+            200,
+            &identity(ORIGIN, id, signing, signing_sk, recovery),
+        ));
     }
     let devices = request.url.contains(&format!("/auth/device-states/{id}"));
     devices.then(|| json_resp(404, &json!({ "error": "User not found" })))

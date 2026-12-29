@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::transparency_pins::{
     ExpectedTransparencyPin, TransparencyLogPin, TransparencyLogPinAdvance,
-    VerifiedCandidateWitnessed, advance_transparency_log_pin_cas, get_transparency_log_pin,
+    VerifiedCandidateWitnessed, advance_transparency_log_pin_cas_in_tx, get_transparency_log_pin,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
@@ -17,7 +17,7 @@ use tearleads_core::transparency::{
     verify_transparency_proof_envelope_detailed,
 };
 
-use super::incidents::record_security_violation;
+use super::incidents::{record_security_violation, security_violation_without_write};
 use super::types::{
     CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
     TransparencyEnforcementOutcome, TransparencyLogScope, VerifiedTransparencyEnforcement,
@@ -129,6 +129,11 @@ enum SavepointOutcome<T> {
     Committed(VerifiedTransparencyEnforcement, T),
     Concurrent(Vec<String>),
     SecurityViolation(String, KeyingRefusal),
+    SecurityViolationRollbackAborted {
+        log_id: String,
+        refusal: KeyingRefusal,
+        rollback_error: String,
+    },
     FreshnessExpired {
         log_id: String,
         effective_lag_seconds: u64,
@@ -162,7 +167,7 @@ fn advance_single_log_pin<S: StoragePort + ?Sized>(
         now_unix_seconds: ctx.now_unix_seconds,
         updated_at: ctx.now_iso,
     };
-    match advance_transparency_log_pin_cas(tx, &advance) {
+    match advance_transparency_log_pin_cas_in_tx(tx, &advance) {
         Ok(pin) => {
             let freshness = evaluate_transparency_freshness(
                 bundle.verified_quorum.quorum_cosignature_age_seconds,
@@ -277,7 +282,16 @@ where
 
     match sp_res {
         Ok(outcome) => Ok(outcome),
-        Err(repo_err) if repo_err.aborts_outer_transaction() => Err(repo_err),
+        Err(repo_err) if repo_err.aborts_outer_transaction() => match carry {
+            Some(SavepointOutcome::SecurityViolation(log_id, refusal)) => {
+                Ok(SavepointOutcome::SecurityViolationRollbackAborted {
+                    log_id,
+                    refusal,
+                    rollback_error: repo_err.to_string(),
+                })
+            }
+            _ => Err(repo_err),
+        },
         Err(repo_err) => match carry {
             Some(abort) => Ok(abort),
             None => Err(repo_err),
@@ -360,6 +374,16 @@ where
         }
         SavepointOutcome::SecurityViolation(log_id, refusal) => Err(record_security_violation(
             storage, ctx, &log_id, refusal, true, None,
+        )),
+        SavepointOutcome::SecurityViolationRollbackAborted {
+            log_id,
+            refusal,
+            rollback_error,
+        } => Err(security_violation_without_write(
+            ctx,
+            &log_id,
+            refusal,
+            rollback_error,
         )),
         SavepointOutcome::FreshnessExpired {
             log_id,

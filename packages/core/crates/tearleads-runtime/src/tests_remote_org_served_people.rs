@@ -107,12 +107,20 @@ impl TestKeys {
 
     /// These keys as those of `user_id`.
     pub(crate) fn identity(&self, user_id: &str) -> Value {
+        let pop = crate::tests_http_slot_races::test_root_identity_pop(
+            "https://api.example",
+            user_id,
+            &self.verify_key,
+            &self.sign_key,
+            &self.recovery_key,
+        );
         json!({
             "userId": user_id,
             "signingPublicKey": encode_canonical_base64(&self.verify_key),
             "signingKeyFingerprint": self.signing_fp,
             "encapsulationPublicKey": encode_canonical_base64(&self.recovery_key),
             "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&self.recovery_key)),
+            "rootIdentityPop": pop,
         })
     }
 }

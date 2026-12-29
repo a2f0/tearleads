@@ -194,6 +194,29 @@ impl Device {
         self.serve();
     }
 
+    fn identity_json(&self, asked: &str) -> Value {
+        let of = if asked == USER_ID {
+            &self.actor
+        } else {
+            &self.stranger
+        };
+        let pop = crate::tests_http_slot_races::test_root_identity_pop(
+            "https://api.example",
+            asked,
+            &of.author.signer_public_key,
+            &of.author.signer_secret_key,
+            &of.target.public_key,
+        );
+        json!({
+            "userId": asked,
+            "signingPublicKey": encode_canonical_base64(&of.author.signer_public_key),
+            "signingKeyFingerprint": of.signer_fp,
+            "encapsulationPublicKey": encode_canonical_base64(&of.target.public_key),
+            "encapsulationKeyFingerprint": of.target.key_fingerprint,
+            "rootIdentityPop": pop,
+        })
+    }
+
     fn answer(&self, path: &str, body: &Value) -> (u16, Value) {
         for (org_id, response) in &self.extra_policies {
             if path.starts_with(&format!("/principals/organization/{org_id}/policy")) {
@@ -213,19 +236,7 @@ impl Device {
                     return (503, json!({ "error": "busy" }));
                 }
             }
-            let of = if asked == USER_ID {
-                &self.actor
-            } else {
-                &self.stranger
-            };
-            let identity = json!({
-                "userId": asked,
-                "signingPublicKey": encode_canonical_base64(&of.author.signer_public_key),
-                "signingKeyFingerprint": of.signer_fp,
-                "encapsulationPublicKey": encode_canonical_base64(&of.target.public_key),
-                "encapsulationKeyFingerprint": of.target.key_fingerprint,
-            });
-            return (200, identity);
+            return (200, self.identity_json(asked));
         }
         if path.starts_with("/auth/device-states/") {
             if self.tamper_stranger_devices && path.contains(STRANGER) {

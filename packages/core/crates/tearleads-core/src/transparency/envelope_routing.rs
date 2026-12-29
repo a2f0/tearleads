@@ -3,14 +3,61 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::c2sp::C2spCheckpointNote;
+use super::checkpoint::check_checkpoint_pair_equivocation;
 use super::envelope_parse::{LogProofBundle, MAX_ENVELOPE_LOGS, TransparencyProofEnvelope};
 use super::envelope_types::TransparencyProofError;
 use super::leaf::TransparencyLeaf;
-use super::manifest::TransparencyTrustManifest;
+use super::manifest::{TransparencyTrustManifest, TrustedTransparencyLog};
 use crate::keying::{KeyingRefusal, KeyingVerificationCode};
+
+pub(super) fn check_duplicate_bundle_equivocation(
+    trusted_log: &TrustedTransparencyLog,
+    bundle: &LogProofBundle,
+    seen_notes: &mut Vec<C2spCheckpointNote>,
+    bundle_idx: usize,
+) -> Result<(), TransparencyProofError> {
+    let cur_opt = trusted_log
+        .verify_signed_checkpoint(&bundle.current_checkpoint)
+        .ok();
+    if let Some(ref cur) = cur_opt {
+        for prev in seen_notes.iter() {
+            if let Err(err) = check_checkpoint_pair_equivocation(prev, cur) {
+                return Err(TransparencyProofError::from_refusal(
+                    Some(trusted_log.log_id.clone()),
+                    err,
+                )
+                .with_bundle_index(bundle_idx));
+            }
+        }
+    }
+    let wit_opt = trusted_log
+        .verify_signed_checkpoint(&bundle.witnessed_checkpoint)
+        .ok();
+    if let Some(ref wit) = wit_opt {
+        for prev in seen_notes.iter() {
+            if let Err(err) = check_checkpoint_pair_equivocation(prev, wit) {
+                return Err(TransparencyProofError::from_refusal(
+                    Some(trusted_log.log_id.clone()),
+                    err,
+                )
+                .with_witnessed_authenticated(true)
+                .with_bundle_index(bundle_idx));
+            }
+        }
+    }
+    if let Some(cur) = cur_opt {
+        seen_notes.push(cur);
+    }
+    if let Some(wit) = wit_opt {
+        seen_notes.push(wit);
+    }
+    Ok(())
+}
 
 pub(super) struct EnvelopeRouting<'a> {
     pub(super) bundles: Vec<(usize, &'a str, &'a LogProofBundle)>,
+    pub(super) duplicate_logs: BTreeSet<&'a str>,
     pub(super) leaves_by_log: BTreeMap<&'a str, Vec<(usize, &'a TransparencyLeaf)>>,
     pub(super) first_routing_error: Option<TransparencyProofError>,
 }
@@ -32,22 +79,26 @@ pub(super) fn collect_envelope_routing<'a>(
 
     let mut bundles: Vec<(usize, &str, &LogProofBundle)> = Vec::with_capacity(envelope.logs.len());
     let mut seen_logs: BTreeSet<&str> = BTreeSet::new();
+    let mut duplicate_logs: BTreeSet<&str> = BTreeSet::new();
     let mut first_routing_error: Option<TransparencyProofError> = None;
 
     for (bundle_idx, bundle) in envelope.logs.iter().enumerate() {
         match manifest.resolve_trusted_log(&bundle.log_id) {
             Ok(_) => {
-                if !seen_logs.insert(bundle.log_id.as_str()) && first_routing_error.is_none() {
-                    first_routing_error = Some(
-                        TransparencyProofError::from_refusal(
-                            Some(bundle.log_id.clone()),
-                            KeyingRefusal::verification(
-                                KeyingVerificationCode::DuplicateEntry,
-                                "transparency proof envelope contains duplicate logId bundle",
-                            ),
-                        )
-                        .with_bundle_index(bundle_idx),
-                    );
+                if !seen_logs.insert(bundle.log_id.as_str()) {
+                    let _ = duplicate_logs.insert(bundle.log_id.as_str());
+                    if first_routing_error.is_none() {
+                        first_routing_error = Some(
+                            TransparencyProofError::from_refusal(
+                                Some(bundle.log_id.clone()),
+                                KeyingRefusal::verification(
+                                    KeyingVerificationCode::DuplicateEntry,
+                                    "transparency proof envelope contains duplicate logId bundle",
+                                ),
+                            )
+                            .with_bundle_index(bundle_idx),
+                        );
+                    }
                 }
                 bundles.push((bundle_idx, bundle.log_id.as_str(), bundle));
             }
@@ -95,6 +146,7 @@ pub(super) fn collect_envelope_routing<'a>(
 
     Ok(EnvelopeRouting {
         bundles,
+        duplicate_logs,
         leaves_by_log,
         first_routing_error,
     })

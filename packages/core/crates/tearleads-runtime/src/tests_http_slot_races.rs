@@ -22,16 +22,45 @@ use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, enroll_root,
 };
 
+pub(crate) fn test_root_identity_pop(
+    origin: &str,
+    user_id: &str,
+    signing_pub: &[u8],
+    signing_secret: &[u8],
+    recovery_pk: &[u8],
+) -> Value {
+    let unsigned = tearleads_core::transparency::UnsignedRootIdentityPop::from_root_keys(
+        user_id,
+        origin,
+        signing_pub,
+        recovery_pk,
+        "2026-04-07T00:00:00.000Z",
+    )
+    .unwrap();
+    let signed =
+        tearleads_core::transparency::sign_root_identity_pop(unsigned, signing_secret, &[], true)
+            .unwrap();
+    serde_json::from_str(&signed.to_canonical_json().unwrap()).unwrap()
+}
+
 pub(crate) fn identity_answer(user_id: &str, seed: u8) -> (Value, String) {
-    let (signing, _) = ml_dsa87_keygen(&[seed; 32]).unwrap();
+    let (signing, signing_secret) = ml_dsa87_keygen(&[seed; 32]).unwrap();
     let (encapsulation, _) = ml_kem1024_keygen(&[seed; 64]).unwrap();
     let fingerprint = hex_lower(&sha256_bytes(&signing));
+    let pop = test_root_identity_pop(
+        "https://api.example",
+        user_id,
+        &signing,
+        &signing_secret,
+        &encapsulation,
+    );
     let answer = json!({
         "userId": user_id,
         "signingPublicKey": encode_canonical_base64(&signing),
         "signingKeyFingerprint": fingerprint,
         "encapsulationPublicKey": encode_canonical_base64(&encapsulation),
         "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&encapsulation)),
+        "rootIdentityPop": pop,
     });
     (answer, fingerprint)
 }

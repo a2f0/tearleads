@@ -135,6 +135,12 @@ fn register_emits_verified_root_identity_pop_and_identity_read_enforces_it() {
     let mut null_pop = base_identity_resp.clone();
     null_pop["rootIdentityPop"] = Value::Null;
 
+    let mut stripped_pop = swapped_kem.clone();
+    let _ = stripped_pop
+        .as_object_mut()
+        .unwrap()
+        .remove("rootIdentityPop");
+
     let peer_session = SessionContext {
         user_id: "peer-user".to_owned(),
         token: "test-token".to_owned(),
@@ -144,6 +150,7 @@ fn register_emits_verified_root_identity_pop_and_identity_read_enforces_it() {
 
     for (bad_resp, expected_code) in [
         (swapped_kem, KeyingVerificationCode::ObjectMismatch),
+        (stripped_pop, KeyingVerificationCode::MissingDependency),
         (bad_sig, KeyingVerificationCode::SignatureMismatch),
         (bad_domain, KeyingVerificationCode::ObjectMismatch),
         (null_pop, KeyingVerificationCode::InvalidShape),
