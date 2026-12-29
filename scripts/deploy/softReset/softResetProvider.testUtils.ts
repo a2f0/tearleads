@@ -481,6 +481,17 @@ if (tool.startsWith("run-")) {
   markTierState("api-deployed");
 } else if (
   tool === "bun" &&
+  args[0] === "-e" &&
+  args[1]?.includes("validateTransparencyEnvConfig")
+) {
+  const result = Bun.spawnSync([process.execPath, ...args], {
+    cwd: join(import.meta.dir, "../../../packages/api"),
+    env: process.env,
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  process.exit(result.exitCode ?? 1);
+} else if (
+  tool === "bun" &&
   args[0] === "scripts/workerDefines.ts" &&
   !fault("empty-worker-defines")
 )

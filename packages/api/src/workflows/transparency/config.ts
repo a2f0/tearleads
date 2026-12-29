@@ -458,7 +458,9 @@ export function validateTransparencyEnvConfig(
   for (const [logId, policy] of witnessConfigs) {
     const signing = signingConfigs.get(logId);
     if (!signing) {
-      continue;
+      throw new Error(
+        `Transparency witness policy for '${logId}' has no matching entry in ${TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY}`,
+      );
     }
     if (signing.c2spEd25519Seed === undefined) {
       throw new Error(

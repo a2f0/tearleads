@@ -207,3 +207,20 @@ export async function ensureActiveTransparencyLogFromEnv(
     witnessPolicy: witnessConfigs.get(activeLogId),
   });
 }
+
+/**
+ * Transitions every currently `active` row in `transparency_logs` to `frozen`
+ * when an operator explicitly disables `TRANSPARENCY_ACTIVE_LOG_ID` via
+ * `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`, preventing silent re-enablement of the
+ * same `logId` after unlogged writes would have created a lineage gap.
+ */
+export async function freezeActiveTransparencyLogs(
+  database: ApiDatabase,
+): Promise<readonly string[]> {
+  const updated = await database
+    .update(transparencyLogs)
+    .set({ status: "frozen", updatedAt: new Date() })
+    .where(eq(transparencyLogs.status, "active"))
+    .returning({ logId: transparencyLogs.logId });
+  return updated.map((row) => row.logId);
+}

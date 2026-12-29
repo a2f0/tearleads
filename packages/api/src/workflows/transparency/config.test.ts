@@ -4,6 +4,7 @@ import { C2SP_ED25519_SIG_TYPE, computeC2spKeyId } from "./c2spNote";
 import {
   parseTransparencySigningConfigJson,
   parseTransparencyWitnessConfigJson,
+  validateTransparencyEnvConfig,
   validateTransparencyWitnessPolicy,
 } from "./config";
 import { createTestWitnessTarget } from "./sequencerWitness.testFixtures";
@@ -110,6 +111,26 @@ describe("transparency signing and witness policy config validation", () => {
         ]),
       ),
     ).toThrow("reused across witnessIds");
+
+    // Witness policy referencing a logId with no signing entry is refused.
+    expect(() =>
+      validateTransparencyEnvConfig({
+        TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([
+          {
+            logId: "transparency.tearleads.com/v1/prod",
+            mlDsa87SeedBase64: Buffer.alloc(32, 0x11).toString("base64"),
+          },
+        ]),
+        TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify([
+          {
+            logId: "transparency.tearleads.com/v1/typo",
+            maxColludingFaults: 0,
+            requiredWitnesses: 1,
+            witnesses: [{ submissionUrl: "https://w1.cfg/v1", vkey: w1.vkey }],
+          },
+        ]),
+      }),
+    ).toThrow("no matching entry");
 
     // Non-loopback plaintext http:// URL is refused; vkey format works on https://.
     expect(() =>

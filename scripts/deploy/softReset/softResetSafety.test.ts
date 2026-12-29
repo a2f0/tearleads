@@ -122,6 +122,7 @@ test("plan bytes cannot change while Terraform renders the inspected JSON", () =
 }, 30_000);
 
 test.each([
+  ["missing-transparency-signing", "api-readiness", "deployApiMaintenance.sh"],
   ["reused-transparency-log", "data-access", "deployApiMaintenance.sh"],
   ["old-relations", "verify-dropped", "empty-r2-bucket.sh"],
   ["old-blobs", "empty-blobs", "deployApi.sh"],

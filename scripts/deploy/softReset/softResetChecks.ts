@@ -301,13 +301,14 @@ export async function emptyBucket(
 }
 
 // deploy-api enables every API Worker Cron Trigger (which records its firing
-// in job_runs even on an empty database) and provisions the active
+// in job_runs even on an empty database) and provisions at most one active
 // transparency_logs metadata row when TRANSPARENCY_ACTIVE_LOG_ID is configured.
 // All leaf, entry, tile, and user/organization application tables stay empty.
-export const POST_DEPLOY_CRON_TABLES: ReadonlySet<string> = new Set([
-  "job_runs",
-  "transparency_logs",
-]);
+export const POST_DEPLOY_EXEMPT_TABLES: ReadonlyMap<string, number | null> =
+  new Map([
+    ["job_runs", null],
+    ["transparency_logs", 1],
+  ]);
 
 function parseRowCountEntry(entry: unknown): readonly [string, number] {
   if (!entry || typeof entry !== "object" || Array.isArray(entry))
@@ -323,11 +324,11 @@ function parseRowCountEntry(entry: unknown): readonly [string, number] {
   return [name, count];
 }
 
-export function validatePostMigrationRowCounts(
+function parseRowCountMap(
   rows: unknown,
-  expectedNames: readonly string[],
-): Readonly<Record<string, number>> {
-  if (!Array.isArray(rows) || rows.length !== expectedNames.length)
+  expectedLength: number,
+): Map<string, number> {
+  if (!Array.isArray(rows) || rows.length !== expectedLength)
     throw new Error("Invalid database verification result.");
   const counted = new Map<string, number>();
   for (const entry of rows) {
@@ -336,18 +337,31 @@ export function validatePostMigrationRowCounts(
       throw new Error("Invalid database verification result.");
     counted.set(name, count);
   }
-  const cronTableRows: Record<string, number> = {};
+  return counted;
+}
+
+export function validatePostMigrationRowCounts(
+  rows: unknown,
+  expectedNames: readonly string[],
+): Readonly<Record<string, number>> {
+  const counted = parseRowCountMap(rows, expectedNames.length);
+  const exemptTableRows: Record<string, number> = {};
   let hasApplicationData = false;
   for (const name of expectedNames) {
     const count = counted.get(name);
     if (count === undefined)
       throw new Error("Invalid database verification result.");
-    if (POST_DEPLOY_CRON_TABLES.has(name)) cronTableRows[name] = count;
-    else if (count !== 0) hasApplicationData = true;
+    if (!POST_DEPLOY_EXEMPT_TABLES.has(name)) {
+      if (count !== 0) hasApplicationData = true;
+      continue;
+    }
+    const maxRows = POST_DEPLOY_EXEMPT_TABLES.get(name) ?? null;
+    if (maxRows !== null && count > maxRows) hasApplicationData = true;
+    else exemptTableRows[name] = count;
   }
   if (hasApplicationData)
     throw new Error("Application data is not empty after migration.");
-  return cronTableRows;
+  return exemptTableRows;
 }
 
 function readOnlyPostgresEnv(connection: ProviderRecord) {

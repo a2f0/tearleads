@@ -316,12 +316,19 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
         .delete(transparencyLogTiles)
         .where(eq(transparencyLogTiles.logId, recoveryLog.logId));
 
-      await expect(
-        sequenceAndSignTransparencyLog(db, {
-          logId: recoveryLog.logId,
-          signingKey: recoveryLog.signingKey,
-        }),
-      ).rejects.toThrow("tile");
+      const recoverySweep = await runTransparencySequenceAndSignSweep(db, {
+        logIds: [recoveryLog.logId],
+        signingKeysByLogId: new Map([
+          [recoveryLog.logId, recoveryLog.signingKey],
+        ]),
+      });
+      expect(recoverySweep).toEqual({
+        failed: 1,
+        logsExamined: 1,
+        quarantinedLeaves: 0,
+        sequencedLeaves: 0,
+        signedLogs: 1,
+      });
 
       const afterDrainError = await runGetTransparencyCheckpointWorkflow(
         db,

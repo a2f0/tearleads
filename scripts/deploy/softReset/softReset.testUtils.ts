@@ -89,6 +89,9 @@ load_secrets_env() {
   if [ -e "$SOFT_RESET_FIXTURE/reused-transparency-log" ]; then
     export TRANSPARENCY_ACTIVE_LOG_ID=transparency.example.test/v1/prod
   fi
+  if [ -e "$SOFT_RESET_FIXTURE/missing-transparency-signing" ]; then
+    export TRANSPARENCY_ACTIVE_LOG_ID=transparency.example.test/v1/fresh
+  fi
 }
 _source_optional_env_file() { :; }
 validate_tf_state_env() { :; }

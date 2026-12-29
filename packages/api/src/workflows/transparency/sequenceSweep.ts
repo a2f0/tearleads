@@ -72,7 +72,7 @@ async function runSequenceSweepForLog(input: {
       signedLogs: 0,
     };
   }
-  const totals = { quarantinedLeaves: 0, sequencedLeaves: 0 };
+  const totals = { quarantinedLeaves: 0, sequencedLeaves: 0, signedLogs: 0 };
   try {
     const outcome = await sequenceAndSignTransparencyLog(input.db, {
       batchSize: input.batchSize,
@@ -97,7 +97,7 @@ async function runSequenceSweepForLog(input: {
       failed: totals.quarantinedLeaves + 1,
       quarantinedLeaves: totals.quarantinedLeaves,
       sequencedLeaves: totals.sequencedLeaves,
-      signedLogs: 0,
+      signedLogs: totals.signedLogs,
     };
   }
 }

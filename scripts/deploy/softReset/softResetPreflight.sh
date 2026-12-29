@@ -83,6 +83,15 @@ case "$MODE" in
     done
     ;;
   api)
+    if [[ -n "${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}${TRANSPARENCY_WITNESS_CONFIG_JSON:-}${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
+      (
+        cd "$REPO_ROOT/packages/api"
+        export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" \
+          TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
+          TRANSPARENCY_ACTIVE_LOG_ID="${TRANSPARENCY_ACTIVE_LOG_ID:-}"
+        bun -e 'import { validateTransparencyEnvConfig } from "./src/workflows/transparency/config"; validateTransparencyEnvConfig(process.env);'
+      )
+    fi
     umask 077
     CONFIG="$(mktemp "$REPO_ROOT/packages/api/wrangler.deploy.XXXXXX")"
     mv "$CONFIG" "$CONFIG.jsonc"

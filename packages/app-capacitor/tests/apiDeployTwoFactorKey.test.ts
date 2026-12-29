@@ -70,6 +70,11 @@ test.each([
     });
     expect(allowed.exitCode, allowed.stderr).toBe(0);
     expect(allowed.calls).toContain(`secret-delete|${secretName}|staging`);
+    if (secretName === "TRANSPARENCY_ACTIVE_LOG_ID") {
+      expect(allowed.calls).toContain(
+        "freeze-transparency-log|fixture.pg.psdb.cloud|5432",
+      );
+    }
   },
 );
 

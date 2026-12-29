@@ -236,19 +236,21 @@ async function recoverSignOnDrainFailure(input: {
   readonly now?: Date | undefined;
   readonly signCheckpoint?: SignCheckpointFn | undefined;
   readonly signingKey: TransparencyLogSigningKeyConfig;
-}): Promise<void> {
+}): Promise<boolean> {
   try {
-    await signTransparencyLogFrontier(input.db, {
+    const result = await signTransparencyLogFrontier(input.db, {
       logId: input.logId,
       now: input.now,
       signCheckpoint: input.signCheckpoint,
       signingKey: input.signingKey,
     });
+    return result.status === "signed";
   } catch (signError) {
     console.error(
       `[transparency.sequence] recovery signing failed for '${input.logId}':`,
       signError,
     );
+    return false;
   }
 }
 
@@ -322,7 +324,11 @@ export async function sequenceAndSignTransparencyLog(
     readonly signCheckpoint?: SignCheckpointFn | undefined;
     readonly signingKey: TransparencyLogSigningKeyConfig;
     readonly totals?:
-      | { quarantinedLeaves: number; sequencedLeaves: number }
+      | {
+          quarantinedLeaves: number;
+          sequencedLeaves: number;
+          signedLogs?: number;
+        }
       | undefined;
   },
 ): Promise<SequenceAndSignLogResult> {
@@ -338,13 +344,16 @@ export async function sequenceAndSignTransparencyLog(
       totals: input.totals,
     });
   } catch (drainError) {
-    await recoverSignOnDrainFailure({
+    const recoveredSigned = await recoverSignOnDrainFailure({
       db,
       logId: input.logId,
       now: input.now,
       signCheckpoint: input.signCheckpoint,
       signingKey: input.signingKey,
     });
+    if (recoveredSigned && input.totals) {
+      input.totals.signedLogs = 1;
+    }
     throw drainError;
   }
 

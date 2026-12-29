@@ -16,6 +16,7 @@ import {
 import {
   ensureActiveTransparencyLog,
   ensureActiveTransparencyLogFromEnv,
+  freezeActiveTransparencyLogs,
 } from "./provisionActiveLog";
 import { createTestEd25519KeyPair } from "./sequencerWitness.testFixtures";
 import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
@@ -144,6 +145,22 @@ describe("ensureActiveTransparencyLog", () => {
       await expect(
         ensureActiveTransparencyLogFromEnv(isolatedDb, env),
       ).rejects.toThrow("status 'retired'");
+    });
+  });
+
+  test("freezeActiveTransparencyLogs freezes active rows so opt-out prevents silent re-enablement", async () => {
+    await withFreshMigratedDb(async (isolatedDb) => {
+      const logId = "transparency.tearleads.com/v1/test/opt-out";
+      const env = makeSigningEnv({
+        c2spSeedByte: 0x77,
+        logId,
+        mlDsaSeedByte: 0x76,
+      });
+      await ensureActiveTransparencyLogFromEnv(isolatedDb, env);
+      expect(await freezeActiveTransparencyLogs(isolatedDb)).toEqual([logId]);
+      await expect(
+        ensureActiveTransparencyLogFromEnv(isolatedDb, env),
+      ).rejects.toThrow("status 'frozen'");
     });
   });
 
