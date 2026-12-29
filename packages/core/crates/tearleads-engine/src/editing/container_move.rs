@@ -58,7 +58,7 @@ pub(super) fn ancestor_chain_len(
     Ok(repo_ancestor_chain_len(by_id, start_id)?)
 }
 
-pub(super) fn build_create_intent(
+pub(crate) fn build_create_intent(
     intent_id: String,
     container_id: &str,
     parent_id: &str,

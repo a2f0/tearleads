@@ -186,6 +186,16 @@ pub struct DocumentRecord {
     pub updated_at: String,
 }
 
+impl DocumentRecord {
+    /// Returns `true` when this document has never completed a server sync
+    /// commit or pull (`last_commit_lsn` and `committed_version` both absent),
+    /// including a `409`-adopted document before its first sync completes.
+    #[must_use]
+    pub const fn is_never_synced(&self) -> bool {
+        self.last_commit_lsn.is_none() && self.committed_version.is_none()
+    }
+}
+
 const SELECT_DOCUMENT_COLS: &str = "app_kind, local_id, document_id, access_epoch, \
     access_state_hash, effective_access_level, last_commit_lsn, pending_base_version, \
     pull_continuation, peer_salt, committed_version, recovery_generation, recovery_document_id, \

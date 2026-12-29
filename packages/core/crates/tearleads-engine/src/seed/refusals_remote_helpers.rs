@@ -231,6 +231,7 @@ where
         signing_private_key,
         writer_user_id: &mutation_ctx.author.signer_user_id,
         timestamp_iso: ts,
+        runtime_peer_seed: None,
         strict_validation: true,
     })?;
     let plan = build_seeded_document_create_plan(

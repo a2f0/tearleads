@@ -28,7 +28,7 @@ use super::SyncError;
 use super::containers::container_roles::{is_signed_name_of, require_signed_name};
 use super::document_write::random_uuid_v4;
 use super::executor_doc_pull::{
-    PeerRecoveryCommit, commit_peer_recovery_cas, sample_fresh_peer_salt,
+    PeerRecoveryCommit, commit_peer_recovery_cas, sample_fresh_peer_salt_for_step,
 };
 use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, PassEntry, PullFinishAction};
 use super::step_doc_pull::DrainPullPagesStep;
@@ -78,15 +78,7 @@ fn replace_stored_history<P: StepPorts>(
     let old_peer = deps
         .exec
         .peer_id_for_document(deps.storage, app_kind, local_id)?;
-    let (new_salt, new_peer) = sample_fresh_peer_salt(
-        deps.rng,
-        signed,
-        deps.exec.runtime_peer_seed(),
-        deps.exec.peer_id(),
-        old_peer,
-        &deps.exec.author().signer_user_id,
-        local_id,
-    )?;
+    let (new_salt, new_peer) = sample_fresh_peer_salt_for_step(deps, signed, old_peer, local_id)?;
     let revision = get_history_checkpoint(deps.storage, app_kind, local_id)?.map(|c| c.revision);
     let queued = list_queued_history_updates(deps.storage, app_kind, local_id)?;
     let mut replaced = list_history_tail_updates(deps.storage, app_kind, local_id)?;

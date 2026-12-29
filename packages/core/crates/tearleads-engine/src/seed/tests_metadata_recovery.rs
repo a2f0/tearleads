@@ -190,6 +190,7 @@ fn preload_tampered_file_server(
         signing_private_key: signing_key,
         writer_user_id: &alice.author.signer_user_id,
         timestamp_iso: "2026-04-01T00:00:00.000Z",
+        runtime_peer_seed: None,
         strict_validation: true,
     })
     .unwrap();

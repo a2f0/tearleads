@@ -6,7 +6,6 @@
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{get_container, list_child_containers};
-use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
 use tearleads_core::canonical::StringMap;
 
 use crate::blobs::{BlobByteSource, BlobStorePort};
@@ -199,7 +198,7 @@ where
             None
         }
     };
-    let mut doc_ids_by_symbolic_id: StringMap<String> = StringMap::new();
+    let mut doc_refs_by_symbolic_id: StringMap<String> = StringMap::new();
     verify_root_and_trash_local(
         storage,
         blob_store,
@@ -208,7 +207,7 @@ where
         &contacts_id,
         ref_date_for_todos,
         &resolve_assignee,
-        &mut doc_ids_by_symbolic_id,
+        &mut doc_refs_by_symbolic_id,
         input,
         &mut report,
     )?;
@@ -224,7 +223,7 @@ where
             input.root_id,
             ref_date,
             &resolve_assignee,
-            &mut doc_ids_by_symbolic_id,
+            &mut doc_refs_by_symbolic_id,
             input,
             &mut report,
         )?;
@@ -232,7 +231,7 @@ where
             storage,
             &folders,
             input.root_id,
-            &doc_ids_by_symbolic_id,
+            &doc_refs_by_symbolic_id,
             input.signing_private_key,
         )?;
     }
@@ -248,7 +247,7 @@ fn verify_root_and_trash_local<S, B, A>(
     contacts_id: &str,
     ref_date_for_todos: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_ids_by_symbolic_id: &mut StringMap<String>,
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
     input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
 ) -> Result<(), SeedError>
@@ -262,7 +261,7 @@ where
         Some(input.writer_user_id),
         input.owner_encapsulation_public_key_b64,
     ) {
-        let doc_id = verify_one_document_local(
+        let doc_ref = verify_one_document_local(
             storage,
             blob_store,
             asset_source,
@@ -277,7 +276,7 @@ where
             report,
         )?;
         if let Some(ref sym_id) = owner_doc.id {
-            doc_ids_by_symbolic_id.insert(sym_id.clone(), doc_id);
+            doc_refs_by_symbolic_id.insert(sym_id.clone(), doc_ref);
         }
     }
 
@@ -287,7 +286,7 @@ where
         } else {
             input.root_id
         };
-        let doc_id = verify_one_document_local(
+        let doc_ref = verify_one_document_local(
             storage,
             blob_store,
             asset_source,
@@ -302,7 +301,7 @@ where
             report,
         )?;
         if let Some(ref sym_id) = doc_spec.id {
-            doc_ids_by_symbolic_id.insert(sym_id.clone(), doc_id);
+            doc_refs_by_symbolic_id.insert(sym_id.clone(), doc_ref);
         }
     }
 
@@ -404,12 +403,15 @@ where
     let is_owner = founding_spec.key == OWNER_SEED_DOCUMENT_KEY;
     let doc_row = super::verify_owner::resolve_local_fixture_row(
         storage,
-        is_owner,
         &preferred_local_id,
         &expected_doc_id,
         &founding_spec.key,
     )?;
     let local_id = doc_row.local_id.clone();
+    let link_key = doc_row
+        .document_id
+        .clone()
+        .unwrap_or_else(|| local_id.clone());
     // A save leaves the checkpoint as it is and adds an update to it.
     let stored = reconstruct_document_from_storage(storage, "documents", &local_id, 1)?;
     // A listed remote owner self-contact whose content has not downloaded yet is
@@ -420,25 +422,16 @@ where
         && stored.checkpoint.is_none()
         && stored.tail_rows.is_empty()
     {
-        return Ok(expected_doc_id);
+        return Ok(link_key);
     }
-    let proj = get_document_projection(storage, &local_id)?.ok_or_else(|| {
-        SeedError::VerificationFailed(format!("Missing projection: {}", founding_spec.key))
-    })?;
-    let discovered_in = proj.container_id.as_deref().unwrap_or("");
-    let placement_ok = if is_owner && doc_row.document_id.is_none() {
-        discovered_in == expected_folder
-    } else {
-        let links = list_document_container_links(storage, &expected_doc_id)?;
-        has_seed_placement(&links, discovered_in, expected_folder)
-    };
-    if !placement_ok {
-        return Err(SeedError::VerificationFailed(format!(
-            "Could not verify seed creator and placement: {}",
-            founding_spec.key
-        )));
-    }
-    if stored.checkpoint.is_none() {
+    super::verify_owner::assert_local_seed_placement(
+        storage,
+        &doc_row,
+        &link_key,
+        expected_folder,
+        &founding_spec.key,
+    )?;
+    if stored.checkpoint.is_none() && stored.tail_rows.is_empty() {
         return Err(SeedError::VerificationFailed(format!(
             "Missing stored content: {}",
             founding_spec.key
@@ -473,5 +466,5 @@ where
         report,
     )?;
     report.documents_verified += 1;
-    Ok(expected_doc_id)
+    Ok(link_key)
 }

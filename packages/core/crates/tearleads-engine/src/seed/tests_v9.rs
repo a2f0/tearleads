@@ -206,7 +206,7 @@ fn assert_v9_org_and_folders(
     );
     let rosa_local = seed_local_id(key, "root-1", dataset_sha256, "contact/0").unwrap();
     let rosa_doc_id = derive_stable_document_id(&rosa_local);
-    let rosa_links = list_document_container_links(db, &rosa_doc_id).unwrap();
+    let rosa_links = list_document_container_links(db, &rosa_local).unwrap();
     assert!(rosa_links.iter().any(|id| id == contacts_container_id));
     assert!(rosa_links.contains(&mom_id));
 

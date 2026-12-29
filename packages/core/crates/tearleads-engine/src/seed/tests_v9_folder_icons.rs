@@ -42,6 +42,32 @@ fn local_seed_preserves_customised_folder_icon_and_primary_document_and_verifies
     let mom_id = seed_folder_id(&key, &family_id, "Mom").unwrap();
     let health_local = seed_local_id(&key, "root-1", &report.dataset_sha256, "file/0").unwrap();
     let health_doc_id = derive_stable_document_id(&health_local);
+    // Simulate `health-policy` finishing sync before user sets it as Mom's primary document.
+    let mut health_row =
+        tearleads_client::repos::documents::get_document(&mut h.db, "documents", &health_local)
+            .unwrap()
+            .unwrap();
+    health_row.document_id = Some(health_doc_id.clone());
+    upsert_document(&mut h.db, &health_row).unwrap();
+    let _ = tearleads_client::ports::StoragePort::exec(
+        &mut h.db,
+        &tearleads_client::ports::SqlQuery {
+            sql: r#"UPDATE "document_projection" SET document_id = ?1 WHERE local_id = ?2"#
+                .to_owned(),
+            bindings: vec![
+                tearleads_client::ports::SqlValue::Text(health_doc_id.clone()),
+                tearleads_client::ports::SqlValue::Text(health_local.clone()),
+            ],
+        },
+    )
+    .unwrap();
+    tearleads_client::repos::documents::replace_document_container_links(
+        &mut h.db,
+        &health_doc_id,
+        &["root-1", mom_id.as_str()],
+        "2026-04-01T12:00:00.000Z",
+    )
+    .unwrap();
     let mut fam = get_container(&mut h.db, &family_id).unwrap().unwrap();
     fam.icon = Some("theme:star".to_owned());
     upsert_container(&mut h.db, &fam).unwrap();

@@ -83,7 +83,7 @@ pub(crate) fn apply_online_v9_enhancements<H, K, R, F, I>(
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
+    R: RngPort,
     F: HttpPortFactory,
     I: CliIo,
 {
@@ -145,7 +145,7 @@ pub(crate) fn rename_organization_profile_online<H, K, R>(
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
+    R: RngPort,
 {
     let trimmed = desired_name.trim();
     if trimmed.is_empty() {
@@ -240,7 +240,7 @@ fn apply_folder_links_and_primary_docs_online<H, K, R>(
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
+    R: RngPort,
 {
     let crypto = PureRustBulkCrypto;
     for (idx, folder) in folders.iter().enumerate() {
@@ -330,7 +330,7 @@ fn set_folder_primary_document_online<H, K, R>(
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
+    R: RngPort,
 {
     let Some(ctr) = get_container(store.db_mut(), folder_id)? else {
         return Ok(false);

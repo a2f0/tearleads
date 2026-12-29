@@ -453,6 +453,8 @@ impl WasmSyncRuntime {
                 .apply(crate::enrollment_retry::EnrollmentRetryEvent::RetryNow);
             self.personal_org_rotation
                 .apply(crate::personal_org_rotation_retry::PersonalOrgRotationEvent::RetryNow);
+            let mut rng = crate::host_bridge::HostRng::new(host);
+            self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, false);
         }
         if manual_retry || woken > 0 || woken_moves || cleared_backoff {
             self.engine.request_local_intents_replay();

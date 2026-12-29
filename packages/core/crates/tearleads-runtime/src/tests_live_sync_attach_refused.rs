@@ -27,7 +27,7 @@ use crate::tests_query_ops::exec_sql;
 
 use super::{AttachmentHttpTrace, drive_attachment_sync_http, seed_pending_attachment_doc};
 
-const LOCAL_ID: &str = "local-att-1";
+pub(crate) const LOCAL_ID: &str = "local-att-1";
 
 /// The level of the note as a listing gives it.
 fn set_level(host: &NativeCallbackHost, level: &str) {
@@ -81,7 +81,7 @@ fn sends_a_file(trace: &AttachmentHttpTrace) -> bool {
 /// A restarted device with a waiting file on a note whose signed projection
 /// grants this user only `"read"`, even if the unsigned SQLite listing row still
 /// says `listing_level`.
-fn read_only_refused_device(
+pub(crate) fn read_only_refused_device(
     listing_level: &str,
 ) -> (NativeCallbackHost, WasmEngineState, DocProjectionFixture) {
     let (host, mut state, bob) = setup_authed_engine(false);

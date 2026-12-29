@@ -69,6 +69,13 @@ impl RewindAuditState {
     }
 }
 
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AdoptedSeedCheckState {
+    #[default]
+    Unchecked,
+    Checked,
+}
+
 #[derive(Default, Debug)]
 pub(super) struct PushLoopBudget {
     pub(super) rekey_passes: u32,
@@ -81,6 +88,7 @@ pub(super) struct PushLoopBudget {
     pub(super) conflict_retries: u32,
     pub(super) write_access_checked: bool,
     pub(super) pushed_edit: bool,
+    pub(super) seed_pull_check: AdoptedSeedCheckState,
     pub(super) name_reads: u32,
 }
 
