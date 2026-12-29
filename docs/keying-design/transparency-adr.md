@@ -73,8 +73,8 @@ Option B):
 
 | Property | Target status once shipped (Option A) | Notes |
 | --- | --- | --- |
-| Global split-view detection | **Delayed (2–5 min normal; up to `MAX_CHECKPOINT_AGE` = 24h per client via local unwitnessed-suffix timer; classical witness sigs)** | External C2SP witnesses refuse forks for the same `logId` within the quorum fault bound. Because quiet logs re-cosign unchanged `treeSize`, clients durably record `oldest_unwitnessed_seen_at` whenever `currentCheckpoint.treeSize > witnessedCheckpoint.treeSize`, warning past `MAX_WITNESS_LAG` (`15m`) and failing closed past `MAX_CHECKPOINT_AGE` (`24h`), preventing indefinite forked suffixes. Callers needing zero unwitnessed-suffix risk (such as `.tlproof` export) require inclusion directly in `witnessedCheckpoint`. |
-| Server database or backup rollback | **Closed for pinned clients; bounded by `MAX_CHECKPOINT_AGE` (24h) on cold start once newer state was witnessed** | Pinned clients reject smaller `treeSize` or conflicting roots immediately. Once witnesses cosign `n + k`, they refuse to re-cosign `n`, so cold clients can be served rolled-back `n` only until its cosignatures expire (`24h`). If a server never submitted any checkpoint past `n` to witnesses, quiet-log re-cosigning keeps `n` fresh for cold clients (withholding newer state); any client seeing state `> n` starts `oldest_unwitnessed_seen_at` and fails closed after `24h`. |
+| Global split-view detection | **Delayed (2–5 min normal; strictly <= `MAX_CHECKPOINT_AGE` = 24h per client via bounded unwitnessed queue; classical witness sigs)** | External C2SP witnesses refuse forks for the same `logId` within the quorum fault bound. Because quiet logs re-cosign unchanged `treeSize`, clients persist a bounded ordered queue of unwitnessed `(treeSize, firstSeenAt)` pairs per `logId`, warning past `MAX_WITNESS_LAG` (`15m`) and failing closed past `MAX_CHECKPOINT_AGE` (`24h`), preventing any forked suffix from outliving `24h`. Callers needing zero unwitnessed-suffix risk (e.g. `.tlproof` export) require inclusion directly in `witnessedCheckpoint`. |
+| Server database or backup rollback | **Closed for pinned clients; bounded by `MAX_CHECKPOINT_AGE` (24h) on cold start once newer state was witnessed** | Pinned clients reject smaller `treeSize` or conflicting roots immediately. Once witnesses cosign `n + k`, they refuse to re-cosign `n`, so cold clients can be served rolled-back `n` only until its cosignatures expire (`24h`). If a server never submitted any checkpoint past `n` to witnesses, quiet-log re-cosigning keeps `n` fresh for cold clients (withholding newer state); any client seeing state `> n` queues an unwitnessed entry and fails closed after `24h`. |
 | Log truncation | **Closed for pinned clients; bounded by `MAX_CHECKPOINT_AGE` (24h) on cold start once newer state was witnessed** | Mandatory RFC 9162 consistency proofs bind newer checkpoints to pinned checkpoints under ML-DSA-87 log signatures and witness cosignatures; cold-start truncation shares the witnessed-expiration boundary above. |
 | Authenticated witnessed timestamps | **Closed (classical witness sigs)** | C2SP `cosignature/v1` signs `timestamp` alongside the checkpoint note, bounding inclusion time independently of unsigned server `createdAt`. |
 | Auditable monitor trail | **Partial on shared global `logId`; Closed for org-scoped leaves on per-org `logId` shard** | On a shared global `logId`, `/entries` is server-scoped, so completeness over hidden indices relies on honest server scoping or org clients surfacing leaf indices via gossip/export. Moving an org to its own `logId` shard closes completeness for org-scoped leaves by reconstructing `logRoot` over `0..treeSize` (for clients holding the shard cutover binding); cross-org user leaves stay on the global identity `logId`. |
@@ -96,21 +96,26 @@ for `root_identity_pop` and first version/epoch entries):
 | `root_identity_pop` | `user:<userId>` | Always `null` (immutable root identity) | `userId`, `rootSigningKeyFingerprint`, `rootRecoveryKeyFingerprint`, `identityBundleFingerprint`, `statementHash` |
 | `user_device_state_head` | `device-chain:<userId>` | `null` at `version == 1`; prior `stateHash` otherwise | `userId`, `version`, `stateHash`, `keyEpoch`, `userEncryptionKeyFingerprint` |
 | `principal_policy_head` | `principal:<principalType>:<organizationId>:<principalId>` | `null` at `policyVersion == 1`; prior `stateHash` otherwise | `organizationId`, `principalType`, `principalId`, `policyVersion`, `keyEpoch`, `stateHash`, `keyFingerprint` |
-| `access_manifest_head` | `manifest:<objectKind>:<organizationId>:<objectId>` | `null` at `epoch == 1`; prior `manifestHash` otherwise | `objectKind`, `objectId`, `organizationId`, `epoch`, `manifestHash` |
+| `access_manifest_head` | `manifest:<objectKind>:<organizationId>:<objectId>` | `null` at `epoch == 1`; prior `manifestHash` otherwise | `objectKind` (`"container" \| "document" \| "blob"`), `objectId`, `organizationId`, `epoch`, `manifestHash` |
 | `document_content_key_bundle` | `dek:<organizationId>:<documentId>` | `null` at `contentKeyEpoch == 1`; prior `bundleHash` otherwise | `documentId`, `organizationId`, `contentKeyEpoch`, `bundleHash`, `linkSetManifestHash`, `contentKeyCommitment` |
 | `purge_proof` | `manifest:<objectKind>:<organizationId>:<objectId>` *(terminal entry on the object's manifest key)* | Non-null last committed `manifestHash` (`terminalManifestHash`) of the purged container or document | `objectKind` (`"container" \| "document"`), `objectId`, `organizationId`, `eventHash` |
 | `document_content_head` *(reserved for `#4643` Phase 5)* | `content:<organizationId>:<documentId>` | `null` on first logged head; prior `writeHeaderHash` otherwise | `documentId`, `organizationId`, `sequence`, `writeHeaderHash`, `committedVersionVectorHash` |
 
-For `principal_policy_head`, `organizationId` equals `principalId` for
-`"organization"` and the owning organization ID (bound by the signed org
-directory) for `"group"`, making `(leafKind, organizationId)` routing
-self-contained on every org-scoped leaf. Sharing
-`manifest:<objectKind>:<organizationId>:<objectId>` between
-`access_manifest_head` and `purge_proof` makes `purge_proof` a terminal entry
-on the object's lineage: `prevHash == terminalManifestHash` chains directly to
-the prior manifest leaf, monitors and Option A+/B maps reject any subsequent
-leaf for that `objectKey`, and one Option A+/B map lookup proves live vs.
-purged state directly.
+Scope notes:
+
+- `principal_policy_head` sets `organizationId` to `principalId` for
+  `"organization"` and to the owning org ID (from the signed org directory)
+  for `"group"`, so `(leafKind, organizationId)` routing is self-contained.
+- `access_manifest_head` covers all three manifest scopes (`"container"`,
+  `"document"`, and `"blob"`, including `attachment.bind`/`attachment.detach`
+  manifest transitions); blob payloads have immutable epoch-1 content keys
+  authorized by their blob/document/container manifests with no separate
+  rotating DEK bundle.
+- Sharing `manifest:<objectKind>:<organizationId>:<objectId>` between
+  `access_manifest_head` and `purge_proof` makes `purge_proof` terminal on the
+  object's lineage: `prevHash == terminalManifestHash` chains directly to the
+  prior manifest leaf, monitors and Option A+/B maps reject any later leaf for
+  that `objectKey`, and one Option A+/B map lookup proves live vs. purged.
 
 ### Root Identity Proof Of Possession
 
@@ -130,7 +135,7 @@ unauthenticated raw keys.
     every leaf prevent brute-forcing opaque leaf hashes.
   - **Per-org shard metadata tradeoff:** an optional per-org shard uses an
     opaque random ID (`transparency.tearleads.com/v1/<tier>/shards/<id>`)
-    distributed inside the org's signed cutover record (or out-of-band org
+    distributed inside the org's signed policy cutover (or out-of-band org
     onboarding) rather than globally in unrelated clients. Public C2SP
     witnessing still exposes shard existence and `treeSize` to those
     witnesses; Option B private org witnesses avoid even that exposure.
@@ -141,28 +146,35 @@ unauthenticated raw keys.
     server scoping (or client gossip/export surfacing missing indices);
     dedicated per-org shards give unconditional completeness over `0..treeSize`
     for org-scoped leaves.
-- **Authoritative scope-to-`logId` binding:** clients map
-  `(leafKind, organizationId)` to one authoritative `logId`:
+- **Authoritative scope-to-`logId` binding & shard cutover authority:**
+  clients map `(leafKind, organizationId)` to one authoritative `logId`:
   - Initially, `transparency.tearleads.com/v1/<tier>` is the sole
     authoritative `logId` for all leaves.
-  - When an org shards, its signed cutover record commits the shard's `logId`,
-    ML-DSA-87 `logKeyFingerprint`, pinned witness public keys, quorum `M-of-N`,
-    and `genesisTreeSize`. Any client holding that cutover binding (via prior
-    sync or out-of-band org onboarding / enterprise bundle) accepts that org's
-    org-scoped leaves (`principal_policy_head`, `access_manifest_head`,
-    `document_content_key_bundle`, `purge_proof`, `document_content_head`)
-    **only** from the shard `logId` and global user leaves (`root_identity_pop`,
-    `user_device_state_head`) **only** from the global identity `logId`.
-  - **Cold-start cutover boundary:** an unconfigured cold client with only the
-    default global trust manifest cannot know an org sharded until it receives
-    the signed cutover record (a malicious server could serve pre-cutover
-    global-log state within global cold-start bounds). Organizations needing
-    cold-start shard enforcement (and Option B inline cold-start currentness)
-    provision the cutover binding out-of-band.
+  - **Authorized org shard cutover (future Option A-sharded / Option B):** an
+    org cutover is authorized **exclusively** by a signed `organization`
+    `PrincipalPolicyState` transition (signed by a current org admin under
+    the verified monotonic `policyVersion` chain — never a standalone
+    unversioned record, so revoked admins cannot forge a cutover). That
+    signed policy commits the shard tuple (`shardLogId`, ML-DSA-87
+    `logKeyFingerprint`, witness public keys, quorum `M-of-N`,
+    `genesisTreeSize`, `genesisLogRoot`, and `sourceCheckpoint`). Logging
+    that policy's `principal_policy_head` on the source log serves as the
+    org's **terminal source-log cutover leaf**; clients switch only after
+    verifying its inclusion in a **witnessed** source-log checkpoint. Once
+    bound (via sync or out-of-band org onboarding / enterprise bundle),
+    clients accept org-scoped leaves **only** from `shardLogId` and global
+    user leaves (`root_identity_pop`, `user_device_state_head`) **only** from
+    the global identity `logId`.
+  - **Cold-start cutover boundary:** because the global log keeps growing, a
+    pre-cutover org head stays provable in fresh global checkpoints
+    indefinitely; an unconfigured cold client holding only the default global
+    trust manifest remains exposed to pre-cutover global-log views **until it
+    obtains the signed cutover binding** (via sync or out-of-band onboarding /
+    enterprise bundle). Orgs requiring cold-start shard enforcement or Option B
+    inline cold-start currentness provision the binding out-of-band.
   - Planned rotations and disaster-recovery `/r2` epochs follow the same
     single-authoritative-`logId` cutover rule: after cutover, live reads and
-    writes are accepted only from the new `logId`, never concurrently from old
-    and new logs.
+    writes are accepted only from the new `logId`.
 - **Deferred content heads & post-purge retention:** `document_content_head`
   is deferred to `#4643` Phase 5 so Gate 2 avoids document-edit contention on
   the global keying log. An append-only log retains historical leaves after
@@ -205,14 +217,14 @@ time <unix-seconds>
 ```
 
 Because `time <unix-seconds>` and any `map-root` line sit inside the signed
-bytes, the server cannot forge witness timestamps or tamper with `map-root`.
-Option B org witnesses sign the same timestamped note payload under Tearleads'
-NIST L5 `tearleads-ml-dsa-87` variant. JSON responses carry structured fields
-(`version: 1`, `logId`, `treeSize`, `logRoot`, `mapRoot: null | <64-hex>`,
-`issuedAt`, `logKeyFingerprint`, `signature`, `c2spNoteSignature`,
-`witnessCosignatures[]` tagged by `algorithm: "ed25519-cosignature-v1" |
-"tearleads-ml-dsa-87"`) with deterministic note reconstruction in
-`tearleads-core`.
+bytes, the server cannot forge witness timestamps or strip/mutate `map-root`
+after cosigning. Option B org witnesses sign the same timestamped note payload
+under Tearleads' NIST L5 `tearleads-ml-dsa-87` variant. JSON responses carry
+structured fields (`version: 1`, `logId`, `treeSize`, `logRoot`,
+`mapRoot: null | <64-hex>`, `issuedAt`, `logKeyFingerprint`, `signature`,
+`c2spNoteSignature`, `witnessCosignatures[]` tagged by
+`algorithm: "ed25519-cosignature-v1" | "tearleads-ml-dsa-87"`) with
+deterministic note reconstruction in `tearleads-core`.
 
 ### Unified Multi-Log Gate 3 Proof Envelope
 
@@ -240,12 +252,16 @@ Each `LogProofBundle` carries:
   `treeSize` match only when **both** `logRoot` and `mapRoot` are identical;
   any mismatch on `logRoot` or `mapRoot` is **proven equivocation** (fail
   closed + security incident). Enabling Option A+ `map-root` on an existing
-  log must therefore start at a strictly larger `treeSize`.
+  log must therefore start at a strictly larger `treeSize`. Note that stock
+  C2SP hash-only witnesses compare only `(treeSize, logRoot)` and do **not**
+  refuse two different `map-root` lines for the same `(treeSize, logRoot)`;
+  under Option A+, `map-root` equivocation detection relies on client pin
+  comparison, cross-device gossip, or monitor log replay.
   - If `currentCheckpoint.treeSize < requestSeenPin.treeSize` or
     `witnessedCheckpoint.treeSize < requestWitnessPin.treeSize`, fail closed
     immediately as proven rollback + security incident.
   - Before publishing data or updating
-    `(durableSeenPin, durableWitnessPin, oldestUnwitnessed)` in one atomic
+    `(durableSeenPin, durableWitnessPin, unwitnessedQueue)` in one atomic
     SQLite transaction per `logId`, compare durable pins to request pins:
     - If unchanged, verified request proofs bind directly and CAS advances
       both pins (refreshing quiet-log cosignatures in place on equal `treeSize`
@@ -298,25 +314,35 @@ Each `LogProofBundle` carries:
      requires **at least `M` distinct pinned witnesses** each with a verified
      cosignature satisfying `now - ts <= B` and `ts <= now + MAX_CLOCK_SKEW`
      (`5 minutes`), preventing one malicious witness from forging freshness.
-   - **Local unwitnessed-suffix timer (`oldest_unwitnessed`):** clients persist
-     `(oldest_unwitnessed_tree_size, oldest_unwitnessed_seen_at)` per `logId`,
-     recording local first-seen time whenever
-     `currentCheckpoint.treeSize > witnessedCheckpoint.treeSize` and clearing
-     or advancing it once `witnessedCheckpoint.treeSize` covers it. Effective
-     witness lag is `max(quorum_cosignature_age, now - oldest_unwitnessed_seen_at)`.
+   - **Bounded ordered unwitnessed queue (`unwitnessed_checkpoints`):** to
+     close the 48-hour rollover gap under quiet-log re-cosigning, clients
+     persist a bounded ordered list (cap 64) of `(treeSize, firstSeenAt)`
+     entries per `logId` whenever `currentCheckpoint.treeSize >
+     witnessedCheckpoint.treeSize`. When `witnessedCheckpoint` advances, all
+     entries with `treeSize <= witnessedCheckpoint.treeSize` are dropped. If
+     the queue reaches 64 entries, the two adjacent entries with the smallest
+     timestamp gap `(s_a, t_a)` and `(s_b, t_b)` coalesce conservatively into
+     `(s_b, t_a)` (keeping the larger size and **earlier** timestamp so the
+     bound never relaxes past `24h`). Effective witness lag is
+     `max(quorum_cosignature_age, now - oldest_queued_firstSeenAt)`.
    - Within `MAX_WITNESS_LAG` (`15m`): normal verified operation. Between
      `15m` and `MAX_CHECKPOINT_AGE` (`24h`): writes continue and pinned +
      cold-start reads proceed with a degraded-freshness warning. Beyond `24h`
      (on either timer): all online key-seeding reads fail closed; offline reads
      continue uninterrupted against local pins and verified attribution ledgers.
-5. **Greenfield cutover, genesis range, and `prevHash` import rule:** cutover
-   runs under greenfield reset so every account signs `root_identity_pop` at
-   registration (never server-synthesized). Whenever a fresh `logId` starts
-   over retained data (DR or post-backfill staging upgrade), its witnessed
-   genesis snapshot imports only live heads (`root_identity_pop`,
-   `user_device_state_head`, `principal_policy_head`, `access_manifest_head`,
-   `document_content_key_bundle`) and commits `genesisTreeSize` in the trust
-   manifest / cutover record (`0` for clean greenfield). Existing
+5. **Greenfield cutover, genesis snapshot commitments, and `prevHash` rule:**
+   cutover runs under greenfield reset so every account signs
+   `root_identity_pop` at registration (never server-synthesized, with
+   `genesisTreeSize = 0`). Whenever a fresh `logId` initializes over retained
+   live heads (planned rotation, org shard migration, or DR), the trust
+   manifest or signed org policy cutover commits **`(genesisTreeSize,
+   genesisLogRoot)`** AND **`sourceCheckpoint = (sourceLogId, sourceTreeSize,
+   sourceLogRoot)`** (for planned rotation/sharding: the final witnessed
+   predecessor checkpoint; for DR where the old log tail was lost on restore:
+   the last recoverable backup checkpoint, explicitly marked break-glass DR).
+   Clients verify consistency with `(genesisTreeSize, genesisLogRoot)`, and
+   monitors verify every imported leaf in `[0, genesisTreeSize)` against
+   `sourceCheckpoint` to detect stale pre-revocation imports. Existing
    `purged_object_reservations` rows have no `eventHash` or manifest hash and
    stay enforced by the reservation table without unsigned `purge_proof`
    leaves. Non-null genesis-anchor `prevHash` values are valid **only** in
@@ -327,15 +353,17 @@ Each `LogProofBundle` carries:
 ## Log-Key Lifecycle And Disaster Recovery
 
 Clients embed a versioned trust manifest in `tearleads-core` pinning the global
-`logId`, ML-DSA-87 `logKeyFingerprint`, `genesisTreeSize`, scope cutover
-boundaries, witness public keys, and quorum; org shard cutover records commit
-the equivalent tuple per shard. Clients never accept an unknown `logId` from a
-server response. Planned rotation and compromise ship a trust-manifest update
-to a new `logId` epoch with a clean cutover boundary. Legitimate Postgres
-backup restore shrinks the tree (rightly refused on the old `logId`), so DR
-provisions a fresh `logId` (e.g. `transparency.tearleads.com/v1/prod/r2`) with
-a witnessed genesis snapshot under `[0, genesisTreeSize)` authorized via a
-trust-manifest update and explicit recovery UX.
+`logId`, ML-DSA-87 `logKeyFingerprint`, `(genesisTreeSize, genesisLogRoot)`,
+optional `sourceCheckpoint`, witness public keys, and quorum; signed
+organization policy cutovers commit the equivalent tuple per shard. Clients
+never accept an unknown `logId` from a server response. Planned rotation and
+compromise ship a trust-manifest update to a new `logId` epoch with a clean
+cutover boundary. Legitimate Postgres backup restore shrinks the tree (rightly
+refused on the old `logId`), so DR provisions a fresh `logId` (e.g.
+`transparency.tearleads.com/v1/prod/r2`) with a witnessed genesis snapshot
+committing `(genesisTreeSize, genesisLogRoot)` and the recovered backup
+`sourceCheckpoint`, authorized via a trust-manifest update and explicit
+recovery UX.
 
 ## Client Verification And Attribution Integration (`#4643`)
 
@@ -343,7 +371,7 @@ trust-manifest update and explicit recovery UX.
   checkpoint/cosignature verification, and Lean-verified proof verification.
 - **`tearleads-client`:** durable `logId`-keyed pins
   (`latest_seen_checkpoint`, `latest_witnessed_checkpoint`,
-  `oldest_unwitnessed`) in SQLite, integrated into backup anchor merge
+  `unwitnessed_checkpoints`) in SQLite, integrated into backup anchor merge
   ([`anchors.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors.rs))
   and `.tbu` v19 backup/restore.
 - **`tearleads-engine`:** atomic scope-to-`logId`, proof, quorum, dual-timer
@@ -359,17 +387,18 @@ trust-manifest update and explicit recovery UX.
 
 1. **Option A+ (Auditable verifiable map):** the API maintains a per-object
    verifiable map from the log and publishes `map-root` as a C2SP extension
-   line starting at a strictly larger `treeSize`. Hash-only witnesses cosign
-   `map-root` verbatim without validating map derivation; authorized clients
-   and org monitors audit `map-root` against deterministic log replay.
+   line starting at a strictly larger `treeSize`. Stock hash-only C2SP
+   witnesses compare only `(treeSize, logRoot)` and do not prevent or refuse
+   invalid or conflicting `map-root` values; detection relies on client pin
+   comparison, cross-device gossip, and monitor log replay.
 2. **Option B (Organization-operated semantic witnesses):** organizations run
    a standalone Rust `tearleads-witness` (built on `tearleads-core`) over their
    `logId` shard, signing `map-root` with Tearleads' NIST L5 **ML-DSA-87**
    variant (removing the Ed25519 witness exception for that org's org-scoped
    leaves). The witness subscribes to its org artifact feed and mirrors signed
-   artifacts (before live purges remove rows) to validate transitions before
-   cosigning. For org-scoped leaves on clients holding the out-of-band or
-   synced cutover binding, this closes inline cold-start currentness, org-scoped
-   monitor completeness, and the colluding-revoked-admin residual without
-   exposing org graph metadata to third parties; global user leaves stay on the
-   tier's global identity `logId`.
+   artifacts (before live purges remove rows) to validate transitions and
+   `map-root` inline before cosigning. For org-scoped leaves on clients holding
+   the out-of-band or synced cutover binding, this closes inline cold-start
+   currentness, org-scoped monitor completeness, and the colluding-revoked-admin
+   residual without exposing org graph metadata to third parties; global user
+   leaves stay on the tier's global identity `logId`.
