@@ -185,11 +185,19 @@ Encrypted [Loro sync](../sync/loro-e2ee-sync-protocol.md) uses
   `expectedTargetHash`, `localVersionVector`, `supportsPullPagination: true`,
   `outgoingUpdates[]`, and optional `contentKeyBundle`, `containerRekeys[]`,
   `authorizingContainerPathRefs`, `minLsn`, `pullCursor`, `maxPageUpdates`,
-  and `processedThroughUpdateId`. `inlineRekeyCommitId` **MUST** be present
-  if and only if `containerRekeys[]` is non-empty, making the rekey and write
-  replay-safe in one transaction. Writes **MUST** supply active
-  `authorizingContainerPathRefs`; read-only pulls **MAY** omit refs and carry
-  no rekeys or bundle.
+  `processedThroughUpdateId`, and `recoveryRepublish`. `inlineRekeyCommitId`
+  **MUST** be present if and only if `containerRekeys[]` is non-empty, making
+  the rekey and write replay-safe in one transaction. Writes **MUST** supply
+  active `authorizingContainerPathRefs`; read-only pulls **MAY** omit refs and
+  carry no rekeys, bundle, or `recoveryRepublish: true`. When
+  `recoveryRepublish: true` is set (on `/sync` or on a create's `initialSync` /
+  `initialMetadataSync`), the API **MUST** verify that the caller is the
+  personal owner of a billing-purge replacement organization (before or after
+  `users.defaultOrganizationId` advances from the purged org to its
+  replacement) and refuse any other caller or organization with `403`;
+  authorized requests claim unowned pre-purge peers under
+  `owner_device_id = "user-recovery"` without overriding existing live
+  device-owned peers.
 - **`TLP-04-R09` (Server write-verification checklist):** For every accepted
   write, the API **MUST** verify:
   1. session user and key fingerprint match the write-header signer;
@@ -226,8 +234,8 @@ Encrypted [Loro sync](../sync/loro-e2ee-sync-protocol.md) uses
   deployment HMAC key; it is not an authorization capability (every page
   reauthorizes the document; tampered or key-rotated cursors reject as stale).
   Continuation requests **MUST** be read-only (no outgoing updates, rekeys,
-  bundle, or path refs), preserve key identity and `commitLsnMode`, and satisfy
-  the prior page's `commitLsn`.
+  bundle, path refs, or `recoveryRepublish: true`), preserve key identity and
+  `commitLsnMode`, and satisfy the prior page's `commitLsn`.
 - **`TLP-04-R12` (Loro isolation, history replay, & checkpoints):** Clients
   **MAY** lower `maxPageUpdates` (sending `1` when isolating an update after an
   unattributed process death; see [Loro read window](../glossary/sync.md#loro-read-window)).

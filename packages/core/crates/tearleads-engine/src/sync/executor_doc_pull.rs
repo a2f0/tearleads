@@ -25,6 +25,7 @@ use super::document_write::random_uuid_v4;
 use super::peer_rebase::{
     PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds, plan_peer_refusal_recovery,
 };
+use super::remote_reset_plans::{RECOVERY_OUTBOX_ID_PREFIX, is_recovery_outbox_row_id};
 use super::tail_settlement::reconstruct_document_from_storage;
 
 /// Derives the CRDT peer ID using the exact `recordPeerSeed` JSON array layout
@@ -345,12 +346,17 @@ pub(super) fn apply_peer_recovery_in_tx<S: StoragePort + ?Sized>(
     }
     // First, so that the change keeps the place where it was written.
     if !input.update_bytes.is_empty() {
+        let preserve_recovery = input
+            .consumed_row_ids
+            .iter()
+            .any(|id| is_recovery_outbox_row_id(id));
         append_outbox_row(
             tx,
             input.app_kind,
             input.local_id,
             input.outbox_uid,
             input.update_bytes,
+            preserve_recovery,
             input.now_iso,
         )?;
     }
@@ -436,12 +442,18 @@ pub(super) fn append_outbox_row<S: StoragePort + ?Sized>(
     local_id: &str,
     outbox_uid: &str,
     update_bytes: &[u8],
+    recovery_republish: bool,
     now_iso: &str,
 ) -> Result<(), RepoError> {
+    let id = if recovery_republish {
+        format!("{RECOVERY_OUTBOX_ID_PREFIX}outbox:{outbox_uid}")
+    } else {
+        format!("outbox:{outbox_uid}")
+    };
     append_reemitted_history_updates(
         tx,
         &[DocumentHistoryUpdate {
-            id: format!("outbox:{outbox_uid}"),
+            id,
             app_kind: app_kind.to_owned(),
             local_id: local_id.to_owned(),
             update_data: encode_base64(update_bytes),

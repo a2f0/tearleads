@@ -7,7 +7,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { WriteHeader } from "@tearleads/crypto";
 import type { DocumentOutgoingUpdate } from "@tearleads/validators/request";
-import { type AnyColumn, and, eq, inArray, sql } from "drizzle-orm";
+import { type AnyColumn, and, eq, inArray, or, sql } from "drizzle-orm";
 import { listDocumentContentWriteHeaders } from "../../../access/read/documentContentKeyStore";
 import { storeDocumentContentWriteHeader } from "../../../access/write/documentContentKeyStore";
 import { claimDocumentPeers } from "../../../documents/documentPeerOwners";
@@ -342,7 +342,9 @@ function resolveConsistentPeerWriterIdentity(input: {
 
 /**
  * Authorizes `recoveryRepublish: true` only when `organizationId` is the
- * personal billing-purge replacement organization owned by `userId`.
+ * personal billing-purge replacement organization owned by `userId` (either
+ * before or after `users.defaultOrganizationId` moves from the purged org to
+ * the replacement org).
  */
 async function isAuthorizedPersonalReplacementOwner(
   executor: DatabaseTransaction,
@@ -352,18 +354,15 @@ async function isAuthorizedPersonalReplacementOwner(
   const [row] = await executor
     .select({ organizationId: organizationBilling.organizationId })
     .from(organizationBilling)
-    .innerJoin(
-      users,
-      eq(
-        users.defaultOrganizationId,
-        organizationBilling.replacementOrganizationId,
-      ),
-    )
+    .innerJoin(users, eq(users.id, userId))
     .where(
       and(
         eq(organizationBilling.replacementOrganizationId, organizationId),
         eq(organizationBilling.status, "purged"),
-        eq(users.id, userId),
+        or(
+          eq(users.defaultOrganizationId, organizationId),
+          eq(users.defaultOrganizationId, organizationBilling.organizationId),
+        ),
       ),
     )
     .limit(1);

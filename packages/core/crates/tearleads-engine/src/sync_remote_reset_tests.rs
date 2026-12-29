@@ -374,11 +374,27 @@ fn assert_derived_containers_and_self_contact(
         query_val(
             db,
             r#"SELECT "parent_id" FROM "containers" WHERE "id" = ?1"#,
-            vec![SqlValue::Text(new_old_child)],
+            vec![SqlValue::Text(new_old_child.clone())],
             "parent_id"
         ),
         SqlValue::Text(new_old_root)
     );
+    for (kind, lid) in [
+        ("documents", "doc-local-1"),
+        ("container-metadata", new_old_child.as_str()),
+    ] {
+        let salt_sql =
+            r#"SELECT "peer_salt" FROM "documents" WHERE "app_kind" = ?1 AND "local_id" = ?2"#;
+        assert!(matches!(
+            query_val(db, salt_sql, texts(&[kind, lid]), "peer_salt"),
+            SqlValue::Text(ref s) if !s.is_empty()
+        ));
+        let rec_sql = r#"SELECT COUNT(*) AS cnt FROM "document_history_updates" WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "origin" = 'outbox' AND "id" LIKE 'recovery:%'"#;
+        assert_eq!(
+            query_val(db, rec_sql, texts(&[kind, lid]), "cnt"),
+            SqlValue::Integer(1)
+        );
+    }
     let sc_prev = derive_stable_document_id("self_contact_v1_user-alice");
     let sc_derived =
         derive_purge_replacement_id(PurgeReplacementDomain::Document, NEW_ORG, &sc_prev, secret)

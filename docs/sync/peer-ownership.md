@@ -32,6 +32,9 @@ start again below what the device has sent:
 - when a listing creates the record, or the first page of a pull does. A folder
   can be renamed before the next page arrives;
 - when a backup is restored (every record, in the restore's transaction);
+- when personal-organization billing-purge recovery resets remote sync state
+  (`clear_remote_sync_state`), so post-purge live edits never reuse pre-purge
+  peers;
 - when an edit creates the record. This covers the user's own contact card, whose
   local id is the same in every database, and a folder that is renamed before its
   metadata was read;

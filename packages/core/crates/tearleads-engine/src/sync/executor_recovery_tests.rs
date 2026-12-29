@@ -253,29 +253,28 @@ fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
 
 #[test]
 fn peer_relay_recovery_preserves_queued_local_edits_on_reconstruction() {
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    for is_recovery in [false, true] {
+        let mut storage = NativeSqliteConnection::open_memory().unwrap();
+        ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
 
-    let remote_doc = create_document_with_peer_id(10).unwrap();
-    initialize_document_kind(&remote_doc, "note").unwrap();
-    set_document_text(&remote_doc, "Base committed").unwrap();
-    let remote_bytes = export_updates_since(&remote_doc, None).unwrap();
-    let committed_vv = encode_version_vector(&remote_doc);
+        let remote_doc = create_document_with_peer_id(10).unwrap();
+        initialize_document_kind(&remote_doc, "note").unwrap();
+        set_document_text(&remote_doc, "Base committed").unwrap();
+        let remote_bytes = export_updates_since(&remote_doc, None).unwrap();
+        let committed_vv = encode_version_vector(&remote_doc);
 
-    let local_doc = create_document_with_peer_id(42).unwrap();
-    import_updates(&local_doc, &[&remote_bytes]).unwrap();
-    let before_local_vv = encode_version_vector(&local_doc);
-    set_document_text(&local_doc, "Base committed + unsent local edit").unwrap();
-    let local_delta = export_updates_since(&local_doc, Some(&before_local_vv)).unwrap();
+        let local_doc = create_document_with_peer_id(42).unwrap();
+        import_updates(&local_doc, &[&remote_bytes]).unwrap();
+        let before_local_vv = encode_version_vector(&local_doc);
+        set_document_text(&local_doc, "Base committed + unsent local edit").unwrap();
+        let local_delta = export_updates_since(&local_doc, Some(&before_local_vv)).unwrap();
 
-    let _ = upsert_document(
-        &mut storage,
-        &make_doc_record("loc-relay", "doc-relay", Some(&committed_vv)),
-    )
-    .unwrap();
-    append_history_updates(
-        &mut storage,
-        &[
+        let _ = upsert_document(
+            &mut storage,
+            &make_doc_record("loc-relay", "doc-relay", Some(&committed_vv)),
+        )
+        .unwrap();
+        let mut rows = vec![
             DocumentHistoryUpdate {
                 id: "remote:base".to_owned(),
                 app_kind: "note".to_owned(),
@@ -299,52 +298,63 @@ fn peer_relay_recovery_preserves_queued_local_edits_on_reconstruction() {
                     partial: None,
                 },
             },
-        ],
-    )
-    .unwrap();
+        ];
+        if is_recovery {
+            rows.push(DocumentHistoryUpdate {
+                id: "recovery:seed-1".to_owned(),
+                app_kind: "note".to_owned(),
+                local_id: "loc-relay".to_owned(),
+                update_data: encode_base64(&local_delta),
+                created_at: "2026-04-07T00:00:01.500Z".to_owned(),
+                state: HistoryUpdateState::Outbox {
+                    update_id: "22222222-2222-4222-8222-222222222222".to_owned(),
+                    rekey_count: 0,
+                    partial: None,
+                },
+            });
+        }
+        append_history_updates(&mut storage, &rows).unwrap();
 
-    // 3. Server reports regressed frontier (peer 10 -> 0) -> triggers Relay!
-    let mut rng = TestRng(77);
-    let recovered = apply_peer_refusal_recovery(
-        &mut storage,
-        &mut rng,
-        None,
-        42,
-        "user-1",
-        "note",
-        "loc-relay",
-        PeerRefusalKind::DependencyUncommitted,
-        &[DocumentPeerFrontier {
-            peer_id: "10".to_owned(),
-            committed_end_counter: 0,
-        }],
-        "2026-04-07T00:00:02.000Z",
-    )
-    .unwrap();
-    assert!(
-        recovered,
-        "regressed dependency frontier must trigger Relay"
-    );
+        let mut rng = TestRng(77);
+        let recovered = apply_peer_refusal_recovery(
+            &mut storage,
+            &mut rng,
+            None,
+            42,
+            "user-1",
+            "note",
+            "loc-relay",
+            PeerRefusalKind::DependencyUncommitted,
+            &[DocumentPeerFrontier {
+                peer_id: "10".to_owned(),
+                committed_end_counter: 0,
+            }],
+            "2026-04-07T00:00:02.000Z",
+        )
+        .unwrap();
+        assert!(
+            recovered,
+            "regressed dependency frontier must trigger Relay"
+        );
 
-    // 4. Outbox must hold the relay update, AND reconstructing immediately (without
-    // any pull from server) MUST preserve the unsent local edit!
-    let queued = list_queued_history_updates(&mut storage, "note", "loc-relay").unwrap();
-    assert_eq!(queued.len(), 1);
-    assert!(matches!(queued[0].state, HistoryUpdateState::Outbox { .. }));
-    let recon = reconstruct_document_from_storage(&mut storage, "note", "loc-relay", 42).unwrap();
-    assert_eq!(
-        read_document_text(&recon.doc),
-        "Base committed + unsent local edit",
-        "Relay recovery MUST NOT lose QueuedLocal edits before server pull!"
-    );
-    assert!(
-        get_document(&mut storage, "note", "loc-relay")
-            .unwrap()
-            .unwrap()
-            .peer_salt
-            .is_none(),
-        "Relay must keep peer_salt unchanged"
-    );
+        let queued = list_queued_history_updates(&mut storage, "note", "loc-relay").unwrap();
+        assert_eq!(queued.len(), 1);
+        assert!(matches!(queued[0].state, HistoryUpdateState::Outbox { .. }));
+        assert_eq!(queued[0].id.starts_with("recovery:"), is_recovery);
+        let recon =
+            reconstruct_document_from_storage(&mut storage, "note", "loc-relay", 42).unwrap();
+        assert_eq!(
+            read_document_text(&recon.doc),
+            "Base committed + unsent local edit"
+        );
+        assert!(
+            get_document(&mut storage, "note", "loc-relay")
+                .unwrap()
+                .unwrap()
+                .peer_salt
+                .is_none()
+        );
+    }
 }
 
 #[test]

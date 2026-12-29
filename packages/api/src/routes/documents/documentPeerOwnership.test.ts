@@ -295,11 +295,38 @@ test("recoveryRepublish requires a billing-purge replacement owner, shares pre-p
     .where(eq(users.id, owner.userId))
     .limit(1);
   if (!ownerRow) throw new Error("Expected registered owner row");
+  const purgedOrgId = randomUUID();
   await db.insert(organizationBilling).values({
-    organizationId: randomUUID(),
+    organizationId: purgedOrgId,
     replacementOrganizationId: ownerRow.defaultOrganizationId,
     status: "purged",
   });
+
+  // Pre-finalization window: `users.defaultOrganizationId` still points to the
+  // purged org before `finalizeReplacementOnServer` runs; recoveryRepublish
+  // must already be authorized so background sync does not 403/park intents.
+  await db
+    .update(users)
+    .set({ defaultOrganizationId: purgedOrgId })
+    .where(eq(users.id, owner.userId));
+  const preFinalizePeer = "901";
+  const preFinalizeClaim = await syncPeerSpans(
+    fixture,
+    owner,
+    [peerSpan(preFinalizePeer, 0, 2)],
+    undefined,
+    { recoveryRepublish: true },
+  );
+  expect(preFinalizeClaim.response.status).toBe(200);
+  expect(await peerOwnerRecord(fixture.created.id, preFinalizePeer)).toEqual({
+    ownerDeviceId: "user-recovery",
+    ownerKeyFingerprint: "user-recovery",
+    ownerUserId: owner.userId,
+  });
+  await db
+    .update(users)
+    .set({ defaultOrganizationId: ownerRow.defaultOrganizationId })
+    .where(eq(users.id, owner.userId));
 
   // Non-owner collaborator is still refused recoveryRepublish on the replacement org.
   const deniedCollaborator = await syncPeerSpans(
