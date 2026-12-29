@@ -1,6 +1,7 @@
-//! Merges the 8 security-anchor tables of a backup into this device: its own
-//! checkpoints stay, and the other six are united. Also post-restore document purge
-//! reconciliation, and external-content FTS5 rebuild helpers.
+//! Merges the 9 security-anchor tables of a backup into this device: its own
+//! checkpoints and transparency log pins stay, and the other six are united.
+//! Also post-restore document purge reconciliation, and external-content FTS5
+//! rebuild helpers.
 
 use tearleads_core::canonical::StringMap;
 
@@ -15,6 +16,7 @@ use tearleads_client::backup::anchors_pins::{
 use tearleads_client::backup::anchors_terminal::{
     merge_document_purge_checkpoints, merge_security_incidents,
 };
+use tearleads_client::backup::anchors_transparency::merge_transparency_log_pins;
 use tearleads_client::backup::table::{BackupTable, is_security_anchor_table_name};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::restored_checkpoints::RestoredCheckpoint;
@@ -56,7 +58,7 @@ pub struct MergedTables {
     pub restored_checkpoints: Vec<RestoredCheckpoint>,
 }
 
-/// Merges the 8 security anchors of a file with those of this device.
+/// Merges the 9 security anchors of a file with those of this device.
 ///
 /// # Errors
 /// Returns [`BackupError::Invalid`] or [`BackupError::PurgeConflict`] when any
@@ -93,6 +95,8 @@ pub fn merge_all_security_anchors(
     let merged_retire = merge_principal_grant_retirements(cur_retire, res_retire)?;
     let (cur_incident, res_incident) = pair("security_incidents")?;
     let merged_incident = merge_security_incidents(cur_incident, res_incident, now_ms)?;
+    let (cur_transparency, res_transparency) = pair("transparency_log_pins")?;
+    let merged_transparency = merge_transparency_log_pins(cur_transparency, res_transparency)?;
 
     let mut out: Vec<BackupTable> = restored_tables
         .iter()
@@ -108,6 +112,7 @@ pub fn merge_all_security_anchors(
         merged_purge,
         merged_retire,
         merged_incident,
+        merged_transparency,
     ]
     .into_iter()
     .flatten()

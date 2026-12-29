@@ -1,0 +1,229 @@
+//! Durable per-`logId` transparency log pins (`transparency_log_pins`) over
+//! [`StoragePort`].
+//!
+//! Persists the highest verified seen checkpoint, the highest verified
+//! witness-cosigned checkpoint, and the bounded 64-entry unwitnessed suffix
+//! queue with atomic dual-pin CAS, rollback refusal, and equal-`treeSize`
+//! `(logRoot, mapRoot)` equivocation refusal.
+
+use tearleads_core::transparency::{SignedTransparencyCheckpoint, UnwitnessedCheckpointQueue};
+
+use crate::ports::{SqlRow, SqlValue, StoragePort};
+
+use super::transparency_pin_codec::{
+    encode_unwitnessed_checkpoint_queue_json, parse_canonical_checkpoint_json,
+    parse_unwitnessed_checkpoint_queue_json, validate_transparency_log_pin_fields,
+};
+pub use super::transparency_pin_decisions::{
+    ExpectedTransparencyPin, TransparencyCheckpointFingerprint, TransparencyPinAdvanceDecision,
+    TransparencyPinKind, VerifiedCandidateWitnessed, decide_transparency_pin_advance,
+};
+use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text, run_in_savepoint};
+
+const TABLE: &str = "transparency_log_pins";
+
+/// Durable per-log anti-rollback and freshness pin stored in
+/// `transparency_log_pins`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransparencyLogPin {
+    /// Schema-less C2SP log origin (`transparency.tearleads.com/v1/...`).
+    pub log_id: String,
+    /// Highest verified log-signed checkpoint observed on this device.
+    pub latest_seen_checkpoint: SignedTransparencyCheckpoint,
+    /// Highest verified witness-quorum checkpoint observed on this device.
+    pub latest_witnessed_checkpoint: Option<SignedTransparencyCheckpoint>,
+    /// Bounded ordered queue (cap 64) of unwitnessed `(treeSize, firstSeen)`
+    /// observations strictly above `latest_witnessed_checkpoint`.
+    pub unwitnessed_checkpoints: UnwitnessedCheckpointQueue,
+    /// Canonical UTC ISO-8601 timestamp when this pin was last updated.
+    pub updated_at: String,
+}
+
+/// Verified candidate checkpoints and CAS precondition for
+/// [`advance_transparency_log_pin_cas`].
+#[derive(Debug, Clone)]
+pub struct TransparencyLogPinAdvance<'a> {
+    /// Pin snapshot captured before the server round trip.
+    pub expected: &'a ExpectedTransparencyPin,
+    /// Newly verified `currentCheckpoint`.
+    pub candidate_seen: &'a SignedTransparencyCheckpoint,
+    /// Newly verified `witnessedCheckpoint` paired with its verified quorum, if any.
+    pub candidate_witnessed: Option<VerifiedCandidateWitnessed<'a>>,
+    /// Current local Unix time in seconds (for recording unwitnessed suffixes).
+    pub now_unix_seconds: u64,
+    /// Canonical UTC ISO-8601 timestamp written to `updated_at`.
+    pub updated_at: &'a str,
+}
+
+fn decode_pin_row(row: &SqlRow) -> Result<TransparencyLogPin, RepoError> {
+    let log_id = req_text(row, TABLE, "log_id")?;
+    let seen_json = req_text(row, TABLE, "latest_seen_checkpoint_json")?;
+    let witnessed_json = opt_text(row, TABLE, "latest_witnessed_checkpoint_json")?;
+    let queue_json = req_text(row, TABLE, "unwitnessed_checkpoints_json")?;
+    let updated_at = req_text(row, TABLE, "updated_at")?;
+
+    let latest_seen_checkpoint = parse_canonical_checkpoint_json(&seen_json)
+        .map_err(|err| RepoError::corrupt_row(TABLE, "latest_seen_checkpoint_json", err))?;
+    let latest_witnessed_checkpoint = witnessed_json
+        .as_deref()
+        .map(parse_canonical_checkpoint_json)
+        .transpose()
+        .map_err(|err| RepoError::corrupt_row(TABLE, "latest_witnessed_checkpoint_json", err))?;
+    let unwitnessed_checkpoints = parse_unwitnessed_checkpoint_queue_json(&queue_json)
+        .map_err(|err| RepoError::corrupt_row(TABLE, "unwitnessed_checkpoints_json", err))?;
+
+    let _ = validate_transparency_log_pin_fields(
+        &log_id,
+        &latest_seen_checkpoint,
+        latest_witnessed_checkpoint.as_ref(),
+        &unwitnessed_checkpoints,
+        &updated_at,
+    )
+    .map_err(|err| RepoError::corrupt_row(TABLE, "log_id", err))?;
+
+    Ok(TransparencyLogPin {
+        log_id,
+        latest_seen_checkpoint,
+        latest_witnessed_checkpoint,
+        unwitnessed_checkpoints,
+        updated_at,
+    })
+}
+
+/// Reads the durable pin for `log_id`, if present.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn get_transparency_log_pin<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    log_id: &str,
+) -> Result<Option<TransparencyLogPin>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
+                  unwitnessed_checkpoints_json, updated_at
+           FROM "transparency_log_pins"
+           WHERE log_id = ?1"#,
+        vec![SqlValue::Text(log_id.to_owned())],
+    )?;
+    res.rows.first().map(decode_pin_row).transpose()
+}
+
+/// Lists all durable transparency log pins ordered canonically by `log_id ASC`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_transparency_log_pins<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<TransparencyLogPin>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
+                  unwitnessed_checkpoints_json, updated_at
+           FROM "transparency_log_pins"
+           ORDER BY log_id ASC"#,
+        Vec::new(),
+    )?;
+    res.rows.iter().map(decode_pin_row).collect()
+}
+
+/// Atomically verifies CAS preconditions, equivocation, and monotonicity inside
+/// a SQLite savepoint, then advances the durable `transparency_log_pins` row.
+///
+/// # Errors
+/// Returns:
+/// - [`RepoError::InvalidInput`] on malformed candidate checkpoints or bounds
+/// - [`RepoError::EquivocationDetected`] on any equal-`treeSize` `logRoot` or
+///   `mapRoot` disagreement against `expected` or durable storage
+/// - [`RepoError::RollbackDetected`] if `candidate_seen` or
+///   `candidate_witnessed` regresses below `expected`
+/// - [`RepoError::Conflict`] if a concurrent local request moved the durable
+///   pin since `expected` was captured (so the caller can reconcile consistency
+///   or retry without recording a false security incident)
+/// - [`RepoError::CorruptRow`] or [`RepoError::Storage`] on storage failure
+pub fn advance_transparency_log_pin_cas<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    advance: &TransparencyLogPinAdvance<'_>,
+) -> Result<TransparencyLogPin, RepoError> {
+    let log_id = &advance.candidate_seen.unsigned.log_id;
+    run_in_savepoint(storage, "advance_transparency_pin", |tx| {
+        let existing = get_transparency_log_pin(tx, log_id)?;
+        match decide_transparency_pin_advance(
+            existing.as_ref(),
+            advance.expected,
+            advance.candidate_seen,
+            advance.candidate_witnessed,
+            advance.now_unix_seconds,
+            advance.updated_at,
+        ) {
+            TransparencyPinAdvanceDecision::InvalidInput(reason) => {
+                Err(RepoError::InvalidInput(reason))
+            }
+            TransparencyPinAdvanceDecision::Equivocation { detail } => Err(
+                RepoError::equivocation_detected(format!("transparency_log:{log_id}"), detail),
+            ),
+            TransparencyPinAdvanceDecision::Rollback {
+                kind,
+                stored_tree_size,
+                candidate_tree_size,
+            } => {
+                let stored_i64 = i64::try_from(stored_tree_size).unwrap_or(i64::MAX);
+                let cand_i64 = i64::try_from(candidate_tree_size).unwrap_or(i64::MAX);
+                Err(RepoError::rollback_detected(
+                    format!("transparency_log:{log_id}:{}", kind.as_str()),
+                    stored_i64,
+                    cand_i64,
+                ))
+            }
+            TransparencyPinAdvanceDecision::ConcurrentPinAdvance => {
+                Err(RepoError::Conflict(format!(
+                    "transparency log pin for {log_id} advanced concurrently; re-verify consistency against durable pin"
+                )))
+            }
+            TransparencyPinAdvanceDecision::Commit(next_pin) => {
+                let seen_json = next_pin
+                    .latest_seen_checkpoint
+                    .to_canonical_json()
+                    .map_err(|err| RepoError::InvalidInput(err.to_string()))?;
+                let witnessed_json = next_pin
+                    .latest_witnessed_checkpoint
+                    .as_ref()
+                    .map(SignedTransparencyCheckpoint::to_canonical_json)
+                    .transpose()
+                    .map_err(|err| RepoError::InvalidInput(err.to_string()))?;
+                let queue_json =
+                    encode_unwitnessed_checkpoint_queue_json(&next_pin.unwitnessed_checkpoints)
+                        .map_err(RepoError::invalid_input)?;
+
+                let _ = exec_sql(
+                    tx,
+                    r#"INSERT INTO "transparency_log_pins"
+                         (log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
+                          unwitnessed_checkpoints_json, updated_at)
+                       VALUES (?1, ?2, ?3, ?4, ?5)
+                       ON CONFLICT (log_id) DO UPDATE SET
+                         latest_seen_checkpoint_json = excluded.latest_seen_checkpoint_json,
+                         latest_witnessed_checkpoint_json = excluded.latest_witnessed_checkpoint_json,
+                         unwitnessed_checkpoints_json = excluded.unwitnessed_checkpoints_json,
+                         updated_at = excluded.updated_at"#,
+                    vec![
+                        SqlValue::Text(next_pin.log_id.clone()),
+                        SqlValue::Text(seen_json),
+                        opt_text_bind(witnessed_json.as_deref()),
+                        SqlValue::Text(queue_json),
+                        SqlValue::Text(next_pin.updated_at.clone()),
+                    ],
+                )?;
+                Ok(*next_pin)
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "transparency_pins_tests.rs"]
+pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "transparency_pin_quorum_tests.rs"]
+mod quorum_tests;

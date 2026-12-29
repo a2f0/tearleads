@@ -658,6 +658,11 @@ export const BackupCreateKindSchema: GenEnum<BackupCreateKind> = /*@__PURE__*/
   enumDesc(file_tearleads_client_v1_backup, 0);
 
 /**
+ * Covers the 7-table JS-bridge subset exposed via `MergeSecurityAnchorTable`.
+ * Full `.tbu` v19 backup restores in `tearleads-engine`
+ * (`merge_all_security_anchors`) merge all 9 security-anchor tables, including
+ * `organization_observed_identity_pins` and `transparency_log_pins`.
+ *
  * @generated from enum tearleads.client.v1.SecurityAnchorKind
  */
 export enum SecurityAnchorKind {

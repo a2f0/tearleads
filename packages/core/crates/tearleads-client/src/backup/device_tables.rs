@@ -2,7 +2,7 @@
 //! `tearleads-client` security-anchor merges, `tearleads-engine` backup export
 //! and restore, and Kani CBMC proof harnesses.
 
-/// The 8 monotonic security-anchor tables merged on restore (device wins on
+/// The 9 monotonic security-anchor tables merged on restore (device wins on
 /// conflicts; never dropped or overwritten by an older backup).
 pub const SECURITY_ANCHOR_TABLE_NAMES: &[&str] = &[
     "access_manifest_checkpoints",
@@ -12,6 +12,7 @@ pub const SECURITY_ANCHOR_TABLE_NAMES: &[&str] = &[
     "principal_grant_retirements",
     "principal_policy_checkpoints",
     "security_incidents",
+    "transparency_log_pins",
     "trusted_user_identity_pins",
 ];
 
@@ -103,7 +104,7 @@ pub const KEPT_BY_A_RESTORE: &[&str] = &[
 /// SQLite database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackupTableDisposition {
-    /// One of the 8 monotonic security-anchor tables: exported and merged on
+    /// One of the 9 monotonic security-anchor tables: exported and merged on
     /// restore with local device precedence.
     SecurityAnchor,
     /// Strictly device-local: never exported, file rows ignored, local rows
@@ -166,14 +167,14 @@ pub const fn classify_backup_table_membership(
     }
 }
 
-/// Returns `true` when `name` (ASCII case-insensitive bytes) names one of the 8
+/// Returns `true` when `name` (ASCII case-insensitive bytes) names one of the 9
 /// monotonic security-anchor tables.
 #[must_use]
 pub const fn is_security_anchor_table_bytes(name: &[u8]) -> bool {
     contains_table_name_bytes(SECURITY_ANCHOR_TABLE_NAMES, name)
 }
 
-/// Returns `true` when `name` (ASCII case-insensitive) names one of the 8
+/// Returns `true` when `name` (ASCII case-insensitive) names one of the 9
 /// monotonic security-anchor tables.
 #[must_use]
 pub const fn is_security_anchor_table_name(name: &str) -> bool {

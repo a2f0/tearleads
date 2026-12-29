@@ -212,7 +212,21 @@ fn verify_checkpoint_inner(
     request: &proto::VerifyTransparencyCheckpointRequest,
     c2sp_pk: Option<&[u8; ED25519_PUBLIC_KEY_BYTES]>,
 ) -> KeyingResult<proto::VerifyTransparencyCheckpointSuccess> {
+    if request.log_ml_dsa87_public_key.len() != ML_DSA87_PUBLIC_KEY_BYTES {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "transparency log ML-DSA-87 public key length is invalid",
+        );
+    }
     let parsed = parse_signed_transparency_checkpoint(&request.checkpoint_json)?;
+    if let Some(expected_log_id) = request.expected_log_id.as_deref()
+        && parsed.unsigned.log_id != expected_log_id
+    {
+        return refuse(
+            KeyingVerificationCode::ObjectMismatch,
+            "transparency checkpoint logId does not match expected log",
+        );
+    }
     let note = verify_checkpoint_log_signature(&parsed, &request.log_ml_dsa87_public_key)?;
     if let Some(ed_pk) = c2sp_pk {
         verify_checkpoint_c2sp_note_signature(&parsed, ed_pk)?;

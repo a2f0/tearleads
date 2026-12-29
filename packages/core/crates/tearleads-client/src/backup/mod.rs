@@ -10,6 +10,8 @@ pub mod anchors_pins;
 /// Monotonic restore merges and verification for terminal security anchors
 /// (`document_purge_checkpoints` and `security_incidents`).
 pub mod anchors_terminal;
+/// Security-anchor restore merge for `transparency_log_pins`.
+pub mod anchors_transparency;
 /// Pure backup table classification (`SECURITY_ANCHOR_TABLE_NAMES`,
 /// `DEVICE_LOCAL_TABLE_NAMES`, `KEPT_BY_A_RESTORE`, and `classify_backup_table`).
 pub mod device_tables;
@@ -63,3 +65,5 @@ mod tests;
 mod tests_anchors;
 #[cfg(test)]
 mod tests_org_identity_anchors;
+#[cfg(test)]
+mod tests_transparency_anchors;

@@ -214,6 +214,7 @@ fn checkpoint_rpcs_sign_verify_and_refuse_missing_or_wrong_keys() {
             checkpoint_json: signed.checkpoint_json.clone(),
             log_ml_dsa87_public_key: log_public.clone(),
             c2sp_ed25519_public_key: Some(c2sp_public.to_vec()),
+            expected_log_id: Some(log_id.to_owned()),
         },
     )
     .unwrap();
@@ -247,36 +248,75 @@ fn checkpoint_rpcs_sign_verify_and_refuse_missing_or_wrong_keys() {
         "transparency checkpoint ML-DSA-87 signature verification failed",
     );
 
-    for (checkpoint_json, ed_pk, code, msg) in [
-        (
-            pq_only.checkpoint_json,
-            c2sp_public.to_vec(),
-            WireCode::MissingDependency,
-            "transparency checkpoint is missing c2spNoteSignature",
-        ),
-        (
-            signed.checkpoint_json,
-            wrong_c2sp_public.to_vec(),
-            WireCode::SignatureMismatch,
-            "transparency checkpoint c2spNoteSignature verification failed",
-        ),
-    ] {
-        let resp: VerifyTransparencyCheckpointResponse = rpc_call(
-            &format!("{SERVICE}/VerifyTransparencyCheckpoint"),
-            &VerifyTransparencyCheckpointRequest {
-                checkpoint_json,
-                log_ml_dsa87_public_key: log_public.clone(),
-                c2sp_ed25519_public_key: Some(ed_pk),
-            },
-        )
-        .unwrap();
-        let verify_transparency_checkpoint_response::Outcome::Refusal(refusal) =
-            resp.outcome.unwrap()
-        else {
-            panic!("expected checkpoint verify refusal");
-        };
-        assert_verification_refusal(&refusal, code, msg);
-    }
+    assert_verify_checkpoint_refusal(
+        pq_only.checkpoint_json,
+        log_public.clone(),
+        Some(c2sp_public.to_vec()),
+        None,
+        WireCode::MissingDependency,
+        "transparency checkpoint is missing c2spNoteSignature",
+    );
+    assert_verify_checkpoint_refusal(
+        signed.checkpoint_json,
+        log_public,
+        Some(wrong_c2sp_public.to_vec()),
+        None,
+        WireCode::SignatureMismatch,
+        "transparency checkpoint c2spNoteSignature verification failed",
+    );
+}
+
+fn assert_verify_checkpoint_refusal(
+    checkpoint_json: String,
+    log_ml_dsa87_public_key: Vec<u8>,
+    c2sp_ed25519_public_key: Option<Vec<u8>>,
+    expected_log_id: Option<&str>,
+    code: WireCode,
+    msg: &str,
+) {
+    let resp: VerifyTransparencyCheckpointResponse = rpc_call(
+        &format!("{SERVICE}/VerifyTransparencyCheckpoint"),
+        &VerifyTransparencyCheckpointRequest {
+            checkpoint_json,
+            log_ml_dsa87_public_key,
+            c2sp_ed25519_public_key,
+            expected_log_id: expected_log_id.map(str::to_owned),
+        },
+    )
+    .unwrap();
+    let verify_transparency_checkpoint_response::Outcome::Refusal(refusal) = resp.outcome.unwrap()
+    else {
+        panic!("expected checkpoint verify refusal");
+    };
+    assert_verification_refusal(&refusal, code, msg);
+}
+
+#[test]
+fn verify_checkpoint_rpc_refuses_mismatched_expected_log_id_and_short_key() {
+    let (log_public, log_secret) = ml_dsa87_keygen(&[0x51u8; 32]).unwrap();
+    let sign_transparency_checkpoint_response::Outcome::Signed(signed) =
+        sign_test_checkpoint(log_public.clone(), log_secret, None)
+            .outcome
+            .unwrap()
+    else {
+        panic!("expected signed checkpoint");
+    };
+    assert_verify_checkpoint_refusal(
+        signed.checkpoint_json.clone(),
+        log_public,
+        None,
+        Some("transparency.tearleads.com/v1/staging"),
+        WireCode::ObjectMismatch,
+        "transparency checkpoint logId does not match expected log",
+    );
+    assert_verify_checkpoint_refusal(
+        signed.checkpoint_json,
+        vec![0x51u8; 32],
+        None,
+        Some("transparency.tearleads.com/v1/prod"),
+        WireCode::InvalidShape,
+        "transparency log ML-DSA-87 public key length is invalid",
+    );
 }
 
 fn cosignature_fixture() -> (String, String, [u8; 32], [u8; 4], [u8; 64], String) {

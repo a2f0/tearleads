@@ -1,6 +1,6 @@
 //! Direct Kani bounded model-checking proof harnesses for `.tbu` v19 backup
 //! table classification (`tearleads-client::backup::device_tables`):
-//! - Disjointness between the 8 security anchors (`SECURITY_ANCHOR_TABLE_NAMES`)
+//! - Disjointness between the 9 security anchors (`SECURITY_ANCHOR_TABLE_NAMES`)
 //!   and device-local tables (`DEVICE_LOCAL_TABLE_NAMES`)
 //! - Strict subset property `KEPT_BY_A_RESTORE ⊂ DEVICE_LOCAL_TABLE_NAMES`
 //! - Uniqueness (no duplicate entries) and mutually exclusive classification
@@ -38,7 +38,7 @@ pub fn prove_backup_table_classification_invariants(
     kept_idx: u8,
     kept_idx2: u8,
 ) {
-    assert_eq!(SECURITY_ANCHOR_TABLE_NAMES.len(), 8);
+    assert_eq!(SECURITY_ANCHOR_TABLE_NAMES.len(), 9);
     assert!(KEPT_BY_A_RESTORE.len() < DEVICE_LOCAL_TABLE_NAMES.len());
 
     // Exhaustive membership-combinator partition over all 8 (bool, bool, bool) inputs.

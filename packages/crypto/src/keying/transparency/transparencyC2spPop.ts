@@ -76,6 +76,7 @@ export interface VerifyTransparencyCheckpointInput {
   readonly checkpointJson: string;
   readonly logMlDsa87PublicKey: Uint8Array;
   readonly c2spEd25519PublicKey?: Uint8Array;
+  readonly expectedLogId?: string;
 }
 
 export interface VerifiedTransparencyCheckpoint {
@@ -271,7 +272,12 @@ export async function signTransparencyCheckpoint(
 /**
  * Verifies the authoritative ML-DSA-87 log signature (and optional auxiliary
  * C2SP Ed25519 note signature when `c2spEd25519PublicKey` is supplied) on a
- * signed transparency checkpoint JSON string.
+ * signed transparency checkpoint JSON string. When `expectedLogId` is supplied,
+ * also requires `checkpoint.logId === expectedLogId` (refusing mismatches with
+ * `object_mismatch`).
+ *
+ * Note: attached `witnessCosignatures` are only validated syntactically and are
+ * NOT cryptographically or quorum-verified by this call.
  */
 export async function verifyTransparencyCheckpoint(
   input: VerifyTransparencyCheckpointInput,
@@ -291,6 +297,14 @@ export async function verifyTransparencyCheckpoint(
                 input.c2spEd25519PublicKey,
                 ED25519_KEY_BYTES,
                 "transparency checkpoint.c2spEd25519PublicKey",
+              ),
+            }),
+        ...(input.expectedLogId === undefined
+          ? {}
+          : {
+              expectedLogId: wireWellFormedString(
+                input.expectedLogId,
+                "transparency checkpoint.expectedLogId",
               ),
             }),
       }).outcome,
