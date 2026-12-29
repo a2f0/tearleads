@@ -38,6 +38,7 @@ import { createOrganizationsRouter } from "./routes/organizations";
 import { createOrganizationMembershipsRoute } from "./routes/organizations/memberships";
 import { createPrincipalPolicyRoute } from "./routes/principals/policy";
 import { createRootRouter } from "./routes/root";
+import { createTransparencyRouter } from "./routes/transparency";
 import {
   publishOrganizationReadModelChanged,
   resolveCommittedOrganizationReadModelChanges,
@@ -240,6 +241,13 @@ function mountRouters(
       listUserSessions: deps.listUserSessions,
       requireAuth: deps.requireAuth,
       requireRoot: deps.requireRoot,
+      runtime: deps.runtime,
+    }),
+  );
+  routeApp.route(
+    "/",
+    createTransparencyRouter({
+      requireAuth: deps.requireAuth,
       runtime: deps.runtime,
     }),
   );

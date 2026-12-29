@@ -216,4 +216,15 @@ export class ApiClient extends ApiClientAreas {
   evictWriterProjectionsCiting = this.context.evictWriterProjectionsCiting;
   evictDocumentWriterProjection = this.context.evictDocumentWriterProjection;
   evictContainerWriterProjection = this.context.evictContainerWriterProjection;
+
+  // Transparency log checkpoints, opaque tiles, proofs, and monitor entries.
+  getTransparencyCheckpointResult =
+    this.transparency.getTransparencyCheckpointResult;
+  getTransparencyTileResult = this.transparency.getTransparencyTileResult;
+  getTransparencyInclusionProofResult =
+    this.transparency.getTransparencyInclusionProofResult;
+  getTransparencyConsistencyProofResult =
+    this.transparency.getTransparencyConsistencyProofResult;
+  listTransparencyEntriesResult =
+    this.transparency.listTransparencyEntriesResult;
 }

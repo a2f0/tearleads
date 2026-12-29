@@ -149,6 +149,13 @@ import {
   getStripeCheckoutOptionsOperation,
 } from "./stripeCheckout";
 import {
+  getTransparencyCheckpointOperation,
+  getTransparencyConsistencyProofOperation,
+  getTransparencyInclusionProofOperation,
+  getTransparencyTileOperation,
+  listTransparencyEntriesOperation,
+} from "./transparency";
+import {
   beginTwoFactorSetupOperation,
   disableTwoFactorOperation,
   enableTwoFactorOperation,
@@ -280,6 +287,11 @@ export const protocolOperations: readonly [
   typeof documentSyncOperation,
   typeof getDocumentDekLogOperation,
   typeof queryDocumentPullsOperation,
+  typeof getTransparencyCheckpointOperation,
+  typeof getTransparencyTileOperation,
+  typeof getTransparencyInclusionProofOperation,
+  typeof getTransparencyConsistencyProofOperation,
+  typeof listTransparencyEntriesOperation,
 ] = [
   getHealthOperation,
   challengeOperation,
@@ -393,4 +405,9 @@ export const protocolOperations: readonly [
   documentSyncOperation,
   getDocumentDekLogOperation,
   queryDocumentPullsOperation,
+  getTransparencyCheckpointOperation,
+  getTransparencyTileOperation,
+  getTransparencyInclusionProofOperation,
+  getTransparencyConsistencyProofOperation,
+  listTransparencyEntriesOperation,
 ];
