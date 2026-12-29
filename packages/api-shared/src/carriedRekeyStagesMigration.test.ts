@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
-import { drizzle as postgresDrizzle } from "drizzle-orm/pglite";
-import { migrate as migratePostgres } from "drizzle-orm/pglite/migrator";
+import {
+  expectConstraintFailure,
+  openMigratedPglite,
+} from "./migration.testFixtures";
 import {
   carriedRekeyStageEntries,
   carriedRekeyStages,
@@ -52,29 +52,9 @@ function makeStageEntry(
   return { ...DEFAULT_STAGE_ENTRY, ...input };
 }
 
-async function expectConstraintFailure(
-  operation: Promise<unknown>,
-  constraintName: string,
-): Promise<void> {
-  try {
-    await operation;
-  } catch (error: unknown) {
-    const cause = error instanceof Error ? error.cause : undefined;
-    const combined = `${String(error)} ${String(cause)}`;
-    expect(combined).toContain(constraintName);
-    return;
-  }
-  throw new Error(`Expected constraint failure ${constraintName}`);
-}
-
 test("carried_rekey_stages migration enforces target checks, seq uniqueness, bounds, and cascade delete", async () => {
-  const client = new PGlite();
+  const { client, db } = await openMigratedPglite();
   try {
-    const db = postgresDrizzle(client);
-    await migratePostgres(db, {
-      migrationsFolder: fileURLToPath(new URL("../drizzle", import.meta.url)),
-    });
-
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
     const [rotationStage] = await db
       .insert(carriedRekeyStages)

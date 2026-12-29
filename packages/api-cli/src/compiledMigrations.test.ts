@@ -75,7 +75,7 @@ test.skipIf(!serverUrl)(
         expect(migration.exitCode).toBe(0);
       }
       const tables = await tableNames(databaseUrl.href);
-      expect(tables).toHaveLength(61);
+      expect(tables).toHaveLength(67);
       expect(tables).toEqual(
         expect.arrayContaining([
           "blob_deletion_document_provenance",
@@ -83,6 +83,12 @@ test.skipIf(!serverUrl)(
           "carried_rekey_stages",
           "principal_directory_bindings",
           "principal_policy_commits",
+          "transparency_log_entries",
+          "transparency_log_object_tips",
+          "transparency_log_pending_leaves",
+          "transparency_log_tiles",
+          "transparency_logs",
+          "user_root_identity_pops",
         ]),
       );
       expect(tables).not.toContain("purged_document_peer_owners");

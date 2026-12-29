@@ -99,6 +99,24 @@ export type {
   OrganizationBillingStatus,
   OrganizationRosterStatus,
 } from "./shared";
+export {
+  type TransparencyPendingLeafStatus,
+  transparencyLogEntries,
+  transparencyLogPendingLeaves,
+} from "./transparencyLogEntries";
+export {
+  type TransparencyLeafKind,
+  type TransparencyLogStatus,
+  type TransparencyObjectTipState,
+  type TransparencySourceCheckpoint,
+  type TransparencyStoredCheckpoint,
+  type TransparencyStoredWitnessCosignature,
+  type TransparencyWitnessCosignatureAlgorithm,
+  transparencyLogObjectTips,
+  transparencyLogs,
+  transparencyLogTiles,
+} from "./transparencyLogs";
 export { userTwoFactor, userTwoFactorRecoveryCodes } from "./twoFactor";
 export { userDeviceStates, userDevices } from "./userDeviceStates";
+export { userRootIdentityPops } from "./userRootIdentityPops";
 export { users } from "./users";
