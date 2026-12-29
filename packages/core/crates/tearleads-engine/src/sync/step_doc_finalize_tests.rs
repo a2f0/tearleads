@@ -177,6 +177,39 @@ fn finalize_sync_preserves_blob_bytes_missing() {
     }
 }
 
+fn with_test_step_deps<T>(
+    db: &mut NativeSqliteConnection,
+    app_kind: &str,
+    rng_seed: u8,
+    f: impl FnOnce(
+        &mut StepRuntimeDeps<
+            '_,
+            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
+        >,
+    ) -> T,
+) -> T {
+    let mut exec = make_test_exec(app_kind);
+    let mut held = HeldProjectionCitations::default();
+    let mut rng = TestRng(rng_seed);
+    let mut deps =
+        StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
+            exec: &mut exec,
+            storage: db,
+            crypto: &PureRustBulkCrypto,
+            rng: &mut rng,
+            blob_store: None,
+            held_citations: &mut held,
+            editing_sessions: None,
+            env: StepHttpEnv {
+                api_origin: "https://api.example",
+                bearer_token: Some("tok"),
+                now_ms: 1_775_520_000_000,
+                now_iso: NOW_ISO,
+            },
+        };
+    f(&mut deps)
+}
+
 #[test]
 fn read_only_pull_runs_adopted_seed_check_before_finalizing() {
     use tearleads_client::repos::history::{
@@ -242,32 +275,13 @@ fn read_only_pull_runs_adopted_seed_check_before_finalizing() {
     )
     .unwrap();
 
-    let mut exec = make_test_exec("documents");
-    let mut held = HeldProjectionCitations::default();
-    let mut rng = TestRng(9);
-    let env = StepHttpEnv {
-        api_origin: "https://api.example",
-        bearer_token: Some("tok"),
-        now_ms: 1_775_520_000_000,
-        now_iso: NOW_ISO,
-    };
     let mut machine =
         DocumentSyncStepMachine::new("documents", "loc-seed", "doc-seed").with_pull_only(true);
     machine.doc_projection = Some(minimal_doc_projection("doc-seed"));
-    let mut deps =
-        StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
-            exec: &mut exec,
-            storage: &mut db,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            blob_store: None,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env,
-        };
-    let _ = machine
-        .enter_push_or_pull_pass(&mut deps, PassEntry::Fresh)
-        .unwrap();
+    let _ = with_test_step_deps(&mut db, "documents", 9, |deps| {
+        machine.enter_push_or_pull_pass(deps, PassEntry::Fresh)
+    })
+    .unwrap();
     assert!(
         matches!(
             machine.phase,
@@ -277,5 +291,34 @@ fn read_only_pull_runs_adopted_seed_check_before_finalizing() {
             } if expected_seed_tag == "seed-tag-readonly"
         ),
         "pull_only sync on adopted never-synced seed must run adopted-seed check before finalizing"
+    );
+}
+
+#[test]
+fn adopted_seed_reconcile_aborts_when_verify_cursor_stalled() {
+    use crate::sync::SyncError;
+    use crate::sync::step_doc_pull::DrainPullPagesStep;
+
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut db, 1_775_520_000_000).unwrap();
+    let mut machine = DocumentSyncStepMachine::new("documents", "loc-stalled", "doc-stalled");
+    machine.doc_projection = Some(minimal_doc_projection("doc-stalled"));
+    let mut sub = DrainPullPagesStep::verify_raw(
+        "documents".to_owned(),
+        "loc-stalled".to_owned(),
+        "doc-stalled".to_owned(),
+        minimal_doc_projection("doc-stalled"),
+    );
+    let verify = sub.verify.as_mut().unwrap();
+    verify.is_incomplete = true;
+    verify.cursor_stalled = true;
+    verify.page_cursor = Some("cur-repeat".to_owned());
+    let err = with_test_step_deps(&mut db, "documents", 10, |deps| {
+        machine.finish_adopted_seed_reconcile(deps, &mut sub, "seed-tag-stalled")
+    })
+    .unwrap_err();
+    assert!(
+        matches!(err, SyncError::Protocol(ref msg) if msg.contains("stalled before confirming")),
+        "expected stalled Protocol error, got {err:?}"
     );
 }

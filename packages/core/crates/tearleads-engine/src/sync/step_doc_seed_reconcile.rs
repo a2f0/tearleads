@@ -261,7 +261,8 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         };
         if verify.is_incomplete {
-            if let Some(ref cursor) = verify.page_cursor
+            if !verify.cursor_stalled
+                && let Some(ref cursor) = verify.page_cursor
                 && verify.continuations < MAX_SEED_VERIFY_CONTINUATIONS
                 && verify.seen_cursors.insert(cursor.clone())
             {

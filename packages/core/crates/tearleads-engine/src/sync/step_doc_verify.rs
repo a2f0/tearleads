@@ -42,6 +42,8 @@ pub(super) struct VerifyScratchState {
     pub(super) signed: LoroDoc,
     /// Whether the read had to stop early, so that `signed` is only the first part of the history.
     pub(super) is_incomplete: bool,
+    /// Whether the latest page repeated the previous `nextCursor` without advancing.
+    pub(super) cursor_stalled: bool,
     /// How many bytes the rebuilds of one page may take. `None` is the usual limit.
     pub(super) rebuild_budget_bytes: Option<usize>,
     /// The cursor that the page was asked for with.
@@ -215,13 +217,10 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
     if judged.deferred_ids.is_empty() {
         let Some(next_cursor) = page.response.pull_page.next_cursor else {
             state.page_cursor = None;
+            state.cursor_stalled = false;
             return Ok(None);
         };
-        if state.page_cursor.as_deref() == Some(next_cursor.as_str()) {
-            state.is_incomplete = true;
-            state.page_cursor = None;
-            return Ok(None);
-        }
+        state.cursor_stalled = state.page_cursor.as_deref() == Some(next_cursor.as_str());
         state.page_cursor = Some(next_cursor);
     } else {
         // Known final voids can be recorded after a deferred update, so exclude
