@@ -45,6 +45,7 @@ test("screenshot/build readiness failure explains recovery before cloud calls an
     ).toEqual([
       ["credentials", "succeeded"],
       ["install-dependencies", "succeeded"],
+      ["transparency-config", "succeeded"],
       ["runtime-build", "succeeded"],
       ["devkit-config", "succeeded"],
       ["website-readiness", "failed"],

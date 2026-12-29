@@ -85,8 +85,10 @@ client-report integration remains disabled.
 
 Failures the API logged and deliberately swallowed — a
 [realtime publish](../api/realtime-hints.md) after the write already committed,
-read-model notification verification, session revocation notices, and
-post-handshake WebSocket interest handling — report under
+read-model notification verification, session revocation notices,
+post-handshake WebSocket interest handling, stale-Worker transparency pending
+enqueues (`transparency.enqueue`), and quarantined leaves surfaced during
+read-triggered transparency draining (`transparency.sequence`) — report under
 `diagnostic_source=background-error`, which keeps them out of the request 5xx
 signal. They are fire-and-forget: reporting cannot change the response, and the
 committed write stays committed. Process and native crashes remain outside this

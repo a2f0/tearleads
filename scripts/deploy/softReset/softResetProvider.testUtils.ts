@@ -33,6 +33,15 @@ const tier =
       : readFileSync(join(root, "tier"), "utf8");
 const database = `tearleads-${tier}`;
 const bucket = `tearleads-blobs-${tier}`;
+const pgRole = (role: string) => ({
+  organization: "tearleads",
+  database,
+  branch: "main",
+  name: `tearleads-${role}`,
+  access_host_url: "fixture.psdb.cloud",
+  database_name: database,
+  username: role,
+});
 const postgres = {
   "restapi_object.database": {
     path: "/organizations/tearleads/databases",
@@ -43,23 +52,9 @@ const postgres = {
     path: `/organizations/tearleads/databases/${database}/branches/main`,
     object_id: "main",
   },
-  "planetscale_postgres_branch_role.runtime": {
-    organization: "tearleads",
-    database,
-    branch: "main",
-    name: "tearleads-runtime",
-    access_host_url: "fixture.psdb.cloud",
-    database_name: database,
-    username: "runtime",
-  },
+  "planetscale_postgres_branch_role.runtime": pgRole("runtime"),
   "planetscale_postgres_branch_role.migrations": {
-    organization: "tearleads",
-    database,
-    branch: "main",
-    name: "tearleads-migrations",
-    access_host_url: "fixture.psdb.cloud",
-    database_name: database,
-    username: "migrations",
+    ...pgRole("migrations"),
     password: "SECRET_CANARY",
   },
   "cloudflare_hyperdrive_config.api": {
@@ -67,20 +62,12 @@ const postgres = {
     name: `tearleads-api-${tier}`,
   },
 };
+const bucketRef = { account_id: account, bucket_name: bucket };
 const storage = {
   "cloudflare_r2_bucket.blobs": { account_id: account, name: bucket },
-  "module.storage.cloudflare_r2_managed_domain.storage": {
-    account_id: account,
-    bucket_name: bucket,
-  },
-  "module.storage.cloudflare_r2_bucket_lifecycle.storage": {
-    account_id: account,
-    bucket_name: bucket,
-  },
-  "module.storage.cloudflare_r2_bucket_cors.downloads[0]": {
-    account_id: account,
-    bucket_name: bucket,
-  },
+  "module.storage.cloudflare_r2_managed_domain.storage": bucketRef,
+  "module.storage.cloudflare_r2_bucket_lifecycle.storage": bucketRef,
+  "module.storage.cloudflare_r2_bucket_cors.downloads[0]": bucketRef,
   "module.storage.cloudflare_account_token.objects": {
     account_id: account,
     name: `${bucket}-objects`,
@@ -419,9 +406,8 @@ if (tool.startsWith("run-")) {
     !PGOPTIONS?.includes("default_transaction_read_only=on") ||
     DATABASE_URL ||
     POSTGRES_URL
-  ) {
+  )
     throw new Error("Unsafe database probe configuration");
-  }
   const sql = args.at(-1) ?? "";
   if (sql.includes("current_database()")) output(`tearleads-${tier}`);
   else if (sql.includes("to_regclass('public.transparency_logs')"))
@@ -478,21 +464,35 @@ if (tool.startsWith("run-")) {
     "AWS_DEFAULT_PROFILE",
     "AWS_SESSION_TOKEN",
     "AWS_SECURITY_TOKEN",
-  ]) {
+  ])
     if (key in process.env) throw new Error(`Unexpected inherited ${key}`);
-  }
   output(fault("old-blobs") ? { Contents: [{ Key: "old" }] } : {});
 } else if (tool === "deployApi.sh") {
   if (fault("fail-staging-deploy-api") && tier === "staging") process.exit(11);
   markTierState("api-deployed");
+} else if (tool === "bunx" && args.includes("secret") && args.includes("list"))
+  output([
+    ...(fault("held-two-factor-key")
+      ? [{ name: "TWO_FACTOR_SECRET_KEY" }]
+      : []),
+    ...(fault("held-transparency-active-log")
+      ? [{ name: "TRANSPARENCY_ACTIVE_LOG_ID" }]
+      : []),
+  ]);
+else if (tool === "jq" && args.includes(".[].name")) {
+  for (const row of JSON.parse(readFileSync(0, "utf8") || "[]") as {
+    name?: string;
+  }[])
+    if (row.name) console.log(row.name);
 } else if (tool === "bun") {
   if (args[1]?.includes("validateTransparencyEnvConfig")) {
     const cwd = apiDir ?? join(root, "repo/packages/api");
-    const run = Bun.spawnSync([process.execPath, ...args], {
-      cwd,
-      stdio: ["ignore", "inherit", "inherit"],
-    });
-    process.exit(run.exitCode ?? 1);
+    process.exit(
+      Bun.spawnSync([process.execPath, ...args], {
+        cwd,
+        stdio: ["ignore", "inherit", "inherit"],
+      }).exitCode ?? 1,
+    );
   }
   if (args[0] === "scripts/workerDefines.ts" && !fault("empty-worker-defines"))
     console.log("ENVIRONMENT:production");

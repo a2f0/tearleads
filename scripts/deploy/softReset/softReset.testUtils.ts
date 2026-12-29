@@ -89,8 +89,10 @@ load_secrets_env() {
   export BLOB_GC_HEALTHCHECK_URL=https://example.test/health
   if [ -e "$SOFT_RESET_FIXTURE/reused-transparency-log" ]; then
     export TRANSPARENCY_ACTIVE_LOG_ID=transparency.example.test/v1/prod
+    export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON='[{"logId":"transparency.example.test/v1/prod","mlDsa87SeedBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","c2spEd25519SeedBase64":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}]'
+    export TRANSPARENCY_WITNESS_CONFIG_JSON='[{"logId":"transparency.example.test/v1/prod","requiredWitnesses":1,"maxColludingFaults":0,"witnesses":[{"witnessId":"witness.example/v1","submissionUrl":"https://witness.example/v1","ed25519PublicKeyBase64":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}]}]'
   fi
-  if [ -e "$SOFT_RESET_FIXTURE/missing-transparency-signing" ]; then
+  if [ -e "$SOFT_RESET_FIXTURE/missing-transparency-signing" ] || [ -e "$SOFT_RESET_FIXTURE/missing-$1-transparency-signing" ]; then
     export TRANSPARENCY_ACTIVE_LOG_ID=transparency.example.test/v1/fresh
   fi
 }
@@ -108,6 +110,13 @@ tier_demo_hostname() { [ "$1" = prod ] && printf demo.example.test || printf dem
   write(
     "packages/api/scripts/sentryBuild.sh",
     "configure_api_sentry() { :; }\n",
+  );
+  cpSync(
+    join(
+      import.meta.dir,
+      "../../../packages/api/scripts/workerSecretGuards.sh",
+    ),
+    join(repo, "packages/api/scripts/workerSecretGuards.sh"),
   );
   write(
     "packages/app-web/scripts/sentryEnv.sh",

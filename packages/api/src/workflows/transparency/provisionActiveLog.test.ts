@@ -1,5 +1,4 @@
-import { describe, expect, test } from "bun:test";
-import { createDefaultManagedApiDatabase } from "@tearleads/api-shared/postgres";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
   organizations,
   transparencyLogPendingLeaves,
@@ -10,6 +9,7 @@ import { generateSigningKeyPair } from "@tearleads/crypto";
 import { signTransparencyCheckpoint } from "@tearleads/crypto/transparency";
 import { TransparencyCheckpointResponseSchema } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import * as backgroundDiagnostics from "../../diagnostics/reportBackgroundFailure";
 import {
   deriveC2spLogVkeyFromSeed,
   reconstructC2spSignedNote,
@@ -25,8 +25,9 @@ import {
 import { runGetTransparencyCheckpointWorkflow } from "./readLog";
 import {
   createTestEd25519KeyPair,
-  createTestWitnessTarget,
+  makeTestTransparencyProvisionEnv,
   testDocManifestLeaf,
+  withFreshMigratedTransparencyDb as withFreshMigratedDb,
 } from "./sequencerWitness.testFixtures";
 import { runTransparencySequenceAndSignSweep } from "./sequenceSweep";
 import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
@@ -37,44 +38,7 @@ function makeSigningEnv(input: {
   readonly logId: string;
   readonly mlDsaSeedByte: number;
 }): NodeJS.ProcessEnv {
-  const c2spSeedByte = input.c2spSeedByte ?? 0x55;
-  const entry = {
-    c2spEd25519SeedBase64: Buffer.alloc(32, c2spSeedByte).toString("base64"),
-    logId: input.logId,
-    mlDsa87SeedBase64: Buffer.alloc(32, input.mlDsaSeedByte).toString("base64"),
-  };
-  const witness = createTestWitnessTarget("w-prov.example/v1", 0x5a);
-  return {
-    TRANSPARENCY_ACTIVE_LOG_ID: input.logId,
-    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([entry]),
-    TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify([
-      {
-        logId: input.logId,
-        maxColludingFaults: 0,
-        requiredWitnesses: 1,
-        witnesses: [
-          {
-            submissionUrl: "https://w-prov.example/v1",
-            vkey: witness.vkey,
-          },
-        ],
-      },
-    ]),
-  };
-}
-
-async function withFreshMigratedDb<T>(
-  run: (
-    db: ReturnType<typeof createDefaultManagedApiDatabase>["db"],
-  ) => Promise<T>,
-): Promise<T> {
-  const managed = createDefaultManagedApiDatabase({ API_DATABASE: "memory" });
-  try {
-    await managed.migrate();
-    return await run(managed.db);
-  } finally {
-    await managed.close();
-  }
+  return makeTestTransparencyProvisionEnv(input).env;
 }
 
 describe("ensureActiveTransparencyLog", () => {
@@ -282,21 +246,36 @@ describe("ensureActiveTransparencyLog", () => {
       });
       expect(witnessSweep.failed).toBe(0);
 
-      // Enqueueing against a frozen log inserts 0 rows (no leaves stranded by
-      // stale Workers racing opt-out).
-      const racingEnqueue = await enqueuePendingTransparencyLeaves(isolatedDb, {
-        leaves: [
-          testDocManifestLeaf({
-            docId,
-            epoch: 6,
-            hashLabel: "frz-6",
-            orgId,
-            prevHashLabel: "frz-5",
-          }),
-        ],
-        logId,
-      });
-      expect(racingEnqueue).toEqual([]);
+      // Enqueueing against a frozen log inserts 0 rows and reports a
+      // diagnostic failure so stale Workers pointing at a non-active log alert.
+      const reportSpy = spyOn(
+        backgroundDiagnostics,
+        "reportBackgroundFailure",
+      ).mockImplementation(() => {});
+      try {
+        const racingEnqueue = await enqueuePendingTransparencyLeaves(
+          isolatedDb,
+          {
+            leaves: [
+              testDocManifestLeaf({
+                docId,
+                epoch: 6,
+                hashLabel: "frz-6",
+                orgId,
+                prevHashLabel: "frz-5",
+              }),
+            ],
+            logId,
+          },
+        );
+        expect(racingEnqueue).toEqual([]);
+        expect(reportSpy).toHaveBeenCalledWith(
+          expect.any(Error),
+          "transparency.enqueue",
+        );
+      } finally {
+        reportSpy.mockRestore();
+      }
 
       // A manually stranded pending row on a frozen log is still reported as a
       // sweep failure instead of being silently ignored.

@@ -181,13 +181,13 @@ variables or CLI flags, and cancellation never starts a later reset step.
 
 Successful runs retain sanitized `identities-*.json`, `plan-summary.json`,
 `schema.json`, `summary.json`, and `timings.json` records, removing private
-command outputs, saved plans, and owned lock. A run failing during pre-cloud
-local preflight (`credentials`, `install-dependencies`, `runtime-build`,
-`devkit-config`, `website-readiness`, or `web-readiness`) without interruption
-or automatic descendant cleanup releases its lock for a fixed rerun. Cloud,
+outputs, saved plans, and owned lock. Pre-cloud local preflight failures
+(`credentials`, `install-dependencies`, `transparency-config`, `runtime-build`,
+`devkit-config`, `website-readiness`, `web-readiness`) without interruption or
+automatic descendant cleanup release the lock for a fixed rerun. Cloud,
 interrupted, or descendant-cleanup failures keep their lock and private
-evidence (including credentials/plans) so a fresh run is refused. A hard kill or
-host failure can leave a `running` phase; never read it as success.
+evidence (including credentials/plans) so a fresh run is refused. A hard kill
+or host failure can leave a `running` phase; never read it as success.
 
 There is **no rollback**. On failure, stop and read the exact failed phase and
 its private command logs. Confirm the owner PID and its children are gone,

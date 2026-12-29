@@ -26,6 +26,7 @@ export const API_OPERATIONS = {
   "jobs.prepare": "scheduled job step preparation",
   "jobs.record": "scheduled job run recording",
   "jobs.retention": "scheduled job run retention",
+  "transparency.enqueue": "transparency pending-leaf enqueue",
   "transparency.sequence": "transparency log sequencing and signing",
   "transparency.witness": "transparency checkpoint witnessing",
 } as const;

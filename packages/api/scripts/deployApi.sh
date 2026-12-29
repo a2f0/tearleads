@@ -142,6 +142,9 @@ mv "$DEPLOY_CONFIG" "$DEPLOY_CONFIG.jsonc"
 DEPLOY_CONFIG="$DEPLOY_CONFIG.jsonc"
 sed "s/HYPERDRIVE_ID_$TIER/$HYPERDRIVE_ID/g" "$API_DIR/wrangler.jsonc" >"$DEPLOY_CONFIG"
 
+# shellcheck source=packages/api/scripts/workerSecretGuards.sh
+source "$API_DIR/scripts/workerSecretGuards.sh"
+
 # The two-factor key seals authenticator secrets and keys recovery-code
 # hashes, so it must never rotate on a live tier: a new key leaves every
 # enrolled authenticator and recovery code unusable. It is generated once per
@@ -149,38 +152,8 @@ sed "s/HYPERDRIVE_ID_$TIER/$HYPERDRIVE_ID/g" "$API_DIR/wrangler.jsonc" >"$DEPLOY
 # holds one while worker.env lacks it means the file was lost; restore it.
 # TWO_FACTOR_SECRET_KEY_RESET=1 generates one anyway, for a reset that wipes
 # the database or a tier whose API Worker was never published.
-WORKER_SECRET_NAMES_LOADED=0
-WORKER_SECRET_NAMES=""
-
-# Refuses to proceed when a managed Worker secret is absent from worker.env
-# unless its explicit reset flag is set, reusing one `wrangler secret list`.
-guard_held_worker_secret() {
-  local secret_name="$1"
-  local reset_flag="$2"
-  local list_hint="$3"
-  local held_error="$4"
-  if [[ -n "${!secret_name:-}" || "${!reset_flag:-}" == 1 ]]; then
-    return 0
-  fi
-  if [[ "$WORKER_SECRET_NAMES_LOADED" -eq 0 ]]; then
-    if ! WORKER_SECRET_NAMES="$(cd "$API_DIR" && bunx --no-install wrangler secret list --env "$TIER" --config "$DEPLOY_CONFIG" --format json | jq -r '.[].name')"; then
-      echo "ERROR: Could not list the $TIER Worker's secrets to confirm it holds no $secret_name. $list_hint" >&2
-      exit 1
-    fi
-    WORKER_SECRET_NAMES_LOADED=1
-  fi
-  if grep -Fqx "$secret_name" <<<"$WORKER_SECRET_NAMES"; then
-    echo "ERROR: The $TIER Worker holds a $secret_name that $WORKER_ENV_FILE lacks. $held_error" >&2
-    exit 1
-  fi
-}
-
 if [[ -z "${TWO_FACTOR_SECRET_KEY:-}" ]]; then
-  guard_held_worker_secret \
-    TWO_FACTOR_SECRET_KEY \
-    TWO_FACTOR_SECRET_KEY_RESET \
-    "If its API Worker was never published, rerun with TWO_FACTOR_SECRET_KEY_RESET=1." \
-    "Restore that file: a new key would leave every enrolled authenticator and recovery code unusable. Only a reset that wipes the database may rerun with TWO_FACTOR_SECRET_KEY_RESET=1."
+  guard_two_factor_worker_secret "$API_DIR" "$TIER" "$DEPLOY_CONFIG" "$WORKER_ENV_FILE"
   (
     umask 077
     printf 'export TWO_FACTOR_SECRET_KEY=%s\n' "$(openssl rand -hex 32)" >>"$WORKER_ENV_FILE"
@@ -192,26 +165,9 @@ if [[ "${#TWO_FACTOR_SECRET_KEY}" -lt 32 ]]; then
   exit 1
 fi
 
-# Transparency log signing seeds sign committed checkpoints for active logs, so
-# omitting TRANSPARENCY_LOG_SIGNING_CONFIG_JSON while the Worker already holds
-# it would let the post-deploy stale-secret cleanup delete live log keys.
-# Deleting or rotating them requires a new logId cutover and its own explicit
-# reset flag (independent of TWO_FACTOR_SECRET_KEY_RESET).
-guard_held_worker_secret \
-  TRANSPARENCY_LOG_SIGNING_CONFIG_JSON \
-  TRANSPARENCY_LOG_SIGNING_CONFIG_RESET \
-  "If its API Worker was never published, rerun with TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1." \
-  "Restore that file: deleting or rotating live transparency log signing seeds requires a new logId cutover. Only an intentional reset may rerun with TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1."
-
-# Omitting TRANSPARENCY_ACTIVE_LOG_ID while the Worker already holds it would
-# silently disable write-path leaf emission and quarantine any objects mutated
-# during the gap once re-enabled. Require an explicit opt-out flag to clear it
-# (which also freezes active rows so the same logId cannot be silently reused).
-guard_held_worker_secret \
-  TRANSPARENCY_ACTIVE_LOG_ID \
-  TRANSPARENCY_ACTIVE_LOG_ID_RESET \
-  "If its API Worker was never published, rerun with TRANSPARENCY_ACTIVE_LOG_ID_RESET=1." \
-  "Restore that setting so write-path transparency logging does not silently stop. Only an intentional reset or disable may rerun with TRANSPARENCY_ACTIVE_LOG_ID_RESET=1."
+# Transparency log signing seeds and active log ID require explicit reset flags
+# before a deploy may omit them while the Worker still holds them.
+guard_transparency_worker_secrets "$API_DIR" "$TIER" "$DEPLOY_CONFIG" "$WORKER_ENV_FILE"
 
 read_connection() {
   jq -r --arg key "$2" '.[$key] // empty' "$CONNECTION_DIR/$1.json"
