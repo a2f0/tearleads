@@ -45,69 +45,62 @@ describe("Gate 3 Slice 5 mutation proof resilience and leaf-cap bounds", () => {
     await registerAndAuthenticate(alice);
     const org = await loadDefaultOrganization(alice.userId);
 
+    const sendMutation = async (
+      method: "DELETE" | "POST" | "PUT",
+      path: string,
+      payload: unknown,
+    ) => {
+      const response = await app.request(path, {
+        body: JSON.stringify(payload),
+        headers: transparencyAuthHeaders(alice.token, undefined, true),
+        method,
+      });
+      expect(response.status, await response.clone().text()).toBe(503);
+    };
+
     // 1. POST /organizations/:orgId/groups commits, then quarantined leaf -> 503 (never 409).
     const groupId = crypto.randomUUID();
-    const createBody = await createGroupRequest({
-      actor: alice,
-      groupId,
-      includeActorAsAdmin: true,
-      name: "QuarantineTest",
-    });
-    const createRes = await app.request(
+    await sendMutation(
+      "POST",
       `/organizations/${org.organizationId}/groups`,
-      {
-        body: JSON.stringify(createBody),
-        headers: transparencyAuthHeaders(alice.token, undefined, true),
-        method: "POST",
-      },
+      await createGroupRequest({
+        actor: alice,
+        groupId,
+        includeActorAsAdmin: true,
+        name: "QuarantineTest",
+      }),
     );
-    expect(createRes.status, await createRes.clone().text()).toBe(503);
 
     // 2. PUT /organizations/:orgId/groups/:groupId/policy-commit commits, then quarantined leaf -> 503.
-    const commitPolBody = await buildCustomGroupPolicyCommitBody({
-      actor: alice,
-      groupId,
-      org,
-      orgSignedAt: "2026-12-29T13:10:01.000Z",
-      signedAt: "2026-12-29T13:10:00.000Z",
-    });
-    const commitPolRes = await app.request(
+    await sendMutation(
+      "PUT",
       `/organizations/${org.organizationId}/groups/${groupId}/policy-commit`,
-      {
-        body: JSON.stringify(commitPolBody),
-        headers: transparencyAuthHeaders(alice.token, undefined, true),
-        method: "PUT",
-      },
+      await buildCustomGroupPolicyCommitBody({
+        actor: alice,
+        groupId,
+        org,
+        orgSignedAt: "2026-12-29T13:10:01.000Z",
+        signedAt: "2026-12-29T13:10:00.000Z",
+      }),
     );
-    expect(commitPolRes.status, await commitPolRes.clone().text()).toBe(503);
 
     // 3. DELETE /organizations/:orgId/groups/:groupId commits, then quarantined leaf -> 503.
-    const delBody = await buildOrganizationGroupDeletionRequest({
-      actor: alice,
-      groupId,
-      organizationId: org.organizationId,
-    });
-    const delRes = await app.request(
+    await sendMutation(
+      "DELETE",
       `/organizations/${org.organizationId}/groups/${groupId}`,
-      {
-        body: JSON.stringify(delBody),
-        headers: transparencyAuthHeaders(alice.token, undefined, true),
-        method: "DELETE",
-      },
+      await buildOrganizationGroupDeletionRequest({
+        actor: alice,
+        groupId,
+        organizationId: org.organizationId,
+      }),
     );
-    expect(delRes.status, await delRes.clone().text()).toBe(503);
 
     // 4. PUT /auth/device-state commits, then quarantined leaf -> 503.
     const v2Device = await authorDeviceChange(alice, {
       add: generateUserDeviceKeys(),
       signedAt: "2026-12-29T13:15:00.000Z",
     });
-    const devRes = await app.request("/auth/device-state", {
-      body: JSON.stringify(v2Device.bundle),
-      headers: transparencyAuthHeaders(alice.token, undefined, true),
-      method: "PUT",
-    });
-    expect(devRes.status, await devRes.clone().text()).toBe(503);
+    await sendMutation("PUT", "/auth/device-state", v2Device.bundle);
   });
 
   test("caps inline container manifests at MAX_ENVELOPE_REQUIRED_LEAVES while keeping every principal policy head and avoiding 400", async () => {
@@ -204,30 +197,20 @@ describe("Gate 3 Slice 5 mutation proof resilience and leaf-cap bounds", () => {
 
     // Both principal policy heads MUST be included despite the manifest overflow.
     const includedHashes = new Set(bundle.inclusions.map((i) => i.leafHash));
-    const expectedOrgLeaf = await prepareCanonicalTransparencyLeaf({
-      keyEpoch: orgState.keyEpoch,
-      keyFingerprint: orgState.keyFingerprint,
-      leafKind: "principal_policy_head",
-      organizationId: org.organizationId,
-      policyVersion: orgState.version,
-      prevHash: orgState.prevStateHash,
-      principalId: orgState.principalId,
-      principalType: "organization",
-      stateHash: orgState.stateHash,
-    });
-    const expectedAdminLeaf = await prepareCanonicalTransparencyLeaf({
-      keyEpoch: adminState.keyEpoch,
-      keyFingerprint: adminState.keyFingerprint,
-      leafKind: "principal_policy_head",
-      organizationId: org.organizationId,
-      policyVersion: adminState.version,
-      prevHash: adminState.prevStateHash,
-      principalId: adminState.principalId,
-      principalType: "group",
-      stateHash: adminState.stateHash,
-    });
-    expect(includedHashes.has(expectedOrgLeaf.leafHash)).toBe(true);
-    expect(includedHashes.has(expectedAdminLeaf.leafHash)).toBe(true);
+    for (const state of [orgState, adminState]) {
+      const prepared = await prepareCanonicalTransparencyLeaf({
+        keyEpoch: state.keyEpoch,
+        keyFingerprint: state.keyFingerprint,
+        leafKind: "principal_policy_head",
+        organizationId: org.organizationId,
+        policyVersion: state.version,
+        prevHash: state.prevStateHash,
+        principalId: state.principalId,
+        principalType: state.principalType,
+        stateHash: state.stateHash,
+      });
+      expect(includedHashes.has(prepared.leafHash)).toBe(true);
+    }
 
     // Sanity-check that overflowing leaves without capping would have thrown 400.
     const overflowRow = manifestRows.at(-1);
