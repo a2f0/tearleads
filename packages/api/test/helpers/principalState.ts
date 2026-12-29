@@ -98,12 +98,16 @@ export async function signPrincipalStateBundle(
     projection: readonly FixtureProjectionMember[];
     externalAuthority?: PrincipalStateHeaderInput["externalAuthority"];
     grants?: PrincipalStateHeaderInput["grants"];
+    identityTrustDomain?: string | undefined;
     memberEnvelopes?: PrincipalStateHeaderInput["memberEnvelopes"];
     signerDeviceId?: string;
     signingPrivateKey: Uint8Array;
   },
 ): Promise<PrincipalStateBundleInput> {
-  const projection = await registeredProjection(input.projection);
+  const projection = await registeredProjection(
+    input.projection,
+    input.identityTrustDomain,
+  );
   const memberEnvelopes = input.memberEnvelopes ?? [];
   const grants = input.grants ?? [];
   const state = await signPrincipalState(

@@ -8,7 +8,14 @@ import invariant from "invariant";
 import { submitRegistration } from "./api";
 import { authenticate } from "./authenticate";
 
-export async function registerUser(user: TestUser): Promise<string> {
+export interface RegisterUserOptions {
+  readonly identityTrustDomain?: string | undefined;
+}
+
+export async function registerUser(
+  user: TestUser,
+  options: RegisterUserOptions = {},
+): Promise<string> {
   user.fingerprint = await toFingerprint(user.signing.signingPublicKey);
 
   const res = await submitRegistration(
@@ -17,6 +24,9 @@ export async function registerUser(user: TestUser): Promise<string> {
     user.kem.publicKey,
     {
       device: user.device,
+      ...(options.identityTrustDomain === undefined
+        ? {}
+        : { identityTrustDomain: options.identityTrustDomain }),
       onGenesisStateHash: (stateHash) => {
         user.userDeviceStateHash = stateHash;
         user.userKeyEpoch = 1;
@@ -37,8 +47,11 @@ export async function registerUser(user: TestUser): Promise<string> {
   return body.challenge;
 }
 
-export async function registerAndAuthenticate(user: TestUser): Promise<void> {
-  await registerUser(user);
+export async function registerAndAuthenticate(
+  user: TestUser,
+  options: RegisterUserOptions = {},
+): Promise<void> {
+  await registerUser(user, options);
   await authenticate(user);
 }
 
@@ -52,8 +65,9 @@ export async function registeredUser(): Promise<TestUser> {
 /** Registers and signs in `user`, returning its default organization's id. */
 export async function registerAndAuthenticateWithOrganization(
   user: TestUser,
+  options: RegisterUserOptions = {},
 ): Promise<string> {
-  await registerAndAuthenticate(user);
+  await registerAndAuthenticate(user, options);
   const [row] = await db
     .select({ organizationId: users.defaultOrganizationId })
     .from(users)

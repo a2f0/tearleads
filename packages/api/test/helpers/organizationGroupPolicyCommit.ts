@@ -8,6 +8,7 @@ import {
 } from "../../src/access/read/principalStateStore";
 import { groupPolicyPayload } from "./groupPolicyPayload";
 import { withGroupMembershipContainerMutations } from "./organizationMembershipGrants";
+import { requestPreparedPrincipalPolicy } from "./principalHistoryRequest";
 import {
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
@@ -75,6 +76,7 @@ export async function prepareAdminGroupProjectionUpdate(input: {
 
 export async function submitAddOrganizationMember(input: {
   readonly actor: TestUser;
+  readonly identityTrustDomain?: string | undefined;
   readonly member: TestUser;
   readonly organizationId: string;
 }): Promise<{
@@ -117,6 +119,9 @@ export async function submitAddOrganizationMember(input: {
     actor: input.actor,
     externalAuthority: null,
     grants: currentPolicy.grants,
+    ...(input.identityTrustDomain === undefined
+      ? {}
+      : { identityTrustDomain: input.identityTrustDomain }),
     keyEpoch: currentState.keyEpoch + 1,
     payloadCiphertext: currentPayload.ciphertext,
     prevStateHash: currentState.stateHash,
@@ -135,6 +140,15 @@ export async function submitAddOrganizationMember(input: {
       signedState,
     }),
     organizationId: input.organizationId,
+    ...(input.identityTrustDomain === undefined
+      ? {}
+      : {
+          request: (path, init) =>
+            requestPreparedPrincipalPolicy(
+              `${input.identityTrustDomain}${path}`,
+              init,
+            ),
+        }),
   });
   return { memberGroupId, response };
 }

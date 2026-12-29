@@ -138,7 +138,10 @@ export async function submitRegistration(
   encapsulationPublicKey: Uint8Array,
   options: Parameters<typeof createRegistrationRequestBody>[3] = {},
 ): Promise<Response> {
-  return routeApp.request("/auth/register", {
+  const path = options.identityTrustDomain
+    ? `${options.identityTrustDomain}/auth/register`
+    : "/auth/register";
+  return routeApp.request(path, {
     method: "POST",
     headers: {
       "cf-connecting-ip": "198.51.100.10",
