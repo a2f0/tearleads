@@ -354,7 +354,8 @@ workflow families:
 - **Local projection, recovery, blame, and policy-journal commands**
   (`setContainerPrimaryDocument`, `listRecoveryFolders`,
   `discardRecoveryFolder`, `listPendingDownloads`, `inspectDocumentBlame`,
-  `measureOrgDeviceDataUsage`, `getPolicyJournalStatus`,
+  `inspectFieldHistory`, `inspectRowHistory`, `inspectDeletedRegions`,
+  `inspectDeletedRows`, `measureOrgDeviceDataUsage`, `getPolicyJournalStatus`,
   `abandonPolicyJournal`, `discardUnreadablePolicyJournal`): backed directly by
   `tearleads-engine` SQLite/Loro pipelines and surfaced on `explorer` and
   `sync-queues` slice snapshots.
