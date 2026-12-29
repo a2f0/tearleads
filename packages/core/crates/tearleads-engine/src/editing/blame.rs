@@ -322,6 +322,18 @@ pub fn compute_document_blame_report(
     let document_kind = read_document_kind(doc);
     let contributors = summarize_document_contributors(segments);
     let text_blame = summarize_text_blame_from_doc(doc, segments, max_utf16_chars)?;
+    let field_editors = extract_field_editors(doc);
+    let rows = list_document_rows_with_container_ids(doc);
+    if field_editors.is_empty() && rows.is_empty() {
+        return Ok(DocumentBlameReport {
+            document_kind,
+            contributors,
+            text_blame,
+            field_blame: Vec::new(),
+            row_blame: Vec::new(),
+        });
+    }
+
     let resolver = OpIdResolver::new(segments);
     let mut by_peer = writer_by_peer_id(segments);
     for peer in baseline_peers {
@@ -330,11 +342,9 @@ pub fn compute_document_blame_report(
     let schema = export_oplog(doc)?;
     let winners = collect_map_winners(&schema);
 
-    let field_editors = extract_field_editors(doc);
     let field_blame =
         summarize_field_blame_with_oplog(&field_editors, Some((&winners, "")), &resolver, &by_peer);
 
-    let rows = list_document_rows_with_container_ids(doc);
     let row_blame = rows
         .into_iter()
         .map(|(cid, row)| {

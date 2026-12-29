@@ -166,6 +166,10 @@ function makeClient(
   signedState: Pick<LoadedDocument, "accessStateHash" | "security"> = {
     accessStateHash: null,
   },
+  rowBlame: Extract<
+    EngineClientCommandResult,
+    { kind: "documentBlame" }
+  >["result"]["blame"]["rowBlame"] = [],
 ) {
   return createFakeEngineClient({
     async dispatch(command): Promise<EngineClientCommandResult> {
@@ -219,7 +223,7 @@ function makeClient(
               contributors: [],
               documentKind: "note",
               fieldBlame: [],
-              rowBlame: [],
+              rowBlame,
               textBlame: null,
             },
             localId: "loc-1",
@@ -470,4 +474,27 @@ test("paused org sync degrades Get Info to local info and local-only loader skip
   expect(
     preStartPaused.dispatched.filter((m) => m === "remoteContainerMutation"),
   ).toHaveLength(1);
+});
+
+test("loadEngineLocalDocumentInfo maps populated and null rowBlame entries", async () => {
+  const rows = [
+    {
+      createdBy: { writerKeyFingerprint: "fp-a", writerUserId: "alice" },
+      fieldBlame: [
+        {
+          fieldKey: "title",
+          writerKeyFingerprint: "fp-b",
+          writerUserId: "bob",
+        },
+      ],
+      rowId: "row-1",
+      updatedBy: null,
+    },
+    { createdBy: null, fieldBlame: [], rowId: "row-2", updatedBy: null },
+  ];
+  const info = await loadEngineLocalDocumentInfo(
+    makeClient("srv-doc-1", SYNCED_STATE, [], { accessStateHash: null }, rows),
+    "loc-1",
+  );
+  expect(info.attribution?.rowBlame).toEqual(rows);
 });

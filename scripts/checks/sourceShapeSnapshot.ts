@@ -6,12 +6,16 @@ const baselinePath = "scripts/checks/sourceShapeBaseline.json";
 export const managedSkillsManifestPath = ".agent-tool-skills.json";
 // Keep each `git cat-file --batch` call well under the 128 MiB maxBuffer even
 // when a baseline change triggers a full-tree snapshot scan.
-const readBatchTargetBytes = 32 * 1024 * 1024;
+const defaultReadBatchTargetBytes = 32 * 1024 * 1024;
 const batchHeaderOverheadBytes = 128;
 
 interface TreeBlob {
   readonly oid: string;
   readonly size: number;
+}
+
+export interface SourceShapeSnapshotOptions {
+  readonly batchTargetBytes?: number;
 }
 
 function git(args: readonly string[], input?: string): Buffer {
@@ -113,27 +117,39 @@ function readBlobBatch(
   }
 }
 
-function readBlobs(entries: readonly TreeBlob[]): Map<string, Buffer> {
+function readBlobs(
+  entries: readonly TreeBlob[],
+  batchTargetBytes: number,
+): { readonly batchCount: number; readonly contents: Map<string, Buffer> } {
   const contents = new Map<string, Buffer>();
   let batch: string[] = [];
   let batchBytes = 0;
+  let batchCount = 0;
   for (const entry of entries) {
     const entryBytes = entry.size + batchHeaderOverheadBytes;
-    if (batch.length > 0 && batchBytes + entryBytes > readBatchTargetBytes) {
+    if (batch.length > 0 && batchBytes + entryBytes > batchTargetBytes) {
       readBlobBatch(batch, contents);
+      batchCount += 1;
       batch = [];
       batchBytes = 0;
     }
     batch.push(entry.oid);
     batchBytes += entryBytes;
   }
-  readBlobBatch(batch, contents);
-  return contents;
+  if (batch.length > 0) {
+    readBlobBatch(batch, contents);
+    batchCount += 1;
+  }
+  return { batchCount, contents };
 }
 
-export function sourceShapeSnapshot(args: readonly string[]) {
+export function sourceShapeSnapshot(
+  args: readonly string[],
+  options?: SourceShapeSnapshotOptions,
+) {
   if (args.length === 0) {
     return {
+      batchCount: 0,
       files: paths(git(["ls-files", "-z"])),
       full: true,
       read: (path: string) =>
@@ -159,8 +175,12 @@ export function sourceShapeSnapshot(args: readonly string[]) {
     const blob = blobs.get(path);
     if (blob && !uniqueBlobs.has(blob.oid)) uniqueBlobs.set(blob.oid, blob);
   }
-  const contents = readBlobs([...uniqueBlobs.values()]);
+  const { batchCount, contents } = readBlobs(
+    [...uniqueBlobs.values()],
+    options?.batchTargetBytes ?? defaultReadBatchTargetBytes,
+  );
   return {
+    batchCount,
     files,
     full,
     read: (path: string) => contents.get(blobs.get(path)?.oid ?? ""),

@@ -317,40 +317,54 @@ fn inspect_deleted_regions_recovers_forward_and_backspace_deletes_with_both_iden
 
     let segments = vec![seg("41", 0, a_end, "alice"), seg("42", 0, b_end, "bob")];
     let regions = inspect_deleted_regions(&doc_b, &segments)?;
-    assert_eq!(regions.len(), 2);
-    assert_eq!(regions[0].text, "👋 secret ");
+    let full: Vec<(&str, Option<&str>, Option<&str>, i64)> = regions
+        .iter()
+        .map(|r| {
+            (
+                r.text.as_str(),
+                r.author.as_ref().map(|w| w.writer_user_id.as_str()),
+                r.deleter.as_ref().map(|w| w.writer_user_id.as_str()),
+                r.deleter_committed_at,
+            )
+        })
+        .collect();
     assert_eq!(
-        regions[0]
-            .author
-            .as_ref()
-            .map(|w| w.writer_user_id.as_str()),
-        Some("alice")
+        full,
+        vec![
+            ("👋 secret ", Some("alice"), Some("bob"), 2_000),
+            ("ld", Some("alice"), Some("bob"), 3_000),
+        ]
     );
-    assert_eq!(
-        regions[0]
-            .deleter
-            .as_ref()
-            .map(|w| w.writer_user_id.as_str()),
-        Some("bob")
-    );
-    assert_eq!(regions[0].deleter_committed_at, 2_000);
 
-    assert_eq!(regions[1].text, "ld");
+    // Split peer 42's forward delete [0, 9) across two signers and leave the
+    // second backspace counter [10, 11) uncovered to prove counter-exact
+    // deleter attribution (including reverse mapping for negative-len deletes).
+    let split_segments = vec![
+        seg("41", 0, a_end, "alice"),
+        seg("42", 0, 2, "bob-1"),
+        seg("42", 2, 9, "bob-2"),
+        seg("42", 9, 10, "bob-3"),
+    ];
+    let split_regions = inspect_deleted_regions(&doc_b, &split_segments)?;
+    let summary: Vec<(&str, Option<&str>, i32)> = split_regions
+        .iter()
+        .map(|r| {
+            (
+                r.text.as_str(),
+                r.deleter.as_ref().map(|w| w.writer_user_id.as_str()),
+                r.deleter_counter,
+            )
+        })
+        .collect();
     assert_eq!(
-        regions[1]
-            .author
-            .as_ref()
-            .map(|w| w.writer_user_id.as_str()),
-        Some("alice")
+        summary,
+        vec![
+            ("👋 ", Some("bob-1"), 0),
+            ("secret ", Some("bob-2"), 2),
+            ("d", Some("bob-3"), 9),
+            ("l", None, 10),
+        ]
     );
-    assert_eq!(
-        regions[1]
-            .deleter
-            .as_ref()
-            .map(|w| w.writer_user_id.as_str()),
-        Some("bob")
-    );
-    assert_eq!(regions[1].deleter_committed_at, 3_000);
     Ok(())
 }
 

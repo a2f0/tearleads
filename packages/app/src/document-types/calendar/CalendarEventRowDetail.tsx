@@ -33,6 +33,28 @@ const CALENDAR_EVENT_DETAIL_FIELDS: ReadonlyArray<{
   { key: "notes", label: "Notes" },
 ];
 
+const REPEAT_INTERVAL_FIELD_KEY = "repeatInterval";
+
+function resolveEventDetailFieldWriter(
+  key: string,
+  row: DocumentRow,
+  event: CalendarEventRecord,
+  resolveRowWriter: RowWriterResolver,
+): string | null {
+  const primary = resolveTrackerCellWriter(
+    row.fieldEditors[key] ?? null,
+    resolveRowWriter,
+  );
+  if (key !== "repeat") return primary;
+  const intervalEditor = row.fieldEditors[REPEAT_INTERVAL_FIELD_KEY] ?? null;
+  if (event.repeatInterval <= 1 && intervalEditor === null) return primary;
+  const intervalWriter = resolveTrackerCellWriter(
+    intervalEditor,
+    resolveRowWriter,
+  );
+  return primary !== null && primary === intervalWriter ? primary : null;
+}
+
 export function CalendarEventRowDetail(params: {
   readonly currentAuthorId: string | null;
   readonly event: CalendarEventRecord;
@@ -44,8 +66,10 @@ export function CalendarEventRowDetail(params: {
     ({ format, key, label }) => ({
       label,
       value: format ? format(event) : (row.fields[key] ?? ""),
-      writerUserId: resolveTrackerCellWriter(
-        row.fieldEditors[key] ?? null,
+      writerUserId: resolveEventDetailFieldWriter(
+        key,
+        row,
+        event,
         resolveRowWriter,
       ),
     }),

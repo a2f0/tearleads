@@ -39,6 +39,104 @@ fn slice_chars_range(text: &str, start_char: usize, end_char: usize) -> &str {
     text.get(byte_start..byte_end).unwrap_or("")
 }
 
+struct DeleteOpRange<'a> {
+    change: &'a loro::JsonChange,
+    op_counter: i32,
+    author_peer: PeerID,
+    del_start: i32,
+    del_end: i32,
+    backward: bool,
+}
+
+fn push_deleted_op_regions(
+    del: &DeleteOpRange<'_>,
+    inserts: &[TextInsertRun],
+    resolver: &OpIdResolver<'_>,
+    keyed_regions: &mut Vec<(u32, DeletedTextRegion)>,
+) {
+    let first = inserts.partition_point(|run| {
+        run.peer < del.author_peer
+            || (run.peer == del.author_peer && run.end_counter <= del.del_start)
+    });
+    let author_peer_str = del.author_peer.to_string();
+    let deleter_peer_str = del.change.id.peer.to_string();
+
+    for run in inserts.get(first..).unwrap_or(&[]) {
+        if run.peer != del.author_peer || run.start_counter >= del.del_end {
+            break;
+        }
+        if run.end_counter <= del.del_start {
+            continue;
+        }
+        let ov_start = del.del_start.max(run.start_counter);
+        let ov_end = del.del_end.min(run.end_counter);
+        let rel_start = usize::try_from(ov_start - run.start_counter).unwrap_or(0);
+        let rel_end = usize::try_from(ov_end - run.start_counter).unwrap_or(0);
+        let slice = slice_chars_range(&run.text, rel_start, rel_end);
+        if slice.is_empty() {
+            continue;
+        }
+        for (seg_start, seg_end, author) in
+            resolver.split_counter_range(&author_peer_str, ov_start, ov_end)
+        {
+            let (del_lo, del_hi) = if del.backward {
+                (
+                    del.op_counter
+                        .saturating_add(del.del_end.saturating_sub(seg_end)),
+                    del.op_counter
+                        .saturating_add(del.del_end.saturating_sub(seg_start)),
+                )
+            } else {
+                (
+                    del.op_counter
+                        .saturating_add(seg_start.saturating_sub(del.del_start)),
+                    del.op_counter
+                        .saturating_add(seg_end.saturating_sub(del.del_start)),
+                )
+            };
+            for (ds, de, deleter) in resolver.split_counter_range(&deleter_peer_str, del_lo, del_hi)
+            {
+                let (sub_author_start, sub_author_end) = if del.backward {
+                    (
+                        del.del_end
+                            .saturating_sub(de.saturating_sub(del.op_counter)),
+                        del.del_end
+                            .saturating_sub(ds.saturating_sub(del.op_counter)),
+                    )
+                } else {
+                    (
+                        del.del_start
+                            .saturating_add(ds.saturating_sub(del.op_counter)),
+                        del.del_start
+                            .saturating_add(de.saturating_sub(del.op_counter)),
+                    )
+                };
+                let sub_start = usize::try_from(sub_author_start - ov_start).unwrap_or(0);
+                let sub_end = usize::try_from(sub_author_end - ov_start).unwrap_or(0);
+                let sub_text = slice_chars_range(slice, sub_start, sub_end);
+                if sub_text.is_empty() {
+                    continue;
+                }
+                let piece_lamp = op_lamport(del.change.lamport, del.change.id.counter, ds);
+                keyed_regions.push((
+                    piece_lamp,
+                    DeletedTextRegion {
+                        text: sub_text.to_owned(),
+                        author_peer_id: author_peer_str.clone(),
+                        author_start_counter: sub_author_start,
+                        author_end_counter: sub_author_end,
+                        author: author.clone(),
+                        deleter_peer_id: deleter_peer_str.clone(),
+                        deleter_counter: ds,
+                        deleter_committed_at: del.change.timestamp,
+                        deleter,
+                    },
+                ));
+            }
+        }
+    }
+}
+
 /// Recovers deleted text regions from `doc.get_text("text")` oplog tombstones,
 /// resolving both original-author and deleter counter-exact attribution.
 ///
@@ -78,7 +176,6 @@ pub fn inspect_deleted_regions(
 
     let mut keyed_regions: Vec<(u32, DeletedTextRegion)> = Vec::new();
     for change in &schema.changes {
-        let deleter_peer = change.id.peer.to_string();
         for op in &change.ops {
             if !is_root_container(&op.container, DOCUMENT_TEXT_KEY, ContainerType::Text) {
                 continue;
@@ -90,56 +187,15 @@ pub fn inspect_deleted_regions(
             if del_len <= 0 {
                 continue;
             }
-            let del_start = start_id.counter;
-            let del_end = del_start.saturating_add(del_len);
-            let first = inserts.partition_point(|run| {
-                run.peer < start_id.peer
-                    || (run.peer == start_id.peer && run.end_counter <= del_start)
-            });
-            let author_peer = start_id.peer.to_string();
-            let lamp = op_lamport(change.lamport, change.id.counter, op.counter);
-            let deleter = resolver.resolve(&deleter_peer, op.counter);
-
-            for run in inserts.get(first..).unwrap_or(&[]) {
-                if run.peer != start_id.peer || run.start_counter >= del_end {
-                    break;
-                }
-                if run.end_counter <= del_start {
-                    continue;
-                }
-                let ov_start = del_start.max(run.start_counter);
-                let ov_end = del_end.min(run.end_counter);
-                let rel_start = usize::try_from(ov_start - run.start_counter).unwrap_or(0);
-                let rel_end = usize::try_from(ov_end - run.start_counter).unwrap_or(0);
-                let slice = slice_chars_range(&run.text, rel_start, rel_end);
-                if slice.is_empty() {
-                    continue;
-                }
-                for (seg_start, seg_end, author) in
-                    resolver.split_counter_range(&author_peer, ov_start, ov_end)
-                {
-                    let sub_start = usize::try_from(seg_start - ov_start).unwrap_or(0);
-                    let sub_end = usize::try_from(seg_end - ov_start).unwrap_or(0);
-                    let sub_text = slice_chars_range(slice, sub_start, sub_end);
-                    if sub_text.is_empty() {
-                        continue;
-                    }
-                    keyed_regions.push((
-                        lamp,
-                        DeletedTextRegion {
-                            text: sub_text.to_owned(),
-                            author_peer_id: author_peer.clone(),
-                            author_start_counter: seg_start,
-                            author_end_counter: seg_end,
-                            author,
-                            deleter_peer_id: deleter_peer.clone(),
-                            deleter_counter: op.counter,
-                            deleter_committed_at: change.timestamp,
-                            deleter: deleter.clone(),
-                        },
-                    ));
-                }
-            }
+            let del = DeleteOpRange {
+                change,
+                op_counter: op.counter,
+                author_peer: start_id.peer,
+                del_start: start_id.counter,
+                del_end: start_id.counter.saturating_add(del_len),
+                backward: *len < 0,
+            };
+            push_deleted_op_regions(&del, &inserts, &resolver, &mut keyed_regions);
         }
     }
 

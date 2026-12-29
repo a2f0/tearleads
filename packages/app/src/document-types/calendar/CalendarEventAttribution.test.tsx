@@ -104,4 +104,68 @@ describe("Calendar event verified row attribution & detail", () => {
     expect(detail.textContent).toContain("2026-07-16 08:30 by you");
     expect(detail.textContent).toContain("2026-07-17 09:45 by bob");
   });
+
+  test("omits Repeat writer when repeat and repeatInterval have different editors, and shows it when both agree", () => {
+    const resolveRowWriter = (peer: string | null) => {
+      if (peer === "100") return { status: "proven" as const, userId: "alice" };
+      if (peer === "200") return { status: "proven" as const, userId: "bob" };
+      return { status: "unproven" as const };
+    };
+    const recurringEvent = {
+      ...SAMPLE_EVENT,
+      repeat: "weekly" as const,
+      repeatInterval: 2,
+    };
+
+    const splitRow: DocumentRow = {
+      ...SAMPLE_ROW,
+      fieldEditors: {
+        ...SAMPLE_ROW.fieldEditors,
+        repeat: "100",
+        repeatInterval: "200",
+      },
+      fields: {
+        ...SAMPLE_ROW.fields,
+        repeat: "weekly",
+        repeatInterval: "2",
+      },
+    };
+    const splitView = render(
+      <DocumentRowPlace>
+        <CalendarEventRowDetail
+          currentAuthorId="carol"
+          event={recurringEvent}
+          resolveRowWriter={resolveRowWriter}
+          row={splitRow}
+        />
+      </DocumentRowPlace>,
+    );
+    const splitRepeatRow = splitView.getByText("Every 2 weeks").closest("div");
+    expect(splitRepeatRow?.textContent).not.toContain("set by alice");
+    expect(splitRepeatRow?.textContent).not.toContain("set by bob");
+    splitView.unmount();
+
+    const agreedRow: DocumentRow = {
+      ...splitRow,
+      fieldEditors: {
+        ...splitRow.fieldEditors,
+        repeat: "200",
+        repeatInterval: "200",
+      },
+    };
+    const agreedView = render(
+      <DocumentRowPlace>
+        <CalendarEventRowDetail
+          currentAuthorId="carol"
+          event={recurringEvent}
+          resolveRowWriter={resolveRowWriter}
+          row={agreedRow}
+        />
+      </DocumentRowPlace>,
+    );
+    const agreedRepeatRow = agreedView
+      .getByText("Every 2 weeks")
+      .closest("div");
+    expect(agreedRepeatRow?.textContent).toContain("set by bob");
+  });
 });
