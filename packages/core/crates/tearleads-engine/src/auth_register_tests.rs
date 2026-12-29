@@ -43,8 +43,8 @@ use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, assert_own_root, open_chacha_db};
 
-struct RegisterCaptureHttp {
-    captured_body: Option<Value>,
+pub(crate) struct RegisterCaptureHttp {
+    pub(crate) captured_body: Option<Value>,
 }
 
 impl HttpPort for RegisterCaptureHttp {

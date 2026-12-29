@@ -35,7 +35,7 @@ use crate::transparency::{
 };
 
 pub(crate) const GLOBAL_LOG: &str = "transparency.tearleads.com/v1/staging";
-const SHARD_LOG: &str = "transparency.tearleads.com/v1/staging/shards/org-alpha";
+pub(crate) const SHARD_LOG: &str = "transparency.tearleads.com/v1/staging/shards/org-alpha";
 const TRUST_DOMAIN: &str = "https://api.tearleads.test";
 const NOW_ISO: &str = "2026-12-29T12:00:00.000Z";
 
@@ -284,7 +284,7 @@ fn multi_log_enforce_commits_atomically_and_rolls_back_on_caller_failure() {
         ],
     )
     .unwrap();
-    assert_eq!(captured.known_checkpoints.len(), 2);
+    assert_eq!(captured.known_checkpoints().len(), 2);
 
     let env = TransparencyProofEnvelope {
         logs: vec![

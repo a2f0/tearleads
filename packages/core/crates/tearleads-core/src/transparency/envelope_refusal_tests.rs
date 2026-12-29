@@ -10,7 +10,9 @@ use super::envelope_parse::{
     MAX_ENVELOPE_INCLUSIONS, MAX_ENVELOPE_LOGS, TransparencyProofEnvelope,
     parse_transparency_proof_envelope,
 };
-use super::envelope_tests::{GLOBAL_LOG, TestLogFixture, refusal_code, root_pop_leaf};
+use super::envelope_tests::{
+    GLOBAL_LOG, TestLogFixture, refusal_code, root_pop_leaf, unpinned_map,
+};
 use super::freshness::UnwitnessedCheckpointQueue;
 use super::manifest::{
     GenesisSnapshotAnchor, TRANSPARENCY_TRUST_MANIFEST_VERSION, TransparencyDeploymentTier,
@@ -91,7 +93,7 @@ fn envelope_refuses_bad_sigs_bad_quorum_unknown_or_dup_logs_and_dup_inclusions()
 
     let unknown_bundle = unknown_fx.build_bundle((1, 1), (0, 0), 1_000, &[0], 1);
 
-    let empty_pins = BTreeMap::new();
+    let unpinned = unpinned_map(&[GLOBAL_LOG]);
     for (env, want_code, want_kind) in [
         (
             TransparencyProofEnvelope {
@@ -138,7 +140,7 @@ fn envelope_refuses_bad_sigs_bad_quorum_unknown_or_dup_logs_and_dup_inclusions()
     ] {
         let err = verify_transparency_proof_envelope_detailed(
             &manifest,
-            &empty_pins,
+            &unpinned,
             &env,
             std::slice::from_ref(&l0),
             &[],
@@ -225,9 +227,10 @@ fn required_log_ids_enforces_presence_and_pinning_without_leaves() {
             shard_fx.build_bundle((1, 1), (0, 0), 1_000, &[], 1),
         ],
     };
+    let unpinned_both = unpinned_map(&[GLOBAL_LOG, SHARD_LOG]);
     let ok = verify_transparency_proof_envelope_detailed(
         &manifest,
-        &BTreeMap::new(),
+        &unpinned_both,
         &both_env,
         &[],
         &[GLOBAL_LOG, SHARD_LOG],
@@ -243,7 +246,7 @@ fn required_log_ids_enforces_presence_and_pinning_without_leaves() {
     };
     let err = verify_transparency_proof_envelope_detailed(
         &manifest,
-        &BTreeMap::new(),
+        &unpinned_both,
         &only_global,
         &[],
         &[GLOBAL_LOG, SHARD_LOG],
@@ -259,7 +262,7 @@ fn required_log_ids_enforces_presence_and_pinning_without_leaves() {
     // Naming an unpinned logId in required_log_ids refuses with ObjectMismatch.
     let err = verify_transparency_proof_envelope_detailed(
         &manifest,
-        &BTreeMap::new(),
+        &unpinned_both,
         &both_env,
         &[],
         &[UNKNOWN_LOG],

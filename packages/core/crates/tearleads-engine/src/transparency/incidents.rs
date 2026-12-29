@@ -41,10 +41,12 @@ fn build_violation_evidence(
     ctx: &TransparencyEnforcementContext<'_>,
     log_id: &str,
     durable_pin: Result<Option<&TransparencyLogPin>, ()>,
+    witnessed_authenticated: bool,
+    bundle_index: Option<usize>,
 ) -> StringMap<String> {
     let mut evidence = StringMap::new();
     let _ = evidence.insert("logId".to_owned(), log_id.to_owned());
-    if let Some(exp) = ctx.captured.expected_pins.get(log_id) {
+    if let Some(exp) = ctx.captured.get(log_id).map(|entry| &entry.cas) {
         if let Some(seen) = &exp.seen {
             insert_anchor_evidence(
                 &mut evidence,
@@ -93,9 +95,12 @@ fn build_violation_evidence(
             );
         }
     }
-    if let Some(bundle) = ctx.envelope.logs.iter().find(|b| b.log_id == log_id) {
+    let offending_bundle = bundle_index
+        .and_then(|idx| ctx.envelope.logs.get(idx))
+        .filter(|b| b.log_id == log_id)
+        .or_else(|| ctx.envelope.logs.iter().find(|b| b.log_id == log_id));
+    if let Some(bundle) = offending_bundle {
         let cur = &bundle.current_checkpoint.unsigned;
-        let wit = &bundle.witnessed_checkpoint.unsigned;
         insert_anchor_evidence(
             &mut evidence,
             "candidateSeen",
@@ -110,23 +115,31 @@ fn build_violation_evidence(
                 bundle.current_checkpoint.signature.as_bytes(),
             )),
         );
-        insert_anchor_evidence(
-            &mut evidence,
-            "candidateWitnessed",
-            wit.tree_size,
-            &wit.log_root,
-            wit.map_root.as_deref(),
-        );
-        let _ = evidence.insert(
-            "candidateWitnessedIssuedAt".to_owned(),
-            wit.issued_at.clone(),
-        );
-        let _ = evidence.insert(
-            "candidateWitnessedSignatureSha256".to_owned(),
-            encode_lower_hex(&sha256_bytes(
-                bundle.witnessed_checkpoint.signature.as_bytes(),
-            )),
-        );
+        // Only hash witnessedCheckpoint fields into incident evidence once its
+        // ML-DSA-87 log signature was verified, so an attacker replaying one
+        // old signed currentCheckpoint with varying unauthenticated
+        // witnessedCheckpoint payloads deduplicates to a single incident row
+        // rather than churning unique incident IDs at the 1,000-row cap.
+        if witnessed_authenticated {
+            let wit = &bundle.witnessed_checkpoint.unsigned;
+            insert_anchor_evidence(
+                &mut evidence,
+                "candidateWitnessed",
+                wit.tree_size,
+                &wit.log_root,
+                wit.map_root.as_deref(),
+            );
+            let _ = evidence.insert(
+                "candidateWitnessedIssuedAt".to_owned(),
+                wit.issued_at.clone(),
+            );
+            let _ = evidence.insert(
+                "candidateWitnessedSignatureSha256".to_owned(),
+                encode_lower_hex(&sha256_bytes(
+                    bundle.witnessed_checkpoint.signature.as_bytes(),
+                )),
+            );
+        }
     }
     evidence
 }
@@ -136,13 +149,21 @@ pub(super) fn record_security_violation<S: StoragePort + ?Sized>(
     ctx: &TransparencyEnforcementContext<'_>,
     log_id: &str,
     refusal: KeyingRefusal,
+    witnessed_authenticated: bool,
+    bundle_index: Option<usize>,
 ) -> TransparencyEnforcementError {
     let durable_res = get_transparency_log_pin(storage, log_id);
     let durable_view = match &durable_res {
         Ok(pin) => Ok(pin.as_ref()),
         Err(_) => Err(()),
     };
-    let evidence_hashes = build_violation_evidence(ctx, log_id, durable_view);
+    let evidence_hashes = build_violation_evidence(
+        ctx,
+        log_id,
+        durable_view,
+        witnessed_authenticated,
+        bundle_index,
+    );
     let code = verification_code(&refusal);
     let incident_recording = match append_security_incident(
         storage,

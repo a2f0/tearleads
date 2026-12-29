@@ -3,9 +3,11 @@
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::KeyingRefusal;
 use thiserror::Error;
 
 use super::SyncError;
+use crate::backup::IncidentRecordingOutcome;
 
 /// Boxed payload for [`SyncError::HttpStatus`](super::SyncError::HttpStatus).
 #[derive(Debug, Error)]
@@ -78,6 +80,16 @@ pub struct BlobExceedsHydrationLimitError {
     pub byte_length: u64,
     /// Enforced limit in bytes.
     pub limit_bytes: u64,
+}
+
+/// Boxed payload for [`SyncError::TransparencySecurityViolation`](super::SyncError::TransparencySecurityViolation).
+#[derive(Debug, Error)]
+#[error("transparency security violation: {refusal}")]
+pub struct TransparencySecurityViolationError {
+    /// Underlying keying verification refusal (`rollback`, `equivocation`, etc.).
+    pub refusal: KeyingRefusal,
+    /// Durability outcome of the transparency `security_incidents` write.
+    pub incident_recording: IncidentRecordingOutcome,
 }
 
 impl SyncError {

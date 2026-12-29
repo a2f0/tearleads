@@ -1,17 +1,14 @@
 //! Domain types for unified multi-log Gate 3 proof envelope verification.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::c2sp::{C2spCheckpointNote, validate_c2sp_origin};
 use super::checkpoint::{SignedTransparencyCheckpoint, check_checkpoint_pair_equivocation};
-use super::envelope_parse::{
-    LogProofBundle, MAX_ENVELOPE_INCLUSIONS, MAX_ENVELOPE_LOGS, TransparencyInclusionProofEntry,
-    TransparencyProofEnvelope,
-};
+use super::envelope_parse::{MAX_ENVELOPE_INCLUSIONS, TransparencyInclusionProofEntry};
 use super::frame::{digest_from_hex, rfc6962_empty_tree_hash};
 use super::freshness::{TransparencyFreshnessStatus, UnwitnessedCheckpointQueue};
-use super::leaf::{MAX_TRANSPARENCY_SAFE_INT, TransparencyLeaf};
-use super::manifest::{GenesisSnapshotAnchor, TransparencyTrustManifest, TrustedTransparencyLog};
+use super::leaf::MAX_TRANSPARENCY_SAFE_INT;
+use super::manifest::{GenesisSnapshotAnchor, TrustedTransparencyLog};
 use super::witness::VerifiedWitnessQuorum;
 use super::{Digest, MAX_INCLUSION_PATH_LEN, Refusal, RefusalCode};
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
@@ -202,6 +199,14 @@ pub struct TransparencyProofError {
     pub kind: TransparencyProofFailureKind,
     /// Underlying keying verification refusal.
     pub refusal: KeyingRefusal,
+    /// Whether `witnessedCheckpoint`'s ML-DSA-87 log signature was verified
+    /// before this failure occurred (used so downstream incident recording
+    /// never hashes unauthenticated `witnessedCheckpoint` fields into an
+    /// incident ID).
+    pub witnessed_authenticated: bool,
+    /// Optional 0-based index into `envelope.logs` identifying the exact
+    /// offending bundle (disambiguating duplicate `logId` bundles).
+    pub bundle_index: Option<usize>,
 }
 
 impl TransparencyProofError {
@@ -209,12 +214,27 @@ impl TransparencyProofError {
         log_id: Option<String>,
         kind: TransparencyProofFailureKind,
         refusal: KeyingRefusal,
+        witnessed_authenticated: bool,
     ) -> Self {
         Self {
             log_id,
             kind,
             refusal,
+            witnessed_authenticated,
+            bundle_index: None,
         }
+    }
+
+    #[must_use]
+    pub(super) const fn with_witnessed_authenticated(mut self, authenticated: bool) -> Self {
+        self.witnessed_authenticated = authenticated;
+        self
+    }
+
+    #[must_use]
+    pub(super) const fn with_bundle_index(mut self, index: usize) -> Self {
+        self.bundle_index = Some(index);
+        self
     }
 
     /// Classifies `refusal` directly when not coming from a consistency stage.
@@ -228,7 +248,7 @@ impl TransparencyProofError {
             }
             _ => TransparencyProofFailureKind::Other,
         };
-        Self::new(log_id, kind, refusal)
+        Self::new(log_id, kind, refusal, false)
     }
 
     /// Classifies a failure originating from cryptographic RFC 9162 consistency
@@ -248,7 +268,7 @@ impl TransparencyProofError {
             ) => TransparencyProofFailureKind::ConsistencyFailed,
             _ => TransparencyProofFailureKind::Other,
         };
-        Self::new(Some(log_id), kind, refusal)
+        Self::new(Some(log_id), kind, refusal, true)
     }
 
     /// Whether this failure is a proven security violation requiring a durable
@@ -386,82 +406,4 @@ pub(super) fn index_inclusions(
         }
     }
     Ok(map)
-}
-
-pub(super) struct EnvelopeRouting<'a> {
-    pub(super) bundles_by_log: BTreeMap<&'a str, &'a LogProofBundle>,
-    pub(super) leaves_by_log: BTreeMap<&'a str, Vec<(usize, &'a TransparencyLeaf)>>,
-    pub(super) missing_required_error: Option<TransparencyProofError>,
-}
-
-pub(super) fn collect_envelope_routing<'a>(
-    manifest: &'a TransparencyTrustManifest,
-    envelope: &'a TransparencyProofEnvelope,
-    required_leaves: &'a [TransparencyLeaf],
-    required_log_ids: &[&str],
-) -> Result<EnvelopeRouting<'a>, TransparencyProofError> {
-    let top_err = |err| TransparencyProofError::from_refusal(None, err);
-    manifest.validate().map_err(top_err)?;
-    if envelope.logs.len() > MAX_ENVELOPE_LOGS {
-        return Err(top_err(KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidShape,
-            "transparency proof envelope.logs exceeds maximum log count of 64",
-        )));
-    }
-
-    let mut bundles_by_log: BTreeMap<&str, &LogProofBundle> = BTreeMap::new();
-    for bundle in &envelope.logs {
-        let _ = manifest
-            .resolve_trusted_log(&bundle.log_id)
-            .map_err(|err| {
-                TransparencyProofError::from_refusal(Some(bundle.log_id.clone()), err)
-            })?;
-        if bundles_by_log
-            .insert(bundle.log_id.as_str(), bundle)
-            .is_some()
-        {
-            return Err(TransparencyProofError::from_refusal(
-                Some(bundle.log_id.clone()),
-                KeyingRefusal::verification(
-                    KeyingVerificationCode::DuplicateEntry,
-                    "transparency proof envelope contains duplicate logId bundle",
-                ),
-            ));
-        }
-    }
-
-    let mut leaves_by_log: BTreeMap<&str, Vec<(usize, &TransparencyLeaf)>> = BTreeMap::new();
-    let mut must_present: BTreeSet<&str> = BTreeSet::new();
-    for &log_id in required_log_ids {
-        let resolved = manifest
-            .resolve_trusted_log(log_id)
-            .map_err(|err| TransparencyProofError::from_refusal(Some(log_id.to_owned()), err))?;
-        let _ = must_present.insert(resolved.log_id.as_str());
-    }
-    for (idx, leaf) in required_leaves.iter().enumerate() {
-        let authoritative = manifest.authoritative_log_for_leaf(leaf).map_err(top_err)?;
-        let _ = must_present.insert(authoritative.log_id.as_str());
-        leaves_by_log
-            .entry(authoritative.log_id.as_str())
-            .or_default()
-            .push((idx, leaf));
-    }
-
-    let missing_required_error = must_present.into_iter().find_map(|required_log_id| {
-        (!bundles_by_log.contains_key(required_log_id)).then(|| {
-            TransparencyProofError::from_refusal(
-                Some(required_log_id.to_owned()),
-                KeyingRefusal::verification(
-                    KeyingVerificationCode::MissingDependency,
-                    "transparency proof envelope is missing a required authoritative logId bundle",
-                ),
-            )
-        })
-    });
-
-    Ok(EnvelopeRouting {
-        bundles_by_log,
-        leaves_by_log,
-        missing_required_error,
-    })
 }

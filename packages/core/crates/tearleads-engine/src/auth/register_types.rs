@@ -346,6 +346,7 @@ pub(super) fn assemble_registration_request_body(
     ctx: &RegistrationAuthorContext<'_>,
     accepted_legal_terms_version: &str,
     genesis_device_bundle: &Value,
+    root_identity_pop: &Value,
     admin_policy: &BuiltPrincipalPolicy,
     member_policy: &BuiltPrincipalPolicy,
     org_policy: &BuiltPrincipalPolicy,
@@ -400,6 +401,7 @@ pub(super) fn assemble_registration_request_body(
         "initialUserDeviceState".to_owned(),
         genesis_device_bundle.clone(),
     );
+    req.insert("rootIdentityPop".to_owned(), root_identity_pop.clone());
     Value::Object(req)
 }
 

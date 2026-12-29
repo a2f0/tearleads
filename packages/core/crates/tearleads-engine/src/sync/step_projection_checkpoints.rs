@@ -413,7 +413,7 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
 }
 
 /// Returns the canonical `snake_case` `KeyingVerificationCode` if `err` is a security
-/// incident: a keying refusal, or a false group policy.
+/// incident: a keying refusal, a failed transparency incident write, or a false group policy.
 #[must_use]
 pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
     match err {
@@ -421,6 +421,17 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
             KeyingRefusalKind::Verification(code) => Some(code.as_str()),
             _ => Some("invalid_shape"),
         },
+        SyncError::TransparencySecurityViolation(violation)
+            if matches!(
+                violation.incident_recording,
+                crate::backup::IncidentRecordingOutcome::Failed(_)
+            ) =>
+        {
+            match violation.refusal.kind {
+                KeyingRefusalKind::Verification(code) => Some(code.as_str()),
+                _ => Some("invalid_shape"),
+            }
+        }
         SyncError::Repo(RepoError::FalseGroupPolicy(_)) => {
             Some(KeyingVerificationCode::Unauthorized.as_str())
         }

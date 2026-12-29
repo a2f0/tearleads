@@ -16,6 +16,7 @@ use thiserror::Error;
 
 use crate::backup::IncidentRecordingOutcome;
 use crate::sync::SyncError;
+use crate::sync::error::TransparencySecurityViolationError;
 
 /// Scope whose authoritative `logId` pin should be captured before an online
 /// API request.
@@ -28,16 +29,67 @@ pub enum TransparencyLogScope {
     Organization(String),
 }
 
+/// Unified per-log durable pin snapshot binding the SQLite CAS precondition and
+/// verifier pin anchor together so they cannot diverge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapturedLogPin {
+    /// CAS precondition passed to `advance_transparency_log_pin_cas`.
+    pub cas: ExpectedTransparencyPin,
+    /// Verifier pin anchor and unwitnessed queue passed to `tearleads-core`.
+    pub anchor: ExpectedLogPinAnchor,
+}
+
 /// Snapshot of durable `transparency_log_pins` captured before sending an
 /// online request.
+///
+/// Per-log CAS preconditions and verifier anchors are stored in a single
+/// private map populated exclusively by the capture functions so callers cannot
+/// construct divergent CAS/anchor pairs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CapturedTransparencyPins {
-    /// CAS preconditions keyed by `logId`.
-    pub expected_pins: BTreeMap<String, ExpectedTransparencyPin>,
-    /// Verifier pin anchors and unwitnessed queues keyed by `logId`.
-    pub expected_anchors: BTreeMap<String, ExpectedLogPinAnchor>,
-    /// Wire `knownCheckpoints` list sorted canonically by `logId`.
-    pub known_checkpoints: Vec<KnownLogCheckpoint>,
+    logs: BTreeMap<String, CapturedLogPin>,
+    known_checkpoints: Vec<KnownLogCheckpoint>,
+}
+
+impl CapturedTransparencyPins {
+    pub(super) fn insert_log(
+        &mut self,
+        log_id: String,
+        cas: ExpectedTransparencyPin,
+        anchor: ExpectedLogPinAnchor,
+        known: KnownLogCheckpoint,
+    ) {
+        let _ = self.logs.insert(log_id, CapturedLogPin { cas, anchor });
+        self.known_checkpoints.push(known);
+    }
+
+    /// Returns whether `log_id` was captured before the request.
+    #[must_use]
+    pub fn contains_log(&self, log_id: &str) -> bool {
+        self.logs.contains_key(log_id)
+    }
+
+    /// Returns the unified CAS/anchor entry captured for `log_id`, if present.
+    #[must_use]
+    pub fn get(&self, log_id: &str) -> Option<&CapturedLogPin> {
+        self.logs.get(log_id)
+    }
+
+    /// Returns the wire `knownCheckpoints` list sorted canonically by `logId`.
+    #[must_use]
+    pub fn known_checkpoints(&self) -> &[KnownLogCheckpoint] {
+        &self.known_checkpoints
+    }
+
+    /// Builds the verifier anchor map from the single source-of-truth per-log
+    /// map.
+    #[must_use]
+    pub(super) fn expected_anchors_map(&self) -> BTreeMap<String, ExpectedLogPinAnchor> {
+        self.logs
+            .iter()
+            .map(|(log_id, entry)| (log_id.clone(), entry.anchor.clone()))
+            .collect()
+    }
 }
 
 /// Inputs for atomic transparency enforcement and dual-pin CAS commit.
@@ -170,18 +222,25 @@ pub enum TransparencyEnforcementError {
 }
 
 impl TransparencyEnforcementError {
-    /// Converts this error into a [`SyncError`] for sync/auth callers without
-    /// triggering duplicate or false rows in `record_keying_security_incident`:
-    /// - `SecurityViolation` maps to `TransparencySecurityViolationRecorded`
-    ///   (already persisted with full evidence);
+    /// Converts this error into a [`SyncError`] for sync/auth callers while
+    /// preserving incident-recording semantics for
+    /// `record_keying_security_incident`:
+    /// - `SecurityViolation` maps to `TransparencySecurityViolation` carrying
+    ///   `incident.incident_recording` (skipped on `Recorded`/`NotRetained`,
+    ///   retried only when `Failed`);
     /// - `FreshnessExpired` maps to `TransparencyWitnessFreshnessExpired`
     ///   (transient availability outage, never a security incident);
     /// - `Refused` maps to `TransparencyProofRefused` (non-violation refusal).
     #[must_use]
     pub fn into_sync_error(self) -> SyncError {
         match self {
-            Self::SecurityViolation { refusal, .. } => {
-                SyncError::TransparencySecurityViolationRecorded(Box::new(refusal))
+            Self::SecurityViolation { refusal, incident } => {
+                SyncError::TransparencySecurityViolation(Box::new(
+                    TransparencySecurityViolationError {
+                        refusal,
+                        incident_recording: incident.incident_recording,
+                    },
+                ))
             }
             Self::Refused(refusal) => SyncError::TransparencyProofRefused(Box::new(refusal)),
             Self::FreshnessExpired {

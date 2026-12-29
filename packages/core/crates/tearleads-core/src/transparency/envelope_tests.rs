@@ -34,7 +34,7 @@ use crate::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use crate::pqc::ml_dsa87_keygen;
 
 pub(super) const GLOBAL_LOG: &str = "transparency.tearleads.com/v1/staging";
-const SHARD_LOG: &str = "transparency.tearleads.com/v1/staging/shards/org-alpha";
+pub(super) const SHARD_LOG: &str = "transparency.tearleads.com/v1/staging/shards/org-alpha";
 const ISSUED_AT: &str = "2026-12-29T12:00:00.000Z";
 
 pub(super) struct TestLogFixture {
@@ -168,6 +168,13 @@ impl TestLogFixture {
             inclusions,
         }
     }
+}
+
+pub(super) fn unpinned_map(log_ids: &[&str]) -> BTreeMap<String, ExpectedLogPinAnchor> {
+    log_ids
+        .iter()
+        .map(|&id| (id.to_owned(), ExpectedLogPinAnchor::default()))
+        .collect()
 }
 
 pub(super) fn root_pop_leaf(user_id: &str, byte: u8) -> TransparencyLeaf {
@@ -310,9 +317,10 @@ fn multi_log_envelope_verifies_global_and_org_shard_and_refuses_cross_log_replay
         ],
     };
     let required = vec![user_leaf.clone(), org_leaf.clone(), unsharded_org_leaf];
+    let unpinned_both = unpinned_map(&[GLOBAL_LOG, SHARD_LOG]);
     let verified = verify_transparency_proof_envelope(
         &manifest,
-        &BTreeMap::new(),
+        &unpinned_both,
         &envelope,
         &required,
         &[],
@@ -335,7 +343,7 @@ fn multi_log_envelope_verifies_global_and_org_shard_and_refuses_cross_log_replay
         refusal_code(
             &verify_transparency_proof_envelope(
                 &manifest,
-                &BTreeMap::new(),
+                &unpinned_both,
                 &replay_envelope,
                 &[user_leaf, org_leaf],
                 &[],

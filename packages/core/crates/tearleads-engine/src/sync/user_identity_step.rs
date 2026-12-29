@@ -6,13 +6,49 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_org_observed_identity_pin,
     upsert_trusted_user_identity_pin,
 };
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::transparency::verify_root_identity_pop;
 
 use super::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_unpinned};
 use super::http::SyncHttpClient;
 use super::verified_read::{
     VerifiedReadProgress, VerifiedReadStep, run_verified_read, take_read_response,
 };
-use super::{SyncError, validate_path_segment};
+use super::{SyncError, artifact_from_json, validate_path_segment};
+
+/// Verifies an optional `rootIdentityPop` statement returned by
+/// `GET /auth/user-identity/:userId` against the verified root public keys,
+/// `api_origin`, and `user_id`.
+///
+/// Absent `rootIdentityPop` is allowed during Gate 2 -> Gate 3 rollout; when
+/// the field is present (including `null` or non-object shapes), it is
+/// verified fail-closed.
+pub(super) fn verify_optional_root_identity_pop(
+    api_origin: &str,
+    user_id: &str,
+    signing_pk: &[u8],
+    enc_pk: &[u8],
+    resp: &Value,
+) -> Result<(), SyncError> {
+    let Some(pop_val) = resp.get("rootIdentityPop") else {
+        return Ok(());
+    };
+    if !pop_val.is_object() {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::InvalidShape,
+            "user-identity rootIdentityPop must be a canonical JSON object",
+        )));
+    }
+    let canonical = artifact_from_json(pop_val)?;
+    let _ = verify_root_identity_pop(
+        &canonical.json,
+        signing_pk,
+        enc_pk,
+        api_origin,
+        Some(user_id),
+    )?;
+    Ok(())
+}
 
 /// Fetches, checks, and pins one user's root identity.
 #[derive(Debug, Clone)]

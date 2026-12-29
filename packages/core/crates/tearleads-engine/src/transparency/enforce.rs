@@ -53,22 +53,20 @@ fn record_captured_log<S: StoragePort + ?Sized>(
         }
         None => (None, None, UnwitnessedCheckpointQueue::default(), 0, 0),
     };
-    let _ = captured
-        .expected_pins
-        .insert(log_id.to_owned(), expected_pin);
-    let _ = captured.expected_anchors.insert(
+    captured.insert_log(
         log_id.to_owned(),
+        expected_pin,
         ExpectedLogPinAnchor {
             seen: seen_anchor,
             witnessed: wit_anchor,
             unwitnessed_queue: queue,
         },
+        KnownLogCheckpoint {
+            log_id: log_id.to_owned(),
+            seen_tree_size: seen_size,
+            witnessed_tree_size: wit_size,
+        },
     );
-    captured.known_checkpoints.push(KnownLogCheckpoint {
-        log_id: log_id.to_owned(),
-        seen_tree_size: seen_size,
-        witnessed_tree_size: wit_size,
-    });
     Ok(())
 }
 
@@ -207,7 +205,7 @@ where
         let mut expired_freshness: Option<SavepointOutcome<T>> = None;
 
         for (log_id, bundle) in &verified_env.bundles {
-            let Some(expected) = ctx.captured.expected_pins.get(log_id) else {
+            let Some(expected) = ctx.captured.get(log_id).map(|entry| &entry.cas) else {
                 carry = Some(SavepointOutcome::Refused(KeyingRefusal::verification(
                     KeyingVerificationCode::MissingDependency,
                     format!("transparency logId {log_id} was not captured before request"),
@@ -279,6 +277,7 @@ where
 
     match sp_res {
         Ok(outcome) => Ok(outcome),
+        Err(repo_err) if repo_err.aborts_outer_transaction() => Err(repo_err),
         Err(repo_err) => match carry {
             Some(abort) => Ok(abort),
             None => Err(repo_err),
@@ -311,21 +310,14 @@ where
     F: FnOnce(&mut S, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
 {
     ctx.manifest.validate()?;
-    for bundle in &ctx.envelope.logs {
-        let _ = ctx.manifest.resolve_trusted_log(&bundle.log_id)?;
-        if !ctx.captured.expected_pins.contains_key(&bundle.log_id) {
-            return Err(TransparencyEnforcementError::UncapturedLog {
-                log_id: bundle.log_id.clone(),
-            });
-        }
-    }
     let crypto_policy = TransparencyVerificationPolicy {
         require_witnessed_inclusion: ctx.policy.require_witnessed_inclusion,
         allow_expired_freshness: true,
     };
+    let expected_anchors = ctx.captured.expected_anchors_map();
     let verified_env = match verify_transparency_proof_envelope_detailed(
         ctx.manifest,
-        &ctx.captured.expected_anchors,
+        &expected_anchors,
         ctx.envelope,
         ctx.required_leaves,
         ctx.required_log_ids,
@@ -342,9 +334,21 @@ where
                 ctx,
                 &log_id,
                 err.refusal,
+                err.witnessed_authenticated,
+                err.bundle_index,
             ));
         }
-        Err(err) => return Err(TransparencyEnforcementError::Refused(err.refusal)),
+        Err(err) => {
+            if let Some(ref log_id) = err.log_id
+                && ctx.manifest.resolve_trusted_log(log_id).is_ok()
+                && !ctx.captured.contains_log(log_id)
+            {
+                return Err(TransparencyEnforcementError::UncapturedLog {
+                    log_id: log_id.clone(),
+                });
+            }
+            return Err(TransparencyEnforcementError::Refused(err.refusal));
+        }
     };
 
     match run_savepoint_atomically(storage, ctx, &verified_env, on_verified)? {
@@ -354,9 +358,9 @@ where
         SavepointOutcome::Concurrent(moved_log_ids) => {
             Ok(TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids })
         }
-        SavepointOutcome::SecurityViolation(log_id, refusal) => {
-            Err(record_security_violation(storage, ctx, &log_id, refusal))
-        }
+        SavepointOutcome::SecurityViolation(log_id, refusal) => Err(record_security_violation(
+            storage, ctx, &log_id, refusal, true, None,
+        )),
         SavepointOutcome::FreshnessExpired {
             log_id,
             effective_lag_seconds,

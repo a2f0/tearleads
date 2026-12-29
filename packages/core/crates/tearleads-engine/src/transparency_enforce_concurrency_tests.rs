@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
 use tearleads_core::canonical::StringMap;
@@ -12,16 +13,18 @@ use tearleads_core::transparency::{
 };
 
 use crate::backup::IncidentRecordingOutcome;
+use crate::sync::SyncError;
 use crate::sync::step_projection_checkpoints::{
     keying_incident_code, record_keying_security_incident,
 };
 use crate::transparency::{
     CapturedTransparencyPins, TransparencyEnforcementError, TransparencyEnforcementOutcome,
-    TransparencyIncidentReport, capture_all_manifest_transparency_pins,
-    enforce_transparency_proof_with_commit,
+    TransparencyIncidentReport, TransparencyLogScope, capture_all_manifest_transparency_pins,
+    capture_expected_transparency_pins, enforce_transparency_proof_with_commit,
 };
 use crate::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, enforce_single, make_ctx, make_manifest, open_db, user_leaf,
+    EngineLogFixture, GLOBAL_LOG, SHARD_LOG, enforce_single, make_ctx, make_manifest, open_db,
+    user_leaf,
 };
 
 #[test]
@@ -241,7 +244,7 @@ fn uncaptured_log_refuses_explicitly_and_corrupt_durable_pin_marks_incident_evid
     ));
 
     // Seed valid pin at (2, 2), capture it, corrupt durable SQLite row, then send rollback ->
-    // incident evidence MUST surface `durablePinReadError` instead of hiding it.
+    // incident evidence MUST surface `durablePinReadStatus` instead of hiding it.
     let cap0 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
     let b2 = fx.bundle((2, 2), (0, 0), 1_000, &[0, 1], 2);
     assert!(matches!(
@@ -283,7 +286,18 @@ fn uncaptured_log_refuses_explicitly_and_corrupt_durable_pin_marks_incident_evid
 #[test]
 fn converted_transparency_sync_errors_do_not_trigger_duplicate_or_false_incidents() {
     let mut db = open_db();
-    let errors = [
+    let non_incident_errors = [
+        TransparencyEnforcementError::SecurityViolation {
+            refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
+            incident: Box::new(TransparencyIncidentReport {
+                log_id: GLOBAL_LOG.to_owned(),
+                code: KeyingVerificationCode::Rollback,
+                evidence_hashes: StringMap::new(),
+                incident_recording: IncidentRecordingOutcome::Recorded {
+                    incident_id: "inc-1".to_owned(),
+                },
+            }),
+        },
         TransparencyEnforcementError::SecurityViolation {
             refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
             incident: Box::new(TransparencyIncidentReport {
@@ -308,7 +322,7 @@ fn converted_transparency_sync_errors_do_not_trigger_duplicate_or_false_incident
         },
     ];
 
-    for err in errors {
+    for err in non_incident_errors {
         let sync_err = err.into_sync_error();
         assert_eq!(keying_incident_code(&sync_err), None);
         record_keying_security_incident(
@@ -323,4 +337,141 @@ fn converted_transparency_sync_errors_do_not_trigger_duplicate_or_false_incident
         );
     }
     assert_eq!(list_security_incidents(&mut db, 10).unwrap(), []);
+
+    // A SecurityViolation whose initial durable incident write Failed MUST
+    // preserve the Failed outcome and remain retryable via keying_incident_code.
+    let failed_err = TransparencyEnforcementError::SecurityViolation {
+        refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
+        incident: Box::new(TransparencyIncidentReport {
+            log_id: GLOBAL_LOG.to_owned(),
+            code: KeyingVerificationCode::Rollback,
+            evidence_hashes: StringMap::new(),
+            incident_recording: IncidentRecordingOutcome::Failed("sqlite busy".to_owned()),
+        }),
+    }
+    .into_sync_error();
+    assert_eq!(keying_incident_code(&failed_err), Some("rollback"));
+    record_keying_security_incident(
+        &mut db,
+        Some("https://api.tearleads.test"),
+        "sync.test",
+        "unknown",
+        Some(GLOBAL_LOG),
+        None,
+        &failed_err,
+        "2026-12-29T12:00:00.000Z",
+    );
+    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 1);
+}
+
+struct FailRollbackStorage<'a, S: StoragePort> {
+    inner: &'a mut S,
+}
+
+impl<S: StoragePort> StoragePort for FailRollbackStorage<'_, S> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        if query.sql.starts_with("ROLLBACK TO SAVEPOINT") {
+            return Err(PortError::Io("simulated rollback failure".to_owned()));
+        }
+        self.inner.exec(query)
+    }
+}
+
+#[test]
+fn unauthenticated_witnessed_noise_dedups_and_rollback_abort_propagates() {
+    let mut db = open_db();
+    let mut global_fx = EngineLogFixture::new(
+        GLOBAL_LOG,
+        [0x55u8; 32],
+        "w1.tearleads.com/v1",
+        [0x65u8; 32],
+    );
+    let mut shard_fx =
+        EngineLogFixture::new(SHARD_LOG, [0x56u8; 32], "w2.tearleads.com/v1", [0x66u8; 32]);
+    let l0 = user_leaf("u0", 60);
+    let l1 = user_leaf("u1", 61);
+    global_fx.append(&l0);
+    global_fx.append(&l1);
+    shard_fx.append(&l0);
+    let manifest = make_manifest(&global_fx, Some(&shard_fx));
+    let policy = TransparencyVerificationPolicy::default();
+
+    // Seed global pin at (2, 2).
+    let cap0 =
+        capture_expected_transparency_pins(&mut db, &manifest, &[TransparencyLogScope::Global])
+            .unwrap();
+    let b2 = global_fx.bundle((2, 2), (0, 0), 1_000, &[0, 1], 2);
+    assert!(matches!(
+        enforce_single(&mut db, &manifest, &cap0, b2, &l0, policy, 1_050).unwrap(),
+        TransparencyEnforcementOutcome::Committed { .. }
+    ));
+    let cap2 =
+        capture_expected_transparency_pins(&mut db, &manifest, &[TransparencyLogScope::Global])
+            .unwrap();
+
+    // 1. Replay the SAME signed currentCheckpoint rollback with two different
+    // unauthenticated witnessedCheckpoint payloads -> candidateWitnessed* MUST
+    // be omitted so both collapse into ONE incident row with occurrence_count=2.
+    let mut rb1 = global_fx.bundle((1, 1), (0, 0), 1_050, &[0], 1);
+    rb1.witnessed_checkpoint.unsigned.issued_at = "2026-12-29T00:00:01.000Z".to_owned();
+    rb1.witnessed_checkpoint.signature = "junk-sig-a".to_owned();
+    let mut rb2 = rb1.clone();
+    rb2.witnessed_checkpoint.unsigned.issued_at = "2026-12-29T00:00:02.000Z".to_owned();
+    rb2.witnessed_checkpoint.signature = "junk-sig-b".to_owned();
+
+    for rb in [rb1, rb2] {
+        let TransparencyEnforcementError::SecurityViolation { incident, .. } =
+            enforce_single(&mut db, &manifest, &cap2, rb, &l0, policy, 1_100).unwrap_err()
+        else {
+            panic!("expected SecurityViolation");
+        };
+        assert!(
+            !incident
+                .evidence_hashes
+                .contains_key("candidateWitnessedLogRoot")
+        );
+        assert!(
+            !incident
+                .evidence_hashes
+                .contains_key("candidateWitnessedIssuedAt")
+        );
+        assert!(
+            incident
+                .evidence_hashes
+                .contains_key("candidateSeenSignatureSha256")
+        );
+    }
+    let incidents = list_security_incidents(&mut db, 10).unwrap();
+    assert_eq!(incidents.len(), 1);
+    assert_eq!(incidents[0].occurrence_count, 2);
+
+    // 2. Pairing an uncaptured shard bundle with a forked global bundle MUST
+    // still surface SecurityViolation (not mask it behind UncapturedLog).
+    let mut global_fork = global_fx.bundle((2, 2), (2, 2), 1_050, &[0], 2);
+    global_fork.current_checkpoint =
+        global_fx.checkpoint(2, Some(encode_lower_hex(&[0xee; 32])), None);
+    let uncaptured_shard = shard_fx.bundle((1, 1), (0, 0), 1_050, &[0], 1);
+    let env = TransparencyProofEnvelope {
+        logs: vec![uncaptured_shard, global_fork],
+    };
+    let ctx = make_ctx(&manifest, &cap2, &env, &[], policy, 1_100);
+    assert!(matches!(
+        enforce_transparency_proof_with_commit(&mut db, &ctx, |_, _| Ok(())).unwrap_err(),
+        TransparencyEnforcementError::SecurityViolation { .. }
+    ));
+
+    // 3. When ROLLBACK TO SAVEPOINT fails while rolling back a caller error,
+    // RepoError::SavepointRollbackFailed MUST propagate instead of CommitFailed.
+    let good2 = global_fx.bundle((2, 2), (2, 2), 1_060, &[0], 2);
+    let env_ok = TransparencyProofEnvelope { logs: vec![good2] };
+    let ctx_ok = make_ctx(&manifest, &cap2, &env_ok, &[], policy, 1_100);
+    let mut failing_storage = FailRollbackStorage { inner: &mut db };
+    let err = enforce_transparency_proof_with_commit(&mut failing_storage, &ctx_ok, |_, _| {
+        Err::<(), _>(SyncError::protocol("simulated caller failure"))
+    })
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        TransparencyEnforcementError::Repo(RepoError::SavepointRollbackFailed { .. })
+    ));
 }

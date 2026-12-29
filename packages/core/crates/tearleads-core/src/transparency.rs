@@ -24,6 +24,7 @@ mod checkpoint_parse;
 mod envelope;
 mod envelope_consistency;
 mod envelope_parse;
+mod envelope_routing;
 mod envelope_types;
 mod frame;
 mod freshness;
