@@ -40,9 +40,9 @@ export function stalePrincipalHeadsField(
       : {};
 }
 
-// A sync that extends another user's peer, or depends on an op nobody
-// committed, names each refused peer and the frontier committed on it, so the
-// client can move its unsent ops off it.
+// A sync that extends another user's or sibling device's peer, or depends on
+// an op nobody committed, names each refused peer and the frontier committed
+// on it, so the client can move its unsent ops off it.
 export function peerFrontiersField(
   value: object,
   schema?: FailureResponseSchema,

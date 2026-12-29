@@ -154,13 +154,14 @@ export const DocumentPeerFrontierSchema: GenMessage<DocumentPeerFrontier> = /*@_
  * `writer_device_name` is the verified signer device name (a write header's
  * `writerDeviceId` or an access event's `signerDeviceId`), canonicalized in the
  * core via `parse_artifact_signer`.
- * When `claim_as_user_recovery` is true (authorized only for a billing-purge
- * personal-organization owner republishing pre-purge history), newly claimed
- * unowned peers record `device_id = "user-recovery"` and
- * `key_fingerprint = "user-recovery"` so the owner's sibling devices can
- * converge partially seen pre-purge peers without duplicating ops. Existing
- * device-owned, root-owned, or fail-closed migrated peers still require an
- * exact `(user_id, device_id, key_fingerprint)` match regardless of this flag.
+ * When `claim_as_user_recovery` is true (authorized only for a personal-
+ * organization owner republishing pre-purge history into a replacement
+ * organization), newly claimed unowned peers record `device_id =
+ * "user-recovery"` and `key_fingerprint = "user-recovery"` so the owner's
+ * sibling devices can converge partially seen pre-purge peers without
+ * duplicating ops. Existing device-owned, root-owned, or fail-closed migrated
+ * peers still require an exact `(user_id, device_id, key_fingerprint)` match
+ * regardless of this flag.
  *
  * @generated from message tearleads.core.v1.JudgeDocumentPeerSpansRequest
  */
