@@ -147,8 +147,9 @@ instead of loading successful logs.
 ## 2. Run the selected batch
 
 Select one queued work item using `references/batching.md`. For discovery,
-launch one read-only `general-purpose` auditor with the Agent tool, using the
-shared brief from
+launch one read-only `general-purpose` auditor with the harness's subagent tool
+(or audit the selected slice directly in-session using the same brief and
+limits when the harness has no subagent tool), using the shared brief from
 [`references/auditor-brief.md`](references/auditor-brief.md), its bug-class
 list, and only the selected section from
 [`references/slices.md`](references/slices.md). Fill the work limits and

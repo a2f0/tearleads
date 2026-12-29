@@ -67,8 +67,9 @@ after merging; the push gate refuses stale copies.
 
 Branch names, commit trust, and binary checks follow
 [`agent-tool.json`](../../agent-tool.json). Commit messages also follow
-commitlint. Temporary OpenAPI compatibility exceptions in
+commitlint. Temporary flag-day OpenAPI compatibility exceptions in
 `openApiCompatibilityErrors.ignore` under [`scripts/checks`](../../scripts/checks/)
+must name each entry's issue and removal condition in adjacent comments and
 expire once the comparison base contains the new contract; an unused exception
 fails both gates.
 

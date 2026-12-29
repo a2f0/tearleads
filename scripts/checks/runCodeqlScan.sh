@@ -5,12 +5,47 @@
 
 set -eu
 
-SCAN_ROOT=$(CDPATH='' cd -P -- "$(dirname -- "$0")/../.." && pwd -P)
+SCAN_ROOT=${SCAN_ROOT:-$(CDPATH='' cd -P -- "$(dirname -- "$0")/../.." && pwd -P)}
+SCAN_ROOT=$(CDPATH='' cd -P -- "$SCAN_ROOT" && pwd -P)
 SCAN_REF=${SCAN_REF:-HEAD}
 CODEQL_THREADS=${CODEQL_THREADS:-4}
 CODEQL_RAM=${CODEQL_RAM:-8192}
 CODEQL_REPORTS_DIR=${CODEQL_REPORTS_DIR:-"$HOME/codeql-reports"}
 SCAN_SUITE=codeql/javascript-queries:codeql-suites/javascript-code-scanning.qls
+
+resolve_reports_dir() {
+  raw=$1
+  case "$raw" in
+    /*) abs=$raw ;;
+    *) abs="$PWD/$raw" ;;
+  esac
+
+  probe=$abs
+  tail=""
+  while [ ! -d "$probe" ]; do
+    parent=$(dirname -- "$probe")
+    base=$(basename -- "$probe")
+    if [ "$parent" = "$probe" ]; then
+      break
+    fi
+    if [ "$base" = ".." ]; then
+      printf 'CODEQL_REPORTS_DIR must not contain unresolved .. segments: %s\n' "$raw" >&2
+      return 1
+    fi
+    if [ "$base" != "." ]; then
+      tail=${tail:+"$base/$tail"}
+      tail=${tail:-"$base"}
+    fi
+    probe=$parent
+  done
+
+  resolved_base=$(CDPATH='' cd -P -- "$probe" && pwd -P)
+  if [ -n "$tail" ]; then
+    printf '%s/%s\n' "${resolved_base%/}" "$tail"
+  else
+    printf '%s\n' "$resolved_base"
+  fi
+}
 
 resolve_codeql_cli() {
   if [ -n "${CODEQL_CLI:-}" ]; then
@@ -50,10 +85,26 @@ resolve_codeql_cli() {
   return 1
 }
 
+CODEQL_REPORTS_DIR=$(resolve_reports_dir "$CODEQL_REPORTS_DIR")
+case "$CODEQL_REPORTS_DIR" in
+  "$SCAN_ROOT" | "$SCAN_ROOT"/*)
+    printf 'CODEQL_REPORTS_DIR must be outside the repository checkout: %s\n' "$CODEQL_REPORTS_DIR" >&2
+    exit 1
+    ;;
+esac
+
 CODEQL_CLI=$(resolve_codeql_cli)
 SCAN_SHA=$(git -C "$SCAN_ROOT" rev-parse --verify "${SCAN_REF}^{commit}")
 
 mkdir -p "$CODEQL_REPORTS_DIR"
+CODEQL_REPORTS_DIR=$(CDPATH='' cd -P -- "$CODEQL_REPORTS_DIR" && pwd -P)
+case "$CODEQL_REPORTS_DIR" in
+  "$SCAN_ROOT" | "$SCAN_ROOT"/*)
+    printf 'CODEQL_REPORTS_DIR must be outside the repository checkout: %s\n' "$CODEQL_REPORTS_DIR" >&2
+    exit 1
+    ;;
+esac
+
 SCAN_DIR=$(mktemp -d "$CODEQL_REPORTS_DIR/tearleads-codeql.XXXXXX")
 mkdir -p "$SCAN_DIR/source"
 

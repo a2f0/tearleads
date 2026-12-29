@@ -77,8 +77,8 @@ migrations (unless generating a migration), or `generated/` (regenerate per
   UI-model logic in Rust (`packages/core`), not duplicated across frontends.
   Users run production deploys; never deploy production without explicit
   authorization.
-- **Downward baseline ratchet.** Keep files under 500 lines / 20 KB
-  (`scripts/checks/lintSourceShape.ts`). Do not grow over-limit files
+- **Downward baseline ratchet.** Keep files under 500 lines / 20 KB (40 KB for
+  Markdown; `scripts/checks/lintSourceShape.ts`). Do not grow over-limit files
   incidentally, avoid casual suppressions or new `export *` barrels, and lower
   budgets in `scripts/checks/sourceShapeBaseline.json` in the same commit when
   an over-limit file shrinks. Record duplication drops or justified rises via

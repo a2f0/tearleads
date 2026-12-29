@@ -108,8 +108,9 @@ Probe each new rule with a temporary violating import before relying on it.
 - Let the compiler drive renames, then rebuild the SDK
   (`bun run --filter='@tearleads/client-sdk' build`) and typecheck each
   dependent package directly with
-  `bunx tsc -p packages/<name>/tsconfig.json --noEmit`. An incremental
-  `tsc --build` can report success while a dependent still uses the old shape.
+  `bun run agent-tool bun x tsc -- -p packages/<name>/tsconfig.json --noEmit`.
+  An incremental `tsc --build` can report success while a dependent still uses
+  the old shape.
 - A renamed option on an exported function is a public API change even when no
   export name changes. Call it out in the pull request.
 - [Formal abstraction maps](../../../../formal/tla/README.md#abstraction-maps)
