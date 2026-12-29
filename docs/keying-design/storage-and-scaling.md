@@ -47,11 +47,13 @@ Projection/cache tables include:
 
 Identity pins and monotonic checkpoints live in client-local storage; the
 server stores signed user device chains in `user_device_states` and
-`user_devices`, and defines the Gate 2 transparency-log and
-`user_root_identity_pops` tables (`transparency_logs`,
-`transparency_log_pending_leaves`, `transparency_log_entries`,
-`transparency_log_object_tips`, `transparency_log_tiles`) though API writers
-and client enforcement are not wired yet.
+`user_devices`, and implements the Gate 2 transparency-log schema
+(`transparency_logs`, `transparency_log_pending_leaves`,
+`transparency_log_entries`, `transparency_log_object_tips`,
+`transparency_log_tiles`, `user_root_identity_pops`), read/proof/monitor
+routes, pending-leaf sequencer, checkpoint signing, and external C2SP
+witnessing, while business-route leaf emission hooks and client enforcement
+remain pending.
 
 Projection tables are caches; the verifier must be able to reject a projection
 that does not match signed manifests.

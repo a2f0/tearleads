@@ -35,22 +35,27 @@ export type TransparencyFailureReporter = (
   operation: ApiDiagnosticOperation,
 ) => void;
 
-export interface WitnessCheckpointResult {
-  readonly advanced: boolean;
-  readonly logId: string;
-  readonly quietLogRefresh: boolean;
-  readonly quorumMet: boolean;
-  readonly requiredWitnesses: number;
-  readonly status:
-    | "not_found"
-    | "quorum_failed"
-    | "skipped_inactive"
-    | "skipped_unsigned"
-    | "witnessed";
-  readonly treeSize: number;
-  readonly verifiedCount: number;
-  readonly witnessFailures: readonly WitnessFailureDetail[];
-}
+export type WitnessCheckpointResult =
+  | {
+      readonly logId: string;
+      readonly requiredWitnesses: number;
+      readonly status: "not_found" | "skipped_unsigned";
+    }
+  | {
+      readonly logId: string;
+      readonly requiredWitnesses: number;
+      readonly status: "skipped_inactive";
+      readonly treeSize: number;
+    }
+  | {
+      readonly logId: string;
+      readonly quietLogRefresh: boolean;
+      readonly requiredWitnesses: number;
+      readonly status: "quorum_failed" | "superseded" | "witnessed";
+      readonly treeSize: number;
+      readonly verifiedCount: number;
+      readonly witnessFailures: readonly WitnessFailureDetail[];
+    };
 
 export interface TransparencyWitnessSweepSummary {
   readonly failed: number;
@@ -58,25 +63,6 @@ export interface TransparencyWitnessSweepSummary {
   readonly quietLogRefreshes: number;
   readonly skippedPqOnly: number;
   readonly witnessedLogs: number;
-}
-
-function skippedWitnessResult(input: {
-  readonly logId: string;
-  readonly requiredWitnesses: number;
-  readonly status: "not_found" | "skipped_inactive" | "skipped_unsigned";
-  readonly treeSize: number;
-}): WitnessCheckpointResult {
-  return {
-    advanced: false,
-    logId: input.logId,
-    quietLogRefresh: false,
-    quorumMet: false,
-    requiredWitnesses: input.requiredWitnesses,
-    status: input.status,
-    treeSize: input.treeSize,
-    verifiedCount: 0,
-    witnessFailures: [],
-  };
 }
 
 function assertWitnessableLogState(
@@ -233,34 +219,28 @@ function checkLogEligibilityForWitnessing(
   if (!log) {
     return {
       ok: false,
-      result: skippedWitnessResult({
-        logId,
-        requiredWitnesses,
-        status: "not_found",
-        treeSize: 0,
-      }),
+      result: { logId, requiredWitnesses, status: "not_found" },
     };
   }
   if (log.status !== "active" && log.status !== "frozen") {
     return {
       ok: false,
-      result: skippedWitnessResult({
+      result: {
         logId: log.logId,
         requiredWitnesses,
         status: "skipped_inactive",
         treeSize: log.signedTreeSize,
-      }),
+      },
     };
   }
   if (log.signedCheckpoint === null) {
     return {
       ok: false,
-      result: skippedWitnessResult({
+      result: {
         logId: log.logId,
         requiredWitnesses,
         status: "skipped_unsigned",
-        treeSize: 0,
-      }),
+      },
     };
   }
   return { log, ok: true };
@@ -335,10 +315,8 @@ export async function witnessTransparencyLogCheckpoint(
   });
   if (failureList !== null) {
     return {
-      advanced: false,
       logId: log.logId,
       quietLogRefresh,
-      quorumMet: false,
       requiredWitnesses: input.policy.requiredWitnesses,
       status: "quorum_failed",
       treeSize: signedCheckpoint.treeSize,
@@ -355,12 +333,10 @@ export async function witnessTransparencyLogCheckpoint(
     verifiedCosignatures,
   });
   return {
-    advanced,
     logId: log.logId,
     quietLogRefresh,
-    quorumMet: true,
     requiredWitnesses: input.policy.requiredWitnesses,
-    status: "witnessed",
+    status: advanced ? "witnessed" : "superseded",
     treeSize: signedCheckpoint.treeSize,
     verifiedCount: verifiedCosignatures.length,
     witnessFailures,

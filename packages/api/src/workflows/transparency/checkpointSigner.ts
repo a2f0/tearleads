@@ -31,12 +31,16 @@ export type SignCheckpointFn = (
   input: SignTransparencyCheckpointInput,
 ) => Promise<SignedTransparencyCheckpointResult>;
 
-export interface SignFrontierResult {
-  readonly advanced: boolean;
-  readonly logId: string;
-  readonly signedTreeSize: number;
-  readonly status: "not_found" | "signed" | "skipped_inactive" | "up_to_date";
-}
+export type SignFrontierResult =
+  | {
+      readonly logId: string;
+      readonly status: "not_found";
+    }
+  | {
+      readonly logId: string;
+      readonly signedTreeSize: number;
+      readonly status: "signed" | "skipped_inactive" | "up_to_date";
+    };
 
 export interface SequenceAndSignLogResult {
   readonly batchesRun: number;
@@ -133,7 +137,6 @@ async function persistMonotonicSignedCheckpoint(input: {
   const persistedSize = updated[0]?.signedTreeSize;
   if (persistedSize !== undefined) {
     return {
-      advanced: true,
       logId: input.logId,
       signedTreeSize: persistedSize,
       status: "signed",
@@ -145,7 +148,6 @@ async function persistMonotonicSignedCheckpoint(input: {
     .where(eq(transparencyLogs.logId, input.logId))
     .limit(1);
   return {
-    advanced: false,
     logId: input.logId,
     signedTreeSize: current?.signedTreeSize ?? input.fallbackSignedTreeSize,
     status: "up_to_date",
@@ -179,15 +181,12 @@ export async function signTransparencyLogFrontier(
 
   if (!log) {
     return {
-      advanced: false,
       logId: input.logId,
-      signedTreeSize: 0,
       status: "not_found",
     };
   }
   if (log.status !== "active" && log.status !== "frozen") {
     return {
-      advanced: false,
       logId: log.logId,
       signedTreeSize: log.signedTreeSize,
       status: "skipped_inactive",
@@ -197,7 +196,6 @@ export async function signTransparencyLogFrontier(
     log.signedTreeSize === 0 && log.signedCheckpoint === null;
   if (log.sequencedTreeSize <= log.signedTreeSize && !needsInitialZeroSign) {
     return {
-      advanced: false,
       logId: log.logId,
       signedTreeSize: log.signedTreeSize,
       status: "up_to_date",
@@ -219,17 +217,17 @@ export async function signTransparencyLogFrontier(
     treeSize: targetTreeSize,
   });
 
-  if (expectedC2spPublicKey !== undefined) {
-    const verified = await verifyTransparencyCheckpoint({
-      c2spEd25519PublicKey: expectedC2spPublicKey,
-      checkpointJson: signed.checkpointJson,
-      logMlDsa87PublicKey: input.signingKey.mlDsa87PublicKey,
-    });
-    if (!verified.ok) {
-      throw new Error(
-        `Signed checkpoint failed self-verification for '${log.logId}': ${verified.error.code}`,
-      );
-    }
+  const verified = await verifyTransparencyCheckpoint({
+    ...(expectedC2spPublicKey === undefined
+      ? {}
+      : { c2spEd25519PublicKey: expectedC2spPublicKey }),
+    checkpointJson: signed.checkpointJson,
+    logMlDsa87PublicKey: input.signingKey.mlDsa87PublicKey,
+  });
+  if (!verified.ok) {
+    throw new Error(
+      `Signed checkpoint failed self-verification for '${log.logId}': ${verified.error.code}`,
+    );
   }
 
   const parsedCheckpoint: TransparencyStoredCheckpoint =
@@ -371,7 +369,7 @@ async function runSequenceSweepForLog(input: {
       failed: outcome.quarantinedEvents.length,
       quarantinedLeaves: outcome.quarantinedEvents.length,
       sequencedLeaves: outcome.sequencedCount,
-      signedLogs: outcome.signResult.advanced ? 1 : 0,
+      signedLogs: outcome.signResult.status === "signed" ? 1 : 0,
     };
   } catch (error) {
     console.error(`[transparency.sequence] log '${log.logId}' failed:`, error);

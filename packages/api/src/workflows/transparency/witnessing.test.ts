@@ -153,11 +153,13 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
       policy,
     });
     expect(firstRound).toMatchObject({
-      advanced: true,
       quietLogRefresh: false,
       status: "witnessed",
       verifiedCount: 3,
     });
+    if (firstRound.status !== "witnessed") {
+      throw new Error("expected witnessed firstRound");
+    }
     expect(firstRound.witnessFailures).toHaveLength(1);
     expect(requestsByHost.get("w2.example")).toHaveLength(2);
 
@@ -184,9 +186,7 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
       policy,
     });
     expect(replayRound).toMatchObject({
-      advanced: false,
       quietLogRefresh: true,
-      quorumMet: false,
       status: "quorum_failed",
     });
 
@@ -216,7 +216,6 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
       policy,
     });
     expect(quietRound).toMatchObject({
-      advanced: true,
       quietLogRefresh: true,
       status: "witnessed",
       verifiedCount: 4,
@@ -324,10 +323,12 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
     });
     expect(outcome).toMatchObject({
       quietLogRefresh: false,
-      quorumMet: false,
       status: "quorum_failed",
       verifiedCount: 0,
     });
+    if (outcome.status !== "quorum_failed") {
+      throw new Error("expected quorum_failed outcome");
+    }
     expect(outcome.witnessFailures).toHaveLength(5);
     expect(w4Calls).toBe(1);
     expect(streamCancelled).toBe(true);

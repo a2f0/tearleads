@@ -116,7 +116,6 @@ describe("transparency batch sequencer and outside-lock checkpoint signer", () =
     expect(outcome.sequencedCount).toBe(5);
     expect(outcome.quarantinedEvents).toEqual([]);
     expect(outcome.signResult).toEqual({
-      advanced: true,
       logId: provisioned.logId,
       signedTreeSize: 5,
       status: "signed",
@@ -376,8 +375,11 @@ describe("transparency batch sequencer and outside-lock checkpoint signer", () =
       },
       signingKey: provisioned.signingKey,
     });
-    expect(staleSign.advanced).toBe(false);
-    expect(staleSign.signedTreeSize).toBe(3);
+    expect(staleSign).toEqual({
+      logId: provisioned.logId,
+      signedTreeSize: 3,
+      status: "up_to_date",
+    });
 
     const frozenLog = await provisionTestTransparencyLog({
       prefix: "seq-frozen",

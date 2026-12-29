@@ -210,7 +210,8 @@ export async function loadBatchLookupContext(
           eq(transparencyLogPendingLeaves.status, "quarantined"),
           inArray(transparencyLogPendingLeaves.objectKey, keyList),
         ),
-      ),
+      )
+      .groupBy(transparencyLogPendingLeaves.objectKey),
     tx
       .select({ leafHash: transparencyLogEntries.leafHash })
       .from(transparencyLogEntries)

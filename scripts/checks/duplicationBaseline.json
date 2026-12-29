@@ -47,7 +47,7 @@
     "packages/api/src/workflows/organizations": 638,
     "packages/api/src/workflows/principals": 477,
     "packages/api/src/workflows/root": 144,
-    "packages/api/src/workflows/transparency": 369,
+    "packages/api/src/workflows/transparency": 385,
     "packages/api/test/helpers": 873,
     "packages/api/test/helpers/registration": 136,
     "packages/app-capacitor/tests": 252,

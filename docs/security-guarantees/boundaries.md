@@ -223,8 +223,10 @@ The shared verifier currently provides RFC 6962 inclusion-proof,
 consistency-proof, canonical `v1` leaf, lineage-validation, `root_identity_pop`,
 C2SP signed checkpoint, witness cosignature quorum/freshness, bounded
 unwitnessed queue, and versioned trust-manifest primitives in `tearleads-core`,
-while server log publication and client persistence/enforcement remain pending
-under Gate 2 and Gate 3. Even once shipped,
+and the API implements the transparency-log schema, read/proof/monitor routes,
+sequencer, checkpoint signing, and external C2SP witnessing; business-route
+leaf emission hooks and client persistence/enforcement remain pending under
+Gate 2 and Gate 3. Even once shipped,
 Merkle proofs prove that a returned leaf is in a logged view and that a newer
 view extends a prior pinned checkpoint; they do not, by themselves, prevent
 withholding or first-contact split views without a prior checkpoint, witness

@@ -4,8 +4,12 @@ import {
   type TransparencyStoredCheckpoint,
   transparencyLogs,
 } from "@tearleads/api-shared/schema";
+import { signTransparencyCheckpoint } from "@tearleads/crypto/transparency";
 import { eq } from "drizzle-orm";
-import { sequenceAndSignTransparencyLog } from "./checkpointSigner";
+import {
+  sequenceAndSignTransparencyLog,
+  signTransparencyLogFrontier,
+} from "./checkpointSigner";
 import type { TransparencyLogWitnessPolicyConfig } from "./config";
 import { enqueuePendingTransparencyLeaves } from "./pendingQueue";
 import { runGetTransparencyCheckpointWorkflow } from "./readLog";
@@ -19,7 +23,10 @@ import {
   wrapWorkersFetch,
 } from "./sequencerWitness.testFixtures";
 import type { WitnessFetchFn } from "./witnessClient";
-import { witnessTransparencyLogCheckpoint } from "./witnessing";
+import {
+  runTransparencyWitnessSweep,
+  witnessTransparencyLogCheckpoint,
+} from "./witnessing";
 
 describe("transparency witnessing CAS monotonicity, equivocation, and log lifecycle guards", () => {
   test("never regresses witnessedTreeSize under concurrent witnessing rounds", async () => {
@@ -88,7 +95,6 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
         policy,
       });
       expect(fastRound).toMatchObject({
-        advanced: true,
         status: "witnessed",
         treeSize: 2,
       });
@@ -101,13 +107,38 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
       });
     };
 
-    const slowRound = await witnessTransparencyLogCheckpoint(db, {
+    const slowSweep = await runTransparencyWitnessSweep(db, {
       fetchFn: wrapWorkersFetch(slowFetchForSize1),
-      logId: provisioned.logId,
+      logIds: [provisioned.logId],
       now: t1,
+      policiesByLogId: new Map([[provisioned.logId, policy]]),
+    });
+    expect(slowSweep).toEqual({
+      failed: 0,
+      logsExamined: 1,
+      quietLogRefreshes: 0,
+      skippedPqOnly: 0,
+      witnessedLogs: 0,
+    });
+
+    const staleRound = await witnessTransparencyLogCheckpoint(db, {
+      fetchFn: wrapWorkersFetch(async () =>
+        cosignWitnessResponse({
+          keyPair: w1.keyPair,
+          noteBody: (await loadSignedC2spNoteForTest(provisioned)).noteBody,
+          timestampUnixSeconds: ts1 + 10,
+          witnessId: w1.target.witnessId,
+        }),
+      ),
+      logId: provisioned.logId,
+      now: new Date("2026-12-29T12:01:05.000Z"),
       policy,
     });
-    expect(slowRound).toMatchObject({ advanced: false, status: "witnessed" });
+    expect(staleRound).toMatchObject({
+      quietLogRefresh: true,
+      status: "superseded",
+      treeSize: 2,
+    });
 
     const finalState = await runGetTransparencyCheckpointWorkflow(
       db,
@@ -186,5 +217,32 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
     expect(
       await sequenceTransparencyLogBatch(db, { logId: missingId }),
     ).toEqual({ logId: missingId, status: "not_found" });
+  });
+
+  test("self-verifies ML-DSA-87 checkpoints for PQ-only logs before persisting", async () => {
+    const pqOnly = await provisionTestTransparencyLog({
+      c2spFillByte: null,
+      prefix: "seq-bad-pq",
+    });
+    await expect(
+      signTransparencyLogFrontier(db, {
+        logId: pqOnly.logId,
+        signCheckpoint: async (signInput) => {
+          const real = await signTransparencyCheckpoint(signInput);
+          const parsed = JSON.parse(real.checkpointJson) as Record<
+            string,
+            unknown
+          >;
+          return {
+            ...real,
+            checkpointJson: JSON.stringify({
+              ...parsed,
+              logRoot: "aa".repeat(32),
+            }),
+          };
+        },
+        signingKey: pqOnly.signingKey,
+      }),
+    ).rejects.toThrow("failed self-verification");
   });
 });
