@@ -34,12 +34,14 @@ use super::documents::ContinuityFolder;
 use super::runner::LocalSeedSyncMode;
 use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
 
-/// Local and expected server identifiers for a seeded document, indexed by
-/// Continuity symbolic document ID.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SeededDocRef {
-    pub(super) local_id: String,
-    pub(super) expected_document_id: String,
+/// Packs `(local_id, expected_document_id)` into a `String` so symbolic doc-ref
+/// tables reuse `StringMap<String>` without a separate WASM monomorphization.
+pub(super) fn encode_seeded_doc_ref(local_id: &str, expected_document_id: &str) -> String {
+    format!("{local_id}\0{expected_document_id}")
+}
+
+fn decode_seeded_doc_ref(encoded: &str) -> (&str, &str) {
+    encoded.split_once('\0').unwrap_or((encoded, encoded))
 }
 
 /// Applies `folder.linked_documents` multi-folder DAG links and
@@ -51,7 +53,7 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
     folders: &[ContinuityFolder],
     prefix: &str,
     folder_ids_by_path: &StringMap<String>,
-    doc_refs_by_symbolic_id: &StringMap<SeededDocRef>,
+    doc_refs_by_symbolic_id: &StringMap<String>,
     signing_private_key: &[u8],
     writer_user_id: &str,
     runtime_peer_seed: Option<&str>,
@@ -65,10 +67,11 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
             continue;
         };
         for sym_id in &folder.linked_documents {
-            let Some(doc_ref) = doc_refs_by_symbolic_id.get(sym_id) else {
+            let Some(encoded_ref) = doc_refs_by_symbolic_id.get(sym_id) else {
                 continue;
             };
-            let Some(row) = resolve_seed_doc_row(storage, doc_ref)? else {
+            let (local_id, expected_doc_id) = decode_seeded_doc_ref(encoded_ref);
+            let Some(row) = resolve_seed_doc_row(storage, local_id, expected_doc_id)? else {
                 continue;
             };
             if matches!(row.sync_failure, DocumentSyncFailure::RemotelyPurged { .. }) {
@@ -86,7 +89,7 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
                 queue_unsynced_document_folder_link(
                     storage,
                     &row,
-                    &doc_ref.expected_document_id,
+                    expected_doc_id,
                     folder_id,
                     signing_private_key,
                     timestamp_iso,
@@ -94,8 +97,9 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
             }
         }
         if let Some(ref primary_sym) = folder.primary_document
-            && let Some(doc_ref) = doc_refs_by_symbolic_id.get(primary_sym)
-            && let Some(row) = resolve_seed_doc_row(storage, doc_ref)?
+            && let Some(encoded_ref) = doc_refs_by_symbolic_id.get(primary_sym)
+            && let (local_id, expected_doc_id) = decode_seeded_doc_ref(encoded_ref)
+            && let Some(row) = resolve_seed_doc_row(storage, local_id, expected_doc_id)?
         {
             let link_key = row.document_id.as_deref().unwrap_or(&row.local_id);
             if list_document_container_links(storage, link_key)?
@@ -106,7 +110,7 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
                     storage,
                     folder_id,
                     &row,
-                    &doc_ref.expected_document_id,
+                    expected_doc_id,
                     signing_private_key,
                     writer_user_id,
                     &rt_seed,
@@ -132,14 +136,13 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
 
 fn resolve_seed_doc_row<S: StoragePort + ?Sized>(
     storage: &mut S,
-    doc_ref: &SeededDocRef,
+    local_id: &str,
+    expected_document_id: &str,
 ) -> Result<Option<DocumentRecord>, SeedError> {
-    if let Some(row) =
-        find_document_by_server_id(storage, "documents", &doc_ref.expected_document_id)?
-    {
+    if let Some(row) = find_document_by_server_id(storage, "documents", expected_document_id)? {
         return Ok(Some(row));
     }
-    Ok(get_document(storage, "documents", &doc_ref.local_id)?)
+    Ok(get_document(storage, "documents", local_id)?)
 }
 
 fn link_synced_seed_document<S: StoragePort + ?Sized>(

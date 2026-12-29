@@ -198,7 +198,7 @@ where
             None
         }
     };
-    let mut doc_refs_by_symbolic_id: StringMap<VerifiedLocalDocRef> = StringMap::new();
+    let mut doc_refs_by_symbolic_id: StringMap<String> = StringMap::new();
     verify_root_and_trash_local(
         storage,
         blob_store,
@@ -238,15 +238,6 @@ where
     Ok(report)
 }
 
-/// Verified local document reference carrying the active container-link key
-/// (`document_id` once synced, `local_id` while device-first) and expected
-/// deterministic server document ID.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct VerifiedLocalDocRef {
-    pub(super) link_key: String,
-    pub(super) expected_document_id: String,
-}
-
 #[allow(clippy::too_many_arguments)]
 fn verify_root_and_trash_local<S, B, A>(
     storage: &mut S,
@@ -256,7 +247,7 @@ fn verify_root_and_trash_local<S, B, A>(
     contacts_id: &str,
     ref_date_for_todos: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_refs_by_symbolic_id: &mut StringMap<VerifiedLocalDocRef>,
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
     input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
 ) -> Result<(), SeedError>
@@ -377,7 +368,7 @@ pub(super) fn verify_one_document_local<S, B, A>(
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
     input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
-) -> Result<VerifiedLocalDocRef, SeedError>
+) -> Result<String, SeedError>
 where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
@@ -431,10 +422,7 @@ where
         && stored.checkpoint.is_none()
         && stored.tail_rows.is_empty()
     {
-        return Ok(VerifiedLocalDocRef {
-            link_key,
-            expected_document_id: expected_doc_id,
-        });
+        return Ok(link_key);
     }
     super::verify_owner::assert_local_seed_placement(
         storage,
@@ -478,8 +466,5 @@ where
         report,
     )?;
     report.documents_verified += 1;
-    Ok(VerifiedLocalDocRef {
-        link_key,
-        expected_document_id: expected_doc_id,
-    })
+    Ok(link_key)
 }

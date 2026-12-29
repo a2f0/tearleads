@@ -371,9 +371,9 @@ fn validate_next_links(
 /// # Errors
 /// Returns [`EditingError`] if the document or containers are missing, purged,
 /// read-only, cross-organization, or if relinking would leave zero containers.
-pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub fn relink_document<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &RelinkDocumentInput<'_>,
 ) -> Result<RelinkDocumentResult, EditingError> {
     if is_pure_cancel_relink(input) {

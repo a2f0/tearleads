@@ -131,9 +131,9 @@ fn validate_cancel_restored_state<S: StoragePort + ?Sized>(
 /// Any other is queued as cancelled, with the document back in the folders where
 /// the server is known to have had it, until a read shows where it is. One that the
 /// user has moved out of Recovery is back there, as nothing else shows it.
-pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     local_id: Option<&str>,
     document_id: Option<&str>,
     now_iso: &str,

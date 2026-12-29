@@ -55,9 +55,9 @@ fn is_hydrated_linked_document<S: StoragePort + ?Sized>(
 /// Returns [`EditingError::ContainerNotFound`], [`EditingError::ReadOnlyAccess`],
 /// [`EditingError::PrimaryDocumentUnavailable`], [`EditingError::Crdt`], or
 /// [`EditingError::Repo`].
-pub fn set_container_primary_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub fn set_container_primary_document<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     container_id: &str,
     document_id: Option<&str>,
     writer: &RecordWriter,

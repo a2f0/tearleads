@@ -66,8 +66,8 @@ pub struct RecordWriter {
 ///
 /// # Errors
 /// Returns [`SyncError`] if there are no random bytes.
-pub fn new_record_writer<R: RngPort + ?Sized>(
-    rng: &mut R,
+pub fn new_record_writer(
+    rng: &mut dyn RngPort,
     local_id: &str,
     runtime_seed: &str,
     user_id: Option<&str>,
@@ -86,9 +86,9 @@ pub fn new_record_writer<R: RngPort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] if the row cannot be read or there are no random bytes.
-pub fn resolve_record_writer<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub fn resolve_record_writer<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     app_kind: &str,
     local_id: &str,
     runtime_seed: &str,

@@ -17,7 +17,7 @@ use super::documents::{
 };
 use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, SeedContinuityLocalReport};
 use super::runner_local_additions::{apply_local_file_additions, apply_local_note_additions};
-use super::runner_local_links::SeededDocRef;
+use super::runner_local_links::encode_seeded_doc_ref;
 use super::spec::{LoadedContinuityAssets, SeedAssetSource};
 
 #[allow(clippy::too_many_arguments)]
@@ -124,7 +124,7 @@ pub(super) fn seed_folder_contents_local<S, B, A>(
     folder_ids_by_path: &StringMap<String>,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_refs_by_symbolic_id: &mut StringMap<SeededDocRef>,
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
     input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityLocalReport,
@@ -182,7 +182,7 @@ fn seed_one_folder_docs_local<S, B, A>(
     folder_id: &str,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_refs_by_symbolic_id: &mut StringMap<SeededDocRef>,
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
     input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityLocalReport,
@@ -355,7 +355,7 @@ where
 }
 
 fn record_seeded_doc_ref(
-    doc_refs_by_symbolic_id: &mut StringMap<SeededDocRef>,
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
     symbolic_id: Option<&str>,
     local_id: &str,
     expected_document_id: &str,
@@ -363,10 +363,7 @@ fn record_seeded_doc_ref(
     if let Some(sym_id) = symbolic_id {
         doc_refs_by_symbolic_id.insert(
             sym_id.to_owned(),
-            SeededDocRef {
-                local_id: local_id.to_owned(),
-                expected_document_id: expected_document_id.to_owned(),
-            },
+            encode_seeded_doc_ref(local_id, expected_document_id),
         );
     }
 }

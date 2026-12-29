@@ -19,9 +19,7 @@ use super::documents::{
     resolve_seed_document_for_account,
 };
 use super::spec::{LoadedContinuityAssets, SeedAssetSource};
-use super::verify::{
-    VerifiedLocalDocRef, VerifySeedLocalInput, VerifySeedReport, verify_one_document_local,
-};
+use super::verify::{VerifySeedLocalInput, VerifySeedReport, verify_one_document_local};
 use super::verify_online::{apply_expected_file_additions, apply_expected_note_additions};
 
 pub(super) fn find_seeded_trash_container<S: StoragePort + ?Sized>(
@@ -56,7 +54,7 @@ pub(super) fn verify_folders_local<S, B, A>(
     parent_id: &str,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_refs_by_symbolic_id: &mut StringMap<VerifiedLocalDocRef>,
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
     input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
 ) -> Result<(), SeedError>
@@ -175,7 +173,7 @@ fn verify_folder_file_local<S, B, A>(
     folder_id: &str,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_refs_by_symbolic_id: &mut StringMap<VerifiedLocalDocRef>,
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
     input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
 ) -> Result<(), SeedError>
@@ -258,19 +256,19 @@ pub(super) fn verify_folder_links_and_primary_docs_local<S: StoragePort + ?Sized
     storage: &mut S,
     folders: &[ContinuityFolder],
     parent_id: &str,
-    doc_refs_by_symbolic_id: &StringMap<VerifiedLocalDocRef>,
+    doc_refs_by_symbolic_id: &StringMap<String>,
     signing_private_key: &[u8],
 ) -> Result<(), SeedError> {
     for folder in folders {
         let folder_id = seed_folder_id(signing_private_key, parent_id, &folder.name)?;
         for sym_id in &folder.linked_documents {
-            let Some(doc_ref) = doc_refs_by_symbolic_id.get(sym_id) else {
+            let Some(link_key) = doc_refs_by_symbolic_id.get(sym_id) else {
                 return Err(SeedError::VerificationFailed(format!(
                     "Missing linked document target {sym_id} for folder {}",
                     folder.name
                 )));
             };
-            let links = list_document_container_links(storage, &doc_ref.link_key)?;
+            let links = list_document_container_links(storage, link_key)?;
             if !links.iter().any(|id| id == &folder_id) {
                 return Err(SeedError::VerificationFailed(format!(
                     "Missing multi-folder link {sym_id} -> {}",

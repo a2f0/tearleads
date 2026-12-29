@@ -9,8 +9,8 @@ use tearleads_client::repos::documents::{
     upsert_document,
 };
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
-    append_history_updates, save_history_checkpoint_cas,
+    DocumentHistoryCheckpoint, DocumentHistoryUpdate, append_history_updates,
+    save_history_checkpoint_cas,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::StringMap;
@@ -19,15 +19,14 @@ use tearleads_core::hash::sha256_bytes;
 use crate::crdt::document_shape::{read_raw_structured_fields, write_structured_fields};
 use crate::crdt::{
     encode_base64, encode_version_vector, export_full_history_snapshot, export_updates_since,
-    get_import_blob_metadata,
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
-use crate::sync::document_write::random_uuid_v4;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::sync::{hex_lower, resolve_record_writer};
 
 use super::SeedError;
 use super::deterministic::derive_stable_document_id;
+use super::document_local_persist::build_queued_history_row;
 
 /// Deterministic counter-mode SHA-256 [`RngPort`] scoped to a local seed edit
 /// so offline unit tests stay reproducible while producing valid RFC-4122 UUIDs.
@@ -186,15 +185,11 @@ pub(super) fn ensure_local_org_profile_name<S: StoragePort + ?Sized>(
     let Some(delta_bytes) = prepare_org_profile_rename_delta(&recon.doc, trimmed)? else {
         return Ok(());
     };
-    let delta_meta = get_import_blob_metadata(&delta_bytes)?;
+    let queued_row =
+        build_queued_history_row(&mut rng, None, &local_id, &delta_bytes, timestamp_iso)?;
     let snapshot = export_full_history_snapshot(&recon.doc)?;
     let end_vv = encode_version_vector(&recon.doc);
-    let update_id = random_uuid_v4(&mut rng)?;
     let container_id = get_document_projection(storage, &local_id)?.and_then(|p| p.container_id);
-    let partial = PartialVersionRange {
-        start_version_vector: delta_meta.partial_start_version_vector,
-        end_version_vector: delta_meta.partial_end_version_vector,
-    };
     persist_local_org_profile_rename(
         storage,
         &existing,
@@ -205,9 +200,7 @@ pub(super) fn ensure_local_org_profile_name<S: StoragePort + ?Sized>(
         &snapshot,
         &end_vv,
         recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
-        &delta_bytes,
-        &partial,
-        &update_id,
+        &queued_row,
         timestamp_iso,
     )
 }
@@ -223,9 +216,7 @@ fn persist_local_org_profile_rename<S: StoragePort + ?Sized>(
     snapshot: &[u8],
     end_vv: &str,
     expected_rev: Option<&str>,
-    delta_bytes: &[u8],
-    partial: &PartialVersionRange,
-    update_id: &str,
+    queued_row: &DocumentHistoryUpdate,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
     let doc_id_owned = existing.document_id.clone();
@@ -251,21 +242,7 @@ fn persist_local_org_profile_rename<S: StoragePort + ?Sized>(
                 "history checkpoint CAS conflict updating local org profile {local_id}"
             )));
         }
-        append_history_updates(
-            tx,
-            &[DocumentHistoryUpdate {
-                id: format!("local:{update_id}"),
-                app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
-                update_data: encode_base64(delta_bytes),
-                created_at: timestamp_iso.to_owned(),
-                state: HistoryUpdateState::QueuedLocal {
-                    update_id: update_id.to_owned(),
-                    partial: Some(partial.clone()),
-                    rekey_count: 0,
-                },
-            }],
-        )?;
+        append_history_updates(tx, std::slice::from_ref(queued_row))?;
         let mut next_row = existing.clone();
         end_vv.clone_into(&mut next_row.snapshot_end_version);
         next_row.pending_base_version = Some(end_vv.to_owned());

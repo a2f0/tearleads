@@ -22,6 +22,39 @@ use super::SeedError;
 use super::document_builder::{BuiltSeedDocument, LocalSeedDocumentParams};
 use super::runner_local_v9::SeedDeterministicRng;
 
+/// Shared queued-local `DocumentHistoryUpdate` constructor for initial seeds,
+/// member additions, owner self-contact merges, and local org-profile renames.
+#[inline(never)]
+pub(super) fn build_queued_history_row(
+    rng: &mut SeedDeterministicRng,
+    provenance: Option<super::deterministic::SeedProvenance>,
+    local_id: &str,
+    updates: &[u8],
+    timestamp_iso: &str,
+) -> Result<DocumentHistoryUpdate, SeedError> {
+    let update_id = random_uuid_v4(rng)?;
+    let meta = get_import_blob_metadata(updates)?;
+    let id = provenance.map_or_else(
+        || format!("local:{update_id}"),
+        |p| p.format_update_id(&update_id),
+    );
+    Ok(DocumentHistoryUpdate {
+        id,
+        app_kind: "documents".to_owned(),
+        local_id: local_id.to_owned(),
+        update_data: encode_base64(updates),
+        created_at: timestamp_iso.to_owned(),
+        state: HistoryUpdateState::QueuedLocal {
+            update_id,
+            partial: Some(PartialVersionRange {
+                start_version_vector: meta.partial_start_version_vector,
+                end_version_vector: meta.partial_end_version_vector,
+            }),
+            rekey_count: 0,
+        },
+    })
+}
+
 pub(super) fn build_queued_initial_seed_update(
     signing_private_key: &[u8],
     local_id: &str,
@@ -38,23 +71,13 @@ pub(super) fn build_queued_initial_seed_update(
     };
     let mut rng =
         SeedDeterministicRng::new(signing_private_key, "seed-doc-initial", local_id, &salt);
-    let update_id = random_uuid_v4(&mut rng)?;
-    let meta = get_import_blob_metadata(updates)?;
-    Ok(Some(DocumentHistoryUpdate {
-        id: super::deterministic::SeedProvenance::Initial.format_update_id(&update_id),
-        app_kind: "documents".to_owned(),
-        local_id: local_id.to_owned(),
-        update_data: encode_base64(updates),
-        created_at: timestamp_iso.to_owned(),
-        state: HistoryUpdateState::QueuedLocal {
-            update_id,
-            partial: Some(PartialVersionRange {
-                start_version_vector: meta.partial_start_version_vector,
-                end_version_vector: meta.partial_end_version_vector,
-            }),
-            rekey_count: 0,
-        },
-    }))
+    Ok(Some(build_queued_history_row(
+        &mut rng,
+        Some(super::deterministic::SeedProvenance::Initial),
+        local_id,
+        updates,
+        timestamp_iso,
+    )?))
 }
 
 pub(super) fn persist_seeded_document_local<S: StoragePort + ?Sized>(

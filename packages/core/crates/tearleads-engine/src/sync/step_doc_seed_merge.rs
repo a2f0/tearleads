@@ -45,15 +45,25 @@ pub(super) fn clone_doc_with_peer(src: &LoroDoc, peer_id: u64) -> Result<LoroDoc
     Ok(cloned)
 }
 
-/// Collects every row `@id` that is currently present OR ever existed in `doc`'s
-/// Loro history (including rows later removed by `delete_document_row`), so an
-/// untouched `seed-add:` on another device never resurrects a deleted addition row.
-fn historical_row_ids(doc: &LoroDoc) -> StringSet {
-    let mut ids: StringSet = list_document_rows(doc).into_iter().map(|r| r.id).collect();
+/// Walks `doc`'s change history once and collects both every child map
+/// container ID (for deleted row `@id` inspection) and every change end ID
+/// touching the root `"text"` container.
+#[inline(never)]
+fn scan_doc_change_history(doc: &LoroDoc) -> (Vec<ContainerID>, Vec<ID>) {
+    let text_cid = ContainerID::new_root(DOCUMENT_TEXT_KEY, ContainerType::Text);
     let frontiers: Vec<_> = doc.oplog_frontiers().iter().collect();
     let mut map_cids = Vec::new();
+    let mut text_ends = Vec::new();
     let _ = doc.travel_change_ancestors(&frontiers, &mut |meta| {
-        for cid in doc.get_changed_containers_in(meta.id, meta.len) {
+        let changed = doc.get_changed_containers_in(meta.id, meta.len);
+        if meta.len > 0 && changed.contains(&text_cid) {
+            let offset = i32::try_from(meta.len.saturating_sub(1)).unwrap_or(i32::MAX);
+            text_ends.push(ID::new(
+                meta.id.peer,
+                meta.id.counter.saturating_add(offset),
+            ));
+        }
+        for cid in changed {
             if matches!(
                 cid,
                 ContainerID::Normal {
@@ -66,8 +76,16 @@ fn historical_row_ids(doc: &LoroDoc) -> StringSet {
         }
         ControlFlow::Continue(())
     });
+    (map_cids, text_ends)
+}
+
+/// Collects every row `@id` that is currently present OR ever existed in `doc`'s
+/// Loro history (including rows later removed by `delete_document_row`), so an
+/// untouched `seed-add:` on another device never resurrects a deleted addition row.
+fn historical_row_ids(doc: &LoroDoc, map_cids: &[ContainerID]) -> StringSet {
+    let mut ids: StringSet = list_document_rows(doc).into_iter().map(|r| r.id).collect();
     for cid in map_cids {
-        let map = doc.get_map(cid);
+        let map = doc.get_map(cid.clone());
         if let Some(ValueOrContainer::Value(LoroValue::String(row_id))) = map.get("@id")
             && !row_id.is_empty()
         {
@@ -82,41 +100,25 @@ const MAX_HISTORICAL_TEXT_CHECKOUTS: usize = 512;
 /// Returns `true` when `addition` is present in `doc`'s current text OR
 /// appeared in any historical text state of `doc`, so an untouched `seed-add:`
 /// on another device never resurrects a remotely edited or deleted note line.
-fn historical_text_contained(doc: &LoroDoc, addition: &str) -> Result<bool, SyncError> {
+fn historical_text_contained(
+    doc: &LoroDoc,
+    mut text_ends: Vec<ID>,
+    addition: &str,
+) -> Result<bool, SyncError> {
     if append_note_addition(&read_document_text(doc), addition).is_none() {
         return Ok(true);
     }
-    let text_cid = ContainerID::new_root(DOCUMENT_TEXT_KEY, ContainerType::Text);
-    let frontiers: Vec<_> = doc.oplog_frontiers().iter().collect();
-    let mut text_ends = Vec::new();
-    let _ = doc.travel_change_ancestors(&frontiers, &mut |meta| {
-        if meta.len > 0
-            && doc
-                .get_changed_containers_in(meta.id, meta.len)
-                .contains(&text_cid)
-        {
-            let offset = i32::try_from(meta.len.saturating_sub(1)).unwrap_or(i32::MAX);
-            text_ends.push(ID::new(
-                meta.id.peer,
-                meta.id.counter.saturating_add(offset),
-            ));
-        }
-        ControlFlow::Continue(())
-    });
     if text_ends.is_empty() {
         return Ok(false);
     }
     text_ends.reverse();
-    let scratch = clone_doc_with_peer(doc, 1)?;
-    let sampled: Vec<ID> = if text_ends.len() <= MAX_HISTORICAL_TEXT_CHECKOUTS {
-        text_ends
-    } else {
+    if text_ends.len() > MAX_HISTORICAL_TEXT_CHECKOUTS {
         let half = MAX_HISTORICAL_TEXT_CHECKOUTS / 2;
-        let mut s = text_ends.get(..half).unwrap_or(&[]).to_vec();
-        s.extend_from_slice(text_ends.get(text_ends.len() - half..).unwrap_or(&[]));
-        s
-    };
-    for end_id in sampled {
+        let tail_start = text_ends.len().saturating_sub(half);
+        text_ends.drain(half..tail_start);
+    }
+    let scratch = clone_doc_with_peer(doc, 1)?;
+    for end_id in text_ends {
         if scratch.checkout(&Frontiers::from_id(end_id)).is_ok()
             && append_note_addition(&read_document_text(&scratch), addition).is_none()
         {
@@ -129,18 +131,20 @@ fn historical_text_contained(doc: &LoroDoc, addition: &str) -> Result<bool, Sync
 /// Applies ONLY genuinely missing deterministic seed additions (`base_doc` ->
 /// `full_doc`) onto `target`, never overwriting remote edits or resurrecting
 /// remote deletions of note text, addition fields, or rows.
+#[inline(never)]
 fn reapply_seed_addition_diff(
     target: &LoroDoc,
     base_doc: &LoroDoc,
     full_doc: &LoroDoc,
 ) -> Result<(), SyncError> {
+    let (map_cids, text_ends) = scan_doc_change_history(target);
     let (base_text, full_text) = (read_document_text(base_doc), read_document_text(full_doc));
     if full_text != base_text
         && let Some(addition) = full_text
             .strip_prefix(&base_text)
             .map(|s| s.trim_start_matches('\n'))
             .filter(|s| !s.is_empty())
-        && !historical_text_contained(target, addition)?
+        && !historical_text_contained(target, text_ends, addition)?
         && let Some(next) = append_note_addition(&read_document_text(target), addition)
     {
         set_document_text(target, &next)?;
@@ -169,7 +173,7 @@ fn reapply_seed_addition_diff(
         .into_iter()
         .map(|r| r.id)
         .collect();
-    let seen_target_rows = historical_row_ids(target);
+    let seen_target_rows = historical_row_ids(target, &map_cids);
     for row in list_document_rows(full_doc) {
         if !base_rows.contains(row.id.as_str()) && !seen_target_rows.contains(row.id.as_str()) {
             let attr = DocumentRowAttribution {
@@ -253,21 +257,12 @@ fn merge_rows_by_id_three_way(
     seed_doc: &LoroDoc,
     local_doc: &LoroDoc,
 ) -> Result<(), SyncError> {
-    let seed_rows: StringMap<_> = StringMap::from_pairs(
-        list_document_rows(seed_doc)
-            .into_iter()
-            .map(|r| (r.id.clone(), r)),
-    );
-    let target_rows: StringMap<_> = StringMap::from_pairs(
-        list_document_rows(target)
-            .into_iter()
-            .map(|r| (r.id.clone(), r)),
-    );
+    let seed_rows = list_document_rows(seed_doc);
+    let target_rows = list_document_rows(target);
     let local_rows = list_document_rows(local_doc);
-    let local_row_ids: StringSet = local_rows.iter().map(|r| r.id.clone()).collect();
-    for (id, _) in &seed_rows {
-        if !local_row_ids.contains(id.as_str()) {
-            let _ = delete_document_row(target, id)?;
+    for seed_row in &seed_rows {
+        if !local_rows.iter().any(|r| r.id == seed_row.id) {
+            let _ = delete_document_row(target, &seed_row.id)?;
         }
     }
     for row in local_rows {
@@ -275,13 +270,13 @@ fn merge_rows_by_id_three_way(
             user_id: row.updated_by,
             at: row.updated_at,
         };
-        if let Some(seed_row) = seed_rows.get(row.id.as_str()) {
+        let target_row = target_rows.iter().find(|r| r.id == row.id);
+        if let Some(seed_row) = seed_rows.iter().find(|r| r.id == row.id) {
             if seed_row.fields == row.fields {
                 continue;
             }
-            let mut merged = target_rows
-                .get(row.id.as_str())
-                .map_or_else(|| seed_row.fields.clone(), |r| r.fields.clone());
+            let mut merged =
+                target_row.map_or_else(|| seed_row.fields.clone(), |r| r.fields.clone());
             for (k, v) in &row.fields {
                 if seed_row.fields.get(k.as_str()) != Some(v) {
                     let _ = merged.insert(k.clone(), v.clone());
@@ -293,7 +288,7 @@ fn merge_rows_by_id_three_way(
                 }
             }
             replace_document_row(target, &row.id, &merged, &attr)?;
-        } else if let Some(target_row) = target_rows.get(row.id.as_str()) {
+        } else if let Some(target_row) = target_row {
             if target_row.fields != row.fields {
                 let mut merged = target_row.fields.clone();
                 for (k, v) in &row.fields {
@@ -313,24 +308,19 @@ fn merge_attachments_three_way(
     seed_doc: &LoroDoc,
     local_doc: &LoroDoc,
 ) -> Result<(), SyncError> {
-    let seed_atts: StringMap<_> = StringMap::from_pairs(
-        list_document_attachments(seed_doc)
-            .into_iter()
-            .map(|a| (a.slot_id.clone(), a)),
-    );
+    let seed_atts = list_document_attachments(seed_doc);
     let local_atts = list_document_attachments(local_doc);
-    let local_slots: StringSet = local_atts.iter().map(|a| a.slot_id.clone()).collect();
     let removed_slots: Vec<&str> = seed_atts
         .iter()
-        .filter(|(slot, _)| !local_slots.contains(slot.as_str()))
-        .map(|(slot, _)| slot.as_str())
+        .filter(|s| !local_atts.iter().any(|l| l.slot_id == s.slot_id))
+        .map(|s| s.slot_id.as_str())
         .collect();
     if !removed_slots.is_empty() {
         remove_document_attachments(target, &removed_slots)?;
     }
     let changed_atts: Vec<_> = local_atts
         .into_iter()
-        .filter(|a| seed_atts.get(a.slot_id.as_str()) != Some(a))
+        .filter(|a| seed_atts.iter().find(|s| s.slot_id == a.slot_id) != Some(a))
         .collect();
     if !changed_atts.is_empty() {
         add_document_attachments(target, &changed_atts)?;

@@ -10,8 +10,8 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, find_document_by_server_id, get_document, upsert_document,
 };
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
-    append_history_updates, save_history_checkpoint_cas,
+    DocumentHistoryCheckpoint, DocumentHistoryUpdate, append_history_updates,
+    save_history_checkpoint_cas,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -20,11 +20,9 @@ use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::{list_document_attachments, read_seed_tag};
 use crate::crdt::{
     encode_base64, encode_version_vector, export_full_history_snapshot, export_updates_since,
-    get_import_blob_metadata,
 };
 use crate::editing::resolve_export_base_version;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
-use crate::sync::document_write::random_uuid_v4;
 use crate::sync::resolve_record_writer;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
@@ -39,7 +37,7 @@ use super::owner_merge::{
 };
 use super::runner::{SeedContinuityLocalInput, SeedContinuityLocalReport};
 use super::runner_local_docs::seed_one_document_local;
-use super::runner_local_links::SeededDocRef;
+use super::runner_local_links::encode_seeded_doc_ref;
 use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
 use super::spec::{LoadedContinuityAssets, SeedAssetSource};
 
@@ -55,7 +53,7 @@ pub(super) fn seed_owner_self_contact_local<S, B, A>(
     contacts_container_id: &str,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_refs_by_symbolic_id: &mut StringMap<SeededDocRef>,
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
     input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityLocalReport,
@@ -125,10 +123,10 @@ where
             )?;
             report.documents_skipped_existing += 1;
             report.attachments_written += written;
-            Some(SeededDocRef {
-                local_id: existing.local_id,
-                expected_document_id: existing.document_id.unwrap_or(owner_doc_id),
-            })
+            Some(encode_seeded_doc_ref(
+                &existing.local_id,
+                existing.document_id.as_deref().unwrap_or(&owner_doc_id),
+            ))
         }
         None => seed_one_document_local(
             storage,
@@ -144,9 +142,8 @@ where
             timestamp_iso,
             report,
         )?
-        .map(|(local_id, expected_document_id)| SeededDocRef {
-            local_id,
-            expected_document_id,
+        .map(|(local_id, expected_document_id)| {
+            encode_seeded_doc_ref(&local_id, &expected_document_id)
         }),
     };
     if let Some(doc_ref) = maybe_doc_id
@@ -376,30 +373,15 @@ fn push_owner_delta(
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
     let delta_bytes = export_updates_since(doc, Some(from_vv))?;
-    if delta_bytes.is_empty() {
-        return Ok(());
+    if !delta_bytes.is_empty() {
+        out.push(super::document_local_persist::build_queued_history_row(
+            rng,
+            provenance,
+            local_id,
+            &delta_bytes,
+            timestamp_iso,
+        )?);
     }
-    let update_id = random_uuid_v4(rng)?;
-    let delta_meta = get_import_blob_metadata(&delta_bytes)?;
-    let row_id = provenance.map_or_else(
-        || format!("local:{update_id}"),
-        |p| p.format_update_id(&update_id),
-    );
-    out.push(DocumentHistoryUpdate {
-        id: row_id,
-        app_kind: "documents".to_owned(),
-        local_id: local_id.to_owned(),
-        update_data: encode_base64(&delta_bytes),
-        created_at: timestamp_iso.to_owned(),
-        state: HistoryUpdateState::QueuedLocal {
-            update_id,
-            partial: Some(PartialVersionRange {
-                start_version_vector: delta_meta.partial_start_version_vector,
-                end_version_vector: delta_meta.partial_end_version_vector,
-            }),
-            rekey_count: 0,
-        },
-    });
     Ok(())
 }
 

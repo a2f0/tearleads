@@ -6,24 +6,24 @@ use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
-    append_history_updates, get_history_checkpoint, save_history_checkpoint_cas,
+    DocumentHistoryCheckpoint, append_history_updates, get_history_checkpoint,
+    save_history_checkpoint_cas,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::document_shape::DocumentRowAttribution;
 use crate::crdt::{
     derive_peer_id, encode_base64, encode_version_vector, export_updates_since,
-    get_import_blob_metadata, version_vectors_equal,
+    version_vectors_equal,
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
-use crate::sync::document_write::random_uuid_v4;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
 use super::document_builder::{
     apply_file_addition_to_doc_with_options, apply_note_addition_to_doc,
 };
+use super::document_local_persist::build_queued_history_row;
 use super::documents::resolve_file_addition_for_account;
 use super::runner::LocalSeedSyncMode;
 use super::runner_local_v9::SeedDeterministicRng;
@@ -184,7 +184,6 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
     sync_mode: LocalSeedSyncMode,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
-    let snapshot = crate::crdt::export_full_history_snapshot(doc)?;
     let vv = encode_version_vector(doc);
     let existing_row = get_document(storage, "documents", local_id)?;
     let document_id = existing_row.as_ref().and_then(|d| d.document_id.clone());
@@ -195,7 +194,6 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
         if delta.is_empty() {
             None
         } else {
-            let meta = get_import_blob_metadata(&delta)?;
             let salt = match runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
                 Some(rt) => format!("{timestamp_iso}:{rt}"),
                 None => timestamp_iso.to_owned(),
@@ -206,22 +204,13 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
                 local_id,
                 &salt,
             );
-            let update_id = random_uuid_v4(&mut rng)?;
-            Some(DocumentHistoryUpdate {
-                id: super::deterministic::SeedProvenance::Addition.format_update_id(&update_id),
-                app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
-                update_data: encode_base64(&delta),
-                created_at: timestamp_iso.to_owned(),
-                state: HistoryUpdateState::QueuedLocal {
-                    update_id,
-                    partial: Some(PartialVersionRange {
-                        start_version_vector: meta.partial_start_version_vector,
-                        end_version_vector: meta.partial_end_version_vector,
-                    }),
-                    rekey_count: 0,
-                },
-            })
+            Some(build_queued_history_row(
+                &mut rng,
+                Some(super::deterministic::SeedProvenance::Addition),
+                local_id,
+                &delta,
+                timestamp_iso,
+            )?)
         }
     } else {
         None
@@ -231,6 +220,11 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
     // cleanly separates seed ops from post-seed tail edits.
     let rewrite_checkpoint =
         !(sync_mode == LocalSeedSyncMode::DeviceFirstSync && has_uncompacted_tail);
+    let snapshot = if rewrite_checkpoint {
+        crate::crdt::export_full_history_snapshot(doc)?
+    } else {
+        Vec::new()
+    };
     let next_revision = if has_uncompacted_tail {
         format!("local-add-{}", cp.revision)
     } else {

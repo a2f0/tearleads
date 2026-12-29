@@ -21,20 +21,62 @@ use super::runner::{
 };
 use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
 
-struct OfflineSystemContainerSpec<'a> {
+struct SystemContainerCreateSpec<'a> {
     container_id: &'a str,
     organization_id: &'a str,
     root_id: &'a str,
     system_slot: String,
     display_name: &'a str,
     icon: &'a str,
+    rng_purpose: &'a str,
+    signing_private_key: &'a [u8],
+    writer_user_id: &'a str,
+    runtime_peer_seed: Option<&'a str>,
+    sync_mode: LocalSeedSyncMode,
     timestamp_iso: &'a str,
 }
 
-fn upsert_offline_system_container<S: StoragePort + ?Sized>(
+fn create_or_upsert_system_container<S: StoragePort + ?Sized>(
     storage: &mut S,
-    spec: OfflineSystemContainerSpec<'_>,
-) -> Result<(), SeedError> {
+    spec: SystemContainerCreateSpec<'_>,
+) -> Result<String, SeedError> {
+    if spec.sync_mode == LocalSeedSyncMode::DeviceFirstSync {
+        let rt_seed = effective_runtime_seed(
+            spec.runtime_peer_seed,
+            spec.signing_private_key,
+            spec.writer_user_id,
+        );
+        let mut rng = SeedDeterministicRng::new(
+            spec.signing_private_key,
+            spec.rng_purpose,
+            spec.container_id,
+            spec.timestamp_iso,
+        );
+        let _ = create_child_container(
+            storage,
+            &mut rng,
+            &CreateChildContainerInput {
+                parent_id: spec.root_id,
+                organization_id: Some(spec.organization_id),
+                name: spec.display_name,
+                icon: Some(spec.icon),
+                system_slot: Some(&spec.system_slot),
+                container_id: Some(spec.container_id),
+                defer_remote_sync: false,
+                await_parent_listing: false,
+                runtime_seed: &rt_seed,
+                user_id: Some(spec.writer_user_id),
+                now_iso: spec.timestamp_iso,
+            },
+        )
+        .map_err(|err| {
+            SeedError::InvalidSpec(format!(
+                "failed to create seeded {} container {}: {err}",
+                spec.display_name, spec.container_id
+            ))
+        })?;
+        return Ok(spec.container_id.to_owned());
+    }
     upsert_container(
         storage,
         &ContainerRecord {
@@ -53,7 +95,7 @@ fn upsert_offline_system_container<S: StoragePort + ?Sized>(
             server_updated_at: None,
         },
     )?;
-    Ok(())
+    Ok(spec.container_id.to_owned())
 }
 
 /// Rejects [`LocalSeedSyncMode::OfflineOnly`] when the organization or root
@@ -141,55 +183,23 @@ pub(super) fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
         }
         return Ok(container_id);
     }
-    if input.sync_mode == LocalSeedSyncMode::DeviceFirstSync {
-        let rt_seed = effective_runtime_seed(
-            input.runtime_peer_seed,
-            input.signing_private_key,
-            input.writer_user_id,
-        );
-        let mut rng = SeedDeterministicRng::new(
-            input.signing_private_key,
-            "contacts-create",
-            &container_id,
-            timestamp_iso,
-        );
-        let _ = create_child_container(
-            storage,
-            &mut rng,
-            &CreateChildContainerInput {
-                parent_id: input.root_id,
-                organization_id: Some(input.organization_id),
-                name: CONTACTS_CONTAINER_NAME,
-                icon: Some(CONTACTS_CONTAINER_ICON),
-                system_slot: Some(&active_slot),
-                container_id: Some(&container_id),
-                defer_remote_sync: false,
-                await_parent_listing: false,
-                runtime_seed: &rt_seed,
-                user_id: Some(input.writer_user_id),
-                now_iso: timestamp_iso,
-            },
-        )
-        .map_err(|err| {
-            SeedError::InvalidSpec(format!(
-                "failed to create seeded Contacts container {container_id}: {err}"
-            ))
-        })?;
-        return Ok(container_id);
-    }
-    upsert_offline_system_container(
+    create_or_upsert_system_container(
         storage,
-        OfflineSystemContainerSpec {
+        SystemContainerCreateSpec {
             container_id: &container_id,
             organization_id: input.organization_id,
             root_id: input.root_id,
             system_slot: active_slot,
             display_name: CONTACTS_CONTAINER_NAME,
             icon: CONTACTS_CONTAINER_ICON,
+            rng_purpose: "contacts-create",
+            signing_private_key: input.signing_private_key,
+            writer_user_id: input.writer_user_id,
+            runtime_peer_seed: input.runtime_peer_seed,
+            sync_mode: input.sync_mode,
             timestamp_iso,
         },
-    )?;
-    Ok(container_id)
+    )
 }
 
 /// Ensures the local Trash child system container exists under `root_id`,
@@ -235,50 +245,21 @@ pub(super) fn ensure_trash_container_local<S: StoragePort + ?Sized>(
         }
         return Ok(existing.id);
     }
-    if sync_mode == LocalSeedSyncMode::DeviceFirstSync {
-        let rt_seed =
-            effective_runtime_seed(runtime_peer_seed, signing_private_key, writer_user_id);
-        let mut rng = SeedDeterministicRng::new(
-            signing_private_key,
-            "trash-create",
-            &container_id,
-            timestamp_iso,
-        );
-        let _ = create_child_container(
-            storage,
-            &mut rng,
-            &CreateChildContainerInput {
-                parent_id: root_id,
-                organization_id: Some(organization_id),
-                name: TRASH_CONTAINER_NAME,
-                icon: Some(TRASH_CONTAINER_ICON),
-                system_slot: Some(&trash_slot),
-                container_id: Some(&container_id),
-                defer_remote_sync: false,
-                await_parent_listing: false,
-                runtime_seed: &rt_seed,
-                user_id: Some(writer_user_id),
-                now_iso: timestamp_iso,
-            },
-        )
-        .map_err(|err| {
-            SeedError::InvalidSpec(format!(
-                "failed to create seeded Trash container {container_id}: {err}"
-            ))
-        })?;
-        return Ok(container_id);
-    }
-    upsert_offline_system_container(
+    create_or_upsert_system_container(
         storage,
-        OfflineSystemContainerSpec {
+        SystemContainerCreateSpec {
             container_id: &container_id,
             organization_id,
             root_id,
             system_slot: trash_slot,
             display_name: TRASH_CONTAINER_NAME,
             icon: TRASH_CONTAINER_ICON,
+            rng_purpose: "trash-create",
+            signing_private_key,
+            writer_user_id,
+            runtime_peer_seed,
+            sync_mode,
             timestamp_iso,
         },
-    )?;
-    Ok(container_id)
+    )
 }

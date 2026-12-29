@@ -21,8 +21,8 @@ use zeroize::Zeroizing;
 use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::{
     decode_base64, decode_version_vector, empty_version_vector, encode_version_vector,
-    export_updates_since, import_snapshot, import_updates, merge_version_vectors,
-    satisfies_version_vector,
+    export_full_history_snapshot, export_updates_since, import_snapshot, import_updates,
+    merge_version_vectors, satisfies_version_vector,
 };
 use crate::materializer::{
     DocumentMaterializationInput, ProjectionSliceChanges, SearchIndexMode,
@@ -138,8 +138,11 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
             doc.commit();
             let durable_vv = decode_version_vector(Some(last_durable_version))?;
             let from = doc.vv_to_frontiers(&durable_vv);
-            let durable_doc = doc
-                .fork_at(&from)
+            let durable_doc = LoroDoc::new();
+            let snap = Zeroizing::new(export_full_history_snapshot(doc)?);
+            import_snapshot(&durable_doc, &snap)?;
+            durable_doc
+                .checkout(&from)
                 .map_err(|err| EditingError::Crdt(err.into()))?;
             crate::sync::carry_or_merge_doc_edits(
                 &mut next_doc,

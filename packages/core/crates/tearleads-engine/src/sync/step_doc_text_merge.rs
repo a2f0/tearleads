@@ -2,8 +2,6 @@
 //! [`super::step_doc_seed_merge`] when reconciling diverged offline edits on an
 //! adopted Continuity seeded document.
 
-use std::collections::BTreeMap;
-
 const MAX_LCS_CELLS: usize = 250_000;
 
 fn split_lines(s: &str) -> Vec<&str> {
@@ -14,37 +12,49 @@ fn split_lines(s: &str) -> Vec<&str> {
     }
 }
 
+/// Returns `(line, index)` sorted by `line` containing ONLY lines that appear
+/// exactly once in `lines`. Uses a sorted `Vec` instead of `BTreeMap` to avoid
+/// a WASM `BTreeMap` monomorphization while keeping O(N log N) complexity.
+fn sorted_unique_lines<'a>(lines: &[&'a str]) -> Vec<(&'a str, usize)> {
+    let mut pairs: Vec<(&'a str, usize)> = lines
+        .iter()
+        .enumerate()
+        .map(|(idx, &line)| (line, idx))
+        .collect();
+    pairs.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    let mut unique = Vec::with_capacity(pairs.len());
+    let mut i = 0;
+    while i < pairs.len() {
+        let Some(&(line, idx)) = pairs.get(i) else {
+            break;
+        };
+        let mut j = i + 1;
+        while pairs.get(j).is_some_and(|&(other, _)| other == line) {
+            j += 1;
+        }
+        if j == i + 1 {
+            unique.push((line, idx));
+        }
+        i = j;
+    }
+    unique
+}
+
 /// Linear-space O(N log N) patience-style anchor fallback for oversized notes:
 /// finds lines appearing exactly once in both `left` and `right`, then takes
 /// their longest strictly increasing subsequence in `right`.
 fn unique_line_anchors(left: &[&str], right: &[&str]) -> Vec<(usize, usize)> {
-    let mut left_pos: BTreeMap<&str, Option<usize>> = BTreeMap::new();
-    for (idx, &line) in left.iter().enumerate() {
-        left_pos
-            .entry(line)
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(idx));
+    let left_uniq = sorted_unique_lines(left);
+    let right_uniq = sorted_unique_lines(right);
+    let mut candidates = Vec::new();
+    for (li, &line) in left.iter().enumerate() {
+        if left_uniq.binary_search_by_key(&line, |&(l, _)| l).is_ok()
+            && let Ok(pos) = right_uniq.binary_search_by_key(&line, |&(r, _)| r)
+            && let Some(&(_, r_idx)) = right_uniq.get(pos)
+        {
+            candidates.push((li, r_idx));
+        }
     }
-    let mut right_pos: BTreeMap<&str, Option<usize>> = BTreeMap::new();
-    for (idx, &line) in right.iter().enumerate() {
-        right_pos
-            .entry(line)
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(idx));
-    }
-    let candidates: Vec<(usize, usize)> = left
-        .iter()
-        .enumerate()
-        .filter_map(|(li, &line)| {
-            let Some(Some(left_idx)) = left_pos.get(line) else {
-                return None;
-            };
-            let Some(Some(right_idx)) = right_pos.get(line) else {
-                return None;
-            };
-            (*left_idx == li).then_some((li, *right_idx))
-        })
-        .collect();
     if candidates.is_empty() {
         return candidates;
     }

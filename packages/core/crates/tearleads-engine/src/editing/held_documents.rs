@@ -24,9 +24,9 @@ use super::session_types::DOCUMENTS_APP_KIND;
 ///
 /// # Errors
 /// Returns [`EditingError`] on invalid slot/parent/org or SQLite error.
-pub fn ensure_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub fn ensure_system_container<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &EnsureSystemContainerInput<'_>,
 ) -> Result<EnsureSystemContainerResult, EditingError> {
     let copy = match input.local_copy_id {
@@ -76,9 +76,9 @@ pub struct SystemFolder<'a> {
 ///
 /// # Errors
 /// Returns [`EditingError`] on SQLite error.
-pub fn release_held_documents<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub fn release_held_documents<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     folder: &SystemFolder<'_>,
     now_iso: &str,
 ) -> Result<bool, EditingError> {

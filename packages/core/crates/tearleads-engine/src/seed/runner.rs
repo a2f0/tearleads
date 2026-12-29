@@ -24,7 +24,7 @@ use super::runner_local_containers::{
     reject_offline_only_on_synced_workspace,
 };
 use super::runner_local_docs::{seed_folder_contents_local, seed_one_document_local};
-use super::runner_local_links::{SeededDocRef, apply_local_folder_links_and_primary_docs};
+use super::runner_local_links::{apply_local_folder_links_and_primary_docs, encode_seeded_doc_ref};
 use super::runner_local_owner::seed_owner_self_contact_local;
 use super::runner_local_v9::ensure_local_org_profile_name;
 pub use super::runner_online::{
@@ -223,7 +223,7 @@ where
     let owner_contact_id = assets.spec.owner.as_ref().map(|o| o.id.as_str());
     let resolve_assignee =
         |cid: &str| (owner_contact_id == Some(cid)).then(|| input.writer_user_id.to_owned());
-    let mut doc_refs_by_symbolic_id: StringMap<SeededDocRef> = StringMap::new();
+    let mut doc_refs_by_symbolic_id: StringMap<String> = StringMap::new();
     seed_root_and_owner_docs_local(
         storage,
         blob_store,
@@ -305,7 +305,7 @@ fn seed_root_and_owner_docs_local<S, B, A>(
     contacts_container_id: &str,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_refs_by_symbolic_id: &mut StringMap<SeededDocRef>,
+    doc_refs_by_symbolic_id: &mut StringMap<String>,
     input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityLocalReport,
@@ -350,13 +350,8 @@ where
             report,
         )? && let Some(ref sym_id) = doc_spec.id
         {
-            doc_refs_by_symbolic_id.insert(
-                sym_id.clone(),
-                SeededDocRef {
-                    local_id,
-                    expected_document_id: doc_id,
-                },
-            );
+            doc_refs_by_symbolic_id
+                .insert(sym_id.clone(), encode_seeded_doc_ref(&local_id, &doc_id));
         }
     }
     Ok(())

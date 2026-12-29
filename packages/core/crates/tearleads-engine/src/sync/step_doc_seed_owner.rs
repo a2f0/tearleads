@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 use crate::crdt::document_shape::{
     DocumentRowAttribution, RawFieldValue, add_document_attachments, list_document_attachments,
     list_document_rows, read_document_text, read_raw_structured_fields, set_document_text,
-    upsert_document_row, write_seed_tag, write_structured_fields,
+    upsert_document_row, write_structured_fields,
 };
 use crate::crdt::{
     decode_base64, encode_version_vector, get_import_blob_metadata, import_snapshot,
@@ -19,10 +19,9 @@ use crate::crdt::{
 };
 use crate::editing::{read_stored_document_icon, write_stored_document_icon};
 use crate::seed::deterministic::SeedProvenance;
-use crate::seed::documents::AVATAR_PHOTO_FIELD;
 use crate::seed::owner_merge::{
-    OWNER_SEEDED_FIELDS_KEY, OWNER_SEEDED_ROWS_KEY, OWNER_SEEDED_SLOTS_KEY, read_owner_seeded_set,
-    write_owner_seeded_set,
+    OWNER_SEEDED_FIELDS_KEY, OWNER_SEEDED_ROWS_KEY, OWNER_SEEDED_SLOTS_KEY,
+    merge_owner_seeded_entries, read_owner_seeded_set,
 };
 
 use super::super::super::super::SyncError;
@@ -210,18 +209,16 @@ fn replay_bootstrapped_pre_merge(
         write_structured_fields(target, &patch)?;
     }
 
-    let post_rows: StringMap<_> = list_document_rows(post_first_owner)
-        .into_iter()
-        .map(|r| (r.id, r.fields))
-        .collect();
-    let target_rows: StringMap<_> = list_document_rows(target)
-        .into_iter()
-        .map(|r| (r.id, r.fields))
-        .collect();
+    let post_rows = list_document_rows(post_first_owner);
+    let target_rows = list_document_rows(target);
     for row in list_document_rows(pre_merge) {
-        if post_rows.get(row.id.as_str()) == Some(&row.fields)
-            && target_rows.get(row.id.as_str()) != Some(&row.fields)
-        {
+        let kept_after_merge = post_rows
+            .iter()
+            .any(|r| r.id == row.id && r.fields == row.fields);
+        let already_on_target = target_rows
+            .iter()
+            .any(|r| r.id == row.id && r.fields == row.fields);
+        if kept_after_merge && !already_on_target {
             let attr = DocumentRowAttribution {
                 user_id: row.updated_by,
                 at: row.updated_at,
@@ -302,97 +299,34 @@ pub(in crate::sync::step_doc_finalize::seed_reconcile) fn merge_owner_seed_versi
     local_seed_doc: &LoroDoc,
     expected_seed_tag: &str,
 ) -> Result<(), SyncError> {
-    let mut remote_slots = read_owner_seeded_set(target, OWNER_SEEDED_SLOTS_KEY);
     let local_seeded_slots = read_owner_seeded_set(local_seed_doc, OWNER_SEEDED_SLOTS_KEY);
-    let mut live_slots: StringSet = list_document_attachments(target)
+    let incoming_atts: Vec<_> = list_document_attachments(local_seed_doc)
         .into_iter()
-        .map(|a| a.slot_id)
+        .filter(|a| local_seeded_slots.contains(a.slot_id.as_str()))
         .collect();
-    let mut missing_atts = Vec::new();
-    for att in list_document_attachments(local_seed_doc) {
-        if !local_seeded_slots.contains(att.slot_id.as_str()) {
-            continue;
-        }
-        if remote_slots.contains(att.slot_id.as_str()) || live_slots.contains(att.slot_id.as_str())
-        {
-            remote_slots.insert(att.slot_id);
-            continue;
-        }
-        live_slots.insert(att.slot_id.clone());
-        remote_slots.insert(att.slot_id.clone());
-        missing_atts.push(att);
-    }
-    let mut changed = !missing_atts.is_empty();
-    if !missing_atts.is_empty() {
-        add_document_attachments(target, &missing_atts)?;
-    }
-
-    let mut remote_fields = read_owner_seeded_set(target, OWNER_SEEDED_FIELDS_KEY);
     let local_seeded_fields = read_owner_seeded_set(local_seed_doc, OWNER_SEEDED_FIELDS_KEY);
-    let target_fields = read_raw_structured_fields(target);
-    let mut patch = StringMap::new();
+    let mut incoming_fields = StringMap::new();
     for (k, val) in read_raw_structured_fields(local_seed_doc) {
-        if k == "isSelf" || !local_seeded_fields.contains(k.as_str()) {
-            continue;
-        }
-        if remote_fields.contains(k.as_str()) {
-            continue;
-        }
-        let RawFieldValue::String(v) = val else {
-            continue;
-        };
-        if k == AVATAR_PHOTO_FIELD && !live_slots.contains(v.as_str()) {
-            remote_fields.insert(k);
-            continue;
-        }
-        let current = match target_fields.get(k.as_str()) {
-            Some(RawFieldValue::String(s)) => s.trim(),
-            _ => "",
-        };
-        if (current.is_empty() || (k == "firstName" && current == "You")) && current != v {
-            patch.insert(k.clone(), Some(v));
-        }
-        remote_fields.insert(k);
-    }
-    if !patch.is_empty() {
-        write_structured_fields(target, &patch)?;
-        changed = true;
-    }
-
-    let mut remote_rows = read_owner_seeded_set(target, OWNER_SEEDED_ROWS_KEY);
-    let local_seeded_rows = read_owner_seeded_set(local_seed_doc, OWNER_SEEDED_ROWS_KEY);
-    let target_rows = list_document_rows(target);
-    let mut target_row_ids: StringSet = target_rows.iter().map(|r| r.id.clone()).collect();
-    for row in list_document_rows(local_seed_doc) {
-        if !local_seeded_rows.contains(row.id.as_str()) {
-            continue;
-        }
-        if remote_rows.contains(row.id.as_str())
-            || target_row_ids.contains(row.id.as_str())
-            || target_rows.iter().any(|r| r.fields == row.fields)
+        if k != "isSelf"
+            && local_seeded_fields.contains(k.as_str())
+            && let RawFieldValue::String(v) = val
         {
-            remote_rows.insert(row.id);
-            continue;
+            incoming_fields.insert(k, v);
         }
-        let attr = DocumentRowAttribution {
-            user_id: row.updated_by,
-            at: row.updated_at,
-        };
-        upsert_document_row(target, &row.id, &row.fields, &attr)?;
-        target_row_ids.insert(row.id.clone());
-        remote_rows.insert(row.id);
-        changed = true;
     }
-
-    if changed {
-        write_owner_seeded_set(target, OWNER_SEEDED_FIELDS_KEY, &remote_fields)
-            .map_err(|e| SyncError::Protocol(e.to_string()))?;
-        write_owner_seeded_set(target, OWNER_SEEDED_ROWS_KEY, &remote_rows)
-            .map_err(|e| SyncError::Protocol(e.to_string()))?;
-        write_owner_seeded_set(target, OWNER_SEEDED_SLOTS_KEY, &remote_slots)
-            .map_err(|e| SyncError::Protocol(e.to_string()))?;
-        write_seed_tag(target, expected_seed_tag)?;
-        target.commit();
-    }
-    Ok(())
+    let local_seeded_rows = read_owner_seeded_set(local_seed_doc, OWNER_SEEDED_ROWS_KEY);
+    let incoming_rows: Vec<_> = list_document_rows(local_seed_doc)
+        .into_iter()
+        .filter(|r| local_seeded_rows.contains(r.id.as_str()))
+        .collect();
+    merge_owner_seeded_entries(
+        target,
+        &incoming_atts,
+        &incoming_fields,
+        &incoming_rows,
+        &StringSet::new(),
+        expected_seed_tag,
+        true,
+    )
+    .map_err(|e| SyncError::Protocol(e.to_string()))
 }
