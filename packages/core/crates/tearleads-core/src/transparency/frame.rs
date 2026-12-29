@@ -1,10 +1,6 @@
-//! The two hashes the tree is built from, and the hexadecimal form of a
-//! digest.
-//!
-//! Each hash is SHA-256 over the canonical JSON of `{"domain", "payload"}`:
-//! keys in code-unit order, no whitespace, digests as 64 lowercase
-//! hexadecimal characters. Both frames have a fixed shape, so they are
-//! assembled here byte for byte instead of through a JSON encoder.
+//! Tree hashing primitives (both Tearleads canonical-JSON hashing for
+//! `principal_history_index_nodes` and RFC 6962/9162 binary hashing for the
+//! C2SP-compatible transparency log) plus lowercase-hex digest decoding.
 
 use sha2::{Digest as _, Sha256};
 
@@ -18,7 +14,45 @@ const NODE_FRAME_PREFIX: &[u8] =
 const NODE_FRAME_MIDDLE: &[u8] = br#"","rightHash":""#;
 const NODE_FRAME_SUFFIX: &[u8] = br#"","version":1}}"#;
 
+const RFC6962_LEAF_PREFIX: u8 = 0x00;
+const RFC6962_NODE_PREFIX: u8 = 0x01;
+
 const HEX_LEN: usize = DIGEST_LEN * 2;
+
+/// Selects the hash triple `(empty, leaf, interior node)` for an RFC 9162 tree.
+///
+/// The symbolic Lean 4 completeness and soundness proofs hold over any
+/// collision-free `(empty, leaf, node)` hash triple.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MerkleHashScheme {
+    /// Tearleads canonical-JSON domain-framed tree hashes, used by
+    /// `principal_history_index_nodes`.
+    CanonicalJson,
+    /// RFC 6962 / RFC 9162 binary tree hashes (`SHA-256("")`,
+    /// `SHA-256(0x00 || leaf)`, `SHA-256(0x01 || left || right)`), matching
+    /// stock C2SP `tlog-witness` verifiers byte-for-byte.
+    Rfc6962Binary,
+}
+
+impl MerkleHashScheme {
+    /// The root digest of an empty tree under this scheme.
+    #[must_use]
+    pub fn empty_tree_hash(self) -> Digest {
+        match self {
+            Self::CanonicalJson => empty_tree_hash(),
+            Self::Rfc6962Binary => rfc6962_empty_tree_hash(),
+        }
+    }
+
+    /// The interior node digest combining `left` and `right` under this scheme.
+    #[must_use]
+    pub fn node_hash(self, left: &Digest, right: &Digest) -> Digest {
+        match self {
+            Self::CanonicalJson => node_hash(left, right),
+            Self::Rfc6962Binary => rfc6962_node_hash(left, right),
+        }
+    }
+}
 
 const fn hex_digit(nibble: u8) -> u8 {
     if nibble < 10 {
@@ -69,13 +103,14 @@ pub fn digest_from_hex(hex: &str) -> Option<Digest> {
     digest_from_hex_bytes(hex.as_bytes())
 }
 
-/// The root of a tree with no leaves.
+/// The root of an empty canonical-JSON tree (`principal_history_index_nodes`).
 #[must_use]
 pub fn empty_tree_hash() -> Digest {
     sha256_bytes(EMPTY_TREE_FRAME)
 }
 
-/// The hash of the interior node over `left` and `right`.
+/// The hash of an interior node over `left` and `right` under canonical-JSON
+/// framing (`principal_history_index_nodes`).
 #[must_use]
 pub fn node_hash(left: &Digest, right: &Digest) -> Digest {
     let mut hasher = Sha256::new();
@@ -84,6 +119,32 @@ pub fn node_hash(left: &Digest, right: &Digest) -> Digest {
     hasher.update(NODE_FRAME_MIDDLE);
     hasher.update(lower_hex(right));
     hasher.update(NODE_FRAME_SUFFIX);
+    hasher.finalize().into()
+}
+
+/// The RFC 6962 / RFC 9162 root of an empty tree: `SHA-256("")`.
+#[must_use]
+pub fn rfc6962_empty_tree_hash() -> Digest {
+    sha256_bytes(b"")
+}
+
+/// The RFC 6962 / RFC 9162 leaf hash: `SHA-256(0x00 || leaf_bytes)`.
+#[must_use]
+pub fn rfc6962_leaf_hash(leaf_bytes: &[u8]) -> Digest {
+    let mut hasher = Sha256::new();
+    hasher.update([RFC6962_LEAF_PREFIX]);
+    hasher.update(leaf_bytes);
+    hasher.finalize().into()
+}
+
+/// The RFC 6962 / RFC 9162 interior node hash:
+/// `SHA-256(0x01 || left || right)`.
+#[must_use]
+pub fn rfc6962_node_hash(left: &Digest, right: &Digest) -> Digest {
+    let mut hasher = Sha256::new();
+    hasher.update([RFC6962_NODE_PREFIX]);
+    hasher.update(left);
+    hasher.update(right);
     hasher.finalize().into()
 }
 

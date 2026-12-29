@@ -228,13 +228,6 @@ export type {
   VerifiedPrincipalPolicyHistory,
 } from "./principalPolicyHistory/principalPolicyHistoryTypes";
 export { PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT } from "./principalPolicyHistory/principalPolicyHistoryTypes";
-export * from "./transparency/transparency";
-export {
-  accessManifestTransparencyLeaf,
-  computeTransparencyLeafHash,
-  identityStateTransparencyLeaf,
-  principalPolicyTransparencyLeaf,
-} from "./transparency/transparencyLeaf";
 export {
   type VerifyTransparencyConsistencyProofInput,
   type VerifyTransparencyInclusionProofInput,

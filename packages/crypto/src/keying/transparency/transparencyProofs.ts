@@ -17,11 +17,9 @@ import type {
 } from "./transparencyTypes";
 
 /**
- * Inclusion and consistency verification for the keying transparency log.
- * Both work on tree checkpoints (log id, size, root) rather than on signed
- * tree heads, so a caller holding a verified head, a persisted checkpoint,
- * or both can check a proof without an unrelated signature or leaf;
- * `verifyTransparencyProof` composes them over signed heads.
+ * Inclusion and consistency verification for canonical-JSON Merkle trees
+ * (retained for `principal_history_index_nodes` proof checks). Both work on
+ * tree checkpoints (log id, size, root) rather than signed tree heads.
  *
  * This module reads untyped input into checkpoints and proofs: exact keys,
  * version, integer sizes, and hash strings. The checks on a proof's merits,
@@ -46,7 +44,7 @@ function normalizeTransparencyTreeCheckpoint(
   };
 }
 
-export function normalizeTransparencyInclusionProof(
+function normalizeTransparencyInclusionProof(
   value: unknown,
 ): TransparencyInclusionProof {
   const record = assertExactKeys(
@@ -74,7 +72,7 @@ export function normalizeTransparencyInclusionProof(
   };
 }
 
-export function normalizeTransparencyConsistencyProof(
+function normalizeTransparencyConsistencyProof(
   value: unknown,
 ): TransparencyConsistencyProof {
   const record = assertExactKeys(
@@ -147,7 +145,7 @@ export interface VerifyTransparencyConsistencyProofInput {
 }
 
 /** Throws the verification error; callers wrap it in `runVerifier`. */
-export async function assertTransparencyConsistency(
+async function assertTransparencyConsistency(
   input: VerifyTransparencyConsistencyProofInput,
 ): Promise<void> {
   requireConsistency(input);

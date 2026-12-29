@@ -22,8 +22,6 @@ import {
   verifyDocumentContentKeyBundle,
 } from "../documentContentKey/documentContentKeyBundle";
 import { makeEpoch2BundleFixture } from "../documentContentKey/documentContentKeyBundle.testFixtures";
-import { verifySignedTransparencyTreeHead } from "../transparency/transparency";
-import { signTransparencyTreeHeadFixture } from "../transparency/transparency.testFixtures";
 import { verifyWriteHeader } from "../writeHeader/writeHeader";
 import { createWriteHeaderFixture } from "../writeHeader/writeHeader.testFixtures";
 import { encodeDomainPayload } from "./canonical";
@@ -208,31 +206,6 @@ test("write headers reject correctly signed noncanonical timestamps", async () =
       await verifyWriteHeader({
         header: { ...unsigned, signature: bytesToBase64(signature) },
         writerPublicKey: signing.signingPublicKey,
-      }),
-    ).toMatchObject({ ok: false, error: { code: "invalid_shape" } });
-  }
-});
-
-test("transparency heads reject correctly signed noncanonical timestamps", async () => {
-  const signing = generateSigningSeedAndKeyPair();
-  const { treeHead } = await signTransparencyTreeHeadFixture({
-    leafHashes: [],
-    signing,
-  });
-  const { signature: _signature, ...original } = treeHead;
-  for (const signedAt of nonCanonicalTimestamps) {
-    const unsigned = { ...original, signedAt };
-    const signature = sign(
-      encodeDomainPayload(
-        "tearleads.keying.transparency-tree-head-signing",
-        unsigned,
-      ),
-      signing.signingPrivateKey,
-    );
-    expect(
-      await verifySignedTransparencyTreeHead({
-        treeHead: { ...unsigned, signature: bytesToBase64(signature) },
-        logPublicKey: signing.signingPublicKey,
       }),
     ).toMatchObject({ ok: false, error: { code: "invalid_shape" } });
   }

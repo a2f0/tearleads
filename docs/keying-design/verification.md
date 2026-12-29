@@ -85,7 +85,6 @@ deriveDocumentKekTargets(input) -> VerifiedDocumentKekTargets;
 deriveBlobKekTargets(input) -> VerifiedBlobKekTargets;
 verifyWriteHeader(input) -> VerifiedWriteHeader;
 verifyDocumentContentKeyBundle(input) -> VerifiedDocumentContentKeyBundle;
-verifyTransparencyProof(input) -> VerifiedTransparencyProof;
 verifyTransparencyInclusionProof(input) -> TransparencyTreeCheckpoint;
 verifyTransparencyConsistencyProof(input) -> TransparencyTreeCheckpoint;
 ```
@@ -93,11 +92,14 @@ verifyTransparencyConsistencyProof(input) -> TransparencyTreeCheckpoint;
 The two standalone transparency verifiers work on tree checkpoints (log id,
 size, root) rather than signed heads, so a client can check that a served
 head extends its persisted checkpoint without an unrelated leaf or inclusion
-proof.
-[`verifyTransparencyProof`](../../packages/crypto/src/keying/transparency/transparency.ts)
-composes them over signed heads. The Merkle engine under all three is the Rust
-core's: [`verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs)
-and [`verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
+proof. The Merkle engine underneath — plus the Gate 2 RFC 6962 binary tree,
+canonical `v1` leaf framing, and `root_identity_pop` verifier — lives in the
+Rust core:
+[`verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
+[`verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
+[`leaf.rs`](../../packages/core/crates/tearleads-core/src/transparency/leaf.rs),
+and
+[`root_identity_pop.rs`](../../packages/core/crates/tearleads-core/src/transparency/root_identity_pop.rs),
 which a [Lean model](../../formal/lean/README.md) proves complete and sound.
 
 These functions are deterministic and side-effect free. API routes use them
@@ -137,10 +139,12 @@ Proof obligations:
  signer had write access under the committed manifest state; and that the
  ciphertext used a unique, domain-separated encryption record id, nonce, or
  subkey for the object/content-key epoch.
-- [`VerifiedTransparencyProof`](../../packages/crypto/src/keying/transparency/transparencyTypes.ts)
- proves the response leaf is included in the signed tree head and, when a
- previous tree head is supplied, that the newer tree head extends the pinned
- checkpoint.
+- [`VerifiedRootIdentityPop`](../../packages/core/crates/tearleads-core/src/transparency/root_identity_pop.rs)
+ and the Rust RFC 6962 proof verifiers
+ ([`rfc6962_verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
+ [`rfc6962_verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs))
+ prove root-key possession, leaf inclusion in a checkpoint, and prefix
+ consistency across pinned checkpoints (wired end-to-end in Gate 3).
 
 Two classes of guarantees follow:
 

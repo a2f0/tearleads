@@ -2,7 +2,7 @@
 //!
 //! Counterparts of `Tree.lean` and `Generate.lean` in the Lean model.
 
-use super::frame::{empty_tree_hash, node_hash};
+use super::frame::MerkleHashScheme;
 use super::{Digest, Refusal, RefusalCode};
 
 /// The largest power of two strictly below `value`: where a tree of `value`
@@ -27,25 +27,46 @@ fn split_subtrees(leaves: &[Digest]) -> Option<(&[Digest], &[Digest])> {
         .filter(|(left, right)| !left.is_empty() && !right.is_empty())
 }
 
-/// The root over `leaves`: the empty-tree hash for none, the leaf itself for
-/// one, and otherwise the node over the roots of the two subtrees.
+/// The root over `leaves` under `scheme`: the scheme's empty-tree hash for
+/// none, the leaf itself for one, and otherwise the scheme's interior node
+/// over the roots of the two subtrees.
 #[must_use]
-pub fn merkle_root(leaves: &[Digest]) -> Digest {
+pub fn merkle_root_with_scheme(leaves: &[Digest], scheme: MerkleHashScheme) -> Digest {
     match (leaves, split_subtrees(leaves)) {
-        ([], _) => empty_tree_hash(),
-        (_, Some((left, right))) => node_hash(&merkle_root(left), &merkle_root(right)),
+        ([], _) => scheme.empty_tree_hash(),
+        (_, Some((left, right))) => scheme.node_hash(
+            &merkle_root_with_scheme(left, scheme),
+            &merkle_root_with_scheme(right, scheme),
+        ),
         ([only, ..], None) => *only,
     }
 }
 
-/// The audit path for leaf `leaf_index` of the tree over `leaves`, ordered
-/// from the leaf's sibling up.
+/// The root over `leaves` under canonical-JSON framing
+/// (`principal_history_index_nodes`).
+#[must_use]
+pub fn merkle_root(leaves: &[Digest]) -> Digest {
+    merkle_root_with_scheme(leaves, MerkleHashScheme::CanonicalJson)
+}
+
+/// The RFC 6962 / RFC 9162 binary Merkle tree root over `leaves`.
+#[must_use]
+pub fn rfc6962_merkle_root(leaves: &[Digest]) -> Digest {
+    merkle_root_with_scheme(leaves, MerkleHashScheme::Rfc6962Binary)
+}
+
+/// The audit path for leaf `leaf_index` of the tree over `leaves` under
+/// `scheme`, ordered from the leaf's sibling up.
 ///
 /// # Errors
 ///
 /// Refuses with [`RefusalCode::InvalidShape`] if there are no leaves or
 /// `leaf_index` is not one of them.
-pub fn create_inclusion_proof(leaves: &[Digest], leaf_index: u64) -> Result<Vec<Digest>, Refusal> {
+pub fn create_inclusion_proof_with_scheme(
+    leaves: &[Digest],
+    leaf_index: u64,
+    scheme: MerkleHashScheme,
+) -> Result<Vec<Digest>, Refusal> {
     if leaves.is_empty() {
         return Err(Refusal::new(
             RefusalCode::InvalidShape,
@@ -66,10 +87,10 @@ pub fn create_inclusion_proof(leaves: &[Digest], leaf_index: u64) -> Result<Vec<
     let mut path = Vec::new();
     while let Some((left, right)) = split_subtrees(subtree) {
         if index < left.len() {
-            path.push(merkle_root(right));
+            path.push(merkle_root_with_scheme(right, scheme));
             subtree = left;
         } else {
-            path.push(merkle_root(left));
+            path.push(merkle_root_with_scheme(left, scheme));
             index -= left.len();
             subtree = right;
         }
@@ -78,17 +99,40 @@ pub fn create_inclusion_proof(leaves: &[Digest], leaf_index: u64) -> Result<Vec<
     Ok(path)
 }
 
+/// The audit path for leaf `leaf_index` under canonical-JSON framing.
+///
+/// # Errors
+///
+/// Refuses with [`RefusalCode::InvalidShape`] if there are no leaves or
+/// `leaf_index` is not one of them.
+pub fn create_inclusion_proof(leaves: &[Digest], leaf_index: u64) -> Result<Vec<Digest>, Refusal> {
+    create_inclusion_proof_with_scheme(leaves, leaf_index, MerkleHashScheme::CanonicalJson)
+}
+
+/// The RFC 6962 / RFC 9162 binary audit path for leaf `leaf_index`.
+///
+/// # Errors
+///
+/// Refuses with [`RefusalCode::InvalidShape`] if there are no leaves or
+/// `leaf_index` is not one of them.
+pub fn rfc6962_create_inclusion_proof(
+    leaves: &[Digest],
+    leaf_index: u64,
+) -> Result<Vec<Digest>, Refusal> {
+    create_inclusion_proof_with_scheme(leaves, leaf_index, MerkleHashScheme::Rfc6962Binary)
+}
+
 /// The RFC 9162 consistency proof from the first `previous_tree_size` leaves
-/// to all of `leaves`. An empty earlier tree, and an earlier tree that is the
-/// whole tree, need no nodes.
+/// to all of `leaves` under `scheme`.
 ///
 /// # Errors
 ///
 /// Refuses with [`RefusalCode::InvalidShape`] if `previous_tree_size` is more
 /// than the number of leaves.
-pub fn create_consistency_proof(
+pub fn create_consistency_proof_with_scheme(
     leaves: &[Digest],
     previous_tree_size: u64,
+    scheme: MerkleHashScheme,
 ) -> Result<Vec<Digest>, Refusal> {
     let mut previous = usize::try_from(previous_tree_size)
         .ok()
@@ -113,18 +157,53 @@ pub fn create_consistency_proof(
             break;
         };
         if previous <= left.len() {
-            nodes.push(merkle_root(right));
+            nodes.push(merkle_root_with_scheme(right, scheme));
             subtree = left;
         } else {
-            nodes.push(merkle_root(left));
+            nodes.push(merkle_root_with_scheme(left, scheme));
             previous -= left.len();
             subtree = right;
             only_went_left = false;
         }
     }
     if !only_went_left {
-        nodes.push(merkle_root(subtree));
+        nodes.push(merkle_root_with_scheme(subtree, scheme));
     }
     nodes.reverse();
     Ok(nodes)
+}
+
+/// The RFC 9162 consistency proof under canonical-JSON framing.
+///
+/// # Errors
+///
+/// Refuses with [`RefusalCode::InvalidShape`] if `previous_tree_size` is more
+/// than the number of leaves.
+pub fn create_consistency_proof(
+    leaves: &[Digest],
+    previous_tree_size: u64,
+) -> Result<Vec<Digest>, Refusal> {
+    create_consistency_proof_with_scheme(
+        leaves,
+        previous_tree_size,
+        MerkleHashScheme::CanonicalJson,
+    )
+}
+
+/// The RFC 6962 / RFC 9162 binary consistency proof from `previous_tree_size`
+/// to `leaves.len()`.
+///
+/// # Errors
+///
+/// Refuses with [`RefusalCode::InvalidShape`] if `previous_tree_size` is more
+/// than the number of leaves.
+pub fn rfc6962_create_consistency_proof(
+    leaves: &[Digest],
+    previous_tree_size: u64,
+) -> Result<Vec<Digest>, Refusal> {
+    create_consistency_proof_with_scheme(
+        leaves,
+        previous_tree_size,
+        MerkleHashScheme::Rfc6962Binary,
+    )
 }

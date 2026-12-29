@@ -3,7 +3,6 @@ import * as fc from "fast-check";
 import { computeKeyingDomainHash } from "../core/canonical";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import {
-  computeTransparencyLeafHash,
   computeTransparencyMerkleRoot,
   type VerifyTransparencyConsistencyProofInput,
   verifyTransparencyConsistencyProof,
@@ -273,21 +272,23 @@ test("leaf domain is disjoint from empty-tree and interior-node domains (#2682)"
   const [firstLeaf = "", secondLeaf = ""] = leaves;
   const sampleLeaf = {
     version: 1 as const,
-    leafKind: "identity_state_head" as const,
-    identityId: "user-domain-separation",
-    stateVersion: 1,
+    leafKind: "user_device_state_head" as const,
+    objectKey: "device-chain:user-domain-separation",
+    prevHash: null,
+    userId: "user-domain-separation",
+    deviceStateVersion: 1,
     stateHash: firstLeaf,
+    keyEpoch: 1,
+    userEncryptionKeyFingerprint: secondLeaf,
   };
 
-  const leafDigest = await computeTransparencyLeafHash(sampleLeaf);
-  const directDomainDigest = await computeKeyingDomainHash(
+  const leafDigest = await computeKeyingDomainHash(
     "tearleads.keying.transparency-leaf",
     sampleLeaf,
   );
   const emptyRoot = await computeTransparencyMerkleRoot([]);
   const nodeDigest = await computeTransparencyNodeHash(firstLeaf, secondLeaf);
 
-  expect(leafDigest).toBe(directDomainDigest);
   expect(leafDigest).not.toBe(emptyRoot);
   expect(leafDigest).not.toBe(nodeDigest);
 
