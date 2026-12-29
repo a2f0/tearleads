@@ -17,9 +17,9 @@ pub use super::envelope_consistency::{
 use super::envelope_parse::{LogProofBundle, TransparencyProofEnvelope};
 use super::envelope_routing::{check_duplicate_bundle_equivocation, collect_envelope_routing};
 pub use super::envelope_types::{
-    ExpectedLogPinAnchor, TransparencyPinAnchor, TransparencyProofError,
-    TransparencyProofFailureKind, TransparencyVerificationPolicy, VerifiedLeafInclusion,
-    VerifiedLogProofBundle, VerifiedTransparencyProofEnvelope,
+    CheckpointSlot, ConflictingCheckpointRef, ExpectedLogPinAnchor, TransparencyPinAnchor,
+    TransparencyProofError, TransparencyProofFailureKind, TransparencyVerificationPolicy,
+    VerifiedLeafInclusion, VerifiedLogProofBundle, VerifiedTransparencyProofEnvelope,
 };
 use super::envelope_types::{
     index_inclusions, map_tree_refusal, parse_digest_slice, parse_expected_anchors,
@@ -364,15 +364,12 @@ pub fn verify_transparency_proof_envelope_detailed(
     let leaves_by_log = routing.leaves_by_log;
     let mut first_other = routing.first_routing_error;
 
-    // Evaluate EVERY trusted bundle (whose pin anchor was explicitly supplied)
-    // before returning so a harmless error (unknown/duplicate/uncaptured logId,
-    // missing required log, or missing inclusion proof) in one bundle never
-    // hides a proven security violation (fork, rollback, or consistency root
-    // mismatch) in another bundle.
+    // Evaluate every trusted bundle before returning so routing/pin errors in
+    // one bundle never hide a proven security violation in another.
     let mut verified_bundles = BTreeMap::new();
     let mut leaf_results: Vec<Option<VerifiedLeafInclusion>> = vec![None; required_leaves.len()];
     let mut first_violation: Option<TransparencyProofError> = None;
-    let mut dup_seen_notes: BTreeMap<&str, Vec<(usize, bool, C2spCheckpointNote)>> =
+    let mut dup_seen_notes: BTreeMap<&str, Vec<(ConflictingCheckpointRef, C2spCheckpointNote)>> =
         BTreeMap::new();
 
     for (bundle_idx, log_id, bundle) in routing.bundles {
@@ -391,6 +388,12 @@ pub fn verify_transparency_proof_envelope_detailed(
             first_violation = Some(violation);
         }
         let Some(expected) = expected_pins.get(log_id) else {
+            if first_violation.is_none()
+                && let Err(err) = authenticate_bundle_checkpoints(trusted_log, bundle, None, None)
+                && err.is_security_violation()
+            {
+                first_violation = Some(err.with_bundle_index(bundle_idx));
+            }
             if first_other.is_none() {
                 first_other = Some(
                     TransparencyProofError::from_refusal(

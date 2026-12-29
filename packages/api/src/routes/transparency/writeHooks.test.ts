@@ -6,7 +6,10 @@ import {
   signRootIdentityPop,
   verifyRootIdentityPop,
 } from "@tearleads/crypto/transparency";
-import { isUserIdentityResponse } from "@tearleads/validators/response";
+import {
+  isUserIdentityResponse,
+  TransparencyProofEnvelopeSchema,
+} from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { buildRegistrationRequest } from "../../../test/helpers/auth/registrationFixtures";
 import { authenticateKey } from "../../../test/helpers/auth/sessionAuthFixtures";
@@ -41,7 +44,11 @@ import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { withActiveTransparencyLogId } from "../../workflows/transparency/activeLog";
 import { sequenceAndSignTransparencyLog } from "../../workflows/transparency/checkpointSigner";
-import { provisionTestTransparencyLog } from "../../workflows/transparency/sequencerWitness.testFixtures";
+import {
+  createTestWitnessTarget,
+  provisionTestTransparencyLog,
+  witnessCurrentFrontierForTest,
+} from "../../workflows/transparency/sequencerWitness.testFixtures";
 
 describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
   test("verifies, stores, serves, and logs root_identity_pop on POST /auth/register and GET /auth/user-identity/:userId", async () => {
@@ -52,6 +59,9 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
       runtime: {
         ...getDefaultApiServiceRuntime(),
         transparencyLogId: provisioned.logId,
+        transparencySigningKeys: new Map([
+          [provisioned.logId, provisioned.signingKey],
+        ]),
       },
     });
     const trustDomain = "http://localhost";
@@ -138,8 +148,31 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
     expect(storedPop?.statementHash).toBe(signedPop.statementHash);
 
     const token = await authenticateKey(reg);
+    // Before the active transparency log has a witnessed checkpoint, serving
+    // an identity proof fails closed with 503.
+    const unwitnessedRes = await app.request(
+      `/auth/user-identity/${reg.body.userId.toUpperCase()}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        method: "GET",
+      },
+    );
+    expect(unwitnessedRes.status).toBe(503);
+
+    const entries = await sequenceVerifyAllKindsAndLoadEntries(provisioned, {
+      minLeafKinds: 5,
+    });
+
+    const witness = createTestWitnessTarget("w-hooks.example/v1", 0x67);
+    await witnessCurrentFrontierForTest(
+      provisioned,
+      witness,
+      new Date("2026-12-29T12:05:00.000Z"),
+    );
+
     // Query with an uppercase UUID path parameter to verify rootIdentityPop.userId
-    // comes from the stored canonical lowercase row and still verifies cleanly.
+    // comes from the stored canonical lowercase row, still verifies cleanly, and
+    // carries a valid transparencyProof envelope for the root_identity_pop leaf.
     const idRes = await app.request(
       `/auth/user-identity/${reg.body.userId.toUpperCase()}`,
       {
@@ -151,6 +184,15 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
     const identityBody = await idRes.json();
     expect(isUserIdentityResponse(identityBody)).toBe(true);
     expect(identityBody.rootIdentityPop).toEqual(validPop);
+    expect(
+      TransparencyProofEnvelopeSchema.safeParse(identityBody.transparencyProof)
+        .success,
+    ).toBe(true);
+    expect(identityBody.transparencyProof.logs[0]?.inclusions).toEqual([
+      expect.objectContaining({
+        leafHash: signedPop.rfc6962LeafHash,
+      }),
+    ]);
     const verifiedServedPop = await verifyRootIdentityPop({
       expectedIdentityTrustDomain: trustDomain,
       expectedUserId: reg.body.userId,
@@ -164,10 +206,6 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
         signedPop.statementHash,
       );
     }
-
-    const entries = await sequenceVerifyAllKindsAndLoadEntries(provisioned, {
-      minLeafKinds: 5,
-    });
 
     const kinds = new Set(entries.map((entry) => entry.leafKind));
     expect(kinds.has("root_identity_pop")).toBe(true);

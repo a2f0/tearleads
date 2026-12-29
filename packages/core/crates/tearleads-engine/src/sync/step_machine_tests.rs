@@ -110,7 +110,7 @@ fn build_signed_peer_fixture(seed: u8, user_id: &str, device_id: &str) -> PeerFi
         },
     )
     .unwrap();
-    let pop = crate::sync::user_identity_step::test_signed_root_identity_pop(
+    let pop = crate::test_support::test_signed_root_identity_pop(
         "https://api.example",
         user_id,
         &root_sign_pk,

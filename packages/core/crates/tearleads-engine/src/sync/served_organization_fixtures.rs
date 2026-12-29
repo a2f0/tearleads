@@ -61,7 +61,7 @@ pub(in crate::sync) fn lane_alone(actor: &UserActor) -> DefaultSyncLaneExecutor 
 pub(in crate::sync) fn identity_of(stranger: &UserActor) -> Value {
     let chain = stranger_device_chain();
     let (author, rec_pk) = (&stranger.author, &chain.root_rec_pk);
-    let pop = crate::sync::user_identity_step::test_signed_root_identity_pop(
+    let pop = crate::test_support::test_signed_root_identity_pop(
         "https://api.tearleads.test",
         STRANGER,
         &author.signer_public_key,

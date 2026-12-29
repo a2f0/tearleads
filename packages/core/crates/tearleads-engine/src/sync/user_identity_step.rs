@@ -53,64 +53,6 @@ pub(super) fn verify_required_root_identity_pop(
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) fn test_signed_root_identity_pop(
-    api_origin: &str,
-    user_id: &str,
-    signing_pub: &[u8],
-    signing_secret: &[u8],
-    enc_pk: &[u8],
-) -> Value {
-    let unsigned = tearleads_core::transparency::UnsignedRootIdentityPop::from_root_keys(
-        user_id,
-        api_origin,
-        signing_pub,
-        enc_pk,
-        "2026-04-07T00:00:00.000Z",
-    )
-    .expect("valid test root_identity_pop inputs");
-    let signed =
-        tearleads_core::transparency::sign_root_identity_pop(unsigned, signing_secret, &[], true)
-            .expect("sign test root_identity_pop");
-    serde_json::from_str(&signed.to_canonical_json().expect("canonical pop json"))
-        .expect("parse test root_identity_pop json")
-}
-
-#[cfg(test)]
-pub(crate) fn test_signed_user_identity_json(
-    api_origin: &str,
-    user_id: &str,
-    signing_pub: &[u8],
-    signing_secret: &[u8],
-    enc_pk: &[u8],
-) -> Value {
-    let pop =
-        test_signed_root_identity_pop(api_origin, user_id, signing_pub, signing_secret, enc_pk);
-    serde_json::json!({
-        "userId": user_id,
-        "signingPublicKey": tearleads_core::keying::base64::encode_canonical_base64(signing_pub),
-        "signingKeyFingerprint": crate::sync::hex_lower(&tearleads_core::hash::sha256_bytes(signing_pub)),
-        "encapsulationPublicKey": tearleads_core::keying::base64::encode_canonical_base64(enc_pk),
-        "encapsulationKeyFingerprint": crate::sync::hex_lower(&tearleads_core::hash::sha256_bytes(enc_pk)),
-        "rootIdentityPop": pop,
-    })
-}
-
-#[cfg(test)]
-pub(crate) fn test_signed_root_identity_json(
-    api_origin: &str,
-    user_id: &str,
-    root: &crate::auth::device_enrollment::RootKeyMaterial,
-) -> Value {
-    test_signed_user_identity_json(
-        api_origin,
-        user_id,
-        &root.signing_public_key,
-        &root.signing_secret_key,
-        &root.recovery_public_key,
-    )
-}
-
 /// Fetches, checks, and pins one user's root identity.
 #[derive(Debug, Clone)]
 pub struct UserIdentityReadStep {

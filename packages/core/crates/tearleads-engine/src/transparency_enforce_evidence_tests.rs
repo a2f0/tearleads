@@ -138,12 +138,7 @@ fn duplicate_bundle_unauthenticated_current_is_omitted_and_deduplicates_incident
                 "attempt {attempt}: unauthenticated {forbidden} must be omitted"
             );
         }
-        assert_evidence_pair(
-            &incident,
-            ("candidateWitnessedMapRoot", &map_b),
-            ("conflictingMapRoot", &map_a),
-            "candidateWitnessedSignatureSha256",
-        );
+        assert_fork_pair_evidence(&incident, &map_a, &map_b);
     }
 
     let rows = list_security_incidents(&mut db, 10).unwrap();
@@ -155,63 +150,73 @@ fn duplicate_bundle_unauthenticated_current_is_omitted_and_deduplicates_incident
     );
 }
 
-fn assert_evidence_pair(
+fn assert_fork_pair_evidence(
     incident: &TransparencyIncidentReport,
-    candidate_map: (&str, &str),
-    conflicting_map: (&str, &str),
-    candidate_sig_key: &str,
+    expected_map_a: &str,
+    expected_map_b: &str,
 ) {
     assert_eq!(
         incident
             .evidence_hashes
-            .get(candidate_map.0)
+            .get("forkCheckpointAMapRoot")
             .map(String::as_str),
-        Some(candidate_map.1)
+        Some(expected_map_a)
     );
     assert_eq!(
         incident
             .evidence_hashes
-            .get(conflicting_map.0)
+            .get("forkCheckpointBMapRoot")
             .map(String::as_str),
-        Some(conflicting_map.1)
+        Some(expected_map_b)
     );
-    let cand_sig = incident.evidence_hashes.get(candidate_sig_key).unwrap();
-    let conf_sig = incident
+    let sig_a = incident
         .evidence_hashes
-        .get("conflictingSignatureSha256")
+        .get("forkCheckpointASignatureSha256")
         .unwrap();
-    assert_ne!(cand_sig, conf_sig);
+    let sig_b = incident
+        .evidence_hashes
+        .get("forkCheckpointBSignatureSha256")
+        .unwrap();
+    assert_ne!(sig_a, sig_b);
 }
 
 #[test]
-fn duplicate_bundle_equivocation_records_both_conflicting_signed_roots() {
+fn duplicate_bundle_equivocation_records_canonical_pair_and_dedups_swapped_order() {
     let (mut db, fx, manifest, cap1, l1, i1) = setup_pinned_size_one(61, 62, "u-dup");
     let map_a = "a".repeat(64);
     let map_b = "b".repeat(64);
     let bundle_a = signed_size_two_bundle(&fx, i1, NOW_SEC - 20, &map_a);
     let bundle_b = signed_size_two_bundle(&fx, i1, NOW_SEC - 15, &map_b);
 
-    let incident =
-        enforce_expect_equivocation(&mut db, &manifest, &cap1, vec![bundle_a, bundle_b], &l1);
-    assert_evidence_pair(
-        &incident,
-        ("candidateSeenMapRoot", &map_b),
-        ("conflictingMapRoot", &map_a),
-        "candidateSeenSignatureSha256",
+    // Presenting `[A, B]` then `[B, A]` must emit identical canonically ordered
+    // `forkCheckpointA*`/`forkCheckpointB*` evidence and deduplicate to 1 row.
+    let inc_ab = enforce_expect_equivocation(
+        &mut db,
+        &manifest,
+        &cap1,
+        vec![bundle_a.clone(), bundle_b.clone()],
+        &l1,
     );
+    let inc_ba =
+        enforce_expect_equivocation(&mut db, &manifest, &cap1, vec![bundle_b, bundle_a], &l1);
+    assert_fork_pair_evidence(&inc_ab, &map_a, &map_b);
+    assert_eq!(inc_ab.evidence_hashes, inc_ba.evidence_hashes);
     assert_eq!(
         (
-            incident
+            inc_ab
                 .evidence_hashes
-                .get("candidateSeenTreeSize")
+                .get("forkCheckpointATreeSize")
                 .map(String::as_str),
-            incident
+            inc_ab
                 .evidence_hashes
-                .get("conflictingTreeSize")
+                .get("forkCheckpointBTreeSize")
                 .map(String::as_str),
         ),
         (Some("2"), Some("2"))
     );
+    let rows = list_security_incidents(&mut db, 10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].occurrence_count, 2);
 }
 
 #[test]
@@ -316,5 +321,111 @@ fn non_greenfield_genesis_violations_preserve_signed_candidate_evidence() {
             );
         }
         other => panic!("expected Rollback SecurityViolation, got {other:?}"),
+    }
+}
+
+#[test]
+fn uncaptured_trusted_log_surfaces_signed_genesis_and_pair_violations() {
+    let mut db = open_db();
+    let mut global_fx = EngineLogFixture::new(GLOBAL_LOG, [81; 32], "w-global", [82; 32]);
+    let mut shard_fx = EngineLogFixture::new(
+        crate::transparency_enforce_tests::SHARD_LOG,
+        [83; 32],
+        "w-shard",
+        [84; 32],
+    );
+    let g0 = user_leaf("u-uncap-0", 80);
+    let s0 = user_leaf("u-uncap-s0", 85);
+    global_fx.append(&g0);
+    shard_fx.append(&s0);
+    let mut manifest = make_manifest(&global_fx, Some(&shard_fx));
+    if let Some(shard) = manifest.org_shards.get_mut("org-alpha") {
+        shard.genesis_anchor = GenesisSnapshotAnchor {
+            tree_size: 2,
+            log_root: "d".repeat(64),
+            source_checkpoint: Some(SourceCheckpointAnchor {
+                log_id: GLOBAL_LOG.to_owned(),
+                tree_size: 2,
+                log_root: "c".repeat(64),
+                break_glass_dr: false,
+            }),
+        };
+    }
+
+    // Capture ONLY the global log so `shard_fx` is trusted in `manifest` but
+    // absent from `expected_pins`.
+    let cap_global =
+        capture_expected_transparency_pins(&mut db, &manifest, &[TransparencyLogScope::Global])
+            .unwrap();
+    let good_global = global_fx.bundle((1, 1), (0, 0), NOW_SEC - 20, &[0], 1);
+
+    // Case 1: Uncaptured shard carries a signed genesis rollback (`treeSize = 1 < 2`).
+    let bad_genesis_shard = shard_fx.bundle((1, 1), (0, 0), NOW_SEC - 10, &[0], 1);
+    let env_rb = TransparencyProofEnvelope {
+        logs: vec![good_global.clone(), bad_genesis_shard],
+    };
+    let ctx_rb = make_ctx(
+        &manifest,
+        &cap_global,
+        &env_rb,
+        std::slice::from_ref(&g0),
+        TransparencyVerificationPolicy::default(),
+        NOW_SEC,
+    );
+    match enforce_transparency_proof_and_commit(&mut db, &ctx_rb).unwrap_err() {
+        TransparencyEnforcementError::SecurityViolation { incident, .. } => {
+            assert_eq!(
+                incident.log_id,
+                crate::transparency_enforce_tests::SHARD_LOG
+            );
+            assert_eq!(incident.code, KeyingVerificationCode::Rollback);
+            assert!(
+                incident
+                    .evidence_hashes
+                    .contains_key("candidateSeenSignatureSha256")
+            );
+        }
+        other => panic!("expected Rollback SecurityViolation on uncaptured shard, got {other:?}"),
+    }
+
+    // Case 2: Uncaptured shard (with greenfield genesis) carries an intra-bundle
+    // signed current vs witnessed fork at size 1.
+    if let Some(shard) = manifest.org_shards.get_mut("org-alpha") {
+        shard.genesis_anchor = GenesisSnapshotAnchor::greenfield();
+    }
+    let mut intra_fork_shard = shard_fx.bundle((1, 1), (0, 0), NOW_SEC - 10, &[0], 1);
+    intra_fork_shard.current_checkpoint = shard_fx.checkpoint(1, Some("1".repeat(64)), None);
+    intra_fork_shard.witnessed_checkpoint =
+        shard_fx.checkpoint(1, Some("2".repeat(64)), Some(NOW_SEC - 10));
+    let env_fork = TransparencyProofEnvelope {
+        logs: vec![good_global, intra_fork_shard],
+    };
+    let ctx_fork = make_ctx(
+        &manifest,
+        &cap_global,
+        &env_fork,
+        std::slice::from_ref(&g0),
+        TransparencyVerificationPolicy::default(),
+        NOW_SEC,
+    );
+    match enforce_transparency_proof_and_commit(&mut db, &ctx_fork).unwrap_err() {
+        TransparencyEnforcementError::SecurityViolation { incident, .. } => {
+            assert_eq!(
+                incident.log_id,
+                crate::transparency_enforce_tests::SHARD_LOG
+            );
+            assert_eq!(incident.code, KeyingVerificationCode::Equivocation);
+            assert!(
+                incident
+                    .evidence_hashes
+                    .contains_key("candidateSeenSignatureSha256")
+                    && incident
+                        .evidence_hashes
+                        .contains_key("candidateWitnessedSignatureSha256")
+            );
+        }
+        other => {
+            panic!("expected Equivocation SecurityViolation on uncaptured shard, got {other:?}")
+        }
     }
 }

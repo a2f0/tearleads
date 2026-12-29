@@ -414,7 +414,7 @@ export type paths = {
         };
         /**
          * Get a complete user identity
-         * @description Returns a user's registered signing and encapsulation public keys and fingerprints. Clients never trust the answer alone: they compare it with an identity link or an existing identity pin before using the keys. Any signed-in user may call it; an unknown user returns 404.
+         * @description Returns a user's registered signing and encapsulation public keys, fingerprints, required root-identity proof of possession, and an optional unified transparency proof envelope when an active transparency log is configured. Clients may supply `X-Tearleads-Known-Checkpoints` with their pinned per-log tree sizes to receive consistency proofs, and never trust the answer alone before matching an identity link or an existing identity pin. Any signed-in user may call it; an unknown user returns 404.
          */
         get: operations["auth.userIdentity"];
         put?: never;
@@ -6719,6 +6719,17 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description One deduplicated RFC 9162 Merkle inclusion proof entry inside a multi-log proof bundle. */
+        TransparencyInclusionProofEntry: {
+            /** @description Ordered 64-character lowercase hex RFC 6962 sibling hashes from leaf to root. */
+            auditPath: string[];
+            /** @description 64-character lowercase hex RFC 6962 leaf digest. */
+            leafHash: string;
+            /** @description Zero-based dense leaf index in the transparency log. */
+            leafIndex: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** @description RFC 9162 Merkle inclusion proof binding one leaf hash to a committed transparency tree size. */
         TransparencyInclusionProofResponse: {
             /** @description Ordered 64-character lowercase hex RFC 6962 sibling digests. */
@@ -6768,6 +6779,25 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description Per-log transparency proof bundle binding current and witnessed checkpoints, consistency proofs, and deduplicated leaf inclusion proofs. */
+        TransparencyLogProofBundle: {
+            /** @description RFC 9162 consistency proof binding the client's known seen tree size (or non-empty genesis anchor) to `currentCheckpoint`. */
+            clientConsistencyProof: string[];
+            /** @description RFC 9162 consistency proof binding the client's known witnessed tree size (or non-empty genesis anchor) to `witnessedCheckpoint`. */
+            clientWitnessConsistencyProof: string[];
+            /** @description Latest ML-DSA-87 log-signed checkpoint covering every included leaf in this bundle. */
+            currentCheckpoint: components["schemas"]["TransparencyCheckpointResponse"];
+            /** @description Deduplicated RFC 9162 inclusion proofs for the leaves returned by this response. */
+            inclusions: components["schemas"]["TransparencyInclusionProofEntry"][];
+            /** @description Authoritative canonical transparency log identifier. */
+            logId: string;
+            /** @description RFC 9162 consistency proof binding `witnessedCheckpoint` to `currentCheckpoint`. */
+            witnessConsistencyProof: string[];
+            /** @description Latest quorum-witnessed checkpoint for `logId`. */
+            witnessedCheckpoint: components["schemas"]["TransparencyCheckpointResponse"];
+        } & {
+            [key: string]: unknown;
+        };
         /** @description A contiguous page of tenant-scoped transparency log entries bounded by the signed tree size. */
         TransparencyMonitorEntriesResponse: {
             /** @description Contiguous monitor entries starting at `startIndex`. */
@@ -6789,6 +6819,13 @@ export type components = {
         };
         /** @description One entry in a tenant-scoped transparency monitor page: either full authorized leaf data or an opaque hash. */
         TransparencyMonitorEntryResponse: components["schemas"]["TransparencyVisibleEntryResponse"] | components["schemas"]["TransparencyRedactedEntryResponse"];
+        /** @description Unified multi-log Gate 3 transparency proof envelope keyed by distinct logId bundles. */
+        TransparencyProofEnvelope: {
+            /** @description Distinct per-log proof bundles covering every required transparency leaf in the response. */
+            logs: components["schemas"]["TransparencyLogProofBundle"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** @description An unauthorized transparency log entry redacted to its opaque index and leaf hash. */
         TransparencyRedactedEntryResponse: {
             /** @description 64-character lowercase hex RFC 6962 leaf digest. */
@@ -7200,6 +7237,8 @@ export type components = {
             signingKeyFingerprint: string;
             /** @description Base64 ML-DSA-87 public key. */
             signingPublicKey: string;
+            /** @description Unified transparency proof envelope proving inclusion of this user's `root_identity_pop` leaf when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             userId: string;
         } & {
             [key: string]: unknown;
@@ -8711,7 +8750,9 @@ export interface operations {
     "auth.userIdentity": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 userId: string;
             };
@@ -8728,6 +8769,15 @@ export interface operations {
                     "application/json": components["schemas"]["UserIdentityResponse"];
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Unauthorized */
             401: {
                 headers: {
@@ -8739,6 +8789,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

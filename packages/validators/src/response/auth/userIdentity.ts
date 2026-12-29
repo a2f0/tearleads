@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { RootIdentityPopSchema } from "../../rootIdentityPopSchemas";
 import { loosePlainObject, sha256HexStringSchema } from "../../schema";
+import { TransparencyProofEnvelopeSchema } from "../transparencyProofEnvelope";
 
 export const UserIdentityResponseSchema = loosePlainObject({
   encapsulationKeyFingerprint: sha256HexStringSchema,
@@ -8,6 +9,7 @@ export const UserIdentityResponseSchema = loosePlainObject({
   rootIdentityPop: RootIdentityPopSchema,
   signingKeyFingerprint: sha256HexStringSchema,
   signingPublicKey: z.string(),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
   userId: z.string(),
 });
 

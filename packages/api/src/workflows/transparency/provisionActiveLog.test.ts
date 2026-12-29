@@ -25,6 +25,7 @@ import {
 import { runGetTransparencyCheckpointWorkflow } from "./readLog";
 import {
   createTestEd25519KeyPair,
+  createTestWitnessTarget,
   testDocManifestLeaf,
 } from "./sequencerWitness.testFixtures";
 import { runTransparencySequenceAndSignSweep } from "./sequenceSweep";
@@ -36,20 +37,29 @@ function makeSigningEnv(input: {
   readonly logId: string;
   readonly mlDsaSeedByte: number;
 }): NodeJS.ProcessEnv {
+  const c2spSeedByte = input.c2spSeedByte ?? 0x55;
   const entry = {
-    ...(input.c2spSeedByte === undefined
-      ? {}
-      : {
-          c2spEd25519SeedBase64: Buffer.alloc(32, input.c2spSeedByte).toString(
-            "base64",
-          ),
-        }),
+    c2spEd25519SeedBase64: Buffer.alloc(32, c2spSeedByte).toString("base64"),
     logId: input.logId,
     mlDsa87SeedBase64: Buffer.alloc(32, input.mlDsaSeedByte).toString("base64"),
   };
+  const witness = createTestWitnessTarget("w-prov.example/v1", 0x5a);
   return {
     TRANSPARENCY_ACTIVE_LOG_ID: input.logId,
     TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([entry]),
+    TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify([
+      {
+        logId: input.logId,
+        maxColludingFaults: 0,
+        requiredWitnesses: 1,
+        witnesses: [
+          {
+            submissionUrl: "https://w-prov.example/v1",
+            vkey: witness.vkey,
+          },
+        ],
+      },
+    ]),
   };
 }
 

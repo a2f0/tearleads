@@ -190,6 +190,25 @@ pub enum TransparencyProofFailureKind {
     Other,
 }
 
+/// Which checkpoint slot inside a [`super::envelope_parse::LogProofBundle`]
+/// an authenticated checkpoint reference names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckpointSlot {
+    /// `bundle.current_checkpoint`.
+    Current,
+    /// `bundle.witnessed_checkpoint`.
+    Witnessed,
+}
+
+/// Pointer to one authenticated checkpoint in `envelope.logs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConflictingCheckpointRef {
+    /// 0-based index into `envelope.logs`.
+    pub bundle_index: usize,
+    /// Whether this refers to `current_checkpoint` or `witnessed_checkpoint`.
+    pub slot: CheckpointSlot,
+}
+
 /// Structured error returned by [`super::envelope::verify_transparency_proof_envelope_detailed`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransparencyProofError {
@@ -211,10 +230,9 @@ pub struct TransparencyProofError {
     /// Optional 0-based index into `envelope.logs` identifying the exact
     /// offending bundle (disambiguating duplicate `logId` bundles).
     pub bundle_index: Option<usize>,
-    /// Optional `(bundle_index, is_witnessed)` identifying the authenticated
-    /// checkpoint from an earlier duplicate bundle that conflicts with this
-    /// bundle during cross-bundle equivocation detection.
-    pub conflicting_checkpoint: Option<(usize, bool)>,
+    /// Optional pair of authenticated checkpoints from duplicate bundles that
+    /// directly conflict during cross-bundle equivocation detection.
+    pub conflicting_pair: Option<(ConflictingCheckpointRef, ConflictingCheckpointRef)>,
 }
 
 impl TransparencyProofError {
@@ -232,7 +250,7 @@ impl TransparencyProofError {
             current_authenticated,
             witnessed_authenticated,
             bundle_index: None,
-            conflicting_checkpoint: None,
+            conflicting_pair: None,
         }
     }
 
@@ -255,12 +273,12 @@ impl TransparencyProofError {
     }
 
     #[must_use]
-    pub(super) const fn with_conflicting_checkpoint(
+    pub(super) const fn with_conflicting_pair(
         mut self,
-        bundle_index: usize,
-        is_witnessed: bool,
+        first: ConflictingCheckpointRef,
+        second: ConflictingCheckpointRef,
     ) -> Self {
-        self.conflicting_checkpoint = Some((bundle_index, is_witnessed));
+        self.conflicting_pair = Some((first, second));
         self
     }
 

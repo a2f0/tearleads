@@ -238,6 +238,14 @@ export {
   StripeWebhookRequestSchema,
 } from "./stripeWebhook";
 export {
+  KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY,
+  KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME,
+  type KnownTransparencyCheckpoint,
+  type KnownTransparencyCheckpoints,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
+  parseKnownTransparencyCheckpointsHeader,
+} from "./transparencyKnownCheckpoints";
+export {
   isQueryContainerWriterProjectionsRequest,
   isQueryDocumentWriterProjectionsRequest,
   type KnownProjectionCitationsRequest,

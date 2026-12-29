@@ -99,6 +99,19 @@ test("bodyless auth operations omit request bodies and emit path parameters", ()
       schema: { type: "string" },
       style: "simple",
     },
+    {
+      explode: false,
+      in: "header",
+      name: "x-tearleads-known-checkpoints",
+      required: false,
+      schema: {
+        description: expect.any(String),
+        maxLength: 32768,
+        minLength: 2,
+        type: "string",
+      },
+      style: "simple",
+    },
   ]);
   expect(Object.keys(destroySessionDelete?.responses ?? {})).toEqual([
     "200",

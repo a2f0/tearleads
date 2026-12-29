@@ -62,7 +62,7 @@ const OWN_EDIT: Edit = Edit {
 
 /// An account as `GET /auth/user-identity/{userId}` answers for it.
 fn identity_response(account: &UserActor) -> Value {
-    let pop = crate::sync::user_identity_step::test_signed_root_identity_pop(
+    let pop = crate::test_support::test_signed_root_identity_pop(
         "https://api.example",
         &account.author.signer_user_id,
         &account.author.signer_public_key,
