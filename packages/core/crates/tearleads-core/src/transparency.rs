@@ -18,21 +18,31 @@
 //! Sizes and indexes are `u64`. Every function is total over them: none
 //! panics, and none allocates in proportion to a size it was only told.
 
+mod c2sp;
+mod checkpoint;
+mod checkpoint_parse;
 mod frame;
+mod freshness;
 mod json_read;
 mod leaf;
 mod leaf_parse;
 mod leaf_validate;
 mod lineage;
 mod lineage_transition;
+mod manifest;
 mod root_identity_pop;
 mod tree;
 mod verify;
+mod witness;
 
 #[cfg(test)]
 mod bound_tests;
 #[cfg(test)]
+mod checkpoint_tests;
+#[cfg(test)]
 mod kat_tests;
+#[cfg(test)]
+mod leaf_parse_tests;
 #[cfg(test)]
 mod lean_vectors;
 #[cfg(test)]
@@ -45,12 +55,34 @@ mod refusal_tests;
 mod root_identity_pop_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod witness_manifest_tests;
 
 use thiserror::Error;
 
+pub use c2sp::{
+    C2SP_COSIGNATURE_V1_SIG_TYPE, C2SP_ED25519_SIG_TYPE, C2SP_KEY_ID_BYTES, C2spCheckpointNote,
+    ED25519_PUBLIC_KEY_BYTES, ED25519_SECRET_KEY_BYTES, ED25519_SIGNATURE_BYTES,
+    c2sp_cosignature_v1_message, c2sp_key_id, ed25519_is_valid_public_key,
+    ed25519_public_key_from_seed, ed25519_sign, ed25519_verify_strict,
+    format_c2sp_cosignature_line, format_c2sp_note_signature_line, format_c2sp_vkey,
+    parse_c2sp_cosignature_line, parse_c2sp_vkey, validate_c2sp_key_name, validate_c2sp_origin,
+};
+pub use checkpoint::{
+    SignedTransparencyCheckpoint, TRANSPARENCY_CHECKPOINT_VERSION, UnsignedTransparencyCheckpoint,
+    WitnessCosignature, WitnessCosignatureAlgorithm, check_checkpoint_pair_equivocation,
+    sign_transparency_checkpoint, verify_checkpoint_c2sp_note_signature,
+    verify_checkpoint_log_signature,
+};
+pub use checkpoint_parse::parse_signed_transparency_checkpoint;
 pub use frame::{
     MerkleHashScheme, digest_from_hex, digest_from_hex_bytes, empty_tree_hash, node_hash,
     rfc6962_empty_tree_hash, rfc6962_leaf_hash, rfc6962_node_hash,
+};
+pub use freshness::{
+    MAX_CHECKPOINT_AGE_SECONDS, MAX_CLOCK_SKEW_SECONDS, MAX_UNWITNESSED_QUEUE_LEN,
+    MAX_WITNESS_LAG_SECONDS, TransparencyFreshnessStatus, UnwitnessedCheckpointEntry,
+    UnwitnessedCheckpointQueue, evaluate_transparency_freshness,
 };
 pub use leaf::{
     AccessManifestHeadLeaf, AttachmentBindingEventLeaf, DocumentContentHeadLeaf,
@@ -63,6 +95,10 @@ pub use leaf_parse::{parse_transparency_leaf, parse_transparency_leaf_frame};
 pub use lineage::{
     AttachmentSlotState, ObjectLineageTip, TransparencyLineageTracker,
     verify_container_delete_metadata_purge,
+};
+pub use manifest::{
+    GenesisSnapshotAnchor, SourceCheckpointAnchor, TRANSPARENCY_TRUST_MANIFEST_VERSION,
+    TransparencyDeploymentTier, TransparencyTrustManifest, TrustedTransparencyLog,
 };
 pub use root_identity_pop::{
     ROOT_IDENTITY_POP_SUITE, ROOT_IDENTITY_POP_VERSION, SignedRootIdentityPop,
@@ -78,6 +114,11 @@ pub use tree::{
 pub use verify::{
     rfc6962_verify_consistency, rfc6962_verify_inclusion, verify_consistency,
     verify_consistency_with_scheme, verify_inclusion, verify_inclusion_with_scheme,
+};
+pub use witness::{
+    PinnedWitnessKey, VerifiedWitnessCosignature, VerifiedWitnessQuorum,
+    sign_witness_cosignature_ed25519, sign_witness_cosignature_ml_dsa87,
+    validate_quorum_intersection, verify_witness_quorum,
 };
 
 /// Length in bytes of a [`Digest`].

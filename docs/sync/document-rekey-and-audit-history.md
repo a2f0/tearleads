@@ -276,7 +276,7 @@ no earlier view to compare against. A retained device keeps its local history.
 
 Detecting either needs a
 [transparency log](../security-guarantees/boundaries.md#transparency-requires-a-pinned-view-or-witnessing)
-whose signed tree heads clients pin. The server keeps no unsigned per-document
+whose checkpoints clients pin. The server keeps no unsigned per-document
 hash chain: a chain the server computes, stores, and never serves is no stronger
 than the rows it covers, and a restored backup carries a self-consistent chain.
 

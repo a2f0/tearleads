@@ -1,0 +1,299 @@
+//! Witness quorum intersection & freshness refusal matrix, bounded
+//! `unwitnessed_checkpoints` queue coalescing, and trust-manifest
+//! scope-to-`logId` routing tests (`#3771` Gate 2 Slice 1b).
+
+use std::collections::BTreeMap;
+
+use super::checkpoint_tests::{KAT_LOG_NAME, KAT_TS, ml_dsa_pair, prod_log_fixture};
+use super::kat_tests::hex64;
+use super::lineage_tests::{assert_refused, manifest_leaf};
+use super::*;
+use crate::encode_lower_hex;
+use crate::hash::sha256_bytes;
+use crate::keying::KeyingVerificationCode;
+
+#[test]
+fn witness_quorum_enforces_intersection_distinctness_skew_and_freshness() {
+    validate_quorum_intersection(1, 1, 0).unwrap();
+    validate_quorum_intersection(3, 4, 1).unwrap();
+    for (m, n, f) in [(0, 1, 0), (2, 1, 0), (2, 3, 1), (2, 4, 1)] {
+        assert_refused(
+            validate_quorum_intersection(m, n, f),
+            KeyingVerificationCode::InvalidShape,
+        );
+    }
+
+    let fixture = prod_log_fixture();
+    let (log, log_secret, c2sp_seed, witness_seeds) = (
+        fixture.log,
+        fixture.log_secret,
+        fixture.c2sp_seed,
+        fixture.witness_seeds,
+    );
+    let mut signed = sign_transparency_checkpoint(
+        UnsignedTransparencyCheckpoint {
+            log_id: KAT_LOG_NAME.to_owned(),
+            tree_size: 7,
+            log_root: hex64('7'),
+            map_root: None,
+            issued_at: "2026-12-28T20:00:00.000Z".to_owned(),
+            log_key_fingerprint: log.log_key_fingerprint(),
+        },
+        &log_secret,
+        &[],
+        true,
+        Some(&c2sp_seed),
+    )
+    .unwrap();
+    let note_body = signed.unsigned.to_c2sp_note_body().unwrap();
+    let now = KAT_TS + 1_000;
+
+    // 3 duplicates from witness 1 + 1 unpinned witness cannot satisfy 3-of-4 quorum.
+    let w0_a =
+        sign_witness_cosignature_ed25519(&witness_seeds[0].1, &witness_seeds[0].0, &note_body, now)
+            .unwrap();
+    let w0_b = sign_witness_cosignature_ed25519(
+        &witness_seeds[0].1,
+        &witness_seeds[0].0,
+        &note_body,
+        now - 10,
+    )
+    .unwrap();
+    let rogue =
+        sign_witness_cosignature_ed25519("rogue.example/w", &[0x99; 32], &note_body, now).unwrap();
+    signed.witness_cosignatures = vec![w0_a.clone(), w0_b, w0_a.clone(), rogue];
+    assert_refused(
+        log.verify_witnessed_checkpoint(&signed, now),
+        KeyingVerificationCode::MissingDependency,
+    );
+
+    // Witness with future timestamp beyond MAX_CLOCK_SKEW (301s ahead) is excluded.
+    let w1_future = sign_witness_cosignature_ed25519(
+        &witness_seeds[1].1,
+        &witness_seeds[1].0,
+        &note_body,
+        now + MAX_CLOCK_SKEW_SECONDS + 1,
+    )
+    .unwrap();
+    let w2_ok = sign_witness_cosignature_ed25519(
+        &witness_seeds[2].1,
+        &witness_seeds[2].0,
+        &note_body,
+        now - 60,
+    )
+    .unwrap();
+    signed.witness_cosignatures = vec![w0_a.clone(), w1_future, w2_ok.clone()];
+    assert_refused(
+        log.verify_witnessed_checkpoint(&signed, now),
+        KeyingVerificationCode::MissingDependency,
+    );
+
+    // One colluding witness with age 0s cannot rescue 2 stale witnesses at 1200s (> 900s).
+    let w1_stale = sign_witness_cosignature_ed25519(
+        &witness_seeds[1].1,
+        &witness_seeds[1].0,
+        &note_body,
+        now - 1_200,
+    )
+    .unwrap();
+    let w3_stale = sign_witness_cosignature_ed25519(
+        &witness_seeds[3].1,
+        &witness_seeds[3].0,
+        &note_body,
+        now - 1_500,
+    )
+    .unwrap();
+    signed.witness_cosignatures = vec![w0_a, w1_stale, w2_ok, w3_stale];
+    let (_, quorum) = log.verify_witnessed_checkpoint(&signed, now).unwrap();
+    assert_eq!(quorum.verified_witnesses.len(), 4);
+    assert_eq!(quorum.quorum_cosignature_age_seconds, 1_200);
+    assert!(matches!(
+        evaluate_transparency_freshness(
+            quorum.quorum_cosignature_age_seconds,
+            &UnwitnessedCheckpointQueue::new(),
+            now,
+        ),
+        TransparencyFreshnessStatus::Degraded {
+            effective_lag_seconds: 1_200,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn option_b_ml_dsa87_witness_cosignatures_verify_and_refuse_algorithm_confusion() {
+    let note_body = C2spCheckpointNote {
+        origin: KAT_LOG_NAME.to_owned(),
+        tree_size: 9,
+        log_root: [0x99u8; 32],
+        map_root: Some([0x88u8; 32]),
+    }
+    .to_note_body()
+    .unwrap();
+    let now = KAT_TS + 500;
+    let (pq_public, pq_secret) = ml_dsa_pair(0x77);
+    let pq_pinned = [PinnedWitnessKey {
+        witness_id: "org-witness.tearleads.com/v1".to_owned(),
+        algorithm: WitnessCosignatureAlgorithm::TearleadsMlDsa87,
+        public_key: pq_public,
+    }];
+    let pq_cosig = sign_witness_cosignature_ml_dsa87(
+        "org-witness.tearleads.com/v1",
+        &pq_secret,
+        &[],
+        true,
+        &note_body,
+        now - 30,
+    )
+    .unwrap();
+    let pq_quorum = verify_witness_quorum(&note_body, &[pq_cosig], &pq_pinned, 1, now).unwrap();
+    assert_eq!(pq_quorum.quorum_cosignature_age_seconds, 30);
+
+    let wrong_alg = sign_witness_cosignature_ed25519(
+        "org-witness.tearleads.com/v1",
+        &[0x22; 32],
+        &note_body,
+        now,
+    )
+    .unwrap();
+    assert_refused(
+        verify_witness_quorum(&note_body, &[wrong_alg], &pq_pinned, 1, now),
+        KeyingVerificationCode::MissingDependency,
+    );
+}
+
+#[test]
+fn unwitnessed_queue_coalesces_conservatively_at_cap_64_and_prevents_quiet_log_masking() {
+    let mut queue = UnwitnessedCheckpointQueue::new();
+    let t0 = KAT_TS;
+
+    for i in 1..=150_u64 {
+        queue.record(100 + i, 100, t0 + i * 10);
+        assert!(queue.entries().len() <= MAX_UNWITNESSED_QUEUE_LEN);
+    }
+    assert_eq!(queue.entries().len(), MAX_UNWITNESSED_QUEUE_LEN);
+    assert_eq!(queue.entries().last().unwrap().tree_size, 250);
+    let check_now = t0 + 10 + MAX_CHECKPOINT_AGE_SECONDS + 1;
+    assert_eq!(
+        queue.oldest_age_seconds(check_now),
+        Some(MAX_CHECKPOINT_AGE_SECONDS + 1)
+    );
+
+    // Quiet-log re-cosigning (`quorum_age = 0`) cannot mask an unwitnessed tail past 24h.
+    let status = evaluate_transparency_freshness(0, &queue, check_now);
+    assert!(!status.allows_online_reads());
+    assert!(matches!(
+        status,
+        TransparencyFreshnessStatus::Expired { .. }
+    ));
+
+    // Re-seeing an existing size at a later time never resets its first_seen timestamp.
+    let target_size = queue.entries()[0].tree_size;
+    let orig_ts = queue.entries()[0].first_seen_unix_seconds;
+    queue.record(target_size, 100, check_now);
+    assert_eq!(queue.entries()[0].first_seen_unix_seconds, orig_ts);
+
+    queue.prune_witnessed(250);
+    assert_eq!(queue.entries(), []);
+    assert!(evaluate_transparency_freshness(60, &queue, check_now).allows_online_reads());
+}
+
+#[test]
+fn trust_manifest_routes_global_and_org_shard_leaves_and_blocks_cross_log_replay() {
+    let global_log = prod_log_fixture().log;
+    let (shard_pk, _) = ml_dsa_pair(0x52);
+    let shard_wit_pk = ed25519_public_key_from_seed(&[0x53u8; 32]);
+    let shard_log = TrustedTransparencyLog {
+        log_id: "transparency.tearleads.com/v1/prod/shards/org-sharded-abc".to_owned(),
+        log_ml_dsa87_public_key: shard_pk,
+        c2sp_ed25519_public_key: None,
+        genesis_anchor: GenesisSnapshotAnchor {
+            tree_size: 12,
+            log_root: hex64('9'),
+            source_checkpoint: Some(SourceCheckpointAnchor {
+                log_id: KAT_LOG_NAME.to_owned(),
+                tree_size: 500,
+                log_root: hex64('8'),
+                break_glass_dr: false,
+            }),
+        },
+        witnesses: vec![PinnedWitnessKey {
+            witness_id: "shard-w1.tearleads.com/v1".to_owned(),
+            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+            public_key: shard_wit_pk.to_vec(),
+        }],
+        required_witnesses: 1,
+        max_colluding_faults: 0,
+    };
+
+    let mut org_shards = BTreeMap::new();
+    org_shards.insert("org-sharded".to_owned(), shard_log.clone());
+    let manifest = TransparencyTrustManifest {
+        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
+        tier: TransparencyDeploymentTier::Production,
+        global_log: global_log.clone(),
+        org_shards,
+    };
+    manifest.validate().unwrap();
+
+    assert_refused(
+        manifest.resolve_trusted_log("transparency.tearleads.com/v1/prod/unknown"),
+        KeyingVerificationCode::ObjectMismatch,
+    );
+
+    let pop_leaf = TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
+        user_id: "user-1".to_owned(),
+        root_signing_key_fingerprint: encode_lower_hex(&sha256_bytes(b"s")),
+        root_recovery_key_fingerprint: encode_lower_hex(&sha256_bytes(b"r")),
+        identity_bundle_fingerprint: encode_lower_hex(&sha256_bytes(b"b")),
+        statement_hash: encode_lower_hex(&sha256_bytes(b"h")),
+    });
+    assert_eq!(
+        manifest
+            .verify_leaf_log_binding(&global_log.log_id, &pop_leaf)
+            .unwrap()
+            .log_id,
+        global_log.log_id
+    );
+    assert_refused(
+        manifest.verify_leaf_log_binding(&shard_log.log_id, &pop_leaf),
+        KeyingVerificationCode::ObjectMismatch,
+    );
+
+    let mut sharded_manifest_leaf = manifest_leaf(
+        TransparencyManifestObjectKind::Document,
+        "doc-1",
+        1,
+        None,
+        '1',
+    );
+    if let TransparencyLeaf::AccessManifestHead(head) = &mut sharded_manifest_leaf {
+        head.organization_id = "org-sharded".to_owned();
+    }
+    assert_eq!(
+        manifest
+            .verify_leaf_log_binding(&shard_log.log_id, &sharded_manifest_leaf)
+            .unwrap()
+            .log_id,
+        shard_log.log_id
+    );
+    assert_refused(
+        manifest.verify_leaf_log_binding(&global_log.log_id, &sharded_manifest_leaf),
+        KeyingVerificationCode::ObjectMismatch,
+    );
+
+    let unsharded = manifest_leaf(
+        TransparencyManifestObjectKind::Document,
+        "doc-2",
+        1,
+        None,
+        '2',
+    );
+    assert_eq!(
+        manifest
+            .verify_leaf_log_binding(&global_log.log_id, &unsharded)
+            .unwrap()
+            .log_id,
+        global_log.log_id
+    );
+}
