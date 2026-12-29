@@ -35,9 +35,6 @@ service SliceViewModelService {
   // Transitions document-summary directory load loop (`documentSummaryDirectoryMachine.ts`).
   rpc TransitionDocumentSummaryDirectory(TransitionDocumentSummaryDirectoryRequest) returns (TransitionDocumentSummaryDirectoryResponse);
 
-  // Transitions scoped attribution read state (`attributionReadMachine.ts`).
-  rpc TransitionAttributionRead(TransitionAttributionReadRequest) returns (TransitionAttributionReadResponse);
-
   // Transitions contact address creation/patch state (`contactAddressCreationState.ts`).
   rpc TransitionContactAddressCreation(TransitionContactAddressCreationRequest) returns (TransitionContactAddressCreationResponse);
 
@@ -228,46 +225,6 @@ message TransitionDocumentSummaryDirectoryRequest {
 message TransitionDocumentSummaryDirectoryResponse {
   DocSummaryDirStatus status = 1;
   bool changed = 2;
-}
-
-enum AttributionReadStatus {
-  ATTRIBUTION_READ_STATUS_UNSPECIFIED = 0;
-  ATTRIBUTION_READ_STATUS_IDLE = 1;
-  ATTRIBUTION_READ_STATUS_LOADING = 2;
-  ATTRIBUTION_READ_STATUS_UNAVAILABLE = 3;
-  ATTRIBUTION_READ_STATUS_READY = 4;
-}
-
-enum AttributionReadEventKind {
-  ATTRIBUTION_READ_EVENT_KIND_UNSPECIFIED = 0;
-  ATTRIBUTION_READ_EVENT_KIND_REQUEST = 1;
-  ATTRIBUTION_READ_EVENT_KIND_FAILED = 2;
-  ATTRIBUTION_READ_EVENT_KIND_LOADED = 3;
-}
-
-enum AttributionPreviousSource {
-  ATTRIBUTION_PREVIOUS_SOURCE_UNSPECIFIED = 0;
-  ATTRIBUTION_PREVIOUS_SOURCE_NONE = 1;
-  ATTRIBUTION_PREVIOUS_SOURCE_STATE_RESULT = 2;
-  ATTRIBUTION_PREVIOUS_SOURCE_STATE_PREVIOUS = 3;
-}
-
-message TransitionAttributionReadRequest {
-  AttributionReadStatus status = 1;
-  bool current_prior_settled = 2;
-  AttributionReadEventKind event_kind = 3;
-  bool event_has_request = 4;
-  bool event_same_request = 5;
-  bool event_same_scope = 6;
-}
-
-message TransitionAttributionReadResponse {
-  AttributionReadStatus status = 1;
-  bool next_prior_settled = 2;
-  AttributionPreviousSource previous_source = 3;
-  bool use_event_request = 4;
-  bool use_event_result = 5;
-  bool changed = 6;
 }
 
 enum ContactAddressStatus {

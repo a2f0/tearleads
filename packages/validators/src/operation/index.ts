@@ -152,20 +152,6 @@ export {
   isGetDevicePairingStatusOperationResponse,
 } from "./devicePairing";
 export {
-  type DocumentAttributionPathParams,
-  DocumentAttributionPathParamsSchema,
-  type DocumentAttributionRangesQuery,
-  DocumentAttributionRangesQuerySchema,
-  type DocumentAttributionRequestHeaders,
-  DocumentAttributionRequestHeadersSchema,
-  documentAttributionWireHeaderKeys,
-  documentAttributionWireHeaderNames,
-  getDocumentAttributionOperation,
-  isGetDocumentAttributionOperationResponse,
-  isListDocumentAttributionRangesOperationResponse,
-  listDocumentAttributionRangesOperation,
-} from "./documentAttribution";
-export {
   createDocumentOperation,
   type DocumentMutationPathParams,
   DocumentMutationPathParamsSchema,

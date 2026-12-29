@@ -233,9 +233,6 @@ export {
   DocHistoryVerificationStatus,
 } from "./generated/tearleads/viewmodels/v1/slices_history_pb";
 export {
-  AttributionPreviousSource,
-  AttributionReadEventKind,
-  AttributionReadStatus,
   ContactAddressEventKind,
   ContactAddressStatus,
   DocSummaryDirEventKind,

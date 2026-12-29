@@ -17,7 +17,7 @@ that the runtime shell and engine workflows compose.
 - [`containers/`](containers/) holds shared container path-depth limit error
   contracts.
 - [`documents/`](documents/) holds pure document kinds, projector registry,
-  calendar/search projection normalization, edit attribution, env-file parsing,
+  calendar/search projection normalization, env-file parsing,
   and summary/row/attachment types.
 - [`keying/`](keying/) and [`keyingProjectionVerification/`](keyingProjectionVerification/)
   hold deterministic UUID derivation and projection cancellation error types.

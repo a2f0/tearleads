@@ -8,10 +8,9 @@ use tearleads_engine::crdt::decode_base64;
 #[cfg(test)]
 use tearleads_engine::editing::{DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND};
 use tearleads_engine::editing::{
-    DocumentAttributionInterval, DocumentBlameReport, DocumentFoundingUpdate,
-    DocumentHistoryChange, DocumentHistoryStop, DocumentHistoryView, DocumentHistoryViewer,
-    DocumentSessionManager, HistoryVersionEntry, IndexBackfillBatchResult,
-    MAX_BLAME_CHARACTER_COUNT, compute_document_blame_report,
+    DocumentBlameReport, DocumentFoundingUpdate, DocumentHistoryChange, DocumentHistoryStop,
+    DocumentHistoryView, DocumentHistoryViewer, DocumentSessionManager, HistoryVersionEntry,
+    IndexBackfillBatchResult, MAX_BLAME_CHARACTER_COUNT, compute_document_blame_report,
     read_local_founding_update_from_storage, run_index_backfill_batch_with_cursor,
 };
 #[cfg(test)]
@@ -33,13 +32,14 @@ use crate::commands_sessions_encode::{
 use crate::commands_sessions_parse::map_editing_error;
 #[cfg(test)]
 use crate::commands_sessions_parse::{
-    parse_attribution_segments, parse_commit_mode, parse_session_edit_with_attachments,
-    parse_string_map,
+    parse_commit_mode, parse_session_edit_with_attachments, parse_string_map,
 };
 #[cfg(test)]
 use crate::host_bridge::format_epoch_ms_iso;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-#[cfg(test)]
+use crate::proto_documents_attribution::{
+    read_runtime_document_attribution_spans, spans_to_attribution_intervals,
+};
 use crate::session_state::WasmEngineState;
 
 pub(crate) struct InspectHistoryCoreInput<'a> {
@@ -50,7 +50,6 @@ pub(crate) struct InspectHistoryCoreInput<'a> {
     pub(crate) include_diff: bool,
     pub(crate) include_founding: bool,
     pub(crate) include_blame: bool,
-    pub(crate) segments: Option<&'a [DocumentAttributionInterval]>,
 }
 
 pub(crate) struct InspectHistoryCoreOutput {
@@ -108,8 +107,16 @@ fn read_optional_founding_update_core<H: EngineHostCallbacks>(
 
 pub(crate) fn inspect_document_history_core<H: EngineHostCallbacks>(
     host: &H,
+    state: &WasmEngineState,
     input: &InspectHistoryCoreInput<'_>,
 ) -> Result<InspectHistoryCoreOutput, (&'static str, String)> {
+    let segments = if input.include_blame {
+        let spans =
+            read_runtime_document_attribution_spans(host, state, input.app_kind, input.local_id)?;
+        spans_to_attribution_intervals(&spans)
+    } else {
+        Vec::new()
+    };
     let mut storage = HostStoragePort::new(host);
     let mut viewer = open_inspect_viewer_bytes(
         &mut storage,
@@ -151,9 +158,8 @@ pub(crate) fn inspect_document_history_core<H: EngineHostCallbacks>(
         let doc = viewer
             .checkout_at(target_index)
             .map_err(|err| map_editing_error(&err))?;
-        let segs = input.segments.unwrap_or(&[]);
         Some(
-            compute_document_blame_report(doc, segs, MAX_BLAME_CHARACTER_COUNT)
+            compute_document_blame_report(doc, &segments, MAX_BLAME_CHARACTER_COUNT)
                 .map_err(|err| map_editing_error(&err))?,
         )
     } else {
@@ -173,14 +179,14 @@ pub(crate) fn inspect_document_history_core<H: EngineHostCallbacks>(
 #[cfg(test)]
 pub(crate) fn cmd_inspect_document_history<H: EngineHostCallbacks>(
     host: &H,
+    state: &WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let app_kind = opt_str(params, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND);
     let include_diff = opt_bool(params, "includeDiff", true)?;
     let include_founding = opt_bool(params, "includeFoundingUpdate", false)?;
-    let segments = parse_attribution_segments(params)?;
-    let include_blame = opt_bool(params, "includeBlame", segments.is_some())?;
+    let include_blame = opt_bool(params, "includeBlame", false)?;
     let decoded_snapshot = match params.get("snapshotBase64") {
         None | Some(Value::Null) => None,
         Some(raw) => {
@@ -201,6 +207,7 @@ pub(crate) fn cmd_inspect_document_history<H: EngineHostCallbacks>(
     let stop_index = crate::commands_projection::parse_opt_stop_index(params)?;
     let out = inspect_document_history_core(
         host,
+        state,
         &InspectHistoryCoreInput {
             local_id,
             app_kind,
@@ -209,7 +216,6 @@ pub(crate) fn cmd_inspect_document_history<H: EngineHostCallbacks>(
             include_diff,
             include_founding,
             include_blame,
-            segments: segments.as_deref(),
         },
     )?;
     let stops: Vec<Value> = out.stops.iter().map(encode_history_stop).collect();

@@ -1,9 +1,5 @@
 //! Structured field-level, row-level, and per-character text-span writer
 //! attribution/blame algorithms across all 26 Tearleads document kinds.
-//!
-//! Mirrors `packages/client-sdk/src/data/documents/editAttribution.ts`,
-//! `editAttributionBlame.ts`, `documentCharacterBlame.ts`, and
-//! `documentFieldBlame.ts`.
 
 use loro::cursor::Side;
 use loro::{LoroDoc, PeerID};

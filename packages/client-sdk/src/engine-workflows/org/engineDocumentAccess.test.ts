@@ -61,9 +61,7 @@ describe("runEngineReadDocumentAccess", () => {
     if (result.status !== "read") throw new Error("expected read");
     const remote = buildVerifiedDocumentInfoRemoteDetails({
       access: result,
-      attribution: null,
     });
-    expect(remote.attributionStatus).toBe("unavailable");
     expect(remote.activeAttachmentBindings).toEqual([BINDING]);
     expect(remote.authorizingContainerPaths).toEqual([PATH]);
     expect(remote.contentKeyEpoch).toBe(3);

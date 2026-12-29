@@ -152,7 +152,6 @@ function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
         linkedContainerIdsByDocumentId={model.linkedContainerIdsByDocumentId}
         loadBlobInfo={model.loadBlobInfo}
         loadContainerInfo={model.loadContainerInfo}
-        loadDocumentAttributionRanges={model.loadDocumentAttributionRanges}
         loadDocumentInfo={model.loadDocumentInfo}
         loadDocumentSummary={model.loadDocumentSummary}
         logError={appData.util.logError}

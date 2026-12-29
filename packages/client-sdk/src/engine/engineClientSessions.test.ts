@@ -236,7 +236,6 @@ describe("EngineClient session, history, backfill, syncInstallCredentials, and d
         id: 5,
         method: "inspectDocumentHistory",
         params: {
-          attributionSegments: [{ peerId: "1" }],
           includeBlame: true,
           localId: "doc-1",
           stopIndex: -1,

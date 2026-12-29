@@ -52,10 +52,6 @@ import {
   getDevicePairingStatusOperation,
 } from "./devicePairing";
 import {
-  getDocumentAttributionOperation,
-  listDocumentAttributionRangesOperation,
-} from "./documentAttribution";
-import {
   createDocumentOperation,
   getDocumentPurgeProofOperation,
   linkDocumentOperation,
@@ -206,8 +202,6 @@ export const protocolOperations: readonly [
   typeof listRecoverableDocumentAttachmentsOperation,
   typeof getRecoverableDocumentAttachmentDownloadOperation,
   typeof getRecoverableDocumentAttachmentBytesOperation,
-  typeof getDocumentAttributionOperation,
-  typeof listDocumentAttributionRangesOperation,
   typeof createDocumentOperation,
   typeof getDocumentPurgeProofOperation,
   typeof linkDocumentOperation,
@@ -319,8 +313,6 @@ export const protocolOperations: readonly [
   listRecoverableDocumentAttachmentsOperation,
   getRecoverableDocumentAttachmentDownloadOperation,
   getRecoverableDocumentAttachmentBytesOperation,
-  getDocumentAttributionOperation,
-  listDocumentAttributionRangesOperation,
   createDocumentOperation,
   getDocumentPurgeProofOperation,
   linkDocumentOperation,

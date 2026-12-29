@@ -56,13 +56,16 @@ export interface AppDocumentContextValue extends DocumentContextValue {
    * `EngineProvider` has an open `EngineClient`, or `null` in legacy mode.
    */
   readonly engineSlice: EngineSliceView<"document-session"> | null;
+  /** Local SQLite document ID backing the mounted session, when known. */
+  readonly localId: string | null;
   /** What the server has of the document. */
   readonly serverCopy: ServerCopy;
 }
 
 export const DocumentContext = createContext<DocumentStore | null>(null);
-const DocumentEngineSliceContext =
+export const DocumentEngineSliceContext =
   createContext<EngineSliceView<"document-session"> | null>(null);
+const DocumentLocalIdContext = createContext<string | null>(null);
 // Stable across ordinary snapshots, replaced for database/account/key changes.
 export const DocumentWriteScopeContext = createContext<object | null>(null);
 
@@ -330,20 +333,22 @@ function DocumentsProviderSession({
 
   return (
     <DocumentContext.Provider value={store}>
-      <DocumentEngineSliceContext.Provider value={engineSlice}>
-        <DocumentWriteScopeContext.Provider value={writeScope}>
-          <DocumentReadOnlyContext.Provider value={readOnly}>
-            <DocumentNotices onReopen={onReopen} store={store} />
-            {historyView === null ? (
-              children
-            ) : (
-              <PastDocumentVersion view={historyView}>
-                {children}
-              </PastDocumentVersion>
-            )}
-          </DocumentReadOnlyContext.Provider>
-        </DocumentWriteScopeContext.Provider>
-      </DocumentEngineSliceContext.Provider>
+      <DocumentLocalIdContext.Provider value={localId}>
+        <DocumentEngineSliceContext.Provider value={engineSlice}>
+          <DocumentWriteScopeContext.Provider value={writeScope}>
+            <DocumentReadOnlyContext.Provider value={readOnly}>
+              <DocumentNotices onReopen={onReopen} store={store} />
+              {historyView === null ? (
+                children
+              ) : (
+                <PastDocumentVersion view={historyView}>
+                  {children}
+                </PastDocumentVersion>
+              )}
+            </DocumentReadOnlyContext.Provider>
+          </DocumentWriteScopeContext.Provider>
+        </DocumentEngineSliceContext.Provider>
+      </DocumentLocalIdContext.Provider>
     </DocumentContext.Provider>
   );
 }
@@ -411,6 +416,7 @@ export function useDocument(): AppDocumentContextValue {
 
   const snapshot = useTearleadsExternalStoreSnapshot(store);
   const engineSlice = useContext(DocumentEngineSliceContext);
+  const localId = useContext(DocumentLocalIdContext);
   const readOnly = useContext(DocumentReadOnlyContext);
   const engineBacked = isEngineDocumentStore(store);
   const effectiveSnapshot = useMemo(
@@ -430,8 +436,9 @@ export function useDocument(): AppDocumentContextValue {
       canAttach: effectiveSnapshot.canAttach && !readOnly,
       canWrite: effectiveSnapshot.canWrite && !readOnly,
       engineSlice,
+      localId,
       serverCopy: serverCopyOf(snapshot),
     }),
-    [effectiveSnapshot, engineSlice, readOnly, snapshot, store],
+    [effectiveSnapshot, engineSlice, localId, readOnly, snapshot, store],
   );
 }

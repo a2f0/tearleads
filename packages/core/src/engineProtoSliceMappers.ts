@@ -5,7 +5,11 @@ import {
   mapDocumentHistoryItem,
   mapReadDocumentResponse,
 } from "./engineProtoDocumentMappers";
-import { mapDocumentSummary } from "./engineProtoDocumentShared";
+import {
+  mapDocumentSummary,
+  mapPeerWriters,
+  mapVerifiedAttributionSpan,
+} from "./engineProtoDocumentShared";
 import {
   mapLocalIntent,
   mapLocalSyncNotice,
@@ -228,6 +232,7 @@ const SLICE_RESPONSE_MAPPERS: {
       revision,
       slice: "document-history",
       state: {
+        attributionSpans: v.attributionSpans.map(mapVerifiedAttributionSpan),
         localId: v.localId ?? null,
         updates: v.updates.map(mapDocumentHistoryItem),
       },
@@ -242,9 +247,11 @@ const SLICE_RESPONSE_MAPPERS: {
       revision,
       slice: "document-session",
       state: {
+        attributionSpans: v.attributionSpans.map(mapVerifiedAttributionSpan),
         containerIds: [...v.containerIds],
         document: v.document ? mapReadDocumentResponse(v.document) : null,
         localId: v.localId ?? null,
+        peerWriters: mapPeerWriters(v.peerWriters),
       },
     };
   },

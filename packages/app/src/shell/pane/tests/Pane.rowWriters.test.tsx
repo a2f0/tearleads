@@ -1,12 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { rotateRuntimePeerSeed } from "@tearleads/client-sdk";
-import {
-  act,
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   DUAL_PANE_TEST_TIMEOUT_MS,
   interact,
@@ -155,7 +149,7 @@ const isContentSync = (url: string) =>
   /\/documents\/[^/]+\/sync$/u.test(new URL(url).pathname);
 
 const isAttributionRead = (url: string) =>
-  new URL(url).pathname.endsWith("/attribution");
+  new URL(url).pathname.includes("/attribution");
 
 const attributionReads = () =>
   listProxiedApiRequests().filter(({ url }) => isAttributionRead(url)).length;
@@ -166,97 +160,40 @@ const shownWriters = () =>
   );
 
 test(
-  "an address says who wrote it once it is sent, and never doubts it meanwhile",
+  "an address names its local writer immediately before upload, settles after push-ack, and makes zero HTTP attribution calls",
   async () => {
     let upload: PromiseWithResolvers<void> | null = null;
-    let hidesSignatures = false;
     useTestApiAppHandlers({
       holdRequest: ({ url }) =>
         isContentSync(url) ? upload?.promise : undefined,
-      rewriteResponse: async ({ url }, response) => {
-        if (!hidesSignatures || !isAttributionRead(url)) return response;
-        const headers = new Headers(response.headers);
-        headers.delete("content-length");
-        return Response.json(
-          { ...(await response.json()), segments: [] },
-          { headers },
-        );
-      },
     });
     const contacts = await openMiniApp(await renderRestartedPane(), "Contacts");
     const notes = watchForNote();
 
-    // The server has the contact, and does not get the address yet.
+    // The server has the contact, and does not get the address yet. Rust's
+    // local_uncommitted overlay credits the signed-in user immediately.
     await click(contacts, "You");
     upload = Promise.withResolvers<void>();
     endings.push(upload.resolve);
     await addHome(contacts);
-    await waitFor(() => expect(attributionReads()).toBe(1), WAIT_OPTIONS);
-    await act(() => Bun.sleep(100));
-    expect(shownWriters()).toEqual(["", ""]);
-    upload.resolve();
-    upload = null;
     await waitFor(
       () => expect(shownWriters()).toEqual([" by you", " by you"]),
       WAIT_OPTIONS,
     );
+    expect(attributionReads()).toBe(0);
+
+    // Releasing the upload promotes the ledger spans from local_uncommitted
+    // to direct verified spans without any HTTP attribution round trip.
+    upload.resolve();
+    upload = null;
+    await waitForPaneRuntimeToSettle();
+    expect(shownWriters()).toEqual([" by you", " by you"]);
 
     await moveHome(contacts, "99 Queen Street");
     await waitForPaneRuntimeToSettle();
     expect(shownWriters()).toEqual([" by you", " by you"]);
     expect(notes).toEqual([]);
-
-    // One read for the open attribution, and one for each edit.
-    expect(attributionReads()).toBe(3);
-
-    // The watch works: the server now denies that it has any signature.
-    hidesSignatures = true;
-    await moveHome(contacts, "7 Lake Road");
-    await waitFor(
-      () => expect(shownWriters()).toEqual([NOT_VERIFIED, NOT_VERIFIED]),
-      WAIT_OPTIONS,
-    );
-    expect(notes).not.toEqual([]);
-  },
-  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-);
-
-test(
-  "an answer from before an upload does not doubt what was uploaded",
-  async () => {
-    let upload: PromiseWithResolvers<void> | null = null;
-    const slowAnswer = Promise.withResolvers<void>();
-    let reads = 0;
-    useTestApiAppHandlers({
-      holdRequest: ({ url }) =>
-        isContentSync(url) ? upload?.promise : undefined,
-      rewriteResponse: async ({ url }, response) => {
-        if (isAttributionRead(url)) {
-          reads += 1;
-          if (reads === 1) await slowAnswer.promise;
-        }
-        return response;
-      },
-    });
-    const contacts = await openMiniApp(await renderRestartedPane(), "Contacts");
-    const notes = watchForNote();
-    await click(contacts, "You");
-    upload = Promise.withResolvers<void>();
-    endings.push(upload.resolve, slowAnswer.resolve);
-    await addHome(contacts);
-    await waitFor(() => expect(reads).toBe(1), WAIT_OPTIONS);
-    expect(shownWriters()).toEqual(["", ""]);
-    upload.resolve();
-    upload = null;
-    // The read after the upload does not wait for the one from before.
-    await waitFor(
-      () => expect(shownWriters()).toEqual([" by you", " by you"]),
-      WAIT_OPTIONS,
-    );
-    slowAnswer.resolve();
-    await act(() => Bun.sleep(100));
-    expect(shownWriters()).toEqual([" by you", " by you"]);
-    expect(notes).toEqual([]);
+    expect(attributionReads()).toBe(0);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );

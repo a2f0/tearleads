@@ -2,10 +2,7 @@ import { expect, test } from "bun:test";
 import { wrapDekForRecipients } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { TestUser } from "@tearleads/test-utils";
-import {
-  isDocumentEditAttributionResponse,
-  isPrincipalPolicyBundleResponse,
-} from "@tearleads/validators/response";
+import { isPrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { listContainerDocumentPage } from "../../test/helpers/containerDocumentLaneQuery";
 import { postJson } from "../../test/helpers/containerMutationRoutes";
@@ -92,7 +89,7 @@ async function getAuthorizedJson(
 }
 
 for (const grantKind of ["direct user", "rotated group"] as const) {
-  test(`a cold reader can discover, sync, and attribute a document through a ${grantKind} grant`, async () => {
+  test(`a cold reader can discover and sync a document with signed write headers through a ${grantKind} grant`, async () => {
     const owner = await registeredUser();
     const reader = await registeredUser();
     const root = await recoverRegisteredRootKek({
@@ -204,21 +201,12 @@ for (const grantKind of ["direct user", "rotated group"] as const) {
     expect(synced.updates.map((update) => update.id)).toContain(
       pushed.updateId,
     );
-
-    const attribution = await getAuthorizedJson(
-      `/documents/${created.documentId}/attribution`,
-      reader.token,
+    const syncedUpdate = synced.updates.find(
+      (update) => update.id === pushed.updateId,
     );
-    invariant(
-      isDocumentEditAttributionResponse(attribution),
-      "expected document attribution",
-    );
-    expect(attribution.segments).toEqual([
-      expect.objectContaining({
-        authorityKind: "direct",
-        writerKeyFingerprint: owner.fingerprint,
-        writerUserId: owner.userId,
-      }),
-    ]);
+    expect(syncedUpdate?.authorFingerprint).toBe(owner.fingerprint);
+    expect(syncedUpdate?.writeHeader).toMatchObject({
+      writerUserId: owner.userId,
+    });
   }, 20_000);
 }

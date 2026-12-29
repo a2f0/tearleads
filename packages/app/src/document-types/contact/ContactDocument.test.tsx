@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   createDomainScope,
   type DocumentStore,
-  type Tearleads,
+  type EngineSliceView,
 } from "@tearleads/client-sdk";
 import {
   useWindowTitleBarActions,
@@ -26,6 +26,7 @@ import { LogProvider } from "../../providers/logging/LogProvider";
 import * as Runtime from "../../providers/sdk/TearleadsProvider";
 import {
   DocumentContext,
+  DocumentEngineSliceContext,
   DocumentReadOnlyContext,
 } from "../../stores/documents/DocumentsProvider";
 import { ATTACH_FAILED_LABEL } from "../shared/AttachmentPreviewNotice";
@@ -66,30 +67,34 @@ function setupRuntime() {
   const runtimeSpy = spyOn(Runtime, "useTearleadsRuntime").mockReturnValue(
     runtime as unknown as Runtime.RuntimeSnapshot,
   );
-  const sdkSpy = spyOn(Runtime, "useTearleads").mockReturnValue({
-    containerContents: { loadDocumentEditAttribution: async () => null },
-  } as unknown as Tearleads);
-  restorers.push(
-    () => runtimeSpy.mockRestore(),
-    () => sdkSpy.mockRestore(),
-  );
-  return { runtime, sdkSpy };
+  restorers.push(() => runtimeSpy.mockRestore());
+  return { runtime };
 }
 
 // `viewing` opens the document in read mode beside its toolbar edit toggle.
-function documentTree(store: DocumentStore, readOnly = false, viewing = false) {
+function documentTree(
+  store: DocumentStore,
+  readOnly = false,
+  viewing = false,
+  engineSlice: EngineSliceView<"document-session"> | null = null,
+) {
   return (
     <AppHostConfigProvider value={hostConfig}>
       <WindowMenuProvider>
         <DocumentContext.Provider value={store}>
-          <DocumentReadOnlyContext.Provider value={readOnly}>
-            <LogProvider>
-              {viewing ? <ToolbarProbe /> : null}
-              <DocumentRowPlace>
-                <ContactDocument initialEditing={!viewing} localId="contact" />
-              </DocumentRowPlace>
-            </LogProvider>
-          </DocumentReadOnlyContext.Provider>
+          <DocumentEngineSliceContext.Provider value={engineSlice}>
+            <DocumentReadOnlyContext.Provider value={readOnly}>
+              <LogProvider>
+                {viewing ? <ToolbarProbe /> : null}
+                <DocumentRowPlace>
+                  <ContactDocument
+                    initialEditing={!viewing}
+                    localId="contact"
+                  />
+                </DocumentRowPlace>
+              </LogProvider>
+            </DocumentReadOnlyContext.Provider>
+          </DocumentEngineSliceContext.Provider>
         </DocumentContext.Provider>
       </WindowMenuProvider>
     </AppHostConfigProvider>
@@ -365,28 +370,10 @@ test.each(["draft", "saving"] as const)(
   },
 );
 
-test("Explorer resolves address attribution from signed uploader segments", async () => {
+test("Explorer resolves address attribution from Rust document-session slice peerWriters", async () => {
   const context = setupRuntime();
   context.runtime.auth.isAuthenticated = true;
   context.runtime.state.online = true;
-  context.sdkSpy.mockReturnValue({
-    containerContents: {
-      loadDocumentEditAttribution: async () => ({
-        documentId: "contact-1",
-        attributionRevision: 1,
-        segments: [
-          {
-            authorityKind: "direct",
-            peerId: "7",
-            startCounter: 0,
-            endCounter: 5,
-            writerUserId: "uploader",
-            writerKeyFingerprint: "fingerprint",
-          },
-        ],
-      }),
-    },
-  } as unknown as Tearleads);
   const fixture = documentFixture();
   fixture.publish({
     rows: [
@@ -395,7 +382,7 @@ test("Explorer resolves address attribution from signed uploader segments", asyn
           recordType: "postalAddress",
           street: "Explorer street",
         }),
-        // No signed segment covers peer 9, and only the row itself names a writer.
+        // No verified peer entry covers peer 9, and only the row itself names a writer.
         fieldEditors: { locality: "9", street: "7" },
         createdAt: "2026-01-01T10:00:00Z",
         createdByPeer: "7",
@@ -404,7 +391,22 @@ test("Explorer resolves address attribution from signed uploader segments", asyn
       },
     ],
   });
-  const view = render(documentTree(fixture.store));
+  const engineSlice: EngineSliceView<"document-session"> = {
+    error: null,
+    revision: 1,
+    slice: "document-session",
+    state: {
+      attributionSpans: [],
+      containerIds: [],
+      document: null,
+      localId: "contact",
+      peerWriters: {
+        "7": { writerKeyFingerprint: "fingerprint", writerUserId: "uploader" },
+      },
+    },
+    status: "ready",
+  };
+  const view = render(documentTree(fixture.store, false, false, engineSlice));
   fireEvent.click(view.getByRole("button", { name: "Details / attribution" }));
   const detail = within(
     view.getByRole("region", { name: "Address — attribution" }),
@@ -440,12 +442,11 @@ test.each(["trash", "permission", "hydration"] as const)(
     expect(fixture.methods.updateRowFields).not.toHaveBeenCalled();
     expect(fixture.methods.addRow).not.toHaveBeenCalled();
     expect(fixture.methods.removeRow).not.toHaveBeenCalled();
-    expect(
-      (view.getByLabelText("Street address") as HTMLInputElement).value,
-    ).toBe("Preserved");
-    expect(
-      (view.getByLabelText("Street address") as HTMLInputElement).disabled,
-    ).toBe(true);
+    const streetInput = view.getByLabelText(
+      "Street address",
+    ) as HTMLInputElement;
+    expect(streetInput.value).toBe("Preserved");
+    expect(streetInput.disabled).toBe(true);
   },
 );
 

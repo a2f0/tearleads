@@ -1,7 +1,6 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { toOptionalBigInt } from "./engineProtoBackupMethods";
 import {
-  encodeAttributionIntervals,
   encodeNullableStringMap,
   encodeWellFormedStringMap,
   mapBlameReport,
@@ -419,16 +418,11 @@ function mapFoundingUpdate(
 export function buildInspectDocumentHistoryRequest(
   params: EngineInspectDocumentHistoryInput,
 ) {
-  const includeBlame =
-    params.includeBlame !== undefined
-      ? params.includeBlame
-      : params.attributionSegments !== undefined
-        ? true
-        : undefined;
   return {
     ...(params.appKind !== undefined ? { appKind: params.appKind } : {}),
-    attributionSegments: encodeAttributionIntervals(params.attributionSegments),
-    ...(includeBlame !== undefined ? { includeBlame } : {}),
+    ...(params.includeBlame !== undefined
+      ? { includeBlame: params.includeBlame }
+      : {}),
     includeDiff: params.includeDiff ?? true,
     includeFoundingUpdate: params.includeFoundingUpdate === true,
     localId: params.localId,

@@ -233,7 +233,7 @@ describe("route app request cost", () => {
     const app = createRouteApp({}, { corsOrigins: "*", requestCostLog: true });
 
     const refused = await app.request(
-      "/documents/document-secret-5e1b/attribution",
+      "/documents/document-secret-5e1b/dek-log",
     );
     const unmatched = await app.request("/missing/missing-secret-22d0");
 
@@ -243,7 +243,7 @@ describe("route app request cost", () => {
     expect(costLines()).toMatchObject([
       {
         method: "GET",
-        route: "/documents/{documentId}/attribution",
+        route: "/documents/{documentId}/dek-log",
         status: 401,
       },
       { method: "GET", route: "unmatched", status: 404 },

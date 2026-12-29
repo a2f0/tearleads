@@ -1,4 +1,12 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import type {
+  DocumentSnapshot,
+  DocumentStore,
+  DocumentVerifiedAttributionSpan,
+  EngineSliceView,
+} from "@tearleads/client-sdk";
+import { cleanup, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { versionOf } from "../../../test/helpers/attributionReads";
 import {
   provenWriter,
@@ -6,127 +14,215 @@ import {
   UNPROVEN_WRITER,
 } from "../../../test/helpers/rowWriters";
 import {
+  DocumentContext,
+  DocumentEngineSliceContext,
+} from "./DocumentsProvider";
+import { serverCopyOf } from "./serverCopy";
+import {
   createRowWriterResolver,
   createUnsentRowWriterResolver,
-  selectAttributionAnswer,
+  type DocumentPeerWriters,
+  useDocumentAttributionSpans,
+  useDocumentRowWriters,
+  useRowWritersForDocument,
 } from "./useDocumentRowWriters";
+import * as SessionSlice from "./useDocumentSessionEngineSlice";
 
-function segment(
-  peerId: string,
-  writerUserId: string,
-  writerKeyFingerprint: string,
-) {
+const restorers: Array<() => void> = [];
+afterEach(() => {
+  cleanup();
+  for (const restore of restorers.splice(0)) restore();
+});
+
+const ALICE_WRITERS: DocumentPeerWriters = {
+  "7": {
+    writerKeyFingerprint: "fp-alice",
+    writerUserId: "user-alice",
+  },
+};
+
+const ALICE_SPAN: DocumentVerifiedAttributionSpan = {
+  authorityKind: "direct",
+  endCounter: 5,
+  peerId: "7",
+  receiveOrder: 1,
+  serverCreatedAt: "2026-04-10T10:00:01Z",
+  signedAt: "2026-04-10T10:00:00Z",
+  startCounter: 0,
+  transparencyLeafIndex: null,
+  transparencyLogId: null,
+  transparencyTreeSize: null,
+  updateId: "upd-1",
+  writerDeviceId: "dev-alice",
+  writerKeyFingerprint: "fp-alice",
+  writerUserId: "user-alice",
+};
+
+function readySessionSlice(
+  peerWriters: DocumentPeerWriters,
+  attributionSpans: ReadonlyArray<DocumentVerifiedAttributionSpan> = [
+    ALICE_SPAN,
+  ],
+): EngineSliceView<"document-session"> {
   return {
-    peerId,
-    startCounter: 0,
-    endCounter: 5,
-    writerUserId,
-    writerKeyFingerprint,
-    authorityKind: "direct" as const,
+    error: null,
+    revision: 1,
+    slice: "document-session",
+    state: {
+      attributionSpans,
+      containerIds: [],
+      document: null,
+      localId: "doc-local-1",
+      peerWriters,
+    },
+    status: "ready",
   };
 }
 
-const ALICE_AT_7 = [segment("7", "user-alice", "fp-alice")];
-const NO_SIGNATURES: typeof ALICE_AT_7 = [];
-const BOB_LATER_AT_7 = {
-  ...segment("7", "user-bob", "fp-bob"),
-  startCounter: 5,
-  endCounter: 9,
+const LOADING_SLICE: EngineSliceView<"document-session"> = {
+  error: null,
+  revision: null,
+  slice: "document-session",
+  state: null,
+  status: "loading",
 };
-const TWO_SIGNERS_AT_7 = [...ALICE_AT_7, BOB_LATER_AT_7];
 
-const response = (segments: typeof ALICE_AT_7) => ({
-  attributionRevision: 1,
-  documentId: "doc-1",
-  segments,
-});
-const VERSION = versionOf(["7", 9], ["9", 2]);
-/** The answer for `version`, or an early one if that is null. */
-const answerOf = (segments: typeof ALICE_AT_7, version: string | null) =>
-  selectAttributionAnswer(response(segments), version);
-
-test("an answer for a version has only what lies within it", () => {
-  const ahead = [...TWO_SIGNERS_AT_7, segment("8", "user-bob", "fp-bob")];
-  const select = (version: string) => answerOf(ahead, version)?.segments;
-
-  expect(select(versionOf(["7", 5]))).toEqual(ALICE_AT_7);
-  expect(select(versionOf(["7", 6]))).toEqual(TWO_SIGNERS_AT_7);
-  expect(select(versionOf(["7", 9], ["8", 1]))).toEqual(ahead);
-  expect(select(versionOf())).toEqual([]);
+test("resolves a peer to its Rust-verified writer regardless of claimed row name", () => {
+  for (const isComplete of [true, false]) {
+    const resolve = createRowWriterResolver(ALICE_WRITERS, isComplete);
+    expect(resolve("7")).toEqual(provenWriter("user-alice"));
+    expect(resolve("7", "user-bob")).toEqual(provenWriter("user-alice"));
+  }
 });
 
-test("an early answer has all that the server had, and no version", () => {
-  expect(answerOf(TWO_SIGNERS_AT_7, null)).toEqual({
-    kind: "early",
-    segments: TWO_SIGNERS_AT_7,
-  });
-});
-
-test.each([VERSION, null])(
-  "a cut-off response is no answer for %p",
-  (version) => {
-    // A truncated list can drop a peer's conflicting segment and mis-resolve it,
-    // so it must not be trusted.
-    const cutOff = { ...response(ALICE_AT_7), truncated: true };
-    expect(selectAttributionAnswer(cutOff, version)).toBeNull();
-    expect(selectAttributionAnswer(null, version)).toBeNull();
+test.each([
+  { peer: "9", writers: ALICE_WRITERS, why: "a peer without a signature" },
+  { peer: null, writers: ALICE_WRITERS, why: "a row without a peer" },
+  {
+    peer: "7",
+    writers: {},
+    why: "a document without unambiguous peer writers",
   },
-);
-
-test.each([
-  { answer: answerOf(ALICE_AT_7, VERSION), version: VERSION },
-  { answer: answerOf(ALICE_AT_7, VERSION), version: null },
-  { answer: answerOf(ALICE_AT_7, null), version: null },
-  { answer: answerOf(ALICE_AT_7, null), version: VERSION },
-])("resolves a peer to its server-verified writer with %o", (read) => {
-  const resolve = createRowWriterResolver(read.answer, read.version);
-
-  expect(resolve("7")).toEqual(provenWriter("user-alice"));
-  // The name in the row does not matter.
-  expect(resolve("7", "user-bob")).toEqual(provenWriter("user-alice"));
-});
-
-test.each([
-  { peer: "9", segments: ALICE_AT_7, why: "a peer without a signature" },
-  { peer: null, segments: ALICE_AT_7, why: "a row without a peer" },
-  { peer: "7", segments: TWO_SIGNERS_AT_7, why: "a peer with two signers" },
-  { peer: "7", segments: NO_SIGNATURES, why: "a document without signatures" },
 ])(
-  "$why is unproven only by the answer for the version of the complete copy",
-  ({ peer, segments }) => {
-    const answer = answerOf(segments, VERSION);
-    // The same version, written in another order.
-    const same = versionOf(["9", 2], ["7", 9]);
-    const complete = createRowWriterResolver(answer, same);
-    expect(complete(peer)).toEqual(UNPROVEN_WRITER);
-    // Nor does the name in the row stand in for a signature.
-    expect(complete(peer, "user-alice")).toEqual(UNPROVEN_WRITER);
+  "$why is unproven only when the local copy is synced",
+  ({ peer, writers }) => {
+    const synced = createRowWriterResolver(writers, true);
+    expect(synced(peer)).toEqual(UNPROVEN_WRITER);
+    expect(synced(peer, "user-alice")).toEqual(UNPROVEN_WRITER);
 
-    const early = answerOf(segments, null);
-    for (const unsettled of [
-      createRowWriterResolver(answer, null),
-      createRowWriterResolver(answer, versionOf(["7", 9], ["9", 3])),
-      createRowWriterResolver(early, VERSION),
-      createRowWriterResolver(early, null),
-      createRowWriterResolver(null, VERSION),
-    ]) {
-      expect(unsettled(peer, "user-alice")).toEqual(UNKNOWN_WRITER);
-    }
+    const syncing = createRowWriterResolver(writers, false);
+    expect(syncing(peer, "user-alice")).toEqual(UNKNOWN_WRITER);
+
+    const loading = createRowWriterResolver(null, true);
+    expect(loading(peer, "user-alice")).toEqual(UNKNOWN_WRITER);
   },
 );
 
-test("an unsent document proves only the rows of the account that reads it", () => {
-  const resolve = createUnsentRowWriterResolver("user-alice");
+test("an unsent document prefers Rust local_uncommitted peer attribution and falls back to the reader", () => {
+  const withRustPeer = createUnsentRowWriterResolver("user-alice", {
+    "7": { writerKeyFingerprint: "fp-alice", writerUserId: "user-alice" },
+  });
+  expect(withRustPeer("7", "user-bob")).toEqual(provenWriter("user-alice"));
+  expect(withRustPeer("9", "user-alice")).toEqual(provenWriter("user-alice"));
+  expect(withRustPeer("9", "user-bob")).toEqual(UNKNOWN_WRITER);
 
-  expect(resolve("7", "user-alice")).toEqual(provenWriter("user-alice"));
-  expect(resolve("7", "user-bob")).toEqual(UNKNOWN_WRITER);
-  expect(resolve("7", "")).toEqual(UNKNOWN_WRITER);
-  expect(resolve("7")).toEqual(UNKNOWN_WRITER);
+  const signedOut = createUnsentRowWriterResolver(null);
+  expect(signedOut("7", "user-alice")).toEqual(UNKNOWN_WRITER);
+  expect(signedOut("7", "")).toEqual(UNKNOWN_WRITER);
 });
 
-test("an unsent document proves no name while nobody is signed in", () => {
-  const resolve = createUnsentRowWriterResolver(null);
+test("useDocumentRowWriters and useDocumentAttributionSpans read directly from the Rust document-session slice", () => {
+  const snapshot: Partial<DocumentSnapshot> = {
+    currentAuthorId: "user-alice",
+    documentId: "srv-doc-1",
+    hasPendingLocalWrites: false,
+    ready: true,
+    syncing: false,
+    versionVector: versionOf(["7", 5]),
+  };
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => undefined,
+  } as unknown as DocumentStore;
 
-  expect(resolve("7", "user-alice")).toEqual(UNKNOWN_WRITER);
-  expect(resolve("7", "")).toEqual(UNKNOWN_WRITER);
+  const wrapper =
+    (slice: EngineSliceView<"document-session">) =>
+    ({ children }: { children: ReactNode }) =>
+      createElement(
+        DocumentContext.Provider,
+        { value: store },
+        createElement(
+          DocumentEngineSliceContext.Provider,
+          { value: slice },
+          children,
+        ),
+      );
+
+  const loadingView = renderHook(
+    () => ({
+      resolve: useDocumentRowWriters(true),
+      spans: useDocumentAttributionSpans(true),
+    }),
+    { wrapper: wrapper(LOADING_SLICE) },
+  );
+  expect(loadingView.result.current.resolve("7")).toEqual(UNKNOWN_WRITER);
+  expect(loadingView.result.current.spans).toBeNull();
+  loadingView.unmount();
+
+  const readyView = renderHook(
+    () => ({
+      resolve: useDocumentRowWriters(true),
+      spans: useDocumentAttributionSpans(true),
+    }),
+    { wrapper: wrapper(readySessionSlice(ALICE_WRITERS)) },
+  );
+  expect(readyView.result.current.resolve("7")).toEqual(
+    provenWriter("user-alice"),
+  );
+  expect(readyView.result.current.resolve("9")).toEqual(UNPROVEN_WRITER);
+  expect(readyView.result.current.spans).toEqual([ALICE_SPAN]);
+});
+
+test("useRowWritersForDocument subscribes to the Rust slice for Contacts without DocumentProvider", () => {
+  const requestedIds: Array<string | null | undefined> = [];
+  const spy = spyOn(
+    SessionSlice,
+    "useDocumentSessionEngineSlice",
+  ).mockImplementation((localId) => {
+    requestedIds.push(localId);
+    return localId ? readySessionSlice(ALICE_WRITERS) : null;
+  });
+  restorers.push(() => spy.mockRestore());
+
+  const serverCopy = serverCopyOf({
+    documentId: "srv-doc-1",
+    hasPendingLocalWrites: false,
+    ready: true,
+    syncing: false,
+    versionVector: versionOf(["7", 5]),
+  });
+
+  const disabled = renderHook(() =>
+    useRowWritersForDocument({
+      currentAuthorId: "user-alice",
+      enabled: false,
+      localId: "contact-1",
+      serverCopy,
+    }),
+  );
+  expect(disabled.result.current("7")).toEqual(UNKNOWN_WRITER);
+  expect(requestedIds.at(-1)).toBeNull();
+  disabled.unmount();
+
+  const enabled = renderHook(() =>
+    useRowWritersForDocument({
+      currentAuthorId: "user-alice",
+      enabled: true,
+      localId: "contact-1",
+      serverCopy,
+    }),
+  );
+  expect(requestedIds.at(-1)).toBe("contact-1");
+  expect(enabled.result.current("7")).toEqual(provenWriter("user-alice"));
+  expect(enabled.result.current("9")).toEqual(UNPROVEN_WRITER);
 });

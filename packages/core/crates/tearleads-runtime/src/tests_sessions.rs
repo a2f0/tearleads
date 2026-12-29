@@ -1,5 +1,10 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
+use tearleads_client::repos::document_attribution::{
+    AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
+    TransparencyProofCoords, replace_document_verified_attribution,
+};
+use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 
 use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
@@ -105,6 +110,35 @@ fn wasm_session_lifecycle_edits_history_blame_and_eviction()
     verify_history_blame_and_relink(&host, &mut state)
 }
 
+fn seed_session_alice_attribution(
+    host: &NativeCallbackHost,
+    local_id: &str,
+    peer_id: String,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut storage = HostStoragePort::new(host);
+    replace_document_verified_attribution(
+        &mut storage,
+        DOCUMENTS_APP_KIND,
+        local_id,
+        &[IncomingAttributionUpdate {
+            update_id: "upd-s1".to_owned(),
+            writer_user_id: "user-alice".to_owned(),
+            writer_device_id: "dev-alice".to_owned(),
+            writer_key_fingerprint: "fp-alice".to_owned(),
+            authority_kind: AttributionAuthorityKind::Direct,
+            signed_at: "2026-04-10T10:00:00Z".to_owned(),
+            server_created_at: "2026-04-10T10:00:01Z".to_owned(),
+            transparency: TransparencyProofCoords::default(),
+            spans: vec![IncomingAttributionSpan {
+                peer_id,
+                start_counter: 0,
+                end_counter: 1000,
+            }],
+        }],
+    )?;
+    Ok(())
+}
+
 fn verify_history_blame_and_relink(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
@@ -128,6 +162,8 @@ fn verify_history_blame_and_relink(
         .to_owned();
     let last_stop_idx = i64::try_from(stop_count.saturating_sub(1)).unwrap_or(0);
 
+    seed_session_alice_attribution(host, "doc-s1", peer_id)?;
+
     let full_inspect = call_cmd_with_state(
         host,
         state,
@@ -137,14 +173,6 @@ fn verify_history_blame_and_relink(
             "stopIndex": last_stop_idx,
             "includeDiff": true,
             "includeBlame": true,
-            "attributionSegments": [{
-                "peerId": peer_id,
-                "startCounter": 0,
-                "endCounter": 1000,
-                "writerUserId": "user-alice",
-                "writerKeyFingerprint": "fp-alice",
-                "authorityKind": "direct"
-            }]
         }),
     )?;
     assert_eq!(full_inspect["view"]["text"], "Launch checklist v2");

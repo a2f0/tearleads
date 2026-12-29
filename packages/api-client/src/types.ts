@@ -1,5 +1,4 @@
 import type {
-  DocumentAttributionRangesQuery,
   HttpOperation,
   HttpOperationMethod,
 } from "@tearleads/validators/operation";
@@ -16,13 +15,6 @@ import type {
 
 export type HttpMethod = HttpOperationMethod;
 export type RequestBody = BodyInit;
-
-export type ListDocumentEditAttributionRangesOptions = Omit<
-  DocumentAttributionRangesQuery,
-  "cursor"
-> & {
-  cursor?: DocumentAttributionRangesQuery["cursor"] | null;
-};
 
 export const privateRead = Symbol("privateRead");
 

@@ -9,7 +9,6 @@ import {
   type Tearleads,
 } from "@tearleads/client-sdk";
 import {
-  listEngineDocumentFinalVoidUpdateIds,
   renewSessionViaEngine,
   resolveCanonicalApiOrigin,
 } from "@tearleads/client-sdk/engine-workflows";
@@ -305,8 +304,6 @@ export function createDeviceRuntimeShell(input: {
     apiBaseUrl: storage.transport.origin,
     blobStore: createEngineBackedBlobStore(engine),
     identityTrustDomain: origin,
-    loadDocumentFinalVoidUpdateIds: (documentId) =>
-      listEngineDocumentFinalVoidUpdateIds(engine, documentId),
     logger: {
       log: () => undefined,
       logError: (message, cause) => storage.errors.push({ cause, message }),

@@ -41,7 +41,6 @@ import { createTwoFactor } from "../twoFactor";
 import { ApiVersion } from "./apiVersion";
 import { Database } from "./database";
 import { detectSealableDescriptor } from "./deviceDescriptorDetection";
-import type { EngineShellDocumentFinalVoidUpdateIdsLoader } from "./engineRuntimeShellAttribution";
 import {
   createRetiredDevicesFacade,
   createRetiredOrganizationsFacade,
@@ -58,14 +57,6 @@ import { createRuntimeSubscription } from "./runtimeSubscription";
 import { SyncBillingGate } from "./syncBillingGate";
 
 export interface EngineRuntimeShellOptions extends TearleadsOptions {
-  /**
-   * Host-provided reader returning final void update IDs recorded by the active
-   * verdict judge for one remote document so attribution endpoints exclude
-   * locally rejected updates.
-   */
-  readonly loadDocumentFinalVoidUpdateIds?:
-    | EngineShellDocumentFinalVoidUpdateIdsLoader
-    | undefined;
   /**
    * Host-provided 401 session renewer (for example, Rust `EngineClient`
    * re-authentication). Returning `{ status: "renewed", context }` installs a
@@ -330,7 +321,6 @@ function createShellCoreServices(options: EngineRuntimeShellOptions) {
     events,
     identity,
     identityTrustDomain,
-    loadDocumentFinalVoidUpdateIds: options.loadDocumentFinalVoidUpdateIds,
     log,
     logError,
     network,
@@ -366,11 +356,9 @@ function createShellFacades(core: ReturnType<typeof createShellCoreServices>) {
   };
   return {
     containerContents: createShellContainerContents({
-      apiClient: core.apiClient,
       containerRuntime,
       documentsRuntime,
       idleDeviceFirst,
-      loadDocumentFinalVoidUpdateIds: core.loadDocumentFinalVoidUpdateIds,
     }),
     deviceFirst,
     devices: createRetiredDevicesFacade(),

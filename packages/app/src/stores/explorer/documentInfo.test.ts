@@ -7,7 +7,7 @@ import {
 import { cleanup, renderHook } from "@testing-library/react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
-import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
+import type * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import {
   documentInfoRefreshKey,
   subscribeDocumentSyncCompletions,
@@ -200,6 +200,34 @@ function makeClient(
           updateIds: ["upd-void-1", "upd-void-2"],
         };
       }
+      if (command.method === "listDocumentAttribution") {
+        return {
+          kind: "documentAttribution",
+          result: {
+            contributors: [],
+            localId: "loc-1",
+            peerWriters: {},
+            spans: [],
+          },
+        };
+      }
+      if (command.method === "inspectDocumentBlame") {
+        return {
+          kind: "documentBlame",
+          result: {
+            blame: {
+              contributors: [],
+              documentKind: "note",
+              fieldBlame: [],
+              rowBlame: [],
+              textBlame: null,
+            },
+            localId: "loc-1",
+            stopCount: 0,
+            stopIndex: 0,
+          },
+        };
+      }
       throw new Error(`unexpected command: ${command.method}`);
     },
   }).client;
@@ -281,22 +309,11 @@ test("a document's info holds the security values that the engine sent", async (
 
 function renderDocumentInfoLoader(input: {
   readonly answer?: Readonly<Record<string, unknown>>;
-  readonly attribution?: Awaited<
-    ReturnType<
-      ReturnType<
-        typeof TearleadsProvider.useTearleads
-      >["containerContents"]["loadDocumentEditAttribution"]
-    >
-  >;
   readonly documentId?: string | null;
   readonly online?: boolean;
   readonly remoteError?: Error;
 }) {
   const dispatched: Array<string> = [];
-  const attributionCalls: Array<{
-    readonly documentId: string;
-    readonly requestKey: string | undefined;
-  }> = [];
   const baseClient = makeClient(input.documentId ?? "srv-doc-1");
   const engineClient = {
     dispatch: async (command: { readonly method: string }) => {
@@ -316,12 +333,6 @@ function renderDocumentInfoLoader(input: {
           },
         };
       }
-      if (command.method === "inspectDocumentBlame") {
-        return {
-          kind: "documentBlame",
-          result: { blame: { fieldBlame: [], textBlame: null } },
-        };
-      }
       return baseClient.dispatch(
         command as Parameters<EngineClient["dispatch"]>[0],
       );
@@ -337,17 +348,6 @@ function renderDocumentInfoLoader(input: {
     } as unknown as ReturnType<
       typeof DocumentRuntime.useExplorerDocumentLinks
     >),
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      containerContents: {
-        loadDocumentEditAttribution: async (
-          documentId: string,
-          requestKey?: string,
-        ) => {
-          attributionCalls.push({ documentId, requestKey });
-          return input.attribution ?? null;
-        },
-      },
-    } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
   );
   const appData = {
     auth: { isAuthenticated: true },
@@ -363,10 +363,10 @@ function renderDocumentInfoLoader(input: {
       documentId: input.documentId ?? "srv-doc-1",
     }),
   );
-  return { attributionCalls, dispatched, load: view.result.current };
+  return { dispatched, load: view.result.current };
 }
 
-test("useExplorerDocumentInfoLoader reads verified document access from the engine", async () => {
+test("useExplorerDocumentInfoLoader reads verified document access and local SQLite attribution from the engine", async () => {
   const verifiedPayload: Record<string, unknown> = {
     activeAttachmentBindings: [
       { bindingId: "bind-1", blobId: "blob-1", slotId: "photo" },
@@ -402,15 +402,15 @@ test("useExplorerDocumentInfoLoader reads verified document access from the engi
   ]) {
     verifiedPayload[countKey] = 1;
   }
-  const { attributionCalls, dispatched, load } = renderDocumentInfoLoader({
+  const { dispatched, load } = renderDocumentInfoLoader({
     answer: { data: verifiedPayload, ok: true },
   });
 
   const info = await load("loc-1");
   expect(dispatched).toContain("remoteContainerMutation");
-  expect(attributionCalls).toEqual([
-    { documentId: "srv-doc-1", requestKey: "" },
-  ]);
+  expect(dispatched).toContain("listDocumentAttribution");
+  expect(dispatched).toContain("inspectDocumentBlame");
+  expect(info.attribution).not.toBeNull();
   expect(info.remoteInfo?.contentKeyEpoch).toBe(3);
   expect(info.remoteInfo?.activeAttachmentBindings).toEqual([
     { bindingId: "bind-1", blobId: "blob-1", slotId: "photo" },

@@ -5,8 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { TransitionDocumentHistoryCopyResponse, TransitionDocumentHistoryResponse, TransitionDocumentHistoryRestoreResponse, TransitionDocumentHistoryVerificationResponse } from "./slices_history_pb";
 import { TransitionDocumentHistoryCopyRequestSchema, TransitionDocumentHistoryCopyResponseSchema, TransitionDocumentHistoryRequestSchema, TransitionDocumentHistoryResponseSchema, TransitionDocumentHistoryRestoreRequestSchema, TransitionDocumentHistoryRestoreResponseSchema, TransitionDocumentHistoryVerificationRequestSchema, TransitionDocumentHistoryVerificationResponseSchema } from "./slices_history_pb";
-import type { TransitionAttributionReadResponse, TransitionContactAddressCreationResponse, TransitionDocumentSummaryDirectoryResponse, TransitionDocumentSummaryLoadResponse, TransitionExplorerUploadItemResponse, TransitionOrganizationRosterNamesResponse, TransitionQueueReadLoopResponse, TransitionQueueReadResponse, TransitionRosterProfileHydrationResponse, TransitionSelfContactIdentityResponse } from "./slices_pb";
-import { TransitionAttributionReadRequestSchema, TransitionAttributionReadResponseSchema, TransitionContactAddressCreationRequestSchema, TransitionContactAddressCreationResponseSchema, TransitionDocumentSummaryDirectoryRequestSchema, TransitionDocumentSummaryDirectoryResponseSchema, TransitionDocumentSummaryLoadRequestSchema, TransitionDocumentSummaryLoadResponseSchema, TransitionExplorerUploadItemRequestSchema, TransitionExplorerUploadItemResponseSchema, TransitionOrganizationRosterNamesRequestSchema, TransitionOrganizationRosterNamesResponseSchema, TransitionQueueReadLoopRequestSchema, TransitionQueueReadLoopResponseSchema, TransitionQueueReadRequestSchema, TransitionQueueReadResponseSchema, TransitionRosterProfileHydrationRequestSchema, TransitionRosterProfileHydrationResponseSchema, TransitionSelfContactIdentityRequestSchema, TransitionSelfContactIdentityResponseSchema } from "./slices_pb";
+import type { TransitionContactAddressCreationResponse, TransitionDocumentSummaryDirectoryResponse, TransitionDocumentSummaryLoadResponse, TransitionExplorerUploadItemResponse, TransitionOrganizationRosterNamesResponse, TransitionQueueReadLoopResponse, TransitionQueueReadResponse, TransitionRosterProfileHydrationResponse, TransitionSelfContactIdentityResponse } from "./slices_pb";
+import { TransitionContactAddressCreationRequestSchema, TransitionContactAddressCreationResponseSchema, TransitionDocumentSummaryDirectoryRequestSchema, TransitionDocumentSummaryDirectoryResponseSchema, TransitionDocumentSummaryLoadRequestSchema, TransitionDocumentSummaryLoadResponseSchema, TransitionExplorerUploadItemRequestSchema, TransitionExplorerUploadItemResponseSchema, TransitionOrganizationRosterNamesRequestSchema, TransitionOrganizationRosterNamesResponseSchema, TransitionQueueReadLoopRequestSchema, TransitionQueueReadLoopResponseSchema, TransitionQueueReadRequestSchema, TransitionQueueReadResponseSchema, TransitionRosterProfileHydrationRequestSchema, TransitionRosterProfileHydrationResponseSchema, TransitionSelfContactIdentityRequestSchema, TransitionSelfContactIdentityResponseSchema } from "./slices_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -27,7 +27,6 @@ export interface SliceViewModelServiceClient {
   readonly transitionExplorerUploadItem: (request?: MessageInitShape<typeof TransitionExplorerUploadItemRequestSchema>) => TransitionExplorerUploadItemResponse;
   readonly transitionDocumentSummaryLoad: (request?: MessageInitShape<typeof TransitionDocumentSummaryLoadRequestSchema>) => TransitionDocumentSummaryLoadResponse;
   readonly transitionDocumentSummaryDirectory: (request?: MessageInitShape<typeof TransitionDocumentSummaryDirectoryRequestSchema>) => TransitionDocumentSummaryDirectoryResponse;
-  readonly transitionAttributionRead: (request?: MessageInitShape<typeof TransitionAttributionReadRequestSchema>) => TransitionAttributionReadResponse;
   readonly transitionContactAddressCreation: (request?: MessageInitShape<typeof TransitionContactAddressCreationRequestSchema>) => TransitionContactAddressCreationResponse;
   readonly transitionSelfContactIdentity: (request?: MessageInitShape<typeof TransitionSelfContactIdentityRequestSchema>) => TransitionSelfContactIdentityResponse;
   readonly transitionOrganizationRosterNames: (request?: MessageInitShape<typeof TransitionOrganizationRosterNamesRequestSchema>) => TransitionOrganizationRosterNamesResponse;
@@ -62,9 +61,6 @@ export function createSliceViewModelServiceClient(transport: CoreWasmTransport):
     },
     transitionDocumentSummaryDirectory(request) {
       return callCoreRpc(transport, "tearleads.viewmodels.v1.SliceViewModelService/TransitionDocumentSummaryDirectory", TransitionDocumentSummaryDirectoryRequestSchema, TransitionDocumentSummaryDirectoryResponseSchema, request);
-    },
-    transitionAttributionRead(request) {
-      return callCoreRpc(transport, "tearleads.viewmodels.v1.SliceViewModelService/TransitionAttributionRead", TransitionAttributionReadRequestSchema, TransitionAttributionReadResponseSchema, request);
     },
     transitionContactAddressCreation(request) {
       return callCoreRpc(transport, "tearleads.viewmodels.v1.SliceViewModelService/TransitionContactAddressCreation", TransitionContactAddressCreationRequestSchema, TransitionContactAddressCreationResponseSchema, request);

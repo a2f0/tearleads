@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { buildDocumentHistoryActivity } from "../../../../stores/document-history/documentHistoryActivity";
+import type { DocumentHistoryAttributionSegments } from "../../../../stores/document-history/documentHistoryWriter";
 import { EXPLORER_LABELS } from "../../labels";
 import { DocumentHistoryHeatmapTrack } from "./DocumentHistoryHeatmapTrack";
 
-type Segment = DocumentEditAttributionResponse["segments"][number];
+type Segment = DocumentHistoryAttributionSegments[number];
 
 afterEach(() => {
   cleanup();
@@ -18,7 +18,6 @@ function makeSegment(
   endCounter: number,
 ): Segment {
   return {
-    authorityKind: "direct",
     endCounter,
     peerId,
     startCounter: 0,

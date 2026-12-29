@@ -8,8 +8,8 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 #[cfg(test)]
 use tearleads_engine::editing::{DOCUMENTS_APP_KIND, MAX_BLAME_CHARACTER_COUNT};
 use tearleads_engine::editing::{
-    DocumentAttributionInterval, DocumentBlameReport, DocumentHistoryViewer,
-    compute_document_blame_report, count_pending_downloads as count_engine_pending_downloads,
+    DocumentBlameReport, DocumentHistoryViewer, compute_document_blame_report,
+    count_pending_downloads as count_engine_pending_downloads,
 };
 #[cfg(test)]
 use tearleads_engine::editing::{
@@ -31,11 +31,11 @@ use crate::commands_container_mutations::{ContainerMetadataEdit, cmd_edit_contai
 use crate::commands_sessions_encode::encode_blame_report;
 use crate::commands_sessions_parse::map_editing_error;
 #[cfg(test)]
-use crate::commands_sessions_parse::parse_attribution_segments;
-#[cfg(test)]
 use crate::host_bridge::format_epoch_ms_iso;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-#[cfg(test)]
+use crate::proto_documents_attribution::{
+    read_runtime_document_attribution_spans, spans_to_attribution_intervals,
+};
 use crate::session_state::WasmEngineState;
 
 #[cfg(test)]
@@ -201,12 +201,14 @@ pub(crate) fn cmd_list_pending_downloads<H: EngineHostCallbacks>(
 
 pub(crate) fn inspect_document_blame_core<H: EngineHostCallbacks>(
     host: &H,
+    state: &WasmEngineState,
     local_id: &str,
     app_kind: &str,
     max_characters: usize,
     stop_index: Option<isize>,
-    segments: &[DocumentAttributionInterval],
 ) -> Result<(usize, isize, DocumentBlameReport), (&'static str, String)> {
+    let spans = read_runtime_document_attribution_spans(host, state, app_kind, local_id)?;
+    let segments = spans_to_attribution_intervals(&spans);
     let mut storage = HostStoragePort::new(host);
     let Some(mut viewer) =
         DocumentHistoryViewer::open_from_storage(&mut storage, app_kind, local_id)
@@ -223,7 +225,7 @@ pub(crate) fn inspect_document_blame_core<H: EngineHostCallbacks>(
     let doc = viewer
         .checkout_at(target_index)
         .map_err(|err| map_editing_error(&err))?;
-    let report = compute_document_blame_report(doc, segments, max_characters)
+    let report = compute_document_blame_report(doc, &segments, max_characters)
         .map_err(|err| map_editing_error(&err))?;
     Ok((stop_count, target_index, report))
 }
@@ -254,6 +256,7 @@ pub(crate) fn parse_opt_stop_index(
 #[cfg(test)]
 pub(crate) fn cmd_inspect_document_blame<H: EngineHostCallbacks>(
     host: &H,
+    state: &WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
@@ -264,11 +267,9 @@ pub(crate) fn cmd_inspect_document_blame<H: EngineHostCallbacks>(
         MAX_BLAME_CHARACTER_COUNT,
         MAX_BLAME_CHARACTER_COUNT,
     )?;
-    let segments = parse_attribution_segments(params)?;
     let stop_index = parse_opt_stop_index(params)?;
-    let segs = segments.as_deref().unwrap_or(&[]);
     let (stop_count, target_index, report) =
-        inspect_document_blame_core(host, local_id, app_kind, max_characters, stop_index, segs)?;
+        inspect_document_blame_core(host, state, local_id, app_kind, max_characters, stop_index)?;
     Ok(json!({
         "localId": local_id,
         "stopCount": stop_count,

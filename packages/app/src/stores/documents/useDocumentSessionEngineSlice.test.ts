@@ -7,6 +7,7 @@ const STORED: EngineSliceView<"document-session"> = {
   revision: 1,
   slice: "document-session",
   state: {
+    attributionSpans: [],
     containerIds: ["c-1"],
     document: {
       attachments: [],
@@ -18,6 +19,7 @@ const STORED: EngineSliceView<"document-session"> = {
       versionVector: "{}",
     },
     localId: "card-1",
+    peerWriters: {},
   },
   status: "ready",
 };
@@ -94,11 +96,12 @@ test("a document that is not open yet shows when and by whom its rows were writt
     updatedBy: "user-ben",
     updatedByPeer: "9",
   };
-  const { document } = STORED.state;
-  if (!document) throw new Error("the slice holds no document");
-  const stored = {
+  const baseState = STORED.state;
+  const document = baseState?.document;
+  if (!baseState || !document) throw new Error("the slice holds no document");
+  const stored: EngineSliceView<"document-session"> = {
     ...STORED,
-    state: { ...STORED.state, document: { ...document, rows: [row] } },
+    state: { ...baseState, document: { ...document, rows: [row] } },
   };
 
   expect(applyDocumentSessionEngineSlice(unopened({}), stored).rows).toEqual([

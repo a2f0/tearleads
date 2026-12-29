@@ -179,13 +179,24 @@ export interface EngineCloseDocumentSessionResult {
   readonly discardedUnsavedEdits: boolean;
 }
 
-export interface EngineDocumentAttributionInterval {
+export type EngineDocumentAttributionAuthorityKind =
+  "direct" | "local_uncommitted";
+
+export interface EngineDocumentVerifiedAttributionSpan {
   readonly peerId: string;
   readonly startCounter: number;
   readonly endCounter: number;
+  readonly updateId: string;
+  readonly receiveOrder: number;
   readonly writerUserId: string;
+  readonly writerDeviceId: string;
   readonly writerKeyFingerprint: string;
-  readonly authorityKind?: string;
+  readonly authorityKind: EngineDocumentAttributionAuthorityKind;
+  readonly signedAt: string;
+  readonly serverCreatedAt: string;
+  readonly transparencyLogId: string | null;
+  readonly transparencyTreeSize: number | null;
+  readonly transparencyLeafIndex: number | null;
 }
 
 export interface EngineInspectDocumentHistoryInput {
@@ -196,7 +207,6 @@ export interface EngineInspectDocumentHistoryInput {
   readonly includeDiff?: boolean;
   readonly includeFoundingUpdate?: boolean;
   readonly includeBlame?: boolean;
-  readonly attributionSegments?: ReadonlyArray<EngineDocumentAttributionInterval>;
 }
 
 export interface EngineDocumentHistoryVersionEntry {

@@ -9,6 +9,10 @@ import type {
 } from "./engineCommandTypes";
 import type { EngineListLocalIntentsOptions } from "./engineLocalIntents";
 import type {
+  EngineDocumentVerifiedAttributionSpan,
+  EnginePeerWriterAttribution,
+} from "./engineSessionTypes";
+import type {
   EngineWasmRealtimeState,
   EngineWasmSyncLifecycle,
   EngineWasmSyncStatus,
@@ -85,6 +89,8 @@ export interface EngineDocumentSessionSliceState {
   readonly localId: string | null;
   readonly document: EngineWasmReadDocumentResult | null;
   readonly containerIds: ReadonlyArray<string>;
+  readonly attributionSpans: ReadonlyArray<EngineDocumentVerifiedAttributionSpan>;
+  readonly peerWriters: Readonly<Record<string, EnginePeerWriterAttribution>>;
 }
 
 export interface EngineDocumentHistorySliceParams {
@@ -96,6 +102,7 @@ export interface EngineDocumentHistorySliceParams {
 export interface EngineDocumentHistorySliceState {
   readonly localId: string | null;
   readonly updates: ReadonlyArray<EngineDocumentHistoryItem>;
+  readonly attributionSpans: ReadonlyArray<EngineDocumentVerifiedAttributionSpan>;
 }
 
 export interface EngineCalendarSliceParams {

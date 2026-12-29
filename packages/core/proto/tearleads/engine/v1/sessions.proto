@@ -216,6 +216,8 @@ message CloseDocumentSessionResponse {
 }
 
 message InspectDocumentHistoryRequest {
+  reserved 8;
+  reserved "attribution_segments";
   string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional string app_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
   // Optional raw Loro snapshot bytes; empty bytes opens an empty history viewer.
@@ -224,7 +226,6 @@ message InspectDocumentHistoryRequest {
   bool include_diff = 5;
   bool include_founding_update = 6;
   optional bool include_blame = 7;
-  repeated DocumentAttributionInterval attribution_segments = 8;
 }
 
 message DocumentHistoryVersionEntry {

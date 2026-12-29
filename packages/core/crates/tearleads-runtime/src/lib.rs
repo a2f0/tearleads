@@ -117,6 +117,7 @@ mod proto_containers_recovery;
 /// Stateful binary Protobuf RPC dispatcher (`tearleads.engine.*`).
 pub mod proto_dispatch;
 mod proto_documents;
+mod proto_documents_attribution;
 mod proto_documents_encode;
 mod proto_documents_mutations;
 mod proto_identity;

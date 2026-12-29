@@ -1,6 +1,4 @@
 import type {
-  DocumentAttributionRangesInput,
-  DocumentAttributionRangesPage,
   DocumentInfo,
   EngineClient,
   StoredDocumentKind,
@@ -12,10 +10,7 @@ import {
 } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
-import {
-  type RuntimeSnapshot,
-  useTearleads,
-} from "../../providers/sdk/TearleadsProvider";
+import type { RuntimeSnapshot } from "../../providers/sdk/TearleadsProvider";
 import {
   emptyDocumentInfo,
   type LocalEngineDocumentInfo,
@@ -126,69 +121,6 @@ function useDocumentSyncCompletionRevision(input: {
   return revision;
 }
 
-async function hydrateEngineDocumentBlame(
-  engineClient: EngineClient,
-  localId: string,
-  info: DocumentInfo,
-): Promise<DocumentInfo> {
-  const remoteInfo = info.remoteInfo;
-  if (
-    remoteInfo?.attributionStatus !== "available" ||
-    remoteInfo.blameRanges !== null
-  ) {
-    return info;
-  }
-  const blameRes = await engineClient
-    .dispatch({
-      method: "inspectDocumentBlame",
-      params: {
-        attributionSegments: remoteInfo.attributionSegments,
-        localId,
-      },
-    })
-    .catch(() => null);
-  if (blameRes?.kind !== "documentBlame") {
-    return info;
-  }
-  const { blame } = blameRes.result;
-  const textBlame = blame.textBlame;
-  return {
-    ...info,
-    remoteInfo: {
-      ...remoteInfo,
-      blameRanges: textBlame
-        ? textBlame.ranges.map((range) => ({
-            authorityKind: range.authorityKind === "direct" ? "direct" : null,
-            endIndex: range.endIndex,
-            startIndex: range.startIndex,
-            text: range.text,
-            writerKeyFingerprint: range.writerKeyFingerprint,
-            writerUserId: range.writerUserId,
-          }))
-        : null,
-      characterBlame: textBlame
-        ? {
-            totalCharacterCount: textBlame.totalCharacterCount,
-            unattributedCharacterCount: textBlame.unattributedCharacterCount,
-            writers: textBlame.writers.map((writer) => ({
-              characterCount: writer.characterCount,
-              writerKeyFingerprint: writer.writerKeyFingerprint,
-              writerUserId: writer.writerUserId,
-            })),
-          }
-        : null,
-      fieldBlame:
-        blame.fieldBlame.length > 0
-          ? blame.fieldBlame.map((entry) => ({
-              fieldKey: entry.fieldKey,
-              writerKeyFingerprint: entry.writerKeyFingerprint,
-              writerUserId: entry.writerUserId,
-            }))
-          : null,
-    },
-  };
-}
-
 function isOrgSyncPausedError(error: unknown): boolean {
   if (error instanceof EngineRemoteWorkflowError) {
     return error.errorCode === "org_sync_paused";
@@ -196,36 +128,15 @@ function isOrgSyncPausedError(error: unknown): boolean {
   return error instanceof Error && error.message.includes("[org_sync_paused]");
 }
 
-type VerifiedAttribution = Parameters<
-  typeof buildVerifiedDocumentInfoRemoteDetails
->[0]["attribution"];
-
 async function loadVerifiedRemoteDocumentInfo(input: {
   readonly engineClient: EngineClient;
-  readonly loadAttribution: (
-    documentId: string,
-    requestKey?: string,
-  ) => Promise<VerifiedAttribution>;
   readonly localDocumentInfo: LocalEngineDocumentInfo;
-  readonly localId: string;
-  readonly refreshKey: string;
   readonly remoteDocumentId: string;
 }): Promise<DocumentInfo> {
-  const {
-    engineClient,
-    loadAttribution,
-    localDocumentInfo,
-    localId,
-    refreshKey,
-    remoteDocumentId,
-  } = input;
+  const { engineClient, localDocumentInfo, remoteDocumentId } = input;
   let access: Awaited<ReturnType<typeof runEngineReadDocumentAccess>>;
-  let attribution: VerifiedAttribution;
   try {
-    [access, attribution] = await Promise.all([
-      runEngineReadDocumentAccess(engineClient, remoteDocumentId),
-      loadAttribution(remoteDocumentId, refreshKey).catch(() => null),
-    ]);
+    access = await runEngineReadDocumentAccess(engineClient, remoteDocumentId);
   } catch (error) {
     if (isOrgSyncPausedError(error)) {
       return localOnlyDocumentInfo(localDocumentInfo);
@@ -237,12 +148,12 @@ async function loadVerifiedRemoteDocumentInfo(input: {
       "This document no longer exists, or you no longer have access to it.",
     );
   }
-  const info: DocumentInfo = {
+  return {
     attachments: localDocumentInfo.attachments,
+    attribution: localDocumentInfo.attribution,
     local: localDocumentInfo.local,
-    remoteInfo: buildVerifiedDocumentInfoRemoteDetails({ access, attribution }),
+    remoteInfo: buildVerifiedDocumentInfoRemoteDetails({ access }),
   };
-  return hydrateEngineDocumentBlame(engineClient, localId, info);
 }
 
 export function useExplorerDocumentInfoLoader(input: {
@@ -261,7 +172,6 @@ export function useExplorerDocumentInfoLoader(input: {
     documentLocalId,
     documentUpdatedAt,
   } = input;
-  const { containerContents } = useTearleads();
   const engineClient = useIdentityEngineClient();
   const isAuthenticated = appData.auth.isAuthenticated;
   const online = appData.state.online;
@@ -294,28 +204,10 @@ export function useExplorerDocumentInfoLoader(input: {
       }
       return loadVerifiedRemoteDocumentInfo({
         engineClient,
-        loadAttribution: (docId, key) =>
-          containerContents.loadDocumentEditAttribution(docId, key),
         localDocumentInfo,
-        localId,
-        refreshKey,
         remoteDocumentId,
       });
     },
-    [containerContents, engineClient, isAuthenticated, online, refreshKey],
-  );
-}
-
-export type ExplorerDocumentAttributionRangesLoader = (
-  input: DocumentAttributionRangesInput,
-) => Promise<DocumentAttributionRangesPage>;
-
-export function useExplorerDocumentAttributionRangesLoader(): ExplorerDocumentAttributionRangesLoader {
-  const { containerContents } = useTearleads();
-
-  return useCallback(
-    (input: DocumentAttributionRangesInput) =>
-      containerContents.loadDocumentAttributionRanges(input),
-    [containerContents],
+    [engineClient, isAuthenticated, online, refreshKey],
   );
 }

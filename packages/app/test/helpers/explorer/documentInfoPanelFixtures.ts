@@ -1,7 +1,6 @@
 import type {
   BlobStore,
   ContainerNode,
-  DocumentAttributionRangesPage,
   DocumentInfo,
   DocumentSummary,
 } from "@tearleads/client-sdk";
@@ -10,8 +9,10 @@ import type { RenderResult } from "@testing-library/react";
 import { createElement } from "react";
 import { ExplorerDocumentInfoPanel } from "../../../src/mini-apps/explorer/detail/document/ExplorerDocumentInfoPanel";
 import {
+  createAttributionDetails,
   createDocumentInfo,
   createRemoteInfoWith,
+  verifiedAttributionSpan,
 } from "../../../src/mini-apps/explorer/detail/document/ExplorerDocumentInfoSections.testFixtures";
 import type { ExplorerAttributionProfileHydrationRequester } from "../../../src/mini-apps/explorer/hooks/explorerAttributionReadModel";
 import type { SetExplorerDocumentIcon } from "../../../src/stores/explorer/useSetExplorerDocumentIcon";
@@ -36,28 +37,8 @@ const nodes = [
   },
 ] satisfies ReadonlyArray<ContainerNode>;
 
-const attributionSegments = [
-  {
-    peerId: "peer-1",
-    startCounter: 0,
-    endCounter: 7,
-    writerUserId: "writer-1",
-    writerKeyFingerprint: "writer-fingerprint-1",
-    authorityKind: "direct" as const,
-  },
-];
-
 const baseDocumentInfo = createDocumentInfo({
-  local: { title: "Document" },
-  remoteInfo: null,
-});
-
-export const documentInfo: DocumentInfo & {
-  remoteInfo: NonNullable<DocumentInfo["remoteInfo"]>;
-} = {
-  ...baseDocumentInfo,
-  remoteInfo: createRemoteInfoWith({
-    attributionSegments,
+  attribution: createAttributionDetails({
     contributors: [
       {
         opCount: 7,
@@ -65,7 +46,26 @@ export const documentInfo: DocumentInfo & {
         writerUserId: "writer-1",
       },
     ],
+    spans: [
+      {
+        ...verifiedAttributionSpan,
+        endCounter: 7,
+        updateId: "update-1",
+        writerKeyFingerprint: "writer-fingerprint-1",
+        writerUserId: "writer-1",
+      },
+    ],
   }),
+  local: { title: "Document" },
+  remoteInfo: createRemoteInfoWith(),
+});
+
+export const documentInfo: DocumentInfo & {
+  attribution: NonNullable<DocumentInfo["attribution"]>;
+  remoteInfo: NonNullable<DocumentInfo["remoteInfo"]>;
+} = baseDocumentInfo as DocumentInfo & {
+  attribution: NonNullable<DocumentInfo["attribution"]>;
+  remoteInfo: NonNullable<DocumentInfo["remoteInfo"]>;
 };
 
 export const documentSummary = {
@@ -85,7 +85,6 @@ export interface DocumentInfoPanelTestInput {
   avatarBlobStore?: BlobStore | null | undefined;
   fallbackDocumentSummary: DocumentSummary | null;
   isContainerReadOnly?: ((containerId: string | null) => boolean) | undefined;
-  loadDocumentAttributionRanges?: () => Promise<DocumentAttributionRangesPage>;
   loadDocumentInfo?: (localId: string) => Promise<DocumentInfo>;
   loadDocumentSummary?: (localId: string) => Promise<DocumentSummary | null>;
   localId?: string | undefined;
@@ -125,11 +124,6 @@ export function panelProps(input: DocumentInfoPanelTestInput) {
     linkedContainerIdsByDocumentId: new Map([
       ["document-1", ["container-1", "archive-container"]],
     ]),
-    loadDocumentAttributionRanges:
-      input.loadDocumentAttributionRanges ??
-      (async () => {
-        throw new Error("Unexpected edit-ranges request.");
-      }),
     loadDocumentInfo: input.loadDocumentInfo ?? (async () => documentInfo),
     loadDocumentSummary:
       input.loadDocumentSummary ?? (async () => documentSummary),

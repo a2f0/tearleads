@@ -117,11 +117,14 @@ message DocumentSessionSliceState {
   optional string local_id = 1;
   optional ReadDocumentResponse document = 2;
   repeated string container_ids = 3;
+  repeated DocumentVerifiedAttributionSpan attribution_spans = 4;
+  map<string, PeerWriterAttribution> peer_writers = 5;
 }
 
 message DocumentHistorySliceState {
   optional string local_id = 1;
   repeated DocumentHistoryItem updates = 2;
+  repeated DocumentVerifiedAttributionSpan attribution_spans = 3;
 }
 
 message CalendarSliceState {

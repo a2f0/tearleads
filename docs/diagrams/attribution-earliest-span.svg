@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="586" viewBox="0 0 360 586" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Earliest-covering-span attribution across updates</title>
-  <desc>Three updates arrive in server receive order: Alice uploads counters 0 to 7 and 7 to 14 on peer P1, then Bob uploads a recovery update that re-asserts 0 to 14 on P1 and introduces 0 to 6 on peer P2. Each counter is credited to the earliest upload that covered it, so Alice keeps P1 0 to 14 and Bob is credited only for P2 0 to 6. Per-upload ranges keep each upload separate; compact segments merge adjacent ranges with the same authority.</desc>
+  <desc>Three verified updates arrive in server receive order: Alice uploads counters 0 to 7 and 7 to 14 on peer P1, then Bob uploads a recovery update that re-asserts 0 to 14 on P1 and introduces 0 to 6 on peer P2. Each counter is credited to the earliest accepted upload that covered it in the local SQLite ledger, so Alice keeps P1 0 to 14 and Bob is credited only for P2 0 to 6. Rust ViewModels serve both per-upload spans and merged blame intervals offline with zero HTTP attribution calls.</desc>
   <defs>
     <marker id="attribution-earliest-span-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <style>
@@ -73,8 +73,8 @@
   <text x="16" y="284" class="colhead">RESOLVED ATTRIBUTION</text>
 
   <rect x="16" y="296" width="328" height="94" rx="4" class="box"/>
-  <text x="26" y="316" class="name">Per-upload ranges</text>
-  <text x="26" y="333" class="mono">GET .../attribution/ranges</text>
+  <text x="26" y="316" class="name">Verified attribution spans</text>
+  <text x="26" y="333" class="mono">SQLite document_verified_attribution</text>
   <rect x="26" y="344" width="104" height="34" rx="3" class="box"/>
   <text x="78" y="359" text-anchor="middle" class="meta">P1 · Seq 1</text>
   <text x="78" y="373" text-anchor="middle" class="meta">Alice [0, 7)</text>
@@ -86,8 +86,8 @@
   <text x="287" y="373" text-anchor="middle" class="meta">Bob [0, 6)</text>
 
   <rect x="16" y="402" width="328" height="94" rx="4" class="box"/>
-  <text x="26" y="422" class="name">Compact segments</text>
-  <text x="26" y="439" class="mono">GET .../attribution</text>
+  <text x="26" y="422" class="name">Rust ViewModel &amp; blame slices</text>
+  <text x="26" y="439" class="mono">ListDocumentAttribution · InspectBlame</text>
   <rect x="26" y="450" width="198" height="34" rx="3" class="box"/>
   <text x="125" y="465" text-anchor="middle" class="meta">P1 · Alice [0, 14) direct</text>
   <text x="125" y="479" text-anchor="middle" class="meta">same-authority merged</text>
@@ -95,7 +95,7 @@
   <text x="280" y="465" text-anchor="middle" class="meta">P2 · Bob [0, 6)</text>
   <text x="280" y="479" text-anchor="middle" class="meta">direct</text>
 
-  <text x="16" y="534" class="meta">If a reader voided an update locally,</text>
-  <text x="16" y="552" class="meta">the SDK drops its ranges and rebuilds</text>
-  <text x="16" y="570" class="meta">segments, leaving those ops unattributed.</text>
+  <text x="16" y="534" class="meta">Voided updates never enter the local ledger,</text>
+  <text x="16" y="552" class="meta">so a later valid upload carrying those ops</text>
+  <text x="16" y="570" class="meta">is automatically credited offline and online.</text>
 </svg>
