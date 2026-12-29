@@ -95,26 +95,51 @@ pub(super) fn read_nullable_hash(
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
+pub(super) fn read_safe_u64(
+    record: &CanonicalObject<'_>,
+    key: &str,
+    min_value: u64,
+    label: &str,
+) -> KeyingResult<u64> {
+    let kind_desc = if min_value == 0 {
+        "non-negative"
+    } else {
+        "positive"
+    };
+    let Some(CanonicalJson::Number(number)) = record.get(key) else {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            format!("{label}.{key} must be a {kind_desc} safe integer"),
+        );
+    };
+    let raw = number.get();
+    if !raw.is_finite()
+        || raw < min_value as f64
+        || raw.fract() != 0.0
+        || raw > MAX_TRANSPARENCY_SAFE_INT as f64
+    {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            format!("{label}.{key} must be a {kind_desc} safe integer"),
+        );
+    }
+    Ok(raw as u64)
+}
+
 pub(super) fn read_positive_u64(
     record: &CanonicalObject<'_>,
     key: &str,
     label: &str,
 ) -> KeyingResult<u64> {
-    let Some(CanonicalJson::Number(number)) = record.get(key) else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            format!("{label}.{key} must be a positive safe integer"),
-        );
-    };
-    let raw = number.get();
-    if !raw.is_finite() || raw < 1.0 || raw.fract() != 0.0 || raw > MAX_TRANSPARENCY_SAFE_INT as f64
-    {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            format!("{label}.{key} must be a positive safe integer"),
-        );
-    }
-    Ok(raw as u64)
+    read_safe_u64(record, key, 1, label)
+}
+
+pub(super) fn read_non_negative_u64(
+    record: &CanonicalObject<'_>,
+    key: &str,
+    label: &str,
+) -> KeyingResult<u64> {
+    read_safe_u64(record, key, 0, label)
 }
 
 pub(super) fn check_version(

@@ -65,7 +65,7 @@ kind and id and naming its manifest hash and epoch; a principal head is
 identified by its `version` and `stateHash`. Container mutations cite the heads
 they depend on, and the API refuses a stale or uncited head at commit. Clients
 accept a newer head only when it extends their local [checkpoint](#checkpoint).
-A transparency log's signed tree head is a different object.
+A transparency log's checkpoint is a different object.
 
 Related docs:
 

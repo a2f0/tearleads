@@ -3,9 +3,16 @@
 
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::transparency::{
-    Checkpoint, ConsistencyProof, Digest, InclusionProof, RefusalCode, create_consistency_proof,
-    create_inclusion_proof, merkle_root, verify_consistency, verify_inclusion,
+    C2spCheckpointNote, Checkpoint, ConsistencyProof, Digest, InclusionProof, MerkleHashScheme,
+    RefusalCode, create_consistency_proof_with_scheme, create_inclusion_proof_with_scheme,
+    merkle_root_with_scheme, parse_transparency_leaf_frame, verify_consistency_with_scheme,
+    verify_inclusion_with_scheme,
 };
+
+const SCHEMES: [MerkleHashScheme; 2] = [
+    MerkleHashScheme::CanonicalJson,
+    MerkleHashScheme::Rfc6962Binary,
+];
 
 const LEAN_TRANSPARENCY_FIXTURE: &str =
     include_str!("../../../../../formal/lean/vectors/transparency.json");
@@ -24,70 +31,100 @@ fn fuzz_merkle_inclusion_completeness_and_tamper_soundness() {
             let leaf_index_u64 = u64::try_from(leaf_index).unwrap();
             let mask = if *raw_mask == 0 { 1 } else { *raw_mask };
 
-            let root_hash = merkle_root(leaves);
-            let checkpoint = Checkpoint {
-                log_id: "org:fuzz-log",
-                tree_size,
-                root_hash,
-            };
-            let audit_path = create_inclusion_proof(leaves, leaf_index_u64)
-                .expect("in-range leaf index must produce an inclusion proof");
-            let proof = InclusionProof {
-                tree_size,
-                leaf_index: leaf_index_u64,
-                audit_path: &audit_path,
-            };
-
-            // Completeness: valid proof verifies.
-            verify_inclusion(&leaves[leaf_index], &checkpoint, &proof)
-                .expect("honest inclusion proof must verify");
-
-            // Soundness: flipping any byte in the leaf hash must fail.
-            let mut bad_leaf = leaves[leaf_index];
-            bad_leaf[*raw_bit_pos % 32] ^= mask;
-            let err = verify_inclusion(&bad_leaf, &checkpoint, &proof).unwrap_err();
-            assert_eq!(err.code, RefusalCode::HashMismatch);
-
-            // Soundness: flipping any byte in the committed root must fail.
-            let mut bad_checkpoint = checkpoint;
-            bad_checkpoint.root_hash[*raw_bit_pos % 32] ^= mask;
-            let err = verify_inclusion(&leaves[leaf_index], &bad_checkpoint, &proof).unwrap_err();
-            assert_eq!(err.code, RefusalCode::HashMismatch);
-
-            // Soundness: flipping any byte in any audit-path sibling must fail.
-            if !audit_path.is_empty() {
-                let mut bad_path = audit_path.clone();
-                let path_len = bad_path.len();
-                let node_idx = *raw_bit_pos % path_len;
-                let byte_idx = (*raw_bit_pos / path_len) % 32;
-                bad_path[node_idx][byte_idx] ^= mask;
-                let bad_proof = InclusionProof {
+            for scheme in SCHEMES {
+                let root_hash = merkle_root_with_scheme(leaves, scheme);
+                let checkpoint = Checkpoint {
+                    log_id: "org:fuzz-log",
+                    tree_size,
+                    root_hash,
+                };
+                let audit_path = create_inclusion_proof_with_scheme(leaves, leaf_index_u64, scheme)
+                    .expect("in-range leaf index must produce an inclusion proof");
+                let proof = InclusionProof {
                     tree_size,
                     leaf_index: leaf_index_u64,
-                    audit_path: &bad_path,
+                    audit_path: &audit_path,
                 };
-                let err =
-                    verify_inclusion(&leaves[leaf_index], &checkpoint, &bad_proof).unwrap_err();
+
+                // Completeness: valid proof verifies.
+                verify_inclusion_with_scheme(&leaves[leaf_index], &checkpoint, &proof, scheme)
+                    .expect("honest inclusion proof must verify");
+
+                // Soundness: flipping any byte in the leaf hash must fail.
+                let mut bad_leaf = leaves[leaf_index];
+                bad_leaf[*raw_bit_pos % 32] ^= mask;
+                let err = verify_inclusion_with_scheme(&bad_leaf, &checkpoint, &proof, scheme)
+                    .unwrap_err();
                 assert_eq!(err.code, RefusalCode::HashMismatch);
 
-                // Soundness: truncating a non-empty audit path must fail.
-                let truncated = InclusionProof {
+                // Soundness: flipping any byte in the committed root must fail.
+                let mut bad_checkpoint = checkpoint;
+                bad_checkpoint.root_hash[*raw_bit_pos % 32] ^= mask;
+                let err = verify_inclusion_with_scheme(
+                    &leaves[leaf_index],
+                    &bad_checkpoint,
+                    &proof,
+                    scheme,
+                )
+                .unwrap_err();
+                assert_eq!(err.code, RefusalCode::HashMismatch);
+
+                // Soundness: flipping any byte in any audit-path sibling must fail.
+                if !audit_path.is_empty() {
+                    let mut bad_path = audit_path.clone();
+                    let path_len = bad_path.len();
+                    let node_idx = *raw_bit_pos % path_len;
+                    let byte_idx = (*raw_bit_pos / path_len) % 32;
+                    bad_path[node_idx][byte_idx] ^= mask;
+                    let bad_proof = InclusionProof {
+                        tree_size,
+                        leaf_index: leaf_index_u64,
+                        audit_path: &bad_path,
+                    };
+                    let err = verify_inclusion_with_scheme(
+                        &leaves[leaf_index],
+                        &checkpoint,
+                        &bad_proof,
+                        scheme,
+                    )
+                    .unwrap_err();
+                    assert_eq!(err.code, RefusalCode::HashMismatch);
+
+                    // Soundness: truncating a non-empty audit path must fail.
+                    let truncated = InclusionProof {
+                        tree_size,
+                        leaf_index: leaf_index_u64,
+                        audit_path: &audit_path[..audit_path.len() - 1],
+                    };
+                    assert!(
+                        verify_inclusion_with_scheme(
+                            &leaves[leaf_index],
+                            &checkpoint,
+                            &truncated,
+                            scheme
+                        )
+                        .is_err()
+                    );
+                }
+
+                // Soundness: appending an extra trailing node must fail.
+                let mut extended = audit_path;
+                extended.push([0x5a; 32]);
+                let extended_proof = InclusionProof {
                     tree_size,
                     leaf_index: leaf_index_u64,
-                    audit_path: &audit_path[..audit_path.len() - 1],
+                    audit_path: &extended,
                 };
-                assert!(verify_inclusion(&leaves[leaf_index], &checkpoint, &truncated).is_err());
+                assert!(
+                    verify_inclusion_with_scheme(
+                        &leaves[leaf_index],
+                        &checkpoint,
+                        &extended_proof,
+                        scheme
+                    )
+                    .is_err()
+                );
             }
-
-            // Soundness: appending an extra trailing node must fail.
-            let mut extended = audit_path;
-            extended.push([0x5a; 32]);
-            let extended_proof = InclusionProof {
-                tree_size,
-                leaf_index: leaf_index_u64,
-                audit_path: &extended,
-            };
-            assert!(verify_inclusion(&leaves[leaf_index], &checkpoint, &extended_proof).is_err());
         });
 }
 
@@ -105,71 +142,83 @@ fn fuzz_merkle_consistency_completeness_and_tamper_soundness() {
             let new_size = u64::try_from(new_len).unwrap();
             let mask = if *raw_mask == 0 { 1 } else { *raw_mask };
 
-            let old_cp = Checkpoint {
-                log_id: "org:fuzz-log",
-                tree_size: old_size,
-                root_hash: merkle_root(&leaves[..old_len]),
-            };
-            let new_cp = Checkpoint {
-                log_id: "org:fuzz-log",
-                tree_size: new_size,
-                root_hash: merkle_root(&leaves[..new_len]),
-            };
-
-            let node_hashes = create_consistency_proof(&leaves[..new_len], old_size)
-                .expect("old_size <= new_size must produce a consistency proof");
-            let proof = ConsistencyProof {
-                previous_tree_size: old_size,
-                tree_size: new_size,
-                node_hashes: &node_hashes,
-            };
-
-            // Completeness: honest prefix proof verifies.
-            verify_consistency(&old_cp, &new_cp, &proof)
-                .expect("honest consistency proof must verify");
-
-            // Rollback refusal when sizes are reversed.
-            if old_size < new_size {
-                let rollback_proof = ConsistencyProof {
-                    previous_tree_size: new_size,
+            for scheme in SCHEMES {
+                let old_cp = Checkpoint {
+                    log_id: "org:fuzz-log",
                     tree_size: old_size,
-                    node_hashes: &node_hashes,
+                    root_hash: merkle_root_with_scheme(&leaves[..old_len], scheme),
                 };
-                let err = verify_consistency(&new_cp, &old_cp, &rollback_proof).unwrap_err();
-                assert_eq!(err.code, RefusalCode::Rollback);
-            }
+                let new_cp = Checkpoint {
+                    log_id: "org:fuzz-log",
+                    tree_size: new_size,
+                    root_hash: merkle_root_with_scheme(&leaves[..new_len], scheme),
+                };
 
-            // Equivocation refusal on equal non-empty size with tampered root
-            // (size 0 checks the fixed empty-tree hash first -> HashMismatch).
-            let mut equivocating = old_cp;
-            equivocating.root_hash[*raw_bit_pos % 32] ^= mask;
-            let same_size_proof = ConsistencyProof {
-                previous_tree_size: old_size,
-                tree_size: old_size,
-                node_hashes: &[],
-            };
-            let err = verify_consistency(&old_cp, &equivocating, &same_size_proof).unwrap_err();
-            let expected_code = if old_size == 0 {
-                RefusalCode::HashMismatch
-            } else {
-                RefusalCode::Equivocation
-            };
-            assert_eq!(err.code, expected_code);
-
-            // Tampered proof node must fail when proof is non-empty.
-            if !node_hashes.is_empty() {
-                let mut bad_nodes = node_hashes;
-                let nodes_len = bad_nodes.len();
-                let node_idx = *raw_bit_pos % nodes_len;
-                let byte_idx = (*raw_bit_pos / nodes_len) % 32;
-                bad_nodes[node_idx][byte_idx] ^= mask;
-                let bad_proof = ConsistencyProof {
+                let node_hashes =
+                    create_consistency_proof_with_scheme(&leaves[..new_len], old_size, scheme)
+                        .expect("old_size <= new_size must produce a consistency proof");
+                let proof = ConsistencyProof {
                     previous_tree_size: old_size,
                     tree_size: new_size,
-                    node_hashes: &bad_nodes,
+                    node_hashes: &node_hashes,
                 };
-                let err = verify_consistency(&old_cp, &new_cp, &bad_proof).unwrap_err();
-                assert_eq!(err.code, RefusalCode::HashMismatch);
+
+                // Completeness: honest prefix proof verifies.
+                verify_consistency_with_scheme(&old_cp, &new_cp, &proof, scheme)
+                    .expect("honest consistency proof must verify");
+
+                // Rollback refusal when sizes are reversed.
+                if old_size < new_size {
+                    let rollback_proof = ConsistencyProof {
+                        previous_tree_size: new_size,
+                        tree_size: old_size,
+                        node_hashes: &node_hashes,
+                    };
+                    let err =
+                        verify_consistency_with_scheme(&new_cp, &old_cp, &rollback_proof, scheme)
+                            .unwrap_err();
+                    assert_eq!(err.code, RefusalCode::Rollback);
+                }
+
+                // Equivocation refusal on equal non-empty size with tampered root
+                // (size 0 checks the fixed empty-tree hash first -> HashMismatch).
+                let mut equivocating = old_cp;
+                equivocating.root_hash[*raw_bit_pos % 32] ^= mask;
+                let same_size_proof = ConsistencyProof {
+                    previous_tree_size: old_size,
+                    tree_size: old_size,
+                    node_hashes: &[],
+                };
+                let err = verify_consistency_with_scheme(
+                    &old_cp,
+                    &equivocating,
+                    &same_size_proof,
+                    scheme,
+                )
+                .unwrap_err();
+                let expected_code = if old_size == 0 {
+                    RefusalCode::HashMismatch
+                } else {
+                    RefusalCode::Equivocation
+                };
+                assert_eq!(err.code, expected_code);
+
+                // Tampered proof node must fail when proof is non-empty.
+                if !node_hashes.is_empty() {
+                    let mut bad_nodes = node_hashes;
+                    let nodes_len = bad_nodes.len();
+                    let node_idx = *raw_bit_pos % nodes_len;
+                    let byte_idx = (*raw_bit_pos / nodes_len) % 32;
+                    bad_nodes[node_idx][byte_idx] ^= mask;
+                    let bad_proof = ConsistencyProof {
+                        previous_tree_size: old_size,
+                        tree_size: new_size,
+                        node_hashes: &bad_nodes,
+                    };
+                    let err = verify_consistency_with_scheme(&old_cp, &new_cp, &bad_proof, scheme)
+                        .unwrap_err();
+                    assert_eq!(err.code, RefusalCode::HashMismatch);
+                }
             }
         });
 }
@@ -194,17 +243,38 @@ pub(crate) fn check_transparency_verifiers_untrusted(
         leaf_index: *leaf_index,
         audit_path: capped_nodes,
     };
-    let _ = verify_inclusion(root_b, &cp_a, &inc);
-
     let con = ConsistencyProof {
         previous_tree_size: *tree_size,
         tree_size: *other_size,
         node_hashes: capped_nodes,
     };
-    let res = verify_consistency(&cp_a, &cp_b, &con);
-    if !same_log {
-        assert_eq!(res.unwrap_err().code, RefusalCode::ObjectMismatch);
+    for scheme in SCHEMES {
+        let _ = verify_inclusion_with_scheme(root_b, &cp_a, &inc, scheme);
+        let res = verify_consistency_with_scheme(&cp_a, &cp_b, &con, scheme);
+        if !same_log {
+            assert_eq!(res.unwrap_err().code, RefusalCode::ObjectMismatch);
+        }
     }
+}
+
+#[test]
+fn fuzz_transparency_leaf_frame_and_c2sp_note_canonical_roundtrip() {
+    bolero::check!().with_type::<Vec<u8>>().for_each(|bytes| {
+        if let Ok(leaf) = parse_transparency_leaf_frame(bytes) {
+            let reencoded = leaf
+                .canonical_frame_bytes()
+                .expect("parsed transparency leaf must re-serialize");
+            assert_eq!(reencoded.as_slice(), bytes.as_slice());
+        }
+        if let Ok(text) = std::str::from_utf8(bytes)
+            && let Ok(note) = C2spCheckpointNote::parse(text)
+        {
+            let reencoded = note
+                .to_note_body()
+                .expect("parsed C2SP checkpoint note must re-serialize");
+            assert_eq!(reencoded, text);
+        }
+    });
 }
 
 #[test]
@@ -236,37 +306,39 @@ fn fuzz_lean_transparency_vectors_under_arbitrary_leaf_seeds() {
                 })
                 .collect();
 
-            let range_root = |range: &serde_json::Value| -> Digest {
-                let lo = usize::try_from(range[0].as_u64().unwrap()).unwrap();
-                let size = usize::try_from(range[1].as_u64().unwrap()).unwrap();
-                merkle_root(&leaves[lo..lo + size])
-            };
+            for scheme in SCHEMES {
+                let range_root = |range: &serde_json::Value| -> Digest {
+                    let lo = usize::try_from(range[0].as_u64().unwrap()).unwrap();
+                    let size = usize::try_from(range[1].as_u64().unwrap()).unwrap();
+                    merkle_root_with_scheme(&leaves[lo..lo + size], scheme)
+                };
 
-            let prev_size = case["previousTreeSize"].as_u64().unwrap();
-            let tree_size = case["treeSize"].as_u64().unwrap();
-            let old_cp = Checkpoint {
-                log_id: "lean-fuzz",
-                tree_size: prev_size,
-                root_hash: range_root(&case["previousRoot"]),
-            };
-            let new_cp = Checkpoint {
-                log_id: "lean-fuzz",
-                tree_size,
-                root_hash: range_root(&case["root"]),
-            };
-            let nodes: Vec<Digest> = case["nodes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(&range_root)
-                .collect();
-            let proof = ConsistencyProof {
-                previous_tree_size: prev_size,
-                tree_size,
-                node_hashes: &nodes,
-            };
-            let actual = verify_consistency(&old_cp, &new_cp, &proof)
-                .map_or_else(|r| r.code.as_str(), |()| "ok");
-            assert_eq!(actual, case["expect"].as_str().unwrap());
+                let prev_size = case["previousTreeSize"].as_u64().unwrap();
+                let tree_size = case["treeSize"].as_u64().unwrap();
+                let old_cp = Checkpoint {
+                    log_id: "lean-fuzz",
+                    tree_size: prev_size,
+                    root_hash: range_root(&case["previousRoot"]),
+                };
+                let new_cp = Checkpoint {
+                    log_id: "lean-fuzz",
+                    tree_size,
+                    root_hash: range_root(&case["root"]),
+                };
+                let nodes: Vec<Digest> = case["nodes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(&range_root)
+                    .collect();
+                let proof = ConsistencyProof {
+                    previous_tree_size: prev_size,
+                    tree_size,
+                    node_hashes: &nodes,
+                };
+                let actual = verify_consistency_with_scheme(&old_cp, &new_cp, &proof, scheme)
+                    .map_or_else(|r| r.code.as_str(), |()| "ok");
+                assert_eq!(actual, case["expect"].as_str().unwrap());
+            }
         });
 }
