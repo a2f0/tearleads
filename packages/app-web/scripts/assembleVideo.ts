@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertSharedVideoCaptureRecorded } from "../videos/sharedStore";
 import {
   isVideoCutId,
   VIDEO_CUTS,
@@ -15,6 +16,36 @@ const REPO_ROOT = path.resolve(
   "..",
   "..",
 );
+
+export const DEFAULT_FADE_MS = 400;
+
+/** Resolves the video output directory from `VIDEO_OUTPUT_DIR`, defaulting to `<repoRoot>/.videos`. */
+export function resolveVideosRoot(
+  repoRoot = REPO_ROOT,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const { VIDEO_OUTPUT_DIR } = env;
+  const configured = VIDEO_OUTPUT_DIR?.trim();
+  return configured
+    ? path.resolve(repoRoot, configured)
+    : path.join(repoRoot, ".videos");
+}
+
+function targetsLinkedSharedStore(
+  videosRoot: string,
+  repoRoot: string,
+): boolean {
+  const linkPath = path.join(repoRoot, ".videos");
+  try {
+    if (!lstatSync(linkPath).isSymbolicLink()) return false;
+    const resolvedStore = realpathSync(linkPath);
+    const resolvedTarget = realpathSync(videosRoot);
+    const rel = path.relative(resolvedStore, resolvedTarget);
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  } catch {
+    return false;
+  }
+}
 
 export interface AssembleVideoOptions {
   readonly cutId: VideoCutId;
@@ -42,7 +73,7 @@ function formatSeconds(ms: number): string {
 export function buildAssemblePlan(
   manifest: VideoTimelineManifest,
   cutDir: string,
-  fadeMs = 400,
+  fadeMs = DEFAULT_FADE_MS,
 ): AssembleCommandPlan {
   if (!Number.isFinite(fadeMs) || fadeMs < 0) {
     throw new RangeError(
@@ -154,12 +185,12 @@ function parseFadeMs(value: string): number {
 
 export function parseAssembleArgs(
   argv: readonly string[],
-  defaultVideosRoot = path.join(REPO_ROOT, ".videos"),
+  defaultVideosRoot = resolveVideosRoot(),
 ): AssembleVideoOptions {
   let cutId: VideoCutId = "hero-45s";
   let videosRoot = defaultVideosRoot;
   let dryRun = false;
-  let fadeMs = 400;
+  let fadeMs = DEFAULT_FADE_MS;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -262,12 +293,19 @@ export function parseTimelineManifest(raw: unknown): VideoTimelineManifest {
 
 export function assembleCut(
   options: AssembleVideoOptions,
+  repoRoot = REPO_ROOT,
 ): AssembleCommandPlan {
+  if (
+    !options.dryRun &&
+    targetsLinkedSharedStore(options.videosRoot, repoRoot)
+  ) {
+    assertSharedVideoCaptureRecorded(repoRoot);
+  }
   const cutDir = path.join(options.videosRoot, options.cutId);
   const manifestPath = path.join(cutDir, "timeline.json");
   if (!existsSync(manifestPath)) {
     throw new Error(
-      `Missing timeline manifest at ${manifestPath}. Run \`bun run --cwd packages/app-web videos\` first.`,
+      `Missing timeline manifest at ${manifestPath}. Run \`bun run agent-tool videos capture --apply\` first.`,
     );
   }
   const manifest = parseTimelineManifest(

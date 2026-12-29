@@ -25,6 +25,11 @@ import {
 } from "../screenshots/screenshotAuth";
 import { importSeedIdentity } from "../screenshots/seedIdentity";
 import {
+  assembleCut,
+  DEFAULT_FADE_MS,
+  resolveVideosRoot,
+} from "../scripts/assembleVideo";
+import {
   BeatRecorder,
   closeAllWindows,
   openMaximizedWindow,
@@ -124,7 +129,8 @@ async function runVideoCut(
     );
   }
   const cut = VIDEO_CUTS[cutId];
-  const outputDir = path.join(REPO_ROOT, ".videos", cut.id);
+  const videosRoot = resolveVideosRoot(REPO_ROOT);
+  const outputDir = path.join(videosRoot, cut.id);
 
   // Create the page explicitly so recordingOriginMs aligns tightly with the
   // start of Playwright's video stream.
@@ -161,6 +167,12 @@ async function runVideoCut(
 
   await recorder.writeArtifacts(outputDir);
   await saveRawRecording(page, outputDir, cut.id);
+  assembleCut({
+    cutId: cut.id,
+    videosRoot,
+    dryRun: false,
+    fadeMs: DEFAULT_FADE_MS,
+  });
 }
 
 const HERO_SCENES: readonly SceneStep[] = [

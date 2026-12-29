@@ -4,17 +4,17 @@ import { hostname } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// A linked clone's `.screenshots` is a symlink into the matrix-artifacts store
-// (`<store>/<project>/screenshots`) that every clone of this repository builds
-// and deploys from. Only `agent-tool screenshots capture` may write there: it
-// takes the project's lock (`<store>/<project>/.capture.lock`, naming its pid,
+// A linked clone's `.screenshots` or `.videos` is a symlink into the
+// matrix-artifacts store (`<store>/<project>/<subdir>`) that every clone of
+// this repository shares. Only `agent-tool <command> capture` may write there:
+// it takes the project's lock (`<store>/<project>/<lock>`, naming its pid,
 // host, checkout, and start time), writes a matching `running` record to
-// `.screenshots/capture.json`, and then runs `bun run screenshots` as its
-// child. A capture is admitted only when that lock and record name this clone
-// and host and the lock's holder is this process or one of its ancestors, so a
-// stale record, another clone's capture, or an unrelated run in this clone
-// cannot write images under someone else's provenance. An unlinked clone keeps
-// a plain local `.screenshots` directory and captures directly.
+// `<link>/capture.json`, and then runs `bun run <command>` as its child. A
+// capture is admitted only when that lock and record name this clone and host
+// and the lock's holder is this process or one of its ancestors, so a stale
+// record, another clone's capture, or an unrelated run in this clone cannot
+// write artifacts under someone else's provenance. An unlinked clone keeps a
+// plain local directory and captures directly.
 
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -23,8 +23,30 @@ const REPO_ROOT = path.resolve(
   "..",
 );
 
-const REFUSAL =
-  ".screenshots links to the shared screenshot store; capture through `agent-tool screenshots capture --apply`, which locks the store and records the capture.";
+export interface SharedCaptureStoreConfig {
+  readonly link: string;
+  readonly lock: string;
+  readonly command: string;
+  readonly noun: string;
+}
+
+export const SCREENSHOT_CAPTURE_STORE: SharedCaptureStoreConfig = {
+  link: ".screenshots",
+  lock: ".capture.lock",
+  command: "screenshots",
+  noun: "screenshot",
+};
+
+export const VIDEO_CAPTURE_STORE: SharedCaptureStoreConfig = {
+  link: ".videos",
+  lock: ".videos.capture.lock",
+  command: "videos",
+  noun: "video",
+};
+
+function refusalMessage(store: SharedCaptureStoreConfig): string {
+  return `${store.link} links to the shared ${store.noun} store; capture through \`agent-tool ${store.command} capture --apply\`, which locks the store and records the capture.`;
+}
 
 interface CaptureLock {
   pid?: number;
@@ -97,21 +119,23 @@ function namesThisClone(
   );
 }
 
-/** Refuses a capture into the shared store that `agent-tool screenshots capture` did not start. */
+/** Refuses a capture into a shared store that `agent-tool <command> capture` did not start. */
 export function assertSharedCaptureRecorded(
   repoRoot = REPO_ROOT,
   chain: () => number[] = processChain,
+  storeConfig: SharedCaptureStoreConfig = SCREENSHOT_CAPTURE_STORE,
 ): void {
-  const screenshotsDir = path.join(repoRoot, ".screenshots");
-  if (!isSymlink(screenshotsDir)) {
+  const linkDir = path.join(repoRoot, storeConfig.link);
+  if (!isSymlink(linkDir)) {
     return;
   }
-  const store = resolved(screenshotsDir);
+  const refusal = refusalMessage(storeConfig);
+  const store = resolved(linkDir);
   if (store === undefined) {
-    throw new Error(REFUSAL);
+    throw new Error(refusal);
   }
   const lock = readJson<CaptureLock>(
-    path.join(path.dirname(store), ".capture.lock"),
+    path.join(path.dirname(store), storeConfig.lock),
   );
   const record = readJson<CaptureRecord>(path.join(store, "capture.json"));
   if (
@@ -123,7 +147,7 @@ export function assertSharedCaptureRecorded(
     typeof lock.pid !== "number" ||
     !chain().includes(lock.pid)
   ) {
-    throw new Error(REFUSAL);
+    throw new Error(refusal);
   }
 }
 

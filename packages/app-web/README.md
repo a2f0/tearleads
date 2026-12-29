@@ -170,8 +170,9 @@ screenshots are captured from [`screenshots/`](screenshots/) by the repository's
 screenshot
 workflow (see the [script index](../../scripts/README.md#screenshot-seed-and-capture)),
 not per deploy. Deterministic marketing video captures live under
-[`videos/`](videos/) (`bun run --cwd packages/app-web videos` and
-`videos:assemble`; see the
+[`videos/`](videos/) and write into the shared `.videos` store via
+`bun run agent-tool videos capture --apply` (auto-assembling MP4s and posters,
+with standalone `bun run videos:assemble`; see the
 [marketing video guide](../../docs/marketing/README.md)).
 
 [file-1]: ../../scripts/deploy/deployProduction.sh

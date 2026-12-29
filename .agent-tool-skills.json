@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "agentToolVersion": "0.1.118",
+  "agentToolVersion": "0.1.120",
   "files": {
     ".agents/skills/cross-agent-review/SKILL.md": "09dec893cee082876f0c2bdd7e11d77ab7f0dd89178ce8635c7bda382fe7968b",
     ".agents/skills/open-pr/SKILL.md": "72c42cbd5ee39dc64c34f133ba7ba7a08d9bf5ee851ba388ec0a7c456e12fc81",
@@ -79,6 +79,12 @@
     ".claude/skills/deslopify-refactor/SKILL.md": "a2fd5dd18eb9b61bf5be7debba12e3c320412637b9c98f1569358b598fbb6146",
     ".claude/skills/deslopify-refactor/references/lessons.md": "29380e7a3cc5f7b9d655b589e76d5e88b6f8566efa845cf82293dc6a53d41d26",
     ".claude/skills/deslopify-refactor/references/pathology-catalog.md": "9b31b7468f6869754cc372863cca44cf95710ed9fed348fd6ff11c06f4bfaea4",
-    ".claude/skills/deslopify-refactor/agents/openai.yaml": "2346c5c6a246fb089e8474c7244d71ce2e121efcb43e7165f7862825701394ab"
+    ".claude/skills/deslopify-refactor/agents/openai.yaml": "2346c5c6a246fb089e8474c7244d71ce2e121efcb43e7165f7862825701394ab",
+    ".agents/skills/take-videos/SKILL.md": "696d52c4f29c08f2f64aeccf77e7ea3821e43adc881783132db1fd028fb0d6c1",
+    ".agents/skills/take-videos/references/adding-capture.md": "4028025d1080753fcf7a4e4014b19c0d38fe50fbf7339431e292736430aeddb5",
+    ".agents/skills/take-videos/agents/openai.yaml": "98eeb38279b9e3717056d3ad621c9c8b3674f853150645a7b94f7ab918ee7a78",
+    ".claude/skills/take-videos/SKILL.md": "696d52c4f29c08f2f64aeccf77e7ea3821e43adc881783132db1fd028fb0d6c1",
+    ".claude/skills/take-videos/references/adding-capture.md": "4028025d1080753fcf7a4e4014b19c0d38fe50fbf7339431e292736430aeddb5",
+    ".claude/skills/take-videos/agents/openai.yaml": "98eeb38279b9e3717056d3ad621c9c8b3674f853150645a7b94f7ab918ee7a78"
   }
 }
