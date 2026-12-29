@@ -430,6 +430,7 @@ fn frozen_initial_seed_and_hydrate_local_hold_skip_work_without_network() {
         "seed-u1",
         &vv,
         Some("lsn-1"),
+        None,
         SEC_ENV.now_iso,
     )
     .unwrap();

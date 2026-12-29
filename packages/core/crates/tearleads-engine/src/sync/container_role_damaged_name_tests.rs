@@ -128,7 +128,7 @@ type Incoming = Option<Result<HttpResponse, PortError>>;
 type Ports<'a> = ConcreteStepPorts<Storage<'a>, PureRustBulkCrypto, TestRng>;
 
 /// The database of a device while it syncs.
-struct Storage<'a> {
+pub(super) struct Storage<'a> {
     db: &'a mut NativeSqliteConnection,
     busy_after: &'a mut Option<usize>,
 }
@@ -232,6 +232,19 @@ impl Device {
     fn run<T>(
         &mut self,
         server: &mut Server,
+        step: impl FnMut(
+            &mut StepRuntimeDeps<'_, Ports<'_>>,
+            Incoming,
+        ) -> Result<SyncStepProgress<T>, SyncError>,
+        meanwhile: impl FnMut(&mut Self),
+    ) -> Result<T, String> {
+        self.run_with_budget(server, 80, step, meanwhile)
+    }
+
+    pub(super) fn run_with_budget<T>(
+        &mut self,
+        server: &mut Server,
+        max_steps: usize,
         mut step: impl FnMut(
             &mut StepRuntimeDeps<'_, Ports<'_>>,
             Incoming,
@@ -239,7 +252,7 @@ impl Device {
         mut meanwhile: impl FnMut(&mut Self),
     ) -> Result<T, String> {
         let mut incoming = None;
-        for _ in 0..80 {
+        for _ in 0..max_steps {
             let mut deps = StepRuntimeDeps::<Ports<'_>> {
                 exec: &mut self.exec,
                 storage: &mut Storage {
@@ -339,6 +352,22 @@ fn a_damaged_name_is_read_again() {
 
     assert_eq!(device.shown_name().as_deref(), Some("Budget"));
     assert_eq!(server.reads, 1);
+    let ledger = tearleads_client::repos::document_attribution::list_document_verified_attribution(
+        &mut device.db,
+        KIND,
+        FOLDER,
+    )
+    .unwrap();
+    assert_eq!(ledger.len(), server.updates.len());
+    assert!(
+        ledger.iter().all(|span| {
+            span.authority_kind
+                == tearleads_client::repos::document_attribution::AttributionAuthorityKind::Direct
+                && span.writer_user_id == USER_ID
+                && span.server_created_at == NOW
+        }),
+        "damaged-name recovery must atomically replace document_verified_attribution: {ledger:?}"
+    );
 }
 
 #[test]

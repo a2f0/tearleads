@@ -36,6 +36,10 @@ mod app_scenario_tests;
 #[cfg(test)]
 mod app_slice_tests;
 #[cfg(test)]
+mod attribution_lost_ack_parity_tests;
+#[cfg(test)]
+mod attribution_parity_tests;
+#[cfg(test)]
 mod bolero_multiuser_tests;
 #[cfg(test)]
 mod bolero_tests;
@@ -79,6 +83,7 @@ pub mod server_http;
 pub mod server_http_bindings;
 pub mod server_http_blobs;
 pub mod server_http_docs;
+mod server_http_docs_pull;
 pub mod server_org_read_model;
 pub mod server_projections;
 pub mod server_types;

@@ -234,4 +234,21 @@ test("useDocumentHistoryVerification handles verified, mismatch with detached Ru
   });
   // Previous mismatch replay was closed when the next run started.
   expect(() => signed.viewAt(0)).toThrow(/closed/i);
+
+  // 4. Unavailable (too_large and rejected) verdicts pass through from Rust.
+  for (const reason of ["too_large", "rejected"] as const) {
+    nextPayload = {
+      reason,
+      servedUpdateCount: 10,
+      status: "unavailable",
+      voidUpdateCount: 0,
+    };
+    act(() => hook.result.current.verify());
+    await waitFor(() => {
+      expect(hook.result.current.state).toMatchObject({
+        reason,
+        status: "unavailable",
+      });
+    });
+  }
 });

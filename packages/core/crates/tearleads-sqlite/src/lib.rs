@@ -16,6 +16,8 @@ mod repair_hidden_folder_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repair_manifest_epoch_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_attribution_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_calendar_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_container_access_tests;

@@ -346,7 +346,7 @@ impl DocumentSyncStepMachine {
             .collect();
         let remaining_sent: Vec<SentUpdateMeta> = sent_meta
             .iter()
-            .filter(|(id, _, _)| queued_ids.contains(id.as_str()))
+            .filter(|meta| queued_ids.contains(meta.update_id.as_str()))
             .cloned()
             .collect();
         if remaining_sent.is_empty() {

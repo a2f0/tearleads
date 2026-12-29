@@ -197,6 +197,8 @@ describeSchema(
   DocumentSyncResponseSchema,
   "The result of a sync: which uploads were accepted, one page of missing updates, and the older-epoch key material to decrypt them. The current epoch's bundle and the key targets are the ones the request named, so they are not echoed.",
   {
+    acceptedOutgoingUpdateCreatedAt:
+      "Server-recorded ISO-8601 creation timestamps keyed by accepted outgoing update id.",
     acceptedOutgoingUpdateIds:
       "Ids of uploaded updates that are now committed.",
     commitLsn:

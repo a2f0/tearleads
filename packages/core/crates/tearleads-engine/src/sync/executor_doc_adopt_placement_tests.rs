@@ -385,6 +385,7 @@ fn superseded_discovery_shell_is_not_resurrected_by_pull_or_placeholder() {
     let response = DocumentSyncResponseWire {
         document_id: "doc-real".to_owned(),
         accepted_outgoing_update_ids: Vec::new(),
+        accepted_outgoing_update_created_at: None,
         commit_lsn: None,
         commit_lsn_tracked: false,
         content_key_bundles: Vec::new(),

@@ -201,6 +201,7 @@ fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
             new_salt: Some("salt-1"),
             consumed_row_ids: &[],
             now_iso: "2026-04-07T00:00:01.000Z",
+            replacement_attribution: None,
         },
     )
     .unwrap();
@@ -233,6 +234,7 @@ fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
             new_salt: Some("salt-1"),
             consumed_row_ids: &[],
             now_iso: "2026-04-07T00:00:02.000Z",
+            replacement_attribution: None,
         },
     )
     .unwrap();

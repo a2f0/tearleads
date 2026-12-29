@@ -79,6 +79,9 @@ const DOCUMENT_HISTORY_CHECKPOINTS: TableDefinition = TableDefinition {
 ///   around a queued partial update.
 /// - `rekey_count`: Durable bound on rekeys of a queued row; a merged row takes
 ///   the largest count among the rows it replaces.
+/// - `push_attempted`: `1` once this queued row has been transmitted in a push
+///   or initial-sync request, preventing local coalescing from replacing its
+///   `update_id` after a lost HTTP acknowledgement. Cleared on settle or rekey.
 const DOCUMENT_HISTORY_UPDATES: TableDefinition = TableDefinition {
     name: "document_history_updates",
     kind: TableKind::Table,
@@ -93,7 +96,8 @@ const DOCUMENT_HISTORY_UPDATES: TableDefinition = TableDefinition {
   "update_id" TEXT,
   "partial_start_version_vector" TEXT,
   "partial_end_version_vector" TEXT,
-  "rekey_count" INTEGER NOT NULL DEFAULT 0
+  "rekey_count" INTEGER NOT NULL DEFAULT 0,
+  "push_attempted" INTEGER NOT NULL DEFAULT 0
 )"#,
     indexes: &[
         r#"CREATE INDEX IF NOT EXISTS "document_history_updates_scope_created_idx" ON "document_history_updates" ("app_kind", "local_id", "created_at")"#,
@@ -101,7 +105,7 @@ const DOCUMENT_HISTORY_UPDATES: TableDefinition = TableDefinition {
         // Queued rows only: pending counts and pending loads skip settled history.
         r#"CREATE INDEX IF NOT EXISTS "document_history_updates_queued_scope_idx" ON "document_history_updates" ("app_kind", "local_id", "created_at") WHERE "update_id" IS NOT NULL"#,
     ],
-    required_columns: &["update_id"],
+    required_columns: &["update_id", "push_attempted"],
 };
 
 /// Durable Loro-backed document records shared by app features.

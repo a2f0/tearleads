@@ -4,7 +4,11 @@ import type {
   DocumentCreateRequest,
   DocumentSyncRequest,
 } from "@tearleads/validators/request";
-import { isDocumentCreateResponse } from "@tearleads/validators/response";
+import {
+  type DocumentSyncResponse,
+  isDocumentCreateResponse,
+  isDocumentSyncResponse,
+} from "@tearleads/validators/response";
 import invariant from "invariant";
 import {
   type CreatedDocumentFixture,
@@ -94,6 +98,7 @@ export async function postSignedSyncUpdate(input: {
   readonly root: StoredRootFixture;
 }): Promise<{
   readonly request: DocumentSyncRequest;
+  readonly responseBody: DocumentSyncResponse;
   readonly updateId: string;
 }> {
   const signed = await createSignedDocumentSyncRequest(input);
@@ -104,5 +109,10 @@ export async function postSignedSyncUpdate(input: {
     signed.request,
   );
   expect(response.status).toBe(200);
-  return signed;
+  const responseBody: unknown = await response.json();
+  invariant(
+    isDocumentSyncResponse(responseBody),
+    "expected document sync response",
+  );
+  return { ...signed, responseBody };
 }

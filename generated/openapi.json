@@ -5994,6 +5994,19 @@
       "DocumentSyncResponse": {
         "type": "object",
         "properties": {
+          "acceptedOutgoingUpdateCreatedAt": {
+            "type": "object",
+            "propertyNames": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            },
+            "maxProperties": 64,
+            "description": "Server-recorded ISO-8601 creation timestamps keyed by accepted outgoing update id."
+          },
           "acceptedOutgoingUpdateIds": {
             "type": "array",
             "items": {

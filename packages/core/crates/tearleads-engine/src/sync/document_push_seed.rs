@@ -3,9 +3,11 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort, StoragePort};
+use tearleads_client::repos::document_attribution::record_document_verified_attribution;
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
-    HistoryUpdateState, list_queued_history_updates, settle_queued_history_update,
+    HistoryUpdateState, list_queued_history_updates, mark_queued_history_updates_push_attempted,
+    settle_queued_history_update,
 };
 use tearleads_client::repos::verdicts::{
     record_committed_seed_progress, record_document_own_peers,
@@ -19,6 +21,7 @@ use crate::crdt::{
 
 use super::SyncError;
 use super::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
+use super::document_attribution::{VerifiedSpanUpdateInput, build_verified_incoming_update};
 use super::document_pull::DOCUMENT_VERDICT_JUDGE;
 use super::document_sync_wire::{DocumentOutgoingUpdateWire, MAX_DOCUMENT_SYNC_REQUEST_BYTES};
 use super::document_write::{WriteHeaderSignInput, sign_write_header};
@@ -42,12 +45,44 @@ impl super::document_push::DocumentPushOutcome {
     }
 }
 
+/// Verified header metadata carried by a prepared initial seed update so
+/// `settle_committed_initial_seed_update` can persist its attribution span.
+pub(crate) struct CommittedSeedAttribution {
+    pub(crate) partial_start_vv: String,
+    pub(crate) writer_user_id: String,
+    pub(crate) writer_device_id: String,
+    pub(crate) writer_key_fingerprint: String,
+    pub(crate) signed_at: String,
+    pub(crate) server_created_at: String,
+}
+
 /// Prepared single initial seed update ready to attach as `initialSync` /
 /// `initialMetadataSync` on a create request.
 pub(crate) struct PreparedInitialSeedUpdate {
     pub(crate) update_id: String,
+    pub(crate) partial_start_vv: String,
     pub(crate) frontier_vv: String,
+    pub(crate) writer_user_id: String,
+    pub(crate) writer_device_id: String,
+    pub(crate) writer_key_fingerprint: String,
+    pub(crate) signed_at: String,
     pub(crate) wire_json: Value,
+}
+
+impl PreparedInitialSeedUpdate {
+    pub(crate) fn to_committed_attribution(
+        &self,
+        server_created_at: &str,
+    ) -> CommittedSeedAttribution {
+        CommittedSeedAttribution {
+            partial_start_vv: self.partial_start_vv.clone(),
+            writer_user_id: self.writer_user_id.clone(),
+            writer_device_id: self.writer_device_id.clone(),
+            writer_key_fingerprint: self.writer_key_fingerprint.clone(),
+            signed_at: self.signed_at.clone(),
+            server_created_at: server_created_at.to_owned(),
+        }
+    }
 }
 
 /// Immutable snapshot of the sole queued local update captured when a
@@ -189,10 +224,16 @@ where
         },
         &input.author.signer_secret_key,
     )?;
+    let writer_key_fingerprint = signed_hdr
+        .header_json
+        .get("writerKeyFingerprint")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
     let wire = DocumentOutgoingUpdateWire {
         id: update_id.clone(),
         dependency_version_vector: blob_meta.dependency_version_vector,
-        partial_start_version_vector: blob_meta.partial_start_version_vector,
+        partial_start_version_vector: blob_meta.partial_start_version_vector.clone(),
         partial_end_version_vector: blob_meta.partial_end_version_vector.clone(),
         plaintext_hash: enc.plaintext_hash,
         encrypted_data: enc.encrypted_data,
@@ -210,15 +251,27 @@ where
     {
         return Ok(None);
     }
+    mark_queued_history_updates_push_attempted(
+        storage,
+        input.app_kind,
+        input.local_id,
+        std::slice::from_ref(&update_id),
+    )?;
     Ok(Some(PreparedInitialSeedUpdate {
         update_id,
+        partial_start_vv: blob_meta.partial_start_version_vector,
         frontier_vv: blob_meta.partial_end_version_vector,
+        writer_user_id: input.author.signer_user_id.clone(),
+        writer_device_id: input.author.signer_device_id.clone(),
+        writer_key_fingerprint,
+        signed_at: input.now_iso.to_owned(),
         wire_json,
     }))
 }
 
 /// Settles an acknowledged initial seed update in SQLite (`document_sync_progress`,
-/// `document_history_updates`, and `documents.committed_version` / `last_commit_lsn`).
+/// `document_history_updates`, `document_verified_attribution`, and
+/// `documents.committed_version` / `last_commit_lsn`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -228,6 +281,7 @@ pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
     seed_update_id: &str,
     frontier_vv: &str,
     commit_lsn: Option<&str>,
+    attribution: Option<&CommittedSeedAttribution>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     run_in_savepoint(storage, "settle_initial_seed_update", |tx| {
@@ -245,6 +299,19 @@ pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
             record_document_own_peers(tx, app_kind, local_id, document_id, &seed_peers)?;
         }
         let _ = settle_queued_history_update(tx, app_kind, local_id, seed_update_id)?;
+        if let Some(attr) = attribution {
+            let incoming = build_verified_incoming_update(&VerifiedSpanUpdateInput {
+                update_id: seed_update_id,
+                partial_start_vv: &attr.partial_start_vv,
+                partial_end_vv: frontier_vv,
+                writer_user_id: &attr.writer_user_id,
+                writer_device_id: &attr.writer_device_id,
+                writer_key_fingerprint: &attr.writer_key_fingerprint,
+                signed_at: &attr.signed_at,
+                server_created_at: &attr.server_created_at,
+            })?;
+            let _ = record_document_verified_attribution(tx, app_kind, local_id, &[incoming])?;
+        }
         if let Some(mut doc_row) = get_document(tx, app_kind, local_id)? {
             if let Some(lsn) = commit_lsn {
                 doc_row.last_commit_lsn = Some(lsn.to_owned());

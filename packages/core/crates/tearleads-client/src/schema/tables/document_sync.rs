@@ -81,6 +81,11 @@ const DOCUMENT_PEER_PREEMPTIONS: TableDefinition = TableDefinition {
 /// - `own_peer_ids`: Canonical sorted comma-separated Loro `PeerID`s this device
 ///   has authored under for this document, retained across tail compaction and
 ///   seed/salt rotations so lost-ops reconciliation never drops prior local peers.
+/// - `attribution_baseline_version`: Optional pre-v36 committed Loro version
+///   vector captured when migrating an existing synced database to v36 so later
+///   updates cannot falsely steal credit for pre-ledger counters and pre-v36
+///   committed own-peer edits are not misclassified as `local_uncommitted`.
+///   Cleared once a complete verified rebuild replaces the ledger from genesis.
 const DOCUMENT_SYNC_PROGRESS: TableDefinition = TableDefinition {
     name: "document_sync_progress",
     kind: TableKind::Table,
@@ -97,10 +102,16 @@ const DOCUMENT_SYNC_PROGRESS: TableDefinition = TableDefinition {
   "pull_sent_cursor" TEXT,
   "reconcile_lost_ops" INTEGER NOT NULL DEFAULT 0,
   "own_peer_ids" TEXT NOT NULL DEFAULT '',
+  "attribution_baseline_version" TEXT,
   PRIMARY KEY ("app_kind", "local_id")
 )"#,
     indexes: &[],
-    required_columns: &["through_update_count", "reconcile_lost_ops", "own_peer_ids"],
+    required_columns: &[
+        "through_update_count",
+        "reconcile_lost_ops",
+        "own_peer_ids",
+        "attribution_baseline_version",
+    ],
 };
 
 /// Served updates this device will never apply: their payload is not the
@@ -141,9 +152,61 @@ const DOCUMENT_VOID_UPDATES: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Earliest-accepted verified write-header attribution spans for a local
+/// document (`(app_kind, local_id)`), persisted atomically during sync pull
+/// and push-ack settlement. Provisional unsynced own-peer edits are recorded
+/// with `authority_kind = 'local_uncommitted'` and upgraded in place once the
+/// server acknowledges a signed upload covering those counters.
+///
+/// Columns:
+/// - `app_kind` / `local_id`: Local document scope matching `documents`.
+/// - `peer_id`: Canonical decimal Loro `PeerID` whose counters are attributed.
+/// - `start_counter` / `end_counter`: Half-open Loro op counter interval
+///   `[start_counter, end_counter)` credited to this span.
+/// - `update_id`: Server update identifier of the earliest accepted signed
+///   upload that carried the span (or local queued update id while uncommitted).
+/// - `receive_order`: Monotonic per-document acceptance sequence (`>= 1` for
+///   verified spans; `0` for provisional `local_uncommitted` spans).
+/// - `writer_user_id` / `writer_device_id` / `writer_key_fingerprint`: Verified
+///   signer identity from the authenticated `WriteHeader`.
+/// - `authority_kind`: Attribution authority (`direct` or `local_uncommitted`).
+/// - `signed_at`: Writer-signed ISO-8601 timestamp from `WriteHeader.signedAt`.
+/// - `server_created_at`: Server-recorded upload timestamp (unsigned until
+///   witnessed transparency timestamps supersede it).
+/// - `transparency_log_id` / `transparency_tree_size` /
+///   `transparency_leaf_index`: Nullable #3771 Gate 3 transparency proof
+///   coordinates reserved for witnessed log inclusion.
+const DOCUMENT_VERIFIED_ATTRIBUTION: TableDefinition = TableDefinition {
+    name: "document_verified_attribution",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "document_verified_attribution" (
+  "app_kind" TEXT NOT NULL,
+  "local_id" TEXT NOT NULL,
+  "peer_id" TEXT NOT NULL,
+  "start_counter" INTEGER NOT NULL,
+  "end_counter" INTEGER NOT NULL,
+  "update_id" TEXT NOT NULL,
+  "receive_order" INTEGER NOT NULL,
+  "writer_user_id" TEXT NOT NULL,
+  "writer_device_id" TEXT NOT NULL,
+  "writer_key_fingerprint" TEXT NOT NULL,
+  "authority_kind" TEXT NOT NULL,
+  "signed_at" TEXT NOT NULL,
+  "server_created_at" TEXT NOT NULL,
+  "transparency_log_id" TEXT,
+  "transparency_tree_size" INTEGER,
+  "transparency_leaf_index" INTEGER,
+  PRIMARY KEY ("app_kind", "local_id", "peer_id", "start_counter")
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
     DOCUMENT_ORPHAN_BLOB_RECLAIMS,
     DOCUMENT_PEER_PREEMPTIONS,
     DOCUMENT_SYNC_PROGRESS,
+    DOCUMENT_VERIFIED_ATTRIBUTION,
     DOCUMENT_VOID_UPDATES,
 ];

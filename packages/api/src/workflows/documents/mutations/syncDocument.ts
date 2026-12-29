@@ -146,7 +146,11 @@ async function buildSyncDocumentTransactionResult(input: {
   // The client planned this sync against the bundle and targets the request's
   // expectations name, and the server refuses any other pair, so the response
   // carries neither back.
+  const acceptedCreatedAt = input.appendResult.acceptedOutgoingUpdateCreatedAt;
   const responseBase = {
+    ...(Object.keys(acceptedCreatedAt).length > 0
+      ? { acceptedOutgoingUpdateCreatedAt: acceptedCreatedAt }
+      : {}),
     acceptedOutgoingUpdateIds: input.appendResult.acceptedOutgoingUpdateIds,
     documentId: input.documentId,
   };

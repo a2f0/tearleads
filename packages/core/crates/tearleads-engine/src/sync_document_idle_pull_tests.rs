@@ -253,6 +253,7 @@ fn page(
     DocumentSyncResponseWire {
         document_id: DOC.to_owned(),
         accepted_outgoing_update_ids: Vec::new(),
+        accepted_outgoing_update_created_at: None,
         commit_lsn: Some(commit_lsn.to_owned()),
         commit_lsn_tracked: true,
         content_key_bundles: Vec::new(),

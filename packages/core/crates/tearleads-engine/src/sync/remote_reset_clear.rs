@@ -228,13 +228,15 @@ fn forget_sent_updates<S: StoragePort + ?Sized>(
     tx.exec(&SqlQuery {
         sql: r#"UPDATE "document_history_updates"
                 SET "update_id" = NULL, "partial_start_version_vector" = NULL,
-                    "partial_end_version_vector" = NULL, "rekey_count" = 0
+                    "partial_end_version_vector" = NULL, "rekey_count" = 0,
+                    "push_attempted" = 0
                 WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "update_id" IS NOT NULL"#
             .to_owned(),
         bindings: document(),
     })?;
     for table in [
         "document_sync_progress",
+        "document_verified_attribution",
         "document_void_updates",
         "document_peer_preemptions",
     ] {

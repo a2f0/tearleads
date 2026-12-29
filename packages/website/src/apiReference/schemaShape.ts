@@ -8,6 +8,7 @@ import {
   numberConstraints,
   oneOfLiterals,
   patternConstraint,
+  propertyCountConstraint,
   text,
 } from "./constraints";
 import {
@@ -65,9 +66,11 @@ export const handledKeywords: ReadonlySet<string> = new Set([
   "items",
   "maxItems",
   "maxLength",
+  "maxProperties",
   "maximum",
   "minItems",
   "minLength",
+  "minProperties",
   "minimum",
   "not",
   "oneOf",
@@ -282,12 +285,16 @@ export class SchemaDescriber {
         : [],
     );
     const additional = node.take("additionalProperties");
+    const count = propertyCountConstraint(
+      take(node, ["minProperties", "maxProperties"]),
+    );
+    const objectConstraints = [...literals, ...(count === null ? [] : [count])];
     const entries =
       properties === undefined
         ? []
         : Object.entries(recordValue(properties, `${where}.properties`));
     if (entries.length === 0)
-      return this.#map(node, additional, required, literals);
+      return this.#map(node, additional, required, objectConstraints);
     for (const name of required) {
       if (!entries.some(([key]) => key === name)) {
         throw new Error(`${where}.required: ${name} is not a property`);
@@ -311,7 +318,7 @@ export class SchemaDescriber {
       );
     }
     return {
-      ...plain([text("object")], literals),
+      ...plain([text("object")], objectConstraints),
       fields,
       // JSON Schema allows unlisted fields unless additionalProperties is false.
       otherFields: additional !== false,

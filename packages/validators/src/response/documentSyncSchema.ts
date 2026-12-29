@@ -20,6 +20,7 @@ import {
   nonEmptyStringSchema,
   nonNegativeIntegerSchema,
   plainObjectSchema,
+  plainRecordSchema,
   positiveIntegerSchema,
   sha256HexStringSchema,
 } from "../schema";
@@ -241,6 +242,10 @@ export function addCommitLsnIssues(
 
 export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
   loosePlainObject({
+    acceptedOutgoingUpdateCreatedAt: plainRecordSchema(nonEmptyStringSchema, {
+      maxProperties: MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
+      nonEmptyKeys: true,
+    }).optional(),
     acceptedOutgoingUpdateIds: arraySchema(
       z.string(),
       MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
