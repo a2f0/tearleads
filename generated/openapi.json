@@ -12823,7 +12823,7 @@
                 "description": "Signing suite (`ml-dsa87-root-identity-pop-v1`)."
               },
               "userId": {
-                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
                 "type": "string",
                 "description": "Registered user id committed into the proof of possession."
               },
@@ -17939,7 +17939,7 @@
                 "description": "Signing suite (`ml-dsa87-root-identity-pop-v1`)."
               },
               "userId": {
-                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
                 "type": "string",
                 "description": "Registered user id committed into the proof of possession."
               },

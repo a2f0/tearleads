@@ -42,7 +42,7 @@ export interface StoredDocumentContentKeyBundle {
 export interface StoredDocumentContentKeyBundleWithTargets
   extends StoredDocumentContentKeyBundle {
   readonly currentTargets: CurrentDocumentKekTargets;
-  readonly epochCreated?: boolean | undefined;
+  readonly epochCreated: boolean;
 }
 
 export class DocumentContentKeyBundleError extends Error {

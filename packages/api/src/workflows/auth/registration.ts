@@ -28,6 +28,7 @@ import { inArray, sql } from "drizzle-orm";
 import { insertUserReturningIdentity } from "../../access/write/signerRows";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import { readCommitCheckpoint } from "../../documents/commitLsn";
+import { isCanonicalLowercaseUuid } from "../../utils/postgresSql";
 import {
   type OrganizationProvisioningSigner,
   provisionOrganizationInTransaction,
@@ -179,6 +180,12 @@ async function verifyOptionalRegistrationRootIdentityPop(
 ): Promise<VerifiedRootIdentityPop | null> {
   if (input.rootIdentityPop === undefined) {
     return null;
+  }
+  if (!isCanonicalLowercaseUuid(input.rootIdentityPop.userId)) {
+    throw new OrganizationProvisioningError(
+      "Invalid rootIdentityPop: userId must be a canonical lowercase UUID",
+      400,
+    );
   }
   if (!isKeyingCanonicalJson(input.rootIdentityPop)) {
     throw new OrganizationProvisioningError(

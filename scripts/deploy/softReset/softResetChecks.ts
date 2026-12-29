@@ -222,7 +222,7 @@ export function recordResetSummary(
   const retained = [
     "Terraform backend state and immutable R2 download buckets",
     "Code-signing keys, mobile store registrations, and external Stripe/store billing records",
-    `Persistent .secrets/${run.tier}/worker.env keys (DOCUMENT_SYNC_CURSOR_HMAC_KEY, TWO_FACTOR_SECRET_KEY, TRANSPARENCY_LOG_SIGNING_CONFIG_JSON, TRANSPARENCY_WITNESS_CONFIG_JSON, and TRANSPARENCY_ACTIVE_LOG_ID unless rotated separately)`,
+    `Persistent .secrets/${run.tier}/worker.env keys (DOCUMENT_SYNC_CURSOR_HMAC_KEY, TWO_FACTOR_SECRET_KEY, TRANSPARENCY_LOG_SIGNING_CONFIG_JSON, and TRANSPARENCY_WITNESS_CONFIG_JSON unless rotated separately; TRANSPARENCY_ACTIVE_LOG_ID must be rotated to a fresh logId whenever the live database holds an existing transparency log)`,
   ];
   const followUp = [
     "Existing client devices keep local identity-trust pins and must clear local app data before registering or logging in.",
@@ -350,12 +350,8 @@ export function validatePostMigrationRowCounts(
   return cronTableRows;
 }
 
-export async function databaseCheck(
-  run: ResetRun,
-  connection: ProviderRecord,
-  expected: "reachable" | "empty" | ResetSchema,
-) {
-  const env = {
+function readOnlyPostgresEnv(connection: ProviderRecord) {
+  return {
     PGHOST: String(connection.postgres_host),
     PGPORT: "5432",
     PGDATABASE: String(connection.postgres_db),
@@ -366,18 +362,73 @@ export async function databaseCheck(
     PGCONNECT_TIMEOUT: "15",
     PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=15000",
   };
-  const query = async (sql: string): Promise<unknown> => {
-    const text = await run.exec(
-      ["psql", "-X", "-w", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql],
-      "bounded-command",
-      env,
+}
+
+async function runReadOnlyPostgresJsonQuery(
+  run: ResetRun,
+  connection: ProviderRecord,
+  sql: string,
+): Promise<unknown> {
+  const text = await run.exec(
+    ["psql", "-X", "-w", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql],
+    "bounded-command",
+    readOnlyPostgresEnv(connection),
+  );
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("Invalid database verification result.");
+  }
+}
+
+export function validateSoftResetTransparencyLogIds(
+  existingLogIds: unknown,
+  configuredLogId: string,
+  tier: string,
+): readonly string[] {
+  if (
+    !Array.isArray(existingLogIds) ||
+    !existingLogIds.every((item) => typeof item === "string" && item.length > 0)
+  ) {
+    throw new Error("Invalid database verification result.");
+  }
+  if (existingLogIds.includes(configuredLogId)) {
+    throw new Error(
+      `TRANSPARENCY_ACTIVE_LOG_ID (${configuredLogId}) already exists in the ${tier} database; configure a fresh logId in .secrets/${tier}/worker.env before soft-resetting so witnesses and clients never observe a split history.`,
     );
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new Error("Invalid database verification result.");
-    }
-  };
+  }
+  return existingLogIds;
+}
+
+export async function assertTransparencyLogIdNotReused(
+  run: ResetRun,
+  connection: ProviderRecord,
+  configuredLogId: string,
+): Promise<void> {
+  const existing = await runReadOnlyPostgresJsonQuery(
+    run,
+    connection,
+    "SELECT CASE WHEN to_regclass('public.transparency_logs') IS NULL THEN '[]'::json ELSE coalesce((SELECT json_agg(log_id ORDER BY log_id) FROM public.transparency_logs), '[]'::json) END",
+  );
+  const existingLogIds = validateSoftResetTransparencyLogIds(
+    existing,
+    configuredLogId,
+    run.tier,
+  );
+  writeFileSync(
+    join(run.dir, "transparency-logs-before.json"),
+    JSON.stringify({ configuredLogId, existingLogIds }, null, 2),
+    { mode: 0o600 },
+  );
+}
+
+export async function databaseCheck(
+  run: ResetRun,
+  connection: ProviderRecord,
+  expected: "reachable" | "empty" | ResetSchema,
+) {
+  const query = (sql: string) =>
+    runReadOnlyPostgresJsonQuery(run, connection, sql);
   if (expected === "reachable") {
     if (
       (await query("SELECT to_json(current_database())")) !==

@@ -229,6 +229,16 @@ test("isRegistrationRequest", () => {
       }),
     ),
   ).toBe(false);
+  expect(
+    isRegistrationRequest(
+      createValidRequest({
+        rootIdentityPop: {
+          ...validRootIdentityPop,
+          userId: validRequest.userId.toUpperCase(),
+        },
+      }),
+    ),
+  ).toBe(false);
 
   const emptySync = {
     ...initialProfileDocument.initialSync,

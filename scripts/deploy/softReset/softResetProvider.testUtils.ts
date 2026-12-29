@@ -420,6 +420,12 @@ if (tool.startsWith("run-")) {
   }
   const sql = args.at(-1) ?? "";
   if (sql.includes("current_database()")) output(`tearleads-${tier}`);
+  else if (sql.includes("transparency_logs"))
+    output(
+      fault("reused-transparency-log")
+        ? ["transparency.example.test/v1/prod"]
+        : [],
+    );
   else if (sql.includes("pg_tables"))
     output(fault("wrong-schema") ? tables.slice(0, -1) : tables);
   else if (sql.includes("__drizzle_migrations")) {

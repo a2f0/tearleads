@@ -45,27 +45,33 @@ test("an explicit reset replaces the key a Worker holds", async () => {
 
 const heldTransparencyKey = ',{"name":"TRANSPARENCY_LOG_SIGNING_CONFIG_JSON"}';
 
-test("a Worker holding transparency signing seeds refuses a deploy missing them", async () => {
-  const run = await deployFixture({
-    API_DEPLOY_TEST_WORKER_SECRETS: heldTransparencyKey,
-  });
-  expect(run.exitCode).toBe(1);
-  expect(run.stderr).toContain(
-    "The staging Worker holds a TRANSPARENCY_LOG_SIGNING_CONFIG_JSON that",
-  );
-  expect(run.calls).toEqual([]);
-});
+test.each([
+  [
+    "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
+    "TRANSPARENCY_LOG_SIGNING_CONFIG_RESET",
+  ],
+  ["TRANSPARENCY_ACTIVE_LOG_ID", "TRANSPARENCY_ACTIVE_LOG_ID_RESET"],
+] as const)(
+  "a Worker holding %s refuses omission unless %s=1",
+  async (secretName, resetFlag) => {
+    const workerSecret = `,{"name":"${secretName}"}`;
+    const refused = await deployFixture({
+      API_DEPLOY_TEST_WORKER_SECRETS: workerSecret,
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toContain(
+      `The staging Worker holds a ${secretName} that`,
+    );
+    expect(refused.calls).toEqual([]);
 
-test("an explicit transparency signing reset allows dropping held signing seeds", async () => {
-  const run = await deployFixture({
-    API_DEPLOY_TEST_WORKER_SECRETS: heldTransparencyKey,
-    TRANSPARENCY_LOG_SIGNING_CONFIG_RESET: "1",
-  });
-  expect(run.exitCode, run.stderr).toBe(0);
-  expect(run.calls).toContain(
-    "secret-delete|TRANSPARENCY_LOG_SIGNING_CONFIG_JSON|staging",
-  );
-});
+    const allowed = await deployFixture({
+      API_DEPLOY_TEST_WORKER_SECRETS: workerSecret,
+      [resetFlag]: "1",
+    });
+    expect(allowed.exitCode, allowed.stderr).toBe(0);
+    expect(allowed.calls).toContain(`secret-delete|${secretName}|staging`);
+  },
+);
 
 test("TWO_FACTOR_SECRET_KEY_RESET alone still refuses to drop Worker-held transparency signing seeds", async () => {
   const run = await deployFixture(

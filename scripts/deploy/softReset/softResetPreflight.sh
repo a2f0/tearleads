@@ -50,8 +50,17 @@ case "$MODE" in
       import { readBillingReturnOrigins } from "./src/billing/returnOrigins";
       readBillingReturnOrigins({ ...process.env, NODE_ENV: "production" });
     ') >&2
-    printf '{"account":"%s","organization":"%s","domain":"%s"}\n' \
-      "$TF_VAR_cloudflare_account_id" "$ORGANIZATION" "$TF_VAR_domain"
+    if [[ -n "${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
+      if [[ "$TRANSPARENCY_ACTIVE_LOG_ID" =~ [[:space:]\"\\] ]]; then
+        echo 'Invalid TRANSPARENCY_ACTIVE_LOG_ID.' >&2
+        exit 1
+      fi
+      printf '{"account":"%s","organization":"%s","domain":"%s","transparencyActiveLogId":"%s"}\n' \
+        "$TF_VAR_cloudflare_account_id" "$ORGANIZATION" "$TF_VAR_domain" "$TRANSPARENCY_ACTIVE_LOG_ID"
+    else
+      printf '{"account":"%s","organization":"%s","domain":"%s"}\n' \
+        "$TF_VAR_cloudflare_account_id" "$ORGANIZATION" "$TF_VAR_domain"
+    fi
     ;;
   website)
     export PUBLIC_ENVIRONMENT=production

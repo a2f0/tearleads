@@ -342,12 +342,14 @@ sources the file; `deployApi.sh` validates all three settings before migrations
 and runs
 [`packages/api/scripts/ensureTransparencyLog.ts`](../../packages/api/scripts/ensureTransparencyLog.ts)
 after migrations to create or verify the active `transparency_logs` row
-(refusing to publish on a non-`active` log or key mismatch). Keep an offline
-backup of those signing seeds: losing or rotating them requires retiring the
-affected log and cutting over to a new `logId`. The deploy refuses to drop a
-Worker-held `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` unless
-`TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1` is explicitly set (independent of
-`TWO_FACTOR_SECRET_KEY_RESET`).
+(auto-creating tree size 0 only on an empty database, and refusing to publish on
+a populated database without a genesis snapshot, a non-`active` log, or a key
+mismatch). Keep an offline backup of those signing seeds: losing or rotating
+them requires retiring the affected log and cutting over to a new `logId` with a
+genesis snapshot. The deploy refuses to drop Worker-held
+`TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` or `TRANSPARENCY_ACTIVE_LOG_ID` unless
+`TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1` or `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`
+is explicitly set (each independent of `TWO_FACTOR_SECRET_KEY_RESET`).
 
 Neither tier deployment applies the downloads stack. After a teardown, apply it
 from a saved plan before publishing a desktop release. The wrapper runs

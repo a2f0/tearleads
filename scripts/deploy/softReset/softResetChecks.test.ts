@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import {
   POST_DEPLOY_CRON_TABLES,
   validatePostMigrationRowCounts,
+  validateSoftResetTransparencyLogIds,
 } from "./softResetChecks";
 import { readResetSchema } from "./softResetSchema";
 
@@ -113,3 +114,29 @@ test.each([
     ).toThrow("Invalid database verification result.");
   },
 );
+
+test("soft-reset transparency log reuse guard refuses reusing an existing logId and rejects malformed results", () => {
+  expect(
+    validateSoftResetTransparencyLogIds(
+      ["transparency.example.test/v1/old"],
+      "transparency.example.test/v1/new",
+      "staging",
+    ),
+  ).toEqual(["transparency.example.test/v1/old"]);
+
+  expect(() =>
+    validateSoftResetTransparencyLogIds(
+      ["transparency.example.test/v1/live"],
+      "transparency.example.test/v1/live",
+      "prod",
+    ),
+  ).toThrow("already exists in the prod database");
+
+  expect(() =>
+    validateSoftResetTransparencyLogIds(
+      "not-an-array",
+      "transparency.example.test/v1/live",
+      "prod",
+    ),
+  ).toThrow("Invalid database verification result.");
+});

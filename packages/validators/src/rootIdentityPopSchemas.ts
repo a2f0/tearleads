@@ -5,7 +5,6 @@ import {
   fixedLengthBase64BytesSchema,
   loosePlainObject,
   sha256HexStringSchema,
-  uuidStringSchema,
 } from "./schema";
 import {
   CANONICAL_SIGNED_AT_PATTERN,
@@ -15,6 +14,16 @@ import {
 } from "./util";
 
 const MAX_ROOT_IDENTITY_POP_TRUST_DOMAIN_LENGTH = 512;
+const CANONICAL_LOWERCASE_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+const canonicalLowercaseUuidSchema = registerJsonSchemaFragment(
+  z.string().regex(CANONICAL_LOWERCASE_UUID_PATTERN),
+  {
+    pattern: CANONICAL_LOWERCASE_UUID_PATTERN.source,
+    type: "string",
+  },
+);
 
 /**
  * Root-signed proof-of-possession statement (`root_identity_pop`) binding a
@@ -37,6 +46,6 @@ export const RootIdentityPopSchema = loosePlainObject({
     { pattern: CANONICAL_SIGNED_AT_PATTERN.source, type: "string" },
   ),
   suite: z.literal("ml-dsa87-root-identity-pop-v1"),
-  userId: uuidStringSchema,
+  userId: canonicalLowercaseUuidSchema,
   version: z.literal(1),
 });

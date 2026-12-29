@@ -2,6 +2,7 @@
 // Intentionally explicit: a reset is not a retryable deployment workflow.
 import { resolve } from "node:path";
 import {
+  assertTransparencyLogIdNotReused,
   bindConnection,
   databaseCheck,
   emptyBucket,
@@ -32,17 +33,25 @@ import type { InterruptPolicy } from "./softResetProcessState";
 import { ResetRun, refuseOverrides } from "./softResetRuntime";
 
 function parseCredentialsIdentity(output: string): Identity {
-  const { account, organization, domain } = parse(output);
+  const { account, organization, domain, transparencyActiveLogId } =
+    parse(output);
   if (
     typeof account !== "string" ||
     !account ||
     typeof organization !== "string" ||
     !organization ||
     typeof domain !== "string" ||
-    !domain
+    !domain ||
+    (transparencyActiveLogId !== undefined &&
+      (typeof transparencyActiveLogId !== "string" || !transparencyActiveLogId))
   )
     throw new Error("Missing configured resource identity.");
-  return { account, organization, domain };
+  return {
+    account,
+    organization,
+    domain,
+    ...(transparencyActiveLogId ? { transparencyActiveLogId } : {}),
+  };
 }
 
 async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
@@ -103,6 +112,13 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
   );
   await run.step("data-access", async () => {
     await databaseCheck(run, before.connection, "reachable");
+    if (identity.transparencyActiveLogId) {
+      await assertTransparencyLogIdNotReused(
+        run,
+        before.connection,
+        identity.transparencyActiveLogId,
+      );
+    }
     await emptyBucket(run, before.storage, false);
   });
   const postgres = await run.step("plan-destroy-postgres", () =>

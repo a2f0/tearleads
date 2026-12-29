@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
-import type { ApiDatabase } from "@tearleads/api-shared/postgres";
-import { transparencyLogs } from "@tearleads/api-shared/schema";
-import { eq } from "drizzle-orm";
+import type {
+  ApiDatabase,
+  DatabaseTransaction,
+} from "@tearleads/api-shared/postgres";
+import {
+  organizations,
+  transparencyLogs,
+  users,
+} from "@tearleads/api-shared/schema";
+import { eq, sql } from "drizzle-orm";
 import { deriveC2spLogVkeyFromSeed } from "./c2spNote";
 import {
   type TransparencyLogSigningKeyConfig,
@@ -22,15 +29,84 @@ function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+const GREENFIELD_PROVISION_LOCK_KEY = 0x54524c47;
+
+async function assertEmptyDatabaseForGreenfieldLog(
+  tx: DatabaseTransaction,
+  logId: string,
+): Promise<void> {
+  const [existingLog] = await tx
+    .select({ logId: transparencyLogs.logId })
+    .from(transparencyLogs)
+    .limit(1);
+  if (existingLog) {
+    throw new Error(
+      `Refusing to auto-provision greenfield transparency log '${logId}' at tree size 0 because transparency_logs already contains '${existingLog.logId}'; log rotation or cutover requires importing a genesis snapshot with sourceCheckpoint`,
+    );
+  }
+  const [existingUser] = await tx.select({ id: users.id }).from(users).limit(1);
+  if (existingUser) {
+    throw new Error(
+      `Refusing to auto-provision greenfield transparency log '${logId}' at tree size 0 on a populated database (users exist); enabling transparency on an existing tier requires importing a genesis snapshot`,
+    );
+  }
+  const [existingOrg] = await tx
+    .select({ id: organizations.id })
+    .from(organizations)
+    .limit(1);
+  if (existingOrg) {
+    throw new Error(
+      `Refusing to auto-provision greenfield transparency log '${logId}' at tree size 0 on a populated database (organizations exist); enabling transparency on an existing tier requires importing a genesis snapshot`,
+    );
+  }
+}
+
+function verifyExistingTransparencyLog(
+  logId: string,
+  existing: {
+    readonly c2spLogVkey: string | null;
+    readonly logKeyFingerprint: string;
+    readonly status: string;
+  },
+  expected: {
+    readonly c2spLogVkey: string | null;
+    readonly logKeyFingerprint: string;
+  },
+): EnsureActiveTransparencyLogResult {
+  if (existing.status !== "active") {
+    throw new Error(
+      `Transparency log '${logId}' exists with status '${existing.status}'; TRANSPARENCY_ACTIVE_LOG_ID must reference an active log`,
+    );
+  }
+  if (existing.logKeyFingerprint !== expected.logKeyFingerprint) {
+    throw new Error(
+      `Transparency log '${logId}' ML-DSA-87 key fingerprint does not match TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`,
+    );
+  }
+  if (existing.c2spLogVkey !== expected.c2spLogVkey) {
+    throw new Error(
+      `Transparency log '${logId}' c2spLogVkey does not match TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`,
+    );
+  }
+  return {
+    c2spLogVkey: expected.c2spLogVkey,
+    logId,
+    logKeyFingerprint: expected.logKeyFingerprint,
+    status: "verified",
+  };
+}
+
 /**
  * Ensures `transparency_logs` holds an `active` row for `logId` whose ML-DSA-87
  * key fingerprint and optional C2SP Ed25519 verifier key match `signingKey`.
  *
- * - On an empty database (initial deploy or post-reset deploy), inserts the
- *   greenfield `active` row at tree size 0 (`status: "created"`).
  * - On an existing row, verifies `status === "active"` and exact key identity
  *   (`status: "verified"`), failing closed if the row is `draft`/`frozen`/
  *   `retired`/`aborted` or if the configured signing seeds do not match.
+ * - On an unknown `logId`, inserts a greenfield `active` row at tree size 0
+ *   (`status: "created"`) ONLY when `users`, `organizations`, and
+ *   `transparency_logs` are all empty; populated databases and cutovers must
+ *   import a genesis snapshot with `sourceCheckpoint` per ADR rule 5.
  */
 export async function ensureActiveTransparencyLog(
   database: ApiDatabase,
@@ -63,32 +139,9 @@ export async function ensureActiveTransparencyLog(
   }
 
   return database.transaction(async (tx) => {
-    const inserted = await tx
-      .insert(transparencyLogs)
-      .values({
-        c2spLogVkey: expectedC2spLogVkey,
-        genesisLogRoot: RFC6962_EMPTY_TREE_HASH,
-        genesisTreeSize: 0,
-        logId,
-        logKeyFingerprint,
-        sequencedLogRoot: RFC6962_EMPTY_TREE_HASH,
-        sequencedTreeSize: 0,
-        signedTreeSize: 0,
-        status: "active",
-        witnessedTreeSize: 0,
-      })
-      .onConflictDoNothing({ target: transparencyLogs.logId })
-      .returning({ logId: transparencyLogs.logId });
-
-    if (inserted.length > 0) {
-      return {
-        c2spLogVkey: expectedC2spLogVkey,
-        logId,
-        logKeyFingerprint,
-        status: "created",
-      };
-    }
-
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(${GREENFIELD_PROVISION_LOCK_KEY})`,
+    );
     const [existing] = await tx
       .select({
         c2spLogVkey: transparencyLogs.c2spLogVkey,
@@ -99,32 +152,31 @@ export async function ensureActiveTransparencyLog(
       .where(eq(transparencyLogs.logId, logId))
       .limit(1);
 
-    if (!existing) {
-      throw new Error(
-        `Transparency log '${logId}' could not be loaded after conflict`,
-      );
-    }
-    if (existing.status !== "active") {
-      throw new Error(
-        `Transparency log '${logId}' exists with status '${existing.status}'; TRANSPARENCY_ACTIVE_LOG_ID must reference an active log`,
-      );
-    }
-    if (existing.logKeyFingerprint !== logKeyFingerprint) {
-      throw new Error(
-        `Transparency log '${logId}' ML-DSA-87 key fingerprint does not match TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`,
-      );
-    }
-    if (existing.c2spLogVkey !== expectedC2spLogVkey) {
-      throw new Error(
-        `Transparency log '${logId}' c2spLogVkey does not match TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`,
-      );
+    if (existing) {
+      return verifyExistingTransparencyLog(logId, existing, {
+        c2spLogVkey: expectedC2spLogVkey,
+        logKeyFingerprint,
+      });
     }
 
+    await assertEmptyDatabaseForGreenfieldLog(tx, logId);
+    await tx.insert(transparencyLogs).values({
+      c2spLogVkey: expectedC2spLogVkey,
+      genesisLogRoot: RFC6962_EMPTY_TREE_HASH,
+      genesisTreeSize: 0,
+      logId,
+      logKeyFingerprint,
+      sequencedLogRoot: RFC6962_EMPTY_TREE_HASH,
+      sequencedTreeSize: 0,
+      signedTreeSize: 0,
+      status: "active",
+      witnessedTreeSize: 0,
+    });
     return {
       c2spLogVkey: expectedC2spLogVkey,
       logId,
       logKeyFingerprint,
-      status: "verified",
+      status: "created",
     };
   });
 }

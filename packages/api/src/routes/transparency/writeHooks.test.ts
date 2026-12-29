@@ -1,17 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  transparencyLogEntries,
-  userRootIdentityPops,
-} from "@tearleads/api-shared/schema";
+import { userRootIdentityPops } from "@tearleads/api-shared/schema";
 import { serializeKeyingCanonicalJson } from "@tearleads/crypto";
 import {
   signRootIdentityPop,
   verifyRootIdentityPop,
-  verifyTransparencyCheckpoint,
 } from "@tearleads/crypto/transparency";
 import { isUserIdentityResponse } from "@tearleads/validators/response";
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { buildRegistrationRequest } from "../../../test/helpers/auth/registrationFixtures";
 import { authenticateKey } from "../../../test/helpers/auth/sessionAuthFixtures";
 import {
@@ -37,16 +33,15 @@ import {
   asVerifiedContainerManifest,
   registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
+import {
+  expectChainedLeafKind,
+  sequenceVerifyAllKindsAndLoadEntries,
+} from "../../../test/helpers/transparency/writeHooks";
 import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { withActiveTransparencyLogId } from "../../workflows/transparency/activeLog";
 import { sequenceAndSignTransparencyLog } from "../../workflows/transparency/checkpointSigner";
-import {
-  runGetTransparencyCheckpointWorkflow,
-  runGetTransparencyInclusionProofWorkflow,
-} from "../../workflows/transparency/readLog";
 import { provisionTestTransparencyLog } from "../../workflows/transparency/sequencerWitness.testFixtures";
-import { verifyRfc6962InclusionProof } from "../../workflows/transparency/tileEngine.testFixtures";
 
 describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
   test("verifies, stores, serves, and logs root_identity_pop on POST /auth/register and GET /auth/user-identity/:userId", async () => {
@@ -94,6 +89,21 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
     });
     expect(badRes.status).toBe(400);
 
+    // Uppercase userId in rootIdentityPop is refused with 400 so Postgres uuid
+    // normalization can never silently invalidate a stored signature.
+    const upperRes = await app.request("/auth/register", {
+      body: JSON.stringify({
+        ...reg.body,
+        rootIdentityPop: {
+          ...validPop,
+          userId: reg.body.userId.toUpperCase(),
+        },
+      }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    expect(upperRes.status).toBe(400);
+
     // Valid rootIdentityPop registers cleanly, persists, and is returned on GET /auth/user-identity/:userId.
     const okRes = await app.request("/auth/register", {
       body: JSON.stringify({ ...reg.body, rootIdentityPop: validPop }),
@@ -136,24 +146,9 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
       );
     }
 
-    // Sequencer drains every emitted registration leaf with zero quarantines.
-    const seqOutcome = await sequenceAndSignTransparencyLog(db, {
-      logId: provisioned.logId,
-      signingKey: provisioned.signingKey,
+    const entries = await sequenceVerifyAllKindsAndLoadEntries(provisioned, {
+      minLeafKinds: 5,
     });
-    expect(seqOutcome.quarantinedEvents).toEqual([]);
-    expect(seqOutcome.signResult.status).toBe("signed");
-
-    const entries = await db
-      .select({
-        leafHash: transparencyLogEntries.leafHash,
-        leafIndex: transparencyLogEntries.leafIndex,
-        leafKind: transparencyLogEntries.leafKind,
-        objectKey: transparencyLogEntries.objectKey,
-      })
-      .from(transparencyLogEntries)
-      .where(eq(transparencyLogEntries.logId, provisioned.logId))
-      .orderBy(asc(transparencyLogEntries.leafIndex));
 
     const kinds = new Set(entries.map((entry) => entry.leafKind));
     expect(kinds.has("root_identity_pop")).toBe(true);
@@ -303,66 +298,23 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
       };
     });
 
-    const seqOutcome = await sequenceAndSignTransparencyLog(db, {
-      logId: provisioned.logId,
-      signingKey: provisioned.signingKey,
+    const entries = await sequenceVerifyAllKindsAndLoadEntries(provisioned, {
+      minLeafKinds: 6,
     });
-    expect(seqOutcome.quarantinedEvents).toEqual([]);
-    expect(seqOutcome.signResult.status).toBe("signed");
 
-    const entries = await db
-      .select({
-        canonicalLeafJson: transparencyLogEntries.canonicalLeafJson,
-        leafHash: transparencyLogEntries.leafHash,
-        leafIndex: transparencyLogEntries.leafIndex,
-        leafKind: transparencyLogEntries.leafKind,
-        objectKey: transparencyLogEntries.objectKey,
-      })
-      .from(transparencyLogEntries)
-      .where(eq(transparencyLogEntries.logId, provisioned.logId))
-      .orderBy(asc(transparencyLogEntries.leafIndex));
-
-    // Verify document link/unlink manifest chain (epochs 1 -> 2 -> 3) and DEK rotation (epochs 1 -> 2).
-    const linkedDocManifests = entries
-      .filter(
-        (e) =>
-          e.leafKind === "access_manifest_head" &&
-          e.objectKey === `manifest:document:${linkedDocOrgId}:${linkedDocId}`,
-      )
-      .map(
-        (e) =>
-          JSON.parse(e.canonicalLeafJson) as {
-            readonly epoch: number;
-            readonly manifestHash: string;
-            readonly prevHash: string | null;
-          },
-      );
-    expect(linkedDocManifests.map((m) => m.epoch)).toEqual([1, 2, 3]);
-    expect(linkedDocManifests[0]?.prevHash).toBeNull();
-    expect(linkedDocManifests[1]?.prevHash).toBe(
-      linkedDocManifests[0]?.manifestHash,
-    );
-    expect(linkedDocManifests[2]?.prevHash).toBe(
-      linkedDocManifests[1]?.manifestHash,
-    );
-
-    const rotatedDeks = entries
-      .filter(
-        (e) =>
-          e.leafKind === "document_content_key_bundle" &&
-          e.objectKey === `dek:${linkedDocOrgId}:${linkedDocId}`,
-      )
-      .map(
-        (e) =>
-          JSON.parse(e.canonicalLeafJson) as {
-            readonly bundleHash: string;
-            readonly contentKeyEpoch: number;
-            readonly prevHash: string | null;
-          },
-      );
-    expect(rotatedDeks.map((d) => d.contentKeyEpoch)).toEqual([1, 2]);
-    expect(rotatedDeks[0]?.prevHash).toBeNull();
-    expect(rotatedDeks[1]?.prevHash).toBe(rotatedDeks[0]?.bundleHash);
+    expectChainedLeafKind(entries, {
+      expected: [1, 2, 3],
+      kind: "access_manifest_head",
+      objectId: linkedDocId,
+      objectKind: "document",
+      organizationId: linkedDocOrgId,
+    });
+    expectChainedLeafKind(entries, {
+      documentId: linkedDocId,
+      expected: [1, 2],
+      kind: "document_content_key_bundle",
+      organizationId: linkedDocOrgId,
+    });
 
     const attachmentEntries = entries.filter(
       (entry) => entry.leafKind === "attachment_binding_event",
@@ -373,59 +325,26 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
       .filter((entry) => entry.leafKind === "purge_proof")
       .map((entry) => ({
         leaf: JSON.parse(entry.canonicalLeafJson) as {
-          readonly objectId: string;
-          readonly objectKind: string;
           readonly sourceContainerId: string | null;
         },
-        leafHash: entry.leafHash,
-        leafIndex: entry.leafIndex,
         objectKey: entry.objectKey,
       }));
-    const docPurge = purgeEntries.find(
-      (e) => e.objectKey === `manifest:document:${docOrgId}:${docId}`,
-    );
-    expect(docPurge?.leaf.sourceContainerId).toBeNull();
-    const containerPurge = purgeEntries.find(
-      (e) => e.objectKey === `manifest:container:${childOrgId}:${childId}`,
-    );
-    expect(containerPurge?.leaf.sourceContainerId).toBeNull();
-    const metadataPurge = purgeEntries.find(
-      (e) =>
-        e.objectKey === `manifest:document:${childOrgId}:${childMetadataDocId}`,
-    );
-    expect(metadataPurge?.leaf.sourceContainerId).toBe(childId);
-
-    // Verify signed checkpoint and inclusion proof for every emitted leaf kind.
-    const cp = await runGetTransparencyCheckpointWorkflow(
-      db,
-      provisioned.logId,
-    );
-    if (!cp.signedCheckpoint || !provisioned.c2spKeyPair) {
-      throw new Error("expected signed checkpoint");
-    }
-    const verifiedCp = await verifyTransparencyCheckpoint({
-      c2spEd25519PublicKey: provisioned.c2spKeyPair.publicKey,
-      checkpointJson: JSON.stringify(cp.signedCheckpoint),
-      logMlDsa87PublicKey: provisioned.signingKey.mlDsa87PublicKey,
-    });
-    expect(verifiedCp.ok).toBe(true);
-
-    for (const sample of [attachmentEntries[3], purgeEntries[0]]) {
-      if (!sample) throw new Error("expected sample entry");
-      const proof = await runGetTransparencyInclusionProofWorkflow(db, {
-        leafIndex: sample.leafIndex,
-        logId: provisioned.logId,
-        treeSize: cp.signedTreeSize,
-      });
-      expect(
-        verifyRfc6962InclusionProof({
-          auditPath: proof.auditPath,
-          expectedRoot: cp.signedCheckpoint.logRoot,
-          leafHash: sample.leafHash,
-          leafIndex: sample.leafIndex,
-          treeSize: cp.signedTreeSize,
-        }),
-      ).toBe(true);
-    }
+    expect(
+      purgeEntries.find(
+        (e) => e.objectKey === `manifest:document:${docOrgId}:${docId}`,
+      )?.leaf.sourceContainerId,
+    ).toBeNull();
+    expect(
+      purgeEntries.find(
+        (e) => e.objectKey === `manifest:container:${childOrgId}:${childId}`,
+      )?.leaf.sourceContainerId,
+    ).toBeNull();
+    expect(
+      purgeEntries.find(
+        (e) =>
+          e.objectKey ===
+          `manifest:document:${childOrgId}:${childMetadataDocId}`,
+      )?.leaf.sourceContainerId,
+    ).toBe(childId);
   });
 });

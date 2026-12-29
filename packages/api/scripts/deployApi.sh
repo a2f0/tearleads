@@ -191,6 +191,24 @@ if [[ -z "${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" ]] &&
   fi
 fi
 
+# Omitting TRANSPARENCY_ACTIVE_LOG_ID while the Worker already holds it would
+# silently disable write-path leaf emission and quarantine any objects mutated
+# during the gap once re-enabled. Require an explicit opt-out flag to clear it.
+if [[ -z "${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]] &&
+  [[ "${TRANSPARENCY_ACTIVE_LOG_ID_RESET:-}" != 1 ]]; then
+  if [[ "$WORKER_SECRET_NAMES_LOADED" -eq 0 ]]; then
+    if ! WORKER_SECRET_NAMES="$(cd "$API_DIR" && bunx --no-install wrangler secret list --env "$TIER" --config "$DEPLOY_CONFIG" --format json | jq -r '.[].name')"; then
+      echo "ERROR: Could not list the $TIER Worker's secrets to confirm it holds no TRANSPARENCY_ACTIVE_LOG_ID. If its API Worker was never published, rerun with TRANSPARENCY_ACTIVE_LOG_ID_RESET=1." >&2
+      exit 1
+    fi
+    WORKER_SECRET_NAMES_LOADED=1
+  fi
+  if grep -Fqx TRANSPARENCY_ACTIVE_LOG_ID <<<"$WORKER_SECRET_NAMES"; then
+    echo "ERROR: The $TIER Worker holds a TRANSPARENCY_ACTIVE_LOG_ID that $WORKER_ENV_FILE lacks. Restore that setting so write-path transparency logging does not silently stop. Only an intentional reset or disable may rerun with TRANSPARENCY_ACTIVE_LOG_ID_RESET=1." >&2
+    exit 1
+  fi
+fi
+
 read_connection() {
   jq -r --arg key "$2" '.[$key] // empty' "$CONNECTION_DIR/$1.json"
 }

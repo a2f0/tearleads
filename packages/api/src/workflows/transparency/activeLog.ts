@@ -209,12 +209,10 @@ export async function enqueueDocumentManifestTransparencyLeaf(
 
 export async function enqueueDocumentContentKeyBundleTransparencyLeaf(
   tx: DatabaseTransaction,
-  bundle: StoredDocumentContentKeyBundleWithTargets & {
-    readonly epochCreated?: boolean | undefined;
-  },
+  bundle: StoredDocumentContentKeyBundleWithTargets,
 ): Promise<void> {
   const logId = resolveActiveTransparencyLogId();
-  if (logId === null || bundle.epochCreated !== true) {
+  if (logId === null || !bundle.epochCreated) {
     return;
   }
   let prevHash: string | null = null;
