@@ -54,10 +54,26 @@ export function parseTransparencySigningConfigJson(
   return result;
 }
 
+let cachedSigningConfigRaw: string | undefined;
+let cachedSigningConfigMap:
+  | ReadonlyMap<string, TransparencyLogSigningKeyConfig>
+  | undefined;
+
 export function readTransparencySigningConfigFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): ReadonlyMap<string, TransparencyLogSigningKeyConfig> {
-  return parseTransparencySigningConfigJson(
-    env[TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY],
-  );
+  const raw = env[TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY];
+  if (
+    env === process.env &&
+    cachedSigningConfigMap !== undefined &&
+    raw === cachedSigningConfigRaw
+  ) {
+    return cachedSigningConfigMap;
+  }
+  const parsed = parseTransparencySigningConfigJson(raw);
+  if (env === process.env) {
+    cachedSigningConfigRaw = raw;
+    cachedSigningConfigMap = parsed;
+  }
+  return parsed;
 }

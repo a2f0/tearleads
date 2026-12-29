@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { toFingerprint } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import {
   TWO_FACTOR_ERROR_CODES,
@@ -276,17 +277,30 @@ test("singleUseDeviceToken with rememberDevice=false works once and is rejected 
   });
   expect(wrongUser.status).toBe(401);
 
-  // Concurrent redemptions by the owner allow at most one winner.
+  // Concurrent redemptions by the owner using distinct active sign-in keys
+  // (root + genesis device, avoiding single-fingerprint challenge overwrite)
+  // allow at most one winner on the single-use token's atomic consumption.
+  const deviceSigner = {
+    fingerprint: await toFingerprint(
+      user.device.signingKeyPair.signingPublicKey,
+    ),
+    signingPrivateKey: user.device.signingKeyPair.signingPrivateKey,
+  };
   const [attemptA, attemptB] = await Promise.all([
     verifyWithSecondFactor(user, {
       twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
     }),
     verifyWithSecondFactor(user, {
+      signer: deviceSigner,
       twoFactorDeviceToken: firstBody.twoFactorDeviceToken,
     }),
   ]);
   const statuses = [attemptA.status, attemptB.status].sort((a, b) => a - b);
   expect(statuses).toEqual([200, 401]);
+  const loser = attemptA.status === 401 ? attemptA : attemptB;
+  expect(await loser.json()).toMatchObject({
+    code: VERIFY_ERROR_CODES.twoFactorRequired,
+  });
 
   // Subsequent replay is rejected because the token was consumed.
   const replay = await verifyWithSecondFactor(user, {

@@ -1,5 +1,8 @@
 import { createHash, createPrivateKey, sign as nodeSign } from "node:crypto";
-import { db } from "@tearleads/api-shared/postgres";
+import {
+  createDefaultManagedApiDatabase,
+  db,
+} from "@tearleads/api-shared/postgres";
 import {
   type TransparencyLogStatus,
   transparencyLogs,
@@ -269,6 +272,64 @@ export function cosignWitnessResponse(input: {
   readonly witnessId: string;
 }): Response {
   return new Response(signTestC2spCosignatureLine(input), { status: 200 });
+}
+
+export function makeTestTransparencyProvisionEnv(input: {
+  readonly c2spSeedByte?: number | undefined;
+  readonly logId: string;
+  readonly mlDsaSeedByte: number;
+  readonly witnessId?: string | undefined;
+  readonly witnessSeedByte?: number | undefined;
+}): {
+  readonly env: NodeJS.ProcessEnv;
+  readonly witness: ReturnType<typeof createTestWitnessTarget>;
+} {
+  const entry = {
+    c2spEd25519SeedBase64: Buffer.alloc(
+      32,
+      input.c2spSeedByte ?? 0x82,
+    ).toString("base64"),
+    logId: input.logId,
+    mlDsa87SeedBase64: Buffer.alloc(32, input.mlDsaSeedByte).toString("base64"),
+  };
+  const witness = createTestWitnessTarget(
+    input.witnessId ?? "witness.provision.test/v1",
+    input.witnessSeedByte ?? 0xa1,
+  );
+  return {
+    env: {
+      TRANSPARENCY_ACTIVE_LOG_ID: input.logId,
+      TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([entry]),
+      TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify([
+        {
+          logId: input.logId,
+          maxColludingFaults: 0,
+          requiredWitnesses: 1,
+          witnesses: [
+            {
+              submissionUrl: witness.target.submissionUrl,
+              vkey: witness.vkey,
+            },
+          ],
+        },
+      ]),
+    },
+    witness,
+  };
+}
+
+export async function withFreshMigratedTransparencyDb<T>(
+  run: (
+    database: ReturnType<typeof createDefaultManagedApiDatabase>["db"],
+  ) => Promise<T>,
+): Promise<T> {
+  const managed = createDefaultManagedApiDatabase({ API_DATABASE: "memory" });
+  try {
+    await managed.migrate();
+    return await run(managed.db);
+  } finally {
+    await managed.close();
+  }
 }
 
 export async function witnessCurrentFrontierForTest(

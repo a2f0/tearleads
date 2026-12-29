@@ -4,6 +4,7 @@ import { C2SP_ED25519_SIG_TYPE, computeC2spKeyId } from "./c2spNote";
 import {
   parseTransparencySigningConfigJson,
   parseTransparencyWitnessConfigJson,
+  readTransparencySigningConfigFromEnv,
   validateTransparencyEnvConfig,
   validateTransparencyWitnessPolicy,
 } from "./config";
@@ -223,5 +224,40 @@ describe("transparency signing and witness policy config validation", () => {
     }
     expect(parseErr).toContain("mlDsa87SeedBase64");
     expect(parseErr).not.toContain(secretSentinel);
+  });
+
+  test("memoizes readTransparencySigningConfigFromEnv on process.env and refreshes on change", () => {
+    const envKey = "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON";
+    const previous = process.env[envKey];
+    const rawA = JSON.stringify([
+      {
+        logId: "transparency.tearleads.com/v1/memo-a",
+        mlDsa87SeedBase64: Buffer.alloc(32, 0x31).toString("base64"),
+      },
+    ]);
+    const rawB = JSON.stringify([
+      {
+        logId: "transparency.tearleads.com/v1/memo-b",
+        mlDsa87SeedBase64: Buffer.alloc(32, 0x32).toString("base64"),
+      },
+    ]);
+    try {
+      process.env[envKey] = rawA;
+      const first = readTransparencySigningConfigFromEnv();
+      const second = readTransparencySigningConfigFromEnv();
+      expect(second).toBe(first);
+      expect(first.has("transparency.tearleads.com/v1/memo-a")).toBe(true);
+
+      process.env[envKey] = rawB;
+      const third = readTransparencySigningConfigFromEnv();
+      expect(third).not.toBe(first);
+      expect(third.has("transparency.tearleads.com/v1/memo-b")).toBe(true);
+    } finally {
+      if (previous === undefined) {
+        delete process.env[envKey];
+      } else {
+        process.env[envKey] = previous;
+      }
+    }
   });
 });
