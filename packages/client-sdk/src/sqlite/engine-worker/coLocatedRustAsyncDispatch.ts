@@ -334,6 +334,10 @@ function dispatchExtraCommand(
     case "listBlobInfo":
     case "listDocumentAttribution":
     case "inspectDocumentBlame":
+    case "inspectFieldHistory":
+    case "inspectRowHistory":
+    case "inspectDeletedRegions":
+    case "inspectDeletedRows":
     case "measureOrgDeviceDataUsage":
     case "clearRemoteSyncState":
     case "getPolicyJournalStatus":

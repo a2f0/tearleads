@@ -205,13 +205,18 @@ test("useDocumentRowWriters and useDocumentAttributionSpans read directly from t
 });
 
 test("useRowWritersForDocument subscribes to the Rust slice for Contacts without DocumentProvider", () => {
-  const requestedIds: Array<string | null | undefined> = [];
+  const calls: Array<{
+    readonly enabled: boolean | undefined;
+    readonly localId: string | null | undefined;
+  }> = [];
   const spy = spyOn(
     SessionSlice,
     "useDocumentSessionEngineSlice",
-  ).mockImplementation((localId) => {
-    requestedIds.push(localId);
-    return localId ? readySessionSlice(ALICE_WRITERS) : null;
+  ).mockImplementation((localId, options) => {
+    calls.push({ enabled: options?.enabled, localId });
+    return localId && options?.enabled !== false
+      ? readySessionSlice(ALICE_WRITERS)
+      : null;
   });
   restorers.push(() => spy.mockRestore());
 
@@ -232,7 +237,7 @@ test("useRowWritersForDocument subscribes to the Rust slice for Contacts without
     }),
   );
   expect(disabled.result.current("7")).toEqual(UNKNOWN_WRITER);
-  expect(requestedIds.at(-1)).toBeNull();
+  expect(calls.at(-1)).toEqual({ enabled: false, localId: null });
   disabled.unmount();
 
   const enabled = renderHook(() =>
@@ -243,7 +248,7 @@ test("useRowWritersForDocument subscribes to the Rust slice for Contacts without
       serverCopy,
     }),
   );
-  expect(requestedIds.at(-1)).toBe("contact-1");
+  expect(calls.at(-1)).toEqual({ enabled: true, localId: "contact-1" });
   expect(enabled.result.current("7")).toEqual(provenWriter("user-alice"));
   expect(enabled.result.current("9")).toEqual(UNPROVEN_WRITER);
 });

@@ -42,14 +42,21 @@ export function PassportFields(params: {
   } = params;
 
   if (!isEditing) {
+    const readFields: ReadonlyArray<
+      readonly [keyof PassportDocumentFields, string]
+    > = [
+      ["fullName", "Full Name"],
+      ["passportNumber", "Passport Number"],
+      ["issuingCountry", "Issuing Country"],
+      ["expirationDate", "Expiration Date"],
+    ];
     return (
       <StructuredDocumentReadFields
-        fields={[
-          { label: "Full Name", value: fields.fullName },
-          { label: "Passport Number", value: fields.passportNumber },
-          { label: "Issuing Country", value: fields.issuingCountry },
-          { label: "Expiration Date", value: fields.expirationDate },
-        ]}
+        fields={readFields.map(([fieldKey, label]) => ({
+          fieldKey,
+          label,
+          value: fields[fieldKey],
+        }))}
       />
     );
   }

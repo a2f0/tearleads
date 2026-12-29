@@ -65,7 +65,7 @@ export interface AppDocumentContextValue extends DocumentContextValue {
 export const DocumentContext = createContext<DocumentStore | null>(null);
 export const DocumentEngineSliceContext =
   createContext<EngineSliceView<"document-session"> | null>(null);
-const DocumentLocalIdContext = createContext<string | null>(null);
+export const DocumentLocalIdContext = createContext<string | null>(null);
 // Stable across ordinary snapshots, replaced for database/account/key changes.
 export const DocumentWriteScopeContext = createContext<object | null>(null);
 
@@ -76,6 +76,9 @@ export const DocumentWriteScopeContext = createContext<object | null>(null);
 // (edit buttons) can be hidden rather than merely disabled. Defaults to false,
 // so consumers that never pass `readOnly` are unaffected.
 export const DocumentReadOnlyContext = createContext<boolean>(false);
+// True inside `PastDocumentVersion` while rendering a historical snapshot, even
+// though `DocumentHistoryViewContext` itself is cleared for nested documents.
+export const DocumentIsHistoricalContext = createContext<boolean>(false);
 
 type DocumentContextStoreFacade = Pick<
   DocumentStore,
@@ -337,14 +340,16 @@ function DocumentsProviderSession({
         <DocumentEngineSliceContext.Provider value={engineSlice}>
           <DocumentWriteScopeContext.Provider value={writeScope}>
             <DocumentReadOnlyContext.Provider value={readOnly}>
-              <DocumentNotices onReopen={onReopen} store={store} />
-              {historyView === null ? (
-                children
-              ) : (
-                <PastDocumentVersion view={historyView}>
-                  {children}
-                </PastDocumentVersion>
-              )}
+              <DocumentIsHistoricalContext.Provider value={false}>
+                <DocumentNotices onReopen={onReopen} store={store} />
+                {historyView === null ? (
+                  children
+                ) : (
+                  <PastDocumentVersion view={historyView}>
+                    {children}
+                  </PastDocumentVersion>
+                )}
+              </DocumentIsHistoricalContext.Provider>
             </DocumentReadOnlyContext.Provider>
           </DocumentWriteScopeContext.Provider>
         </DocumentEngineSliceContext.Provider>
@@ -389,10 +394,12 @@ function PastDocumentVersion({
       <DocumentEngineSliceContext.Provider value={null}>
         <DocumentWriteScopeContext.Provider value={null}>
           <DocumentReadOnlyContext.Provider value={true}>
-            {/* The version belongs to this document only, not ones nested in it. */}
-            <DocumentHistoryViewContext.Provider value={null}>
-              {children}
-            </DocumentHistoryViewContext.Provider>
+            <DocumentIsHistoricalContext.Provider value={true}>
+              {/* The version belongs to this document only, not ones nested in it. */}
+              <DocumentHistoryViewContext.Provider value={null}>
+                {children}
+              </DocumentHistoryViewContext.Provider>
+            </DocumentIsHistoricalContext.Provider>
           </DocumentReadOnlyContext.Provider>
         </DocumentWriteScopeContext.Provider>
       </DocumentEngineSliceContext.Provider>

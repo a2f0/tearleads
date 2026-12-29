@@ -23,6 +23,10 @@ export const WORKFLOW_ENGINE_METHODS = new Set<string>([
   "listBlobInfo",
   "listDocumentAttribution",
   "inspectDocumentBlame",
+  "inspectFieldHistory",
+  "inspectRowHistory",
+  "inspectDeletedRegions",
+  "inspectDeletedRows",
   "measureOrgDeviceDataUsage",
   "clearRemoteSyncState",
   "getPolicyJournalStatus",
@@ -51,6 +55,26 @@ function isNonEmptyString(value: unknown): value is string {
 
 function isOptStr(value: unknown): boolean {
   return value === undefined || isNonEmptyString(value);
+}
+
+function isOplogInspectionParams(
+  obj: Record<string, unknown>,
+  options?: {
+    readonly allowMaxCharacters?: boolean;
+    readonly requiredKey?: string;
+  },
+): boolean {
+  const params = prop(obj, "params");
+  if (!isPlainRecord(params)) return false;
+  return (
+    isNonEmptyString(prop(params, "localId")) &&
+    (options?.requiredKey === undefined ||
+      isNonEmptyString(prop(params, options.requiredKey))) &&
+    (!options?.allowMaxCharacters ||
+      isOptPosInt(prop(params, "maxCharacters"))) &&
+    isOptStr(prop(params, "appKind")) &&
+    isValidStopIndex(prop(params, "stopIndex"))
+  );
 }
 
 function isOptBool(value: unknown): boolean {
@@ -319,17 +343,18 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
   ],
   [
     "inspectDocumentBlame",
-    (obj) => {
-      const params = prop(obj, "params");
-      return (
-        isPlainRecord(params) &&
-        isNonEmptyString(prop(params, "localId")) &&
-        isOptStr(prop(params, "appKind")) &&
-        isOptPosInt(prop(params, "maxCharacters")) &&
-        isValidStopIndex(prop(params, "stopIndex"))
-      );
-    },
+    (obj) => isOplogInspectionParams(obj, { allowMaxCharacters: true }),
   ],
+  [
+    "inspectFieldHistory",
+    (obj) => isOplogInspectionParams(obj, { requiredKey: "fieldKey" }),
+  ],
+  [
+    "inspectRowHistory",
+    (obj) => isOplogInspectionParams(obj, { requiredKey: "rowId" }),
+  ],
+  ["inspectDeletedRegions", (obj) => isOplogInspectionParams(obj)],
+  ["inspectDeletedRows", (obj) => isOplogInspectionParams(obj)],
   [
     "measureOrgDeviceDataUsage",
     (obj) => isNonEmptyString(prop(obj, "organizationId")),

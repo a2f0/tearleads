@@ -17,12 +17,14 @@ import {
   withExcludedOccurrenceDate,
 } from "@tearleads/app-domain/document-types/calendar/calendarEventOverrides";
 import {
+  type DocumentRow,
   isDatabaseUnavailableError,
   isValidIsoCalendarDate,
 } from "@tearleads/client-sdk";
 import { type RefObject, useCallback, useMemo, useRef } from "react";
 import { useLog } from "../../providers/logging/LogProvider";
 import { useDocument } from "../../stores/documents/DocumentsProvider";
+import { useDocumentRowWriters } from "../../stores/documents/useDocumentRowWriters";
 
 export interface CalendarEventBatchResult {
   readonly failedDrafts: ReadonlyArray<CalendarEventDraft>;
@@ -312,6 +314,11 @@ export function useCalendarDocument() {
       document.rows.map(readCalendarEventFromRow).sort(compareCalendarEvents),
     [document.rows],
   );
+  const rowById = useMemo<ReadonlyMap<string, DocumentRow>>(
+    () => new Map(document.rows.map((row) => [row.id, row])),
+    [document.rows],
+  );
+  const resolveRowWriter = useDocumentRowWriters(document.rows.length > 0);
   const eventsRef = useRef<ReadonlyArray<CalendarEventRecord>>(events);
   eventsRef.current = events;
 
@@ -364,12 +371,15 @@ export function useCalendarDocument() {
     addEvent,
     addEvents,
     canWrite,
+    currentAuthorId: document.currentAuthorId,
     events,
     excludeEventOccurrence,
     fields,
     overrideEventOccurrence,
     ready: document.ready,
     removeEvent,
+    resolveRowWriter,
+    rowById,
     setCalendarFields,
     updateEvent,
   };

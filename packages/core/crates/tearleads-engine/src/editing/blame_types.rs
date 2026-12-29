@@ -1,8 +1,7 @@
-//! Data types for field-level, row-level, and per-character text-span writer
-//! attribution and blame across all 26 Tearleads document kinds.
+//! Data types for oplog-native field-level, row-level, deletion-tombstone, and
+//! span-based text writer attribution and blame across all 26 Tearleads document kinds.
 
-/// Soft UTF-16 character cap matching TS `MAX_BLAME_CHARACTER_COUNT`.
-pub const MAX_BLAME_CHARACTER_COUNT: usize = 50_000;
+use tearleads_core::canonical::StringMap;
 
 /// One server-verified peer counter interval credited to a signing identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,9 +142,9 @@ pub struct DocumentFieldBlame {
 pub struct DocumentRowBlame {
     /// Stable row identifier (`@id`).
     pub row_id: String,
-    /// Verified creator resolved from `@createdAt`'s peer, if unambiguous.
+    /// Verified creator resolved from `@createdAt`'s op ID, if covered.
     pub created_by: Option<PeerWriterAttribution>,
-    /// Verified last updater resolved from `@updatedAt`'s peer, if unambiguous.
+    /// Verified last updater resolved from `@updatedAt`'s op ID, if covered.
     pub updated_by: Option<PeerWriterAttribution>,
     /// Per-cell last-writer attribution keyed identically to the row's fields.
     pub field_blame: Vec<DocumentFieldBlame>,
@@ -159,10 +158,103 @@ pub struct DocumentBlameReport {
     pub document_kind: String,
     /// Overall contributor op-count rollup.
     pub contributors: Vec<DocumentContributor>,
-    /// Prose text blame (`None` when prose exceeds `max_characters`).
+    /// Prose text blame (`None` only when an explicit caller bound is exceeded).
     pub text_blame: Option<DocumentTextBlameSummary>,
     /// Structured `fields` map blame, sorted canonically by `field_key`.
     pub field_blame: Vec<DocumentFieldBlame>,
     /// Repeated `rows` list blame, in list order.
     pub row_blame: Vec<DocumentRowBlame>,
+}
+
+/// One chronological revision of a structured field in `fields`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldHistoryEntry {
+    /// Decimal Loro peer ID that authored this write.
+    pub op_peer_id: String,
+    /// Exact Loro op counter within `op_peer_id`.
+    pub op_counter: i32,
+    /// Loro Lamport timestamp of the op.
+    pub lamport: u32,
+    /// Self-reported commit timestamp (Unix seconds).
+    pub committed_at: i64,
+    /// `true` when this revision deleted the field key.
+    pub deleted: bool,
+    /// Field value written (formatted as string), or `None` on delete/null.
+    pub value: Option<String>,
+    /// Verified counter-exact writer attribution, if covered.
+    pub writer: Option<OpIdAttribution>,
+}
+
+/// One cell write or deletion inside a row revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowCellChange {
+    /// User field key on the row map.
+    pub field_key: String,
+    /// `true` when this change deleted the cell key.
+    pub deleted: bool,
+    /// New cell value, or `None` on delete/null.
+    pub value: Option<String>,
+}
+
+/// One chronological revision of a row in `rows` (creation, cell update, or deletion).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowHistoryEntry {
+    /// Decimal Loro peer ID that authored this revision.
+    pub op_peer_id: String,
+    /// Starting Loro op counter of this revision.
+    pub op_counter: i32,
+    /// Loro Lamport timestamp of this revision.
+    pub lamport: u32,
+    /// Self-reported commit timestamp (Unix seconds).
+    pub committed_at: i64,
+    /// Revision kind: `"created"`, `"updated"`, or `"deleted"`.
+    pub action: String,
+    /// Cell writes/deletes performed in this revision, sorted canonically by `field_key`.
+    pub cell_changes: Vec<RowCellChange>,
+    /// Verified counter-exact writer attribution, if covered.
+    pub writer: Option<OpIdAttribution>,
+}
+
+/// A deleted text tombstone recovered from the document oplog with both
+/// original-author and deleter attribution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedTextRegion {
+    /// Exact deleted UTF-8 text substring.
+    pub text: String,
+    /// Decimal Loro peer ID that originally inserted `text`.
+    pub author_peer_id: String,
+    /// Inclusive starting counter of the deleted text run.
+    pub author_start_counter: i32,
+    /// Exclusive ending counter of the deleted text run.
+    pub author_end_counter: i32,
+    /// Verified original author attribution, if covered.
+    pub author: Option<OpIdAttribution>,
+    /// Decimal Loro peer ID that issued the delete op.
+    pub deleter_peer_id: String,
+    /// Exact op counter of the delete op.
+    pub deleter_counter: i32,
+    /// Self-reported delete commit timestamp (Unix seconds).
+    pub deleter_committed_at: i64,
+    /// Verified deleter attribution, if covered.
+    pub deleter: Option<OpIdAttribution>,
+}
+
+/// A deleted row tombstone recovered from the document oplog with last cell
+/// values, creator attribution, and deleter attribution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedRowTombstone {
+    /// Stable row identifier (`@id`).
+    pub row_id: String,
+    /// Last non-`@` string cell values recorded before/on deletion.
+    pub fields: StringMap<String>,
+    /// Verified creator attribution from `@createdAt` (or row insert op), if covered.
+    pub created_by: Option<OpIdAttribution>,
+    /// Verified deleter attribution from the `ListOp::Delete` op, if covered.
+    pub deleted_by: Option<OpIdAttribution>,
+    /// Decimal Loro peer ID that issued the row delete op.
+    pub delete_peer_id: String,
+    /// Exact op counter of the row delete op.
+    pub delete_counter: i32,
+    /// Self-reported delete commit timestamp (Unix seconds).
+    pub deleted_at: i64,
 }

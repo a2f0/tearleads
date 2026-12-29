@@ -43,14 +43,27 @@ export function CalendarHeaderFields(params: {
     const readFields = [
       {
         displayValue: colorOption?.label ?? colorId,
+        fieldKey: "color",
         label: "Color",
         value: colorId,
       },
       ...(fields.description.trim().length > 0
-        ? [{ label: "Description", value: fields.description }]
+        ? [
+            {
+              fieldKey: "description",
+              label: "Description",
+              value: fields.description,
+            },
+          ]
         : []),
       ...(fields.timeZone.trim().length > 0
-        ? [{ label: "Time Zone", value: fields.timeZone }]
+        ? [
+            {
+              fieldKey: "timeZone",
+              label: "Time Zone",
+              value: fields.timeZone,
+            },
+          ]
         : []),
     ];
     return <StructuredDocumentReadFields fields={readFields} />;

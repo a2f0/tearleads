@@ -171,11 +171,10 @@ follows [dependency maintenance](./dependency-upgrades.md#current-constraints).
 
 ## Edit attribution
 
-Served locally from SQLite via Rust ViewModels; no HTTP `/attribution` caps.
-
-| Limit | Value | Where enforced | Past the limit |
-| --- | --- | --- | --- |
-| Character blame scan | 50,000 UTF-16 units (`MAX_BLAME_CHARACTER_COUNT`, [`blame_types.rs`](../packages/core/crates/tearleads-engine/src/editing/blame_types.rs)) | Rust engine [`blame.rs`](../packages/core/crates/tearleads-engine/src/editing/blame.rs). | Omits text blame while keeping contributor op counts and edit ranges available. |
+Served locally from SQLite via Rust ViewModels using span-based text blame and
+counter-exact oplog attribution; there are no HTTP `/attribution` caps and no
+hard character-count ceiling on prose blame
+([`blame_text.rs`](../packages/core/crates/tearleads-engine/src/editing/blame_text.rs)).
 
 ## Database connections
 

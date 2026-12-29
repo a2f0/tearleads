@@ -1,0 +1,109 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+
+// Counter-exact op-level writer attribution resolved from the local SQLite
+// verified attribution ledger.
+message DocumentOpAttribution {
+  string writer_user_id = 1;
+  string writer_key_fingerprint = 2;
+  string authority_kind = 3;
+}
+
+message InspectFieldHistoryRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string field_key = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string app_kind = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional sint64 stop_index = 4;
+}
+
+message FieldHistoryEntryProto {
+  string op_peer_id = 1;
+  int32 op_counter = 2;
+  uint32 lamport = 3;
+  int64 committed_at = 4;
+  bool deleted = 5;
+  optional string value = 6 [(tearleads.core.v1.zeroize) = true];
+  optional DocumentOpAttribution writer = 7;
+}
+
+message InspectFieldHistoryResponse {
+  string local_id = 1;
+  string field_key = 2;
+  repeated FieldHistoryEntryProto entries = 3;
+}
+
+message InspectRowHistoryRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string row_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string app_kind = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional sint64 stop_index = 4;
+}
+
+message RowCellChangeProto {
+  string field_key = 1;
+  bool deleted = 2;
+  optional string value = 3 [(tearleads.core.v1.zeroize) = true];
+}
+
+message RowHistoryEntryProto {
+  string op_peer_id = 1;
+  int32 op_counter = 2;
+  uint32 lamport = 3;
+  int64 committed_at = 4;
+  string action = 5;
+  repeated RowCellChangeProto cell_changes = 6;
+  optional DocumentOpAttribution writer = 7;
+}
+
+message InspectRowHistoryResponse {
+  string local_id = 1;
+  string row_id = 2;
+  repeated RowHistoryEntryProto entries = 3;
+}
+
+message InspectDeletedRegionsRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string app_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional sint64 stop_index = 3;
+}
+
+message DeletedTextRegionProto {
+  string text = 1 [(tearleads.core.v1.zeroize) = true];
+  string author_peer_id = 2;
+  int32 author_start_counter = 3;
+  int32 author_end_counter = 4;
+  optional DocumentOpAttribution author = 5;
+  string deleter_peer_id = 6;
+  int32 deleter_counter = 7;
+  int64 deleter_committed_at = 8;
+  optional DocumentOpAttribution deleter = 9;
+}
+
+message InspectDeletedRegionsResponse {
+  string local_id = 1;
+  repeated DeletedTextRegionProto regions = 2;
+}
+
+message InspectDeletedRowsRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string app_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional sint64 stop_index = 3;
+}
+
+message DeletedRowTombstoneProto {
+  string row_id = 1;
+  map<string, string> fields = 2 [(tearleads.core.v1.zeroize) = true];
+  optional DocumentOpAttribution created_by = 3;
+  optional DocumentOpAttribution deleted_by = 4;
+  string delete_peer_id = 5;
+  int32 delete_counter = 6;
+  int64 deleted_at = 7;
+}
+
+message InspectDeletedRowsResponse {
+  string local_id = 1;
+  repeated DeletedRowTombstoneProto rows = 2;
+}

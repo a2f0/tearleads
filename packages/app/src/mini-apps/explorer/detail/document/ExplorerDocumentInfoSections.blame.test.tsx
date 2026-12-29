@@ -6,6 +6,7 @@ import {
   ExplorerDocumentInfoBlameSection,
   ExplorerDocumentInfoCharacterBlameSection,
   ExplorerDocumentInfoFieldBlameSection,
+  ExplorerDocumentInfoRowBlameSection,
 } from "./ExplorerDocumentInfoGeneralSections";
 import {
   createAttributionDetails,
@@ -203,6 +204,57 @@ test("field blame section is hidden for a document with no fields", () => {
   expectHiddenBlameSection(
     ExplorerDocumentInfoFieldBlameSection,
     { fieldBlame: [] },
+    "table",
+  );
+});
+
+test("row blame section renders creator, updater, and per-cell writers", () => {
+  const view = renderBlameSection(ExplorerDocumentInfoRowBlameSection, {
+    rowBlame: [
+      {
+        createdBy: {
+          writerKeyFingerprint: "fp-alice",
+          writerUserId: "alice",
+        },
+        fieldBlame: [
+          {
+            fieldKey: "streetAddress",
+            writerKeyFingerprint: "fp-bob",
+            writerUserId: "bob",
+          },
+          {
+            fieldKey: "postalCode",
+            writerKeyFingerprint: null,
+            writerUserId: null,
+          },
+        ],
+        rowId: "row-1",
+        updatedBy: {
+          writerKeyFingerprint: "fp-bob",
+          writerUserId: "bob",
+        },
+      },
+    ],
+  });
+
+  expect(view.getByText("row-1 · Created")).toBeTruthy();
+  expect(view.getByText("row-1 · Updated")).toBeTruthy();
+  expect(view.getByText("row-1 · Street Address")).toBeTruthy();
+  expect(view.getByText("row-1 · Postal Code")).toBeTruthy();
+  expect(view.getByTitle("alice · fp-alice")).toBeTruthy();
+  expect(view.getAllByTitle("bob · fp-bob").length).toBe(2);
+  expect(view.getByText("Unattributed")).toBeTruthy();
+});
+
+test("row blame section is hidden when row blame is unavailable or empty", () => {
+  expectHiddenBlameSection(
+    ExplorerDocumentInfoRowBlameSection,
+    { rowBlame: null },
+    "table",
+  );
+  expectHiddenBlameSection(
+    ExplorerDocumentInfoRowBlameSection,
+    { rowBlame: [] },
     "table",
   );
 });

@@ -72,10 +72,12 @@ and container sync re-arming run through the engine sync coordinator
 ([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)).
 
 Document attribution is local-first in the Rust engine:
-`listDocumentAttribution` and `inspectDocumentBlame` (alongside the
-`document-session` and `document-history` ViewModel slices) read directly from
-SQLite `document_verified_attribution` plus own-peer `local_uncommitted` spans
-with zero HTTP calls and no segment/range truncation caps, paired with
+`listDocumentAttribution`, `inspectDocumentBlame`, `inspectFieldHistory`,
+`inspectRowHistory`, `inspectDeletedRegions`, and `inspectDeletedRows`
+(alongside the `document-session` and `document-history` ViewModel slices) read
+directly from SQLite `document_verified_attribution` plus own-peer
+`local_uncommitted` spans and the decrypted Loro oplog with zero HTTP calls and
+no segment/range/character truncation caps, paired with
 `runEngineReadDocumentAccess(...)` when online for verified remote security and
 attachment details (see
 [edit attribution](../../../sync/advisory-op-spans.md#edit-attribution)).

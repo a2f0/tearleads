@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 #[cfg(test)]
-use tearleads_engine::editing::{DOCUMENTS_APP_KIND, MAX_BLAME_CHARACTER_COUNT};
+use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_engine::editing::{
     DocumentBlameReport, DocumentHistoryViewer, compute_document_blame_report,
     count_pending_downloads as count_engine_pending_downloads,
@@ -24,7 +24,7 @@ use tearleads_engine::editing::{
 use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(test)]
-use crate::commands::{opt_limit, opt_str, req_str};
+use crate::commands::{opt_str, req_str};
 #[cfg(test)]
 use crate::commands_container_mutations::{ContainerMetadataEdit, cmd_edit_container_metadata};
 #[cfg(test)]
@@ -204,7 +204,7 @@ pub(crate) fn inspect_document_blame_core<H: EngineHostCallbacks>(
     state: &WasmEngineState,
     local_id: &str,
     app_kind: &str,
-    max_characters: usize,
+    max_characters: Option<usize>,
     stop_index: Option<isize>,
 ) -> Result<(usize, isize, DocumentBlameReport), (&'static str, String)> {
     let attr = read_runtime_document_attribution_context(host, state, app_kind, local_id)?;
@@ -262,12 +262,18 @@ pub(crate) fn cmd_inspect_document_blame<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let app_kind = opt_str(params, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND);
-    let max_characters = opt_limit(
-        params,
-        "maxCharacters",
-        MAX_BLAME_CHARACTER_COUNT,
-        MAX_BLAME_CHARACTER_COUNT,
-    )?;
+    let max_characters = match params.get("maxCharacters") {
+        None | Some(Value::Null) => None,
+        Some(raw) => {
+            let n = raw.as_u64().filter(|&v| v >= 1).ok_or_else(|| {
+                (
+                    "invalid_params",
+                    "optional 'maxCharacters' must be a positive integer".to_owned(),
+                )
+            })?;
+            Some(usize::try_from(n).unwrap_or(usize::MAX))
+        }
+    };
     let stop_index = parse_opt_stop_index(params)?;
     let (stop_count, target_index, report) =
         inspect_document_blame_core(host, state, local_id, app_kind, max_characters, stop_index)?;

@@ -69,6 +69,7 @@ function EyeglassPrescription({
         ) : (
           <StructuredDocumentReadFields
             fields={PRESCRIPTION_FIELDS.map(({ key, label }) => ({
+              fieldKey: key,
               label,
               value: fields[key],
             }))}

@@ -71,8 +71,9 @@ export function DefaultLoroDocumentFields(params: {
   const fieldRows = useMemo(
     () => [
       { label: "Kind", value: snapshot.documentKind },
-      ...Object.entries(snapshot.fields).map(([label, value]) => ({
-        label,
+      ...Object.entries(snapshot.fields).map(([key, value]) => ({
+        fieldKey: key,
+        label: key,
         value,
       })),
     ],

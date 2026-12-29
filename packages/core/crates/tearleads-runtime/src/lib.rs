@@ -120,6 +120,7 @@ mod proto_documents;
 mod proto_documents_attribution;
 mod proto_documents_encode;
 mod proto_documents_mutations;
+mod proto_documents_oplog;
 mod proto_identity;
 mod proto_org;
 mod proto_org_encode;
@@ -288,6 +289,8 @@ mod tests_proto_attribution_slices;
 mod tests_proto_backup;
 #[cfg(test)]
 mod tests_proto_billing;
+#[cfg(test)]
+mod tests_proto_blame_oplog;
 #[cfg(test)]
 mod tests_proto_blobs;
 #[cfg(test)]

@@ -21,6 +21,7 @@ import type { DocumentFindCloseReason } from "../shared/find/DocumentFindBar";
 import { readElementSelectionText } from "../shared/find/HighlightedTextContent";
 import type { TextMatchRange } from "../shared/find/textMatchRanges";
 import { useTextDocumentFind } from "../shared/find/useTextDocumentFind";
+import { useInlineDocumentBlame } from "../shared/useInlineDocumentBlame";
 import { NoteAttachmentOverlay } from "./NoteAttachmentPreview";
 import {
   type NoteAttachmentImageUrlBySlotId,
@@ -30,62 +31,17 @@ import {
 } from "./NoteAttachmentsPanel";
 import { NoteBody } from "./NoteBody";
 import "./NoteDocument.css";
+import { NoteInlineBlamePanel } from "./NoteInlineBlamePanel";
 import {
   INITIAL_NOTE_ATTACHMENTS_DRAWER_STATE,
   transitionNoteAttachmentsDrawer,
 } from "./noteAttachmentsDrawerMachine";
-import { RemoveAttachmentConfirmationDialog } from "./RemoveAttachmentConfirmationDialog";
+import {
+  RemoveAttachmentConfirmationDialog,
+  useRemoveAttachmentConfirmation,
+} from "./RemoveAttachmentConfirmationDialog";
 
 type NoteHandleSelectedFiles = (fileList: FileList | null) => void;
-
-// Gates attachment removal behind a confirm dialog: the trash buttons only
-// stage a pending slot, and the destructive store edit runs on confirm. The
-// pending attachment is derived from the live list so a remote merge that drops
-// the file also dismisses the prompt (never confirming a missing attachment).
-function useRemoveAttachmentConfirmation(
-  attachments: readonly DocumentAttachment[],
-  removeAttachment: (slotId: string) => void,
-) {
-  const [pendingRemovalSlotId, setPendingRemovalSlotId] = useState<
-    string | null
-  >(null);
-
-  const pendingRemovalAttachment =
-    pendingRemovalSlotId === null
-      ? null
-      : (attachments.find(
-          (attachment) => attachment.slotId === pendingRemovalSlotId,
-        ) ?? null);
-
-  // Adjust state during render (React's recommended pattern over an effect) so
-  // the prompt drops in the same commit its attachment vanishes — no extra
-  // paint, no flash of an empty dialog.
-  if (pendingRemovalSlotId !== null && pendingRemovalAttachment === null) {
-    setPendingRemovalSlotId(null);
-  }
-
-  const requestRemoveAttachment = useCallback((slotId: string) => {
-    setPendingRemovalSlotId(slotId);
-  }, []);
-
-  const cancelRemoveAttachment = useCallback(() => {
-    setPendingRemovalSlotId(null);
-  }, []);
-
-  const confirmRemoveAttachment = useCallback(() => {
-    if (pendingRemovalSlotId !== null) {
-      removeAttachment(pendingRemovalSlotId);
-    }
-    setPendingRemovalSlotId(null);
-  }, [removeAttachment, pendingRemovalSlotId]);
-
-  return {
-    pendingRemovalAttachment,
-    requestRemoveAttachment,
-    cancelRemoveAttachment,
-    confirmRemoveAttachment,
-  };
-}
 
 // The shared hidden file input that the panel's Upload button clicks (via
 // fileInputRef). Kept multiple/unfiltered so a note can gather several files of
@@ -131,14 +87,22 @@ function NoteAttachmentFileInput({
 
 function useNoteFindController(params: {
   readonly editorRef: RefObject<HTMLTextAreaElement | null>;
+  readonly enabled: boolean;
   readonly readOnly: boolean;
   readonly readOnlyBodyRef: RefObject<HTMLElement | null>;
   readonly ready: boolean;
   readonly surfaceRef: RefObject<HTMLDivElement | null>;
   readonly text: string;
 }) {
-  const { editorRef, readOnly, readOnlyBodyRef, ready, surfaceRef, text } =
-    params;
+  const {
+    editorRef,
+    enabled,
+    readOnly,
+    readOnlyBodyRef,
+    ready,
+    surfaceRef,
+    text,
+  } = params;
   const activeDocument = useContext(DocumentContext);
 
   const getSelectedNoteText = useCallback((): string | null => {
@@ -186,6 +150,7 @@ function useNoteFindController(params: {
     containerRef: surfaceRef,
     disabled: !ready,
     documentKey: activeDocument,
+    enabled,
     getSelectedText: getSelectedNoteText,
     onClose: handleFindClose,
     text,
@@ -362,8 +327,13 @@ function useNoteEditorSurfaceState(props: NoteEditorFieldsProps) {
     props.dragActive && "note-document-dropzone--active",
     !interactive && "note-document-dropzone--disabled",
   );
+  const inlineBlame = useInlineDocumentBlame({
+    enabled: props.ready,
+    id: "note-document-blame",
+  });
   const { bodyFind, find } = useNoteFindController({
     editorRef,
+    enabled: !inlineBlame.isOpen,
     readOnly: props.readOnly,
     readOnlyBodyRef,
     ready: props.ready,
@@ -390,6 +360,7 @@ function useNoteEditorSurfaceState(props: NoteEditorFieldsProps) {
     editorRef,
     find,
     handleUploadAttachment,
+    inlineBlame,
     interactive,
     preview,
     readOnlyBodyRef,
@@ -416,6 +387,7 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
     editorRef,
     find,
     handleUploadAttachment,
+    inlineBlame,
     interactive,
     preview,
     readOnlyBodyRef,
@@ -429,16 +401,24 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
         {props.toolbar}
         <DocumentFind find={find} />
         <div className="note-document-scroll">
-          <NoteBody
-            editorRef={editorRef}
-            find={bodyFind}
-            readOnly={props.readOnly}
-            readOnlyBodyRef={readOnlyBodyRef}
-            ready={props.ready}
-            setText={props.setText}
-            syncing={props.syncing}
-            text={props.text}
-          />
+          {inlineBlame.isOpen ? (
+            <NoteInlineBlamePanel
+              currentAuthorId={inlineBlame.currentAuthorId}
+              onClose={inlineBlame.close}
+              state={inlineBlame.state}
+            />
+          ) : (
+            <NoteBody
+              editorRef={editorRef}
+              find={bodyFind}
+              readOnly={props.readOnly}
+              readOnlyBodyRef={readOnlyBodyRef}
+              ready={props.ready}
+              setText={props.setText}
+              syncing={props.syncing}
+              text={props.text}
+            />
+          )}
           <NoteAttachmentsPanel
             attachments={props.attachments}
             attachmentStatusBySlotId={props.attachmentStatusBySlotId}

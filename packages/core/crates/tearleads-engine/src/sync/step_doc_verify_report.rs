@@ -24,6 +24,7 @@ use super::document_attribution::{
 use super::document_pull_judge::AcceptedRemoteUpdate;
 use super::mutations::ContainerMutationAuthor;
 use super::remote_reset::run_sync_savepoint;
+use super::tail_settlement::reconstruct_document_from_storage;
 
 pub(super) fn local_author_from_mutation_author(
     author: &ContainerMutationAuthor,
@@ -39,7 +40,6 @@ pub(super) fn local_author_from_mutation_author(
         writer_key_fingerprint: fp,
     }
 }
-use super::tail_settlement::reconstruct_document_from_storage;
 
 pub(super) fn append_credited_page_updates(
     credited: &mut Vec<CreditedHistoryUpdate>,

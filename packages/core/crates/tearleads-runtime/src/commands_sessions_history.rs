@@ -10,7 +10,7 @@ use tearleads_engine::editing::{DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND
 use tearleads_engine::editing::{
     DocumentBlameReport, DocumentFoundingUpdate, DocumentHistoryChange, DocumentHistoryStop,
     DocumentHistoryView, DocumentHistoryViewer, DocumentSessionManager, HistoryVersionEntry,
-    IndexBackfillBatchResult, MAX_BLAME_CHARACTER_COUNT, compute_document_blame_report,
+    IndexBackfillBatchResult, compute_document_blame_report,
     read_local_founding_update_from_storage, run_index_backfill_batch_with_cursor,
 };
 #[cfg(test)]
@@ -162,13 +162,8 @@ pub(crate) fn inspect_document_history_core<H: EngineHostCallbacks>(
             .checkout_at(target_index)
             .map_err(|err| map_editing_error(&err))?;
         Some(
-            compute_document_blame_report(
-                doc,
-                &segments,
-                &baseline_peers,
-                MAX_BLAME_CHARACTER_COUNT,
-            )
-            .map_err(|err| map_editing_error(&err))?,
+            compute_document_blame_report(doc, &segments, &baseline_peers, None)
+                .map_err(|err| map_editing_error(&err))?,
         )
     } else {
         None

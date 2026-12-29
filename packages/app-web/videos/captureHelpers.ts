@@ -188,7 +188,7 @@ export async function openVideoNoteBlame(scope: Locator): Promise<void> {
   for (const line of shared.lines) {
     await expect(prose).toContainText(line, { timeout: 60_000 });
   }
-  const legend = scope.locator(".explorer-blame-legend-item");
+  const legend = scope.locator(".blame-legend-item");
   for (const writer of shared.writers) {
     const label = writer.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     await expect(
@@ -196,9 +196,7 @@ export async function openVideoNoteBlame(scope: Locator): Promise<void> {
     ).toHaveCount(1, { timeout: 60_000 });
   }
   await expect(legend).toHaveCount(shared.writers.length, { timeout: 60_000 });
-  await expect(scope.locator(".explorer-blame-run--unattributed")).toHaveCount(
-    0,
-  );
+  await expect(scope.locator(".blame-run--unattributed")).toHaveCount(0);
   await legend.last().scrollIntoViewIfNeeded();
 }
 
