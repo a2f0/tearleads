@@ -47,6 +47,7 @@ merges each by its kind:
 | `security_incidents` | append-only | union under the retention rule below |
 | `access_manifest_checkpoints` | verified | stays as it is; another hash at its epoch is refused; a later epoch, or one that only the file has, becomes a claim |
 | `principal_policy_checkpoints` | immutable owner, verified pin | stays as it is; another owner, or another hash at its version, is refused; a later version, or one that only the file has, becomes a claim; an unpinned row of the file is left out |
+| `transparency_log_pins` | verified | stays as it is; any equal-`treeSize` `logRoot` or `mapRoot` conflict across local and backup `seen`/`witnessed` checkpoints refuses the restore; backup-ahead or backup-only rows are not adopted without trust-manifest and consistency verification |
 
 The model checks one representative of each kind. Some local tables are
 deliberately not anchors, because losing them costs only a refetch:

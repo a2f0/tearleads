@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 export const TRANSPARENCY_TILE_HEIGHT = 8;
 export const TRANSPARENCY_TILE_WIDTH = 256;
 export const TRANSPARENCY_MAX_TILE_LEVEL = 7;
-const TRANSPARENCY_HEX_DIGEST_LENGTH = 64;
+export const TRANSPARENCY_HEX_DIGEST_LENGTH = 64;
 
 /** RFC 6962 empty-tree hash: `SHA-256("")`. */
 export const RFC6962_EMPTY_TREE_HASH =
@@ -25,12 +25,12 @@ export interface StoredTransparencyTile {
   readonly hashesHex: string;
 }
 
-interface LeafRange {
+export interface TransparencyLeafRange {
   readonly lo: bigint;
   readonly hi: bigint;
 }
 
-interface CompleteSubtreeRef {
+export interface CompleteSubtreeRef {
   readonly nodeLevel: number;
   readonly nodeIndex: bigint;
 }
@@ -141,7 +141,7 @@ export function sliceTileHashesHex(
 function inclusionProofSubranges(
   leafIndex: number,
   treeSize: number,
-): readonly LeafRange[] {
+): readonly TransparencyLeafRange[] {
   if (
     !Number.isSafeInteger(treeSize) ||
     treeSize < 1 ||
@@ -156,7 +156,7 @@ function inclusionProofSubranges(
   let lo = 0n;
   let hi = BigInt(treeSize);
   let index = BigInt(leafIndex);
-  const ranges: LeafRange[] = [];
+  const ranges: TransparencyLeafRange[] = [];
   while (hi - lo >= 2n) {
     const split = largestPowerOfTwoLessThanBigInt(hi - lo);
     if (index < split) {
@@ -175,7 +175,7 @@ function inclusionProofSubranges(
 function consistencyProofSubranges(
   firstTreeSize: number,
   secondTreeSize: number,
-): readonly LeafRange[] {
+): readonly TransparencyLeafRange[] {
   if (
     !Number.isSafeInteger(firstTreeSize) ||
     !Number.isSafeInteger(secondTreeSize) ||
@@ -194,7 +194,7 @@ function consistencyProofSubranges(
   let hi = BigInt(secondTreeSize);
   let previous = BigInt(firstTreeSize);
   let onlyWentLeft = true;
-  const ranges: LeafRange[] = [];
+  const ranges: TransparencyLeafRange[] = [];
   while (previous !== hi - lo) {
     const size = hi - lo;
     if (size < 2n) {
@@ -218,8 +218,8 @@ function consistencyProofSubranges(
   return ranges;
 }
 
-function decomposeAlignedRange(
-  range: LeafRange,
+export function decomposeAlignedRange(
+  range: TransparencyLeafRange,
 ): readonly CompleteSubtreeRef[] {
   const refs: CompleteSubtreeRef[] = [];
   let cursor = range.lo;
@@ -242,7 +242,7 @@ function decomposeAlignedRange(
   return refs;
 }
 
-function tileForCompleteSubtree(ref: CompleteSubtreeRef): {
+export function tileForCompleteSubtree(ref: CompleteSubtreeRef): {
   readonly coord: TransparencyTileCoordinate;
   readonly offset: number;
   readonly span: number;
@@ -269,7 +269,7 @@ function tileForCompleteSubtree(ref: CompleteSubtreeRef): {
 }
 
 function collectRequiredTiles(
-  ranges: readonly LeafRange[],
+  ranges: readonly TransparencyLeafRange[],
 ): readonly TransparencyTileCoordinate[] {
   const seen = new Map<string, TransparencyTileCoordinate>();
   for (const range of ranges) {
@@ -282,6 +282,27 @@ function collectRequiredTiles(
     }
   }
   return [...seen.values()];
+}
+
+export function foldBinaryTreeHashes(leaves: readonly Buffer[]): Buffer {
+  let level = [...leaves];
+  while (level.length > 1) {
+    const nextLevel: Buffer[] = [];
+    for (let index = 0; index < level.length; index += 2) {
+      const left = level[index];
+      const right = level[index + 1];
+      if (left === undefined || right === undefined) {
+        throw new Error("Unexpected odd node count in complete subtree fold");
+      }
+      nextLevel.push(rfc6962NodeHashBytes(left, right));
+    }
+    level = nextLevel;
+  }
+  const root = level[0];
+  if (root === undefined) {
+    throw new Error("Empty complete subtree fold");
+  }
+  return root;
 }
 
 function hashCompleteSubtreeFromTiles(
@@ -310,7 +331,7 @@ function hashCompleteSubtreeFromTiles(
       `Incomplete transparency tile (${coord.tileLevel}, ${coord.tileIndex}): need ${requiredEnd}, have ${tile.tileWidth}`,
     );
   }
-  let levelHashes: Buffer[] = [];
+  const levelHashes: Buffer[] = [];
   for (let index = offset; index < requiredEnd; index += 1) {
     const startHex = index * TRANSPARENCY_HEX_DIGEST_LENGTH;
     levelHashes.push(
@@ -323,28 +344,13 @@ function hashCompleteSubtreeFromTiles(
       ),
     );
   }
-  while (levelHashes.length > 1) {
-    const nextLevel: Buffer[] = [];
-    for (let index = 0; index < levelHashes.length; index += 2) {
-      const left = levelHashes[index];
-      const right = levelHashes[index + 1];
-      if (left === undefined || right === undefined) {
-        throw new Error("Unexpected odd node count in complete subtree fold");
-      }
-      nextLevel.push(rfc6962NodeHashBytes(left, right));
-    }
-    levelHashes = nextLevel;
-  }
-  const root = levelHashes[0];
-  if (root === undefined) {
-    throw new Error("Empty complete subtree fold");
-  }
+  const root = foldBinaryTreeHashes(levelHashes);
   subtreeCache.set(cacheKey, root);
   return root;
 }
 
-function hashAlignedRangeFromTiles(
-  range: LeafRange,
+export function hashAlignedRangeFromTiles(
+  range: TransparencyLeafRange,
   tilesByKey: ReadonlyMap<string, StoredTransparencyTile>,
   subtreeCache: Map<string, Buffer>,
 ): string {

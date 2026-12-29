@@ -2,7 +2,12 @@
 //! `(s_b, t_a)` coalescing) and dual-timer freshness evaluation (`15m` normal,
 //! `24h` fail-closed ceiling).
 
-use crate::keying::{KeyingResult, KeyingVerificationCode, refuse};
+use super::json_read::{expect_exact_object, read_non_negative_u64};
+use super::leaf::MAX_TRANSPARENCY_SAFE_INT;
+use super::leaf_validate::safe_u64_to_f64;
+use crate::canonical::parse_canonical_json_within;
+use crate::keying::limits::MAX_KEYING_ARTIFACT_VALUES;
+use crate::keying::{Draft, KeyingResult, KeyingVerificationCode, canonical_text, refuse};
 
 /// Maximum forward clock skew tolerated on witness cosignature timestamps (5m).
 pub const MAX_CLOCK_SKEW_SECONDS: u64 = 5 * 60;
@@ -75,6 +80,84 @@ impl UnwitnessedCheckpointQueue {
     #[must_use]
     pub fn entries(&self) -> &[UnwitnessedCheckpointEntry] {
         &self.entries
+    }
+
+    /// Strictly parses a canonical JSON `unwitnessed_checkpoints` array
+    /// (`[{"firstSeenUnixSeconds":...,"treeSize":...}, ...]`).
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `invalid_shape` if the JSON is non-canonical, exceeds 64
+    /// entries, contains malformed objects/integers, or is not strictly ascending
+    /// in `tree_size`.
+    pub fn from_canonical_json(json: &str) -> KeyingResult<Self> {
+        const ENTRY_LABEL: &str = "unwitnessed checkpoint entry";
+        const ENTRY_KEYS: [&str; 2] = ["firstSeenUnixSeconds", "treeSize"];
+        let parsed = parse_canonical_json_within(json, MAX_KEYING_ARTIFACT_VALUES)?;
+        if parsed.to_canonical_string() != json {
+            return refuse(
+                KeyingVerificationCode::InvalidShape,
+                "unwitnessed checkpoint queue JSON must be canonical",
+            );
+        }
+        let Some(items) = parsed.as_array() else {
+            return refuse(
+                KeyingVerificationCode::InvalidShape,
+                "unwitnessed checkpoint queue must be a JSON array",
+            );
+        };
+        if items.len() > MAX_UNWITNESSED_QUEUE_LEN {
+            return refuse(
+                KeyingVerificationCode::InvalidShape,
+                "unwitnessed checkpoint queue exceeds maximum length of 64",
+            );
+        }
+        let mut entries = Vec::with_capacity(items.len());
+        for item in items {
+            let obj = expect_exact_object(item, &ENTRY_KEYS, ENTRY_LABEL)?;
+            let first_seen_unix_seconds =
+                read_non_negative_u64(obj, "firstSeenUnixSeconds", ENTRY_LABEL)?;
+            let tree_size = read_non_negative_u64(obj, "treeSize", ENTRY_LABEL)?;
+            entries.push(UnwitnessedCheckpointEntry {
+                tree_size,
+                first_seen_unix_seconds,
+            });
+        }
+        Self::from_entries(entries)
+    }
+
+    /// Serializes this queue as canonical JSON.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `invalid_shape` if the queue exceeds 64 entries or any
+    /// integer exceeds `MAX_TRANSPARENCY_SAFE_INT`.
+    pub fn to_canonical_json(&self) -> KeyingResult<String> {
+        if self.entries.len() > MAX_UNWITNESSED_QUEUE_LEN {
+            return refuse(
+                KeyingVerificationCode::InvalidShape,
+                "unwitnessed checkpoint queue exceeds maximum length of 64",
+            );
+        }
+        let mut items = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            if entry.tree_size > MAX_TRANSPARENCY_SAFE_INT
+                || entry.first_seen_unix_seconds > MAX_TRANSPARENCY_SAFE_INT
+            {
+                return refuse(
+                    KeyingVerificationCode::InvalidShape,
+                    "unwitnessed checkpoint entry exceeds safe integer bound",
+                );
+            }
+            items.push(Draft::object([
+                (
+                    "firstSeenUnixSeconds",
+                    safe_u64_to_f64(entry.first_seen_unix_seconds).into(),
+                ),
+                ("treeSize", safe_u64_to_f64(entry.tree_size).into()),
+            ]));
+        }
+        canonical_text(Draft::Array(items))
     }
 
     /// Drops all entries whose `tree_size <= witnessed_tree_size`.

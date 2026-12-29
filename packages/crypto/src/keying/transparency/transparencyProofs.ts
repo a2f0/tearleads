@@ -46,30 +46,17 @@ function normalizeTransparencyTreeCheckpoint(
   };
 }
 
-function readProofRecord<const Keys extends readonly string[]>(
-  value: unknown,
-  keys: Keys,
-  label: string,
-) {
-  const record = assertExactKeys(value, [...keys, "version"], label);
-  const version = readVersion(
-    { version: Object.getOwnPropertyDescriptor(record, "version")?.value },
-    label,
-  );
-  return { record, version };
-}
-
 function normalizeTransparencyInclusionProof(
   value: unknown,
 ): TransparencyInclusionProof {
   const label = "transparency inclusion proof";
-  const { record, version } = readProofRecord(
+  const record = assertExactKeys(
     value,
-    ["auditPath", "leafIndex", "treeSize"],
+    ["auditPath", "leafIndex", "treeSize", "version"],
     label,
   );
   return {
-    version,
+    version: readVersion(record, label),
     treeSize: readPositiveInteger(record, "treeSize", label),
     leafIndex: readNonNegativeInteger(record, "leafIndex", label),
     auditPath: readHashArray(record.auditPath, `${label}.auditPath`),
@@ -80,13 +67,13 @@ function normalizeTransparencyConsistencyProof(
   value: unknown,
 ): TransparencyConsistencyProof {
   const label = "transparency consistency proof";
-  const { record, version } = readProofRecord(
+  const record = assertExactKeys(
     value,
-    ["nodeHashes", "previousTreeSize", "treeSize"],
+    ["nodeHashes", "previousTreeSize", "treeSize", "version"],
     label,
   );
   return {
-    version,
+    version: readVersion(record, label),
     previousTreeSize: readNonNegativeInteger(record, "previousTreeSize", label),
     treeSize: readNonNegativeInteger(record, "treeSize", label),
     nodeHashes: readHashArray(record.nodeHashes, `${label}.nodeHashes`),

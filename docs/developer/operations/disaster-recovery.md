@@ -133,8 +133,13 @@ The user's other devices stay signed in.
 | `KeyValueStore` Durable Object | Sessions, login challenges, WebSocket tickets, remembered two-factor devices, short-lived device-pairing rendezvous records, and auth/device rate-limit counters | API Worker |
 | `RealtimeHub` Durable Object | Open WebSockets and their interest state | API Worker |
 | R2 blob bucket | Encrypted attachment bytes | `terraform/stacks/<tier>/storage` |
-| Worker secrets | Document sync cursor HMAC key and `TWO_FACTOR_SECRET_KEY`, generated once per tier into `.secrets/<tier>/worker.env` | [Deploy](../infrastructure.md#infrastructure-lifecycle) |
+| Worker secrets | Document sync cursor HMAC key, `TWO_FACTOR_SECRET_KEY`, and (when transparency logs are enabled) `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` ML-DSA-87/C2SP signing seeds, stored in `.secrets/<tier>/worker.env` | [Deploy](../infrastructure.md#infrastructure-lifecycle) |
 | Each device | Its SQLite database: decrypted content, outbox, verified signed state, checkpoints, identity pins, and the security-incident ledger | The user |
+
+Keep an offline backup of `.secrets/<tier>/worker.env`. Losing or rotating
+`TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` cannot be repaired in place for an
+existing log: clients pin each `logId` to its ML-DSA-87 key fingerprint, so
+recovery requires retiring the old log and cutting over to a new `logId`.
 
 No stack in this repository configures a database backup schedule or
 retention. Confirm what PlanetScale retains for the tier before relying on a

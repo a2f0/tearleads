@@ -37,7 +37,8 @@
     "add_organization_policy_directories",
     "add_document_sync_reconcile_lost_ops",
     "add_container_signed_access",
-    "add_document_verified_attribution"
+    "add_document_verified_attribution",
+    "add_transparency_log_pins"
   ],
   "tables": [
     {
@@ -8407,6 +8408,72 @@
       "checks": [],
       "ddl": [
         "CREATE TABLE IF NOT EXISTS \"superseded_container_bindings\" (\n  \"container_id\" TEXT NOT NULL,\n  \"organization_id\" TEXT NOT NULL,\n  \"superseded_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"container_id\", \"organization_id\")\n)"
+      ]
+    },
+    {
+      "name": "transparency_log_pins",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/keying_checkpoints.rs",
+      "description": "Durable per-log anti-rollback and freshness pins for the keying transparency\nlog (`#3771`).\n\nTracks the highest verified seen checkpoint, the highest verified\nwitness-cosigned checkpoint, and the bounded ordered queue (cap 64) of\nunwitnessed `(treeSize, firstSeenUnixSeconds)` observations for each pinned\n`log_id`. Survives remote-state resets and merges as a verified security\nanchor across `.tbu` v19 backup restores (local rows stay intact; any\nequal-`treeSize` `logRoot` or `mapRoot` conflict refuses restore).",
+      "columns": [
+        {
+          "name": "log_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Schema-less C2SP log origin (`transparency.tearleads.com/v1/...`),\nprimary key giving one dual pin per pinned log or org shard."
+        },
+        {
+          "name": "latest_seen_checkpoint_json",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical JSON `SignedTransparencyCheckpoint`\nof the highest log-signed checkpoint verified by this device."
+        },
+        {
+          "name": "latest_witnessed_checkpoint_json",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Nullable canonical JSON\n`SignedTransparencyCheckpoint` of the highest witness-quorum-verified\ncheckpoint (`treeSize <= latest_seen`, equal-size roots matching)."
+        },
+        {
+          "name": "unwitnessed_checkpoints_json",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical JSON array (cap 64, strictly\nascending `treeSize`) of `{ firstSeenUnixSeconds, treeSize }` entries\nbetween `latest_witnessed` and `latest_seen`."
+        },
+        {
+          "name": "updated_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical UTC ISO-8601 timestamp when the pin last changed."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"transparency_log_pins\" (\n  \"log_id\" TEXT NOT NULL PRIMARY KEY,\n  \"latest_seen_checkpoint_json\" TEXT NOT NULL,\n  \"latest_witnessed_checkpoint_json\" TEXT,\n  \"unwitnessed_checkpoints_json\" TEXT NOT NULL,\n  \"updated_at\" TEXT NOT NULL\n)"
       ]
     },
     {

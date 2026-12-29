@@ -325,3 +325,41 @@ test("leaf domain is disjoint from empty-tree and interior-node domains (#2682)"
     "hash_mismatch",
   );
 });
+
+test("inclusion and consistency verifiers accept plain objects with getter version properties", async () => {
+  const inc = await honestInclusion(5, 2);
+  const getterIncProof = {
+    get version(): 1 {
+      return 1;
+    },
+    treeSize: inc.proof.treeSize,
+    leafIndex: inc.proof.leafIndex,
+    auditPath: inc.proof.auditPath,
+  };
+  expect(
+    (
+      await verifyTransparencyInclusionProof({
+        ...inc,
+        proof: getterIncProof,
+      })
+    ).ok,
+  ).toBe(true);
+
+  const cons = await honestConsistency(3, 5);
+  const getterConsProof = {
+    get version(): 1 {
+      return 1;
+    },
+    previousTreeSize: cons.proof.previousTreeSize,
+    treeSize: cons.proof.treeSize,
+    nodeHashes: cons.proof.nodeHashes,
+  };
+  expect(
+    (
+      await verifyTransparencyConsistencyProof({
+        ...cons,
+        proof: getterConsProof,
+      })
+    ).ok,
+  ).toBe(true);
+});

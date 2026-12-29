@@ -58,20 +58,27 @@ with galleries through `getDocumentPhotoCapability` in the
 
 ## The projected avatar
 
-Each time a document is projected, locally or as it syncs in, the Rust
-projector resolves the attachment a list shows: the chosen photo's current
-square crop, else the photo. The SDK stores it in
-`document_avatar_projection`. Explorer's item rows, search rows, contact
-summaries, and document summaries carry it as `avatar` (its storage key, MIME
-type, and size) once its bytes are on this device. Explorer lists, Search, and
-the document info header subscribe to engine document/attachment changes so
-newly hydrated avatar bytes appear live without reopening each document.
+Each time a photo-gallery document is projected, locally or as it syncs in, the
+Rust projector resolves the attachment a list shows: the chosen photo's current
+square crop, else the photo. The SDK stores it in `document_avatar_projection`.
+File-backed `image` and `pdf` documents have no gallery projection; instead,
+the summary and digest queries resolve their latest attached, non-detached
+raster image (excluding `image/svg+xml`) or `application/pdf` attachment from
+`document_attachment_blob_projection`. Explorer's item rows, search rows,
+contact summaries, and document summaries carry whichever attachment applies as
+`avatar` (its storage key, MIME type, and size) once its bytes are on this
+device. Explorer lists, Search, and the document info header subscribe to
+engine document/attachment changes so newly hydrated bytes appear live without
+reopening each document.
 
 ## Cost
 
-Each listed row reads its avatar with one lookup through two primary keys,
-in the same query that lists it, and no document is opened. The avatar's
-small thumbnail, or its image when no thumbnail is drawn, then loads as in
-`useAvatarUrls`. A document projected before the table existed has no row
-until it is next saved or synced, and shows the kind's glyph until then;
-there is no backfill.
+Each listed gallery row reads its avatar with one lookup through two primary
+keys in the same query that lists it; `image` and `pdf` rows resolve their
+latest thumbnail-capable slot with a correlated primary-key subquery on
+`document_attachment_blob_projection` in that same statement, so no document is
+opened and existing `image` and `pdf` rows need no re-projection. The small
+thumbnail, or a small image's own bytes when no thumbnail is drawn, then loads
+as in `useAvatarUrls`. A photo-gallery document projected before
+`document_avatar_projection` existed has no row until it is next saved or
+synced, and shows the kind's glyph until then; there is no backfill.

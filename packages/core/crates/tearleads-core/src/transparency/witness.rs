@@ -8,7 +8,9 @@ use super::c2sp::{
     ED25519_SIGNATURE_BYTES, c2sp_cosignature_v1_message, ed25519_is_valid_public_key,
     ed25519_sign, ed25519_verify_strict, validate_c2sp_key_name,
 };
-use super::checkpoint::{WitnessCosignature, WitnessCosignatureAlgorithm};
+use super::checkpoint::{
+    SignedTransparencyCheckpoint, WitnessCosignature, WitnessCosignatureAlgorithm,
+};
 use super::freshness::MAX_CLOCK_SKEW_SECONDS;
 use super::leaf::MAX_TRANSPARENCY_SAFE_INT;
 use crate::keying::base64::{decode_canonical_base64_of_length, encode_canonical_base64};
@@ -177,17 +179,56 @@ pub struct VerifiedWitnessCosignature {
     pub algorithm: WitnessCosignatureAlgorithm,
     /// Verified witness timestamp in Unix seconds (`<= now + MAX_CLOCK_SKEW_SECONDS`).
     pub timestamp_unix_seconds: u64,
+    /// Verified canonical base64 signature bytes matching `timestamp_unix_seconds`.
+    pub signature: String,
+}
+
+impl VerifiedWitnessCosignature {
+    /// Converts this verified entry back into a wire [`WitnessCosignature`].
+    #[must_use]
+    pub fn to_witness_cosignature(&self) -> WitnessCosignature {
+        WitnessCosignature {
+            witness_id: self.witness_id.clone(),
+            algorithm: self.algorithm,
+            timestamp_unix_seconds: self.timestamp_unix_seconds,
+            signature: self.signature.clone(),
+        }
+    }
 }
 
 /// Verified witness quorum over a checkpoint note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedWitnessQuorum {
+    /// Quorum threshold `M` satisfied by `verified_witnesses`.
+    pub required_witnesses: usize,
     /// Distinct pinned witnesses with valid non-future cosignatures, sorted by
     /// `witness_id`.
     pub verified_witnesses: Vec<VerifiedWitnessCosignature>,
+    /// Exact `M`-th freshest verified witness timestamp (Unix seconds).
+    pub quorum_timestamp_unix_seconds: u64,
     /// Exact smallest bound `B` (seconds) such that at least `M` distinct
     /// pinned witnesses satisfy `now - ts <= B` and `ts <= now + MAX_CLOCK_SKEW`.
     pub quorum_cosignature_age_seconds: u64,
+}
+
+impl VerifiedWitnessQuorum {
+    /// Returns a copy of `checkpoint` retaining ONLY the verified witness
+    /// cosignatures from `self` (one per verified pinned witness, sorted by
+    /// `witness_id`), stripping any unpinned, invalid, duplicate, or
+    /// far-future cosignatures before persistence.
+    #[must_use]
+    pub fn strip_unverified_cosignatures(
+        &self,
+        checkpoint: &SignedTransparencyCheckpoint,
+    ) -> SignedTransparencyCheckpoint {
+        let mut sanitized = checkpoint.clone();
+        sanitized.witness_cosignatures = self
+            .verified_witnesses
+            .iter()
+            .map(VerifiedWitnessCosignature::to_witness_cosignature)
+            .collect();
+        sanitized
+    }
 }
 
 /// Verifies at least `required_witnesses` distinct pinned witnesses have
@@ -239,6 +280,7 @@ pub fn verify_witness_quorum(
         match accepted.get_mut(cosig.witness_id.as_str()) {
             Some(existing) if cosig.timestamp_unix_seconds > existing.timestamp_unix_seconds => {
                 existing.timestamp_unix_seconds = cosig.timestamp_unix_seconds;
+                existing.signature.clone_from(&cosig.signature);
             }
             Some(_) => {}
             None => {
@@ -248,6 +290,7 @@ pub fn verify_witness_quorum(
                         witness_id: pinned.witness_id.clone(),
                         algorithm: pinned.algorithm,
                         timestamp_unix_seconds: cosig.timestamp_unix_seconds,
+                        signature: cosig.signature.clone(),
                     },
                 );
             }
@@ -261,15 +304,19 @@ pub fn verify_witness_quorum(
         );
     }
 
-    let mut ages: Vec<u64> = accepted
+    let mut timestamps: Vec<u64> = accepted
         .values()
-        .map(|entry| now_unix_seconds.saturating_sub(entry.timestamp_unix_seconds))
+        .map(|entry| entry.timestamp_unix_seconds)
         .collect();
-    ages.sort_unstable();
-    let quorum_cosignature_age_seconds = *ages.get(required_witnesses - 1).unwrap_or(&u64::MAX);
+    timestamps.sort_unstable_by(|left, right| right.cmp(left));
+    let quorum_timestamp_unix_seconds = *timestamps.get(required_witnesses - 1).unwrap_or(&0);
+    let quorum_cosignature_age_seconds =
+        now_unix_seconds.saturating_sub(quorum_timestamp_unix_seconds);
 
     Ok(VerifiedWitnessQuorum {
+        required_witnesses,
         verified_witnesses: accepted.into_values().collect(),
+        quorum_timestamp_unix_seconds,
         quorum_cosignature_age_seconds,
     })
 }

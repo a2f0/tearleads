@@ -162,3 +162,65 @@ test("a rejected thumbnail read on a large avatar retries on the next list refre
   );
   expect(thumbnails.reads).toEqual(["key-flaky@small", "key-flaky@small"]);
 });
+
+test("a PDF waits for its cached thumbnail without reading raw PDF bytes, and a small SVG gallery avatar loads its own bytes", async () => {
+  const thumbnails = new FakeThumbnails();
+  const { reads, store } = recordingStore();
+  let entries: ReadonlyArray<AvatarEntry> = [
+    {
+      avatar: {
+        byteLength: 1024,
+        mimeType: "application/pdf",
+        storageKey: "key-pdf",
+      },
+      id: "pdf-1",
+    },
+    {
+      avatar: {
+        byteLength: 1024,
+        mimeType: "image/svg+xml",
+        storageKey: "key-svg",
+      },
+      id: "svg-1",
+    },
+    {
+      avatar: {
+        byteLength: 1024,
+        mimeType: " IMAGE/PNG ; charset=binary ",
+        storageKey: "key-upper",
+      },
+      id: "upper-1",
+    },
+  ];
+  const view = renderHook(() => useAvatarUrlsFrom(entries, store, thumbnails));
+
+  // The small SVG gallery avatar loads its own bytes without querying thumbnails;
+  // uppercase IMAGE/PNG checks thumbnails then falls back to its own bytes;
+  // the PDF queries thumbnails and never reads raw PDF bytes.
+  await waitFor(() =>
+    expect(view.result.current).toEqual({
+      "svg-1": expect.stringMatching(/^blob:/u),
+      "upper-1": expect.stringMatching(/^blob:/u),
+    }),
+  );
+  expect(thumbnails.reads).toEqual(["key-pdf@small", "key-upper@small"]);
+  expect(reads).toEqual(["key-svg", "key-upper"]);
+
+  // Repeated refreshes keep the PDF settled in `awaiting-thumbnail`.
+  entries = [...entries];
+  view.rerender();
+  await Promise.resolve();
+  expect(thumbnails.reads).toEqual(["key-pdf@small", "key-upper@small"]);
+  expect(reads).toEqual(["key-svg", "key-upper"]);
+
+  // Once the PDF thumbnail finishes drawing, the cached image URL publishes.
+  act(() => thumbnails.draw("key-pdf"));
+  await waitFor(() =>
+    expect(view.result.current).toEqual({
+      "pdf-1": expect.stringMatching(/^blob:/u),
+      "svg-1": expect.stringMatching(/^blob:/u),
+      "upper-1": expect.stringMatching(/^blob:/u),
+    }),
+  );
+  expect(reads).toEqual(["key-svg", "key-upper"]);
+});

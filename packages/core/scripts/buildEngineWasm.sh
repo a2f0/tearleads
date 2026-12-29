@@ -128,18 +128,18 @@ build_engine() {
 # adoption cycle-breaking, per-intent retry backoff, and parent-lane widening.
 # Later raised to 2,460,000B, then lowered to 2,458,500B (#4060) when binary
 # host_sql_exec/host_blob_op frames replaced the JSON + base64 codec, and to
-# 2,408,000B (#4060) when functions were laid out by wasmFunctionOrder.ts. The
-# later savings stay as headroom for the workflows #4060 moves into the engine.
-# Raised to 2,425,000B (#4643) after verified attribution ledger (#4650),
-# Rust attribution slices (#4659), and oplog-native blame/history/tombstone
-# RPCs exhausted the remaining 667B of headroom (+10 KB gzip for 4 new RPCs).
+# 2,408,000B (#4060) when functions were laid out by wasmFunctionOrder.ts.
+# Raised to 2,420,000B (#3771) when adding `transparency_log_pins` canonical
+# checkpoint parsing and `.tbu` v19 security-anchor merge to the engine, and to
+# 2,430,000B (#4643) for oplog-native blame, field/row history, and tombstone
+# Protobuf RPCs.
 if [ "$MODE" = "app" ] || [ "$MODE" = "all" ]; then
-  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2425000}"
+  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2430000}"
 fi
 # Not what people download to work with, so its limit is its own: the app
 # budget plus ~82 KB for `dev-services` (`EngineVfsService` and syncable local
 # Continuity seeding), so fixes can use the headroom freed in the app engine
 # without failing here.
 if [ "$MODE" = "dev" ] || [ "$MODE" = "all" ]; then
-  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2507000}" --features dev-services
+  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2512000}" --features dev-services
 fi

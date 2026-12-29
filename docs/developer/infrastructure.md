@@ -257,9 +257,10 @@ Each tier is five Cloudflare Workers plus independent Terraform stacks:
   owns every WebSocket), and the Cron Triggers that run hourly storage
   maintenance ([blob garbage
   collection](../sync/attachment-retention.md#operations) and `job_runs`
-  retention) and [billing
+  retention), [billing
   maintenance](billing/revenuecat-billing.md#billing-maintenance-worker) every
-  minute. A placement hint keeps it near PlanetScale Postgres in `us-east-1`,
+  minute, and transparency log sequencing and C2SP witnessing every two
+  minutes. A placement hint keeps it near PlanetScale Postgres in `us-east-1`,
   because registration performs many sequential database queries inside one
   transaction and cross-region round trips exceed Cloudflare's response timeout
   even though the write commits.
@@ -331,7 +332,15 @@ authenticator secrets and keys recovery-code hashes, so never rotate it on a
 live tier: every enrolled user would be left unable to answer a second factor.
 The deploy generates it only while the Worker holds none, and refuses while the
 Worker holds one that `worker.env` lacks; restore the file then. A reset that
-wipes the database may rotate it with `TWO_FACTOR_SECRET_KEY_RESET=1`.
+wipes the database may rotate it with `TWO_FACTOR_SECRET_KEY_RESET=1`. When a
+tier enables transparency logs, `.secrets/<tier>/worker.env` also holds
+`TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` (compact 32-byte ML-DSA-87 and optional
+C2SP Ed25519 seeds) and `TRANSPARENCY_WITNESS_CONFIG_JSON`. Keep an offline
+backup of those signing seeds: losing or rotating them requires retiring the
+affected log and cutting over to a new `logId`. The deploy refuses to drop a
+Worker-held `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` unless
+`TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1` (or `TWO_FACTOR_SECRET_KEY_RESET=1`)
+is explicitly set.
 
 Neither tier deployment applies the downloads stack. After a teardown, apply it
 from a saved plan before publishing a desktop release. The wrapper runs

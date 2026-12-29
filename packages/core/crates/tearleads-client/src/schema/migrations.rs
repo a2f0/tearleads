@@ -76,7 +76,7 @@ pub struct LocalSchemaCatalogRead {
     pub has_user_tables: bool,
 }
 
-/// Returns the full canonical 36-step list (`baseline` at v1 plus v2..=v36).
+/// Returns the full canonical 37-step list (`baseline` at v1 plus v2..=v37).
 #[must_use]
 pub fn canonical_local_schema_steps() -> Vec<LocalSchemaStep> {
     let mut steps = Vec::with_capacity(CANONICAL_LOCAL_SCHEMA_MIGRATIONS.len() + 1);
@@ -300,7 +300,7 @@ pub fn assert_restorable_local_schema_ledger(rows: &[SqlRow]) -> Result<(), Sche
     Ok(())
 }
 
-/// Migrates `storage` to [`super::LOCAL_SCHEMA_LATEST_VERSION`] (`36`) using
+/// Migrates `storage` to [`super::LOCAL_SCHEMA_LATEST_VERSION`] (`37`) using
 /// the canonical append-only migrations list.
 ///
 /// # Errors

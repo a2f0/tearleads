@@ -10,8 +10,9 @@ export type AvatarSlotState =
     }
   | {
       /**
-       * Source is too large to auto-preview and had no cached thumbnail yet;
-       * stays settled across sync refreshes until `thumbnailChanged` fires.
+       * Source had no cached thumbnail yet and cannot fall back to raw bytes
+       * (an oversized image or a PDF of any size); stays settled across sync
+       * refreshes until `thumbnailChanged` fires.
        */
       readonly status: "awaiting-thumbnail";
       readonly storageKey: string;

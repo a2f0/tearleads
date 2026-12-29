@@ -34,15 +34,25 @@ fn exec(h: &ProtoHarness, sql: &str, bindings: &[&str]) -> TestRes<SqlQueryResul
     })?)
 }
 
-fn projection(h: &ProtoHarness, local_id: &str, container: &str, updated_at: &str) -> TestRes {
+fn projection_with_kind(
+    h: &ProtoHarness,
+    local_id: &str,
+    container: &str,
+    kind: &str,
+    updated_at: &str,
+) -> TestRes {
     exec(
         h,
         r#"INSERT INTO "document_projection"
              (local_id, document_id, container_id, organization_id, document_kind, icon, title, updated_at)
-           VALUES (?1, 'srv-' || ?1, NULLIF(?2, ''), 'org-list', 'note', NULL, 'Title ' || ?1, ?3)"#,
-        &[local_id, container, updated_at],
+           VALUES (?1, 'srv-' || ?1, NULLIF(?2, ''), 'org-list', ?3, NULL, 'Title ' || ?1, ?4)"#,
+        &[local_id, container, kind, updated_at],
     )?;
     Ok(())
+}
+
+fn projection(h: &ProtoHarness, local_id: &str, container: &str, updated_at: &str) -> TestRes {
+    projection_with_kind(h, local_id, container, "note", updated_at)
 }
 
 fn document(h: &ProtoHarness, app_kind: &str, local_id: &str, level: &str, hash: &str) -> TestRes {
@@ -77,11 +87,13 @@ fn avatar(h: &ProtoHarness, local_id: &str, slot: &str) -> TestRes {
 }
 
 /// One attachment blob row; `detached_at` is empty for an attached slot.
-fn blob(
+fn typed_blob(
     h: &ProtoHarness,
     local_id: &str,
     slot: &str,
     storage_key: &str,
+    mime_type: &str,
+    updated_at: &str,
     detached_at: &str,
 ) -> TestRes {
     exec(
@@ -89,11 +101,35 @@ fn blob(
         r#"INSERT INTO "document_attachment_blob_projection"
              (local_id, slot_id, blob_id, storage_key, mime_type, byte_length, content_sha256,
               updated_at, detached_at)
-           VALUES (?1, ?2, 'blob-' || ?1, ?3, 'image/png', 2048, 'aa',
-                   '2026-01-01T00:00:00.000Z', NULLIF(?4, ''))"#,
-        &[local_id, slot, storage_key, detached_at],
+           VALUES (?1, ?2, 'blob-' || ?1, ?3, ?4, 2048, 'aa', ?5, NULLIF(?6, ''))"#,
+        &[
+            local_id,
+            slot,
+            storage_key,
+            mime_type,
+            updated_at,
+            detached_at,
+        ],
     )?;
     Ok(())
+}
+
+fn blob(
+    h: &ProtoHarness,
+    local_id: &str,
+    slot: &str,
+    storage_key: &str,
+    detached_at: &str,
+) -> TestRes {
+    typed_blob(
+        h,
+        local_id,
+        slot,
+        storage_key,
+        "image/png",
+        "2026-01-01T00:00:00.000Z",
+        detached_at,
+    )
 }
 
 /// Documents that differ in every way the joined statement could get wrong.
@@ -357,5 +393,89 @@ fn list_documents_rejects_a_corrupt_projection_row() -> TestRes {
         ErrorCode::Internal,
     )?;
     assert!(message.contains(&corrupt.to_string()), "{message}");
+    Ok(())
+}
+
+#[test]
+fn image_and_pdf_documents_resolve_their_active_attachment_for_thumbnails() -> TestRes {
+    let mut h = ProtoHarness::open_migrated()?;
+    let day = |d: u32| format!("2026-02-{d:02}T00:00:00.000Z");
+
+    for (id, kind, d) in [
+        ("photo", "image", 10),
+        ("svg", "image", 9),
+        ("pdf", "pdf", 8),
+        ("pdf-bad", "pdf", 7),
+        ("note", "note", 6),
+        ("file", "generic_file", 5),
+    ] {
+        projection_with_kind(&h, id, CONTAINER, kind, &day(d))?;
+    }
+
+    for (id, slot, key, mime, d, detached) in [
+        ("photo", "s1", "k-old", "image/jpeg", 1, false),
+        (
+            "photo",
+            "s2",
+            "k-new",
+            "image/png; charset=binary",
+            2,
+            false,
+        ),
+        ("photo", "s3", "k-det", "image/webp", 3, true),
+        ("photo", "s4", "", "image/png", 4, false),
+        (
+            "svg",
+            "s1",
+            "k-svg",
+            "image/svg+xml; charset=utf-8",
+            1,
+            false,
+        ),
+        (
+            "pdf",
+            "s1",
+            "k-pdf",
+            " APPLICATION/PDF ; version=1.7 ",
+            2,
+            false,
+        ),
+        ("pdf-bad", "s1", "k-b1", "application/pdf-fake", 1, false),
+        ("pdf-bad", "s2", "k-b2", "image/png", 2, false),
+        ("note", "s1", "k-note", "application/pdf", 1, false),
+        ("file", "s1", "k-file", "image/png", 1, false),
+    ] {
+        let ts = day(d);
+        let det = if detached { ts.as_str() } else { "" };
+        typed_blob(&h, id, slot, key, mime, &ts, det)?;
+    }
+
+    let listed = list(&mut h, CONTAINER)?;
+    assert_eq!(listed.len(), 6);
+
+    let docs = list_document_projections_in_container(&mut *h.host.db.borrow_mut(), CONTAINER)?;
+    let mut storage = HostStoragePort::new(&h.host);
+    let enriched = encode_rich_document_summaries_proto(&mut storage, &docs)
+        .map_err(|(code, message)| format!("{code}: {message}"))?;
+    assert_eq!(listed, enriched);
+
+    let avatar_key = |id: &str| {
+        listed
+            .iter()
+            .find(|doc| doc.local_id == id)
+            .and_then(|doc| doc.avatar.as_ref())
+            .map(|av| (av.storage_key.as_str(), av.mime_type.as_deref()))
+    };
+    assert_eq!(
+        avatar_key("photo"),
+        Some(("k-new", Some("image/png; charset=binary")))
+    );
+    assert_eq!(
+        avatar_key("pdf"),
+        Some(("k-pdf", Some(" APPLICATION/PDF ; version=1.7 ")))
+    );
+    for id in ["svg", "pdf-bad", "note", "file"] {
+        assert_eq!(avatar_key(id), None, "{id}");
+    }
     Ok(())
 }

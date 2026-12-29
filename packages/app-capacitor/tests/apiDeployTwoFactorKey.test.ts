@@ -42,3 +42,27 @@ test("an explicit reset replaces the key a Worker holds", async () => {
   expect(key).toHaveLength(64);
   expect(run.secrets).toHaveProperty("TWO_FACTOR_SECRET_KEY", key);
 });
+
+const heldTransparencyKey = ',{"name":"TRANSPARENCY_LOG_SIGNING_CONFIG_JSON"}';
+
+test("a Worker holding transparency signing seeds refuses a deploy missing them", async () => {
+  const run = await deployFixture({
+    API_DEPLOY_TEST_WORKER_SECRETS: heldTransparencyKey,
+  });
+  expect(run.exitCode).toBe(1);
+  expect(run.stderr).toContain(
+    "The staging Worker holds a TRANSPARENCY_LOG_SIGNING_CONFIG_JSON that",
+  );
+  expect(run.calls).toEqual([]);
+});
+
+test("an explicit transparency signing reset allows dropping held signing seeds", async () => {
+  const run = await deployFixture({
+    API_DEPLOY_TEST_WORKER_SECRETS: heldTransparencyKey,
+    TRANSPARENCY_LOG_SIGNING_CONFIG_RESET: "1",
+  });
+  expect(run.exitCode, run.stderr).toBe(0);
+  expect(run.calls).toContain(
+    "secret-delete|TRANSPARENCY_LOG_SIGNING_CONFIG_JSON|staging",
+  );
+});

@@ -174,6 +174,12 @@ fn seed_self_contact_and_checkpoints(db: &mut tearleads_sqlite::NativeSqliteConn
     );
     exec(
         db,
+        r#"INSERT INTO "transparency_log_pins" ("log_id", "latest_seen_checkpoint_json", "latest_witnessed_checkpoint_json", "unwitnessed_checkpoints_json", "updated_at")
+           VALUES ('transparency.tearleads.com/v1/prod', '{}', NULL, '[]', ?1)"#,
+        texts(&[NOW_ISO]),
+    );
+    exec(
+        db,
         r#"INSERT INTO "principal_policy_bundles" ("principal_type", "principal_id", "state_hash", "is_current", "current_state_json", "current_payload_json", "current_projection_json", "current_grants_json", "current_member_envelopes_json", "previous_states_json", "updated_at")
            VALUES ('organization', ?1, ?2, 1, '{}', '{}', '[]', '[]', '{}', '[]', ?3)"#,
         texts(&[OLD_ORG, &"c".repeat(64), NOW_ISO]),
@@ -302,6 +308,11 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
     for (sql, col, expected) in [
         (
             r#"SELECT COUNT(*) AS v FROM "principal_policy_checkpoints""#,
+            "v",
+            SqlValue::Integer(1),
+        ),
+        (
+            r#"SELECT COUNT(*) AS v FROM "transparency_log_pins""#,
             "v",
             SqlValue::Integer(1),
         ),

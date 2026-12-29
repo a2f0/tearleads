@@ -136,12 +136,15 @@ sed "s/HYPERDRIVE_ID_$TIER/$HYPERDRIVE_ID/g" "$API_DIR/wrangler.jsonc" >"$DEPLOY
 # holds one while worker.env lacks it means the file was lost; restore it.
 # TWO_FACTOR_SECRET_KEY_RESET=1 generates one anyway, for a reset that wipes
 # the database or a tier whose API Worker was never published.
+WORKER_SECRET_NAMES_LOADED=0
+WORKER_SECRET_NAMES=""
 if [[ -z "${TWO_FACTOR_SECRET_KEY:-}" ]]; then
   if [[ "${TWO_FACTOR_SECRET_KEY_RESET:-}" != 1 ]]; then
     if ! WORKER_SECRET_NAMES="$(cd "$API_DIR" && bunx --no-install wrangler secret list --env "$TIER" --config "$DEPLOY_CONFIG" --format json | jq -r '.[].name')"; then
       echo "ERROR: Could not list the $TIER Worker's secrets to confirm it holds no TWO_FACTOR_SECRET_KEY. If its API Worker was never published, rerun with TWO_FACTOR_SECRET_KEY_RESET=1." >&2
       exit 1
     fi
+    WORKER_SECRET_NAMES_LOADED=1
     if grep -Fqx TWO_FACTOR_SECRET_KEY <<<"$WORKER_SECRET_NAMES"; then
       echo "ERROR: The $TIER Worker holds a TWO_FACTOR_SECRET_KEY that $WORKER_ENV_FILE lacks. Restore that file: a new key would leave every enrolled authenticator and recovery code unusable. Only a reset that wipes the database may rerun with TWO_FACTOR_SECRET_KEY_RESET=1." >&2
       exit 1
@@ -156,6 +159,26 @@ fi
 if [[ "${#TWO_FACTOR_SECRET_KEY}" -lt 32 ]]; then
   echo "ERROR: TWO_FACTOR_SECRET_KEY must be at least 32 bytes." >&2
   exit 1
+fi
+
+# Transparency log signing seeds sign committed checkpoints for active logs, so
+# omitting TRANSPARENCY_LOG_SIGNING_CONFIG_JSON while the Worker already holds
+# it would let the post-deploy stale-secret cleanup delete live log keys.
+# Deleting or rotating them requires a new logId cutover.
+if [[ -z "${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" ]] &&
+  [[ "${TRANSPARENCY_LOG_SIGNING_CONFIG_RESET:-}" != 1 ]] &&
+  [[ "${TWO_FACTOR_SECRET_KEY_RESET:-}" != 1 ]]; then
+  if [[ "$WORKER_SECRET_NAMES_LOADED" -eq 0 ]]; then
+    if ! WORKER_SECRET_NAMES="$(cd "$API_DIR" && bunx --no-install wrangler secret list --env "$TIER" --config "$DEPLOY_CONFIG" --format json | jq -r '.[].name')"; then
+      echo "ERROR: Could not list the $TIER Worker's secrets to confirm it holds no TRANSPARENCY_LOG_SIGNING_CONFIG_JSON. If its API Worker was never published, rerun with TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1." >&2
+      exit 1
+    fi
+    WORKER_SECRET_NAMES_LOADED=1
+  fi
+  if grep -Fqx TRANSPARENCY_LOG_SIGNING_CONFIG_JSON <<<"$WORKER_SECRET_NAMES"; then
+    echo "ERROR: The $TIER Worker holds a TRANSPARENCY_LOG_SIGNING_CONFIG_JSON that $WORKER_ENV_FILE lacks. Restore that file: deleting or rotating live transparency log signing seeds requires a new logId cutover. Only an intentional reset may rerun with TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1." >&2
+    exit 1
+  fi
 fi
 
 read_connection() {
@@ -216,7 +239,9 @@ jq -n \
       "STRIPE_WEBHOOK_SECRET",
       "STRIPE_SYNC_SOLO_PRICE_ID",
       "STRIPE_SYNC_TEAM_5_PRICE_ID",
-      "STRIPE_SYNC_TEAM_10_PRICE_ID"
+      "STRIPE_SYNC_TEAM_10_PRICE_ID",
+      "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
+      "TRANSPARENCY_WITNESS_CONFIG_JSON"
     ] | map(optional(.)) | add)
   + { REVENUECAT_ALLOW_SANDBOX_EVENTS:
         (if ((env.REVENUECAT_ALLOW_SANDBOX_EVENTS // "") | ascii_downcase) == "true"

@@ -1,8 +1,13 @@
 import {
   isAutomaticBlobPreviewAllowed,
+  isImageDocumentAttachmentBlob,
   readAutomaticPreviewBlobBytes,
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
-import type { BlobStore, Thumbnails } from "@tearleads/client-sdk";
+import {
+  type BlobStore,
+  isBlobThumbnailSourceType,
+  type Thumbnails,
+} from "@tearleads/client-sdk";
 import { useEffect, useRef, useState } from "react";
 import { getOrCreateEngineThumbnails } from "../../../providers/engine/engineThumbnails";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
@@ -36,7 +41,11 @@ type LoadableAvatar = DocumentAvatarRef & { storageKey: string };
 
 function getLoadableAvatar(entry: AvatarEntry): LoadableAvatar | null {
   const avatar = entry.avatar;
-  if (!avatar?.storageKey || avatar.mimeType?.startsWith("image/") !== true) {
+  if (
+    !avatar?.storageKey ||
+    (!isImageDocumentAttachmentBlob(avatar) &&
+      !isBlobThumbnailSourceType(avatar.mimeType))
+  ) {
     return null;
   }
 
@@ -81,23 +90,34 @@ async function loadAvatarObjectUrl(
 }> {
   try {
     // Without a reader, the original's read starts at once. Only a clean null
-    // response settles an oversized avatar into `awaiting-thumbnail`; a
-    // rejected read leaves the slot clear so a later sync retries.
+    // response settles a thumbnail-capable avatar into `awaiting-thumbnail`; a
+    // rejected read leaves the slot clear so a later sync retries. Non-thumbnail
+    // image avatars (such as SVG gallery photos) skip thumbnail lookup and fall
+    // through to the small-image read directly.
+    const canHaveThumbnail = isBlobThumbnailSourceType(avatar.mimeType);
     let thumbnailReadSucceeded = true;
-    const thumbnail = thumbnails
-      ? await thumbnails.read(avatar.storageKey, "small").catch(() => {
-          thumbnailReadSucceeded = false;
-          return null;
-        })
-      : null;
+    const thumbnail =
+      thumbnails && canHaveThumbnail
+        ? await thumbnails.read(avatar.storageKey, "small").catch(() => {
+            thumbnailReadSucceeded = false;
+            return null;
+          })
+        : null;
     if (thumbnail) {
       return {
         awaitingThumbnail: false,
         url: objectUrl(thumbnail.bytes, thumbnail.mimeType),
       };
     }
-    if (!isAutomaticBlobPreviewAllowed(avatar)) {
-      return { awaitingThumbnail: thumbnailReadSucceeded, url: null };
+    if (
+      !isImageDocumentAttachmentBlob(avatar) ||
+      !isAutomaticBlobPreviewAllowed(avatar)
+    ) {
+      return {
+        awaitingThumbnail:
+          canHaveThumbnail && thumbnails !== null && thumbnailReadSucceeded,
+        url: null,
+      };
     }
     const blobBytes = await readAutomaticPreviewBlobBytes(
       blobStore,

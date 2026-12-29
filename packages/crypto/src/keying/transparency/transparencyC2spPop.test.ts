@@ -243,6 +243,7 @@ describe("@tearleads/crypto/transparency", () => {
       checkpointJson: signed.checkpointJson,
       logMlDsa87PublicKey: logSigning.signingPublicKey,
       c2spEd25519PublicKey: logEd.publicKey,
+      expectedLogId: logId,
     });
     expect(verified.ok).toBe(true);
     if (verified.ok) {
@@ -251,6 +252,18 @@ describe("@tearleads/crypto/transparency", () => {
       expect(verified.value.logRoot).toBe(logRoot);
       expect(verified.value.mapRoot).toBe(mapRoot);
       expect(verified.value.c2spNoteBody).toBe(signed.c2spNoteBody);
+    }
+
+    // Cross-log checkpoint replay refuses with object_mismatch when expectedLogId differs.
+    const wrongLog = await verifyTransparencyCheckpoint({
+      checkpointJson: signed.checkpointJson,
+      logMlDsa87PublicKey: logSigning.signingPublicKey,
+      c2spEd25519PublicKey: logEd.publicKey,
+      expectedLogId: "transparency.tearleads.com/v1/staging",
+    });
+    expect(wrongLog.ok).toBe(false);
+    if (!wrongLog.ok) {
+      expect(wrongLog.error.code).toBe("object_mismatch");
     }
 
     // Wrong C2SP public key refuses with signature_mismatch.

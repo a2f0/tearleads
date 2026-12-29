@@ -124,7 +124,7 @@ export const subsystems: readonly Subsystem[] = [
     name: "Transparency",
     package: "api",
     responsibility:
-      "Append-only RFC 6962 transparency log checkpoint reads, opaque height-8 Merkle tiles, inclusion and consistency proof generation, and tenant-scoped monitor entry feeds.",
+      "RFC 6962 transparency log sequencing, checkpoint signing, C2SP witnessing, height-8 Merkle tiles, proof reads, and monitor entry feeds.",
     seam: "routes/transparency via createTransparencyRouter; services/transparency facade",
     paths: [
       `${api}/routes/transparency/`,

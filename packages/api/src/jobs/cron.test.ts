@@ -86,6 +86,7 @@ describe("cron", () => {
 
   test.each([
     ["* * * * *", "Every minute"],
+    ["*/2 * * * *", "Every 2 minutes"],
     ["*/5 * * * *", "Every 5 minutes"],
     ["0 * * * *", "Every hour, on the hour"],
     ["17 * * * *", "Every hour at minute 17"],
