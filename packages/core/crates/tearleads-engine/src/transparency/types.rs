@@ -170,22 +170,26 @@ pub enum TransparencyEnforcementError {
 }
 
 impl TransparencyEnforcementError {
-    /// Converts this error into a [`SyncError`] for sync/auth callers.
+    /// Converts this error into a [`SyncError`] for sync/auth callers without
+    /// triggering duplicate or false rows in `record_keying_security_incident`:
+    /// - `SecurityViolation` maps to `TransparencySecurityViolationRecorded`
+    ///   (already persisted with full evidence);
+    /// - `FreshnessExpired` maps to `TransparencyWitnessFreshnessExpired`
+    ///   (transient availability outage, never a security incident);
+    /// - `Refused` maps to `TransparencyProofRefused` (non-violation refusal).
     #[must_use]
     pub fn into_sync_error(self) -> SyncError {
         match self {
-            Self::SecurityViolation { refusal, .. } | Self::Refused(refusal) => {
-                SyncError::Keying(refusal)
+            Self::SecurityViolation { refusal, .. } => {
+                SyncError::TransparencySecurityViolationRecorded(Box::new(refusal))
             }
+            Self::Refused(refusal) => SyncError::TransparencyProofRefused(Box::new(refusal)),
             Self::FreshnessExpired {
                 log_id,
                 effective_lag_seconds,
                 ..
-            } => SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::MissingDependency,
-                format!(
-                    "transparency witness freshness expired on {log_id} ({effective_lag_seconds}s > 24h)"
-                ),
+            } => SyncError::TransparencyWitnessFreshnessExpired(format!(
+                "{log_id} ({effective_lag_seconds}s > 24h)"
             )),
             Self::UncapturedLog { log_id } => SyncError::protocol(&format!(
                 "transparency logId {log_id} was not captured before request"

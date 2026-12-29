@@ -3,16 +3,22 @@
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::encode_lower_hex;
-use tearleads_core::keying::KeyingVerificationCode;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
     MAX_CHECKPOINT_AGE_SECONDS, MAX_WITNESS_LAG_SECONDS, TransparencyFreshnessStatus,
     TransparencyProofEnvelope, TransparencyVerificationPolicy,
 };
 
+use crate::backup::IncidentRecordingOutcome;
+use crate::sync::step_projection_checkpoints::{
+    keying_incident_code, record_keying_security_incident,
+};
 use crate::transparency::{
     CapturedTransparencyPins, TransparencyEnforcementError, TransparencyEnforcementOutcome,
-    capture_all_manifest_transparency_pins, enforce_transparency_proof_with_commit,
+    TransparencyIncidentReport, capture_all_manifest_transparency_pins,
+    enforce_transparency_proof_with_commit,
 };
 use crate::transparency_enforce_tests::{
     EngineLogFixture, GLOBAL_LOG, enforce_single, make_ctx, make_manifest, open_db, user_leaf,
@@ -255,5 +261,66 @@ fn uncaptured_log_refuses_explicitly_and_corrupt_durable_pin_marks_incident_evid
     else {
         panic!("expected SecurityViolation on rollback with corrupt durable row");
     };
-    assert!(incident.evidence_hashes.contains_key("durablePinReadError"));
+    assert_eq!(
+        incident
+            .evidence_hashes
+            .get("durablePinReadStatus")
+            .map(String::as_str),
+        Some("corrupt_or_unreadable")
+    );
+    assert!(
+        incident
+            .evidence_hashes
+            .contains_key("candidateSeenSignatureSha256")
+    );
+    assert!(
+        incident
+            .evidence_hashes
+            .contains_key("candidateSeenIssuedAt")
+    );
+}
+
+#[test]
+fn converted_transparency_sync_errors_do_not_trigger_duplicate_or_false_incidents() {
+    let mut db = open_db();
+    let errors = [
+        TransparencyEnforcementError::SecurityViolation {
+            refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
+            incident: Box::new(TransparencyIncidentReport {
+                log_id: GLOBAL_LOG.to_owned(),
+                code: KeyingVerificationCode::Rollback,
+                evidence_hashes: StringMap::new(),
+                incident_recording: IncidentRecordingOutcome::NotRetained,
+            }),
+        },
+        TransparencyEnforcementError::FreshnessExpired {
+            log_id: GLOBAL_LOG.to_owned(),
+            effective_lag_seconds: MAX_CHECKPOINT_AGE_SECONDS + 10,
+            quorum_age_seconds: MAX_CHECKPOINT_AGE_SECONDS + 10,
+            unwitnessed_age_seconds: None,
+        },
+        TransparencyEnforcementError::Refused(KeyingRefusal::verification(
+            KeyingVerificationCode::MissingDependency,
+            "missing witness quorum",
+        )),
+        TransparencyEnforcementError::UncapturedLog {
+            log_id: GLOBAL_LOG.to_owned(),
+        },
+    ];
+
+    for err in errors {
+        let sync_err = err.into_sync_error();
+        assert_eq!(keying_incident_code(&sync_err), None);
+        record_keying_security_incident(
+            &mut db,
+            Some("https://api.tearleads.test"),
+            "sync.test",
+            "unknown",
+            Some(GLOBAL_LOG),
+            None,
+            &sync_err,
+            "2026-12-29T12:00:00.000Z",
+        );
+    }
+    assert_eq!(list_security_incidents(&mut db, 10).unwrap(), []);
 }

@@ -5,6 +5,8 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::transparency_pins::{TransparencyLogPin, get_transparency_log_pin};
 use tearleads_core::canonical::StringMap;
+use tearleads_core::encode_lower_hex;
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::types::{
@@ -38,7 +40,7 @@ fn insert_anchor_evidence(
 fn build_violation_evidence(
     ctx: &TransparencyEnforcementContext<'_>,
     log_id: &str,
-    durable_pin: Result<Option<&TransparencyLogPin>, &str>,
+    durable_pin: Result<Option<&TransparencyLogPin>, ()>,
 ) -> StringMap<String> {
     let mut evidence = StringMap::new();
     let _ = evidence.insert("logId".to_owned(), log_id.to_owned());
@@ -84,8 +86,11 @@ fn build_violation_evidence(
             }
         }
         Ok(None) => {}
-        Err(read_err) => {
-            let _ = evidence.insert("durablePinReadError".to_owned(), read_err.to_owned());
+        Err(()) => {
+            let _ = evidence.insert(
+                "durablePinReadStatus".to_owned(),
+                "corrupt_or_unreadable".to_owned(),
+            );
         }
     }
     if let Some(bundle) = ctx.envelope.logs.iter().find(|b| b.log_id == log_id) {
@@ -98,12 +103,29 @@ fn build_violation_evidence(
             &cur.log_root,
             cur.map_root.as_deref(),
         );
+        let _ = evidence.insert("candidateSeenIssuedAt".to_owned(), cur.issued_at.clone());
+        let _ = evidence.insert(
+            "candidateSeenSignatureSha256".to_owned(),
+            encode_lower_hex(&sha256_bytes(
+                bundle.current_checkpoint.signature.as_bytes(),
+            )),
+        );
         insert_anchor_evidence(
             &mut evidence,
             "candidateWitnessed",
             wit.tree_size,
             &wit.log_root,
             wit.map_root.as_deref(),
+        );
+        let _ = evidence.insert(
+            "candidateWitnessedIssuedAt".to_owned(),
+            wit.issued_at.clone(),
+        );
+        let _ = evidence.insert(
+            "candidateWitnessedSignatureSha256".to_owned(),
+            encode_lower_hex(&sha256_bytes(
+                bundle.witnessed_checkpoint.signature.as_bytes(),
+            )),
         );
     }
     evidence
@@ -116,11 +138,9 @@ pub(super) fn record_security_violation<S: StoragePort + ?Sized>(
     refusal: KeyingRefusal,
 ) -> TransparencyEnforcementError {
     let durable_res = get_transparency_log_pin(storage, log_id);
-    let err_msg = durable_res.as_ref().err().map(ToString::to_string);
-    let durable_view = match (&durable_res, &err_msg) {
-        (Ok(pin), _) => Ok(pin.as_ref()),
-        (Err(_), Some(msg)) => Err(msg.as_str()),
-        (Err(_), None) => Err("unknown durable pin read error"),
+    let durable_view = match &durable_res {
+        Ok(pin) => Ok(pin.as_ref()),
+        Err(_) => Err(()),
     };
     let evidence_hashes = build_violation_evidence(ctx, log_id, durable_view);
     let code = verification_code(&refusal);

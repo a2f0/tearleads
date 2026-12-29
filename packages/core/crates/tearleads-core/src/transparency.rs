@@ -22,6 +22,7 @@ mod c2sp;
 mod checkpoint;
 mod checkpoint_parse;
 mod envelope;
+mod envelope_consistency;
 mod envelope_parse;
 mod envelope_types;
 mod frame;

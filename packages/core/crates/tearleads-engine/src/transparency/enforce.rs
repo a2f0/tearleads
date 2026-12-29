@@ -127,7 +127,7 @@ pub fn capture_all_manifest_transparency_pins<S: StoragePort + ?Sized>(
     Ok(captured)
 }
 
-enum SavepointAbort<T> {
+enum SavepointOutcome<T> {
     Committed(VerifiedTransparencyEnforcement, T),
     Concurrent(Vec<String>),
     SecurityViolation(String, KeyingRefusal),
@@ -192,23 +192,23 @@ fn run_savepoint_atomically<S, T, F>(
     ctx: &TransparencyEnforcementContext<'_>,
     verified_env: &VerifiedTransparencyProofEnvelope,
     on_verified: F,
-) -> Result<SavepointAbort<T>, RepoError>
+) -> Result<SavepointOutcome<T>, RepoError>
 where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
 {
-    let mut carry: Option<SavepointAbort<T>> = None;
+    let mut carry: Option<SavepointOutcome<T>> = None;
 
     let sp_res = run_in_savepoint(storage, "enforce_transparency", |tx| {
         let mut committed_pins = BTreeMap::new();
         let mut freshness_by_log = BTreeMap::new();
         let mut degraded_log_ids = Vec::new();
         let mut moved_log_ids = Vec::new();
-        let mut expired_freshness: Option<SavepointAbort<T>> = None;
+        let mut expired_freshness: Option<SavepointOutcome<T>> = None;
 
         for (log_id, bundle) in &verified_env.bundles {
             let Some(expected) = ctx.captured.expected_pins.get(log_id) else {
-                carry = Some(SavepointAbort::Refused(KeyingRefusal::verification(
+                carry = Some(SavepointOutcome::Refused(KeyingRefusal::verification(
                     KeyingVerificationCode::MissingDependency,
                     format!("transparency logId {log_id} was not captured before request"),
                 )));
@@ -225,7 +225,7 @@ where
                             unwitnessed_age_seconds,
                         } = freshness
                     {
-                        expired_freshness = Some(SavepointAbort::FreshnessExpired {
+                        expired_freshness = Some(SavepointOutcome::FreshnessExpired {
                             log_id: log_id.clone(),
                             effective_lag_seconds,
                             quorum_age_seconds,
@@ -240,18 +240,18 @@ where
                 }
                 SingleLogAdvance::Concurrent => moved_log_ids.push(log_id.clone()),
                 SingleLogAdvance::SecurityViolation(refusal) => {
-                    carry = Some(SavepointAbort::SecurityViolation(log_id.clone(), refusal));
+                    carry = Some(SavepointOutcome::SecurityViolation(log_id.clone(), refusal));
                     return Err(RepoError::invalid_input("transparency security rollback"));
                 }
                 SingleLogAdvance::Refused(refusal) => {
-                    carry = Some(SavepointAbort::Refused(refusal));
+                    carry = Some(SavepointOutcome::Refused(refusal));
                     return Err(RepoError::invalid_input("transparency pin refused"));
                 }
             }
         }
 
         if !moved_log_ids.is_empty() {
-            carry = Some(SavepointAbort::Concurrent(moved_log_ids));
+            carry = Some(SavepointOutcome::Concurrent(moved_log_ids));
             return Err(RepoError::invalid_input("concurrent pin advance rollback"));
         }
         // When all proofs & CAS checks succeeded but witness freshness is > 24h,
@@ -269,9 +269,9 @@ where
             verified_leaves: verified_env.verified_leaves.clone(),
         };
         match on_verified(tx, &verified) {
-            Ok(value) => Ok(SavepointAbort::Committed(verified, value)),
+            Ok(value) => Ok(SavepointOutcome::Committed(verified, value)),
             Err(err) => {
-                carry = Some(SavepointAbort::CommitFailed(err));
+                carry = Some(SavepointOutcome::CommitFailed(err));
                 Err(RepoError::invalid_input("caller commit rollback"))
             }
         }
@@ -289,6 +289,15 @@ where
 /// Atomically verifies `ctx.envelope`, advances all affected
 /// `transparency_log_pins` via dual-pin CAS, and executes `on_verified` inside
 /// a single SQLite `SAVEPOINT`.
+///
+/// **Transaction boundary requirement:** callers MUST invoke this function
+/// outside any enclosing SQLite transaction or outer `SAVEPOINT` (place caller
+/// SQLite writes inside `on_verified` instead). On
+/// [`TransparencyEnforcementError::SecurityViolation`] and
+/// [`TransparencyEnforcementError::FreshnessExpired`], this function persists
+/// durable `security_incidents` rows or verified monotonic pins before
+/// returning `Err`; an enclosing transaction that rolls back on `Err` would
+/// discard both.
 ///
 /// # Errors
 /// Returns [`TransparencyEnforcementError`].
@@ -339,16 +348,16 @@ where
     };
 
     match run_savepoint_atomically(storage, ctx, &verified_env, on_verified)? {
-        SavepointAbort::Committed(verified, value) => {
+        SavepointOutcome::Committed(verified, value) => {
             Ok(TransparencyEnforcementOutcome::Committed { verified, value })
         }
-        SavepointAbort::Concurrent(moved_log_ids) => {
+        SavepointOutcome::Concurrent(moved_log_ids) => {
             Ok(TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids })
         }
-        SavepointAbort::SecurityViolation(log_id, refusal) => {
+        SavepointOutcome::SecurityViolation(log_id, refusal) => {
             Err(record_security_violation(storage, ctx, &log_id, refusal))
         }
-        SavepointAbort::FreshnessExpired {
+        SavepointOutcome::FreshnessExpired {
             log_id,
             effective_lag_seconds,
             quorum_age_seconds,
@@ -359,13 +368,14 @@ where
             quorum_age_seconds,
             unwitnessed_age_seconds,
         }),
-        SavepointAbort::Refused(refusal) => Err(TransparencyEnforcementError::Refused(refusal)),
-        SavepointAbort::CommitFailed(err) => Err(TransparencyEnforcementError::CommitFailed(err)),
+        SavepointOutcome::Refused(refusal) => Err(TransparencyEnforcementError::Refused(refusal)),
+        SavepointOutcome::CommitFailed(err) => Err(TransparencyEnforcementError::CommitFailed(err)),
     }
 }
 
 /// Convenience wrapper around [`enforce_transparency_proof_with_commit`] when
-/// no additional SQLite writes need to share the savepoint.
+/// no additional SQLite writes need to share the savepoint. Must likewise be
+/// called outside any enclosing SQLite transaction or outer `SAVEPOINT`.
 ///
 /// # Errors
 /// Returns [`TransparencyEnforcementError`].

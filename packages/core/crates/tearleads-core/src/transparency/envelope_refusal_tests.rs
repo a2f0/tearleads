@@ -6,7 +6,10 @@ use super::envelope::{
     ExpectedLogPinAnchor, TransparencyPinAnchor, TransparencyProofFailureKind,
     TransparencyVerificationPolicy, verify_transparency_proof_envelope_detailed,
 };
-use super::envelope_parse::TransparencyProofEnvelope;
+use super::envelope_parse::{
+    MAX_ENVELOPE_INCLUSIONS, MAX_ENVELOPE_LOGS, TransparencyProofEnvelope,
+    parse_transparency_proof_envelope,
+};
 use super::envelope_tests::{GLOBAL_LOG, TestLogFixture, refusal_code, root_pop_leaf};
 use super::freshness::UnwitnessedCheckpointQueue;
 use super::manifest::{
@@ -342,4 +345,127 @@ fn authenticated_fork_or_rollback_reports_violation_even_without_witness_quorum(
         KeyingVerificationCode::Rollback
     );
     assert_eq!(rb_err.kind, TransparencyProofFailureKind::Rollback);
+}
+
+#[test]
+fn multi_log_envelope_surfaces_security_violation_over_harmless_failure_in_other_log() {
+    let mut global_fx = TestLogFixture::new(
+        GLOBAL_LOG,
+        [0x37u8; 32],
+        "w1.tearleads.com/v1",
+        [0x47u8; 32],
+        GenesisSnapshotAnchor::greenfield(),
+    );
+    let mut shard_fx = TestLogFixture::new(
+        SHARD_LOG,
+        [0x38u8; 32],
+        "w2.tearleads.com/v1",
+        [0x48u8; 32],
+        GenesisSnapshotAnchor::greenfield(),
+    );
+    let u0 = root_pop_leaf("u0", 95);
+    let u1 = root_pop_leaf("u1", 96);
+    global_fx.append_leaf(&u0);
+    global_fx.append_leaf(&u1);
+    shard_fx.append_leaf(&u0);
+    shard_fx.append_leaf(&u1);
+
+    let mut org_shards = BTreeMap::new();
+    let _ = org_shards.insert("org-alpha".to_owned(), shard_fx.log.clone());
+    let manifest = TransparencyTrustManifest {
+        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
+        tier: TransparencyDeploymentTier::Staging,
+        global_log: global_fx.log.clone(),
+        org_shards,
+    };
+
+    let mut expected = pinned_map_at_size2(&global_fx);
+    let shard_cp = shard_fx.checkpoint_at(2, None, Some(1_000));
+    let _ = expected.insert(
+        SHARD_LOG.to_owned(),
+        ExpectedLogPinAnchor {
+            seen: Some(TransparencyPinAnchor::from_checkpoint(&shard_cp)),
+            witnessed: Some(TransparencyPinAnchor::from_checkpoint(&shard_cp)),
+            unwitnessed_queue: UnwitnessedCheckpointQueue::new(),
+        },
+    );
+
+    // Case 1: GLOBAL_LOG misses inclusion proof (Other), while SHARD_LOG carries a fork
+    // (Equivocation) -> MUST return Equivocation attributed to SHARD_LOG!
+    let mut global_missing_inc = global_fx.build_bundle((2, 2), (2, 2), 1_050, &[], 2);
+    global_missing_inc.inclusions.clear();
+    let mut shard_fork = shard_fx.build_bundle((2, 2), (2, 2), 1_050, &[], 2);
+    shard_fork.current_checkpoint =
+        shard_fx.checkpoint_at(2, Some(encode_lower_hex(&[0xcc; 32])), None);
+    let err1 = verify_transparency_proof_envelope_detailed(
+        &manifest,
+        &expected,
+        &TransparencyProofEnvelope {
+            logs: vec![global_missing_inc, shard_fork],
+        },
+        std::slice::from_ref(&u0),
+        &[],
+        TransparencyVerificationPolicy::default(),
+        1_100,
+    )
+    .unwrap_err();
+    assert_eq!(err1.log_id.as_deref(), Some(SHARD_LOG));
+    assert_eq!(err1.kind, TransparencyProofFailureKind::Equivocation);
+
+    // Case 2: required SHARD_LOG is omitted (Other), while GLOBAL_LOG rolls back (Rollback)
+    // -> MUST return Rollback attributed to GLOBAL_LOG!
+    let global_rb = global_fx.build_bundle((1, 1), (0, 0), 1_050, &[0], 1);
+    let err2 = verify_transparency_proof_envelope_detailed(
+        &manifest,
+        &expected,
+        &TransparencyProofEnvelope {
+            logs: vec![global_rb],
+        },
+        &[],
+        &[GLOBAL_LOG, SHARD_LOG],
+        TransparencyVerificationPolicy::default(),
+        1_100,
+    )
+    .unwrap_err();
+    assert_eq!(err2.log_id.as_deref(), Some(GLOBAL_LOG));
+    assert_eq!(err2.kind, TransparencyProofFailureKind::Rollback);
+}
+
+#[test]
+fn envelope_parser_enforces_log_inclusion_and_json_value_caps() {
+    // 1. Over MAX_ENVELOPE_LOGS (65 entries) -> InvalidShape.
+    let over_logs = format!(
+        r#"{{"logs":[{}]}}"#,
+        vec!["{}"; MAX_ENVELOPE_LOGS + 1].join(",")
+    );
+    assert_eq!(
+        refusal_code(&parse_transparency_proof_envelope(&over_logs).unwrap_err()),
+        KeyingVerificationCode::InvalidShape
+    );
+
+    // 2. Over MAX_ENVELOPE_INCLUSIONS (1025 entries) -> InvalidShape.
+    let mut fx = TestLogFixture::new(
+        GLOBAL_LOG,
+        [0x39u8; 32],
+        "w1.tearleads.com/v1",
+        [0x49u8; 32],
+        GenesisSnapshotAnchor::greenfield(),
+    );
+    fx.append_leaf(&root_pop_leaf("u0", 99));
+    let cp_json = fx
+        .checkpoint_at(1, None, Some(1_000))
+        .to_canonical_json()
+        .unwrap();
+    let over_inclusions = format!(
+        r#"{{"logs":[{{"clientConsistencyProof":[],"clientWitnessConsistencyProof":[],"currentCheckpoint":{cp_json},"inclusions":[{}],"logId":"{GLOBAL_LOG}","witnessConsistencyProof":[],"witnessedCheckpoint":{cp_json}}}]}}"#,
+        vec!["{}"; MAX_ENVELOPE_INCLUSIONS + 1].join(",")
+    );
+    assert_eq!(
+        refusal_code(&parse_transparency_proof_envelope(&over_inclusions).unwrap_err()),
+        KeyingVerificationCode::InvalidShape
+    );
+
+    // 3. Over MAX_ENVELOPE_JSON_VALUES (65,536 values) -> refused before walking.
+    let over_values = format!(r#"{{"logs":[{}]}}"#, vec!["0"; 65_537].join(","));
+    assert!(parse_transparency_proof_envelope(&over_values).is_err());
 }
