@@ -327,7 +327,7 @@ impl DocumentSyncStepMachine {
                         proj,
                         meta.push_frontier,
                         meta.sent_cursor,
-                        response,
+                        *response,
                     )),
                     after: if settlement.should_rearm {
                         PullFinishAction::ContinuePass

@@ -140,13 +140,19 @@ pub struct AttributionReductionPlan {
     pub delete_keys: Vec<(String, i32)>,
     /// Disjoint verified and surviving/new `LocalUncommitted` rows to insert.
     pub insert_rows: Vec<VerifiedAttributionSpan>,
+    /// `(peer_id, start_counter, server_created_at)` backfills filling an empty
+    /// `server_created_at` on an already-persisted `Direct` row matching the
+    /// exact same `update_id`.
+    pub backfill_server_created_at: Vec<(String, i32, String)>,
 }
 
 impl AttributionReductionPlan {
     /// Returns `true` when applying the plan requires no SQLite mutations.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.delete_keys.is_empty() && self.insert_rows.is_empty()
+        self.delete_keys.is_empty()
+            && self.insert_rows.is_empty()
+            && self.backfill_server_created_at.is_empty()
     }
 }
 

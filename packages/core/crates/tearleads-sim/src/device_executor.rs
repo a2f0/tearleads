@@ -116,7 +116,7 @@ impl SimLaneExecutor {
                 },
             )?;
             match push_out {
-                DocumentPushOutcome::Synced { response, .. } => return Ok(Some(response)),
+                DocumentPushOutcome::Synced { response, .. } => return Ok(Some(*response)),
                 DocumentPushOutcome::NothingQueued => {
                     return Ok(Some(pull_document_page(client, frontier)?));
                 }

@@ -135,6 +135,9 @@ pub struct DocumentSyncProgress {
     /// Canonical sorted decimal Loro `PeerID`s this device has authored under
     /// for `document_id`, preserved across tail compaction and seed rotations.
     pub own_peer_ids: Vec<String>,
+    /// Optional pre-v36 committed version vector baseline blocking post-v36
+    /// updates from claiming pre-ledger counters until rebuilt from genesis.
+    pub attribution_baseline_version: Option<String>,
 }
 
 /// Closed page-position state for one pulled sync page (`VoidUpdateProgress.tla`).
@@ -306,7 +309,8 @@ pub(super) fn apply_advanced_transition<S: StoragePort + ?Sized>(
              pull_judge = NULL,
              pull_sent_cursor = NULL,
              reconcile_lost_ops = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.reconcile_lost_ops ELSE 0 END,
-             own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END"#,
+             own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END,
+             attribution_baseline_version = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.attribution_baseline_version ELSE NULL END"#,
         vec![
             SqlValue::Text(input.app_kind.to_owned()),
             SqlValue::Text(input.local_id.to_owned()),

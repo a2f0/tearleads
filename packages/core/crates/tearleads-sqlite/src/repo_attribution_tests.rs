@@ -2,6 +2,10 @@
 
 use tearleads_client::persistence::migrations::LocalSchemaState;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::container_roles::{
+    SignedContainerIdentity, confirm_container_identity,
+};
+use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     TransparencyProofCoords, delete_document_verified_attribution,
@@ -12,8 +16,8 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, delete_document_local_records, upsert_document,
 };
 use tearleads_client::repos::verdicts::{
-    DocumentSyncVerdictInput, PullPageKind, PullPagePosition, record_committed_seed_progress,
-    record_document_sync_verdicts,
+    DocumentSyncVerdictInput, PullPageKind, PullPagePosition, get_document_sync_progress,
+    record_committed_seed_progress, record_document_sync_verdicts,
 };
 use tearleads_client::schema::{
     CANONICAL_LOCAL_SCHEMA_MIGRATIONS, LOCAL_SCHEMA_LATEST_VERSION, ensure_full_database_schema,
@@ -81,12 +85,29 @@ fn seed_doc(conn: &mut NativeSqliteConnection, local_id: &str, document_id: &str
     .unwrap();
 }
 
+fn seed_v35_synced_doc(conn: &mut NativeSqliteConnection) {
+    for stmt in [
+        r#"CREATE TABLE "documents" ("app_kind" TEXT NOT NULL, "local_id" TEXT NOT NULL, "document_id" TEXT, "committed_version" TEXT, "snapshot_end_version" TEXT NOT NULL, "updated_at" TEXT NOT NULL, PRIMARY KEY ("app_kind", "local_id"))"#,
+        r#"CREATE TABLE "document_sync_progress" ("app_kind" TEXT NOT NULL, "local_id" TEXT NOT NULL, "document_id" TEXT NOT NULL, "through_update_id" TEXT, "through_update_count" INTEGER, "through_version" TEXT, "judge" TEXT, "pull_judge" TEXT, "pull_sent_cursor" TEXT, "reconcile_lost_ops" INTEGER NOT NULL DEFAULT 0, "own_peer_ids" TEXT NOT NULL DEFAULT '', PRIMARY KEY ("app_kind", "local_id"))"#,
+        r#"INSERT INTO "documents" (app_kind, local_id, document_id, committed_version, snapshot_end_version, updated_at) VALUES ('documents', 'pre-loc', 'pre-doc', 'vv-pre-v36', 'vv-pre-v36', '2026-04-10T00:00:00.000Z')"#,
+        r#"INSERT INTO "document_sync_progress" (app_kind, local_id, document_id, through_update_id, through_version) VALUES ('documents', 'pre-loc', 'pre-doc', 'u-pre', 'vv-pre-v36')"#,
+    ] {
+        let _ = conn
+            .exec(&SqlQuery {
+                sql: stmt.to_owned(),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+    }
+}
+
 #[test]
 fn migration_v35_to_v36_creates_document_verified_attribution_with_gate3_columns() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     let up_to_v35 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..34];
     assert_eq!(up_to_v35.last().unwrap().version, 35);
     let _ = migrate_local_schema_subset(&mut conn, up_to_v35, 1000, |_| Ok(())).unwrap();
+    seed_v35_synced_doc(&mut conn);
 
     let state = migrate_local_schema(&mut conn, 2000).unwrap();
     assert_eq!(
@@ -101,6 +122,13 @@ fn migration_v35_to_v36_creates_document_verified_attribution_with_gate3_columns
         LocalSchemaState::Current {
             version: LOCAL_SCHEMA_LATEST_VERSION,
         }
+    );
+    let progress = get_document_sync_progress(&mut conn, "documents", "pre-loc")
+        .unwrap()
+        .expect("pre-v36 progress row preserved");
+    assert_eq!(
+        progress.attribution_baseline_version.as_deref(),
+        Some("vv-pre-v36")
     );
 
     let cols = conn
@@ -289,4 +317,126 @@ fn attribution_repo_cleans_up_on_progress_rebind_and_document_delete() {
         delete_document_verified_attribution(&mut db, "documents", "loc-1").unwrap(),
         0
     );
+}
+
+fn seed_rebound_container_fixture(db: &mut NativeSqliteConnection, meta_kind: &str) {
+    upsert_container(
+        db,
+        &ContainerRecord {
+            id: "ctr-1".to_owned(),
+            organization_id: "org-1".to_owned(),
+            parent_id: None,
+            metadata_document_id: Some("meta-old".to_owned()),
+            system_slot: None,
+            display_name: Some("Folder".to_owned()),
+            icon: None,
+            effective_access_level: "admin".to_owned(),
+            root_lane_member: false,
+            local_created_at: "2026-04-10T00:00:00.000Z".to_owned(),
+            local_updated_at: "2026-04-10T00:00:00.000Z".to_owned(),
+            server_created_at: Some("2026-04-10T00:00:00.000Z".to_owned()),
+            server_updated_at: Some("2026-04-10T00:00:00.000Z".to_owned()),
+        },
+    )
+    .unwrap();
+    let _ = upsert_document(
+        db,
+        &DocumentRecord {
+            app_kind: meta_kind.to_owned(),
+            local_id: "ctr-1".to_owned(),
+            document_id: Some("meta-old".to_owned()),
+            access_epoch: 1,
+            access_state_hash: None,
+            effective_access_level: "write".to_owned(),
+            last_commit_lsn: None,
+            pending_base_version: None,
+            pull_continuation: None,
+            peer_salt: None,
+            committed_version: None,
+            recovery_generation: 0,
+            recovery_document_id: None,
+            snapshot_end_version: "vv".to_owned(),
+            restored_from_backup: false,
+            sync_failure: DocumentSyncFailure::None,
+            updated_at: "2026-04-10T00:00:00.000Z".to_owned(),
+        },
+    )
+    .unwrap();
+    record_committed_seed_progress(db, meta_kind, "ctr-1", "meta-old", "u-old", "vv", "judge-1")
+        .unwrap();
+    let old_attr = direct(
+        "u-old",
+        "alice",
+        "dev-a",
+        vec![("1", 0, 2)],
+        TransparencyProofCoords::default(),
+    );
+    assert_eq!(
+        record_document_verified_attribution(db, meta_kind, "ctr-1", &[old_attr]).unwrap(),
+        1
+    );
+}
+
+#[test]
+fn container_role_rebind_push_then_pull_preserves_pushed_attribution() {
+    const META_KIND: &str = "container-metadata";
+    let mut db = open_db();
+    seed_rebound_container_fixture(&mut db, META_KIND);
+
+    // Rebind container metadata document from meta-old to meta-new.
+    let _ = confirm_container_identity(
+        &mut db,
+        &SignedContainerIdentity {
+            container_id: "ctr-1",
+            organization_id: "org-1",
+            parent_id: None,
+            metadata_document_id: "meta-new",
+            system_slot: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        list_document_verified_attribution(&mut db, META_KIND, "ctr-1").unwrap(),
+        Vec::new()
+    );
+    assert_eq!(
+        get_document_sync_progress(&mut db, META_KIND, "ctr-1").unwrap(),
+        None
+    );
+
+    // Push a rename on meta-new, recording Direct attribution, then settle pull verdicts.
+    let pushed = direct(
+        "u-new-push",
+        "alice",
+        "dev-a",
+        vec![("2", 0, 4)],
+        TransparencyProofCoords::default(),
+    );
+    assert_eq!(
+        record_document_verified_attribution(&mut db, META_KIND, "ctr-1", &[pushed]).unwrap(),
+        1
+    );
+    let _ = record_document_sync_verdicts(
+        &mut db,
+        &DocumentSyncVerdictInput {
+            app_kind: META_KIND,
+            local_id: "ctr-1",
+            document_id: "meta-new",
+            judge: "judge-1",
+            now_iso: "2026-04-10T00:02:00.000Z",
+            accepted_update_ids: &[],
+            voids: &[],
+            preemptions: &[],
+            pull_page: Some(&PullPagePosition {
+                kind: PullPageKind::Single,
+                sent_cursor: None,
+                through_update_count: 1,
+                through_update_id: Some("u-new-push".to_owned()),
+            }),
+        },
+    )
+    .unwrap();
+    let surviving = list_document_verified_attribution(&mut db, META_KIND, "ctr-1").unwrap();
+    assert_eq!(surviving.len(), 1);
+    assert_eq!(surviving[0].update_id, "u-new-push");
 }

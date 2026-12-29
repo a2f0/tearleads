@@ -76,9 +76,15 @@ async function insertNewDocumentUpdates(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
   readonly updates: readonly DocumentOutgoingUpdate[];
-}): Promise<ReadonlySet<string>> {
+}): Promise<{
+  readonly createdAtById: Map<string, string>;
+  readonly insertedUpdateIds: ReadonlySet<string>;
+}> {
   if (input.updates.length === 0) {
-    return new Set<string>();
+    return {
+      createdAtById: new Map(),
+      insertedUpdateIds: new Set<string>(),
+    };
   }
 
   // A concurrent request (a client retry racing its own in-flight submission,
@@ -105,15 +111,22 @@ async function insertNewDocumentUpdates(input: {
       })),
     )
     .onConflictDoNothing({ target: documentUpdates.id })
-    .returning({ id: documentUpdates.id, sequence: documentUpdates.sequence });
+    .returning({
+      createdAt: documentUpdates.createdAt,
+      id: documentUpdates.id,
+      sequence: documentUpdates.sequence,
+    });
   assertStoredInRequestOrder(input.updates, insertedRows);
   const insertedUpdateIds = new Set(insertedRows.map((row) => row.id));
+  const createdAtById = new Map(
+    insertedRows.map((row) => [row.id, row.createdAt.toISOString()]),
+  );
   await insertDocumentUpdateSpans(input.executor, {
     documentId: input.documentId,
     updates: input.updates.filter((update) => insertedUpdateIds.has(update.id)),
   });
 
-  return insertedUpdateIds;
+  return { createdAtById, insertedUpdateIds };
 }
 
 function contentSha256(column: AnyColumn) {
@@ -133,6 +146,7 @@ async function loadExistingDocumentUpdateRows(input: {
 }) {
   const existingRows = await input.executor
     .select({
+      createdAt: documentUpdates.createdAt,
       dependencyVersionVectorSha256: contentSha256(
         documentUpdates.dependencyVersionVector,
       ),
@@ -173,12 +187,13 @@ async function assertConcurrentlyCommittedUpdatesMatch(input: {
   readonly executor: DatabaseTransaction;
   readonly insertedUpdateIds: ReadonlySet<string>;
   readonly updates: readonly DocumentOutgoingUpdate[];
-}): Promise<void> {
+}): Promise<Map<string, string>> {
   const skippedUpdates = input.updates.filter(
     (update) => !input.insertedUpdateIds.has(update.id),
   );
+  const createdAtById = new Map<string, string>();
   if (skippedUpdates.length === 0) {
-    return;
+    return createdAtById;
   }
 
   const committedRows = await loadExistingDocumentUpdateRows({
@@ -192,10 +207,15 @@ async function assertConcurrentlyCommittedUpdatesMatch(input: {
     if (!storedDocumentUpdateMatchesOutgoingContent(committedRow, update)) {
       throw documentUpdateIdConflict();
     }
+    if (committedRow) {
+      createdAtById.set(update.id, committedRow.createdAt.toISOString());
+    }
   }
+  return createdAtById;
 }
 
 interface AppendDocumentUpdatesResult {
+  readonly acceptedOutgoingUpdateCreatedAt: Readonly<Record<string, string>>;
   readonly acceptedOutgoingUpdateIds: string[];
   readonly insertedUpdateIds: ReadonlySet<string>;
 }
@@ -280,6 +300,7 @@ export async function appendDocumentUpdates(
 ): Promise<AppendDocumentUpdatesResult> {
   if (input.request.outgoingUpdates.length === 0) {
     return {
+      acceptedOutgoingUpdateCreatedAt: {},
       acceptedOutgoingUpdateIds: [],
       insertedUpdateIds: new Set(),
     };
@@ -329,24 +350,36 @@ export async function appendDocumentUpdates(
     throw documentDependencyUncommitted(refusal.peerFrontiers);
   }
 
-  const insertedUpdateIds = await insertNewDocumentUpdates({
+  const { createdAtById, insertedUpdateIds } = await insertNewDocumentUpdates({
     accessEpoch: input.accessEpoch,
     documentId: input.documentId,
     executor: input.executor,
     updates: newUpdates,
   });
-  await assertConcurrentlyCommittedUpdatesMatch({
+  const concurrentCreatedAt = await assertConcurrentlyCommittedUpdatesMatch({
     documentId: input.documentId,
     executor: input.executor,
     insertedUpdateIds,
     updates: newUpdates,
   });
+  const acceptedIds = acceptedOutgoingUpdateIds(
+    outgoingUpdates,
+    acceptedUpdateIds,
+  );
+  const acceptedCreatedAt: Record<string, string> = {};
+  for (const id of acceptedIds) {
+    const ts =
+      createdAtById.get(id) ??
+      concurrentCreatedAt.get(id) ??
+      existingRowsById.get(id)?.createdAt.toISOString();
+    if (ts !== undefined) {
+      acceptedCreatedAt[id] = ts;
+    }
+  }
 
   return {
-    acceptedOutgoingUpdateIds: acceptedOutgoingUpdateIds(
-      outgoingUpdates,
-      acceptedUpdateIds,
-    ),
+    acceptedOutgoingUpdateCreatedAt: acceptedCreatedAt,
+    acceptedOutgoingUpdateIds: acceptedIds,
     insertedUpdateIds,
   };
 }

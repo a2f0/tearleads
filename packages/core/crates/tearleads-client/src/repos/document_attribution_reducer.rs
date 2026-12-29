@@ -40,18 +40,7 @@ fn merge_interval(covered: &[(i32, i32)], span: (i32, i32)) -> Vec<(i32, i32)> {
     let mut ordered = Vec::with_capacity(covered.len().saturating_add(1));
     ordered.extend_from_slice(covered);
     ordered.push(span);
-    tearleads_core::canonical::sort_stable_by_key(&mut ordered, |&(start, _)| start);
-    let mut merged: Vec<(i32, i32)> = Vec::with_capacity(ordered.len());
-    for next in ordered {
-        if let Some(last) = merged.last_mut()
-            && next.0 <= last.1
-        {
-            last.1 = last.1.max(next.1);
-        } else {
-            merged.push(next);
-        }
-    }
-    merged
+    merge_sorted_intervals(ordered)
 }
 
 fn merge_sorted_intervals(mut intervals: Vec<(i32, i32)>) -> Vec<(i32, i32)> {
@@ -160,6 +149,19 @@ pub fn reduce_verified_attribution_spans(
     existing: &[VerifiedAttributionSpan],
     incoming: &[IncomingAttributionUpdate],
 ) -> AttributionReductionPlan {
+    reduce_verified_attribution_spans_with_baseline(existing, &[], incoming)
+}
+
+/// Computes the deterministic delta needed to merge `incoming` updates into
+/// `existing` attribution rows while treating `pre_covered_spans` (such as a
+/// pre-v36 committed version vector baseline) as already covered so later
+/// updates cannot steal credit for earlier unrecorded history.
+#[must_use]
+pub fn reduce_verified_attribution_spans_with_baseline(
+    existing: &[VerifiedAttributionSpan],
+    pre_covered_spans: &[IncomingAttributionSpan],
+    incoming: &[IncomingAttributionUpdate],
+) -> AttributionReductionPlan {
     if incoming.is_empty() {
         return AttributionReductionPlan::default();
     }
@@ -174,6 +176,21 @@ pub fn reduce_verified_attribution_spans(
     let mut verified_raw: StringMap<Vec<(i32, i32)>> = StringMap::new();
     let mut original_uncommitted_keys: StringMap<Vec<i32>> = StringMap::new();
     let mut uncommitted_by_peer: StringMap<Vec<VerifiedAttributionSpan>> = StringMap::new();
+    let mut blank_timestamp_by_update_id: StringMap<Vec<(String, i32)>> = StringMap::new();
+
+    for span in pre_covered_spans {
+        if span.start_counter < 0
+            || span.start_counter >= span.end_counter
+            || span.peer_id.is_empty()
+        {
+            continue;
+        }
+        push_map_vec(
+            &mut verified_raw,
+            &span.peer_id,
+            (span.start_counter, span.end_counter),
+        );
+    }
 
     for row in existing {
         if row.start_counter < 0 || row.start_counter >= row.end_counter || row.peer_id.is_empty() {
@@ -185,6 +202,13 @@ pub fn reduce_verified_attribution_spans(
                 &row.peer_id,
                 (row.start_counter, row.end_counter),
             );
+            if row.server_created_at.is_empty() && !row.update_id.is_empty() {
+                push_map_vec(
+                    &mut blank_timestamp_by_update_id,
+                    &row.update_id,
+                    (row.peer_id.clone(), row.start_counter),
+                );
+            }
         } else {
             push_map_vec(
                 &mut original_uncommitted_keys,
@@ -204,8 +228,10 @@ pub fn reduce_verified_attribution_spans(
         next_receive_order,
         verified_covered,
         uncommitted_by_peer,
+        blank_timestamp_by_update_id,
         touched_uncommitted_peers: StringSet::new(),
         new_verified_rows: Vec::new(),
+        backfill_server_created_at: Vec::new(),
     };
 
     for update in incoming {
@@ -218,6 +244,7 @@ pub fn reduce_verified_attribution_spans(
 
     let mut delete_keys: Vec<(String, i32)> = Vec::new();
     let mut insert_rows: Vec<VerifiedAttributionSpan> = state.new_verified_rows;
+    let mut backfill_server_created_at = state.backfill_server_created_at;
 
     for peer_id in state.touched_uncommitted_peers {
         if let Some(orig_starts) = original_uncommitted_keys.get(&peer_id) {
@@ -234,11 +261,15 @@ pub fn reduce_verified_attribution_spans(
     tearleads_core::canonical::sort_stable_by(&mut delete_keys, |left, right| {
         compare_peer_id_numeric(&left.0, &right.0).then_with(|| left.1.cmp(&right.1))
     });
+    tearleads_core::canonical::sort_stable_by(&mut backfill_server_created_at, |left, right| {
+        compare_peer_id_numeric(&left.0, &right.0).then_with(|| left.1.cmp(&right.1))
+    });
     sort_attribution_spans(&mut insert_rows);
 
     AttributionReductionPlan {
         delete_keys,
         insert_rows,
+        backfill_server_created_at,
     }
 }
 
@@ -246,11 +277,25 @@ struct ReductionState {
     next_receive_order: i64,
     verified_covered: StringMap<Vec<(i32, i32)>>,
     uncommitted_by_peer: StringMap<Vec<VerifiedAttributionSpan>>,
+    blank_timestamp_by_update_id: StringMap<Vec<(String, i32)>>,
     touched_uncommitted_peers: StringSet,
     new_verified_rows: Vec<VerifiedAttributionSpan>,
+    backfill_server_created_at: Vec<(String, i32, String)>,
 }
 
 fn apply_verified_update(state: &mut ReductionState, update: &IncomingAttributionUpdate) {
+    if !update.server_created_at.is_empty()
+        && !update.update_id.is_empty()
+        && let Some(keys) = state.blank_timestamp_by_update_id.remove(&update.update_id)
+    {
+        for (peer_id, start_counter) in keys {
+            state.backfill_server_created_at.push((
+                peer_id,
+                start_counter,
+                update.server_created_at.clone(),
+            ));
+        }
+    }
     let mut assigned_order: Option<i64> = None;
     for span in &update.spans {
         if span.peer_id.is_empty()
@@ -352,74 +397,20 @@ pub fn apply_reduction_plan_in_memory(
                 .any(|(peer, start)| peer == &row.peer_id && *start == row.start_counter)
         })
         .cloned()
-        .collect();
-    out.extend(plan.insert_rows.iter().cloned());
-    sort_attribution_spans(&mut out);
-    out
-}
-
-/// Synthesizes an offline-readable attribution view by overlaying uncovered
-/// own-peer counter frontiers (`[0, end_counter)`) as provisional
-/// `local_uncommitted` spans on top of `persisted`, without mutating SQLite.
-///
-/// Also fills in `local_author` on any persisted `local_uncommitted` row whose
-/// `writer_user_id` was blank (for edits recorded before sign-in).
-#[must_use]
-pub fn overlay_local_uncommitted_spans(
-    persisted: &[VerifiedAttributionSpan],
-    own_peer_frontiers: &[(String, i32)],
-    local_author: &LocalUncommittedAuthor,
-) -> Vec<VerifiedAttributionSpan> {
-    let mut hydrated: Vec<VerifiedAttributionSpan> = persisted
-        .iter()
-        .cloned()
         .map(|mut row| {
-            if row.authority_kind == AttributionAuthorityKind::LocalUncommitted
-                && row.writer_user_id.is_empty()
-                && !local_author.writer_user_id.is_empty()
+            if let Some((_, _, ts)) = plan
+                .backfill_server_created_at
+                .iter()
+                .find(|(peer, start, _)| peer == &row.peer_id && *start == row.start_counter)
             {
-                local_author
-                    .writer_user_id
-                    .clone_into(&mut row.writer_user_id);
-                local_author
-                    .writer_device_id
-                    .clone_into(&mut row.writer_device_id);
-                local_author
-                    .writer_key_fingerprint
-                    .clone_into(&mut row.writer_key_fingerprint);
+                ts.clone_into(&mut row.server_created_at);
             }
             row
         })
         .collect();
-
-    let spans: Vec<IncomingAttributionSpan> = own_peer_frontiers
-        .iter()
-        .filter(|(peer, end)| !peer.is_empty() && *end > 0)
-        .map(|(peer, end)| IncomingAttributionSpan {
-            peer_id: peer.clone(),
-            start_counter: 0,
-            end_counter: *end,
-        })
-        .collect();
-
-    if spans.is_empty() {
-        sort_attribution_spans(&mut hydrated);
-        return hydrated;
-    }
-
-    let incoming = IncomingAttributionUpdate {
-        update_id: String::new(),
-        writer_user_id: local_author.writer_user_id.clone(),
-        writer_device_id: local_author.writer_device_id.clone(),
-        writer_key_fingerprint: local_author.writer_key_fingerprint.clone(),
-        authority_kind: AttributionAuthorityKind::LocalUncommitted,
-        signed_at: String::new(),
-        server_created_at: String::new(),
-        transparency: TransparencyProofCoords::default(),
-        spans,
-    };
-    let plan = reduce_verified_attribution_spans(&hydrated, &[incoming]);
-    apply_reduction_plan_in_memory(&hydrated, &plan)
+    out.extend(plan.insert_rows.iter().cloned());
+    sort_attribution_spans(&mut out);
+    out
 }
 
 #[cfg(test)]

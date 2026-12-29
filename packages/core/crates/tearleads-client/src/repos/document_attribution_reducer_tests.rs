@@ -2,6 +2,9 @@
 //! [`super::overlay_local_uncommitted_spans`].
 
 use super::*;
+use crate::repos::document_attribution::{
+    overlay_local_uncommitted_spans, overlay_local_uncommitted_spans_with_baseline,
+};
 
 fn direct_update(
     update_id: &str,
@@ -235,4 +238,66 @@ fn overlay_local_uncommitted_synthesizes_gaps_and_hydrates_blank_author() {
         ),
         ("99", 0, 2, AttributionAuthorityKind::LocalUncommitted)
     );
+}
+
+#[test]
+fn baseline_blocks_pre_ledger_overlap_and_backfills_blank_server_created_at() {
+    let baseline = vec![IncomingAttributionSpan {
+        peer_id: "10".to_owned(),
+        start_counter: 0,
+        end_counter: 5,
+    }];
+    let overlapping = direct_update("u-later", "mallory", "dev-m", vec![("10", 0, 8)]);
+    let plan = reduce_verified_attribution_spans_with_baseline(&[], &baseline, &[overlapping]);
+    let rows = apply_reduction_plan_in_memory(&[], &plan);
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].start_counter, rows[0].end_counter), (5, 8));
+    assert_eq!(rows[0].update_id, "u-later");
+
+    // Pre-v36 committed counters in `baseline` are NOT labeled `local_uncommitted`.
+    let author = LocalUncommittedAuthor {
+        writer_user_id: "alice".to_owned(),
+        writer_device_id: "dev-a".to_owned(),
+        writer_key_fingerprint: "fp-a".to_owned(),
+    };
+    let view = overlay_local_uncommitted_spans_with_baseline(
+        &rows,
+        &baseline,
+        &[("10".to_owned(), 10)],
+        &author,
+    );
+    assert_eq!(view.len(), 2);
+    assert_eq!(
+        (
+            view[0].start_counter,
+            view[0].end_counter,
+            view[0].authority_kind
+        ),
+        (5, 8, AttributionAuthorityKind::Direct)
+    );
+    assert_eq!(
+        (
+            view[1].start_counter,
+            view[1].end_counter,
+            view[1].authority_kind
+        ),
+        (8, 10, AttributionAuthorityKind::LocalUncommitted)
+    );
+
+    // Blank `server_created_at` on a verified push-ack row is backfilled once the
+    // exact same update_id is observed with a server timestamp.
+    let mut no_ts = direct_update("u-push", "alice", "dev-a", vec![("20", 0, 4)]);
+    no_ts.server_created_at = String::new();
+    let p0 = reduce_verified_attribution_spans(&[], &[no_ts]);
+    let s0 = apply_reduction_plan_in_memory(&[], &p0);
+    assert_eq!(s0[0].server_created_at, "");
+
+    let with_ts = direct_update("u-push", "alice", "dev-a", vec![("20", 0, 4)]);
+    let p1 = reduce_verified_attribution_spans(&s0, &[with_ts]);
+    assert_eq!(
+        p1.backfill_server_created_at,
+        vec![("20".to_owned(), 0, "2026-04-10T00:00:01.000Z".to_owned())]
+    );
+    let s1 = apply_reduction_plan_in_memory(&s0, &p1);
+    assert_eq!(s1[0].server_created_at, "2026-04-10T00:00:01.000Z");
 }

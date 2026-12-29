@@ -3,7 +3,7 @@
 use crate::ports::StoragePort;
 
 use super::migrations::SchemaError;
-use super::migrations_registry::{add_column_if_missing, exec_plain, has_table};
+use super::migrations_registry::{add_column_if_missing, exec_plain, has_table, table_columns};
 
 const STEP_26_DOCUMENT_FTS_WORD_DDL: &str = r#"CREATE VIRTUAL TABLE IF NOT EXISTS "document_search_fts_word" USING fts5(
   title,
@@ -180,5 +180,68 @@ pub(super) fn step_36_add_document_verified_attribution<S: StoragePort + ?Sized>
   "transparency_leaf_index" INTEGER,
   PRIMARY KEY ("app_kind", "local_id", "peer_id", "start_counter")
 )"#,
+    )?;
+    if !has_table(storage, "document_sync_progress")? {
+        return Ok(());
+    }
+    add_column_if_missing(
+        storage,
+        "document_sync_progress",
+        "attribution_baseline_version",
+        "TEXT",
+    )?;
+    if !has_table(storage, "documents")? {
+        return Ok(());
+    }
+    let progress_cols = table_columns(storage, "document_sync_progress")?;
+    let doc_cols = table_columns(storage, "documents")?;
+    let progress_ready = [
+        "app_kind",
+        "local_id",
+        "document_id",
+        "through_update_id",
+        "through_version",
+    ]
+    .iter()
+    .all(|col| progress_cols.contains(col));
+    let docs_ready = ["app_kind", "local_id", "document_id", "committed_version"]
+        .iter()
+        .all(|col| doc_cols.contains(col));
+    if !progress_ready || !docs_ready {
+        return Ok(());
+    }
+    // Capture pre-v36 committed version vectors for already-synced documents so
+    // post-v36 updates cannot steal pre-ledger counters and pre-v36 committed
+    // own-peer edits are reported as unknown rather than `local_uncommitted`.
+    exec_plain(
+        storage,
+        r#"UPDATE "document_sync_progress"
+SET attribution_baseline_version = COALESCE(
+  (SELECT NULLIF(d.committed_version, '') FROM "documents" d
+   WHERE d.app_kind = "document_sync_progress".app_kind
+     AND d.local_id = "document_sync_progress".local_id),
+  NULLIF(through_version, '')
+)
+WHERE attribution_baseline_version IS NULL
+  AND (
+    through_update_id IS NOT NULL
+    OR NULLIF(through_version, '') IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM "documents" d
+      WHERE d.app_kind = "document_sync_progress".app_kind
+        AND d.local_id = "document_sync_progress".local_id
+        AND NULLIF(d.committed_version, '') IS NOT NULL
+    )
+  )"#,
+    )?;
+    exec_plain(
+        storage,
+        r#"INSERT OR IGNORE INTO "document_sync_progress" (
+  app_kind, local_id, document_id, attribution_baseline_version
+)
+SELECT d.app_kind, d.local_id, d.document_id, d.committed_version
+FROM "documents" d
+WHERE d.document_id IS NOT NULL
+  AND NULLIF(d.committed_version, '') IS NOT NULL"#,
     )
 }

@@ -3,9 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{RngPort, StoragePort};
-use tearleads_client::repos::document_attribution::{
-    LocalUncommittedAuthor, record_document_verified_attribution,
-};
+use tearleads_client::repos::document_attribution::LocalUncommittedAuthor;
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{rekey_queued_history_update, settle_queued_history_update};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
@@ -17,7 +15,8 @@ use crate::crdt::merge_version_vectors;
 
 use super::SyncError;
 use super::document_attribution::{
-    VerifiedSpanUpdateInput, build_verified_incoming_update, persist_queued_local_uncommitted_in_tx,
+    VerifiedSpanUpdateInput, build_verified_incoming_update,
+    persist_queued_local_uncommitted_in_tx, record_document_verified_attribution_in_tx,
 };
 use super::document_push::{
     DocumentPushOutcome, DocumentPushRequest, MAX_PENDING_UPDATE_REKEY_COUNT, SentUpdateMeta,
@@ -89,7 +88,7 @@ pub(super) fn settle_push_success<S: StoragePort + ?Sized>(
         },
     );
     Ok(DocumentPushOutcome::Synced {
-        response,
+        response: Box::new(response),
         settled_count,
         settlement,
     })
@@ -119,10 +118,13 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
         }
         if let Some(meta) = sent_meta.iter().find(|m| m.update_id == *acc_id) {
             committed_vvs.push(meta.partial_end_vv.as_str());
-            let server_created_at = echoed_created_at
-                .get(acc_id.as_str())
-                .copied()
-                .unwrap_or(req.now_iso);
+            let server_created_at = response
+                .accepted_outgoing_update_created_at
+                .as_deref()
+                .and_then(|map| map.get(acc_id.as_str()))
+                .map(String::as_str)
+                .or_else(|| echoed_created_at.get(acc_id.as_str()).copied())
+                .unwrap_or("");
             verified_incoming.push(build_verified_incoming_update(&VerifiedSpanUpdateInput {
                 update_id: &meta.update_id,
                 partial_start_vv: &meta.partial_start_vv,
@@ -136,7 +138,7 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
         }
     }
     if !verified_incoming.is_empty() {
-        let _ = record_document_verified_attribution(
+        let _ = record_document_verified_attribution_in_tx(
             tx,
             req.app_kind,
             req.local_id,
@@ -256,5 +258,102 @@ pub(super) fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>
             Ok(DocumentPushOutcome::StateStale { principal_heads })
         }
         other => Ok(DocumentPushOutcome::Conflict(other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+    use serde_json::json;
+    use tearleads_client::repos::document_attribution::{
+        AttributionAuthorityKind, list_document_verified_attribution,
+    };
+    use tearleads_client::schema::ensure_full_database_schema;
+    use tearleads_sqlite::NativeSqliteConnection;
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::crdt::{create_document_with_peer_id, empty_version_vector, encode_version_vector};
+    use crate::sync::document_sync_wire::DocumentPullFrontier;
+
+    fn settle_case(accepted_created_at: Option<&str>) -> String {
+        let mut db = NativeSqliteConnection::open_memory().unwrap();
+        ensure_full_database_schema(&mut db, 1000).unwrap();
+        let doc = create_document_with_peer_id(55).unwrap();
+        doc.get_text("text").insert(0, "abc").unwrap();
+        let start_vv = empty_version_vector();
+        let end_vv = encode_version_vector(&doc);
+        let frontier = DocumentPullFrontier {
+            document_id: "doc-1".to_owned(),
+            content_key_epoch: 1,
+            expected_link_set_manifest_hash: "m".to_owned(),
+            expected_target_hash: "t".to_owned(),
+            local_version_vector: Some(end_vv.clone()),
+            max_page_updates: None,
+            min_lsn: None,
+            processed_through_update_id: None,
+            pull_cursor: None,
+        };
+        let req = DocumentPushRequest {
+            app_kind: "documents",
+            local_id: "loc-1",
+            organization_id: "org-1",
+            frontier: &frontier,
+            current_dek: Zeroizing::new([0_u8; 32]),
+            authorizing_container_path_refs: &json!([]),
+            dependency_manifest_hashes: &[],
+            content_key_bundle: None,
+            writer_user_id: "alice",
+            writer_device_id: "device:d1:h1",
+            writer_public_key: &[],
+            writer_secret_key: Zeroizing::new(Vec::new()),
+            rekey_only_pass_count: 0,
+            now_iso: "2099-01-01T00:00:00.000Z", // skewed client clock
+        };
+        let sent_meta = vec![SentUpdateMeta {
+            update_id: "u-1".to_owned(),
+            rekey_count: 0,
+            partial_start_vv: start_vv,
+            partial_end_vv: end_vv,
+            writer_user_id: "alice".to_owned(),
+            writer_device_id: "device:d1:h1".to_owned(),
+            writer_key_fingerprint: "fp-a".to_owned(),
+            signed_at: "2099-01-01T00:00:00.000Z".to_owned(),
+        }];
+        let mut resp = json!({
+            "documentId": "doc-1",
+            "commitLsn": "0/1",
+            "commitLsnMode": "tracked",
+            "acceptedOutgoingUpdateIds": ["u-1"],
+            "contentKeyBundles": [],
+            "updates": [],
+            "pullPage": {
+                "hasMore": false,
+                "nextCursor": null,
+                "throughUpdateCount": 1,
+                "throughUpdateId": "u-1",
+            },
+        });
+        if let Some(ts) = accepted_created_at {
+            resp.as_object_mut().unwrap().insert(
+                "acceptedOutgoingUpdateCreatedAt".to_owned(),
+                json!({ "u-1": ts }),
+            );
+        }
+        let _ = settle_push_success(&mut db, &req, &resp, &sent_meta, 1).unwrap();
+        let rows = list_document_verified_attribution(&mut db, "documents", "loc-1").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].authority_kind, AttributionAuthorityKind::Direct);
+        rows[0].server_created_at.clone()
+    }
+
+    #[test]
+    fn push_ack_uses_server_created_at_and_never_client_clock() {
+        assert_eq!(
+            settle_case(Some("2026-04-10T12:34:56.000Z")),
+            "2026-04-10T12:34:56.000Z"
+        );
+        assert_eq!(settle_case(None), "");
     }
 }

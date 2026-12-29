@@ -7,8 +7,8 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     LocalUncommittedAuthor, TransparencyProofCoords, VerifiedAttributionSpan,
-    list_document_verified_attribution, overlay_local_uncommitted_spans,
-    record_document_verified_attribution,
+    list_document_verified_attribution, overlay_local_uncommitted_spans_with_baseline,
+    record_document_verified_attribution_with_baseline,
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
@@ -119,8 +119,72 @@ pub(super) fn build_queued_local_uncommitted_updates<S: StoragePort + ?Sized>(
     Ok(out)
 }
 
+fn decode_vv_spans_from_zero(vv: Option<&str>) -> Vec<IncomingAttributionSpan> {
+    let Some(vv) = vv.filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    let empty_vv = empty_version_vector();
+    let Ok(raw_spans) = list_version_vector_spans(&empty_vv, vv) else {
+        return Vec::new();
+    };
+    raw_spans
+        .into_iter()
+        .filter(|span| span.start_counter >= 0 && span.start_counter < span.end_counter)
+        .map(|span| IncomingAttributionSpan {
+            peer_id: span.peer_id,
+            start_counter: span.start_counter,
+            end_counter: span.end_counter,
+        })
+        .collect()
+}
+
+/// Decodes any pre-v36 committed attribution coverage baseline stored on
+/// `document_sync_progress.attribution_baseline_version`.
+pub(super) fn read_attribution_baseline_spans<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<Vec<IncomingAttributionSpan>, RepoError> {
+    let baseline = get_document_sync_progress(storage, app_kind, local_id)?
+        .and_then(|p| p.attribution_baseline_version);
+    Ok(decode_vv_spans_from_zero(baseline.as_deref()))
+}
+
+/// Decodes all already-committed counters for `(app_kind, local_id)` from
+/// `documents.committed_version` and `document_sync_progress.attribution_baseline_version`
+/// so committed operations are never misclassified as `local_uncommitted`.
+fn read_committed_and_baseline_spans<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<Vec<IncomingAttributionSpan>, RepoError> {
+    let mut spans = read_attribution_baseline_spans(storage, app_kind, local_id)?;
+    if let Some(doc_row) = get_document(storage, app_kind, local_id)? {
+        spans.extend(decode_vv_spans_from_zero(
+            doc_row.committed_version.as_deref(),
+        ));
+    }
+    Ok(spans)
+}
+
+/// Records verified incoming attribution updates inside an active transaction,
+/// respecting any pre-v36 `attribution_baseline_version` coverage floor.
+pub(super) fn record_document_verified_attribution_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    incoming: &[IncomingAttributionUpdate],
+) -> Result<usize, RepoError> {
+    if incoming.is_empty() {
+        return Ok(0);
+    }
+    let baseline = read_attribution_baseline_spans(tx, app_kind, local_id)?;
+    record_document_verified_attribution_with_baseline(tx, app_kind, local_id, &baseline, incoming)
+}
+
 /// Persists provisional `local_uncommitted` spans for any queued local edits
-/// remaining on `(app_kind, local_id)` without overwriting verified spans.
+/// remaining on `(app_kind, local_id)` without overwriting verified or
+/// already-committed spans.
 pub(super) fn persist_queued_local_uncommitted_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,
@@ -131,7 +195,14 @@ pub(super) fn persist_queued_local_uncommitted_in_tx<S: StoragePort + ?Sized>(
     if uncommitted.is_empty() {
         return Ok(());
     }
-    let _ = record_document_verified_attribution(tx, app_kind, local_id, &uncommitted)?;
+    let committed = read_committed_and_baseline_spans(tx, app_kind, local_id)?;
+    let _ = record_document_verified_attribution_with_baseline(
+        tx,
+        app_kind,
+        local_id,
+        &committed,
+        &uncommitted,
+    )?;
     Ok(())
 }
 
@@ -223,10 +294,139 @@ pub fn read_document_attribution_ledger<S: StoragePort + ?Sized>(
     local_author: &LocalUncommittedAuthor,
 ) -> Result<Vec<VerifiedAttributionSpan>, SyncError> {
     let persisted = list_document_verified_attribution(storage, app_kind, local_id)?;
+    let committed = read_committed_and_baseline_spans(storage, app_kind, local_id)?;
     let own_frontiers = collect_own_peer_frontiers(storage, app_kind, local_id, own_peer_id)?;
-    Ok(overlay_local_uncommitted_spans(
+    Ok(overlay_local_uncommitted_spans_with_baseline(
         &persisted,
+        &committed,
         &own_frontiers,
         local_author,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+    use tearleads_client::ports::{SqlQuery, SqlValue};
+    use tearleads_client::repos::documents::{
+        DocumentRecord, DocumentSyncFailure, upsert_document,
+    };
+    use tearleads_client::schema::migrate_local_schema;
+    use tearleads_sqlite::NativeSqliteConnection;
+
+    use super::*;
+    use crate::crdt::{create_document_with_peer_id, encode_version_vector};
+
+    #[test]
+    fn v35_upgrade_keeps_pre_ledger_committed_edits_unknown_and_blocks_later_overclaim() {
+        let mut db = NativeSqliteConnection::open_memory().unwrap();
+        tearleads_client::schema::ensure_full_database_schema(&mut db, 1000).unwrap();
+        // Simulate a v35 database right before v36 migration runs: drop the v36
+        // table and remove the v36 migration record + baseline column.
+        for stmt in [
+            r#"DROP TABLE "document_verified_attribution""#,
+            r#"DROP TABLE "document_sync_progress""#,
+            r#"CREATE TABLE "document_sync_progress" (
+                 "app_kind" TEXT NOT NULL,
+                 "local_id" TEXT NOT NULL,
+                 "document_id" TEXT NOT NULL,
+                 "through_update_id" TEXT,
+                 "through_update_count" INTEGER,
+                 "through_version" TEXT,
+                 "judge" TEXT,
+                 "pull_judge" TEXT,
+                 "pull_sent_cursor" TEXT,
+                 "reconcile_lost_ops" INTEGER NOT NULL DEFAULT 0,
+                 "own_peer_ids" TEXT NOT NULL DEFAULT '',
+                 PRIMARY KEY ("app_kind", "local_id")
+               )"#,
+            r#"DELETE FROM "local_schema_migrations" WHERE version >= 36"#,
+        ] {
+            let _ = db
+                .exec(&SqlQuery {
+                    sql: stmt.to_owned(),
+                    bindings: Vec::new(),
+                })
+                .unwrap();
+        }
+
+        let doc = create_document_with_peer_id(77).unwrap();
+        doc.get_text("text").insert(0, "hello").unwrap();
+        let pre_v36_vv = encode_version_vector(&doc);
+        doc.get_text("text").insert(5, " world").unwrap();
+        let post_v36_vv = encode_version_vector(&doc);
+
+        let _ = upsert_document(
+            &mut db,
+            &DocumentRecord {
+                app_kind: "documents".to_owned(),
+                local_id: "loc-1".to_owned(),
+                document_id: Some("doc-1".to_owned()),
+                access_epoch: 1,
+                access_state_hash: None,
+                effective_access_level: "write".to_owned(),
+                last_commit_lsn: None,
+                pending_base_version: None,
+                pull_continuation: None,
+                peer_salt: None,
+                committed_version: Some(pre_v36_vv.clone()),
+                recovery_generation: 0,
+                recovery_document_id: None,
+                snapshot_end_version: pre_v36_vv.clone(),
+                restored_from_backup: false,
+                sync_failure: DocumentSyncFailure::None,
+                updated_at: "2026-04-10T00:00:00.000Z".to_owned(),
+            },
+        )
+        .unwrap();
+        let _ = db
+            .exec(&SqlQuery {
+                sql: r#"INSERT INTO "document_sync_progress"
+                        (app_kind, local_id, document_id, through_update_id, through_version, own_peer_ids)
+                        VALUES ('documents', 'loc-1', 'doc-1', 'u-pre', ?1, '77')"#
+                    .to_owned(),
+                bindings: vec![SqlValue::Text(pre_v36_vv.clone())],
+            })
+            .unwrap();
+
+        let _ = migrate_local_schema(&mut db, 2000).unwrap();
+        let author = LocalUncommittedAuthor {
+            writer_user_id: "alice".to_owned(),
+            writer_device_id: "dev-a".to_owned(),
+            writer_key_fingerprint: "fp-a".to_owned(),
+        };
+
+        // Pre-v36 committed counters are NOT misclassified as `local_uncommitted`.
+        let view =
+            read_document_attribution_ledger(&mut db, "documents", "loc-1", Some(77), &author)
+                .unwrap();
+        assert_eq!(view, Vec::new());
+
+        // A post-v36 update overlapping [0, 11) only receives credit for [5, 11).
+        let incoming = build_verified_incoming_update(&VerifiedSpanUpdateInput {
+            update_id: "u-post",
+            partial_start_vv: &empty_version_vector(),
+            partial_end_vv: &post_v36_vv,
+            writer_user_id: "mallory",
+            writer_device_id: "dev-m",
+            writer_key_fingerprint: "fp-m",
+            signed_at: "2026-04-10T00:01:00.000Z",
+            server_created_at: "2026-04-10T00:01:01.000Z",
+        })
+        .unwrap();
+        let written = record_document_verified_attribution_in_tx(
+            &mut db,
+            "documents",
+            "loc-1",
+            std::slice::from_ref(&incoming),
+        )
+        .unwrap();
+        assert_eq!(written, 1);
+        let stored = list_document_verified_attribution(&mut db, "documents", "loc-1").unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].peer_id, "77");
+        assert_eq!((stored[0].start_counter, stored[0].end_counter), (5, 11));
+        assert_eq!(stored[0].writer_user_id, "mallory");
+    }
 }

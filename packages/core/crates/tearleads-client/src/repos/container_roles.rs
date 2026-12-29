@@ -308,6 +308,19 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
             CONTAINER_METADATA_APP_KIND,
             signed.container_id,
         )?;
+        // Also drop any stale sync progress bound to the old metadata document
+        // so a subsequent push-then-pull on the new document does not trigger
+        // a late progress-rebind wipe of freshly pushed attribution rows.
+        let _ = exec_sql(
+            storage,
+            r#"DELETE FROM "document_sync_progress"
+               WHERE app_kind = ?1 AND local_id = ?2 AND document_id <> ?3"#,
+            vec![
+                SqlValue::Text(CONTAINER_METADATA_APP_KIND.to_owned()),
+                SqlValue::Text(signed.container_id.to_owned()),
+                SqlValue::Text(signed.metadata_document_id.to_owned()),
+            ],
+        )?;
     }
     save_container_role_claim(storage, signed.container_id, None)?;
     // The user's own move of the folder starts from there. It goes back there if it is

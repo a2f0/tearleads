@@ -88,7 +88,7 @@ pub enum DocumentPushOutcome {
     /// Push succeeded (`200`); accepted updates were settled locally.
     Synced {
         /// Validated response (may also carry pulled peer updates).
-        response: DocumentSyncResponseWire,
+        response: Box<DocumentSyncResponseWire>,
         /// Count of queued rows settled locally.
         settled_count: u32,
         /// Settlement re-arm decision (`OutgoingQueueMerge.tla`).

@@ -72,6 +72,7 @@ fn single_page_resp(
     DocumentSyncResponseWire {
         document_id: doc_id.to_owned(),
         accepted_outgoing_update_ids: Vec::new(),
+        accepted_outgoing_update_created_at: None,
         commit_lsn: Some(lsn.to_owned()),
         commit_lsn_tracked: true,
         content_key_bundles: Vec::new(),

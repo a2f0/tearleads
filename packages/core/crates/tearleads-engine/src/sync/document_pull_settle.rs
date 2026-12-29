@@ -3,9 +3,7 @@
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::document_attribution::{
-    LocalUncommittedAuthor, record_document_verified_attribution,
-};
+use tearleads_client::repos::document_attribution::LocalUncommittedAuthor;
 use tearleads_client::repos::document_runtime::record_attachment_slots;
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
 use tearleads_client::repos::history::{
@@ -23,7 +21,8 @@ use crate::crdt::{
 };
 
 use super::document_attribution::{
-    VerifiedSpanUpdateInput, build_verified_incoming_update, persist_queued_local_uncommitted_in_tx,
+    VerifiedSpanUpdateInput, build_verified_incoming_update,
+    persist_queued_local_uncommitted_in_tx, record_document_verified_attribution_in_tx,
 };
 use super::document_loro_isolation::{
     LoroReadWindowScope, advance_loro_isolation_after_page, close_loro_window,
@@ -155,8 +154,12 @@ pub(super) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?Sized>(
                 server_created_at: &acc.created_at,
             })?);
         }
-        let _ =
-            record_document_verified_attribution(tx, input.app_kind, input.local_id, &incoming)?;
+        let _ = record_document_verified_attribution_in_tx(
+            tx,
+            input.app_kind,
+            input.local_id,
+            &incoming,
+        )?;
     }
     persist_queued_local_uncommitted_in_tx(
         tx,

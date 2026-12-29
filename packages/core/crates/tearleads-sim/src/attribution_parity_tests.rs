@@ -34,54 +34,49 @@ use crate::app_scenario_fixture::{LAPTOP, PHONE};
 use crate::error::SimError;
 use crate::server_types::SimCommittedDocUpdate;
 
-/// Comparable subset of a verified attribution span shared by
-/// `document_verified_attribution` and `verifyDocumentHistory` (`verifyHistory`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ParityRange {
-    peer_id: String,
-    start_counter: i32,
-    end_counter: i32,
-    update_id: String,
-    writer_user_id: String,
-    writer_device_id: String,
-    writer_key_fingerprint: String,
-    authority_kind: String,
-    signed_at: String,
-}
+/// Canonical 10-tuple comparing `document_verified_attribution` against `verifyHistory`.
+type ParityRow = [String; 10];
 
-fn ledger_to_parity(spans: &[VerifiedAttributionSpan]) -> Vec<ParityRange> {
+fn ledger_to_parity(spans: &[VerifiedAttributionSpan]) -> Vec<ParityRow> {
     spans
         .iter()
         .filter(|s| s.authority_kind.is_verified())
-        .map(|s| ParityRange {
-            peer_id: s.peer_id.clone(),
-            start_counter: s.start_counter,
-            end_counter: s.end_counter,
-            update_id: s.update_id.clone(),
-            writer_user_id: s.writer_user_id.clone(),
-            writer_device_id: s.writer_device_id.clone(),
-            writer_key_fingerprint: s.writer_key_fingerprint.clone(),
-            authority_kind: s.authority_kind.as_str().to_owned(),
-            signed_at: s.signed_at.clone(),
+        .map(|s| {
+            [
+                s.peer_id.clone(),
+                s.start_counter.to_string(),
+                s.end_counter.to_string(),
+                s.update_id.clone(),
+                s.writer_user_id.clone(),
+                s.writer_device_id.clone(),
+                s.writer_key_fingerprint.clone(),
+                s.authority_kind.as_str().to_owned(),
+                s.signed_at.clone(),
+                s.server_created_at.clone(),
+            ]
         })
         .collect()
 }
 
-fn verify_report_to_parity(report: &Value) -> Vec<ParityRange> {
+fn verify_report_to_parity(report: &Value) -> Vec<ParityRow> {
+    let f = |r: &Value, k: &str| r[k].as_str().unwrap().to_owned();
     report["ranges"]
         .as_array()
         .expect("verifyHistory ranges array")
         .iter()
-        .map(|r| ParityRange {
-            peer_id: r["peerId"].as_str().unwrap().to_owned(),
-            start_counter: i32::try_from(r["startCounter"].as_i64().unwrap()).unwrap(),
-            end_counter: i32::try_from(r["endCounter"].as_i64().unwrap()).unwrap(),
-            update_id: r["updateId"].as_str().unwrap().to_owned(),
-            writer_user_id: r["writerUserId"].as_str().unwrap().to_owned(),
-            writer_device_id: r["writerDeviceId"].as_str().unwrap().to_owned(),
-            writer_key_fingerprint: r["writerKeyFingerprint"].as_str().unwrap().to_owned(),
-            authority_kind: r["authorityKind"].as_str().unwrap().to_owned(),
-            signed_at: r["signedAt"].as_str().unwrap().to_owned(),
+        .map(|r| {
+            [
+                f(r, "peerId"),
+                r["startCounter"].as_i64().unwrap().to_string(),
+                r["endCounter"].as_i64().unwrap().to_string(),
+                f(r, "updateId"),
+                f(r, "writerUserId"),
+                f(r, "writerDeviceId"),
+                f(r, "writerKeyFingerprint"),
+                f(r, "authorityKind"),
+                f(r, "signedAt"),
+                f(r, "createdAt"),
+            ]
         })
         .collect()
 }
@@ -150,10 +145,7 @@ fn read_offline_ledger(
     )?)
 }
 
-/// Crafts a genuinely ML-DSA-87-signed update from `signer_dev` whose signed
-/// `partialStartVersionVector`/`partialEndVersionVector` overclaims
-/// `victim_wire`'s counter spans while carrying tampered ciphertext that fails
-/// AES-256-GCM decryption and becomes a local `DocumentVoidStage::Decrypt` void.
+/// Crafts a signed update from `signer_dev` overclaiming `victim_wire`'s spans with corrupt ciphertext.
 fn craft_signed_voided_overclaim(
     signer_dev: &mut AppDevice,
     doc_id: &str,
@@ -202,8 +194,8 @@ fn craft_signed_voided_overclaim(
 
     let mut env: Value = serde_json::from_str(victim_wire["encryptedData"].as_str().unwrap())
         .expect("victim encryptedData JSON envelope");
-    let mut raw_ct = decode_canonical_base64(env["ciphertext"].as_str().unwrap())
-        .expect("victim envelope ciphertext base64");
+    let raw_ct_b64 = env["ciphertext"].as_str().unwrap();
+    let mut raw_ct = decode_canonical_base64(raw_ct_b64).expect("victim ciphertext base64");
     raw_ct[0] ^= 0xff;
     env["ciphertext"] = Value::String(encode_canonical_base64(&raw_ct));
     env["contentRecordId"] = Value::String(update_id.clone());
@@ -290,7 +282,7 @@ fn incremental_ledger_matches_verify_history_offline_reads_and_local_uncommitted
         "Initial line by Alice"
     );
 
-    // 1. Offline read on Bob: zero network traffic, Alice's verified Direct span is durable.
+    // Offline read on Bob: zero network traffic, Alice's verified Direct span is durable.
     world.device(BOB_LAPTOP)?.go_offline()?;
     let req_mark = world.mark_requests()?;
     let bob_offline = read_offline_ledger(world.device(BOB_LAPTOP)?, &doc_id)?;
@@ -323,48 +315,61 @@ fn incremental_ledger_matches_verify_history_offline_reads_and_local_uncommitted
         "offline reads and local edits must issue zero HTTP requests"
     );
 
-    // 3. Bob comes online and syncs -> push-ack atomically upgrades Bob's span to Direct.
+    // 3. Bob comes online and syncs -> SimServer filters Bob's own update out of
+    //    `updates` via `localVersionVector` and returns its server timestamp in
+    //    `acceptedOutgoingUpdateCreatedAt`; push-ack upgrades Bob's span to Direct.
+    let push_mark = world.mark_requests()?;
     world.device(BOB_LAPTOP)?.go_online()?;
     world.settle()?;
-    let bob_persisted = {
-        let db = world.device(BOB_LAPTOP)?.database()?;
-        list_document_verified_attribution(db, APP_KIND, &doc_id)?
-    };
+    assert!(
+        world
+            .server()?
+            .requests
+            .since(push_mark, BOB_LAPTOP)
+            .iter()
+            .any(|r| r.route == "POST /documents/:documentId/sync")
+    );
+    let bob_persisted = list_document_verified_attribution(
+        world.device(BOB_LAPTOP)?.database()?,
+        APP_KIND,
+        &doc_id,
+    )?;
     assert!(
         bob_persisted
             .iter()
-            .all(|s| s.authority_kind == AttributionAuthorityKind::Direct),
-        "push-ack must upgrade all local_uncommitted spans to Direct: {bob_persisted:?}"
+            .all(|s| s.authority_kind == AttributionAuthorityKind::Direct)
     );
-    assert!(
-        bob_persisted
-            .iter()
-            .any(|s| s.writer_user_id == bob_uid && s.writer_device_id == bob_device_id),
-        "Bob's device must persist its own verified span on push-ack"
-    );
+    let bob_own = bob_persisted
+        .iter()
+        .find(|s| s.writer_user_id == bob_uid && s.writer_device_id == bob_device_id)
+        .expect("Bob's device must persist its own verified span on push-ack");
+    assert_ne!(bob_own.server_created_at, "");
 
-    // 4. Incremental ledger on Alice's Laptop, Alice's Phone, and Bob's Laptop all match `verifyHistory`.
-    let verify_laptop = run_verify_history(&mut world, LAPTOP, &note_local, &doc_id)?;
-    let verify_bob = run_verify_history(&mut world, BOB_LAPTOP, &doc_id, &doc_id)?;
+    assert_all_devices_match_verify_history(&mut world, &note_local, &doc_id)
+}
+
+fn assert_all_devices_match_verify_history(
+    world: &mut AppWorld,
+    note_local: &str,
+    doc_id: &str,
+) -> Result<(), SimError> {
+    let verify_laptop = run_verify_history(world, LAPTOP, note_local, doc_id)?;
+    let verify_bob = run_verify_history(world, BOB_LAPTOP, doc_id, doc_id)?;
     assert_eq!(verify_laptop["status"], "verified");
     assert_eq!(verify_bob["status"], "verified");
     let expected = verify_report_to_parity(&verify_laptop);
     assert_eq!(expected.len(), 2);
     assert_eq!(verify_report_to_parity(&verify_bob), expected);
-
-    for (dev_name, local_id) in [
-        (LAPTOP, note_local.as_str()),
-        (PHONE, doc_id.as_str()),
-        (BOB_LAPTOP, doc_id.as_str()),
-    ] {
-        let persisted = {
-            let db = world.device(dev_name)?.database()?;
-            list_document_verified_attribution(db, APP_KIND, local_id)?
-        };
+    for (dev_name, local_id) in [(LAPTOP, note_local), (PHONE, doc_id), (BOB_LAPTOP, doc_id)] {
+        let persisted = list_document_verified_attribution(
+            world.device(dev_name)?.database()?,
+            APP_KIND,
+            local_id,
+        )?;
         assert_eq!(
             ledger_to_parity(&persisted),
             expected,
-            "incremental ledger on {dev_name} diverged from verifyHistory"
+            "ledger on {dev_name} diverged"
         );
     }
     Ok(())

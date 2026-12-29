@@ -9,7 +9,7 @@ use loro::LoroDoc;
 use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::document_attribution::replace_document_verified_attribution;
+use tearleads_client::repos::document_attribution::IncomingAttributionUpdate;
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::{
     HistoryUpdateState, get_history_checkpoint, has_queued_history_updates,
@@ -64,6 +64,7 @@ fn replace_stored_history<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     [app_kind, local_id, document_id]: [&str; 3],
     signed: &LoroDoc,
+    replacement_attribution: &[IncomingAttributionUpdate],
     write_again: &dyn Fn(&LoroDoc) -> Result<(), SyncError>,
 ) -> Result<bool, SyncError> {
     let Some(mut row) = get_document(deps.storage, app_kind, local_id)?
@@ -131,6 +132,7 @@ fn replace_stored_history<P: StepPorts>(
             new_salt: Some(&new_salt),
             consumed_row_ids: &replaced_ids,
             now_iso: deps.env.now_iso,
+            replacement_attribution: Some(replacement_attribution),
         },
     )
 }
@@ -213,10 +215,7 @@ impl DocumentSyncStepMachine {
         };
         let name = [&*self.app_kind, &*self.local_id, &*self.document_id];
         // The document may have been asked for once more while its pages were read.
-        if read.is_incomplete()
-            || !self.holds_signed_name()
-            || !replace_stored_history(deps, name, &read.signed, &write_shown)?
-        {
+        if read.is_incomplete() || !self.holds_signed_name() {
             return Err(damage);
         }
         let mut incoming_attr = Vec::with_capacity(read.credited.len());
@@ -232,12 +231,9 @@ impl DocumentSyncStepMachine {
                 server_created_at: &item.created_at,
             })?);
         }
-        let _ = replace_document_verified_attribution(
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            &incoming_attr,
-        )?;
+        if !replace_stored_history(deps, name, &read.signed, &incoming_attr, &write_shown)? {
+            return Err(damage);
+        }
         // Another pass would only read once more if the changes still have to wait.
         if has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
             && !self.edits_wait(deps)?

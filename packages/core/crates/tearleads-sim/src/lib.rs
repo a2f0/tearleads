@@ -81,6 +81,7 @@ pub mod server_http;
 pub mod server_http_bindings;
 pub mod server_http_blobs;
 pub mod server_http_docs;
+mod server_http_docs_pull;
 pub mod server_org_read_model;
 pub mod server_projections;
 pub mod server_types;

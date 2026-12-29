@@ -37,7 +37,7 @@ pub fn get_document_sync_progress<S: StoragePort + ?Sized>(
         storage,
         r#"SELECT app_kind, local_id, document_id, through_update_id, through_update_count,
                   through_version, judge, pull_judge, pull_sent_cursor, reconcile_lost_ops,
-                  own_peer_ids
+                  own_peer_ids, attribution_baseline_version
            FROM "document_sync_progress"
            WHERE app_kind = ?1 AND local_id = ?2"#,
         vec![
@@ -62,6 +62,7 @@ pub fn get_document_sync_progress<S: StoragePort + ?Sized>(
         pull_sent_cursor: r.opt_text("pull_sent_cursor"),
         reconcile_lost_ops: r.req_bool("reconcile_lost_ops"),
         own_peer_ids: parse_own_peer_ids(&raw_peers),
+        attribution_baseline_version: r.opt_text("attribution_baseline_version"),
     };
     r.finish(rec).map(Some)
 }
@@ -187,7 +188,8 @@ pub fn record_committed_seed_progress<S: StoragePort + ?Sized>(
                  pull_judge = NULL,
                  pull_sent_cursor = NULL,
                  reconcile_lost_ops = 0,
-                 own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END"#,
+                 own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END,
+                 attribution_baseline_version = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.attribution_baseline_version ELSE NULL END"#,
             vec![
                 SqlValue::Text(app_kind.to_owned()),
                 SqlValue::Text(local_id.to_owned()),

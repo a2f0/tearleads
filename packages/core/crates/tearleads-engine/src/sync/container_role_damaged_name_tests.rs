@@ -352,6 +352,22 @@ fn a_damaged_name_is_read_again() {
 
     assert_eq!(device.shown_name().as_deref(), Some("Budget"));
     assert_eq!(server.reads, 1);
+    let ledger = tearleads_client::repos::document_attribution::list_document_verified_attribution(
+        &mut device.db,
+        KIND,
+        FOLDER,
+    )
+    .unwrap();
+    assert_eq!(ledger.len(), server.updates.len());
+    assert!(
+        ledger.iter().all(|span| {
+            span.authority_kind
+                == tearleads_client::repos::document_attribution::AttributionAuthorityKind::Direct
+                && span.writer_user_id == USER_ID
+                && span.server_created_at == NOW
+        }),
+        "damaged-name recovery must atomically replace document_verified_attribution: {ledger:?}"
+    );
 }
 
 #[test]

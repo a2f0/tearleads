@@ -8,7 +8,8 @@ pub use super::document_attribution_reducer::{
     AttributionAuthorityKind, AttributionReductionPlan, IncomingAttributionSpan,
     IncomingAttributionUpdate, LocalUncommittedAuthor, TransparencyProofCoords,
     VerifiedAttributionSpan, apply_reduction_plan_in_memory, compare_peer_id_numeric,
-    overlay_local_uncommitted_spans, reduce_verified_attribution_spans, sort_attribution_spans,
+    reduce_verified_attribution_spans, reduce_verified_attribution_spans_with_baseline,
+    sort_attribution_spans,
 };
 use super::{RepoError, RowReader, exec_sql, opt_i64_bind, opt_text_bind, run_in_savepoint};
 
@@ -163,17 +164,37 @@ pub fn record_document_verified_attribution<S: StoragePort + ?Sized>(
     local_id: &str,
     incoming: &[IncomingAttributionUpdate],
 ) -> Result<usize, RepoError> {
+    record_document_verified_attribution_with_baseline(storage, app_kind, local_id, &[], incoming)
+}
+
+/// Atomically merges `incoming` attribution updates into
+/// `document_verified_attribution` while treating `pre_covered_spans` (such as
+/// a pre-v36 committed version vector baseline) as already covered.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn record_document_verified_attribution_with_baseline<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    pre_covered_spans: &[IncomingAttributionSpan],
+    incoming: &[IncomingAttributionUpdate],
+) -> Result<usize, RepoError> {
     if incoming.is_empty() {
         return Ok(0);
     }
     run_in_savepoint(storage, "record_doc_attribution", |tx| {
         let existing = list_document_verified_attribution(tx, app_kind, local_id)?;
-        let plan = reduce_verified_attribution_spans(&existing, incoming);
+        let plan =
+            reduce_verified_attribution_spans_with_baseline(&existing, pre_covered_spans, incoming);
         if plan.is_empty() {
             return Ok(0);
         }
         apply_attribution_plan(tx, app_kind, local_id, &plan)?;
-        Ok(plan.insert_rows.len())
+        Ok(plan
+            .insert_rows
+            .len()
+            .saturating_add(plan.backfill_server_created_at.len()))
     })
 }
 
@@ -210,12 +231,35 @@ fn apply_attribution_plan<S: StoragePort + ?Sized>(
             .collect();
         let _ = tx.exec_many(INSERT_ATTRIBUTION_SQL, &ins_batch)?;
     }
+    if !plan.backfill_server_created_at.is_empty() {
+        let upd_batch: Vec<Vec<SqlValue>> = plan
+            .backfill_server_created_at
+            .iter()
+            .map(|(peer_id, start_counter, ts)| {
+                vec![
+                    SqlValue::Text(ts.clone()),
+                    SqlValue::Text(app_kind.to_owned()),
+                    SqlValue::Text(local_id.to_owned()),
+                    SqlValue::Text(peer_id.clone()),
+                    SqlValue::Integer(i64::from(*start_counter)),
+                ]
+            })
+            .collect();
+        let _ = tx.exec_many(
+            r#"UPDATE "document_verified_attribution"
+               SET server_created_at = ?1
+               WHERE app_kind = ?2 AND local_id = ?3 AND peer_id = ?4 AND start_counter = ?5
+                 AND server_created_at = ''"#,
+            &upd_batch,
+        )?;
+    }
     Ok(())
 }
 
 /// Atomically replaces all `document_verified_attribution` rows for
 /// `(app_kind, local_id)` from a fresh ordered stream of verified updates
-/// (used when replacing a damaged local history copy from a complete verified read).
+/// (used when replacing a damaged local history copy from a complete verified read)
+/// and clears any pre-v36 `attribution_baseline_version` marker.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -236,6 +280,17 @@ pub fn replace_document_verified_attribution<S: StoragePort + ?Sized>(
                 .collect();
             let _ = tx.exec_many(INSERT_ATTRIBUTION_SQL, &ins_batch)?;
         }
+        let _ = exec_sql(
+            tx,
+            r#"UPDATE "document_sync_progress"
+               SET attribution_baseline_version = NULL
+               WHERE app_kind = ?1 AND local_id = ?2
+                 AND attribution_baseline_version IS NOT NULL"#,
+            vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+            ],
+        )?;
         Ok(plan.insert_rows.len())
     })
 }
@@ -315,4 +370,82 @@ pub(crate) fn clear_attribution_if_progress_rebound<S: StoragePort + ?Sized>(
     }
     let _ = delete_document_verified_attribution(storage, app_kind, local_id)?;
     Ok(true)
+}
+
+/// Synthesizes an offline-readable attribution view by overlaying uncovered
+/// own-peer counter frontiers (`[0, end_counter)`) as provisional
+/// `local_uncommitted` spans on top of `persisted`, without mutating SQLite.
+///
+/// Also fills in `local_author` on any persisted `local_uncommitted` row whose
+/// `writer_user_id` was blank (for edits recorded before sign-in).
+#[must_use]
+pub fn overlay_local_uncommitted_spans(
+    persisted: &[VerifiedAttributionSpan],
+    own_peer_frontiers: &[(String, i32)],
+    local_author: &LocalUncommittedAuthor,
+) -> Vec<VerifiedAttributionSpan> {
+    overlay_local_uncommitted_spans_with_baseline(persisted, &[], own_peer_frontiers, local_author)
+}
+
+/// Like [`overlay_local_uncommitted_spans`], while treating `committed_spans`
+/// (e.g. `documents.committed_version` and any pre-v36 baseline) as already
+/// committed so committed counters are never mislabeled `local_uncommitted`.
+#[must_use]
+pub fn overlay_local_uncommitted_spans_with_baseline(
+    persisted: &[VerifiedAttributionSpan],
+    committed_spans: &[IncomingAttributionSpan],
+    own_peer_frontiers: &[(String, i32)],
+    local_author: &LocalUncommittedAuthor,
+) -> Vec<VerifiedAttributionSpan> {
+    let mut hydrated: Vec<VerifiedAttributionSpan> = persisted
+        .iter()
+        .cloned()
+        .map(|mut row| {
+            if row.authority_kind == AttributionAuthorityKind::LocalUncommitted
+                && row.writer_user_id.is_empty()
+                && !local_author.writer_user_id.is_empty()
+            {
+                local_author
+                    .writer_user_id
+                    .clone_into(&mut row.writer_user_id);
+                local_author
+                    .writer_device_id
+                    .clone_into(&mut row.writer_device_id);
+                local_author
+                    .writer_key_fingerprint
+                    .clone_into(&mut row.writer_key_fingerprint);
+            }
+            row
+        })
+        .collect();
+
+    let spans: Vec<IncomingAttributionSpan> = own_peer_frontiers
+        .iter()
+        .filter(|(peer, end)| !peer.is_empty() && *end > 0)
+        .map(|(peer, end)| IncomingAttributionSpan {
+            peer_id: peer.clone(),
+            start_counter: 0,
+            end_counter: *end,
+        })
+        .collect();
+
+    if spans.is_empty() {
+        sort_attribution_spans(&mut hydrated);
+        return hydrated;
+    }
+
+    let incoming = IncomingAttributionUpdate {
+        update_id: String::new(),
+        writer_user_id: local_author.writer_user_id.clone(),
+        writer_device_id: local_author.writer_device_id.clone(),
+        writer_key_fingerprint: local_author.writer_key_fingerprint.clone(),
+        authority_kind: AttributionAuthorityKind::LocalUncommitted,
+        signed_at: String::new(),
+        server_created_at: String::new(),
+        transparency: TransparencyProofCoords::default(),
+        spans,
+    };
+    let plan =
+        reduce_verified_attribution_spans_with_baseline(&hydrated, committed_spans, &[incoming]);
+    apply_reduction_plan_in_memory(&hydrated, &plan)
 }

@@ -2,7 +2,7 @@
 //! (`POST /documents/pulls/query`, `POST /documents/{id}/sync`).
 
 use serde_json::Value;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
 pub use super::document_sync_types::{
@@ -34,6 +34,7 @@ pub fn parse_document_sync_response(
     }
     let (commit_lsn, commit_lsn_tracked) = parse_commit_lsn(resp)?;
     let accepted = parse_accepted_outgoing_ids(resp)?;
+    let accepted_created_at = parse_accepted_outgoing_created_at(resp)?;
     let bundles_raw = parse_historical_bundles(resp, planned_content_key_epoch)?;
     let pull_page = parse_pull_page(
         resp.get("pullPage")
@@ -49,6 +50,7 @@ pub fn parse_document_sync_response(
     Ok(DocumentSyncResponseWire {
         document_id: doc_id.to_owned(),
         accepted_outgoing_update_ids: accepted,
+        accepted_outgoing_update_created_at: accepted_created_at,
         commit_lsn,
         commit_lsn_tracked,
         content_key_bundles: bundles_raw,
@@ -143,6 +145,42 @@ fn parse_accepted_outgoing_ids(resp: &Value) -> Result<Vec<String>, SyncError> {
         accepted.push(id_owned);
     }
     Ok(accepted)
+}
+
+#[inline(never)]
+fn parse_accepted_outgoing_created_at(
+    resp: &Value,
+) -> Result<Option<Box<StringMap<String>>>, SyncError> {
+    let Some(raw) = resp.get("acceptedOutgoingUpdateCreatedAt") else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let obj = raw.as_object().ok_or_else(|| {
+        SyncError::protocol("acceptedOutgoingUpdateCreatedAt must be a JSON object")
+    })?;
+    if obj.len() > MAX_DOCUMENT_SYNC_OUTGOING_UPDATES {
+        return Err(SyncError::protocol(
+            "acceptedOutgoingUpdateCreatedAt exceeds limit",
+        ));
+    }
+    if obj.is_empty() {
+        return Ok(None);
+    }
+    let mut map = StringMap::new();
+    for (id, value) in obj {
+        let ts = value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+            SyncError::protocol("acceptedOutgoingUpdateCreatedAt invalid timestamp entry")
+        })?;
+        if id.is_empty() {
+            return Err(SyncError::protocol(
+                "acceptedOutgoingUpdateCreatedAt empty update ID key",
+            ));
+        }
+        let _ = map.insert(id.clone(), ts.to_owned());
+    }
+    Ok(Some(Box::new(map)))
 }
 
 #[inline(never)]
