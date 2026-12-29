@@ -378,6 +378,14 @@ impl WasmSyncRuntime {
                         &doc_op.local_id,
                         &doc_op.document_id,
                     );
+                    if !doc_op.machine.is_held() {
+                        self.enqueue_pending_attachments_for_doc(
+                            &mut storage,
+                            &app_kind,
+                            &doc_op.local_id,
+                            &doc_op.document_id,
+                        );
+                    }
                     if doc_op.was_refused {
                         // Its own files may be sent again too.
                         let _ = self.engine.wake_recovered_attachments(

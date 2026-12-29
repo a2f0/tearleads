@@ -327,6 +327,7 @@ mod step_attach_upload_retry;
 pub mod step_doc;
 mod step_doc_damaged_name;
 mod step_doc_finalize;
+pub(crate) use step_doc_finalize::carry_or_merge_doc_edits;
 mod step_doc_key_trust;
 mod step_doc_pull;
 mod step_doc_pull_apply;

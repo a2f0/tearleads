@@ -203,9 +203,14 @@ pub(crate) fn load_placed_document<S: StoragePort + ?Sized>(
         shown: StringSet::new(),
         hidden: StringSet::new(),
     };
-    if let Some(doc_id) = placed.row.document_id.as_deref() {
-        placed.shown = StringSet::from_iter(list_shown_document_container_links(storage, doc_id)?);
-        placed.hidden = StringSet::from_iter(list_document_container_links(storage, doc_id)?);
+    let link_key = placed
+        .row
+        .document_id
+        .as_deref()
+        .unwrap_or(&placed.row.local_id);
+    placed.shown = StringSet::from_iter(list_shown_document_container_links(storage, link_key)?);
+    if placed.row.document_id.is_some() {
+        placed.hidden = StringSet::from_iter(list_document_container_links(storage, link_key)?);
     }
     if let Some(primary) = placed
         .primary()
@@ -288,6 +293,9 @@ pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
         let links = Vec::from_iter(links.iter().map(String::as_str));
         replace_document_container_links(tx, doc_id, &links, now_iso)?;
         make_way_for_own_move(tx, doc_id, chosen, now_iso)?;
+    } else if links.len() > 1 {
+        let links = Vec::from_iter(links.iter().map(String::as_str));
+        replace_document_container_links(tx, local_id, &links, now_iso)?;
     } else {
         // Clear any legacy local_id-keyed link row written by `saveDocument` so
         // the old container does not linger in `document_container_projection`.

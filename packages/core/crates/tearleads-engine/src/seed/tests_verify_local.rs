@@ -3,7 +3,7 @@
 use serde_json::json;
 use tearleads_client::ports::{HttpPort, HttpRequest, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
-    get_document_projection, replace_document_container_links,
+    get_document, get_document_projection, replace_document_container_links,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, get_history_checkpoint, save_history_checkpoint_cas,
@@ -27,9 +27,9 @@ use crate::test_support::{
 };
 
 use super::SeedError;
-use super::deterministic::{derive_stable_document_id, seed_digest_bytes, seed_local_id};
+use super::deterministic::{seed_digest_bytes, seed_local_id};
 use super::documents::{PreparedAttachment, SeedDocument, continuity_documents};
-use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
+use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, seed_continuity_local};
 use super::spec::load_continuity_assets;
 use super::tests_spec::build_sample_continuity_source;
 use super::verify::{
@@ -132,7 +132,11 @@ fn assert_field_and_blob_and_placement_tampers_fail<S, B, A>(
         .unwrap();
 
     // 6. Wrong container placement must fail.
-    let contact_doc_id = derive_stable_document_id(contact_local);
+    let contact_link_key = get_document(db, "documents", contact_local)
+        .unwrap()
+        .unwrap()
+        .document_id
+        .unwrap_or_else(|| contact_local.to_owned());
     let orig_folder = get_document_projection(db, contact_local)
         .unwrap()
         .unwrap()
@@ -140,7 +144,7 @@ fn assert_field_and_blob_and_placement_tampers_fail<S, B, A>(
         .unwrap();
     replace_document_container_links(
         db,
-        &contact_doc_id,
+        &contact_link_key,
         &["wrong-folder"],
         "2026-04-01T00:00:00.000Z",
     )
@@ -151,7 +155,7 @@ fn assert_field_and_blob_and_placement_tampers_fail<S, B, A>(
     ));
     replace_document_container_links(
         db,
-        &contact_doc_id,
+        &contact_link_key,
         &[orig_folder.as_str()],
         "2026-04-01T00:00:00.000Z",
     )
@@ -198,6 +202,7 @@ fn local_seed_then_verify_passes_and_detects_every_tamper_class() {
             owner_self_contact_local_id: None,
             owner_encapsulation_public_key_b64: None,
             runtime_peer_seed: None,
+            sync_mode: LocalSeedSyncMode::DeviceFirstSync,
         },
     )
     .unwrap();
@@ -417,6 +422,7 @@ fn verify_seed_local_supports_applied_member_additions_flag() {
             owner_self_contact_local_id: None,
             owner_encapsulation_public_key_b64: None,
             runtime_peer_seed: None,
+            sync_mode: LocalSeedSyncMode::DeviceFirstSync,
         },
     )
     .unwrap();

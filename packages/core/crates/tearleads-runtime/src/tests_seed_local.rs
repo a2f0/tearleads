@@ -24,6 +24,9 @@ use crate::tests_proto_containers::TestRes;
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_sync_remote::{init_authed_sync, remote_rpc};
 
+#[path = "tests_seed_sync.rs"]
+pub(crate) mod sync_tests;
+
 fn sha256_hex(bytes: &[u8]) -> String {
     hex_lower(&sha256_bytes(bytes))
 }

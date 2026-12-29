@@ -55,7 +55,7 @@ pub(super) struct VerifyScratchState {
     /// How many bytes the rebuilds of one page may take. `None` is the usual limit.
     pub(super) rebuild_budget_bytes: Option<usize>,
     /// The cursor that the page was asked for with.
-    page_cursor: Option<String>,
+    pub(super) page_cursor: Option<String>,
     /// Distinct pagination cursors already advanced to (detects repeated-cursor loops).
     seen_cursors: StringSet,
     /// Consecutive empty pages returned with `hasMore: true`.
@@ -267,7 +267,10 @@ fn advance_verify_cursor_after_page(
     judged_count: usize,
 ) -> Option<(DocumentPullFrontier, DocumentPullFrontier, u32)> {
     if deferred_ids.is_empty() {
-        let next_cursor = page.response.pull_page.next_cursor?;
+        let Some(next_cursor) = page.response.pull_page.next_cursor else {
+            state.page_cursor = None;
+            return None;
+        };
         if !state.seen_cursors.insert(next_cursor.clone()) {
             state.stop_reason = Some(VerifyStopReason::Rejected);
             return None;

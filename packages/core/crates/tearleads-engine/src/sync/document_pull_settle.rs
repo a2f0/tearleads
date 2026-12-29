@@ -31,6 +31,15 @@ use super::document_pull::{ApplyPulledPageInput, DOCUMENT_VERDICT_JUDGE};
 use super::document_pull_judge::JudgedPullPage;
 use super::document_sync_wire::DocumentSyncResponseWire;
 
+/// Verified signer identity and timestamp extracted from an authenticated `WriteHeader`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct VerifiedWriteHeaderMeta {
+    pub(super) writer_user_id: String,
+    pub(super) writer_device_id: String,
+    pub(super) writer_key_fingerprint: String,
+    pub(super) signed_at: String,
+}
+
 pub(super) fn build_remote_tail_rows(
     input: &ApplyPulledPageInput<'_>,
     judged: &JudgedPullPage,

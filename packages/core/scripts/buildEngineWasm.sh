@@ -134,8 +134,9 @@ if [ "$MODE" = "app" ] || [ "$MODE" = "all" ]; then
   build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2408000}"
 fi
 # Not what people download to work with, so its limit is its own: the app
-# budget plus ~67 KB for `dev-services` (`EngineVfsService` and local seeding),
-# so fixes can use the headroom freed in the app engine without failing here.
+# budget plus ~82 KB for `dev-services` (`EngineVfsService` and syncable local
+# Continuity seeding), so fixes can use the headroom freed in the app engine
+# without failing here.
 if [ "$MODE" = "dev" ] || [ "$MODE" = "all" ]; then
-  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2475000}" --features dev-services
+  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2490000}" --features dev-services
 fi

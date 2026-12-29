@@ -13,10 +13,12 @@ pub use super::document_attribution_reducer::{
 };
 use super::{RepoError, RowReader, exec_sql, opt_i64_bind, opt_text_bind, run_in_savepoint};
 
-const SELECT_ATTRIBUTION_COLS: &str = "peer_id, start_counter, end_counter, update_id, \
-    receive_order, writer_user_id, writer_device_id, writer_key_fingerprint, authority_kind, \
-    signed_at, server_created_at, transparency_log_id, transparency_tree_size, \
-    transparency_leaf_index";
+const SELECT_ATTRIBUTION_SQL: &str = r#"SELECT peer_id, start_counter, end_counter, update_id,
+    receive_order, writer_user_id, writer_device_id, writer_key_fingerprint, authority_kind,
+    signed_at, server_created_at, transparency_log_id, transparency_tree_size,
+    transparency_leaf_index
+FROM "document_verified_attribution"
+WHERE app_kind = ?1 AND local_id = ?2"#;
 
 const INSERT_ATTRIBUTION_SQL: &str = r#"INSERT INTO "document_verified_attribution" (
     app_kind, local_id, peer_id, start_counter, end_counter, update_id,
@@ -120,11 +122,7 @@ pub fn list_document_verified_attribution<S: StoragePort + ?Sized>(
 ) -> Result<Vec<VerifiedAttributionSpan>, RepoError> {
     let res = exec_sql(
         storage,
-        &format!(
-            r#"SELECT {SELECT_ATTRIBUTION_COLS}
-               FROM "document_verified_attribution"
-               WHERE app_kind = ?1 AND local_id = ?2"#
-        ),
+        SELECT_ATTRIBUTION_SQL,
         vec![
             SqlValue::Text(app_kind.to_owned()),
             SqlValue::Text(local_id.to_owned()),

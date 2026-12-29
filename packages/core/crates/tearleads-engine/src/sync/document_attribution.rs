@@ -68,6 +68,28 @@ pub(super) fn build_verified_incoming_update(
     })
 }
 
+/// Builds verified [`IncomingAttributionUpdate`] entries from credited raw
+/// history updates returned by a complete verified history read (used by
+/// damaged-name recovery and adopted-seed reconciliation).
+pub(super) fn build_verified_incoming_updates_from_credited(
+    credited: &[crate::editing::CreditedHistoryUpdate],
+) -> Result<Vec<IncomingAttributionUpdate>, RepoError> {
+    let mut out = Vec::with_capacity(credited.len());
+    for item in credited {
+        out.push(build_verified_incoming_update(&VerifiedSpanUpdateInput {
+            update_id: &item.update_id,
+            partial_start_vv: &item.partial_start_version_vector,
+            partial_end_vv: &item.partial_end_version_vector,
+            writer_user_id: &item.writer_user_id,
+            writer_device_id: &item.writer_device_id,
+            writer_key_fingerprint: &item.writer_key_fingerprint,
+            signed_at: &item.signed_at,
+            server_created_at: &item.created_at,
+        })?);
+    }
+    Ok(out)
+}
+
 /// Collects provisional `local_uncommitted` updates from any still-queued
 /// `document_history_updates` rows for `(app_kind, local_id)`.
 pub(super) fn build_queued_local_uncommitted_updates<S: StoragePort + ?Sized>(

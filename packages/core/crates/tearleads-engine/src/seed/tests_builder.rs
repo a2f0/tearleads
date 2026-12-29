@@ -20,7 +20,9 @@ use super::documents::{
     with_continuity_avatar,
 };
 use super::ordered_json::OrderedFields;
-use super::runner::{SeedContinuityLocalInput, founding_seed_matches, seed_continuity_local};
+use super::runner::{
+    LocalSeedSyncMode, SeedContinuityLocalInput, founding_seed_matches, seed_continuity_local,
+};
 use super::spec::load_continuity_assets;
 use super::tests_spec::build_sample_continuity_source;
 
@@ -255,6 +257,7 @@ fn builds_and_projects_all_26_registered_document_kinds_with_zero_issues() {
             signing_private_key: &key,
             writer_user_id: "user-ada",
             timestamp_iso: "2026-04-01T00:00:00.000Z",
+            runtime_peer_seed: None,
             strict_validation: true,
         };
         if *kind == "note" {
@@ -305,6 +308,7 @@ fn strict_builder_rejects_projector_validation_errors() {
         signing_private_key: &[3_u8; 32],
         writer_user_id: "user-ada",
         timestamp_iso: "2026-04-01T00:00:00.000Z",
+        runtime_peer_seed: None,
         strict_validation: true,
     })
     .unwrap_err();
@@ -367,6 +371,7 @@ fn local_seeding_is_idempotent_respects_purged_and_moved_folders_and_additions()
         owner_self_contact_local_id: None,
         owner_encapsulation_public_key_b64: None,
         runtime_peer_seed: None,
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     };
 
     let first = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();

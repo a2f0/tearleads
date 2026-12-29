@@ -388,6 +388,33 @@ pub fn upsert_document_row(
     Ok(())
 }
 
+/// Creates or replaces all non-metadata fields of a row in `doc.get_list("rows")`,
+/// deleting any existing non-`@` keys absent from `fields`, restamping
+/// `@updatedAt`/`@updatedBy`, and committing once.
+///
+/// # Errors
+/// Returns [`EngineCrdtError::Loro`] if container writes or deletes fail.
+pub fn replace_document_row(
+    doc: &LoroDoc,
+    row_id: &str,
+    fields: &StringMap<String>,
+    attribution: &DocumentRowAttribution,
+) -> Result<(), EngineCrdtError> {
+    let list = doc.get_list(DOCUMENT_ROWS_LIST_KEY);
+    if let Some((_, existing)) = find_row_index(&list, row_id) {
+        let mut stale_keys = Vec::new();
+        existing.for_each(|key, _| {
+            if !key.starts_with(ROW_META_PREFIX) && !fields.contains_key(key) {
+                stale_keys.push(key.to_owned());
+            }
+        });
+        for key in stale_keys {
+            existing.delete(&key)?;
+        }
+    }
+    upsert_document_row(doc, row_id, fields, attribution)
+}
+
 /// Deletes the row matching `row_id` from `doc.get_list("rows")`. Returns `true`
 /// when a matching row was removed.
 ///

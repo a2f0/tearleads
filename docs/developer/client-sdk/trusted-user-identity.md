@@ -335,13 +335,12 @@ with another API. Opening a received link works without it.
 A link authenticates the exact identity bundle provided by its owner. It cannot
 rotate an existing verified (`link` or `self`) pin; conflicting keys against a
 verified pin remain a hard failure (while a verified link supersedes a
-conflicting unverified `observed` pin). This format
-does not prove currentness, revocation, or the freshness of signed policies;
-[transparency](../../keying-design/verification.md#transparency-and-checkpointing)
-and currentness remain open in
-[#2186](https://github.com/a2f0/tearleads/issues/2186). Link-verification errors
-are shown to the user; a mismatched supplied link alone is not attributed as a
-server security incident.
+conflicting unverified `observed` pin). This format does not prove currentness,
+revocation, or the freshness of signed policies;
+[transparency](../../keying-design/transparency-adr.md) and currentness are
+tracked in [#3771](https://github.com/a2f0/tearleads/issues/3771).
+Link-verification errors are shown to the user; a mismatched supplied link alone
+is not attributed as a server security incident.
 
 ## Signed Member Identity Commitments
 

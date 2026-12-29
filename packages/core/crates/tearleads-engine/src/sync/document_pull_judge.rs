@@ -25,8 +25,9 @@ use super::SyncError;
 use super::crypto_records::{
     DocumentRecordDecryptOutcome, DocumentUpdateRecordMeta, decrypt_document_loro_update_typed,
 };
+use super::document_pull_settle::VerifiedWriteHeaderMeta;
 use super::document_sync_wire::{DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence};
-use super::document_write::{VerifiedWriteHeaderMeta, verify_update_write_header};
+use super::document_write::verify_update_write_header;
 use super::projections_logs::RecoveredDocumentDeks;
 
 /// Default scratch-document rebuild byte budget per pull page (`32 MiB`).

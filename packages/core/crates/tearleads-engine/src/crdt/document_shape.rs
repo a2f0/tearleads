@@ -10,7 +10,7 @@ use super::EngineCrdtError;
 pub use super::attachments_rows::{
     DocumentAttachment, DocumentRow, DocumentRowAttribution, add_document_attachments,
     delete_document_row, list_document_attachments, list_document_rows,
-    list_recorded_attachment_slot_ids, remove_document_attachments,
+    list_recorded_attachment_slot_ids, remove_document_attachments, replace_document_row,
     serialize_document_attachment_names, to_projector_rows, upsert_document_row,
 };
 

@@ -6,16 +6,20 @@ use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{ContainerRecord, get_container, list_child_containers};
 use tearleads_client::repos::documents::get_document;
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::{LocalIntentLane, upsert_local_intent};
 
 use crate::crdt::document_shape::{
     DocumentRowAttribution, list_document_rows, read_document_text, read_raw_structured_fields,
     set_document_text, upsert_document_row, write_structured_fields,
 };
 use crate::crdt::empty_version_vector;
+use crate::editing::container_move::build_create_intent;
 use crate::editing::{
     CONTAINER_METADATA_APP_KIND, CreateChildContainerInput, create_child_container,
     set_container_icon,
 };
+use crate::sync::document_write::random_uuid_v4;
 use crate::sync::resolve_record_writer;
 
 use super::SeedError;
@@ -26,6 +30,7 @@ use super::deterministic::{
 use super::documents::{
     ContinuityFolder, append_note_addition, pending_file_addition_with_row_ids,
 };
+use super::runner::LocalSeedSyncMode;
 use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
 use super::spec::SeedFileAddition;
 
@@ -61,6 +66,31 @@ pub fn create_seeded_containers_local<S: StoragePort + ?Sized>(
     folders: &[ContinuityFolder],
     timestamp_iso: &str,
 ) -> Result<LocalSeedContainersReport, SeedError> {
+    create_seeded_containers_local_with_sync_mode(
+        storage,
+        organization_id,
+        root_id,
+        signing_private_key,
+        writer_user_id,
+        runtime_peer_seed,
+        folders,
+        LocalSeedSyncMode::DeviceFirstSync,
+        timestamp_iso,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn create_seeded_containers_local_with_sync_mode<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    root_id: &str,
+    signing_private_key: &[u8],
+    writer_user_id: &str,
+    runtime_peer_seed: Option<&str>,
+    folders: &[ContinuityFolder],
+    sync_mode: LocalSeedSyncMode,
+    timestamp_iso: &str,
+) -> Result<LocalSeedContainersReport, SeedError> {
     let mut report = LocalSeedContainersReport::default();
     create_seeded_containers_level(
         storage,
@@ -71,10 +101,38 @@ pub fn create_seeded_containers_local<S: StoragePort + ?Sized>(
         runtime_peer_seed,
         folders,
         "",
+        sync_mode,
         timestamp_iso,
         &mut report,
     )?;
     Ok(report)
+}
+
+/// Ensures an unsynced local-only container (`server_created_at: None`) owns a
+/// pending `container.create` intent so device-first sync uploads it cleanly.
+pub(super) fn ensure_local_container_create_intent<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container: &ContainerRecord,
+    parent_id: &str,
+    signing_private_key: &[u8],
+    timestamp_iso: &str,
+) -> Result<(), SeedError> {
+    if container.server_created_at.is_some() {
+        return Ok(());
+    }
+    if get_local_intent(storage, LocalIntentLane::ContainerCreate, &container.id)?.is_some() {
+        return Ok(());
+    }
+    let mut rng = SeedDeterministicRng::new(
+        signing_private_key,
+        "folder-create-intent",
+        &container.id,
+        timestamp_iso,
+    );
+    let intent_id = random_uuid_v4(&mut rng)?;
+    let intent = build_create_intent(intent_id, &container.id, parent_id, false, timestamp_iso);
+    upsert_local_intent(storage, &intent)?;
+    Ok(())
 }
 
 /// Guards seed metadata backfills (folder icon, `primaryDocumentId`) against
@@ -105,10 +163,12 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
     runtime_peer_seed: Option<&str>,
     folders: &[ContinuityFolder],
     prefix: &str,
+    sync_mode: LocalSeedSyncMode,
     timestamp_iso: &str,
     report: &mut LocalSeedContainersReport,
 ) -> Result<(), SeedError> {
     let rt_seed = effective_runtime_seed(runtime_peer_seed, signing_private_key, writer_user_id);
+    let defer_remote_sync = sync_mode == LocalSeedSyncMode::OfflineOnly;
     for (idx, folder) in folders.iter().enumerate() {
         let path_key = format!("{prefix}folder/{idx}");
         let folder_id = seed_folder_id(signing_private_key, parent_id, &folder.name)?;
@@ -117,37 +177,28 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
                 report.left += 1;
                 continue;
             }
+            if !defer_remote_sync {
+                ensure_local_container_create_intent(
+                    storage,
+                    &existing,
+                    parent_id,
+                    signing_private_key,
+                    timestamp_iso,
+                )?;
+            }
             if existing.icon.is_none()
                 && folder.icon.is_some()
                 && is_container_metadata_ready_for_seed_backfill(storage, &existing)?
             {
-                let mut rng = SeedDeterministicRng::new(
-                    signing_private_key,
-                    "folder-icon",
-                    &folder_id,
-                    timestamp_iso,
-                );
-                let writer = resolve_record_writer(
+                backfill_seeded_folder_icon(
                     storage,
-                    &mut rng,
-                    CONTAINER_METADATA_APP_KIND,
-                    &folder_id,
-                    &rt_seed,
-                    Some(writer_user_id),
-                )?;
-                let _ = set_container_icon(
-                    storage,
-                    &mut rng,
                     &folder_id,
                     folder.icon.as_deref(),
-                    &writer,
+                    signing_private_key,
+                    writer_user_id,
+                    &rt_seed,
                     timestamp_iso,
-                )
-                .map_err(|err| {
-                    SeedError::InvalidSpec(format!(
-                        "failed to backfill folder icon for {folder_id}: {err}"
-                    ))
-                })?;
+                )?;
             }
             report.existing += 1;
         } else {
@@ -172,7 +223,7 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
                     icon: folder.icon.as_deref(),
                     system_slot: None,
                     container_id: Some(&folder_id),
-                    defer_remote_sync: true,
+                    defer_remote_sync,
                     await_parent_listing: false,
                     runtime_seed: &rt_seed,
                     user_id: Some(writer_user_id),
@@ -196,6 +247,7 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
             runtime_peer_seed,
             &folder.folders,
             &format!("{path_key}/"),
+            sync_mode,
             timestamp_iso,
             report,
         )?;
@@ -360,4 +412,33 @@ pub fn apply_file_addition_to_doc_with_options(
         upsert_document_row(doc, &row_id, &row.to_string_map(), attribution)?;
     }
     Ok(true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn backfill_seeded_folder_icon<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    folder_id: &str,
+    icon: Option<&str>,
+    signing_private_key: &[u8],
+    writer_user_id: &str,
+    rt_seed: &str,
+    timestamp_iso: &str,
+) -> Result<(), SeedError> {
+    let mut rng =
+        SeedDeterministicRng::new(signing_private_key, "folder-icon", folder_id, timestamp_iso);
+    let writer = resolve_record_writer(
+        storage,
+        &mut rng,
+        CONTAINER_METADATA_APP_KIND,
+        folder_id,
+        rt_seed,
+        Some(writer_user_id),
+    )?;
+    let _ = set_container_icon(storage, &mut rng, folder_id, icon, &writer, timestamp_iso)
+        .map_err(|err| {
+            SeedError::InvalidSpec(format!(
+                "failed to backfill folder icon for {folder_id}: {err}"
+            ))
+        })?;
+    Ok(())
 }

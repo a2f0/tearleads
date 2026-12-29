@@ -370,3 +370,56 @@ fn local_seed_merges_unsynced_you_contact_queues_uploads_and_verifies() {
     );
     assert_eq!(verified.attachments_verified, 2);
 }
+
+#[test]
+fn local_seed_merges_session_created_tail_only_you_contact_and_verifies() {
+    let (mut h, key) = V9LocalHarness::new(
+        "seed-v9-session-unsynced-you",
+        "session-unsynced-you.db",
+        89,
+        49,
+    );
+    let self_local = "self_contact_v1_sessionfp";
+    let mut sessions = crate::editing::DocumentSessionManager::new();
+    let mut rng = crate::test_support::TestRng(91);
+    let mut opts =
+        crate::editing::OpenDocumentSessionOptions::new(self_local, 99, "2026-04-01T00:00:00.000Z");
+    opts.document_kind = "contact".to_owned();
+    opts.container_id = Some(h.contacts_id.clone());
+    opts.organization_id = Some(v9_local_input(&key, "tmp").organization_id.to_owned());
+    opts.initial_fields = StringMap::from_pairs([
+        ("firstName".to_owned(), "You".to_owned()),
+        ("isSelf".to_owned(), "1".to_owned()),
+        ("userId".to_owned(), "user-maya".to_owned()),
+        ("encapsulationPublicKey".to_owned(), "enc-1".to_owned()),
+    ]);
+    sessions.open_session(&mut h.db, &mut rng, &opts).unwrap();
+    // Confirm the session-created contact has tail rows only and NO checkpoint.
+    let pre = reconstruct_document_from_storage(&mut h.db, "documents", self_local, 1).unwrap();
+    assert!(pre.checkpoint.is_none());
+    assert_eq!(pre.tail_rows.len(), 1);
+
+    let mut source = minimal_owner_and_todo_source();
+    let input = SeedContinuityLocalInput {
+        owner_self_contact_local_id: Some(self_local),
+        owner_encapsulation_public_key_b64: Some("enc-1"),
+        ..v9_local_input(&key, "device-seed-session-unsynced")
+    };
+    let report = h.seed(&mut source, &input);
+    assert_eq!(report.attachments_written, 2);
+
+    // Post-seed checkpoint stays absent until first sync, yet `verify_seed_local`
+    // must reconstruct from tail rows and succeed without `Missing stored content`.
+    let post = reconstruct_document_from_storage(&mut h.db, "documents", self_local, 1).unwrap();
+    assert!(post.checkpoint.is_none());
+    assert!(post.tail_rows.len() >= 2);
+    let verified = h.verify(
+        &mut source,
+        &VerifySeedLocalInput {
+            owner_self_contact_local_id: Some(self_local),
+            owner_encapsulation_public_key_b64: Some("enc-1"),
+            ..v9_verify_input(&key)
+        },
+    );
+    assert_eq!(verified.attachments_verified, 2);
+}

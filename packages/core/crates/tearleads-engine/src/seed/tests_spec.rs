@@ -376,6 +376,7 @@ fn create_seeded_document_local_never_overwrites_existing_doc_with_different_see
             signing_private_key: &[4_u8; 32],
             writer_user_id: "user-owner",
             timestamp_iso: "2026-04-01T00:00:00.000Z",
+            runtime_peer_seed: None,
             strict_validation: true,
         },
     )
@@ -402,6 +403,7 @@ fn create_seeded_document_local_never_overwrites_existing_doc_with_different_see
             signing_private_key: &[4_u8; 32],
             writer_user_id: "user-owner",
             timestamp_iso: "2026-04-02T00:00:00.000Z",
+            runtime_peer_seed: None,
             strict_validation: true,
         },
     )

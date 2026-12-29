@@ -20,6 +20,7 @@ use super::crypto_records::{
     compute_document_content_record_metadata_hash,
 };
 use super::document_pull::DOCUMENT_VERDICT_JUDGE;
+use super::document_pull_settle::VerifiedWriteHeaderMeta;
 use super::document_sync_wire::{
     DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence, WriterKeyIdentity, is_valid_wal_lsn,
 };
@@ -372,15 +373,6 @@ fn assert_write_header_binds_update_record(
     Ok(())
 }
 
-/// Verified signer identity and timestamp extracted from an authenticated `WriteHeader`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct VerifiedWriteHeaderMeta {
-    pub(super) writer_user_id: String,
-    pub(super) writer_device_id: String,
-    pub(super) writer_key_fingerprint: String,
-    pub(super) signed_at: String,
-}
-
 pub(super) fn verify_update_write_header(
     update: &DocumentSyncUpdateWire,
     organization_id: &str,
@@ -470,6 +462,21 @@ pub(super) fn verify_update_write_header(
     })
 }
 
+#[inline(never)]
+fn format_uuid_v4_bytes(mut b: [u8; 16]) -> String {
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex = hex_lower(&b);
+    format!(
+        "{}-{}-{}-{}-{}",
+        hex.get(0..8).unwrap_or_default(),
+        hex.get(8..12).unwrap_or_default(),
+        hex.get(12..16).unwrap_or_default(),
+        hex.get(16..20).unwrap_or_default(),
+        hex.get(20..32).unwrap_or_default(),
+    )
+}
+
 /// Generates a lowercase RFC 4122 version-4 UUID from `rng`.
 ///
 /// # Errors
@@ -477,17 +484,7 @@ pub(super) fn verify_update_write_header(
 pub fn random_uuid_v4<R: RngPort + ?Sized>(rng: &mut R) -> Result<String, SyncError> {
     let mut b = [0_u8; 16];
     rng.fill_bytes(&mut b)?;
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let hex = hex_lower(&b);
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        hex.get(0..8).unwrap_or_default(),
-        hex.get(8..12).unwrap_or_default(),
-        hex.get(12..16).unwrap_or_default(),
-        hex.get(16..20).unwrap_or_default(),
-        hex.get(20..32).unwrap_or_default(),
-    ))
+    Ok(format_uuid_v4_bytes(b))
 }
 
 #[inline(never)]

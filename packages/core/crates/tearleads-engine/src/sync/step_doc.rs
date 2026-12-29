@@ -53,6 +53,11 @@ pub(super) enum PullFinishAction {
     Fail(Box<SyncError>),
     /// The stored name did not open for this reason.
     ReplaceDamagedName(Box<SyncError>),
+    /// Check whether an adopted seeded document already has the matching
+    /// `seedTag` on the server before pushing duplicate local seed updates.
+    ReconcileAdoptedSeed {
+        expected_seed_tag: String,
+    },
 }
 
 #[derive(Debug)]

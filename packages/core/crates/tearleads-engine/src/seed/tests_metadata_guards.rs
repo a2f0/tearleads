@@ -34,7 +34,7 @@ use super::deterministic::{
 use super::ordered_json::{OrderedFields, OrderedJson};
 use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext};
 use super::runner::{
-    SeedContinuityLocalInput, SeedContinuityOnlineInput, seed_continuity_local,
+    LocalSeedSyncMode, SeedContinuityLocalInput, SeedContinuityOnlineInput, seed_continuity_local,
     seed_continuity_online,
 };
 use super::spec::MemoryAssetSource;
@@ -335,6 +335,7 @@ fn assert_local_online_db_mixing_rejected(
             owner_self_contact_local_id: None,
             owner_encapsulation_public_key_b64: None,
             runtime_peer_seed: None,
+            sync_mode: LocalSeedSyncMode::DeviceFirstSync,
         },
     )
     .unwrap();
