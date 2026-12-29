@@ -1,6 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
+import { transparencyLogPendingLeaves } from "@tearleads/api-shared/schema";
 import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
+import { and, eq } from "drizzle-orm";
 import { signTransparencyLogFrontier } from "./checkpointSigner";
 import { prepareCanonicalTransparencyLeaf } from "./leafValidate";
 import { enqueuePendingTransparencyLeaves } from "./pendingQueue";
@@ -176,6 +178,63 @@ describe("buildTransparencyProofEnvelope hardening", () => {
         status: 503,
       });
       expect((drainErr as Error).cause).toBeInstanceOf(Error);
+
+      // Throwing inside the signingKey resolver also surfaces a 503 with cause.
+      let keyResolverErr: unknown;
+      try {
+        await buildTransparencyProofEnvelope({
+          db,
+          logId: provisioned.logId,
+          requiredLeafHashes: [unsignedHash],
+          signingKey: () => {
+            throw new Error("bad signing config JSON");
+          },
+        });
+      } catch (error) {
+        keyResolverErr = error;
+      }
+      expect(keyResolverErr).toMatchObject({
+        name: "TransparencyLogError",
+        status: 503,
+      });
+      expect((keyResolverErr as Error).cause).toBeInstanceOf(Error);
+
+      // A leaf whose queue row transitioned concurrently to `sequenced` after
+      // the entries snapshot still returns retryable 503 (never permanent 409).
+      const concurrentLeaf = testDocManifestLeaf({
+        docId,
+        epoch: 3,
+        hashLabel: "good-3-concurrent",
+        orgId,
+        prevHashLabel: "good-2",
+      });
+      const concurrentHash = (
+        await prepareCanonicalTransparencyLeaf(concurrentLeaf)
+      ).leafHash;
+      await enqueuePendingTransparencyLeaves(db, {
+        leaves: [concurrentLeaf],
+        logId: provisioned.logId,
+      });
+      await db
+        .update(transparencyLogPendingLeaves)
+        .set({
+          processedAt: new Date("2026-12-29T12:22:00.000Z"),
+          sequencedLeafIndex: 99,
+          status: "sequenced",
+        })
+        .where(
+          and(
+            eq(transparencyLogPendingLeaves.logId, provisioned.logId),
+            eq(transparencyLogPendingLeaves.leafHash, concurrentHash),
+          ),
+        );
+      await expect(
+        buildTransparencyProofEnvelope({
+          db,
+          logId: provisioned.logId,
+          requiredLeafHashes: [concurrentHash],
+        }),
+      ).rejects.toMatchObject({ status: 503 });
     } finally {
       errorSpy.mockRestore();
     }

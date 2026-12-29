@@ -18,10 +18,15 @@ import {
   UserDeviceStateRequestError,
 } from "../../services/auth/userDeviceState";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { respondToStatusError } from "../errorResponse";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 
 interface UserDeviceStateRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
@@ -45,7 +50,10 @@ async function answer(
     if (error instanceof UserDeviceStateRateLimitError) {
       return c.json({ error: error.message }, 429);
     }
-    return respondToStatusError(c, error, UserDeviceStateNotFoundError);
+    return (
+      respondToTransparencyProofError(c, error) ??
+      respondToStatusError(c, error, UserDeviceStateNotFoundError)
+    );
   }
 }
 
@@ -61,6 +69,7 @@ export function createUserDeviceStateRoute({
     commitUserDeviceStateOperation.method,
     operationRoutePath(commitUserDeviceStateOperation),
     requireAuth,
+    headersValidator(commitUserDeviceStateOperation.headers),
     jsonRequestValidator(commitUserDeviceStateOperation.body),
     (c) =>
       answer(c, () =>
@@ -74,6 +83,7 @@ export function createUserDeviceStateRoute({
             userId: c.get("session").userId,
           },
           c.req.valid("json"),
+          readKnownTransparencyCheckpoints(c.req.valid("header")),
         ),
       ),
   );
@@ -82,11 +92,16 @@ export function createUserDeviceStateRoute({
     getUserDeviceKeysOperation.method,
     operationRoutePath(getUserDeviceKeysOperation),
     requireAuth,
+    headersValidator(getUserDeviceKeysOperation.headers),
     (c) => {
       // Wrapped key material for one user: never stored by an intermediary.
       c.header("Cache-Control", "private, no-store");
       return answer(c, () =>
-        getUserDeviceKeys(runtime, c.get("session").userId),
+        getUserDeviceKeys(
+          runtime,
+          c.get("session").userId,
+          readKnownTransparencyCheckpoints(c.req.valid("header")),
+        ),
       );
     },
   );
@@ -95,6 +110,7 @@ export function createUserDeviceStateRoute({
     getUserDeviceChainOperation.method,
     operationRoutePath(getUserDeviceChainOperation),
     requireAuth,
+    headersValidator(getUserDeviceChainOperation.headers),
     pathParamsValidator(getUserDeviceChainOperation.params),
     queryParamsValidator(getUserDeviceChainOperation.query),
     (c) =>
@@ -103,6 +119,7 @@ export function createUserDeviceStateRoute({
           runtime,
           c.req.valid("param").userId,
           c.req.valid("query").afterVersion ?? 0,
+          readKnownTransparencyCheckpoints(c.req.valid("header")),
         ),
       ),
   );

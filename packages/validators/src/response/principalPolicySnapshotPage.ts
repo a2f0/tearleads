@@ -14,6 +14,7 @@ import {
   type PrincipalStateResponse,
   PrincipalStateResponseSchema,
 } from "./principalSnapshot";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 /** A server read scope and transport pin, never client verification evidence. */
 export const PrincipalPolicyHistorySourceResponseSchema = loosePlainObject({
@@ -43,6 +44,7 @@ export const PrincipalPolicySnapshotPageResponseSchema = loosePlainObject({
     afterVersion: safeNonNegativeIntegerSchema,
     nextAfterVersion: safeNonNegativeIntegerSchema.nullable(),
   }),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type PrincipalPolicySnapshotPageResponse = z.infer<

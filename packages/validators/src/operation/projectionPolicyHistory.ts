@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { OptionalKnownTransparencyCheckpointsHeadersSchema } from "../request";
 import { PrincipalHistoryPreparationResponseSchema } from "../response/principalHistoryPreparation";
 import { PrincipalPolicySnapshotPageResponseSchema } from "../response/principalPolicySnapshotPage";
 import { boundedNonEmptyStringSchema, sha256HexStringSchema } from "../schema";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { defineJsonOperation, operationFailures } from "./definition";
 import { PrincipalPolicyPageQuerySchema } from "./principalPolicyPageQuery";
 
@@ -23,6 +25,7 @@ export type ProjectionPolicyHistoryQuery = z.infer<
 export const getProjectionPolicyHistoryOperation = defineJsonOperation({
   auth: "session",
   ...operationFailures([400, 401, 403, 404, 409, 500, 503]),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "principals.history.get",
   summary: "Page projection policy history",
   description:
@@ -38,4 +41,5 @@ export const getProjectionPolicyHistoryOperation = defineJsonOperation({
     200: PrincipalPolicySnapshotPageResponseSchema,
     202: PrincipalHistoryPreparationResponseSchema,
   },
+  runtimeRefinements: [...transparencyProofOperationRefinements],
 });

@@ -3,13 +3,68 @@ import { db } from "@tearleads/api-shared/postgres";
 import { transparencyLogEntries } from "@tearleads/api-shared/schema";
 import { verifyTransparencyCheckpoint } from "@tearleads/crypto/transparency";
 import { asc, eq } from "drizzle-orm";
-import { sequenceAndSignTransparencyLog } from "../../../src/workflows/transparency/checkpointSigner";
+import { withActiveTransparencyLogId } from "../../../src/workflows/transparency/activeLog";
+import {
+  sequenceAndSignTransparencyLog,
+  signTransparencyLogFrontier,
+} from "../../../src/workflows/transparency/checkpointSigner";
+import { TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY } from "../../../src/workflows/transparency/configValidation";
 import {
   runGetTransparencyCheckpointWorkflow,
   runGetTransparencyInclusionProofWorkflow,
 } from "../../../src/workflows/transparency/readLog";
-import type { ProvisionedTestTransparencyLog } from "../../../src/workflows/transparency/sequencerWitness.testFixtures";
+import {
+  createTestWitnessTarget,
+  type ProvisionedTestTransparencyLog,
+  witnessCurrentFrontierForTest,
+} from "../../../src/workflows/transparency/sequencerWitness.testFixtures";
 import { verifyRfc6962InclusionProof } from "../../../src/workflows/transparency/tileEngine.testFixtures";
+
+/**
+ * Bootstraps an initial witnessed checkpoint for `provisioned`, configures its
+ * signing seed in `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` for the duration of
+ * `fn`, and scopes `provisioned.logId` as the active transparency log so routes
+ * serving inline `transparencyProof` envelopes can drain and prove writes.
+ */
+export async function withWitnessedActiveTransparencyLog<T>(
+  provisioned: ProvisionedTestTransparencyLog,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const t0 = new Date("2026-12-29T12:00:00.000Z");
+  await signTransparencyLogFrontier(db, {
+    logId: provisioned.logId,
+    now: t0,
+    signingKey: provisioned.signingKey,
+  });
+  const witness = createTestWitnessTarget("w-hooks.example/v1", 0x67);
+  await witnessCurrentFrontierForTest(provisioned, witness, t0);
+
+  const previous = process.env[TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY];
+  process.env[TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY] = JSON.stringify([
+    {
+      ...(provisioned.c2spKeyPair === null
+        ? {}
+        : {
+            c2spEd25519SeedBase64: Buffer.from(
+              provisioned.c2spKeyPair.seed,
+            ).toString("base64"),
+          }),
+      logId: provisioned.logId,
+      mlDsa87SeedBase64: Buffer.from(provisioned.mlDsa87Seed).toString(
+        "base64",
+      ),
+    },
+  ]);
+  try {
+    return await withActiveTransparencyLogId(provisioned.logId, fn);
+  } finally {
+    if (previous === undefined) {
+      delete process.env[TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY];
+    } else {
+      process.env[TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY] = previous;
+    }
+  }
+}
 
 export interface SequencedTransparencyEntryRow {
   readonly canonicalLeafJson: string;
@@ -33,7 +88,7 @@ export async function sequenceVerifyAllKindsAndLoadEntries(
     signingKey: provisioned.signingKey,
   });
   expect(seqOutcome.quarantinedEvents).toEqual([]);
-  expect(seqOutcome.signResult.status).toBe("signed");
+  expect(["signed", "up_to_date"]).toContain(seqOutcome.signResult.status);
 
   const entries = await db
     .select({
