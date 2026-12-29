@@ -127,6 +127,14 @@ fn rfc8032_and_c2sp_vkey_note_and_cosignature_match_independent_kats() {
     );
     assert_eq!(C2spCheckpointNote::parse(&body).unwrap(), note);
 
+    let log_key_id = c2sp_key_id(KAT_LOG_NAME, C2SP_ED25519_SIG_TYPE, &log_pk);
+    let note_sig = ed25519_sign(&[0x11u8; 32], body.as_bytes());
+    assert_eq!(
+        format_c2sp_note_signature_line(KAT_LOG_NAME, log_key_id, &note_sig).unwrap(),
+        "\u{2014} transparency.tearleads.com/v1/prod \
+         LNPtv9zUrjpqKaQzM4rJDY1GBdBd77WZmNfwF1fbC21xk4TT5l8E6zEbkX95JSEAMByC7rZ96iqXuFzVHZLPe3k7JQc=\n"
+    );
+
     let cosig =
         sign_witness_cosignature_ed25519(KAT_WITNESS_NAME, &[0x22u8; 32], &body, KAT_TS).unwrap();
     assert_eq!(
@@ -222,5 +230,188 @@ fn checkpoint_requires_ml_dsa87_even_when_c2sp_ed25519_is_valid_and_detects_map_
         }
         .validate(),
         KeyingVerificationCode::HashMismatch,
+    );
+}
+
+#[test]
+fn c2sp_note_vkey_and_cosignature_line_parsers_reject_malformed_inputs() {
+    let valid_b64 = "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=";
+    for (bad_note, code) in [
+        // Missing trailing newline.
+        (
+            format!("{KAT_LOG_NAME}\n1\n{valid_b64}"),
+            KeyingVerificationCode::InvalidShape,
+        ),
+        // CRLF line endings.
+        (
+            format!("{KAT_LOG_NAME}\r\n1\r\n{valid_b64}\r\n"),
+            KeyingVerificationCode::InvalidShape,
+        ),
+        // Leading zero in treeSize.
+        (
+            format!("{KAT_LOG_NAME}\n01\n{valid_b64}\n"),
+            KeyingVerificationCode::InvalidShape,
+        ),
+        // Blank line in body.
+        (
+            format!("{KAT_LOG_NAME}\n\n1\n{valid_b64}\n"),
+            KeyingVerificationCode::InvalidShape,
+        ),
+        // Non-canonical base64 (missing padding).
+        (
+            format!("{KAT_LOG_NAME}\n1\nq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s\n"),
+            KeyingVerificationCode::HashMismatch,
+        ),
+        // Unknown extension line.
+        (
+            format!("{KAT_LOG_NAME}\n1\n{valid_b64}\nextra-line foo\n"),
+            KeyingVerificationCode::InvalidShape,
+        ),
+        // Uppercase map-root hex.
+        (
+            format!(
+                "{KAT_LOG_NAME}\n1\n{valid_b64}\nmap-root {}\n",
+                "AB".repeat(32)
+            ),
+            KeyingVerificationCode::HashMismatch,
+        ),
+    ] {
+        assert_refused(C2spCheckpointNote::parse(&bad_note), code);
+    }
+
+    let valid_vkey = format_c2sp_vkey(
+        KAT_LOG_NAME,
+        C2SP_ED25519_SIG_TYPE,
+        &ed25519_public_key_from_seed(&[0x11u8; 32]),
+    )
+    .unwrap();
+    let bad_id_vkey = valid_vkey.replacen("2cd3edbf", "00000000", 1);
+    let mut bad_type_bytes = vec![0x02u8];
+    bad_type_bytes.extend_from_slice(&ed25519_public_key_from_seed(&[0x11u8; 32]));
+    let bad_type_vkey = format!(
+        "{KAT_LOG_NAME}+00000000+{}",
+        crate::keying::base64::encode_canonical_base64(&bad_type_bytes)
+    );
+    for (bad_vkey, code) in [
+        ("no-plus-separator", KeyingVerificationCode::InvalidShape),
+        (
+            "bad name+00000000+AAAA",
+            KeyingVerificationCode::InvalidShape,
+        ),
+        (bad_id_vkey.as_str(), KeyingVerificationCode::HashMismatch),
+        (
+            bad_type_vkey.as_str(),
+            KeyingVerificationCode::InvalidDomain,
+        ),
+    ] {
+        assert_refused(parse_c2sp_vkey(bad_vkey), code);
+    }
+
+    for bad_line in [
+        "missing-em-dash payload\n",
+        "\u{2014} no-space-payload\n",
+        "\u{2014} bad+name AAAA\n",
+        "\u{2014} witness.example/v1 not_base64!!!\n",
+        "\u{2014} witness.example/v1 AAAA\n",
+    ] {
+        assert_refused(
+            parse_c2sp_cosignature_line(bad_line),
+            KeyingVerificationCode::InvalidShape,
+        );
+    }
+}
+
+#[test]
+fn duplicate_witness_public_key_and_cosignature_cap_are_refused() {
+    let fixture = prod_log_fixture();
+    let note_body = C2spCheckpointNote {
+        origin: KAT_LOG_NAME.to_owned(),
+        tree_size: 5,
+        log_root: [0x55u8; 32],
+        map_root: None,
+    }
+    .to_note_body()
+    .unwrap();
+    let shared_seed = [0x61u8; 32];
+    let shared_pk = ed25519_public_key_from_seed(&shared_seed).to_vec();
+    let dup_key_witnesses = vec![
+        PinnedWitnessKey {
+            witness_id: "w-alias-1.tearleads.com/v1".to_owned(),
+            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+            public_key: shared_pk.clone(),
+        },
+        PinnedWitnessKey {
+            witness_id: "w-alias-2.tearleads.com/v1".to_owned(),
+            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+            public_key: shared_pk,
+        },
+    ];
+    let sig_a = sign_witness_cosignature_ed25519(
+        "w-alias-1.tearleads.com/v1",
+        &shared_seed,
+        &note_body,
+        KAT_TS,
+    )
+    .unwrap();
+    let mut sig_b = sig_a.clone();
+    sig_b.witness_id = "w-alias-2.tearleads.com/v1".to_owned();
+
+    assert_refused(
+        verify_witness_quorum(
+            &note_body,
+            &[sig_a.clone(), sig_b],
+            &dup_key_witnesses,
+            2,
+            KAT_TS,
+        ),
+        KeyingVerificationCode::DuplicateEntry,
+    );
+    let mut dup_key_log = fixture.log.clone();
+    dup_key_log.witnesses = dup_key_witnesses;
+    dup_key_log.required_witnesses = 2;
+    dup_key_log.max_colluding_faults = 0;
+    assert_refused(
+        dup_key_log.validate(),
+        KeyingVerificationCode::DuplicateEntry,
+    );
+
+    let too_many: Vec<WitnessCosignature> = (0..=MAX_WITNESS_COSIGNATURES)
+        .map(|_| sig_a.clone())
+        .collect();
+    assert_refused(
+        verify_witness_quorum(&note_body, &too_many, &fixture.log.witnesses, 3, KAT_TS),
+        KeyingVerificationCode::InvalidShape,
+    );
+    let mut over_cap_cp = sign_transparency_checkpoint(
+        UnsignedTransparencyCheckpoint {
+            log_id: KAT_LOG_NAME.to_owned(),
+            tree_size: 5,
+            log_root: hex64('5'),
+            map_root: None,
+            issued_at: "2026-12-28T20:00:00.000Z".to_owned(),
+            log_key_fingerprint: fixture.log.log_key_fingerprint(),
+        },
+        &fixture.log_secret,
+        &[],
+        true,
+        None,
+    )
+    .unwrap();
+    over_cap_cp.witness_cosignatures = vec![sig_a.clone()];
+    let one_json = over_cap_cp.to_canonical_json().unwrap();
+    let cosig_entry = format!(
+        r#"{{"algorithm":"ed25519-cosignature-v1","signature":"{}","timestampUnixSeconds":{},"witnessId":"{}"}}"#,
+        sig_a.signature, sig_a.timestamp_unix_seconds, sig_a.witness_id
+    );
+    let many_json = one_json.replace(
+        &format!("[{cosig_entry}]"),
+        &format!(
+            "[{}]",
+            vec![cosig_entry; MAX_WITNESS_COSIGNATURES + 1].join(",")
+        ),
+    );
+    assert_refused(
+        parse_signed_transparency_checkpoint(&many_json),
+        KeyingVerificationCode::InvalidShape,
     );
 }

@@ -1,7 +1,7 @@
 //! Witness cosignature verification, quorum intersection enforcement
 //! (`2M - N > f`), and per-cosignature timestamp validation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::c2sp::{
     C2spCheckpointNote, ED25519_PUBLIC_KEY_BYTES, ED25519_SECRET_KEY_BYTES,
@@ -16,6 +16,36 @@ use crate::keying::{
     KeyingRefusal, KeyingResult, KeyingVerificationCode, decode_canonical_signature, refuse,
 };
 use crate::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ml_dsa87_sign, ml_dsa87_verify};
+
+/// Hard cap on witness cosignatures accepted on one checkpoint so an untrusted
+/// server cannot force unbounded signature verifications.
+pub const MAX_WITNESS_COSIGNATURES: usize = 64;
+
+/// Validates every pinned witness entry and enforces uniqueness of BOTH
+/// `witness_id` and `(algorithm, public_key)` so one key cannot be pinned
+/// under two witness IDs to double-count a relabeled cosignature.
+pub(super) fn validate_unique_pinned_witnesses(
+    witnesses: &[PinnedWitnessKey],
+) -> KeyingResult<BTreeMap<&str, &PinnedWitnessKey>> {
+    let mut by_id = BTreeMap::new();
+    let mut seen_keys: BTreeSet<(WitnessCosignatureAlgorithm, &[u8])> = BTreeSet::new();
+    for witness in witnesses {
+        witness.validate()?;
+        if by_id.insert(witness.witness_id.as_str(), witness).is_some() {
+            return refuse(
+                KeyingVerificationCode::DuplicateEntry,
+                "pinned witness list contains duplicate witnessId",
+            );
+        }
+        if !seen_keys.insert((witness.algorithm, witness.public_key.as_slice())) {
+            return refuse(
+                KeyingVerificationCode::DuplicateEntry,
+                "pinned witness list reuses a public key across multiple witnessIds",
+            );
+        }
+    }
+    Ok(by_id)
+}
 
 /// A pinned witness public key in a trust manifest or org shard cutover.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,22 +210,19 @@ pub fn verify_witness_quorum(
     now_unix_seconds: u64,
 ) -> KeyingResult<VerifiedWitnessQuorum> {
     let _ = C2spCheckpointNote::parse(note_body)?;
+    if cosignatures.len() > MAX_WITNESS_COSIGNATURES {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "checkpoint exceeds maximum witnessCosignatures cap of 64",
+        );
+    }
     if required_witnesses == 0 || required_witnesses > pinned_witnesses.len() {
         return refuse(
             KeyingVerificationCode::InvalidShape,
             "witness quorum must satisfy 1 <= M <= N",
         );
     }
-    let mut pinned_by_id: BTreeMap<&str, &PinnedWitnessKey> = BTreeMap::new();
-    for witness in pinned_witnesses {
-        witness.validate()?;
-        if pinned_by_id.insert(&witness.witness_id, witness).is_some() {
-            return refuse(
-                KeyingVerificationCode::DuplicateEntry,
-                "pinned witness list contains duplicate witnessId",
-            );
-        }
-    }
+    let pinned_by_id = validate_unique_pinned_witnesses(pinned_witnesses)?;
 
     let max_future_ts = now_unix_seconds.saturating_add(MAX_CLOCK_SKEW_SECONDS);
     let mut accepted: BTreeMap<&str, VerifiedWitnessCosignature> = BTreeMap::new();

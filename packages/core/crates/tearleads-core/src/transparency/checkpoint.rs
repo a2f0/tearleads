@@ -31,7 +31,7 @@ fn key_fingerprint(public_key: &[u8]) -> String {
 }
 
 /// Cryptographic algorithm tag of a witness cosignature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WitnessCosignatureAlgorithm {
     /// Stock external C2SP `tlog-witness` Ed25519 cosignature (`0x04`).
     Ed25519CosignatureV1,
@@ -260,6 +260,12 @@ impl SignedTransparencyCheckpoint {
             return refuse(
                 KeyingVerificationCode::SignatureMismatch,
                 "transparency checkpoint c2spNoteSignature must be canonical base64 of 64 bytes",
+            );
+        }
+        if self.witness_cosignatures.len() > super::witness::MAX_WITNESS_COSIGNATURES {
+            return refuse(
+                KeyingVerificationCode::InvalidShape,
+                "transparency checkpoint exceeds maximum witnessCosignatures cap of 64",
             );
         }
         for cosig in &self.witness_cosignatures {

@@ -57,9 +57,12 @@ inclusion and consistency verification over tree checkpoints, canonical `v1`
 leaf encoding (`root_identity_pop`, `user_device_state_head`,
 `principal_policy_head`, `access_manifest_head`, `document_content_key_bundle`,
 `attachment_binding_event`, `purge_proof`, and reserved
-`document_content_head`), lineage validation, and ML-DSA-87 `root_identity_pop`
-verification (C2SP signed checkpoint and witness cosignature verification land
-in the next Gate 2 slice). Inclusion proofs bind a leaf to a checkpoint root;
+`document_content_head`), lineage validation, ML-DSA-87 `root_identity_pop`
+verification, C2SP `tlog-checkpoint` / dual-signature verification, witness
+cosignature quorum and freshness checks, the bounded `unwitnessed_checkpoints`
+queue, and versioned trust-manifest routing in `tearleads-core` (API log
+publication and client checkpoint persistence/enforcement remain pending under
+Gate 2 and Gate 3). Inclusion proofs bind a leaf to a checkpoint root;
 consistency proofs bind a newer checkpoint to a previous pinned checkpoint. A
 first-contact client with no pinned checkpoint, gossip peer, or witness can
 still be shown a self-consistent split view.

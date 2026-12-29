@@ -90,6 +90,12 @@ fn read_cosignatures(record: &CanonicalObject<'_>) -> KeyingResult<Vec<WitnessCo
             "transparency checkpoint.witnessCosignatures must be an array",
         );
     };
+    if items.len() > super::witness::MAX_WITNESS_COSIGNATURES {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "transparency checkpoint.witnessCosignatures exceeds maximum cap of 64",
+        );
+    }
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let rec = expect_exact_object(item, &COSIGNATURE_KEYS, COSIGNATURE_LABEL)?;

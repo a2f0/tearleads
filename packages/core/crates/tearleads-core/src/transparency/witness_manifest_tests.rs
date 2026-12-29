@@ -297,3 +297,122 @@ fn trust_manifest_routes_global_and_org_shard_leaves_and_blocks_cross_log_replay
         global_log.log_id
     );
 }
+
+#[test]
+fn genesis_anchor_and_manifest_validation_enforce_policy_refusals() {
+    let (genesis_public, genesis_secret) = ml_dsa_pair(0x81);
+    let wit_seed = [0x82u8; 32];
+    let genesis_log = TrustedTransparencyLog {
+        log_id: "transparency.tearleads.com/v1/prod/r2".to_owned(),
+        log_ml_dsa87_public_key: genesis_public,
+        c2sp_ed25519_public_key: None,
+        genesis_anchor: GenesisSnapshotAnchor {
+            tree_size: 12,
+            log_root: hex64('9'),
+            source_checkpoint: Some(SourceCheckpointAnchor {
+                log_id: KAT_LOG_NAME.to_owned(),
+                tree_size: 100,
+                log_root: hex64('8'),
+                break_glass_dr: false,
+            }),
+        },
+        witnesses: vec![PinnedWitnessKey {
+            witness_id: "w-gen.tearleads.com/v1".to_owned(),
+            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+            public_key: ed25519_public_key_from_seed(&wit_seed).to_vec(),
+        }],
+        required_witnesses: 1,
+        max_colluding_faults: 0,
+    };
+    genesis_log.validate().unwrap();
+
+    let sign_at = |size: u64, root: char| {
+        sign_transparency_checkpoint(
+            UnsignedTransparencyCheckpoint {
+                log_id: genesis_log.log_id.clone(),
+                tree_size: size,
+                log_root: hex64(root),
+                map_root: None,
+                issued_at: "2026-12-28T20:00:00.000Z".to_owned(),
+                log_key_fingerprint: genesis_log.log_key_fingerprint(),
+            },
+            &genesis_secret,
+            &[],
+            true,
+            None,
+        )
+        .unwrap()
+    };
+    genesis_log
+        .verify_signed_checkpoint(&sign_at(12, '9'))
+        .unwrap();
+    assert_refused(
+        genesis_log.verify_signed_checkpoint(&sign_at(11, '1')),
+        KeyingVerificationCode::Rollback,
+    );
+    assert_refused(
+        genesis_log.verify_signed_checkpoint(&sign_at(12, 'a')),
+        KeyingVerificationCode::Equivocation,
+    );
+}
+
+#[test]
+fn manifest_validation_enforces_quorum_tier_and_uniqueness_refusals() {
+    let fixture = prod_log_fixture();
+    let mut unsafe_log = fixture.log.clone();
+    unsafe_log.witnesses.truncate(3);
+    unsafe_log.required_witnesses = 2;
+    unsafe_log.max_colluding_faults = 1;
+    let valid_cp = sign_transparency_checkpoint(
+        UnsignedTransparencyCheckpoint {
+            log_id: KAT_LOG_NAME.to_owned(),
+            tree_size: 1,
+            log_root: hex64('1'),
+            map_root: None,
+            issued_at: "2026-12-28T20:00:00.000Z".to_owned(),
+            log_key_fingerprint: unsafe_log.log_key_fingerprint(),
+        },
+        &fixture.log_secret,
+        &[],
+        true,
+        None,
+    )
+    .unwrap();
+    assert_refused(
+        unsafe_log.verify_witnessed_checkpoint(&valid_cp, KAT_TS),
+        KeyingVerificationCode::InvalidShape,
+    );
+
+    let base_manifest = TransparencyTrustManifest {
+        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
+        tier: TransparencyDeploymentTier::Production,
+        global_log: fixture.log.clone(),
+        org_shards: BTreeMap::new(),
+    };
+    let mut rotation_ok = base_manifest.clone();
+    rotation_ok.global_log.log_id = "transparency.tearleads.com/v1/prod/r2".to_owned();
+    rotation_ok.validate().unwrap();
+
+    let mut dup_id = base_manifest.clone();
+    dup_id.global_log.witnesses[1].witness_id = dup_id.global_log.witnesses[0].witness_id.clone();
+    let mut bad_ver = base_manifest.clone();
+    bad_ver.version = 2;
+    let mut prod_f0 = base_manifest.clone();
+    prod_f0.global_log.max_colluding_faults = 0;
+    let mut wrong_tier = base_manifest.clone();
+    wrong_tier.global_log.log_id = "transparency.tearleads.com/v1/staging".to_owned();
+    let mut reused_log_id = base_manifest;
+    reused_log_id
+        .org_shards
+        .insert("org-dup".to_owned(), fixture.log);
+
+    for (invalid, code) in [
+        (dup_id, KeyingVerificationCode::DuplicateEntry),
+        (bad_ver, KeyingVerificationCode::InvalidDomain),
+        (prod_f0, KeyingVerificationCode::InvalidShape),
+        (wrong_tier, KeyingVerificationCode::InvalidShape),
+        (reused_log_id, KeyingVerificationCode::DuplicateEntry),
+    ] {
+        assert_refused(invalid.validate(), code);
+    }
+}

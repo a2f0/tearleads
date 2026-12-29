@@ -17,7 +17,8 @@ use super::frame::{digest_from_hex, rfc6962_empty_tree_hash};
 use super::leaf::{MAX_TRANSPARENCY_SAFE_INT, TransparencyLeaf, TransparencyLeafKind};
 use super::leaf_validate::{validate_hex_digest, validate_key_segment};
 use super::witness::{
-    PinnedWitnessKey, VerifiedWitnessQuorum, validate_quorum_intersection, verify_witness_quorum,
+    PinnedWitnessKey, VerifiedWitnessQuorum, validate_quorum_intersection,
+    validate_unique_pinned_witnesses, verify_witness_quorum,
 };
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
@@ -233,16 +234,7 @@ impl TrustedTransparencyLog {
             self.witnesses.len(),
             self.max_colluding_faults,
         )?;
-        let mut seen_ids = BTreeSet::new();
-        for witness in &self.witnesses {
-            witness.validate()?;
-            if !seen_ids.insert(&witness.witness_id) {
-                return refuse(
-                    KeyingVerificationCode::DuplicateEntry,
-                    "trusted log contains duplicate pinned witnessId",
-                );
-            }
-        }
+        let _ = validate_unique_pinned_witnesses(&self.witnesses)?;
         Ok(())
     }
 
@@ -283,16 +275,18 @@ impl TrustedTransparencyLog {
     }
 
     /// Verifies both the authoritative ML-DSA-87 log signature AND the pinned
-    /// witness quorum (`M-of-N`) at `now_unix_seconds`.
+    /// witness quorum (`M-of-N`) at `now_unix_seconds`, after enforcing this
+    /// log's own trust and quorum intersection (`2M - N > f`) invariants.
     ///
     /// # Errors
     ///
-    /// Refuses if log signature verification or witness quorum verification fails.
+    /// Refuses if log config, log signature, or witness quorum validation fails.
     pub fn verify_witnessed_checkpoint(
         &self,
         checkpoint: &SignedTransparencyCheckpoint,
         now_unix_seconds: u64,
     ) -> KeyingResult<(C2spCheckpointNote, VerifiedWitnessQuorum)> {
+        self.validate()?;
         let note = self.verify_signed_checkpoint(checkpoint)?;
         let note_body = note.to_note_body()?;
         let quorum = verify_witness_quorum(
@@ -336,6 +330,19 @@ impl TransparencyTrustManifest {
             );
         }
         self.global_log.validate()?;
+        let tier_prefix = self.tier.default_global_log_id();
+        let matches_tier = self.global_log.log_id == tier_prefix
+            || self
+                .global_log
+                .log_id
+                .strip_prefix(tier_prefix)
+                .is_some_and(|rest| rest.starts_with('/') && !rest.starts_with("/shards/"));
+        if !matches_tier {
+            return refuse(
+                KeyingVerificationCode::InvalidShape,
+                "global transparency logId does not match the manifest deployment tier",
+            );
+        }
         if self.tier == TransparencyDeploymentTier::Production
             && self.global_log.max_colluding_faults == 0
         {

@@ -116,7 +116,7 @@ pub use verify::{
     verify_consistency_with_scheme, verify_inclusion, verify_inclusion_with_scheme,
 };
 pub use witness::{
-    PinnedWitnessKey, VerifiedWitnessCosignature, VerifiedWitnessQuorum,
+    MAX_WITNESS_COSIGNATURES, PinnedWitnessKey, VerifiedWitnessCosignature, VerifiedWitnessQuorum,
     sign_witness_cosignature_ed25519, sign_witness_cosignature_ml_dsa87,
     validate_quorum_intersection, verify_witness_quorum,
 };
