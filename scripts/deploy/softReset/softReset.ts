@@ -54,6 +54,22 @@ function parseCredentialsIdentity(output: string): Identity {
   };
 }
 
+async function verifyDataAccess(
+  run: ResetRun,
+  before: Awaited<ReturnType<typeof inventory>>,
+  identity: Identity,
+) {
+  await databaseCheck(run, before.connection, "reachable");
+  if (identity.transparencyActiveLogId) {
+    await assertTransparencyLogIdNotReused(
+      run,
+      before.connection,
+      identity.transparencyActiveLogId,
+    );
+  }
+  await emptyBucket(run, before.storage, false);
+}
+
 async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
   const buildCheck = (mode: string, tier: ResetTier = run.tier) =>
     run.exec(
@@ -110,17 +126,7 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
   await run.step("drift-storage", () =>
     savedPlan(run, identity, "storage", "no-op"),
   );
-  await run.step("data-access", async () => {
-    await databaseCheck(run, before.connection, "reachable");
-    if (identity.transparencyActiveLogId) {
-      await assertTransparencyLogIdNotReused(
-        run,
-        before.connection,
-        identity.transparencyActiveLogId,
-      );
-    }
-    await emptyBucket(run, before.storage, false);
-  });
+  await run.step("data-access", () => verifyDataAccess(run, before, identity));
   const postgres = await run.step("plan-destroy-postgres", () =>
     savedPlan(run, identity, "postgres", "delete"),
   );
