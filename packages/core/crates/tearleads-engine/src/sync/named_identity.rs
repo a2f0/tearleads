@@ -69,15 +69,27 @@ impl UnstoredIdentity {
             now_iso,
             ExpectedUserIdentityFingerprints::default(),
         )?;
+        Self::from_verified_pin(organization_id, pin)
+    }
+
+    /// Wraps an already-verified (including root-PoP and transparency-checked)
+    /// [`TrustedUserIdentityPin`] into an in-memory [`UnstoredIdentity`].
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if the pinned public keys are invalid.
+    pub(crate) fn from_verified_pin(
+        organization_id: Option<String>,
+        pin: TrustedUserIdentityPin,
+    ) -> Result<Self, SyncError> {
         let (root_signing_pk, root_recovery_pk) = decode_pin_public_keys(&pin)?;
-        let signers = root_signers(user_id, &root_signing_pk);
+        let signers = root_signers(&pin.user_id, &root_signing_pk);
         Ok(Self {
             organization_id: organization_id.filter(|id| !id.is_empty()),
             signers,
             histories: StringMap::new(),
             bundle_fingerprint: user_identity_bundle_fingerprint(
                 &pin.identity_trust_domain,
-                user_id,
+                &pin.user_id,
                 &root_signing_pk,
                 &root_recovery_pk,
             ),

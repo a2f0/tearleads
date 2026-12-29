@@ -4,27 +4,20 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
-};
+use tearleads_client::repos::identity_pins::{IdentityPinProvenance, TrustedUserIdentityPin};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
-use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::pqc::{
-    ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_kem1024_is_valid_public_key,
-};
+use tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
 
 use super::SyncError;
 use super::crypto::sign_auth_challenge;
 use super::http::{LoginWsTicket, SessionContext, SyncHttpClient};
 use super::recipient_checkpoints::another_identity;
+use super::user_identity_step::UserIdentityReadStep;
 pub use super::user_identity_step::fetch_and_pin_user_identity_for_org;
-use super::user_identity_step::{UserIdentityReadStep, verify_required_root_identity_pop};
+pub(crate) use super::user_identity_step::verify_user_identity_response_with_pop;
 use super::verified_read::run_verified_read;
 use super::{hex_lower, is_sha256_hex};
-
-const ML_DSA_87_SUITE: &str = "ML-DSA-87";
-const ML_KEM_1024_SUITE: &str = "ML-KEM-1024";
 
 /// Optional two-factor proof supplied on `POST /auth/verify`.
 #[derive(Clone, PartialEq, Eq)]
@@ -355,23 +348,9 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut step = UserIdentityReadStep::new(user_id, provenance, expected);
+    let mut step = UserIdentityReadStep::new(user_id, provenance, expected)
+        .with_transparency_manifest(client.transparency_manifest().cloned());
     run_verified_read(&mut step, storage, client, now_iso)
-}
-
-pub(crate) fn verify_and_pin_user_identity_response<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    user_id: &str,
-    resp: &Value,
-    provenance: IdentityPinProvenance,
-    now_iso: &str,
-) -> Result<TrustedUserIdentityPin, SyncError> {
-    let expected = ExpectedUserIdentityFingerprints::default();
-    let pin = verify_user_identity_response_unpinned(
-        api_origin, user_id, resp, provenance, now_iso, expected,
-    )?;
-    Ok(upsert_trusted_user_identity_pin(storage, &pin)?)
 }
 
 pub(crate) fn verify_user_identity_response_unpinned(
@@ -382,63 +361,8 @@ pub(crate) fn verify_user_identity_response_unpinned(
     now_iso: &str,
     expected: ExpectedUserIdentityFingerprints<'_>,
 ) -> Result<TrustedUserIdentityPin, SyncError> {
-    let resp_user_id = req_non_empty_str(resp, "userId")?;
-    if resp_user_id != user_id {
-        return Err(SyncError::Protocol(format!(
-            "user-identity response userId mismatch: expected {user_id}, got {resp_user_id}"
-        )));
-    }
-    let signing_pk_b64 = req_non_empty_str(resp, "signingPublicKey")?;
-    let signing_fp = req_non_empty_str(resp, "signingKeyFingerprint")?;
-    let enc_pk_b64 = req_non_empty_str(resp, "encapsulationPublicKey")?;
-    let enc_fp = req_non_empty_str(resp, "encapsulationKeyFingerprint")?;
-    let signing_pk = decode_canonical_base64(&signing_pk_b64)
-        .ok_or_else(|| SyncError::crypto("user signingPublicKey is not canonical base64"))?;
-    if signing_pk.len() != ML_DSA87_PUBLIC_KEY_BYTES {
-        return Err(SyncError::Crypto(format!(
-            "user signingPublicKey must be {ML_DSA87_PUBLIC_KEY_BYTES} bytes"
-        )));
-    }
-    if hex_lower(&sha256_bytes(&signing_pk)) != signing_fp {
-        return Err(SyncError::crypto(
-            "user signingKeyFingerprint does not match signingPublicKey",
-        ));
-    }
-    let enc_pk = decode_canonical_base64(&enc_pk_b64)
-        .ok_or_else(|| SyncError::crypto("user encapsulationPublicKey is not canonical base64"))?;
-    if enc_pk.len() != ML_KEM1024_PUBLIC_KEY_BYTES || !ml_kem1024_is_valid_public_key(&enc_pk) {
-        return Err(SyncError::crypto(
-            "user encapsulationPublicKey is not a valid ML-KEM-1024 public key",
-        ));
-    }
-    if hex_lower(&sha256_bytes(&enc_pk)) != enc_fp {
-        return Err(SyncError::crypto(
-            "user encapsulationKeyFingerprint does not match encapsulationPublicKey",
-        ));
-    }
-    verify_expected_identity_fingerprints(
-        api_origin,
-        user_id,
-        &signing_pk,
-        &signing_fp,
-        &enc_pk,
-        &enc_fp,
-        expected,
-    )?;
-    verify_required_root_identity_pop(api_origin, user_id, &signing_pk, &enc_pk, resp)?;
-    Ok(TrustedUserIdentityPin {
-        identity_trust_domain: api_origin.to_owned(),
-        user_id: user_id.to_owned(),
-        format_version: 1,
-        signing_suite: ML_DSA_87_SUITE.to_owned(),
-        signing_public_key: signing_pk_b64,
-        signing_key_fingerprint: signing_fp,
-        encapsulation_suite: ML_KEM_1024_SUITE.to_owned(),
-        encapsulation_public_key: enc_pk_b64,
-        encapsulation_key_fingerprint: enc_fp,
-        first_seen_at: now_iso.to_owned(),
-        provenance,
-    })
+    verify_user_identity_response_with_pop(api_origin, user_id, resp, provenance, now_iso, expected)
+        .map(|(pin, _)| pin)
 }
 
 /// Checks optional caller-supplied fingerprint expectations against verified keys.
@@ -484,7 +408,7 @@ pub fn verify_expected_identity_fingerprints(
     Ok(())
 }
 
-fn req_non_empty_str(val: &Value, key: &str) -> Result<String, SyncError> {
+pub(super) fn req_non_empty_str(val: &Value, key: &str) -> Result<String, SyncError> {
     opt_non_empty_str(val, key)
         .ok_or_else(|| SyncError::Protocol(format!("auth response missing string field {key}")))
 }

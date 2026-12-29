@@ -22,7 +22,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use super::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_unpinned};
+use super::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_with_pop};
 use super::device_chain::{SyncUserDeviceChainParams, verify_chain_links};
 use super::device_chain_step::DeviceChainPager;
 use super::executor_peer_warmup::decode_pin_public_keys;
@@ -34,7 +34,12 @@ use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
+use super::transparency_gate::{
+    advance_concurrent_pin_retry, capture_global_transparency_request,
+    enforce_root_identity_transparency_with_commit,
+};
 use super::{SyncError, hex_lower, validate_path_segment};
+use crate::transparency::{CapturedTransparencyPins, TransparencyEnforcementOutcome};
 
 /// What the signed states on a folder's path commit to for one person.
 #[derive(Debug, Default)]
@@ -118,6 +123,8 @@ enum Phase {
     AwaitIdentity {
         user_id: String,
         committed: Commitments,
+        captured_pins: Option<Box<CapturedTransparencyPins>>,
+        concurrent_retries: u8,
     },
     AwaitDevices {
         pin: Box<TrustedUserIdentityPin>,
@@ -162,6 +169,41 @@ impl VouchForSignersStep {
         }
     }
 
+    fn request_identity<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        user_id: String,
+        committed: Commitments,
+        concurrent_retries: u8,
+    ) -> Result<SyncStepProgress<()>, SyncError> {
+        let path = format!("/auth/user-identity/{user_id}");
+        let (captured_pins, req) = if let Some(manifest) =
+            deps.exec.transparency_manifest().cloned()
+        {
+            let (captured, header) = capture_global_transparency_request(deps.storage, &manifest)?;
+            let req = deps.env.build_json_request_with_headers(
+                HttpMethod::Get,
+                &path,
+                None,
+                true,
+                &[header],
+            )?;
+            (Some(Box::new(captured)), req)
+        } else {
+            let req = deps
+                .env
+                .build_json_request(HttpMethod::Get, &path, None, true)?;
+            (None, req)
+        };
+        self.phase = Phase::AwaitIdentity {
+            user_id,
+            committed,
+            captured_pins,
+            concurrent_retries,
+        };
+        Ok(SyncStepProgress::NeedHttp(req))
+    }
+
     pub(super) fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -196,56 +238,24 @@ impl VouchForSignersStep {
                         return Err(SyncError::MissingPurgeProof);
                     }
                     validate_path_segment(&user_id, "userId")?;
-                    let path = format!("/auth/user-identity/{user_id}");
-                    self.phase = Phase::AwaitIdentity { user_id, committed };
-                    return deps
-                        .env
-                        .build_json_request(HttpMethod::Get, &path, None, true)
-                        .map(SyncStepProgress::NeedHttp);
+                    return self.request_identity(deps, user_id, committed, 0);
                 }
-                Phase::AwaitIdentity { user_id, committed } => {
-                    let raw = require_incoming_response(incoming.take(), "purge_signer")?;
-                    let served = decode_step_json_response(raw).map_err(unproven_if_missing)?;
-                    let pin = verify_user_identity_response_unpinned(
-                        deps.env.api_origin,
-                        &user_id,
-                        &served,
-                        IdentityPinProvenance::Observed,
-                        deps.env.now_iso,
-                        ExpectedUserIdentityFingerprints::default(),
-                    )?;
-                    let (signing_pk, recovery_pk) = decode_pin_public_keys(&pin)?;
-                    let identity = user_identity_bundle_fingerprint(
-                        deps.env.api_origin,
-                        &user_id,
-                        &signing_pk,
-                        &recovery_pk,
-                    );
-                    if !committed.identities.is_empty() {
-                        if committed.identities.contains(&identity) {
-                            let _ = upsert_org_observed_identity_pin(
-                                deps.storage,
-                                &self.organization_id,
-                                &pin,
-                            )?;
-                            continue;
-                        }
-                        return Err(made_up());
-                    }
-                    if committed.device_states.is_empty() {
-                        return Err(made_up());
-                    }
-                    let pager = DeviceChainPager::new(&user_id, 0);
-                    let path = pager.path();
-                    self.phase = Phase::AwaitDevices {
-                        pin: Box::new(pin),
+                Phase::AwaitIdentity {
+                    user_id,
+                    committed,
+                    captured_pins,
+                    concurrent_retries,
+                } => {
+                    if let Some(progress) = self.step_await_identity(
+                        deps,
+                        user_id,
                         committed,
-                        pager,
-                    };
-                    return deps
-                        .env
-                        .build_json_request(HttpMethod::Get, &path, None, true)
-                        .map(SyncStepProgress::NeedHttp);
+                        captured_pins.as_deref(),
+                        concurrent_retries,
+                        incoming.take(),
+                    )? {
+                        return Ok(progress);
+                    }
                 }
                 Phase::AwaitDevices {
                     pin,
@@ -260,6 +270,90 @@ impl VouchForSignersStep {
                 }
             }
         }
+    }
+
+    fn step_await_identity<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        user_id: String,
+        committed: Commitments,
+        captured_pins: Option<&CapturedTransparencyPins>,
+        concurrent_retries: u8,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        let raw = require_incoming_response(incoming, "purge_signer")?;
+        let served = decode_step_json_response(raw).map_err(unproven_if_missing)?;
+        let (pin, verified_pop) = verify_user_identity_response_with_pop(
+            deps.env.api_origin,
+            &user_id,
+            &served,
+            IdentityPinProvenance::Observed,
+            deps.env.now_iso,
+            ExpectedUserIdentityFingerprints::default(),
+        )?;
+        let (signing_pk, recovery_pk) = decode_pin_public_keys(&pin)?;
+        let identity = user_identity_bundle_fingerprint(
+            deps.env.api_origin,
+            &user_id,
+            &signing_pk,
+            &recovery_pk,
+        );
+        let will_pin_now =
+            !committed.identities.is_empty() && committed.identities.contains(&identity);
+        if let Some(manifest) = deps.exec.transparency_manifest().cloned() {
+            let captured = captured_pins.ok_or_else(|| {
+                SyncError::protocol("purge signer identity missing captured transparency pins")
+            })?;
+            match enforce_root_identity_transparency_with_commit(
+                deps.storage,
+                &manifest,
+                captured,
+                deps.env.api_origin,
+                Some(&self.organization_id),
+                deps.env.now_iso,
+                &verified_pop,
+                &served,
+                |tx| {
+                    if will_pin_now {
+                        let _ = upsert_org_observed_identity_pin(tx, &self.organization_id, &pin)?;
+                    }
+                    Ok(())
+                },
+            )? {
+                TransparencyEnforcementOutcome::Committed { .. } => {
+                    if will_pin_now {
+                        return Ok(None);
+                    }
+                }
+                TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids } => {
+                    let mut retries = concurrent_retries;
+                    advance_concurrent_pin_retry(
+                        "auth.user_identity",
+                        &mut retries,
+                        &moved_log_ids,
+                    )?;
+                    return self
+                        .request_identity(deps, user_id, committed, retries)
+                        .map(Some);
+                }
+            }
+        } else if will_pin_now {
+            let _ = upsert_org_observed_identity_pin(deps.storage, &self.organization_id, &pin)?;
+            return Ok(None);
+        }
+        if !committed.identities.is_empty() || committed.device_states.is_empty() {
+            return Err(made_up());
+        }
+        let pager = DeviceChainPager::new(&user_id, 0);
+        let path = pager.path();
+        self.phase = Phase::AwaitDevices {
+            pin: Box::new(pin),
+            committed,
+            pager,
+        };
+        deps.env
+            .build_json_request(HttpMethod::Get, &path, None, true)
+            .map(|req| Some(SyncStepProgress::NeedHttp(req)))
     }
 
     fn step_await_devices<P: StepPorts>(

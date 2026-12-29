@@ -10,13 +10,21 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::head::{ChainHistory, HistoryDevice, HistoryKeyEpoch};
 use tearleads_core::keying::device::progress::{ChainAdvance, UserDeviceChain};
 
-use super::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_unpinned};
+use super::auth::{
+    ExpectedUserIdentityFingerprints, verify_user_identity_response_unpinned,
+    verify_user_identity_response_with_pop,
+};
 use super::device_chain::{
     SyncUserDeviceChainParams, apply_advance_to_chain, fetch_device_chain_pages,
     verify_chain_extends_checkpoint, verify_chain_links,
 };
 use super::http::SyncHttpClient;
+use super::transparency_gate::{
+    advance_concurrent_pin_retry, capture_global_transparency_request,
+    enforce_root_identity_transparency_with_commit,
+};
 use super::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
+use crate::transparency::TransparencyEnforcementOutcome;
 
 /// Staged verified user device chain together with its full genesis-to-head
 /// [`ChainHistory`] and [`ChainAdvance`].
@@ -79,11 +87,15 @@ pub fn chain_history_from_genesis(
 }
 
 /// Fetches and validates `GET /auth/user-identity/{userId}` without writing
-/// `trusted_user_identity_pins`. Returns `Ok(None)` on HTTP 404.
+/// `trusted_user_identity_pins`. Enforces transparency inclusion, consistency,
+/// witness freshness, and monotonic log pins when `client` has a configured
+/// trust manifest. Returns `Ok(None)` on HTTP 404.
 ///
 /// # Errors
-/// Returns [`SyncError`] on non-404 HTTP error or cryptographic validation failure.
-pub fn fetch_user_identity_unpinned<H, K>(
+/// Returns [`SyncError`] on non-404 HTTP error, cryptographic validation
+/// failure, or transparency proof refusal/violation/freshness expiry.
+pub fn fetch_user_identity_unpinned<S, H, K>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     user_id: &str,
     provenance: IdentityPinProvenance,
@@ -91,25 +103,61 @@ pub fn fetch_user_identity_unpinned<H, K>(
     expected: ExpectedUserIdentityFingerprints<'_>,
 ) -> Result<Option<TrustedUserIdentityPin>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
     validate_path_segment(user_id, "userId")?;
     let path = format!("/auth/user-identity/{user_id}");
-    let resp = match client.get_json(&path, true) {
-        Ok(val) => val,
-        Err(SyncError::HttpStatus(http)) if http.status == 404 => return Ok(None),
-        Err(err) => return Err(err),
+    let Some(manifest) = client.transparency_manifest().cloned() else {
+        let resp = match client.get_json(&path, true) {
+            Ok(val) => val,
+            Err(SyncError::HttpStatus(http)) if http.status == 404 => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        let pin = verify_user_identity_response_unpinned(
+            client.api_origin(),
+            user_id,
+            &resp,
+            provenance,
+            now_iso,
+            expected,
+        )?;
+        return Ok(Some(pin));
     };
-    let pin = verify_user_identity_response_unpinned(
-        client.api_origin(),
-        user_id,
-        &resp,
-        provenance,
-        now_iso,
-        expected,
-    )?;
-    Ok(Some(pin))
+    let mut retries = 0u8;
+    loop {
+        let (captured, header) = capture_global_transparency_request(storage, &manifest)?;
+        let resp = match client.get_json_with_headers(&path, true, &[header]) {
+            Ok(val) => val,
+            Err(SyncError::HttpStatus(http)) if http.status == 404 => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        let (pin, verified_pop) = verify_user_identity_response_with_pop(
+            client.api_origin(),
+            user_id,
+            &resp,
+            provenance,
+            now_iso,
+            expected,
+        )?;
+        match enforce_root_identity_transparency_with_commit(
+            storage,
+            &manifest,
+            &captured,
+            client.api_origin(),
+            None,
+            now_iso,
+            &verified_pop,
+            &resp,
+            |_tx| Ok(()),
+        )? {
+            TransparencyEnforcementOutcome::Committed { .. } => return Ok(Some(pin)),
+            TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids } => {
+                advance_concurrent_pin_retry("auth.user_identity", &mut retries, &moved_log_ids)?;
+            }
+        }
+    }
 }
 
 /// Fetches and cryptographically verifies a user's device chain from genesis

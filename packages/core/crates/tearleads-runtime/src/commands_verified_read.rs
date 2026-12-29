@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::ports::{HttpHeader, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
@@ -26,9 +26,10 @@ use crate::commands_remote::RemoteTapeRawOutput;
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_org::OrgWorkflowSpec;
 use crate::commands_remote_org_identity::{
-    encode_imported_user, prepare_import_verified_user, prepare_load_policy_history_page,
+    VerifiedReadResult, encode_imported_user, prepare_import_verified_user,
+    prepare_load_policy_history_page, record_verified_read_incident,
 };
-use crate::commands_verified_device_read::{encode_device_list, prepare_device_list};
+use crate::commands_verified_device_read::prepare_device_list;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
 use crate::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
@@ -52,7 +53,7 @@ pub(crate) enum PreparedRead {
     /// rows change; then the read fetches the identity and raises it at the end.
     RaisePin {
         pin: Box<TrustedUserIdentityPin>,
-        fetch: UserIdentityReadStep,
+        fetch: Box<UserIdentityReadStep>,
     },
     /// By asking the server through the parallel policy-history driver.
     PolicyHistoryPage(Box<PolicyHistoryPageReadStep>),
@@ -62,7 +63,7 @@ pub(crate) enum PreparedRead {
 
 /// One read and its position in it.
 pub(crate) enum VerifiedRead {
-    UserIdentity(UserIdentityReadStep),
+    UserIdentity(Box<UserIdentityReadStep>),
     DeviceList(Box<DeviceListReadStep<'static, PureRustBulkCrypto>>),
 }
 
@@ -205,22 +206,26 @@ impl WasmSyncRuntime {
             Err(err) => return finish_now(Err(err)),
         };
         let mut effects = Vec::new();
-        if let Err(err) = self.start_initial_admin_get(
-            now_ms,
-            &path,
-            |workflow_id| {
-                RemoteWorkflowOpState::VerifiedRead(Box::new(VerifiedReadOpState {
+        let headers = workflow.read.request_headers();
+        let request = match self.capture_verified_read_get(now_ms, &path, &headers) {
+            Ok(request) => request,
+            Err(err) => return finish_now(Err(err)),
+        };
+        let workflow_id = self.driver.alloc_request_id();
+        self.start_foreground_http(
+            PendingHttpOp::RemoteWorkflow(Box::new(RemoteWorkflowOpState::VerifiedRead(Box::new(
+                VerifiedReadOpState {
                     workflow_id,
                     request_id: workflow_id,
                     workflow,
-                    path: path.clone(),
+                    path,
                     preparation_attempts: 1,
-                }))
-            },
+                },
+            )))),
+            request,
+            now_ms,
             &mut effects,
-        )? {
-            return finish_now(Err(err));
-        }
+        )?;
         Ok((effects, None))
     }
 
@@ -258,10 +263,36 @@ impl WasmSyncRuntime {
                 OrgWorkflowSpec::LoadPolicyHistoryPage(read) => Ok(
                     prepare_load_policy_history_page(self.executor.as_ref(), *read, now_ms),
                 ),
-                spec => prepare_import_verified_user(&mut storage, api_origin, &spec),
+                spec => prepare_import_verified_user(
+                    &mut storage,
+                    api_origin,
+                    &spec,
+                    self.executor
+                        .as_ref()
+                        .and_then(DefaultSyncLaneExecutor::transparency_manifest)
+                        .cloned(),
+                ),
             },
             VerifiedReadRequest::Auth(spec) => prepare_device_list(&mut storage, api_origin, *spec),
         }
+    }
+
+    fn capture_verified_read_get(
+        &self,
+        now_ms: u64,
+        path: &str,
+        headers: &[HttpHeader],
+    ) -> Result<HttpRequest, SyncError> {
+        let clock = FixedClock(now_ms);
+        let mut http = StepHttpPort::capture();
+        let mut client = self.build_step_sync_client(&mut http, &clock)?;
+        let res = client.get_json_with_headers(path, true, headers);
+        drop(client);
+        http.take_captured().ok_or_else(|| {
+            res.err().unwrap_or_else(|| {
+                SyncError::Protocol("failed to capture verified-read GET HTTP request".to_owned())
+            })
+        })
     }
 
     pub(crate) fn replay_admin_get(
@@ -320,7 +351,8 @@ impl WasmSyncRuntime {
         mut st: VerifiedReadOpState,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
-        match self.capture_admin_get(host.now_ms(), &st.path) {
+        let headers = st.workflow.read.request_headers();
+        match self.capture_verified_read_get(host.now_ms(), &st.path, &headers) {
             Ok(request) => {
                 st.request_id = self.driver.alloc_request_id();
                 self.schedule_remote_http(
@@ -347,9 +379,13 @@ impl WasmSyncRuntime {
         let api_origin = self.engine.config().api_origin.clone();
         let mut storage = HostStoragePort::new(host);
         let answered = body.is_some();
-        let progress = run_in_commit_savepoint(&mut storage, |tx| {
-            st.read.step(tx, &api_origin, &st.now_iso, body)
-        });
+        let progress = if st.read.manages_own_savepoint() {
+            st.read.step(&mut storage, &api_origin, &st.now_iso, body)
+        } else {
+            run_in_commit_savepoint(&mut storage, |tx| {
+                st.read.step(tx, &api_origin, &st.now_iso, body)
+            })
+        };
         if answered && progress.is_ok() {
             // Even a step that asks for more may have checked a device chain.
             self.note_trust_commit();
@@ -376,7 +412,13 @@ impl WasmSyncRuntime {
                     VerifiedRead::UserIdentity(_) => None,
                 };
                 let refusal = false_history.as_ref().unwrap_or(&err);
-                record_read_incident(&mut storage, &api_origin, st, refusal);
+                record_verified_read_incident(
+                    &mut storage,
+                    &api_origin,
+                    st.names.operation,
+                    &st.now_iso,
+                    refusal,
+                );
                 Err(err)
             }
         }
@@ -401,40 +443,21 @@ impl WasmSyncRuntime {
     }
 }
 
-fn record_read_incident<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    api_origin: &str,
-    st: &VerifiedReadWorkflow,
-    err: &SyncError,
-) {
-    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        st.names.operation,
-        "principal",
-        None,
-        None,
-        err,
-        &st.now_iso,
-    );
-}
-
-/// Verified result of a finished read.
-enum VerifiedReadResult {
-    UserIdentity(Box<TrustedUserIdentityPin>),
-    DeviceList(Vec<tearleads_engine::auth::device_management::UserDeviceSummary>),
-}
-
-impl VerifiedReadResult {
-    fn encode(self) -> Result<ReadOutput, SyncError> {
-        Ok(match self {
-            Self::UserIdentity(pin) => encode_imported_user(&pin)?,
-            Self::DeviceList(devices) => (encode_device_list(devices), Vec::new()),
-        })
-    }
-}
-
 impl VerifiedRead {
+    fn request_headers(&self) -> Vec<HttpHeader> {
+        match self {
+            Self::UserIdentity(step) => step.request_headers(),
+            Self::DeviceList(step) => step.request_headers(),
+        }
+    }
+
+    fn manages_own_savepoint(&self) -> bool {
+        match self {
+            Self::UserIdentity(step) => step.manages_own_savepoint(),
+            Self::DeviceList(step) => step.manages_own_savepoint(),
+        }
+    }
+
     fn step<H: EngineHostCallbacks>(
         &mut self,
         storage: &mut HostStoragePort<'_, H>,

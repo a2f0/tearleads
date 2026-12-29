@@ -6,7 +6,7 @@
 //! same step over a blocking client.
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpHeader, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
@@ -44,6 +44,20 @@ pub trait VerifiedReadStep {
         now_iso: &str,
         incoming: Option<Result<Value, SyncError>>,
     ) -> Result<VerifiedReadProgress<Self::Output>, SyncError>;
+
+    /// Extra protocol headers to send with the next `VerifiedReadProgress::Get`
+    /// request (for example `X-Tearleads-Known-Checkpoints`).
+    fn request_headers(&self) -> Vec<HttpHeader> {
+        Vec::new()
+    }
+
+    /// Whether this step owns its own atomic SQLite savepoint boundary (for
+    /// example via `enforce_transparency_proof_with_commit`, which must run
+    /// outside an outer savepoint so security incidents and monotonic pins
+    /// survive caller rollback).
+    fn manages_own_savepoint(&self) -> bool {
+        false
+    }
 }
 
 /// Takes the response a step waited for.
@@ -78,7 +92,7 @@ where
     run_verified_read_loop(storage, client, &mut |tx, origin, incoming| match step
         .step(tx, origin, now_iso, incoming)?
     {
-        VerifiedReadProgress::Get(path) => Ok(Some(path)),
+        VerifiedReadProgress::Get(path) => Ok(Some((path, step.request_headers()))),
         VerifiedReadProgress::Done(val) => {
             output = Some(val);
             Ok(None)
@@ -87,7 +101,11 @@ where
     output.ok_or_else(|| SyncError::protocol("verified read exited without output"))
 }
 
-type VerifiedReadStepFn<'a, S> = dyn FnMut(&mut S, &str, Option<Result<Value, SyncError>>) -> Result<Option<String>, SyncError>
+type VerifiedReadStepFn<'a, S> = dyn FnMut(
+        &mut S,
+        &str,
+        Option<Result<Value, SyncError>>,
+    ) -> Result<Option<(String, Vec<HttpHeader>)>, SyncError>
     + 'a;
 
 #[inline(never)]
@@ -105,7 +123,9 @@ where
     let mut incoming = None;
     loop {
         match step(storage, &api_origin, incoming.take())? {
-            Some(path) => incoming = Some(client.get_json(&path, true)),
+            Some((path, headers)) => {
+                incoming = Some(client.get_json_with_headers(&path, true, &headers));
+            }
             None => return Ok(()),
         }
     }

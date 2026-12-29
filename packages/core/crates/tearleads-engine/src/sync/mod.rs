@@ -436,6 +436,9 @@ pub mod step_self_keys;
 mod step_self_keys_tests;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
+/// Online Gate 3 transparency pin capture, `X-Tearleads-Known-Checkpoints`, and
+/// atomic proof-enforcement gate shared by sync/auth workflows.
+pub mod transparency_gate;
 #[cfg(test)]
 pub(crate) mod unread_people_tests;
 #[cfg(test)]

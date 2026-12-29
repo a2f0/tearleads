@@ -153,7 +153,7 @@
     "packages/core/crates/tearleads-engine/src/editing": 549,
     "packages/core/crates/tearleads-engine/src/keyring": 161,
     "packages/core/crates/tearleads-engine/src/seed": 2775,
-    "packages/core/crates/tearleads-engine/src/sync": 4972,
+    "packages/core/crates/tearleads-engine/src/sync": 4958,
     "packages/core/crates/tearleads-engine/src/sync/attachments": 353,
     "packages/core/crates/tearleads-engine/src/sync/mutations": 1131,
     "packages/core/crates/tearleads-fuzz/src": 210,

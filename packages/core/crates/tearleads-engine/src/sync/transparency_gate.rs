@@ -1,0 +1,260 @@
+//! Shared online Gate 3 transparency transport and enforcement gate for
+//! `tearleads-engine` sync workflows (`#3771`).
+//!
+//! Captures durable `transparency_log_pins` before an online request, encodes
+//! canonical `X-Tearleads-Known-Checkpoints`, parses the server's unified
+//! `transparencyProof` response envelope, and runs atomic
+//! [`enforce_transparency_proof_with_commit`] so caller SQLite state and dual
+//! log pins advance in one savepoint (or roll back together while retaining
+//! durable security incidents / monotonic anti-rollback pins).
+
+use serde_json::Value;
+use tearleads_client::ports::{HttpHeader, StoragePort};
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::transparency::{
+    TransparencyLeaf, TransparencyProofEnvelope, TransparencyTrustManifest,
+    TransparencyVerificationPolicy, VerifiedRootIdentityPop, encode_known_checkpoints_json,
+    parse_transparency_proof_envelope,
+};
+
+use super::containers_types::parse_iso8601_utc_nanos;
+use super::{SyncError, artifact_from_json};
+use crate::transparency::{
+    CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
+    TransparencyEnforcementOutcome, TransparencyLogScope, capture_expected_transparency_pins,
+    enforce_transparency_proof_with_commit,
+};
+
+/// Canonical HTTP request header carrying client-known transparency checkpoints.
+pub const KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER: &str = "X-Tearleads-Known-Checkpoints";
+
+/// Maximum automatic recapture-and-retry attempts when a concurrent local
+/// request advances a durable transparency pin while an HTTP request was in
+/// flight (without any detected rollback or equivocation).
+pub const MAX_TRANSPARENCY_CONCURRENT_RETRIES: u8 = 2;
+
+/// Captures durable `transparency_log_pins` for `scopes` and builds the
+/// corresponding `X-Tearleads-Known-Checkpoints` HTTP header.
+///
+/// # Errors
+/// Returns [`SyncError`] on invalid trust manifest, storage error, or header
+/// encoding failure.
+pub fn capture_transparency_request<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    manifest: &TransparencyTrustManifest,
+    scopes: &[TransparencyLogScope],
+) -> Result<(CapturedTransparencyPins, HttpHeader), SyncError> {
+    let captured = capture_expected_transparency_pins(storage, manifest, scopes)
+        .map_err(TransparencyEnforcementError::into_sync_error)?;
+    let header = build_known_checkpoints_header(&captured)?;
+    Ok((captured, header))
+}
+
+/// Captures the global transparency log pin (used by global user-scoped
+/// endpoints such as `GET /auth/user-identity/:userId`) and builds its
+/// outbound `X-Tearleads-Known-Checkpoints` header.
+///
+/// # Errors
+/// Returns [`SyncError`] on invalid trust manifest, storage error, or encoding
+/// failure.
+pub fn capture_global_transparency_request<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    manifest: &TransparencyTrustManifest,
+) -> Result<(CapturedTransparencyPins, HttpHeader), SyncError> {
+    capture_transparency_request(storage, manifest, &[TransparencyLogScope::Global])
+}
+
+/// Encodes `captured` pins into the canonical `X-Tearleads-Known-Checkpoints`
+/// HTTP request header.
+///
+/// # Errors
+/// Returns [`SyncError`] if encoding fails.
+pub fn build_known_checkpoints_header(
+    captured: &CapturedTransparencyPins,
+) -> Result<HttpHeader, SyncError> {
+    let value = encode_known_checkpoints_json(captured.known_checkpoints())
+        .map_err(|refusal| SyncError::TransparencyProofRefused(Box::new(refusal)))?;
+    Ok(HttpHeader {
+        name: KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER.to_owned(),
+        value,
+    })
+}
+
+/// Parses and validates the required `transparencyProof` JSON object on an
+/// online API response. Fails closed when missing, `null`, or malformed.
+///
+/// # Errors
+/// Returns [`SyncError::TransparencyProofRefused`] on missing or invalid
+/// `transparencyProof`.
+pub fn parse_response_transparency_proof(
+    resp: &Value,
+    operation: &str,
+) -> Result<TransparencyProofEnvelope, SyncError> {
+    let Some(proof_val) = resp.get("transparencyProof") else {
+        return Err(SyncError::TransparencyProofRefused(Box::new(
+            KeyingRefusal::verification(
+                KeyingVerificationCode::MissingDependency,
+                format!("{operation} response missing required transparencyProof"),
+            ),
+        )));
+    };
+    if !proof_val.is_object() {
+        return Err(SyncError::TransparencyProofRefused(Box::new(
+            KeyingRefusal::verification(
+                KeyingVerificationCode::InvalidShape,
+                format!("{operation} transparencyProof must be a JSON object"),
+            ),
+        )));
+    }
+    let canonical = artifact_from_json(proof_val)?;
+    parse_transparency_proof_envelope(&canonical.json)
+        .map_err(|refusal| SyncError::TransparencyProofRefused(Box::new(refusal)))
+}
+
+/// Parses a UTC ISO-8601 timestamp into Unix epoch seconds for witness
+/// freshness validation.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if `now_iso` is not a valid non-negative
+/// UTC ISO-8601 timestamp.
+pub fn parse_now_unix_seconds(now_iso: &str) -> Result<u64, SyncError> {
+    let (secs, _nanos) = parse_iso8601_utc_nanos(now_iso).ok_or_else(|| {
+        SyncError::Protocol(format!(
+            "invalid UTC ISO-8601 timestamp for transparency freshness: {now_iso}"
+        ))
+    })?;
+    u64::try_from(secs).map_err(|_| {
+        SyncError::Protocol(format!(
+            "pre-epoch timestamp for transparency freshness: {now_iso}"
+        ))
+    })
+}
+
+/// Audit metadata attached to durable security incidents recorded during online
+/// response transparency verification.
+#[derive(Debug, Clone, Copy)]
+pub struct TransparencyAuditScope<'a> {
+    /// Canonical trust domain URL (e.g. `api_origin`).
+    pub trust_domain: Option<&'a str>,
+    /// Operation tag (e.g. `"auth.user_identity"`).
+    pub operation: &'a str,
+    /// Optional organization scope.
+    pub organization_id: Option<&'a str>,
+    /// Canonical UTC ISO-8601 timestamp for `updated_at` and incidents.
+    pub now_iso: &'a str,
+}
+
+/// Parses `resp["transparencyProof"]` and runs atomic
+/// [`enforce_transparency_proof_with_commit`], executing `on_verified` inside
+/// the same SQLite savepoint as dual-pin CAS advancement.
+///
+/// Must be called outside any enclosing SQLite transaction or outer savepoint.
+///
+/// # Errors
+/// Returns [`SyncError`] on missing/invalid proof, cryptographic/consistency
+/// refusal, rollback/equivocation (`TransparencySecurityViolation`), expired
+/// witness freshness (`TransparencyWitnessFreshnessExpired`), or commit error.
+#[allow(clippy::too_many_arguments)]
+pub fn enforce_response_transparency_with_commit<S, T, F>(
+    storage: &mut S,
+    manifest: &TransparencyTrustManifest,
+    captured: &CapturedTransparencyPins,
+    required_leaves: &[TransparencyLeaf],
+    required_log_ids: &[&str],
+    policy: TransparencyVerificationPolicy,
+    audit: TransparencyAuditScope<'_>,
+    resp: &Value,
+    on_verified: F,
+) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    F: FnOnce(&mut S) -> Result<T, SyncError>,
+{
+    let envelope = parse_response_transparency_proof(resp, audit.operation)?;
+    let now_unix_seconds = parse_now_unix_seconds(audit.now_iso)?;
+    let ctx = TransparencyEnforcementContext {
+        manifest,
+        captured,
+        envelope: &envelope,
+        required_leaves,
+        required_log_ids,
+        policy,
+        trust_domain: audit.trust_domain,
+        operation: audit.operation,
+        organization_id: audit.organization_id,
+        now_unix_seconds,
+        now_iso: audit.now_iso,
+    };
+    enforce_transparency_proof_with_commit(storage, &ctx, |tx, _verified| on_verified(tx))
+        .map_err(TransparencyEnforcementError::into_sync_error)
+}
+
+/// Convenience helper for enforcing a verified `root_identity_pop` leaf from
+/// `GET /auth/user-identity/:userId` atomically with `on_verified`.
+///
+/// # Errors
+/// Returns [`SyncError`] on missing/forged/rolled-back/expired proof or
+/// storage failure.
+#[allow(clippy::too_many_arguments)]
+pub fn enforce_root_identity_transparency_with_commit<S, T, F>(
+    storage: &mut S,
+    manifest: &TransparencyTrustManifest,
+    captured: &CapturedTransparencyPins,
+    api_origin: &str,
+    organization_id: Option<&str>,
+    now_iso: &str,
+    verified_pop: &VerifiedRootIdentityPop,
+    resp: &Value,
+    on_verified: F,
+) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    F: FnOnce(&mut S) -> Result<T, SyncError>,
+{
+    let leaf = verified_pop.to_transparency_leaf();
+    let audit = TransparencyAuditScope {
+        trust_domain: Some(api_origin),
+        operation: "auth.user_identity",
+        organization_id,
+        now_iso,
+    };
+    enforce_response_transparency_with_commit(
+        storage,
+        manifest,
+        captured,
+        &[leaf],
+        &[],
+        TransparencyVerificationPolicy::default(),
+        audit,
+        resp,
+        on_verified,
+    )
+}
+
+/// Checks and increments `retries` after a concurrent pin advance, returning an
+/// error once [`MAX_TRANSPARENCY_CONCURRENT_RETRIES`] is exhausted.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] when `retries` has reached the retry cap.
+pub fn advance_concurrent_pin_retry(
+    operation: &str,
+    retries: &mut u8,
+    moved_log_ids: &[String],
+) -> Result<(), SyncError> {
+    if *retries >= MAX_TRANSPARENCY_CONCURRENT_RETRIES {
+        return Err(SyncError::Protocol(format!(
+            "{operation} exhausted transparency concurrent pin retries for logs [{}]",
+            moved_log_ids.join(", ")
+        )));
+    }
+    *retries += 1;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "transparency_gate_tests.rs"]
+mod transparency_gate_tests;
+
+#[cfg(test)]
+#[path = "transparency_gate_step_tests.rs"]
+mod transparency_gate_step_tests;

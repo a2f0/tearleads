@@ -8,17 +8,18 @@ use serde_json::Value;
 use tearleads_client::ports::{
     ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse,
 };
+use tearleads_core::transparency::TransparencyTrustManifest;
 
 use super::SyncError;
+use super::error::classify_http_error;
 pub use super::error::find_header;
-use super::error::{classify_http_error, parse_json_response_body};
-use super::http_preparation::{is_prep_pending, prep_retry_delay_ms};
 pub use super::http_session::{LoginWsTicket, SessionContext};
 pub use super::origin::canonical_auth_origin;
 use super::people_with_newer_keys::SpentOnKeys;
-use json_body::parse_json_body;
 
 // sync/mod.rs has no line left.
+#[path = "http_send.rs"]
+mod http_send;
 #[path = "json_body.rs"]
 pub(super) mod json_body;
 
@@ -27,25 +28,6 @@ pub const API_VERSION_HEADER: &str = "x-tearleads-api-version";
 
 /// Default maximum attempts when the server returns `202 principal_history_preparation_pending`.
 pub const DEFAULT_MAX_PREPARATION_ATTEMPTS: u32 = 8;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PrepAttemptState {
-    Initial,
-    AfterPreparation { attempt: u32 },
-}
-
-impl PrepAttemptState {
-    const fn attempt(self) -> u32 {
-        match self {
-            Self::Initial => 1,
-            Self::AfterPreparation { attempt } => attempt,
-        }
-    }
-
-    const fn saw_preparation(self) -> bool {
-        matches!(self, Self::AfterPreparation { .. })
-    }
-}
 
 /// Target-neutral HTTP transport client over [`HttpPort`] and [`ClockPort`].
 pub struct SyncHttpClient<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> {
@@ -57,6 +39,7 @@ pub struct SyncHttpClient<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> {
     requests_sent: usize,
     /// What the write that this client was made for has sent for the keys of its folders.
     pub(super) spent_on_keys: SpentOnKeys,
+    transparency_manifest: Option<TransparencyTrustManifest>,
     max_preparation_attempts: u32,
     preparation_wait: Option<Box<dyn FnMut(u64)>>,
 }
@@ -89,9 +72,21 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             last_api_version: None,
             requests_sent: 0,
             spent_on_keys: SpentOnKeys::default(),
+            transparency_manifest: None,
             max_preparation_attempts: DEFAULT_MAX_PREPARATION_ATTEMPTS,
             preparation_wait: None,
         })
+    }
+
+    /// Configures the transparency trust manifest enforced on online sync/auth reads.
+    pub fn set_transparency_manifest(&mut self, manifest: Option<TransparencyTrustManifest>) {
+        self.transparency_manifest = manifest;
+    }
+
+    /// Returns the configured transparency trust manifest, if online enforcement is enabled.
+    #[must_use]
+    pub const fn transparency_manifest(&self) -> Option<&TransparencyTrustManifest> {
+        self.transparency_manifest.as_ref()
     }
 
     /// Canonical `scheme://host[:port]` origin this client is bound to.
@@ -191,7 +186,27 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         path_and_query: &str,
         authenticated: bool,
     ) -> Result<Value, SyncError> {
-        self.send_json_with_prep_retry(HttpMethod::Get, path_and_query, None, authenticated)
+        self.send_json_with_headers(HttpMethod::Get, path_and_query, None, authenticated, &[])
+    }
+
+    /// Sends a JSON `GET` request with additional protocol headers (such as
+    /// `X-Tearleads-Known-Checkpoints`).
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on transport, HTTP error status, or invalid JSON.
+    pub fn get_json_with_headers(
+        &mut self,
+        path_and_query: &str,
+        authenticated: bool,
+        extra_headers: &[HttpHeader],
+    ) -> Result<Value, SyncError> {
+        self.send_json_with_headers(
+            HttpMethod::Get,
+            path_and_query,
+            None,
+            authenticated,
+            extra_headers,
+        )
     }
 
     /// Sends a JSON `POST` request to `path_and_query`.
@@ -204,7 +219,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         body: Option<&Value>,
         authenticated: bool,
     ) -> Result<Value, SyncError> {
-        self.send_json_with_prep_retry(HttpMethod::Post, path_and_query, body, authenticated)
+        self.send_json_with_headers(HttpMethod::Post, path_and_query, body, authenticated, &[])
     }
 
     /// Sends a JSON `PUT` request to `path_and_query`.
@@ -217,7 +232,13 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         body: &Value,
         authenticated: bool,
     ) -> Result<Value, SyncError> {
-        self.send_json_with_prep_retry(HttpMethod::Put, path_and_query, Some(body), authenticated)
+        self.send_json_with_headers(
+            HttpMethod::Put,
+            path_and_query,
+            Some(body),
+            authenticated,
+            &[],
+        )
     }
 
     /// Sends a JSON `DELETE` request to `path_and_query`.
@@ -229,7 +250,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         path_and_query: &str,
         authenticated: bool,
     ) -> Result<Value, SyncError> {
-        self.send_json_with_prep_retry(HttpMethod::Delete, path_and_query, None, authenticated)
+        self.send_json_with_headers(HttpMethod::Delete, path_and_query, None, authenticated, &[])
     }
 
     /// Sends raw bytes via `PUT` to an absolute `http(s)` URL (such as a signed
@@ -276,18 +297,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         url_or_path: &str,
         authenticated: bool,
     ) -> Result<HttpResponse, SyncError> {
-        let trimmed = url_or_path.trim();
-        let url = if is_absolute_url(trimmed) {
-            let target_origin = canonical_auth_origin(trimmed)?;
-            if authenticated && target_origin != self.api_origin {
-                return Err(SyncError::Protocol(format!(
-                    "refusing to send Bearer credentials to cross-origin URL ({target_origin})"
-                )));
-            }
-            trimmed.to_owned()
-        } else {
-            self.build_url(trimmed)
-        };
+        let url = resolve_raw_get_url(&self.api_origin, url_or_path, authenticated)?;
         let mut headers = Vec::new();
         if authenticated {
             headers.push(self.bearer_header()?);
@@ -318,146 +328,8 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         });
     }
 
-    pub(super) fn send_step_http_request(
-        &mut self,
-        request: &HttpRequest,
-    ) -> Result<Result<HttpResponse, tearleads_client::ports::PortError>, SyncError> {
-        let mut prep_state = PrepAttemptState::Initial;
-        loop {
-            self.requests_sent += 1;
-            let resp = match self.http.send(request) {
-                Ok(resp) => resp,
-                Err(err) => return Ok(Err(err)),
-            };
-            self.record_api_version(&resp);
-            if resp.status == 202
-                && let Ok(parsed) = parse_json_body(&resp.body)
-                && is_prep_pending(&parsed)
-            {
-                let attempt = prep_state.attempt();
-                let delay_ms = prep_retry_delay_ms(&resp.headers, attempt);
-                if let Some(wait_hook) = self
-                    .preparation_wait
-                    .as_mut()
-                    .filter(|_| attempt < self.max_preparation_attempts)
-                {
-                    wait_hook(delay_ms);
-                    prep_state = PrepAttemptState::AfterPreparation {
-                        attempt: attempt.saturating_add(1),
-                    };
-                    continue;
-                }
-                let progress_token = parsed
-                    .get("progressToken")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-                return Err(SyncError::preparation_exhausted(
-                    attempt,
-                    progress_token,
-                    Some(delay_ms),
-                ));
-            }
-            if prep_state.saw_preparation() && resp.status == 503 {
-                let err = classify_http_error(&resp);
-                if !err.proves_preparation_rollback() {
-                    return Err(SyncError::AmbiguousPreparationOutcome(Box::new(err)));
-                }
-            }
-            return Ok(Ok(resp));
-        }
-    }
-
-    pub(crate) fn send_json_with_prep_retry(
-        &mut self,
-        method: HttpMethod,
-        path_and_query: &str,
-        body: Option<&Value>,
-        authenticated: bool,
-    ) -> Result<Value, SyncError> {
-        let encoded_body = match body {
-            Some(val) => serde_json::to_vec(val).map_err(|err| {
-                SyncError::Protocol(format!("failed to encode request JSON: {err}"))
-            })?,
-            None => Vec::new(),
-        };
-        let url = self.build_url(path_and_query);
-        let mut prep_state = PrepAttemptState::Initial;
-
-        loop {
-            let mut headers = Vec::with_capacity(3);
-            headers.push(header("Accept", "application/json"));
-            if body.is_some() {
-                headers.push(header("Content-Type", "application/json"));
-            }
-            if authenticated {
-                headers.push(self.bearer_header()?);
-            }
-            self.requests_sent += 1;
-            let resp = self.http.send(&HttpRequest {
-                method,
-                url: url.clone(),
-                headers,
-                body: encoded_body.clone(),
-            })?;
-            self.record_api_version(&resp);
-
-            if resp.status == 202 {
-                let parsed = parse_json_response_body(&resp)?;
-                if is_prep_pending(&parsed) {
-                    let attempt = prep_state.attempt();
-                    let progress_token = parsed
-                        .get("progressToken")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
-                    let delay_ms = prep_retry_delay_ms(&resp.headers, attempt);
-                    let Some(wait_hook) = self
-                        .preparation_wait
-                        .as_mut()
-                        .filter(|_| attempt < self.max_preparation_attempts)
-                    else {
-                        return Err(SyncError::preparation_exhausted(
-                            attempt,
-                            progress_token,
-                            Some(delay_ms),
-                        ));
-                    };
-                    wait_hook(delay_ms);
-                    prep_state = PrepAttemptState::AfterPreparation {
-                        attempt: attempt.saturating_add(1),
-                    };
-                    continue;
-                }
-                return Err(SyncError::Protocol(
-                    "unexpected 202 response without principal_history_preparation_pending"
-                        .to_owned(),
-                ));
-            }
-
-            if (200..300).contains(&resp.status) {
-                return if resp.body.is_empty() {
-                    Ok(Value::Null)
-                } else {
-                    parse_json_response_body(&resp)
-                };
-            }
-
-            let err = classify_http_error(&resp);
-            if prep_state.saw_preparation()
-                && resp.status == 503
-                && !err.proves_preparation_rollback()
-            {
-                return Err(SyncError::AmbiguousPreparationOutcome(Box::new(err)));
-            }
-            return Err(err);
-        }
-    }
-
     fn build_url(&self, path_and_query: &str) -> String {
-        if path_and_query.starts_with('/') {
-            format!("{}{path_and_query}", self.api_origin)
-        } else {
-            format!("{}/{path_and_query}", self.api_origin)
-        }
+        resolve_api_url(&self.api_origin, path_and_query)
     }
 
     fn bearer_header(&self) -> Result<HttpHeader, SyncError> {
@@ -484,7 +356,59 @@ fn header(name: &str, value: impl Into<String>) -> HttpHeader {
     }
 }
 
-fn is_absolute_url(raw: &str) -> bool {
+pub(super) fn encode_optional_json_body(body: Option<&Value>) -> Result<Vec<u8>, SyncError> {
+    match body {
+        Some(val) => serde_json::to_vec(val)
+            .map_err(|err| SyncError::Protocol(format!("failed to encode request JSON: {err}"))),
+        None => Ok(Vec::new()),
+    }
+}
+
+pub(super) fn build_json_headers(
+    has_body: bool,
+    bearer: Option<HttpHeader>,
+    extra_headers: &[HttpHeader],
+) -> Vec<HttpHeader> {
+    let mut headers = Vec::with_capacity(3 + extra_headers.len());
+    headers.push(header("Accept", "application/json"));
+    if has_body {
+        headers.push(header("Content-Type", "application/json"));
+    }
+    if let Some(auth) = bearer {
+        headers.push(auth);
+    }
+    headers.extend_from_slice(extra_headers);
+    headers
+}
+
+pub(super) fn resolve_api_url(api_origin: &str, path_and_query: &str) -> String {
+    if path_and_query.starts_with('/') {
+        format!("{api_origin}{path_and_query}")
+    } else {
+        format!("{api_origin}/{path_and_query}")
+    }
+}
+
+pub(super) fn resolve_raw_get_url(
+    api_origin: &str,
+    url_or_path: &str,
+    authenticated: bool,
+) -> Result<String, SyncError> {
+    let trimmed = url_or_path.trim();
+    if is_absolute_url(trimmed) {
+        let target_origin = canonical_auth_origin(trimmed)?;
+        if authenticated && target_origin != api_origin {
+            return Err(SyncError::Protocol(format!(
+                "refusing to send Bearer credentials to cross-origin URL ({target_origin})"
+            )));
+        }
+        Ok(trimmed.to_owned())
+    } else {
+        Ok(resolve_api_url(api_origin, trimmed))
+    }
+}
+
+pub(super) fn is_absolute_url(raw: &str) -> bool {
     raw.split_once("://").is_some_and(|(scheme, _)| {
         !scheme.is_empty()
             && scheme

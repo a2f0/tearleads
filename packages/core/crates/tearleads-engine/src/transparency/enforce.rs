@@ -127,8 +127,8 @@ pub fn capture_all_manifest_transparency_pins<S: StoragePort + ?Sized>(
     Ok(captured)
 }
 
-enum SavepointOutcome<T> {
-    Committed(VerifiedTransparencyEnforcement, T),
+enum SavepointOutcome {
+    Committed(VerifiedTransparencyEnforcement),
     Concurrent(Vec<String>),
     SecurityViolation(String, KeyingRefusal),
     SecurityViolationRollbackAborted {
@@ -192,24 +192,21 @@ fn advance_single_log_pin<S: StoragePort + ?Sized>(
     }
 }
 
-fn run_savepoint_atomically<S, T, F>(
+#[inline(never)]
+fn run_savepoint_atomically<S: StoragePort + ?Sized>(
     storage: &mut S,
     ctx: &TransparencyEnforcementContext<'_>,
     verified_env: &VerifiedTransparencyProofEnvelope,
-    on_verified: F,
-) -> Result<SavepointOutcome<T>, RepoError>
-where
-    S: StoragePort + ?Sized,
-    F: FnOnce(&mut S, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
-{
-    let mut carry: Option<SavepointOutcome<T>> = None;
+    on_verified: &mut dyn FnMut(&mut S, &VerifiedTransparencyEnforcement) -> Result<(), SyncError>,
+) -> Result<SavepointOutcome, RepoError> {
+    let mut carry: Option<SavepointOutcome> = None;
 
     let sp_res = run_in_savepoint(storage, "enforce_transparency", |tx| {
         let mut committed_pins = BTreeMap::new();
         let mut freshness_by_log = BTreeMap::new();
         let mut degraded_log_ids = Vec::new();
         let mut moved_log_ids = Vec::new();
-        let mut expired_freshness: Option<SavepointOutcome<T>> = None;
+        let mut expired_freshness: Option<SavepointOutcome> = None;
 
         for (log_id, bundle) in &verified_env.bundles {
             let Some(expected) = ctx.captured.get(log_id).map(|entry| &entry.cas) else {
@@ -274,7 +271,7 @@ where
             verified_leaves: verified_env.verified_leaves.clone(),
         };
         match on_verified(tx, &verified) {
-            Ok(value) => Ok(SavepointOutcome::Committed(verified, value)),
+            Ok(()) => Ok(SavepointOutcome::Committed(verified)),
             Err(err) => {
                 carry = Some(SavepointOutcome::CommitFailed(err));
                 Err(RepoError::invalid_input("caller commit rollback"))
@@ -301,30 +298,12 @@ where
     }
 }
 
-/// Atomically verifies `ctx.envelope`, advances all affected
-/// `transparency_log_pins` via dual-pin CAS, and executes `on_verified` inside
-/// a single SQLite `SAVEPOINT`.
-///
-/// **Transaction boundary requirement:** callers MUST invoke this function
-/// outside any enclosing SQLite transaction or outer `SAVEPOINT` (place caller
-/// SQLite writes inside `on_verified` instead). On
-/// [`TransparencyEnforcementError::SecurityViolation`] and
-/// [`TransparencyEnforcementError::FreshnessExpired`], this function persists
-/// durable `security_incidents` rows or verified monotonic pins before
-/// returning `Err`; an enclosing transaction that rolls back on `Err` would
-/// discard both.
-///
-/// # Errors
-/// Returns [`TransparencyEnforcementError`].
-pub fn enforce_transparency_proof_with_commit<S, T, F>(
+#[inline(never)]
+fn enforce_transparency_proof_with_commit_erased<S: StoragePort + ?Sized>(
     storage: &mut S,
     ctx: &TransparencyEnforcementContext<'_>,
-    on_verified: F,
-) -> Result<TransparencyEnforcementOutcome<T>, TransparencyEnforcementError>
-where
-    S: StoragePort + ?Sized,
-    F: FnOnce(&mut S, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
-{
+    on_verified: &mut dyn FnMut(&mut S, &VerifiedTransparencyEnforcement) -> Result<(), SyncError>,
+) -> Result<TransparencyEnforcementOutcome<()>, TransparencyEnforcementError> {
     ctx.manifest.validate()?;
     let crypto_policy = TransparencyVerificationPolicy {
         require_witnessed_inclusion: ctx.policy.require_witnessed_inclusion,
@@ -372,9 +351,10 @@ where
     };
 
     match run_savepoint_atomically(storage, ctx, &verified_env, on_verified)? {
-        SavepointOutcome::Committed(verified, value) => {
-            Ok(TransparencyEnforcementOutcome::Committed { verified, value })
-        }
+        SavepointOutcome::Committed(verified) => Ok(TransparencyEnforcementOutcome::Committed {
+            verified,
+            value: (),
+        }),
         SavepointOutcome::Concurrent(moved_log_ids) => {
             Ok(TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids })
         }
@@ -408,6 +388,54 @@ where
         }),
         SavepointOutcome::Refused(refusal) => Err(TransparencyEnforcementError::Refused(refusal)),
         SavepointOutcome::CommitFailed(err) => Err(TransparencyEnforcementError::CommitFailed(err)),
+    }
+}
+
+/// Atomically verifies `ctx.envelope`, advances all affected
+/// `transparency_log_pins` via dual-pin CAS, and executes `on_verified` inside
+/// a single SQLite `SAVEPOINT`.
+///
+/// **Transaction boundary requirement:** callers MUST invoke this function
+/// outside any enclosing SQLite transaction or outer `SAVEPOINT` (place caller
+/// SQLite writes inside `on_verified` instead). On
+/// [`TransparencyEnforcementError::SecurityViolation`] and
+/// [`TransparencyEnforcementError::FreshnessExpired`], this function persists
+/// durable `security_incidents` rows or verified monotonic pins before
+/// returning `Err`; an enclosing transaction that rolls back on `Err` would
+/// discard both.
+///
+/// # Errors
+/// Returns [`TransparencyEnforcementError`].
+pub fn enforce_transparency_proof_with_commit<S, T, F>(
+    storage: &mut S,
+    ctx: &TransparencyEnforcementContext<'_>,
+    on_verified: F,
+) -> Result<TransparencyEnforcementOutcome<T>, TransparencyEnforcementError>
+where
+    S: StoragePort + ?Sized,
+    F: FnOnce(&mut S, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
+{
+    let mut output: Option<T> = None;
+    let mut callback = Some(on_verified);
+    let mut erased = |tx: &mut S, verified: &VerifiedTransparencyEnforcement| {
+        let f = callback
+            .take()
+            .ok_or_else(|| SyncError::protocol("transparency commit callback invoked twice"))?;
+        output = Some(f(tx, verified)?);
+        Ok(())
+    };
+    match enforce_transparency_proof_with_commit_erased(storage, ctx, &mut erased)? {
+        TransparencyEnforcementOutcome::Committed { verified, .. } => {
+            let value = output.ok_or_else(|| {
+                TransparencyEnforcementError::CommitFailed(SyncError::protocol(
+                    "transparency commit callback produced no value",
+                ))
+            })?;
+            Ok(TransparencyEnforcementOutcome::Committed { verified, value })
+        }
+        TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids } => {
+            Ok(TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids })
+        }
     }
 }
 
