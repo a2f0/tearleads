@@ -276,6 +276,13 @@ export interface EngineDocumentFieldBlame {
   readonly writerKeyFingerprint: string | null;
 }
 
+export interface EngineDocumentRowBlame {
+  readonly rowId: string;
+  readonly createdBy: EnginePeerWriterAttribution | null;
+  readonly updatedBy: EnginePeerWriterAttribution | null;
+  readonly fieldBlame: ReadonlyArray<EngineDocumentFieldBlame>;
+}
+
 export interface EngineDocumentBlameReport {
   readonly documentKind: string;
   readonly contributors: ReadonlyArray<
@@ -297,12 +304,7 @@ export interface EngineDocumentBlameReport {
     }>;
   } | null;
   readonly fieldBlame: ReadonlyArray<EngineDocumentFieldBlame>;
-  readonly rowBlame: ReadonlyArray<{
-    readonly rowId: string;
-    readonly createdBy: EnginePeerWriterAttribution | null;
-    readonly updatedBy: EnginePeerWriterAttribution | null;
-    readonly fieldBlame: ReadonlyArray<EngineDocumentFieldBlame>;
-  }>;
+  readonly rowBlame: ReadonlyArray<EngineDocumentRowBlame>;
 }
 
 export interface EngineInspectDocumentHistoryResult {

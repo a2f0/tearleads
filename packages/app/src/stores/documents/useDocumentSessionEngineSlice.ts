@@ -15,12 +15,14 @@ import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
  */
 export function useDocumentSessionEngineSlice(
   localId?: string | null,
+  options?: { readonly enabled?: boolean | undefined },
 ): EngineSliceView<"document-session"> | null {
   const params = useMemo<EngineSliceParamsMap["document-session"] | undefined>(
     () => (localId ? { localId } : undefined),
     [localId],
   );
-  return useOptionalEngineSlice("document-session", params);
+  const enabled = (options?.enabled ?? true) && Boolean(localId);
+  return useOptionalEngineSlice("document-session", params, { enabled });
 }
 
 function deriveNoteTitleFromText(text: string, fallback: string): string {

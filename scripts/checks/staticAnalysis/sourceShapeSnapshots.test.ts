@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { sourceShapeSnapshot } from "../sourceShapeSnapshot";
 import {
   baselinePath,
   cleanSource,
@@ -191,4 +192,31 @@ test("an initial staged commit is checked and invalid ranges fail closed", () =>
   expect(repo.scan("--staged").output).toContain("tsIgnore count is 1");
   expect(repo.scan("--range", "missing..HEAD").code).not.toBe(0);
   expect(repo.scan("--range", "HEAD").output).toContain("Usage:");
+});
+
+test("multi-batch cat-file reads return exact blob contents across batches", () => {
+  const repo = setup();
+  repo.write("a.ts", "export const a = 1;\n");
+  const base = repo.commit();
+  const payloadB = `export const b = "${"x".repeat(200)}";\n`;
+  const payloadC = `export const c = "${"y".repeat(200)}";\n`;
+  const payloadD = `export const d = "${"z".repeat(200)}";\n`;
+  repo.write("b.ts", payloadB);
+  repo.write("c.ts", payloadC);
+  repo.write("d.ts", payloadD);
+  const head = repo.commit();
+
+  const previousCwd = process.cwd();
+  process.chdir(repo.cwd);
+  try {
+    const snapshot = sourceShapeSnapshot(["--range", `${base}..${head}`], {
+      batchTargetBytes: 350,
+    });
+    expect(snapshot.batchCount).toBeGreaterThanOrEqual(3);
+    expect(snapshot.read("b.ts")?.toString("utf8")).toBe(payloadB);
+    expect(snapshot.read("c.ts")?.toString("utf8")).toBe(payloadC);
+    expect(snapshot.read("d.ts")?.toString("utf8")).toBe(payloadD);
+  } finally {
+    process.chdir(previousCwd);
+  }
 });

@@ -6,8 +6,12 @@
 /// Bounded incremental FTS5 search, calendar, and container-search lazy backfill.
 pub mod backfill;
 mod backfill_queries;
-/// Structured field-level, row-level, and text-span writer attribution/blame.
+/// Structured field-level, row-level, deletion-tombstone, and text-span writer
+/// attribution/blame.
 pub mod blame;
+mod blame_oplog;
+mod blame_text;
+mod blame_tombstones;
 mod blame_types;
 pub(crate) mod cancelled_moves;
 pub(crate) mod container_metadata_ops;
@@ -66,13 +70,15 @@ pub use backfill::{
     run_index_backfill_batch, run_index_backfill_batch_with_cursor,
 };
 pub use blame::{
-    CharacterOpId, DocumentAttributionInterval, DocumentBlameRange, DocumentBlameReport,
-    DocumentCharacterBlame, DocumentCharacterBlameSummary, DocumentContributor, DocumentFieldBlame,
-    DocumentRowBlame, DocumentTextBlameSummary, FieldEditor, MAX_BLAME_CHARACTER_COUNT,
-    OpIdAttribution, PeerWriterAttribution, TextCharBlameSource, compute_document_blame_report,
-    extract_field_editors, extract_text_char_blame_source, resolve_op_id_attribution,
+    CharacterOpId, DeletedRowTombstone, DeletedTextRegion, DocumentAttributionInterval,
+    DocumentBlameRange, DocumentBlameReport, DocumentCharacterBlame, DocumentCharacterBlameSummary,
+    DocumentContributor, DocumentFieldBlame, DocumentRowBlame, DocumentTextBlameSummary,
+    FieldEditor, FieldHistoryEntry, OpIdAttribution, PeerWriterAttribution, RowCellChange,
+    RowHistoryEntry, TextCharBlameSource, compute_document_blame_report, extract_field_editors,
+    extract_text_char_blame_source, inspect_deleted_regions, inspect_deleted_rows,
+    inspect_field_history, inspect_row_history, resolve_op_id_attribution,
     summarize_document_blame, summarize_document_contributors, summarize_field_blame,
-    writer_by_peer_id,
+    summarize_text_blame_from_doc, writer_by_peer_id,
 };
 pub use cancelled_moves::is_cancelled;
 pub use container_metadata_ops::{

@@ -198,6 +198,8 @@ mod crdt_interop_tests;
 #[cfg(test)]
 mod editing_backfill_projection_tests;
 #[cfg(test)]
+mod editing_blame_oplog_tests;
+#[cfg(test)]
 mod editing_deferred_search_tests;
 #[cfg(test)]
 mod editing_held_births_tests;

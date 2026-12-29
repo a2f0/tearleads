@@ -6,6 +6,7 @@ import {
   type EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { useContext } from "react";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import {
   type EngineHostContextValue,
@@ -20,6 +21,7 @@ import { TearleadsProvider } from "../../providers/sdk/TearleadsProvider";
 import { DocumentHistoryViewContext } from "../document-history/historicalDocumentView";
 import {
   type AppDocumentContextValue,
+  DocumentIsHistoricalContext,
   DocumentsProvider,
   useDocument,
 } from "./DocumentsProvider";
@@ -76,14 +78,17 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
   const captured: {
     doc: AppDocumentContextValue | null;
     host: EngineHostContextValue | null;
+    isHistorical: boolean | null;
   } = {
     doc: null,
     host: null,
+    isHistorical: null,
   };
 
   function Probe() {
     captured.host = useOptionalEngineHost();
     captured.doc = useDocument();
+    captured.isHistorical = useContext(DocumentIsHistoricalContext);
     return null;
   }
 
@@ -150,9 +155,13 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
   });
 
   // Historical past version view must never be overlaid by live engineSlice.
-  const pastCaptured: { doc: AppDocumentContextValue | null } = { doc: null };
+  const pastCaptured: {
+    doc: AppDocumentContextValue | null;
+    isHistorical: boolean | null;
+  } = { doc: null, isHistorical: null };
   function PastProbe() {
     pastCaptured.doc = useDocument();
+    pastCaptured.isHistorical = useContext(DocumentIsHistoricalContext);
     return null;
   }
 
@@ -189,9 +198,11 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
     </AppHostConfigProvider>,
   );
 
+  expect(captured.isHistorical).toBe(false);
   expect(pastCaptured.doc?.engineSlice).toBeNull();
   expect(pastCaptured.doc?.text).toBe("Historical Stop");
   expect(pastCaptured.doc?.canWrite).toBe(false);
+  expect(pastCaptured.isHistorical).toBe(true);
 
   // Removing history view and closing the engine restores legacy fallback cleanly.
   view.rerender(

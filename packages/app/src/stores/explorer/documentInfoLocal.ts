@@ -176,6 +176,29 @@ async function loadEngineDocumentAttributionDetails(
             writerUserId: entry.writerUserId,
           }))
         : null,
+    rowBlame:
+      blame && blame.rowBlame.length > 0
+        ? blame.rowBlame.map((row) => ({
+            createdBy: row.createdBy
+              ? {
+                  writerKeyFingerprint: row.createdBy.writerKeyFingerprint,
+                  writerUserId: row.createdBy.writerUserId,
+                }
+              : null,
+            fieldBlame: row.fieldBlame.map((cell) => ({
+              fieldKey: cell.fieldKey,
+              writerKeyFingerprint: cell.writerKeyFingerprint,
+              writerUserId: cell.writerUserId,
+            })),
+            rowId: row.rowId,
+            updatedBy: row.updatedBy
+              ? {
+                  writerKeyFingerprint: row.updatedBy.writerKeyFingerprint,
+                  writerUserId: row.updatedBy.writerUserId,
+                }
+              : null,
+          }))
+        : null,
     spans: [...attrRes.result.spans],
   };
 }

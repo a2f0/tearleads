@@ -1,4 +1,14 @@
 import type {
+  EngineInspectDeletedRegionsInput,
+  EngineInspectDeletedRegionsResult,
+  EngineInspectDeletedRowsInput,
+  EngineInspectDeletedRowsResult,
+  EngineInspectFieldHistoryInput,
+  EngineInspectFieldHistoryResult,
+  EngineInspectRowHistoryInput,
+  EngineInspectRowHistoryResult,
+} from "./engineDocumentOplogTypes";
+import type {
   EngineDocumentBlameReport,
   EngineDocumentVerifiedAttributionSpan,
   EnginePeerWriterAttribution,
@@ -398,6 +408,18 @@ export interface EngineWorkflowMethods {
   listDocumentAttribution(
     params: EngineListDocumentAttributionInput,
   ): EngineListDocumentAttributionResult;
+  inspectFieldHistory(
+    params: EngineInspectFieldHistoryInput,
+  ): EngineInspectFieldHistoryResult;
+  inspectRowHistory(
+    params: EngineInspectRowHistoryInput,
+  ): EngineInspectRowHistoryResult;
+  inspectDeletedRegions(
+    params: EngineInspectDeletedRegionsInput,
+  ): EngineInspectDeletedRegionsResult;
+  inspectDeletedRows(
+    params: EngineInspectDeletedRowsInput,
+  ): EngineInspectDeletedRowsResult;
   measureOrgDeviceDataUsage(
     organizationId: string,
   ): EngineOrgDeviceDataUsageResult;

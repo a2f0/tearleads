@@ -48,8 +48,8 @@
       "bytes": 16474
     },
     "docs/limits-hard.md": {
-      "lines": 312,
-      "bytes": 51990
+      "lines": 311,
+      "bytes": 51785
     },
     "docs/subsystems.md": {
       "lines": 154,
@@ -76,8 +76,8 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 520,
-      "bytes": 16389
+      "lines": 521,
+      "bytes": 16414
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 568,

@@ -103,7 +103,7 @@ function CreditCardReadFields(params: { fields: CreditCardDocumentFields }) {
   return (
     <StructuredDocumentReadFields
       fields={[
-        { label: "Issuer", value: fields.issuer },
+        { fieldKey: "issuer", label: "Issuer", value: fields.issuer },
         {
           // Nothing to unmask or copy when the field is empty, so the controls
           // are dropped rather than shown as buttons that do nothing.
@@ -118,13 +118,22 @@ function CreditCardReadFields(params: { fields: CreditCardDocumentFields }) {
           displayValue: isCardNumberRevealed
             ? undefined
             : formatMaskedCardNumber(fields.cardNumber),
+          fieldKey: "cardNumber",
           label: "Card Number",
           masked:
             hasCreditCardValue(fields.cardNumber) && !isCardNumberRevealed,
           value: fields.cardNumber,
         },
-        { label: "Name on Card", value: fields.nameOnCard },
-        { label: "Expiration Date", value: fields.expirationDate },
+        {
+          fieldKey: "nameOnCard",
+          label: "Name on Card",
+          value: fields.nameOnCard,
+        },
+        {
+          fieldKey: "expirationDate",
+          label: "Expiration Date",
+          value: fields.expirationDate,
+        },
         {
           action: hasCreditCardValue(fields.cvvCode) ? (
             <DocumentSecretActions
@@ -137,6 +146,7 @@ function CreditCardReadFields(params: { fields: CreditCardDocumentFields }) {
           displayValue: isCvvCodeRevealed
             ? undefined
             : formatMaskedCvv(fields.cvvCode),
+          fieldKey: "cvvCode",
           label: "CVV Code",
           masked: hasCreditCardValue(fields.cvvCode) && !isCvvCodeRevealed,
           value: fields.cvvCode,

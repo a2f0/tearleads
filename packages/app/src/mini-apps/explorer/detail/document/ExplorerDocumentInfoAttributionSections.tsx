@@ -23,6 +23,7 @@ import {
   ExplorerDocumentInfoCharacterBlameSection,
   ExplorerDocumentInfoContributorsSection,
   ExplorerDocumentInfoFieldBlameSection,
+  ExplorerDocumentInfoRowBlameSection,
 } from "./ExplorerDocumentInfoGeneralSections";
 
 interface AttributionSectionsProps {
@@ -176,6 +177,10 @@ export function ExplorerDocumentInfoAttributionSections(
         documentInfo={documentInfo}
       />
       <ExplorerDocumentInfoFieldBlameSection
+        attributionUserLabelResolver={attributionUserLabelResolver}
+        documentInfo={documentInfo}
+      />
+      <ExplorerDocumentInfoRowBlameSection
         attributionUserLabelResolver={attributionUserLabelResolver}
         documentInfo={documentInfo}
       />

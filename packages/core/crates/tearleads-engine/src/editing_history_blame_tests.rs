@@ -13,10 +13,10 @@ use crate::crdt::{
 use crate::editing::{
     DOCUMENTS_APP_KIND, DocumentAttributionInterval, DocumentHistoryViewer,
     DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager, EditingError,
-    HistoryVerificationVerdict, MAX_BLAME_CHARACTER_COUNT, OpenDocumentSessionOptions,
-    compute_document_blame_report, order_history_stops, order_history_stops_by_lamport,
-    read_founding_update, read_local_founding_update_from_storage,
-    verify_remote_history_against_local, verify_update_sequence_in_scratch,
+    HistoryVerificationVerdict, OpenDocumentSessionOptions, compute_document_blame_report,
+    order_history_stops, order_history_stops_by_lamport, read_founding_update,
+    read_local_founding_update_from_storage, verify_remote_history_against_local,
+    verify_update_sequence_in_scratch,
 };
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
@@ -304,7 +304,19 @@ fn build_multi_peer_blame_fixture()
     import_updates(&doc_c, &[export_all_updates(&doc_b)?.as_slice()])?;
     write_structured_fields(
         &doc_c,
-        &StringMap::from([("ambiguous".to_owned(), Some("x".to_owned()))]),
+        &StringMap::from([("carolField".to_owned(), Some("c".to_owned()))]),
+    )?;
+    doc_c.commit();
+    let carol_end = doc_c.oplog_vv().get(&300).copied().unwrap_or(0);
+    write_structured_fields(
+        &doc_c,
+        &StringMap::from([("daveField".to_owned(), Some("d".to_owned()))]),
+    )?;
+    doc_c.commit();
+    let dave_end = doc_c.oplog_vv().get(&300).copied().unwrap_or(0);
+    write_structured_fields(
+        &doc_c,
+        &StringMap::from([("uncovered".to_owned(), Some("u".to_owned()))]),
     )?;
     doc_c.commit();
 
@@ -328,15 +340,15 @@ fn build_multi_peer_blame_fixture()
         DocumentAttributionInterval {
             peer_id: "300".to_owned(),
             start_counter: 0,
-            end_counter: 5,
+            end_counter: carol_end,
             writer_user_id: "carol".to_owned(),
             writer_key_fingerprint: "fp-carol".to_owned(),
             authority_kind: "direct".to_owned(),
         },
         DocumentAttributionInterval {
             peer_id: "300".to_owned(),
-            start_counter: 5,
-            end_counter: 10,
+            start_counter: carol_end,
+            end_counter: dave_end,
             writer_user_id: "dave".to_owned(),
             writer_key_fingerprint: "fp-dave".to_owned(),
             authority_kind: "direct".to_owned(),
@@ -346,10 +358,10 @@ fn build_multi_peer_blame_fixture()
 }
 
 #[test]
-fn blame_covers_text_emoji_fields_rows_ambiguous_peers_and_char_cap()
+fn blame_covers_text_emoji_fields_rows_reused_peers_and_char_cap()
 -> Result<(), Box<dyn std::error::Error>> {
     let (doc_c, segments) = build_multi_peer_blame_fixture()?;
-    let report = compute_document_blame_report(&doc_c, &segments, &[], MAX_BLAME_CHARACTER_COUNT)?;
+    let report = compute_document_blame_report(&doc_c, &segments, &[], None)?;
     assert_eq!(report.document_kind, "todo_list");
 
     let tb = report.text_blame.ok_or("expected text blame")?;
@@ -377,13 +389,26 @@ fn blame_covers_text_emoji_fields_rows_ambiguous_peers_and_char_cap()
         .find(|f| f.field_key == "subtitle")
         .ok_or("missing subtitle field blame")?;
     assert_eq!(sub_fb.writer_user_id.as_deref(), Some("bob"));
-    // Ambiguous peer 300 MUST map to None on field blame!
-    let amb_fb = report
+    // Counter-exact oplog blame disambiguates Carol and Dave on reused peer 300,
+    // while uncovered counters on the same peer remain None!
+    let carol_fb = report
         .field_blame
         .iter()
-        .find(|f| f.field_key == "ambiguous")
-        .ok_or("missing ambiguous field blame")?;
-    assert!(amb_fb.writer_user_id.is_none());
+        .find(|f| f.field_key == "carolField")
+        .ok_or("missing carolField blame")?;
+    assert_eq!(carol_fb.writer_user_id.as_deref(), Some("carol"));
+    let dave_fb = report
+        .field_blame
+        .iter()
+        .find(|f| f.field_key == "daveField")
+        .ok_or("missing daveField blame")?;
+    assert_eq!(dave_fb.writer_user_id.as_deref(), Some("dave"));
+    let uncov_fb = report
+        .field_blame
+        .iter()
+        .find(|f| f.field_key == "uncovered")
+        .ok_or("missing uncovered field blame")?;
+    assert!(uncov_fb.writer_user_id.is_none());
 
     let row_b = report.row_blame.first().ok_or("missing row blame")?;
     assert_eq!(row_b.row_id, "row-1");
@@ -396,22 +421,23 @@ fn blame_covers_text_emoji_fields_rows_ambiguous_peers_and_char_cap()
         Some("bob")
     );
 
-    // Tight character cap suppresses prose blame cleanly without error.
-    let capped = compute_document_blame_report(&doc_c, &segments, &[], 2)?;
+    // Optional caller character cap still suppresses prose blame cleanly.
+    let capped = compute_document_blame_report(&doc_c, &segments, &[], Some(2))?;
     assert!(capped.text_blame.is_none());
     Ok(())
 }
 
 #[test]
-fn blame_excludes_pre_v36_baseline_peers_from_peer_level_fields_and_rows()
+fn blame_resolves_counter_exact_fields_and_rows_across_baseline_peer_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
-    let (doc_c, segments) = build_multi_peer_blame_fixture()?;
+    let (doc_c, mut segments) = build_multi_peer_blame_fixture()?;
+    // Drop peer 100's verified interval to simulate unindexed pre-v36 ops on peer 100,
+    // leaving only peer 200 and peer 300 covered.
+    segments.retain(|s| s.peer_id != "100");
     let baseline = vec!["100".to_owned()];
-    let report =
-        compute_document_blame_report(&doc_c, &segments, &baseline, MAX_BLAME_CHARACTER_COUNT)?;
+    let report = compute_document_blame_report(&doc_c, &segments, &baseline, None)?;
 
-    // Peer 100 is excluded from peer-only field and row blame even though it
-    // has verified spans, while non-baseline peer 200 still resolves.
+    // Uncovered pre-v36 ops on peer 100 resolve to None, while covered peers resolve.
     let title_fb = report
         .field_blame
         .iter()
@@ -437,19 +463,12 @@ fn blame_excludes_pre_v36_baseline_peers_from_peer_level_fields_and_rows()
             .iter()
             .all(|cell| cell.writer_user_id.as_deref() != Some("alice"))
     );
-
-    // Counter-exact contributors and prose blame continue to credit peer 100.
-    assert!(
-        report
-            .contributors
-            .iter()
-            .any(|c| c.writer_user_id == "alice")
-    );
     let tb = report.text_blame.ok_or("expected text blame")?;
+    assert!(tb.character_blame.unattributed_character_count > 0);
     assert!(
         tb.blame_ranges
             .iter()
-            .any(|r| r.writer_user_id.as_deref() == Some("alice"))
+            .any(|r| r.writer_user_id.as_deref() == Some("bob"))
     );
     Ok(())
 }

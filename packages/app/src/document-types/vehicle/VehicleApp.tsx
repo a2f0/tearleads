@@ -39,6 +39,7 @@ export function VehicleFields(params: {
     return (
       <StructuredDocumentReadFields
         fields={VEHICLE_FIELDS.map((field) => ({
+          fieldKey: field.key,
           label: field.label,
           value: fields[field.key],
         }))}

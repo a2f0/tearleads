@@ -43,6 +43,7 @@ export function BirthCertificateFields(params: {
     return (
       <StructuredDocumentReadFields
         fields={FIELDS.map(({ key, label }) => ({
+          fieldKey: key,
           label,
           value: params.fields[key],
         }))}

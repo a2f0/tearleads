@@ -1,28 +1,37 @@
-//! Structured field-level, row-level, and per-character text-span writer
-//! attribution/blame algorithms across all 26 Tearleads document kinds.
+//! Oplog-native span-based text blame and counter-exact structured field &
+//! row-level writer attribution across all 26 Tearleads document kinds.
 
-use loro::cursor::Side;
 use loro::{LoroDoc, PeerID};
 use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 
 use crate::crdt::document_shape::{
-    DOCUMENT_FIELDS_MAP_KEY, DOCUMENT_TEXT_KEY, list_document_rows, read_document_kind,
+    DOCUMENT_FIELDS_MAP_KEY, list_document_rows_with_container_ids, read_document_kind,
 };
 
+use super::blame_oplog::{
+    MapKeyWinner, ROW_CREATED_AT_KEY, ROW_UPDATED_AT_KEY, collect_map_winners, export_oplog,
+    map_winner_key,
+};
+pub use super::blame_oplog::{inspect_field_history, inspect_row_history};
+pub use super::blame_text::{
+    extract_text_char_blame_source, summarize_document_blame, summarize_text_blame_from_doc,
+};
+pub use super::blame_tombstones::{inspect_deleted_regions, inspect_deleted_rows};
 pub use super::blame_types::{
-    CharacterOpId, DocumentAttributionInterval, DocumentBlameRange, DocumentBlameReport,
-    DocumentCharacterBlame, DocumentCharacterBlameSummary, DocumentContributor, DocumentFieldBlame,
-    DocumentRowBlame, DocumentTextBlameSummary, FieldEditor, MAX_BLAME_CHARACTER_COUNT,
-    OpIdAttribution, PeerWriterAttribution, TextCharBlameSource,
+    CharacterOpId, DeletedRowTombstone, DeletedTextRegion, DocumentAttributionInterval,
+    DocumentBlameRange, DocumentBlameReport, DocumentCharacterBlame, DocumentCharacterBlameSummary,
+    DocumentContributor, DocumentFieldBlame, DocumentRowBlame, DocumentTextBlameSummary,
+    FieldEditor, FieldHistoryEntry, OpIdAttribution, PeerWriterAttribution, RowCellChange,
+    RowHistoryEntry, TextCharBlameSource,
 };
 use super::error::EditingError;
 
-struct OpIdResolver<'a> {
+pub(super) struct OpIdResolver<'a> {
     by_peer: StringMap<Vec<&'a DocumentAttributionInterval>>,
 }
 
 impl<'a> OpIdResolver<'a> {
-    fn new(segments: &'a [DocumentAttributionInterval]) -> Self {
+    pub(super) fn new(segments: &'a [DocumentAttributionInterval]) -> Self {
         let mut by_peer: StringMap<Vec<&'a DocumentAttributionInterval>> = StringMap::new();
         for seg in segments {
             if seg.end_counter <= seg.start_counter {
@@ -40,23 +49,13 @@ impl<'a> OpIdResolver<'a> {
         Self { by_peer }
     }
 
-    fn resolve(&self, peer_id: &str, counter: i32) -> Option<OpIdAttribution> {
+    pub(super) fn resolve(&self, peer_id: &str, counter: i32) -> Option<OpIdAttribution> {
         let list = self.by_peer.get(peer_id)?;
-        let mut low = 0_usize;
-        let mut high = list.len();
-        while low < high {
-            let mid = low + (high - low) / 2;
-            let seg = list.get(mid)?;
-            if seg.start_counter > counter {
-                high = mid;
-            } else {
-                low = mid + 1;
-            }
-        }
-        if low == 0 {
+        let idx = upper_bound_start(list, counter);
+        if idx == 0 {
             return None;
         }
-        let seg = list.get(low - 1)?;
+        let seg = list.get(idx - 1)?;
         if counter >= seg.end_counter {
             return None;
         }
@@ -66,6 +65,76 @@ impl<'a> OpIdResolver<'a> {
             authority_kind: seg.authority_kind.clone(),
         })
     }
+
+    /// Splits a contiguous counter span `[start, end)` on `peer_id` into
+    /// maximal sub-intervals with uniform attribution in `O(log I + k)`.
+    pub(super) fn split_counter_range(
+        &self,
+        peer_id: &str,
+        start: i32,
+        end: i32,
+    ) -> Vec<(i32, i32, Option<OpIdAttribution>)> {
+        if end <= start {
+            return Vec::new();
+        }
+        let Some(list) = self.by_peer.get(peer_id) else {
+            return vec![(start, end, None)];
+        };
+        let mut out = Vec::new();
+        let mut cursor = start;
+        let mut idx = upper_bound_start(list, start).saturating_sub(1);
+        while cursor < end {
+            let Some(seg) = list.get(idx) else {
+                out.push((cursor, end, None));
+                break;
+            };
+            if seg.end_counter <= cursor {
+                idx += 1;
+                continue;
+            }
+            if seg.start_counter >= end {
+                out.push((cursor, end, None));
+                break;
+            }
+            if seg.start_counter > cursor {
+                let gap_end = seg.start_counter.min(end);
+                out.push((cursor, gap_end, None));
+                cursor = gap_end;
+                continue;
+            }
+            let hit_end = seg.end_counter.min(end);
+            out.push((
+                cursor,
+                hit_end,
+                Some(OpIdAttribution {
+                    writer_user_id: seg.writer_user_id.clone(),
+                    writer_key_fingerprint: seg.writer_key_fingerprint.clone(),
+                    authority_kind: seg.authority_kind.clone(),
+                }),
+            ));
+            cursor = hit_end;
+            if seg.end_counter <= cursor {
+                idx += 1;
+            }
+        }
+        out
+    }
+}
+
+fn upper_bound_start(list: &[&DocumentAttributionInterval], counter: i32) -> usize {
+    let mut low = 0_usize;
+    let mut high = list.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if let Some(seg) = list.get(mid)
+            && seg.start_counter > counter
+        {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    low
 }
 
 /// Resolves a single `(peer_id, counter)` op ID against attribution intervals.
@@ -128,9 +197,8 @@ pub fn summarize_document_contributors(
 #[must_use]
 pub fn writer_by_peer_id(
     segments: &[DocumentAttributionInterval],
-) -> tearleads_core::canonical::StringMap<Option<PeerWriterAttribution>> {
-    let mut by_peer: tearleads_core::canonical::StringMap<Option<PeerWriterAttribution>> =
-        tearleads_core::canonical::StringMap::new();
+) -> StringMap<Option<PeerWriterAttribution>> {
+    let mut by_peer: StringMap<Option<PeerWriterAttribution>> = StringMap::new();
     for seg in segments {
         if seg.end_counter <= seg.start_counter {
             continue;
@@ -157,45 +225,6 @@ pub fn writer_by_peer_id(
     by_peer
 }
 
-/// Extracts per-code-point `(peer_id, counter)` op IDs from `doc.get_text("text")`.
-/// Returns `Ok(None)` when the text's UTF-16 length exceeds `max_utf16_chars`.
-///
-/// # Errors
-/// Returns [`EditingError::InvalidInput`] if a live code point has no op ID.
-pub fn extract_text_char_blame_source(
-    doc: &LoroDoc,
-    max_utf16_chars: usize,
-) -> Result<Option<TextCharBlameSource>, EditingError> {
-    let text = doc.get_text(DOCUMENT_TEXT_KEY);
-    if text.len_utf16() > max_utf16_chars {
-        return Ok(None);
-    }
-    let content = text.to_string();
-    let mut code_points = Vec::new();
-    let mut op_ids = Vec::new();
-    for (unicode_idx, ch) in content.chars().enumerate() {
-        let Some(cursor) = text.get_cursor(unicode_idx, Side::Right) else {
-            return Err(EditingError::InvalidInput(format!(
-                "LoroText code point at Unicode index {unicode_idx} has no cursor"
-            )));
-        };
-        let Some(op_id) = cursor.id else {
-            return Err(EditingError::InvalidInput(format!(
-                "LoroText code point at Unicode index {unicode_idx} has no op id"
-            )));
-        };
-        code_points.push(ch);
-        op_ids.push(CharacterOpId {
-            peer_id: op_id.peer.to_string(),
-            counter: op_id.counter,
-        });
-    }
-    Ok(Some(TextCharBlameSource {
-        code_points,
-        op_ids,
-    }))
-}
-
 /// Extracts the last-editor peer for every key in `doc.get_map("fields")`.
 #[must_use]
 pub fn extract_field_editors(doc: &LoroDoc) -> Vec<FieldEditor> {
@@ -214,108 +243,44 @@ pub fn extract_field_editors(doc: &LoroDoc) -> Vec<FieldEditor> {
     editors
 }
 
-/// Derives per-writer character counts and coalesced prose blame ranges in one
-/// pass (`summarizeDocumentBlame`).
-#[must_use]
-pub fn summarize_document_blame(
-    source: &TextCharBlameSource,
-    segments: &[DocumentAttributionInterval],
-) -> DocumentTextBlameSummary {
-    let resolver = OpIdResolver::new(segments);
-    let mut by_writer: StringMap<DocumentCharacterBlame> = StringMap::new();
-    let mut blame_ranges: Vec<DocumentBlameRange> = Vec::new();
-    let mut unattributed_character_count = 0_usize;
-
-    for (idx, &ch) in source.code_points.iter().enumerate() {
-        let attr = source
-            .op_ids
-            .get(idx)
-            .and_then(|op| resolver.resolve(&op.peer_id, op.counter));
-        if let Some(ref resolved) = attr {
-            let key = format!(
-                "{}\0{}",
-                resolved.writer_user_id, resolved.writer_key_fingerprint
-            );
-            if let Some(entry) = by_writer.get_mut(&key) {
-                entry.character_count += 1;
-            } else {
-                let _ = by_writer.insert(
-                    key,
-                    DocumentCharacterBlame {
-                        writer_user_id: resolved.writer_user_id.clone(),
-                        writer_key_fingerprint: resolved.writer_key_fingerprint.clone(),
-                        character_count: 1,
-                    },
-                );
-            }
-        } else {
-            unattributed_character_count += 1;
-        }
-
-        let writer_uid = attr.as_ref().map(|a| a.writer_user_id.as_str());
-        let writer_fp = attr.as_ref().map(|a| a.writer_key_fingerprint.as_str());
-        let auth_kind = attr.as_ref().map(|a| a.authority_kind.as_str());
-        if let Some(last) = blame_ranges.last_mut()
-            && last.writer_user_id.as_deref() == writer_uid
-            && last.writer_key_fingerprint.as_deref() == writer_fp
-            && last.authority_kind.as_deref() == auth_kind
-        {
-            last.end_index = idx + 1;
-            last.text.push(ch);
-        } else {
-            let mut text = String::new();
-            text.push(ch);
-            blame_ranges.push(DocumentBlameRange {
-                start_index: idx,
-                end_index: idx + 1,
-                text,
-                writer_user_id: attr.as_ref().map(|a| a.writer_user_id.clone()),
-                writer_key_fingerprint: attr.as_ref().map(|a| a.writer_key_fingerprint.clone()),
-                authority_kind: attr.map(|a| a.authority_kind),
+fn resolve_winner_or_peer(
+    winner: Option<&MapKeyWinner>,
+    fallback_peer: Option<&str>,
+    resolver: &OpIdResolver<'_>,
+    by_peer: &StringMap<Option<PeerWriterAttribution>>,
+) -> Option<PeerWriterAttribution> {
+    if let Some(op) = winner {
+        let peer_str = op.peer.to_string();
+        return resolver
+            .resolve(&peer_str, op.counter)
+            .map(|a| PeerWriterAttribution {
+                writer_user_id: a.writer_user_id,
+                writer_key_fingerprint: a.writer_key_fingerprint,
             });
-        }
     }
-
-    let mut writers: Vec<DocumentCharacterBlame> = by_writer.into_values_vec();
-    tearleads_core::canonical::sort_stable_by(&mut writers, |left, right| {
-        right
-            .character_count
-            .cmp(&left.character_count)
-            .then_with(|| compare_canonical_strings(&left.writer_user_id, &right.writer_user_id))
-            .then_with(|| {
-                compare_canonical_strings(
-                    &left.writer_key_fingerprint,
-                    &right.writer_key_fingerprint,
-                )
-            })
-    });
-
-    DocumentTextBlameSummary {
-        character_blame: DocumentCharacterBlameSummary {
-            writers,
-            total_character_count: source.code_points.len(),
-            unattributed_character_count,
-        },
-        blame_ranges,
-    }
+    fallback_peer
+        .and_then(|peer| by_peer.get(peer))
+        .and_then(Option::as_ref)
+        .cloned()
 }
 
-fn summarize_field_blame_from_map(
+fn summarize_field_blame_with_oplog(
     field_editors: &[FieldEditor],
+    winners: Option<(&StringMap<MapKeyWinner>, &str)>,
+    resolver: &OpIdResolver<'_>,
     by_peer: &StringMap<Option<PeerWriterAttribution>>,
 ) -> Vec<DocumentFieldBlame> {
     let mut out: Vec<DocumentFieldBlame> = field_editors
         .iter()
         .map(|editor| {
-            let resolved = editor
-                .peer_id
-                .as_deref()
-                .and_then(|peer| by_peer.get(peer))
-                .and_then(Option::as_ref);
+            let winner =
+                winners.and_then(|(map, prefix)| map.get(&map_winner_key(prefix, &editor.key)));
+            let writer =
+                resolve_winner_or_peer(winner, editor.peer_id.as_deref(), resolver, by_peer);
             DocumentFieldBlame {
                 field_key: editor.key.clone(),
-                writer_user_id: resolved.map(|w| w.writer_user_id.clone()),
-                writer_key_fingerprint: resolved.map(|w| w.writer_key_fingerprint.clone()),
+                writer_user_id: writer.as_ref().map(|w| w.writer_user_id.clone()),
+                writer_key_fingerprint: writer.map(|w| w.writer_key_fingerprint),
             }
         })
         .collect();
@@ -332,45 +297,60 @@ pub fn summarize_field_blame(
     field_editors: &[FieldEditor],
     segments: &[DocumentAttributionInterval],
 ) -> Vec<DocumentFieldBlame> {
+    let resolver = OpIdResolver::new(segments);
     let by_peer = writer_by_peer_id(segments);
-    summarize_field_blame_from_map(field_editors, &by_peer)
+    summarize_field_blame_with_oplog(field_editors, None, &resolver, &by_peer)
 }
 
-/// Computes full text, field, and row blame across all 26 document kinds from `doc`.
+/// Computes full span-based text blame and counter-exact oplog field & row
+/// blame across all 26 document kinds from `doc`.
 ///
-/// Peers listed in `baseline_peers` hold pre-v36 unindexed counters and are
-/// excluded from peer-only `field_blame` and `row_blame` attribution even when
-/// post-v36 verified spans exist for the same peer. Counter-exact `contributors`
-/// and `text_blame` continue to resolve against `segments`.
+/// `max_utf16_chars` is optional (`None` = unbounded). Counter-exact oplog
+/// resolution resolves every field and row cell by exact `(peer_id, counter)`,
+/// handling reused peers with multiple signers and mixed pre-/post-v36 histories
+/// without peer-level ambiguity. `baseline_peers` applies only to the defensive
+/// peer-only fallback if an entry has no oplog op.
 ///
 /// # Errors
-/// Returns [`EditingError`] if character cursor extraction fails unexpectedly.
+/// Returns [`EditingError`] if oplog export or chunk cursor extraction fails.
 pub fn compute_document_blame_report(
     doc: &LoroDoc,
     segments: &[DocumentAttributionInterval],
     baseline_peers: &[String],
-    max_utf16_chars: usize,
+    max_utf16_chars: Option<usize>,
 ) -> Result<DocumentBlameReport, EditingError> {
     let document_kind = read_document_kind(doc);
     let contributors = summarize_document_contributors(segments);
-    let text_blame = extract_text_char_blame_source(doc, max_utf16_chars)?
-        .map(|source| summarize_document_blame(&source, segments));
+    let text_blame = summarize_text_blame_from_doc(doc, segments, max_utf16_chars)?;
+    let field_editors = extract_field_editors(doc);
+    let rows = list_document_rows_with_container_ids(doc);
+    if field_editors.is_empty() && rows.is_empty() {
+        return Ok(DocumentBlameReport {
+            document_kind,
+            contributors,
+            text_blame,
+            field_blame: Vec::new(),
+            row_blame: Vec::new(),
+        });
+    }
+
+    let resolver = OpIdResolver::new(segments);
     let mut by_peer = writer_by_peer_id(segments);
     for peer in baseline_peers {
         let _ = by_peer.insert(peer.clone(), None);
     }
-    let field_editors = extract_field_editors(doc);
-    let field_blame = summarize_field_blame_from_map(&field_editors, &by_peer);
+    let schema = export_oplog(doc)?;
+    let winners = collect_map_winners(&schema);
 
-    let resolve_peer = |peer: Option<PeerID>| -> Option<PeerWriterAttribution> {
-        let peer_str = peer?.to_string();
-        by_peer.get(&peer_str).and_then(Option::as_ref).cloned()
-    };
+    let field_blame =
+        summarize_field_blame_with_oplog(&field_editors, Some((&winners, "")), &resolver, &by_peer);
 
-    let rows = list_document_rows(doc);
     let row_blame = rows
         .into_iter()
-        .map(|row| {
+        .map(|(cid, row)| {
+            let cid_str = cid.to_string();
+            let created_peer = row.created_by_peer.map(|p| p.to_string());
+            let updated_peer = row.updated_by_peer.map(|p| p.to_string());
             let cell_editors: Vec<FieldEditor> = row
                 .field_editors
                 .into_sorted_vec()
@@ -382,9 +362,24 @@ pub fn compute_document_blame_report(
                 .collect();
             DocumentRowBlame {
                 row_id: row.id,
-                created_by: resolve_peer(row.created_by_peer),
-                updated_by: resolve_peer(row.updated_by_peer),
-                field_blame: summarize_field_blame_from_map(&cell_editors, &by_peer),
+                created_by: resolve_winner_or_peer(
+                    winners.get(&map_winner_key(&cid_str, ROW_CREATED_AT_KEY)),
+                    created_peer.as_deref(),
+                    &resolver,
+                    &by_peer,
+                ),
+                updated_by: resolve_winner_or_peer(
+                    winners.get(&map_winner_key(&cid_str, ROW_UPDATED_AT_KEY)),
+                    updated_peer.as_deref(),
+                    &resolver,
+                    &by_peer,
+                ),
+                field_blame: summarize_field_blame_with_oplog(
+                    &cell_editors,
+                    Some((&winners, &cid_str)),
+                    &resolver,
+                    &by_peer,
+                ),
             }
         })
         .collect();

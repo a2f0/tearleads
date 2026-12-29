@@ -1,0 +1,25 @@
+.structured-document-blame {
+  display: grid;
+  gap: var(--space-sm);
+  max-width: var(--form-measure);
+  padding: var(--space-sm);
+  border: var(--border);
+  border-radius: var(--app-radius-control);
+}
+
+.structured-document-blame-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.structured-document-blame-title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.structured-document-field-writer {
+  font-size: var(--font-size-xs);
+  opacity: var(--opacity-muted);
+}

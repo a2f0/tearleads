@@ -3,7 +3,9 @@
 
 use tearleads_core::canonical::StringMap;
 
-use loro::{Container, LoroDoc, LoroList, LoroMap, LoroValue, PeerID, ValueOrContainer};
+use loro::{
+    Container, ContainerTrait as _, LoroDoc, LoroList, LoroMap, LoroValue, PeerID, ValueOrContainer,
+};
 use tearleads_client::projectors::ProjectorRow;
 use tearleads_core::canonical::{CanonicalJson, CanonicalObject, compare_canonical_strings};
 
@@ -329,19 +331,31 @@ fn parse_document_row(row: &LoroMap) -> Option<DocumentRow> {
     })
 }
 
-/// Lists all valid `DocumentRow` maps in `doc.get_list("rows")` in list order.
+/// Lists all valid `DocumentRow` maps in `doc.get_list("rows")` alongside their
+/// Loro `ContainerID` in list order.
 #[must_use]
-pub fn list_document_rows(doc: &LoroDoc) -> Vec<DocumentRow> {
+pub fn list_document_rows_with_container_ids(
+    doc: &LoroDoc,
+) -> Vec<(loro::ContainerID, DocumentRow)> {
     let list = doc.get_list(DOCUMENT_ROWS_LIST_KEY);
     let mut rows = Vec::with_capacity(list.len());
     for index in 0..list.len() {
         if let Some(ValueOrContainer::Container(Container::Map(map))) = list.get(index)
             && let Some(parsed) = parse_document_row(&map)
         {
-            rows.push(parsed);
+            rows.push((map.id(), parsed));
         }
     }
     rows
+}
+
+/// Lists all valid `DocumentRow` maps in `doc.get_list("rows")` in list order.
+#[must_use]
+pub fn list_document_rows(doc: &LoroDoc) -> Vec<DocumentRow> {
+    list_document_rows_with_container_ids(doc)
+        .into_iter()
+        .map(|(_, row)| row)
+        .collect()
 }
 
 fn find_row_index(list: &LoroList, row_id: &str) -> Option<(usize, LoroMap)> {

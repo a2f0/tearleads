@@ -109,6 +109,7 @@ function useResolvedAttributionSlice(
   const needsFallback = enabled && providedSlice === undefined;
   const fallbackSlice = useDocumentSessionEngineSlice(
     needsFallback ? localId : null,
+    { enabled: needsFallback },
   );
   return providedSlice ?? fallbackSlice;
 }

@@ -235,7 +235,11 @@ async function dispatchAsyncDownloadAndAttributionCommand(
         | "clearDownloadHistory"
         | "listBlobInfo"
         | "listDocumentAttribution"
-        | "inspectDocumentBlame";
+        | "inspectDocumentBlame"
+        | "inspectFieldHistory"
+        | "inspectRowHistory"
+        | "inspectDeletedRegions"
+        | "inspectDeletedRows";
     }
   >,
 ): Promise<EngineClientCommandResult> {
@@ -270,6 +274,26 @@ async function dispatchAsyncDownloadAndAttributionCommand(
         kind: "documentBlame",
         result: await engine.inspectDocumentBlame(command.params),
       };
+    case "inspectFieldHistory":
+      return {
+        kind: "fieldHistory",
+        result: await engine.inspectFieldHistory(command.params),
+      };
+    case "inspectRowHistory":
+      return {
+        kind: "rowHistory",
+        result: await engine.inspectRowHistory(command.params),
+      };
+    case "inspectDeletedRegions":
+      return {
+        kind: "deletedRegions",
+        result: await engine.inspectDeletedRegions(command.params),
+      };
+    case "inspectDeletedRows":
+      return {
+        kind: "deletedRows",
+        result: await engine.inspectDeletedRows(command.params),
+      };
   }
 }
 
@@ -299,6 +323,10 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "listBlobInfo":
     case "listDocumentAttribution":
     case "inspectDocumentBlame":
+    case "inspectFieldHistory":
+    case "inspectRowHistory":
+    case "inspectDeletedRegions":
+    case "inspectDeletedRows":
       return dispatchAsyncDownloadAndAttributionCommand(engine, command);
     case "setContainerPrimaryDocument": {
       const result = await editFolderThenKickAfterWrite(

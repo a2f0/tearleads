@@ -67,7 +67,9 @@ function JsonFileReadFields(params: {
     <div className="json-file-document-fields">
       {compact ? null : (
         <StructuredDocumentReadFields
-          fields={[{ label: "File Name", value: fileName }]}
+          fields={[
+            { fieldKey: "fileName", label: "File Name", value: fileName },
+          ]}
         />
       )}
       <section className="json-file-content-section">

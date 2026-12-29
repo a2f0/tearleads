@@ -33,6 +33,22 @@ export type {
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
 export type {
+  EngineDeletedRowTombstone,
+  EngineDeletedTextRegion,
+  EngineDocumentOpAttribution,
+  EngineFieldHistoryEntry,
+  EngineInspectDeletedRegionsInput,
+  EngineInspectDeletedRegionsResult,
+  EngineInspectDeletedRowsInput,
+  EngineInspectDeletedRowsResult,
+  EngineInspectFieldHistoryInput,
+  EngineInspectFieldHistoryResult,
+  EngineInspectRowHistoryInput,
+  EngineInspectRowHistoryResult,
+  EngineRowCellChange,
+  EngineRowHistoryEntry,
+} from "./engineDocumentOplogTypes";
+export type {
   EngineItemSyncState,
   EngineListItemWindowInput,
   EngineListItemWindowResult,
@@ -202,6 +218,7 @@ export type {
   EngineDocumentHistoryStop,
   EngineDocumentHistoryVersionEntry,
   EngineDocumentHistoryView,
+  EngineDocumentRowBlame,
   EngineDocumentSessionAttachment,
   EngineDocumentSessionAttachmentInput,
   EngineDocumentSessionCommitMode,

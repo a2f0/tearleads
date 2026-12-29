@@ -34,6 +34,7 @@ function MedicationFields(params: {
     return (
       <StructuredDocumentReadFields
         fields={MEDICATION_FIELDS.map((field) => ({
+          fieldKey: field.key,
           label: field.label,
           value: fields[field.key],
         }))}

@@ -239,6 +239,7 @@ describe("useCalendarDocument recurrence override resilience", () => {
         addEvent: async () => true,
         addEvents: async () => ({ failedDrafts: [], imported: 0 }),
         canWrite: true,
+        currentAuthorId: null,
         events: [seriesEvent],
         excludeEventOccurrence: async () => true,
         fields: {
@@ -250,6 +251,8 @@ describe("useCalendarDocument recurrence override resilience", () => {
         overrideEventOccurrence: overrides.overrideEventOccurrence,
         ready: true,
         removeEvent: overrides.removeEvent,
+        resolveRowWriter: () => ({ status: "unknown" }),
+        rowById: new Map(),
         setCalendarFields: () => {},
         updateEvent: async () => true,
       };

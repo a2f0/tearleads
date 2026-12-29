@@ -47,6 +47,13 @@ export interface DocumentFieldBlame {
   readonly writerUserId: string | null;
 }
 
+export interface DocumentRowBlame {
+  readonly createdBy: DocumentPeerWriterAttribution | null;
+  readonly fieldBlame: DocumentFieldBlame[];
+  readonly rowId: string;
+  readonly updatedBy: DocumentPeerWriterAttribution | null;
+}
+
 /**
  * Local-first verified attribution and blame computed by the Rust engine from
  * SQLite `document_verified_attribution` plus any unsynced own-peer edits.
@@ -65,6 +72,8 @@ export interface DocumentInfoAttributionDetails {
   contributors: DocumentContributor[];
   /** Per-field blame for structured documents, or `null` when unavailable. */
   fieldBlame: DocumentFieldBlame[] | null;
+  /** Per-row and per-cell verified blame for row-based documents, or `null`. */
+  rowBlame?: DocumentRowBlame[] | null | undefined;
   /** Earliest-accepted verified write-header spans and local uncommitted spans. */
   spans: DocumentVerifiedAttributionSpan[];
 }

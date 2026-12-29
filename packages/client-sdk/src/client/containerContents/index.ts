@@ -40,6 +40,7 @@ export type {
   DocumentInfo,
   DocumentInfoAttributionDetails,
   DocumentPeerWriterAttribution,
+  DocumentRowBlame,
   DocumentVerifiedAttributionSpan,
 } from "../../workflows/container-contents/info/documentInfoTypes";
 export type {

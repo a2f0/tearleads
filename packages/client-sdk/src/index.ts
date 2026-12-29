@@ -113,6 +113,7 @@ export {
   type DocumentInfoAttributionDetails,
   type DocumentList,
   type DocumentPeerWriterAttribution,
+  type DocumentRowBlame,
   type DocumentSearchBackfillProgress,
   type DocumentSearchContainerRow,
   type DocumentSearchDocumentRow,

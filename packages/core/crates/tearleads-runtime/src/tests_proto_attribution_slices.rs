@@ -9,18 +9,21 @@ use tearleads_client::repos::document_attribution::{
 use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_engine::sync::document_attribution::read_attribution_baseline_spans;
 use tearleads_proto::engine::v1::{
-    DocumentBlameReport, DocumentRowInput, InspectDocumentBlameRequest,
+    CloseDocumentSessionRequest, CloseDocumentSessionResponse, DocumentBlameReport,
+    DocumentRowInput, DocumentSessionCommitMode, InspectDocumentBlameRequest,
     InspectDocumentBlameResponse, InspectDocumentHistoryRequest, InspectDocumentHistoryResponse,
     ListDocumentAttributionRequest, ListDocumentAttributionResponse, MigrateSchemaRequest,
-    MigrateSchemaResponse, NullableStringValue, SaveDocumentRequest, SaveDocumentResponse,
-    SyncAuthorCredentials, SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
-    SyncInstallCredentialsResponse, SyncLogoutRequest, SyncLogoutResponse, SyncSetSessionRequest,
-    SyncSetSessionResponse,
+    MigrateSchemaResponse, NullableStringValue, OpenDocumentSessionRequest,
+    OpenDocumentSessionResponse, SaveDocumentRequest, SaveDocumentResponse, SetFieldSessionEdit,
+    SetTextSessionEdit, SyncAuthorCredentials, SyncInitRequest, SyncInitResponse,
+    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLogoutRequest,
+    SyncLogoutResponse, SyncSetSessionRequest, SyncSetSessionResponse, document_session_edit,
 };
 
 use crate::host_bridge::HostStoragePort;
 use crate::tests_proto_containers::TestRes;
 use crate::tests_proto_dispatch::ProtoHarness;
+use crate::tests_proto_sessions::{apply_doc_session_edit, sess_rpc};
 use crate::tests_proto_slices::{
     assert_bumped_only, fetch_document_session_slice, slice_rev_map, upsert_slice_folder,
 };
@@ -240,6 +243,38 @@ fn assert_backfilled_alice_on_all_four_rpcs(
     Ok(())
 }
 
+fn apply_post_v36_text_and_field_edits(h: &mut ProtoHarness, local_id: &str) -> TestRes<()> {
+    let mut open_req = OpenDocumentSessionRequest::default();
+    open_req.local_id = local_id.to_owned();
+    open_req.runtime_peer_seed = "mixed-seed-1".to_owned();
+    let _: OpenDocumentSessionResponse = h.call(&sess_rpc("OpenDocumentSession"), &open_req)?;
+    let _ = apply_doc_session_edit(
+        h,
+        local_id,
+        document_session_edit::Edit::SetText(SetTextSessionEdit {
+            text: "Pre+Post".to_owned(),
+        }),
+        DocumentSessionCommitMode::Immediate,
+    )?;
+    let _ = apply_doc_session_edit(
+        h,
+        local_id,
+        document_session_edit::Edit::SetField(SetFieldSessionEdit {
+            key: "lastName".to_owned(),
+            value: Some("Lovelace".to_owned()),
+        }),
+        DocumentSessionCommitMode::Immediate,
+    )?;
+    let _: CloseDocumentSessionResponse = h.call(
+        &sess_rpc("CloseDocumentSession"),
+        &CloseDocumentSessionRequest {
+            local_id: local_id.to_owned(),
+            discard_unsaved: false,
+        },
+    )?;
+    Ok(())
+}
+
 #[test]
 fn proto_pre_v36_baseline_peer_with_post_v36_span_is_omitted_from_all_peer_level_rpcs()
 -> TestRes<()> {
@@ -252,9 +287,7 @@ fn proto_pre_v36_baseline_peer_with_post_v36_span_is_omitted_from_all_peer_level
         .version_vector
         .clone();
     rewind_doc_to_pre_v36_and_migrate(&mut h, "mixed-v36-doc", &initial_vv)?;
-
-    // Append post-v36 text on the same peer without modifying pre-v36 field/row.
-    save_mixed_contact_doc(&mut h, "mixed-v36-doc", "Pre+Post", true)?;
+    apply_post_v36_text_and_field_edits(&mut h, "mixed-v36-doc")?;
 
     let mut hist_req = InspectDocumentHistoryRequest::default();
     hist_req.local_id = "mixed-v36-doc".to_owned();
@@ -313,6 +346,14 @@ fn proto_pre_v36_baseline_peer_with_post_v36_span_is_omitted_from_all_peer_level
         inspect_blame_and_history_reports(&mut h, "mixed-v36-doc")?;
     assert_blame_omits_peer_level_but_keeps_post_v36_spans(&blame_report, post_ops)?;
     assert_blame_omits_peer_level_but_keeps_post_v36_spans(&hist_blame_report, post_ops)?;
+    // Counter-exact oplog blame credits the post-v36 field on the same peer while
+    // keeping the pre-v36 field and row unattributed!
+    let last_name = blame_report
+        .field_blame
+        .iter()
+        .find(|f| f.field_key == "lastName")
+        .ok_or("missing lastName field blame")?;
+    assert_eq!(last_name.writer_user_id.as_deref(), Some("user-alice"));
 
     // Full history backfill clears the baseline marker and credits peer P everywhere.
     {
