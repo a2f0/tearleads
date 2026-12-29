@@ -138,6 +138,44 @@ describe("buildTransparencyProofEnvelope hardening", () => {
           requiredLeafHashes: [unsignedHash],
         }),
       ).rejects.toMatchObject({ status: 503 });
+
+      // Even while an unrelated sequenced leaf is unsigned and signing fails,
+      // an already-signed leaf is served without draining or invoking signing.
+      const failingSign = async () => {
+        throw new Error("simulated checkpoint signing outage");
+      };
+      const stillServed = await buildTransparencyProofEnvelope({
+        db,
+        logId: provisioned.logId,
+        requiredLeafHashes: [validHash],
+        signCheckpoint: failingSign,
+        signingKey: () => {
+          resolverCalls += 1;
+          return provisioned.signingKey;
+        },
+      });
+      expect(stillServed.logs[0]?.inclusions[0]?.leafHash).toBe(validHash);
+      expect(resolverCalls).toBe(1);
+
+      // Requesting the unsigned leaf when checkpoint signing throws surfaces
+      // a retryable 503 TransparencyLogError preserving the underlying cause.
+      let drainErr: unknown;
+      try {
+        await buildTransparencyProofEnvelope({
+          db,
+          logId: provisioned.logId,
+          requiredLeafHashes: [unsignedHash],
+          signCheckpoint: failingSign,
+          signingKey: provisioned.signingKey,
+        });
+      } catch (error) {
+        drainErr = error;
+      }
+      expect(drainErr).toMatchObject({
+        name: "TransparencyLogError",
+        status: 503,
+      });
+      expect((drainErr as Error).cause).toBeInstanceOf(Error);
     } finally {
       errorSpy.mockRestore();
     }

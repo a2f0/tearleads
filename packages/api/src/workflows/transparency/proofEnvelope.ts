@@ -13,6 +13,7 @@ import type {
   TransparencyProofEnvelope,
 } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
+import { isTransientDatabaseFailure } from "../../utils/databaseErrors";
 import {
   type SignCheckpointFn,
   sequenceAndSignTransparencyLog,
@@ -23,7 +24,6 @@ import {
 } from "./config";
 import { TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY } from "./configValidation";
 import { TransparencyLogError } from "./readLog";
-import type { QuarantinedPendingLeafEvent } from "./sequencer";
 import {
   createQuarantinedLeafReporter,
   type SequenceFailureReporter,
@@ -50,9 +50,6 @@ export interface BuildTransparencyProofEnvelopeInput {
   readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
   readonly logId: string;
   readonly now?: Date | undefined;
-  readonly onQuarantinedLeaf?:
-    | ((event: QuarantinedPendingLeafEvent) => void)
-    | undefined;
   readonly reportFailure?: SequenceFailureReporter | undefined;
   readonly requiredLeafHashes: readonly string[];
   readonly signCheckpoint?: SignCheckpointFn | undefined;
@@ -194,9 +191,38 @@ function needsTransparencyDrain(
   return (
     entries.length < uniqueHashes.length ||
     entries.some((entry) => entry.leafIndex >= log.signedTreeSize) ||
-    log.sequencedTreeSize > log.signedTreeSize ||
     log.signedCheckpoint === null
   );
+}
+
+async function drainTransparencyLogForEnvelope(
+  input: BuildTransparencyProofEnvelopeInput,
+  logId: string,
+  signingKey: TransparencyLogSigningKeyConfig,
+): Promise<void> {
+  try {
+    await sequenceAndSignTransparencyLog(input.db, {
+      logId,
+      ...(input.now === undefined ? {} : { now: input.now }),
+      onQuarantinedLeaf: createQuarantinedLeafReporter(
+        undefined,
+        input.reportFailure,
+      ),
+      ...(input.signCheckpoint === undefined
+        ? {}
+        : { signCheckpoint: input.signCheckpoint }),
+      signingKey,
+    });
+  } catch (error) {
+    if (isTransientDatabaseFailure(error)) {
+      throw error;
+    }
+    throw new TransparencyLogError(
+      "Transparency log sequencing or checkpoint signing failed",
+      503,
+      { cause: error },
+    );
+  }
 }
 
 async function loadAndDrainLogEntries(
@@ -221,18 +247,7 @@ async function loadAndDrainLogEntries(
       : undefined;
 
   if (signingKey !== undefined) {
-    await sequenceAndSignTransparencyLog(input.db, {
-      logId: log.logId,
-      ...(input.now === undefined ? {} : { now: input.now }),
-      onQuarantinedLeaf: createQuarantinedLeafReporter(
-        input.onQuarantinedLeaf,
-        input.reportFailure,
-      ),
-      ...(input.signCheckpoint === undefined
-        ? {}
-        : { signCheckpoint: input.signCheckpoint }),
-      signingKey,
-    });
+    await drainTransparencyLogForEnvelope(input, log.logId, signingKey);
     ({ entries, log } = await loadLogAndEntries(
       input.db,
       input.logId,

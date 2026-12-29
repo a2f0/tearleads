@@ -19,8 +19,9 @@ export class GetUserIdentityError extends Error {
   constructor(
     message: string,
     readonly status: 400 | 404 | 409 | 500 | 503,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
   }
 }
 
@@ -73,6 +74,7 @@ async function resolveIdentityTransparencyProof(
       throw new GetUserIdentityError(
         error.message,
         error.status === 404 ? 503 : error.status,
+        { cause: error },
       );
     }
     throw error;

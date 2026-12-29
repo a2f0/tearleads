@@ -334,12 +334,13 @@ The deploy generates it only while the Worker holds none, and refuses while the
 Worker holds one that `worker.env` lacks; restore the file then. A reset that
 wipes the database may rotate it with `TWO_FACTOR_SECRET_KEY_RESET=1`. When a
 tier enables transparency logs, `.secrets/<tier>/worker.env` also holds
-`TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` (compact 32-byte ML-DSA-87 and optional
-C2SP Ed25519 seeds), `TRANSPARENCY_WITNESS_CONFIG_JSON`, and
-`TRANSPARENCY_ACTIVE_LOG_ID`. Single-quote JSON values in `worker.env` (for
-example `export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON='[...]'`) because bash
-sources the file; `deployApi.sh` validates all three settings before migrations
-and runs
+`TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` (compact 32-byte ML-DSA-87 and C2SP
+Ed25519 seeds; `c2spEd25519SeedBase64` is required for any witnessed or active
+log), `TRANSPARENCY_WITNESS_CONFIG_JSON` (must hold a matching witness policy
+for `TRANSPARENCY_ACTIVE_LOG_ID`), and `TRANSPARENCY_ACTIVE_LOG_ID`.
+Single-quote JSON values in `worker.env` (for example
+`export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON='[...]'`) because bash sources the
+file; `deployApi.sh` validates all three settings before migrations and runs
 [`packages/api/scripts/ensureTransparencyLog.ts`](../../packages/api/scripts/ensureTransparencyLog.ts)
 after migrations to create or verify the active `transparency_logs` row
 (auto-creating tree size 0 only on an empty database, and refusing to publish on
