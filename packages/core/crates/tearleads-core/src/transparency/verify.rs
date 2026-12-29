@@ -181,13 +181,17 @@ fn check_trivial_consistency(
     proof: &ConsistencyProof<'_>,
     scheme: MerkleHashScheme,
 ) -> Result<bool, Refusal> {
-    let empty_hash = scheme.empty_tree_hash();
-    for point in [previous, current] {
-        if point.tree_size == 0 && point.root_hash != empty_hash {
-            return refuse(
-                RefusalCode::HashMismatch,
-                "empty transparency tree checkpoint root is invalid",
-            );
+    // Only compute the empty-tree digest when an input checkpoint is empty so
+    // non-empty checks (and bounded Kani guard proofs) never execute SHA-256.
+    if previous.tree_size == 0 || current.tree_size == 0 {
+        let empty_hash = scheme.empty_tree_hash();
+        for point in [previous, current] {
+            if point.tree_size == 0 && point.root_hash != empty_hash {
+                return refuse(
+                    RefusalCode::HashMismatch,
+                    "empty transparency tree checkpoint root is invalid",
+                );
+            }
         }
     }
 
