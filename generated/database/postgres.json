@@ -8253,7 +8253,7 @@
       "name": "transparency_log_object_tips",
       "kind": "table",
       "source": "packages/api-shared/src/schema/transparencyLogs.ts",
-      "description": "Latest committed lineage tip per `(logId, objectKey)` (`#3771`).\n\nAllows the short-lived batch sequencer transaction to enforce per-object\n`prevHash` chaining, monotonic versions/epochs, historical key reuse refusal,\nattachment-slot `blobId`/`bindingId` continuity, and document-purge\ntermination in O(1) per leaf without scanning historical log entries.",
+      "description": "Latest committed lineage tip per `(logId, objectKey)` (`#3771`).\n\nAllows the short-lived batch sequencer transaction to enforce per-object\n`prevHash` chaining, monotonic versions/epochs, historical key reuse refusal,\nattachment-slot `blobId`/`bindingId` continuity, and document-purge\ntermination without scanning historical log entries.",
       "columns": [
         {
           "name": "log_id",
@@ -8385,13 +8385,8 @@
           "description": null
         },
         {
-          "name": "transparency_log_object_tips_terminal_check",
-          "expression": "\"is_terminal\" = (\"latest_leaf_kind\" IN ('root_identity_pop', 'purge_proof'))",
-          "description": null
-        },
-        {
           "name": "transparency_log_object_tips_state_object",
-          "expression": "COALESCE(jsonb_typeof(\"tip_state\") = 'object' AND (\"tip_state\"->>'commitmentHash') = \"latest_lineage_hash\" AND (\"tip_state\"->>'kind') IN ('counter', 'keyed_counter', 'slot', 'terminal') AND \"is_terminal\" = ((\"tip_state\"->>'kind') = 'terminal') AND (((\"tip_state\"->>'kind') = 'slot' AND jsonb_typeof(\"tip_state\"->'leafKind') IS NULL AND \"latest_leaf_kind\" = 'attachment_binding_event') OR ((\"tip_state\"->>'kind') <> 'slot' AND (\"tip_state\"->>'leafKind') = \"latest_leaf_kind\")), false)",
+          "expression": "COALESCE(jsonb_typeof(\"tip_state\") = 'object' AND (\"tip_state\"->>'commitmentHash') = \"latest_lineage_hash\" AND (((\"tip_state\"->>'kind') = 'counter' AND (\"tip_state\"->>'leafKind') = \"latest_leaf_kind\" AND \"latest_leaf_kind\" IN ('access_manifest_head', 'document_content_key_bundle', 'document_content_head') AND NOT \"is_terminal\") OR ((\"tip_state\"->>'kind') = 'keyed_counter' AND (\"tip_state\"->>'leafKind') = \"latest_leaf_kind\" AND \"latest_leaf_kind\" IN ('user_device_state_head', 'principal_policy_head') AND NOT \"is_terminal\") OR ((\"tip_state\"->>'kind') = 'slot' AND jsonb_typeof(\"tip_state\"->'leafKind') IS NULL AND \"latest_leaf_kind\" = 'attachment_binding_event' AND NOT \"is_terminal\") OR ((\"tip_state\"->>'kind') = 'terminal' AND (\"tip_state\"->>'leafKind') = \"latest_leaf_kind\" AND \"latest_leaf_kind\" IN ('root_identity_pop', 'purge_proof') AND \"is_terminal\")), false)",
           "description": null
         }
       ]
@@ -8753,7 +8748,7 @@
       "name": "transparency_logs",
       "kind": "table",
       "source": "packages/api-shared/src/schema/transparencyLogs.ts",
-      "description": "Per-`logId` transparency log metadata, sequencer frontier, genesis/cutover\ncommitments, and latest log-signed and witness-cosigned checkpoints (`#3771`).\n\nThe batch sequencer acquires a short-lived `FOR UPDATE` row lock on this\ntable to drain `transparency_log_pending_leaves`, write dense entries and\nRFC 6962 tiles, advance `sequencedTreeSize` and `sequencedLogRoot`, and then\nreleases the lock before performing ML-DSA-87 and C2SP note signing. Signed\nand witnessed checkpoints advance monotonically outside the sequencer lock;\nany crash between sequencing and signing leaves\n`sequencedTreeSize > signedTreeSize` for automatic recovery.\n\nIndexes:\n- `transparency_logs_status_idx` lets the witness cron and crash-recovery\n  sweep scan active logs cleanly.",
+      "description": "Per-`logId` transparency log metadata, sequencer frontier, genesis/cutover\ncommitments, and latest log-signed and witness-cosigned checkpoints (`#3771`).\n\nThe batch sequencer acquires a short-lived `FOR NO KEY UPDATE` row lock on\nthis table to drain `transparency_log_pending_leaves`, write dense entries\nand RFC 6962 tiles, advance `sequencedTreeSize` and `sequencedLogRoot`, and\nthen releases the lock before performing ML-DSA-87 and C2SP note signing\n(`FOR NO KEY UPDATE` avoids blocking `FOR KEY SHARE` foreign-key locks taken\nby concurrent pending-leaf inserts). Signed and witnessed checkpoints advance\nmonotonically outside the sequencer lock; any crash between sequencing and\nsigning leaves `sequencedTreeSize > signedTreeSize` for automatic recovery.\n\nIndexes:\n- `transparency_logs_status_idx` lets the witness cron and crash-recovery\n  sweep scan active logs cleanly.",
       "columns": [
         {
           "name": "log_id",
@@ -8769,7 +8764,7 @@
           "name": "status",
           "type": "text",
           "notNull": true,
-          "default": "'active'",
+          "default": null,
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
@@ -8975,7 +8970,7 @@
         },
         {
           "name": "transparency_logs_genesis_size_range",
-          "expression": "\"genesis_tree_size\" >= 0 AND \"genesis_tree_size\" <= 9007199254740991",
+          "expression": "\"genesis_tree_size\" >= 0 AND \"genesis_tree_size\" <= 9007199254740991 AND (\"status\" IN ('draft', 'aborted') OR \"genesis_tree_size\" <= \"sequenced_tree_size\")",
           "description": null
         },
         {
@@ -8985,17 +8980,17 @@
         },
         {
           "name": "transparency_logs_signed_checkpoint_check",
-          "expression": "(\"signed_checkpoint\" IS NOT NULL OR \"signed_tree_size\" = 0) AND (\"signed_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"signed_checkpoint\") = 'object' AND jsonb_typeof(\"signed_checkpoint\"->'treeSize') = 'number' AND (\"signed_checkpoint\"->>'treeSize') = \"signed_tree_size\"::text, false))",
+          "expression": "(\"signed_checkpoint\" IS NOT NULL OR \"signed_tree_size\" = 0) AND (\"signed_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"signed_checkpoint\") = 'object' AND (\"signed_checkpoint\"->>'logId') = \"log_id\" AND jsonb_typeof(\"signed_checkpoint\"->'treeSize') = 'number' AND (\"signed_checkpoint\"->>'treeSize') = \"signed_tree_size\"::text, false))",
           "description": null
         },
         {
           "name": "transparency_logs_witnessed_checkpoint_check",
-          "expression": "(\"witnessed_checkpoint\" IS NOT NULL OR \"witnessed_tree_size\" = 0) AND ((\"witnessed_checkpoint\" IS NULL) = (\"witnessed_at\" IS NULL)) AND (\"witnessed_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"witnessed_checkpoint\") = 'object' AND \"signed_checkpoint\" IS NOT NULL AND jsonb_typeof(\"witnessed_checkpoint\"->'treeSize') = 'number' AND (\"witnessed_checkpoint\"->>'treeSize') = \"witnessed_tree_size\"::text, false))",
+          "expression": "(\"witnessed_checkpoint\" IS NOT NULL OR \"witnessed_tree_size\" = 0) AND ((\"witnessed_checkpoint\" IS NULL) = (\"witnessed_at\" IS NULL)) AND (\"witnessed_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"witnessed_checkpoint\") = 'object' AND \"signed_checkpoint\" IS NOT NULL AND (\"witnessed_checkpoint\"->>'logId') = \"log_id\" AND jsonb_typeof(\"witnessed_checkpoint\"->'treeSize') = 'number' AND (\"witnessed_checkpoint\"->>'treeSize') = \"witnessed_tree_size\"::text, false))",
           "description": null
         },
         {
           "name": "transparency_logs_source_checkpoint_check",
-          "expression": "(\"genesis_tree_size\" = 0 OR \"source_checkpoint\" IS NOT NULL) AND (\"source_checkpoint\" IS NULL OR jsonb_typeof(\"source_checkpoint\") = 'object')",
+          "expression": "(\"genesis_tree_size\" = 0 OR \"source_checkpoint\" IS NOT NULL) AND (\"source_checkpoint\" IS NULL OR COALESCE(jsonb_typeof(\"source_checkpoint\") = 'object' AND char_length(\"source_checkpoint\"->>'sourceLogId') >= 1 AND jsonb_typeof(\"source_checkpoint\"->'sourceTreeSize') = 'number' AND (\"source_checkpoint\"->>'sourceTreeSize') ~ '^[0-9]+$' AND (\"source_checkpoint\"->>'sourceLogRoot') ~ '^[0-9a-f]{64}$' AND jsonb_typeof(\"source_checkpoint\"->'breakGlassDr') = 'boolean', false))",
           "description": null
         }
       ]

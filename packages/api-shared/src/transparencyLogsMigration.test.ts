@@ -114,7 +114,49 @@ test("transparency_logs, tips, and tiles enforce NULL-safe JSONB checks, sizes, 
         },
         "transparency_logs_witnessed_checkpoint_check",
       ],
-      [{ genesisTreeSize: 5 }, "transparency_logs_source_checkpoint_check"],
+      [
+        {
+          sequencedTreeSize: 2,
+          signedCheckpoint: { ...SAMPLE_CHECKPOINT, logId: "other-log" },
+          signedTreeSize: 1,
+        },
+        "transparency_logs_signed_checkpoint_check",
+      ],
+      [
+        {
+          sequencedTreeSize: 2,
+          signedCheckpoint: SAMPLE_CHECKPOINT,
+          signedTreeSize: 1,
+          witnessedAt: TEST_WITNESSED_AT,
+          witnessedCheckpoint: { ...SAMPLE_CHECKPOINT, logId: "other-log" },
+          witnessedTreeSize: 1,
+        },
+        "transparency_logs_witnessed_checkpoint_check",
+      ],
+      [
+        {
+          genesisTreeSize: 5,
+          sourceCheckpoint: {
+            breakGlassDr: false,
+            sourceLogId: TEST_LOG_ID,
+            sourceLogRoot: TEST_HEX_A,
+            sourceTreeSize: 5,
+          },
+        },
+        "transparency_logs_genesis_size_range",
+      ],
+      [
+        {
+          genesisTreeSize: 5,
+          sequencedTreeSize: 5,
+          sourceCheckpoint: {} as never,
+        },
+        "transparency_logs_source_checkpoint_check",
+      ],
+      [
+        { genesisTreeSize: 5, sequencedTreeSize: 5 },
+        "transparency_logs_source_checkpoint_check",
+      ],
       [{ status: "unknown" as "active" }, "transparency_logs_status_check"],
       [
         { sequencedLogRoot: "A".repeat(64) },
@@ -195,7 +237,7 @@ test("transparency_logs, tips, and tiles enforce NULL-safe JSONB checks, sizes, 
             leafKind: "purge_proof" as "access_manifest_head",
           },
         },
-        "transparency_log_object_tips_terminal_check",
+        "transparency_log_object_tips_state_object",
       ],
       [
         {
@@ -250,6 +292,38 @@ test("transparency_logs, tips, and tiles enforce NULL-safe JSONB checks, sizes, 
             commitmentHash: TEST_HEX_A,
             kind: "terminal",
             leafKind: "purge_proof",
+          },
+        },
+        "transparency_log_object_tips_state_object",
+      ],
+      [
+        {
+          isTerminal: false,
+          latestLeafIndex: 2,
+          latestLeafKind: "user_device_state_head",
+          latestLineageHash: TEST_HEX_D,
+          objectKey: `device-chain:${TEST_USER_ID}-bad-counter`,
+          tipState: {
+            commitmentHash: TEST_HEX_D,
+            counter: 1,
+            kind: "counter",
+            leafKind: "user_device_state_head" as "access_manifest_head",
+          },
+        },
+        "transparency_log_object_tips_state_object",
+      ],
+      [
+        {
+          isTerminal: false,
+          latestLeafIndex: 2,
+          latestLeafKind: "attachment_binding_event",
+          latestLineageHash: TEST_HEX_D,
+          objectKey: `attachment-slot:${TEST_ORG_ID}:doc-1:${TEST_HEX_B}`,
+          tipState: {
+            commitmentHash: TEST_HEX_D,
+            counter: 1,
+            kind: "counter",
+            leafKind: "attachment_binding_event" as "access_manifest_head",
           },
         },
         "transparency_log_object_tips_state_object",

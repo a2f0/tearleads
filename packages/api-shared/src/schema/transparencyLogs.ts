@@ -127,13 +127,14 @@ export type TransparencyObjectTipState =
  * Per-`logId` transparency log metadata, sequencer frontier, genesis/cutover
  * commitments, and latest log-signed and witness-cosigned checkpoints (`#3771`).
  *
- * The batch sequencer acquires a short-lived `FOR UPDATE` row lock on this
- * table to drain `transparency_log_pending_leaves`, write dense entries and
- * RFC 6962 tiles, advance `sequencedTreeSize` and `sequencedLogRoot`, and then
- * releases the lock before performing ML-DSA-87 and C2SP note signing. Signed
- * and witnessed checkpoints advance monotonically outside the sequencer lock;
- * any crash between sequencing and signing leaves
- * `sequencedTreeSize > signedTreeSize` for automatic recovery.
+ * The batch sequencer acquires a short-lived `FOR NO KEY UPDATE` row lock on
+ * this table to drain `transparency_log_pending_leaves`, write dense entries
+ * and RFC 6962 tiles, advance `sequencedTreeSize` and `sequencedLogRoot`, and
+ * then releases the lock before performing ML-DSA-87 and C2SP note signing
+ * (`FOR NO KEY UPDATE` avoids blocking `FOR KEY SHARE` foreign-key locks taken
+ * by concurrent pending-leaf inserts). Signed and witnessed checkpoints advance
+ * monotonically outside the sequencer lock; any crash between sequencing and
+ * signing leaves `sequencedTreeSize > signedTreeSize` for automatic recovery.
  *
  * Columns:
  * - `logId`: Canonical schema-less C2SP origin identifier (for example
@@ -177,10 +178,7 @@ export const transparencyLogs = pgTable(
   "transparency_logs",
   {
     logId: text("log_id").primaryKey(),
-    status: text("status")
-      .$type<TransparencyLogStatus>()
-      .notNull()
-      .default("active"),
+    status: text("status").$type<TransparencyLogStatus>().notNull(),
     logKeyFingerprint: text("log_key_fingerprint").notNull(),
     c2spLogVkey: text("c2sp_log_vkey"),
     sequencedTreeSize: bigint("sequenced_tree_size", { mode: "number" })
@@ -244,7 +242,7 @@ export const transparencyLogs = pgTable(
     ),
     check(
       "transparency_logs_genesis_size_range",
-      sql`${table.genesisTreeSize} >= 0 AND ${table.genesisTreeSize} <= 9007199254740991`,
+      sql`${table.genesisTreeSize} >= 0 AND ${table.genesisTreeSize} <= 9007199254740991 AND (${table.status} IN ('draft', 'aborted') OR ${table.genesisTreeSize} <= ${table.sequencedTreeSize})`,
     ),
     check(
       "transparency_logs_genesis_root_hex",
@@ -252,15 +250,15 @@ export const transparencyLogs = pgTable(
     ),
     check(
       "transparency_logs_signed_checkpoint_check",
-      sql`(${table.signedCheckpoint} IS NOT NULL OR ${table.signedTreeSize} = 0) AND (${table.signedCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.signedCheckpoint}) = 'object' AND jsonb_typeof(${table.signedCheckpoint}->'treeSize') = 'number' AND (${table.signedCheckpoint}->>'treeSize') = ${table.signedTreeSize}::text, false))`,
+      sql`(${table.signedCheckpoint} IS NOT NULL OR ${table.signedTreeSize} = 0) AND (${table.signedCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.signedCheckpoint}) = 'object' AND (${table.signedCheckpoint}->>'logId') = ${table.logId} AND jsonb_typeof(${table.signedCheckpoint}->'treeSize') = 'number' AND (${table.signedCheckpoint}->>'treeSize') = ${table.signedTreeSize}::text, false))`,
     ),
     check(
       "transparency_logs_witnessed_checkpoint_check",
-      sql`(${table.witnessedCheckpoint} IS NOT NULL OR ${table.witnessedTreeSize} = 0) AND ((${table.witnessedCheckpoint} IS NULL) = (${table.witnessedAt} IS NULL)) AND (${table.witnessedCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.witnessedCheckpoint}) = 'object' AND ${table.signedCheckpoint} IS NOT NULL AND jsonb_typeof(${table.witnessedCheckpoint}->'treeSize') = 'number' AND (${table.witnessedCheckpoint}->>'treeSize') = ${table.witnessedTreeSize}::text, false))`,
+      sql`(${table.witnessedCheckpoint} IS NOT NULL OR ${table.witnessedTreeSize} = 0) AND ((${table.witnessedCheckpoint} IS NULL) = (${table.witnessedAt} IS NULL)) AND (${table.witnessedCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.witnessedCheckpoint}) = 'object' AND ${table.signedCheckpoint} IS NOT NULL AND (${table.witnessedCheckpoint}->>'logId') = ${table.logId} AND jsonb_typeof(${table.witnessedCheckpoint}->'treeSize') = 'number' AND (${table.witnessedCheckpoint}->>'treeSize') = ${table.witnessedTreeSize}::text, false))`,
     ),
     check(
       "transparency_logs_source_checkpoint_check",
-      sql`(${table.genesisTreeSize} = 0 OR ${table.sourceCheckpoint} IS NOT NULL) AND (${table.sourceCheckpoint} IS NULL OR jsonb_typeof(${table.sourceCheckpoint}) = 'object')`,
+      sql`(${table.genesisTreeSize} = 0 OR ${table.sourceCheckpoint} IS NOT NULL) AND (${table.sourceCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.sourceCheckpoint}) = 'object' AND char_length(${table.sourceCheckpoint}->>'sourceLogId') >= 1 AND jsonb_typeof(${table.sourceCheckpoint}->'sourceTreeSize') = 'number' AND (${table.sourceCheckpoint}->>'sourceTreeSize') ~ '^[0-9]+$' AND (${table.sourceCheckpoint}->>'sourceLogRoot') ~ '^[0-9a-f]{64}$' AND jsonb_typeof(${table.sourceCheckpoint}->'breakGlassDr') = 'boolean', false))`,
     ),
   ],
 );
@@ -271,7 +269,7 @@ export const transparencyLogs = pgTable(
  * Allows the short-lived batch sequencer transaction to enforce per-object
  * `prevHash` chaining, monotonic versions/epochs, historical key reuse refusal,
  * attachment-slot `blobId`/`bindingId` continuity, and document-purge
- * termination in O(1) per leaf without scanning historical log entries.
+ * termination without scanning historical log entries.
  *
  * Columns:
  * - `logId`: Transparency log owning this tip (`transparency_logs.log_id`).
@@ -328,12 +326,8 @@ export const transparencyLogObjectTips = pgTable(
       sql`${table.latestLineageHash} ~ '^[0-9a-f]{64}$'`,
     ),
     check(
-      "transparency_log_object_tips_terminal_check",
-      sql`${table.isTerminal} = (${table.latestLeafKind} IN ('root_identity_pop', 'purge_proof'))`,
-    ),
-    check(
       "transparency_log_object_tips_state_object",
-      sql`COALESCE(jsonb_typeof(${table.tipState}) = 'object' AND (${table.tipState}->>'commitmentHash') = ${table.latestLineageHash} AND (${table.tipState}->>'kind') IN ('counter', 'keyed_counter', 'slot', 'terminal') AND ${table.isTerminal} = ((${table.tipState}->>'kind') = 'terminal') AND (((${table.tipState}->>'kind') = 'slot' AND jsonb_typeof(${table.tipState}->'leafKind') IS NULL AND ${table.latestLeafKind} = 'attachment_binding_event') OR ((${table.tipState}->>'kind') <> 'slot' AND (${table.tipState}->>'leafKind') = ${table.latestLeafKind})), false)`,
+      sql`COALESCE(jsonb_typeof(${table.tipState}) = 'object' AND (${table.tipState}->>'commitmentHash') = ${table.latestLineageHash} AND (((${table.tipState}->>'kind') = 'counter' AND (${table.tipState}->>'leafKind') = ${table.latestLeafKind} AND ${table.latestLeafKind} IN ('access_manifest_head', 'document_content_key_bundle', 'document_content_head') AND NOT ${table.isTerminal}) OR ((${table.tipState}->>'kind') = 'keyed_counter' AND (${table.tipState}->>'leafKind') = ${table.latestLeafKind} AND ${table.latestLeafKind} IN ('user_device_state_head', 'principal_policy_head') AND NOT ${table.isTerminal}) OR ((${table.tipState}->>'kind') = 'slot' AND jsonb_typeof(${table.tipState}->'leafKind') IS NULL AND ${table.latestLeafKind} = 'attachment_binding_event' AND NOT ${table.isTerminal}) OR ((${table.tipState}->>'kind') = 'terminal' AND (${table.tipState}->>'leafKind') = ${table.latestLeafKind} AND ${table.latestLeafKind} IN ('root_identity_pop', 'purge_proof') AND ${table.isTerminal})), false)`,
     ),
   ],
 );

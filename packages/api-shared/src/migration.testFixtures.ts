@@ -37,6 +37,7 @@ export async function openMigratedTransparencyDb() {
     logKeyFingerprint: TEST_HEX_A,
     sequencedLogRoot: TEST_EMPTY_ROOT,
     sequencedTreeSize: 0,
+    status: "active",
   });
   return { client, db };
 }
