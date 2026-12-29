@@ -59,11 +59,16 @@ fn direct(
     }
 }
 
-fn seed_doc(conn: &mut NativeSqliteConnection, local_id: &str, document_id: &str) {
+fn seed_doc_kind(
+    conn: &mut NativeSqliteConnection,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+) {
     let _ = upsert_document(
         conn,
         &DocumentRecord {
-            app_kind: "documents".to_owned(),
+            app_kind: app_kind.to_owned(),
             local_id: local_id.to_owned(),
             document_id: Some(document_id.to_owned()),
             access_epoch: 1,
@@ -85,12 +90,20 @@ fn seed_doc(conn: &mut NativeSqliteConnection, local_id: &str, document_id: &str
     .unwrap();
 }
 
+fn seed_doc(conn: &mut NativeSqliteConnection, local_id: &str, document_id: &str) {
+    seed_doc_kind(conn, "documents", local_id, document_id);
+}
+
 fn seed_v35_synced_doc(conn: &mut NativeSqliteConnection) {
     for stmt in [
         r#"CREATE TABLE "documents" ("app_kind" TEXT NOT NULL, "local_id" TEXT NOT NULL, "document_id" TEXT, "committed_version" TEXT, "snapshot_end_version" TEXT NOT NULL, "updated_at" TEXT NOT NULL, PRIMARY KEY ("app_kind", "local_id"))"#,
         r#"CREATE TABLE "document_sync_progress" ("app_kind" TEXT NOT NULL, "local_id" TEXT NOT NULL, "document_id" TEXT NOT NULL, "through_update_id" TEXT, "through_update_count" INTEGER, "through_version" TEXT, "judge" TEXT, "pull_judge" TEXT, "pull_sent_cursor" TEXT, "reconcile_lost_ops" INTEGER NOT NULL DEFAULT 0, "own_peer_ids" TEXT NOT NULL DEFAULT '', PRIMARY KEY ("app_kind", "local_id"))"#,
         r#"INSERT INTO "documents" (app_kind, local_id, document_id, committed_version, snapshot_end_version, updated_at) VALUES ('documents', 'pre-loc', 'pre-doc', 'vv-pre-v36', 'vv-pre-v36', '2026-04-10T00:00:00.000Z')"#,
         r#"INSERT INTO "document_sync_progress" (app_kind, local_id, document_id, through_update_id, through_version) VALUES ('documents', 'pre-loc', 'pre-doc', 'u-pre', 'vv-pre-v36')"#,
+        r#"INSERT INTO "documents" (app_kind, local_id, document_id, committed_version, snapshot_end_version, updated_at) VALUES ('documents', 'rebound-committed', 'doc-new', 'vv-new', 'vv-new', '2026-04-10T00:00:00.000Z')"#,
+        r#"INSERT INTO "document_sync_progress" (app_kind, local_id, document_id, through_update_id, through_version) VALUES ('documents', 'rebound-committed', 'doc-old', 'u-old', 'vv-old')"#,
+        r#"INSERT INTO "documents" (app_kind, local_id, document_id, committed_version, snapshot_end_version, updated_at) VALUES ('documents', 'rebound-empty', 'doc-new-2', NULL, '', '2026-04-10T00:00:00.000Z')"#,
+        r#"INSERT INTO "document_sync_progress" (app_kind, local_id, document_id, through_update_id, through_version) VALUES ('documents', 'rebound-empty', 'doc-old-2', 'u-old-2', 'vv-old-2')"#,
     ] {
         let _ = conn
             .exec(&SqlQuery {
@@ -129,6 +142,20 @@ fn migration_v35_to_v36_creates_document_verified_attribution_with_gate3_columns
     assert_eq!(
         progress.attribution_baseline_version.as_deref(),
         Some("vv-pre-v36")
+    );
+    let rebound_committed = get_document_sync_progress(&mut conn, "documents", "rebound-committed")
+        .unwrap()
+        .expect("rebound committed doc recreated under new document_id");
+    assert_eq!(rebound_committed.document_id, "doc-new");
+    assert_eq!(rebound_committed.through_version, None);
+    assert_eq!(
+        rebound_committed.attribution_baseline_version.as_deref(),
+        Some("vv-new")
+    );
+    assert_eq!(
+        get_document_sync_progress(&mut conn, "documents", "rebound-empty").unwrap(),
+        None,
+        "stale mismatched progress row with no committed version must be deleted"
     );
 
     let cols = conn
@@ -339,29 +366,7 @@ fn seed_rebound_container_fixture(db: &mut NativeSqliteConnection, meta_kind: &s
         },
     )
     .unwrap();
-    let _ = upsert_document(
-        db,
-        &DocumentRecord {
-            app_kind: meta_kind.to_owned(),
-            local_id: "ctr-1".to_owned(),
-            document_id: Some("meta-old".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: "vv".to_owned(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-10T00:00:00.000Z".to_owned(),
-        },
-    )
-    .unwrap();
+    seed_doc_kind(db, meta_kind, "ctr-1", "meta-old");
     record_committed_seed_progress(db, meta_kind, "ctr-1", "meta-old", "u-old", "vv", "judge-1")
         .unwrap();
     let old_attr = direct(
@@ -439,4 +444,49 @@ fn container_role_rebind_push_then_pull_preserves_pushed_attribution() {
     let surviving = list_document_verified_attribution(&mut db, META_KIND, "ctr-1").unwrap();
     assert_eq!(surviving.len(), 1);
     assert_eq!(surviving[0].update_id, "u-new-push");
+}
+
+#[test]
+fn rebinding_via_pulling_or_abandoned_clears_attribution_baseline() {
+    let mut db = open_db();
+    for (local_id, page_kind) in [
+        ("loc-pulling", PullPageKind::First),
+        ("loc-held", PullPageKind::Held),
+    ] {
+        seed_doc(&mut db, local_id, "doc-1");
+        record_committed_seed_progress(&mut db, "documents", local_id, "doc-1", "u-1", "vv1", "j1")
+            .unwrap();
+        let _ = db
+            .exec(&SqlQuery {
+                sql: r#"UPDATE "document_sync_progress" SET attribution_baseline_version = 'vv-old' WHERE app_kind = 'documents' AND local_id = ?1"#.to_owned(),
+                bindings: vec![SqlValue::Text(local_id.to_owned())],
+            })
+            .unwrap();
+        seed_doc(&mut db, local_id, "doc-2");
+        let _ = record_document_sync_verdicts(
+            &mut db,
+            &DocumentSyncVerdictInput {
+                app_kind: "documents",
+                local_id,
+                document_id: "doc-2",
+                judge: "j1",
+                now_iso: "2026-04-10T00:01:00.000Z",
+                accepted_update_ids: &[],
+                voids: &[],
+                preemptions: &[],
+                pull_page: Some(&PullPagePosition {
+                    kind: page_kind,
+                    sent_cursor: None,
+                    through_update_count: 1,
+                    through_update_id: Some("u-doc2".to_owned()),
+                }),
+            },
+        )
+        .unwrap();
+        let progress = get_document_sync_progress(&mut db, "documents", local_id)
+            .unwrap()
+            .expect("progress row updated");
+        assert_eq!(progress.document_id, "doc-2");
+        assert_eq!(progress.attribution_baseline_version, None);
+    }
 }

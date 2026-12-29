@@ -16,8 +16,20 @@ use tearleads_client::repos::verdicts::get_document_sync_progress;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::crdt::{
-    decode_base64, empty_version_vector, get_import_blob_metadata, list_version_vector_spans,
+    VersionVectorSpan, decode_base64, empty_version_vector, get_import_blob_metadata,
+    list_version_vector_spans,
 };
+
+fn to_incoming_spans(raw: Vec<VersionVectorSpan>) -> Vec<IncomingAttributionSpan> {
+    raw.into_iter()
+        .filter(|span| span.start_counter >= 0 && span.start_counter < span.end_counter)
+        .map(|span| IncomingAttributionSpan {
+            peer_id: span.peer_id,
+            start_counter: span.start_counter,
+            end_counter: span.end_counter,
+        })
+        .collect()
+}
 
 use super::SyncError;
 
@@ -42,15 +54,7 @@ pub(super) fn build_verified_incoming_update(
         .map_err(|err| {
             RepoError::corrupt_row("document_verified_attribution", "peer_id", err.to_string())
         })?;
-    let spans = raw_spans
-        .into_iter()
-        .filter(|span| span.start_counter >= 0 && span.start_counter < span.end_counter)
-        .map(|span| IncomingAttributionSpan {
-            peer_id: span.peer_id,
-            start_counter: span.start_counter,
-            end_counter: span.end_counter,
-        })
-        .collect();
+    let spans = to_incoming_spans(raw_spans);
     Ok(IncomingAttributionUpdate {
         update_id: input.update_id.to_owned(),
         writer_user_id: input.writer_user_id.to_owned(),
@@ -92,15 +96,7 @@ pub(super) fn build_queued_local_uncommitted_updates<S: StoragePort + ?Sized>(
         ) else {
             continue;
         };
-        let spans: Vec<IncomingAttributionSpan> = raw_spans
-            .into_iter()
-            .filter(|s| s.start_counter >= 0 && s.start_counter < s.end_counter)
-            .map(|s| IncomingAttributionSpan {
-                peer_id: s.peer_id,
-                start_counter: s.start_counter,
-                end_counter: s.end_counter,
-            })
-            .collect();
+        let spans = to_incoming_spans(raw_spans);
         if spans.is_empty() {
             continue;
         }
@@ -119,23 +115,18 @@ pub(super) fn build_queued_local_uncommitted_updates<S: StoragePort + ?Sized>(
     Ok(out)
 }
 
-fn decode_vv_spans_from_zero(vv: Option<&str>) -> Vec<IncomingAttributionSpan> {
+fn decode_vv_spans_from_zero(
+    vv: Option<&str>,
+    table: &'static str,
+    column: &'static str,
+) -> Result<Vec<IncomingAttributionSpan>, RepoError> {
     let Some(vv) = vv.filter(|s| !s.is_empty()) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let empty_vv = empty_version_vector();
-    let Ok(raw_spans) = list_version_vector_spans(&empty_vv, vv) else {
-        return Vec::new();
-    };
-    raw_spans
-        .into_iter()
-        .filter(|span| span.start_counter >= 0 && span.start_counter < span.end_counter)
-        .map(|span| IncomingAttributionSpan {
-            peer_id: span.peer_id,
-            start_counter: span.start_counter,
-            end_counter: span.end_counter,
-        })
-        .collect()
+    let raw_spans = list_version_vector_spans(&empty_vv, vv)
+        .map_err(|err| RepoError::corrupt_row(table, column, err.to_string()))?;
+    Ok(to_incoming_spans(raw_spans))
 }
 
 /// Decodes any pre-v36 committed attribution coverage baseline stored on
@@ -147,7 +138,11 @@ pub(super) fn read_attribution_baseline_spans<S: StoragePort + ?Sized>(
 ) -> Result<Vec<IncomingAttributionSpan>, RepoError> {
     let baseline = get_document_sync_progress(storage, app_kind, local_id)?
         .and_then(|p| p.attribution_baseline_version);
-    Ok(decode_vv_spans_from_zero(baseline.as_deref()))
+    decode_vv_spans_from_zero(
+        baseline.as_deref(),
+        "document_sync_progress",
+        "attribution_baseline_version",
+    )
 }
 
 /// Decodes all already-committed counters for `(app_kind, local_id)` from
@@ -162,7 +157,9 @@ fn read_committed_and_baseline_spans<S: StoragePort + ?Sized>(
     if let Some(doc_row) = get_document(storage, app_kind, local_id)? {
         spans.extend(decode_vv_spans_from_zero(
             doc_row.committed_version.as_deref(),
-        ));
+            "documents",
+            "committed_version",
+        )?);
     }
     Ok(spans)
 }
@@ -318,6 +315,14 @@ mod tests {
     use super::*;
     use crate::crdt::{create_document_with_peer_id, encode_version_vector};
 
+    fn test_alice_author() -> LocalUncommittedAuthor {
+        LocalUncommittedAuthor {
+            writer_user_id: "alice".to_owned(),
+            writer_device_id: "dev-a".to_owned(),
+            writer_key_fingerprint: "fp-a".to_owned(),
+        }
+    }
+
     #[test]
     fn v35_upgrade_keeps_pre_ledger_committed_edits_unknown_and_blocks_later_overclaim() {
         let mut db = NativeSqliteConnection::open_memory().unwrap();
@@ -391,11 +396,7 @@ mod tests {
             .unwrap();
 
         let _ = migrate_local_schema(&mut db, 2000).unwrap();
-        let author = LocalUncommittedAuthor {
-            writer_user_id: "alice".to_owned(),
-            writer_device_id: "dev-a".to_owned(),
-            writer_key_fingerprint: "fp-a".to_owned(),
-        };
+        let author = test_alice_author();
 
         // Pre-v36 committed counters are NOT misclassified as `local_uncommitted`.
         let view =
@@ -428,5 +429,38 @@ mod tests {
         assert_eq!(stored[0].peer_id, "77");
         assert_eq!((stored[0].start_counter, stored[0].end_counter), (5, 11));
         assert_eq!(stored[0].writer_user_id, "mallory");
+    }
+
+    #[test]
+    fn corrupt_baseline_or_committed_version_fails_closed() {
+        let mut db = NativeSqliteConnection::open_memory().unwrap();
+        tearleads_client::schema::ensure_full_database_schema(&mut db, 1000).unwrap();
+        let _ = db
+            .exec(&SqlQuery {
+                sql: r#"INSERT INTO "document_sync_progress"
+                        (app_kind, local_id, document_id, attribution_baseline_version)
+                        VALUES ('documents', 'bad-base', 'doc-1', '!!!not-a-vv!!!')"#
+                    .to_owned(),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+        let err = read_attribution_baseline_spans(&mut db, "documents", "bad-base").unwrap_err();
+        assert!(matches!(err, RepoError::CorruptRow { .. }));
+        let msg = err.to_string();
+        assert!(msg.contains("document_sync_progress"), "unexpected: {msg}");
+        assert!(
+            msg.contains("attribution_baseline_version"),
+            "unexpected: {msg}"
+        );
+        assert!(
+            read_document_attribution_ledger(
+                &mut db,
+                "documents",
+                "bad-base",
+                None,
+                &test_alice_author()
+            )
+            .is_err()
+        );
     }
 }

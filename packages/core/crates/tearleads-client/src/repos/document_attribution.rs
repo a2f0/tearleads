@@ -25,6 +25,16 @@ const INSERT_ATTRIBUTION_SQL: &str = r#"INSERT INTO "document_verified_attributi
     transparency_tree_size, transparency_leaf_index
 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"#;
 
+fn decode_counter_i32(raw: i64, column: &'static str) -> Result<i32, RepoError> {
+    i32::try_from(raw).map_err(|_| {
+        RepoError::corrupt_row(
+            "document_verified_attribution",
+            column,
+            format!("{column} out of i32 range: {raw}"),
+        )
+    })
+}
+
 fn decode_attribution_row(row: &SqlRow) -> Result<VerifiedAttributionSpan, RepoError> {
     let mut r = RowReader::new(row, "document_verified_attribution");
     let peer_id = r.req_text("peer_id");
@@ -43,30 +53,8 @@ fn decode_attribution_row(row: &SqlRow) -> Result<VerifiedAttributionSpan, RepoE
         tree_size: r.opt_i64("transparency_tree_size"),
         leaf_index: r.opt_i64("transparency_leaf_index"),
     };
-    let start_counter = r.take_or(
-        || {
-            i32::try_from(raw_start).map_err(|_| {
-                RepoError::corrupt_row(
-                    "document_verified_attribution",
-                    "start_counter",
-                    format!("start_counter out of i32 range: {raw_start}"),
-                )
-            })
-        },
-        0,
-    );
-    let end_counter = r.take_or(
-        || {
-            i32::try_from(raw_end).map_err(|_| {
-                RepoError::corrupt_row(
-                    "document_verified_attribution",
-                    "end_counter",
-                    format!("end_counter out of i32 range: {raw_end}"),
-                )
-            })
-        },
-        0,
-    );
+    let start_counter = r.take_or(|| decode_counter_i32(raw_start, "start_counter"), 0);
+    let end_counter = r.take_or(|| decode_counter_i32(raw_end, "end_counter"), 0);
     let authority_kind = r.take_or(
         || {
             AttributionAuthorityKind::parse(&raw_authority).ok_or_else(|| {
@@ -272,14 +260,7 @@ pub fn replace_document_verified_attribution<S: StoragePort + ?Sized>(
     let plan = reduce_verified_attribution_spans(&[], incoming);
     run_in_savepoint(storage, "replace_doc_attribution", |tx| {
         let _ = delete_document_verified_attribution(tx, app_kind, local_id)?;
-        if !plan.insert_rows.is_empty() {
-            let ins_batch: Vec<Vec<SqlValue>> = plan
-                .insert_rows
-                .iter()
-                .map(|row| encode_insert_bindings(app_kind, local_id, row))
-                .collect();
-            let _ = tx.exec_many(INSERT_ATTRIBUTION_SQL, &ins_batch)?;
-        }
+        apply_attribution_plan(tx, app_kind, local_id, &plan)?;
         let _ = exec_sql(
             tx,
             r#"UPDATE "document_sync_progress"

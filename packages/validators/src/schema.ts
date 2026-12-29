@@ -245,13 +245,35 @@ export function arraySchema<ItemSchema extends z.ZodType>(
  */
 export function plainRecordSchema<ValueSchema extends z.ZodType>(
   valueSchema: ValueSchema,
+  options?: {
+    readonly maxProperties?: number;
+    readonly nonEmptyKeys?: boolean;
+  },
 ) {
+  const maxProperties = options?.maxProperties;
+  const nonEmptyKeys = options?.nonEmptyKeys === true;
   const viewSchema = z.record(z.string(), valueSchema);
   const runtimeSchema = registerJsonSchemaView(
     z.custom<Record<string, z.output<ValueSchema>>>(isPlainObject),
     viewSchema,
   ).superRefine((value, context) => {
-    for (const [key, entry] of Object.entries(value)) {
+    const entries = Object.entries(value);
+    if (maxProperties !== undefined && entries.length > maxProperties) {
+      context.addIssue({
+        code: "custom",
+        continue: false,
+        message: `record exceeds ${maxProperties} entries`,
+      });
+      return;
+    }
+    for (const [key, entry] of entries) {
+      if (nonEmptyKeys && key.length === 0) {
+        context.addIssue({
+          code: "custom",
+          message: "record keys must be non-empty",
+          path: [key],
+        });
+      }
       const result = valueSchema.safeParse(entry);
       if (result.success) {
         continue;
@@ -262,7 +284,15 @@ export function plainRecordSchema<ValueSchema extends z.ZodType>(
     }
   });
 
-  return registerJsonSchemaView(runtimeSchema, viewSchema);
+  const keywords: z.core.JSONSchema.BaseSchema = {
+    ...(maxProperties === undefined ? {} : { maxProperties }),
+    ...(nonEmptyKeys
+      ? { propertyNames: { minLength: 1, type: "string" } }
+      : {}),
+  };
+  return Object.keys(keywords).length === 0
+    ? registerJsonSchemaView(runtimeSchema, viewSchema)
+    : registerJsonSchemaView(runtimeSchema, viewSchema, keywords);
 }
 
 export function nonEmptyArraySchema<ItemSchema extends z.ZodType>(

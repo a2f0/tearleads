@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import { documentUpdates } from "@tearleads/api-shared/schema";
+import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { traceDocumentCreate } from "../../../../test/helpers/documentCreateTouchFixture";
 import { peerSpan } from "../../../../test/helpers/documentPeerOwnership";
@@ -18,13 +21,13 @@ const CONTENT_COLUMNS = [
 
 async function writtenUpdate() {
   const { created, owner, root } = await createDocumentViaRoute();
-  const { request } = await postSignedSyncUpdate({
+  const { request, responseBody, updateId } = await postSignedSyncUpdate({
     created,
     declaredSpan: peerSpan("5150", 0, 3),
     owner,
     root,
   });
-  return { documentId: created.id, owner, request };
+  return { documentId: created.id, owner, request, responseBody, updateId };
 }
 
 /**
@@ -47,16 +50,30 @@ function existingRowLookups(queries: readonly { readonly sql: string }[]) {
 }
 
 test("a retried update is matched by digest without loading stored content", async () => {
-  const { documentId, owner, request } = await writtenUpdate();
+  const { documentId, owner, request, responseBody, updateId } =
+    await writtenUpdate();
+  const [storedUpdate] = await db
+    .select({ createdAt: documentUpdates.createdAt })
+    .from(documentUpdates)
+    .where(eq(documentUpdates.id, updateId));
+  invariant(storedUpdate, "expected stored document_updates row");
+  const expectedCreatedAt = {
+    [updateId]: storedUpdate.createdAt.toISOString(),
+  };
+  expect(responseBody.acceptedOutgoingUpdateCreatedAt).toEqual(
+    expectedCreatedAt,
+  );
 
   const retry = await traceDocumentCreate(async () =>
     postDocumentRoute(owner.token, documentId, "sync", request),
   );
 
   expect(retry.result.status).toBe(200);
-  expect((await retry.result.json()).acceptedOutgoingUpdateIds).toEqual(
+  const retryBody = await retry.result.json();
+  expect(retryBody.acceptedOutgoingUpdateIds).toEqual(
     request.outgoingUpdates.map((update) => update.id),
   );
+  expect(retryBody.acceptedOutgoingUpdateCreatedAt).toEqual(expectedCreatedAt);
   const lookups = existingRowLookups(retry.queries);
   expect(lookups.length).toBeGreaterThan(0);
   for (const { sql } of lookups) {

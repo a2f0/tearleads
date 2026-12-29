@@ -412,7 +412,8 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                      pull_judge = excluded.pull_judge,
                      pull_sent_cursor = excluded.pull_sent_cursor,
                      reconcile_lost_ops = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.reconcile_lost_ops ELSE 0 END,
-                     own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END"#,
+                     own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END,
+                     attribution_baseline_version = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.attribution_baseline_version ELSE NULL END"#,
                 vec![
                     SqlValue::Text(input.app_kind.to_owned()),
                     SqlValue::Text(input.local_id.to_owned()),
@@ -441,7 +442,8 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                        pull_judge = NULL,
                        pull_sent_cursor = NULL,
                        reconcile_lost_ops = CASE WHEN document_id = ?3 THEN reconcile_lost_ops ELSE 0 END,
-                       own_peer_ids = CASE WHEN document_id = ?3 THEN own_peer_ids ELSE '' END
+                       own_peer_ids = CASE WHEN document_id = ?3 THEN own_peer_ids ELSE '' END,
+                       attribution_baseline_version = CASE WHEN document_id = ?3 THEN attribution_baseline_version ELSE NULL END
                    WHERE app_kind = ?1 AND local_id = ?2"#,
                 vec![
                     SqlValue::Text(input.app_kind.to_owned()),

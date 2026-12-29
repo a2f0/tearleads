@@ -210,6 +210,20 @@ pub(super) fn step_36_add_document_verified_attribution<S: StoragePort + ?Sized>
     if !progress_ready || !docs_ready {
         return Ok(());
     }
+    // Drop any stale progress row left behind from a pre-v36 document rebind so
+    // the backfill below never copies a newly bound document's committed version
+    // onto an older document_id's progress row (or preserves an old baseline).
+    exec_plain(
+        storage,
+        r#"DELETE FROM "document_sync_progress"
+WHERE EXISTS (
+  SELECT 1 FROM "documents" d
+  WHERE d.app_kind = "document_sync_progress".app_kind
+    AND d.local_id = "document_sync_progress".local_id
+    AND d.document_id IS NOT NULL
+    AND d.document_id <> "document_sync_progress".document_id
+)"#,
+    )?;
     // Capture pre-v36 committed version vectors for already-synced documents so
     // post-v36 updates cannot steal pre-ledger counters and pre-v36 committed
     // own-peer edits are reported as unknown rather than `local_uncommitted`.
