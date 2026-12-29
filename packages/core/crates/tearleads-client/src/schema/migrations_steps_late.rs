@@ -273,3 +273,9 @@ WHERE d.document_id IS NOT NULL
   AND NULLIF(d.committed_version, '') IS NOT NULL"#,
     )
 }
+
+pub(super) fn step_37_add_transparency_log_pins<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    exec_plain(storage, super::tables::TRANSPARENCY_LOG_PINS.create_sql)
+}

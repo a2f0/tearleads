@@ -2527,6 +2527,7 @@ dependencies = [
  "serde_json",
  "sqlite3mc-src",
  "tearleads-client",
+ "tearleads-core",
  "thiserror 2.0.24",
  "zeroize",
 ]

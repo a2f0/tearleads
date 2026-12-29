@@ -270,11 +270,19 @@ message SignTransparencyCheckpointResponse {
 
 // Verifies the authoritative ML-DSA-87 log signature (and, when
 // `c2sp_ed25519_public_key` is supplied, also verifies the auxiliary C2SP
-// Ed25519 note signature) on a signed checkpoint JSON string.
+// Ed25519 note signature) on a signed checkpoint JSON string. When
+// `expected_log_id` is supplied, also requires `checkpoint.logId ==
+// expected_log_id` (refusing mismatches with `object_mismatch`).
+//
+// Note: attached `witnessCosignatures` are parsed syntactically and are NOT
+// cryptographically or quorum-verified by this RPC; callers verifying witness
+// cosignatures must verify them separately against pinned witness keys and
+// quorum rules.
 message VerifyTransparencyCheckpointRequest {
   string checkpoint_json = 1 [(require_well_formed) = true];
   bytes log_ml_dsa87_public_key = 2;
   optional bytes c2sp_ed25519_public_key = 3;
+  optional string expected_log_id = 4 [(require_well_formed) = true];
 }
 
 message VerifyTransparencyCheckpointSuccess {

@@ -64,6 +64,8 @@ mod repo_thumbnails_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_tombstone_holds_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_transparency_pins_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_typed_places_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_unchanged_writes_tests;

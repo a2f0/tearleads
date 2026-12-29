@@ -80,6 +80,7 @@ export function createTransparencyServiceClient(transport: CoreWasmTransport): T
     },
     verifyTransparencyCheckpoint(request) {
       assertWellFormedString("checkpoint json", request?.checkpointJson);
+      assertWellFormedString("expected log id", request?.expectedLogId);
       return callCoreRpc(transport, "tearleads.core.v1.TransparencyService/VerifyTransparencyCheckpoint", VerifyTransparencyCheckpointRequestSchema, VerifyTransparencyCheckpointResponseSchema, request);
     },
     parseC2spCosignatureLine(request) {

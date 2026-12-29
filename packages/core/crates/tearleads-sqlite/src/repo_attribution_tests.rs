@@ -120,7 +120,7 @@ fn migration_v35_to_v36_creates_document_verified_attribution_with_gate3_columns
         state,
         LocalSchemaState::Behind {
             version: 35,
-            pending_versions: vec![LOCAL_SCHEMA_LATEST_VERSION],
+            pending_versions: (36..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
         }
     );
     assert_eq!(

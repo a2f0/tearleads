@@ -128,15 +128,16 @@ build_engine() {
 # adoption cycle-breaking, per-intent retry backoff, and parent-lane widening.
 # Later raised to 2,460,000B, then lowered to 2,458,500B (#4060) when binary
 # host_sql_exec/host_blob_op frames replaced the JSON + base64 codec, and to
-# 2,408,000B (#4060) when functions were laid out by wasmFunctionOrder.ts. The
-# later savings stay as headroom for the workflows #4060 moves into the engine.
+# 2,408,000B (#4060) when functions were laid out by wasmFunctionOrder.ts.
+# Raised to 2,420,000B (#3771) when adding `transparency_log_pins` canonical
+# checkpoint parsing and `.tbu` v19 security-anchor merge to the engine.
 if [ "$MODE" = "app" ] || [ "$MODE" = "all" ]; then
-  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2408000}"
+  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2420000}"
 fi
 # Not what people download to work with, so its limit is its own: the app
 # budget plus ~82 KB for `dev-services` (`EngineVfsService` and syncable local
 # Continuity seeding), so fixes can use the headroom freed in the app engine
 # without failing here.
 if [ "$MODE" = "dev" ] || [ "$MODE" = "all" ]; then
-  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2490000}" --features dev-services
+  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2502000}" --features dev-services
 fi

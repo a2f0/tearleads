@@ -138,9 +138,47 @@ const VERIFIED_ACCESS_MANIFEST_BUNDLES: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Durable per-log anti-rollback and freshness pins for the keying transparency
+/// log (`#3771`).
+///
+/// Tracks the highest verified seen checkpoint, the highest verified
+/// witness-cosigned checkpoint, and the bounded ordered queue (cap 64) of
+/// unwitnessed `(treeSize, firstSeenUnixSeconds)` observations for each pinned
+/// `log_id`. Survives remote-state resets and merges as a verified security
+/// anchor across `.tbu` v19 backup restores (local rows stay intact; any
+/// equal-`treeSize` `logRoot` or `mapRoot` conflict refuses restore).
+///
+/// Columns:
+/// - `log_id`: Schema-less C2SP log origin (`transparency.tearleads.com/v1/...`),
+///   primary key giving one dual pin per pinned log or org shard.
+/// - `latest_seen_checkpoint_json`: Canonical JSON `SignedTransparencyCheckpoint`
+///   of the highest log-signed checkpoint verified by this device.
+/// - `latest_witnessed_checkpoint_json`: Nullable canonical JSON
+///   `SignedTransparencyCheckpoint` of the highest witness-quorum-verified
+///   checkpoint (`treeSize <= latest_seen`, equal-size roots matching).
+/// - `unwitnessed_checkpoints_json`: Canonical JSON array (cap 64, strictly
+///   ascending `treeSize`) of `{ firstSeenUnixSeconds, treeSize }` entries
+///   between `latest_witnessed` and `latest_seen`.
+/// - `updated_at`: Canonical UTC ISO-8601 timestamp when the pin last changed.
+pub(in crate::schema) const TRANSPARENCY_LOG_PINS: TableDefinition = TableDefinition {
+    name: "transparency_log_pins",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "transparency_log_pins" (
+  "log_id" TEXT NOT NULL PRIMARY KEY,
+  "latest_seen_checkpoint_json" TEXT NOT NULL,
+  "latest_witnessed_checkpoint_json" TEXT,
+  "unwitnessed_checkpoints_json" TEXT NOT NULL,
+  "updated_at" TEXT NOT NULL
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
     ACCESS_MANIFEST_CHECKPOINTS,
     DOCUMENT_PURGE_CHECKPOINTS,
     RESTORED_CHECKPOINTS,
+    TRANSPARENCY_LOG_PINS,
     VERIFIED_ACCESS_MANIFEST_BUNDLES,
 ];

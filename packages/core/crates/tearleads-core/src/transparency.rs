@@ -74,7 +74,9 @@ pub use checkpoint::{
     sign_transparency_checkpoint, verify_checkpoint_c2sp_note_signature,
     verify_checkpoint_log_signature,
 };
-pub use checkpoint_parse::parse_signed_transparency_checkpoint;
+pub use checkpoint_parse::{
+    parse_canonical_signed_transparency_checkpoint, parse_signed_transparency_checkpoint,
+};
 pub use frame::{
     MerkleHashScheme, digest_from_hex, digest_from_hex_bytes, empty_tree_hash, node_hash,
     rfc6962_empty_tree_hash, rfc6962_leaf_hash, rfc6962_node_hash,

@@ -327,7 +327,9 @@ pub fn sign_transparency_checkpoint(
 /// `checkpoint` against `log_ml_dsa87_public_key`.
 ///
 /// Clients ALWAYS call this verifier; an auxiliary `c2sp_note_signature` is
-/// never accepted in place of ML-DSA-87.
+/// never accepted in place of ML-DSA-87. Attached `witness_cosignatures` are
+/// not cryptographically or quorum-verified by this function; call
+/// [`super::verify_witness_quorum`] separately against pinned witness keys.
 ///
 /// # Errors
 ///

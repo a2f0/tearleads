@@ -37,16 +37,19 @@ const COSIGNATURE_KEYS: [&str; 4] = [
     "witnessId",
 ];
 
-/// Strictly parses a [`SignedTransparencyCheckpoint`] from JSON.
-///
-/// # Errors
-///
-/// Refuses with `invalid_shape`, `invalid_domain`, `hash_mismatch`, or
-/// `signature_mismatch`.
-pub fn parse_signed_transparency_checkpoint(
+/// Strictly parses a [`SignedTransparencyCheckpoint`] from JSON, optionally
+/// requiring exact canonical JSON formatting.
+pub(crate) fn parse_signed_transparency_checkpoint_inner(
     json: &str,
+    require_canonical: bool,
 ) -> KeyingResult<SignedTransparencyCheckpoint> {
     let value = parse_canonical_json_within(json, MAX_KEYING_ARTIFACT_VALUES)?;
+    if require_canonical && value.to_canonical_string() != json {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "transparency checkpoint JSON must be canonical",
+        );
+    }
     let record = expect_exact_object(&value, &CHECKPOINT_KEYS, CHECKPOINT_LABEL)?;
     check_version(record, TRANSPARENCY_CHECKPOINT_VERSION, CHECKPOINT_LABEL)?;
     let unsigned = UnsignedTransparencyCheckpoint {
@@ -81,6 +84,30 @@ pub fn parse_signed_transparency_checkpoint(
         c2sp_note_signature,
         witness_cosignatures,
     })
+}
+
+/// Strictly parses a [`SignedTransparencyCheckpoint`] from JSON.
+///
+/// # Errors
+///
+/// Refuses with `invalid_shape`, `invalid_domain`, `hash_mismatch`, or
+/// `signature_mismatch`.
+pub fn parse_signed_transparency_checkpoint(
+    json: &str,
+) -> KeyingResult<SignedTransparencyCheckpoint> {
+    parse_signed_transparency_checkpoint_inner(json, false)
+}
+
+/// Strictly parses a canonical JSON [`SignedTransparencyCheckpoint`].
+///
+/// # Errors
+///
+/// Refuses with `invalid_shape`, `invalid_domain`, `hash_mismatch`, or
+/// `signature_mismatch` (including when `json` is non-canonical).
+pub fn parse_canonical_signed_transparency_checkpoint(
+    json: &str,
+) -> KeyingResult<SignedTransparencyCheckpoint> {
+    parse_signed_transparency_checkpoint_inner(json, true)
 }
 
 fn read_cosignatures(record: &CanonicalObject<'_>) -> KeyingResult<Vec<WitnessCosignature>> {
