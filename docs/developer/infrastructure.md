@@ -257,9 +257,10 @@ Each tier is five Cloudflare Workers plus independent Terraform stacks:
   owns every WebSocket), and the Cron Triggers that run hourly storage
   maintenance ([blob garbage
   collection](../sync/attachment-retention.md#operations) and `job_runs`
-  retention) and [billing
+  retention), [billing
   maintenance](billing/revenuecat-billing.md#billing-maintenance-worker) every
-  minute. A placement hint keeps it near PlanetScale Postgres in `us-east-1`,
+  minute, and transparency log sequencing and C2SP witnessing every two
+  minutes. A placement hint keeps it near PlanetScale Postgres in `us-east-1`,
   because registration performs many sequential database queries inside one
   transaction and cross-region round trips exceed Cloudflare's response timeout
   even though the write commits.

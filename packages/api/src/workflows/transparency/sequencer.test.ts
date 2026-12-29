@@ -9,6 +9,7 @@ import {
   signTransparencyCheckpoint,
   verifyTransparencyCheckpoint,
 } from "@tearleads/crypto/transparency";
+import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
 import { asc, eq } from "drizzle-orm";
 import {
   runTransparencySequenceAndSignSweep,
@@ -259,6 +260,10 @@ describe("transparency batch sequencer and outside-lock checkpoint signer", () =
         onQuarantinedLeaf: (event) => alerts.push(event),
       });
 
+      expect(batch.status).toBe("sequenced");
+      if (batch.status !== "sequenced") {
+        throw new Error("expected sequenced batch");
+      }
       expect(batch.sequencedCount).toBe(4);
       expect(batch.quarantinedEvents).toHaveLength(4);
       expect(alerts.map((event) => event.reason.split(":")[0])).toEqual([
@@ -309,6 +314,10 @@ describe("transparency batch sequencer and outside-lock checkpoint signer", () =
       const batch2 = await sequenceTransparencyLogBatch(db, {
         logId: provisioned.logId,
       });
+      expect(batch2.status).toBe("sequenced");
+      if (batch2.status !== "sequenced") {
+        throw new Error("expected sequenced batch2");
+      }
       expect(batch2.sequencedCount).toBe(1);
       expect(batch2.sequencedTreeSize).toBe(5);
       expect(batch2.quarantinedEvents).toHaveLength(1);
@@ -337,6 +346,10 @@ describe("transparency batch sequencer and outside-lock checkpoint signer", () =
     const seqOnly = await sequenceTransparencyLogBatch(db, {
       logId: provisioned.logId,
     });
+    expect(seqOnly.status).toBe("sequenced");
+    if (seqOnly.status !== "sequenced") {
+      throw new Error("expected sequenced seqOnly");
+    }
     expect(seqOnly.sequencedTreeSize).toBe(2);
     expect(seqOnly.signedTreeSize).toBe(0);
 
@@ -405,5 +418,65 @@ describe("transparency batch sequencer and outside-lock checkpoint signer", () =
         },
       }),
     ).rejects.toThrow("failed self-verification");
+  });
+
+  test("sweep reports missing signing keys and quarantined leaves as failures without skipping healthy logs", async () => {
+    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const missingKeyLog = await provisionTestTransparencyLog({
+        prefix: "seq-missing-key",
+      });
+      const quarantinedLog = await provisionTestTransparencyLog({
+        prefix: "seq-quarantine-sweep",
+      });
+      const healthyLog = await provisionTestTransparencyLog({
+        prefix: "seq-healthy-sweep",
+      });
+      const orgId = crypto.randomUUID();
+      const docId = crypto.randomUUID();
+
+      await enqueuePendingTransparencyLeaves(db, {
+        leaves: [
+          testDocManifestLeaf({
+            docId,
+            epoch: 2,
+            hashLabel: "bad-first",
+            orgId,
+            prevHashLabel: "nonexistent",
+          }),
+        ],
+        logId: quarantinedLog.logId,
+      });
+      await enqueuePendingTransparencyLeaves(db, {
+        leaves: [
+          testDocManifestLeaf({ docId, epoch: 1, hashLabel: "good-1", orgId }),
+        ],
+        logId: healthyLog.logId,
+      });
+
+      const reported: ApiDiagnosticOperation[] = [];
+      const sweep = await runTransparencySequenceAndSignSweep(db, {
+        logIds: [missingKeyLog.logId, quarantinedLog.logId, healthyLog.logId],
+        report: (_err, op) => reported.push(op),
+        signingKeysByLogId: new Map([
+          [quarantinedLog.logId, quarantinedLog.signingKey],
+          [healthyLog.logId, healthyLog.signingKey],
+        ]),
+      });
+
+      expect(sweep).toEqual({
+        failed: 2,
+        logsExamined: 3,
+        quarantinedLeaves: 1,
+        sequencedLeaves: 1,
+        signedLogs: 2,
+      });
+      expect(reported).toEqual([
+        "transparency.sequence",
+        "transparency.sequence",
+      ]);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

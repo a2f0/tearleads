@@ -5,6 +5,7 @@ import {
   transparencyLogs,
 } from "@tearleads/api-shared/schema";
 import { compareCanonicalStrings } from "@tearleads/crypto";
+import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
 import {
   and,
   asc,
@@ -20,19 +21,19 @@ import {
 import { reconstructC2spSignedNote } from "./c2spNote";
 import {
   type TransparencyLogWitnessPolicyConfig,
-  type TransparencyWitnessTargetConfig,
   validateTransparencyWitnessPolicy,
 } from "./config";
 import {
-  buildConsistencyProofForLog,
-  submitCheckpointToSingleWitness,
+  quorumFreshnessFloor,
+  submitToWitnessQuorum,
+  type WitnessFailureDetail,
   type WitnessFetchFn,
 } from "./witnessClient";
 
-export interface WitnessFailureDetail {
-  readonly reason: string;
-  readonly witnessId: string;
-}
+export type TransparencyFailureReporter = (
+  error: unknown,
+  operation: ApiDiagnosticOperation,
+) => void;
 
 export interface WitnessCheckpointResult {
   readonly advanced: boolean;
@@ -78,34 +79,6 @@ function skippedWitnessResult(input: {
   };
 }
 
-function partitionWitnessOutcomes(
-  settled: readonly PromiseSettledResult<TransparencyStoredWitnessCosignature>[],
-  witnesses: readonly TransparencyWitnessTargetConfig[],
-): {
-  readonly verifiedCosignatures: TransparencyStoredWitnessCosignature[];
-  readonly witnessFailures: WitnessFailureDetail[];
-} {
-  const verifiedCosignatures: TransparencyStoredWitnessCosignature[] = [];
-  const witnessFailures: WitnessFailureDetail[] = [];
-  for (let index = 0; index < settled.length; index += 1) {
-    const outcome = settled[index];
-    const target = witnesses[index];
-    if (!outcome || !target) {
-      continue;
-    }
-    if (outcome.status === "fulfilled") {
-      verifiedCosignatures.push(outcome.value);
-    } else {
-      const reason =
-        outcome.reason instanceof Error
-          ? outcome.reason.message
-          : String(outcome.reason);
-      witnessFailures.push({ reason, witnessId: target.witnessId });
-    }
-  }
-  return { verifiedCosignatures, witnessFailures };
-}
-
 function assertWitnessableLogState(
   log: typeof transparencyLogs.$inferSelect,
   policy: TransparencyLogWitnessPolicyConfig,
@@ -145,6 +118,58 @@ function assertWitnessableLogState(
     );
   }
   return { noteBody, signedCheckpoint, signedNote };
+}
+
+function priorWitnessTimestampsById(
+  log: typeof transparencyLogs.$inferSelect,
+  targetTreeSize: number,
+): ReadonlyMap<string, number> {
+  const map = new Map<string, number>();
+  if (
+    log.witnessedCheckpoint === null ||
+    log.witnessedTreeSize !== targetTreeSize
+  ) {
+    return map;
+  }
+  for (const cosig of log.witnessedCheckpoint.witnessCosignatures) {
+    const existing = map.get(cosig.witnessId);
+    if (existing === undefined || cosig.timestampUnixSeconds > existing) {
+      map.set(cosig.witnessId, cosig.timestampUnixSeconds);
+    }
+  }
+  return map;
+}
+
+function checkQuorumAcceptance(input: {
+  readonly log: typeof transparencyLogs.$inferSelect;
+  readonly quietLogRefresh: boolean;
+  readonly requiredWitnesses: number;
+  readonly verifiedCosignatures: readonly TransparencyStoredWitnessCosignature[];
+  readonly witnessFailures: readonly WitnessFailureDetail[];
+}): readonly WitnessFailureDetail[] | null {
+  if (input.verifiedCosignatures.length < input.requiredWitnesses) {
+    return input.witnessFailures;
+  }
+  if (input.quietLogRefresh && input.log.witnessedCheckpoint !== null) {
+    const priorFloor = quorumFreshnessFloor(
+      input.log.witnessedCheckpoint.witnessCosignatures,
+      input.requiredWitnesses,
+    );
+    const nextFloor = quorumFreshnessFloor(
+      input.verifiedCosignatures,
+      input.requiredWitnesses,
+    );
+    if (nextFloor < priorFloor) {
+      return [
+        ...input.witnessFailures,
+        {
+          reason: `quiet-log refresh regressed quorum timestamp (${nextFloor} < ${priorFloor})`,
+          witnessId: input.log.logId,
+        },
+      ];
+    }
+  }
+  return null;
 }
 
 async function persistMonotonicWitnessedCheckpoint(input: {
@@ -198,50 +223,54 @@ async function persistMonotonicWitnessedCheckpoint(input: {
   return updated.length > 0;
 }
 
-async function submitToWitnessQuorum(input: {
-  readonly db: ApiDatabase;
-  readonly fetchFn: WitnessFetchFn;
-  readonly initialOldSize: number;
-  readonly logId: string;
-  readonly noteBody: string;
-  readonly nowUnixSeconds: number;
-  readonly policy: TransparencyLogWitnessPolicyConfig;
-  readonly signedNote: string;
-  readonly treeSize: number;
-}): Promise<{
-  readonly verifiedCosignatures: TransparencyStoredWitnessCosignature[];
-  readonly witnessFailures: WitnessFailureDetail[];
-}> {
-  const initialProofHex = await buildConsistencyProofForLog(
-    input.db,
-    input.logId,
-    input.initialOldSize,
-    input.treeSize,
-  );
-  const settled = await Promise.allSettled(
-    input.policy.witnesses.map((witness) =>
-      submitCheckpointToSingleWitness({
-        db: input.db,
-        fetchFn: input.fetchFn,
-        initialOldSize: input.initialOldSize,
-        initialProofHex,
-        logId: input.logId,
-        noteBody: input.noteBody,
-        nowUnixSeconds: input.nowUnixSeconds,
-        requestTimeoutMs: input.policy.requestTimeoutMs,
-        signedNote: input.signedNote,
-        treeSize: input.treeSize,
-        witness,
+function checkLogEligibilityForWitnessing(
+  log: typeof transparencyLogs.$inferSelect | undefined,
+  logId: string,
+  requiredWitnesses: number,
+):
+  | { readonly log: typeof transparencyLogs.$inferSelect; readonly ok: true }
+  | { readonly ok: false; readonly result: WitnessCheckpointResult } {
+  if (!log) {
+    return {
+      ok: false,
+      result: skippedWitnessResult({
+        logId,
+        requiredWitnesses,
+        status: "not_found",
+        treeSize: 0,
       }),
-    ),
-  );
-  return partitionWitnessOutcomes(settled, input.policy.witnesses);
+    };
+  }
+  if (log.status !== "active" && log.status !== "frozen") {
+    return {
+      ok: false,
+      result: skippedWitnessResult({
+        logId: log.logId,
+        requiredWitnesses,
+        status: "skipped_inactive",
+        treeSize: log.signedTreeSize,
+      }),
+    };
+  }
+  if (log.signedCheckpoint === null) {
+    return {
+      ok: false,
+      result: skippedWitnessResult({
+        logId: log.logId,
+        requiredWitnesses,
+        status: "skipped_unsigned",
+        treeSize: 0,
+      }),
+    };
+  }
+  return { log, ok: true };
 }
 
 /**
  * Submits the log's latest signed checkpoint to its configured C2SP
  * `tlog-witness` quorum (`2M - N > f`), verifies every cosignature via Rust
- * `verifyC2spCosignatureLine`, and monotonically persists
+ * `verifyC2spCosignatureLine`, enforces freshness and non-regressing timestamps
+ * on quiet-log refreshes, and monotonically persists
  * `(witnessedTreeSize, witnessedCheckpoint, witnessedAt)`.
  */
 export async function witnessTransparencyLogCheckpoint(
@@ -254,41 +283,29 @@ export async function witnessTransparencyLogCheckpoint(
   },
 ): Promise<WitnessCheckpointResult> {
   const now = input.now ?? new Date();
-  const [log] = await db
+  const [rawLog] = await db
     .select()
     .from(transparencyLogs)
     .where(eq(transparencyLogs.logId, input.logId))
     .limit(1);
 
-  if (!log) {
-    return skippedWitnessResult({
-      logId: input.logId,
-      requiredWitnesses: input.policy.requiredWitnesses,
-      status: "not_found",
-      treeSize: 0,
-    });
+  const eligible = checkLogEligibilityForWitnessing(
+    rawLog,
+    input.logId,
+    input.policy.requiredWitnesses,
+  );
+  if (!eligible.ok) {
+    return eligible.result;
   }
-  if (log.status !== "active" && log.status !== "frozen") {
-    return skippedWitnessResult({
-      logId: log.logId,
-      requiredWitnesses: input.policy.requiredWitnesses,
-      status: "skipped_inactive",
-      treeSize: log.signedTreeSize,
-    });
-  }
-  if (log.signedCheckpoint === null) {
-    return skippedWitnessResult({
-      logId: log.logId,
-      requiredWitnesses: input.policy.requiredWitnesses,
-      status: "skipped_unsigned",
-      treeSize: 0,
-    });
-  }
+  const { log } = eligible;
 
   const { noteBody, signedCheckpoint, signedNote } = assertWitnessableLogState(
     log,
     input.policy,
   );
+  const quietLogRefresh =
+    log.witnessedCheckpoint !== null &&
+    log.witnessedTreeSize === signedCheckpoint.treeSize;
   const { verifiedCosignatures, witnessFailures } = await submitToWitnessQuorum(
     {
       db,
@@ -298,6 +315,10 @@ export async function witnessTransparencyLogCheckpoint(
         signedCheckpoint.treeSize,
       ),
       logId: log.logId,
+      minTimestampsByWitnessId: priorWitnessTimestampsById(
+        log,
+        signedCheckpoint.treeSize,
+      ),
       noteBody,
       nowUnixSeconds: Math.floor(now.getTime() / 1000),
       policy: input.policy,
@@ -305,9 +326,14 @@ export async function witnessTransparencyLogCheckpoint(
       treeSize: signedCheckpoint.treeSize,
     },
   );
-  const quietLogRefresh = log.witnessedTreeSize === signedCheckpoint.treeSize;
-
-  if (verifiedCosignatures.length < input.policy.requiredWitnesses) {
+  const failureList = checkQuorumAcceptance({
+    log,
+    quietLogRefresh,
+    requiredWitnesses: input.policy.requiredWitnesses,
+    verifiedCosignatures,
+    witnessFailures,
+  });
+  if (failureList !== null) {
     return {
       advanced: false,
       logId: log.logId,
@@ -317,7 +343,7 @@ export async function witnessTransparencyLogCheckpoint(
       status: "quorum_failed",
       treeSize: signedCheckpoint.treeSize,
       verifiedCount: verifiedCosignatures.length,
-      witnessFailures,
+      witnessFailures: failureList,
     };
   }
 
@@ -348,14 +374,19 @@ async function witnessSingleSweepLog(input: {
   readonly logId: string;
   readonly now?: Date | undefined;
   readonly policy: TransparencyLogWitnessPolicyConfig | undefined;
-}): Promise<"failed" | "quiet_refresh" | "skipped_pq_only" | "witnessed"> {
+  readonly report?: TransparencyFailureReporter | undefined;
+}): Promise<
+  "failed" | "quiet_refresh" | "skipped" | "skipped_pq_only" | "witnessed"
+> {
   if (input.c2spLogVkey === null && input.policy === undefined) {
     return "skipped_pq_only";
   }
   if (input.policy === undefined) {
-    console.error(
-      `[transparency.witness] missing witness policy configuration for log '${input.logId}'`,
+    const error = new Error(
+      `Missing transparency witness policy configuration for log '${input.logId}'`,
     );
+    console.error(`[transparency.witness] ${error.message}`);
+    input.report?.(error, "transparency.witness");
     return "failed";
   }
   try {
@@ -372,14 +403,17 @@ async function witnessSingleSweepLog(input: {
       const reasons = outcome.witnessFailures
         .map((failure) => `${failure.witnessId}: ${failure.reason}`)
         .join("; ");
-      console.error(
-        `[transparency.witness] log '${input.logId}' quorum failed (${outcome.verifiedCount}/${outcome.requiredWitnesses}): ${reasons}`,
+      const error = new Error(
+        `Transparency log '${input.logId}' witness quorum failed (${outcome.verifiedCount}/${outcome.requiredWitnesses}): ${reasons}`,
       );
+      console.error(`[transparency.witness] ${error.message}`);
+      input.report?.(error, "transparency.witness");
       return "failed";
     }
-    return "witnessed";
+    return "skipped";
   } catch (error) {
     console.error(`[transparency.witness] log '${input.logId}' failed:`, error);
+    input.report?.(error, "transparency.witness");
     return "failed";
   }
 }
@@ -398,6 +432,7 @@ export async function runTransparencyWitnessSweep(
       string,
       TransparencyLogWitnessPolicyConfig
     >;
+    readonly report?: TransparencyFailureReporter | undefined;
   },
 ): Promise<TransparencyWitnessSweepSummary> {
   if (input.logIds !== undefined && input.logIds.length === 0) {
@@ -443,10 +478,11 @@ export async function runTransparencyWitnessSweep(
       logId: log.logId,
       now: input.now,
       policy: input.policiesByLogId.get(log.logId),
+      report: input.report,
     });
     if (result === "skipped_pq_only") skippedPqOnly += 1;
     else if (result === "failed") failed += 1;
-    else {
+    else if (result === "witnessed" || result === "quiet_refresh") {
       witnessedLogs += 1;
       if (result === "quiet_refresh") quietLogRefreshes += 1;
     }

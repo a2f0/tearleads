@@ -5,17 +5,18 @@ import {
   transparencyLogs,
 } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { reconstructC2spSignedNote } from "./c2spNote";
 import { sequenceAndSignTransparencyLog } from "./checkpointSigner";
 import type { TransparencyLogWitnessPolicyConfig } from "./config";
 import { enqueuePendingTransparencyLeaves } from "./pendingQueue";
 import { runGetTransparencyCheckpointWorkflow } from "./readLog";
 import { sequenceTransparencyLogBatch } from "./sequencer";
 import {
+  cosignWitnessResponse,
   createTestWitnessTarget,
+  loadSignedC2spNoteForTest,
   provisionTestTransparencyLog,
-  signTestC2spCosignatureLine,
   testDocManifestLeaf,
+  wrapWorkersFetch,
 } from "./sequencerWitness.testFixtures";
 import type { WitnessFetchFn } from "./witnessClient";
 import { witnessTransparencyLogCheckpoint } from "./witnessing";
@@ -41,17 +42,7 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
       signingKey: provisioned.signingKey,
     });
 
-    const cp1 = await runGetTransparencyCheckpointWorkflow(
-      db,
-      provisioned.logId,
-    );
-    if (!cp1.signedCheckpoint || !provisioned.c2spLogVkey) {
-      throw new Error("expected signed checkpoint at size 1");
-    }
-    const note1 = reconstructC2spSignedNote(
-      cp1.signedCheckpoint,
-      provisioned.c2spLogVkey,
-    );
+    const note1 = await loadSignedC2spNoteForTest(provisioned);
 
     const w1 = createTestWitnessTarget("w1.cas/v1", 0xa1);
     const policy: TransparencyLogWitnessPolicyConfig = {
@@ -82,28 +73,16 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
         now: new Date("2026-12-29T12:01:10.000Z"),
         signingKey: provisioned.signingKey,
       });
-      const cp2 = await runGetTransparencyCheckpointWorkflow(
-        db,
-        provisioned.logId,
-      );
-      if (!cp2.signedCheckpoint || !provisioned.c2spLogVkey) {
-        throw new Error("expected signed checkpoint at size 2");
-      }
-      const note2 = reconstructC2spSignedNote(
-        cp2.signedCheckpoint,
-        provisioned.c2spLogVkey,
-      );
+      const note2 = await loadSignedC2spNoteForTest(provisioned);
       const fastRound = await witnessTransparencyLogCheckpoint(db, {
-        fetchFn: async () =>
-          new Response(
-            signTestC2spCosignatureLine({
-              keyPair: w1.keyPair,
-              noteBody: note2.noteBody,
-              timestampUnixSeconds: ts1 + 10,
-              witnessId: w1.target.witnessId,
-            }),
-            { status: 200 },
-          ),
+        fetchFn: wrapWorkersFetch(async () =>
+          cosignWitnessResponse({
+            keyPair: w1.keyPair,
+            noteBody: note2.noteBody,
+            timestampUnixSeconds: ts1 + 10,
+            witnessId: w1.target.witnessId,
+          }),
+        ),
         logId: provisioned.logId,
         now: new Date("2026-12-29T12:01:10.000Z"),
         policy,
@@ -114,19 +93,16 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
         treeSize: 2,
       });
 
-      return new Response(
-        signTestC2spCosignatureLine({
-          keyPair: w1.keyPair,
-          noteBody: note1.noteBody,
-          timestampUnixSeconds: ts1,
-          witnessId: w1.target.witnessId,
-        }),
-        { status: 200 },
-      );
+      return cosignWitnessResponse({
+        keyPair: w1.keyPair,
+        noteBody: note1.noteBody,
+        timestampUnixSeconds: ts1,
+        witnessId: w1.target.witnessId,
+      });
     };
 
     const slowRound = await witnessTransparencyLogCheckpoint(db, {
-      fetchFn: slowFetchForSize1,
+      fetchFn: wrapWorkersFetch(slowFetchForSize1),
       logId: provisioned.logId,
       now: t1,
       policy,
@@ -159,16 +135,10 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
       logId: provisioned.logId,
       signingKey: provisioned.signingKey,
     });
-    const cp = await runGetTransparencyCheckpointWorkflow(
-      db,
-      provisioned.logId,
-    );
-    if (!cp.signedCheckpoint) {
-      throw new Error("expected signed checkpoint");
-    }
+    const { signedCheckpoint } = await loadSignedC2spNoteForTest(provisioned);
 
     const conflictingWitnessed: TransparencyStoredCheckpoint = {
-      ...cp.signedCheckpoint,
+      ...signedCheckpoint,
       logRoot: "ff".repeat(32),
     };
     await db
@@ -212,5 +182,9 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
         status: "skipped_inactive",
       });
     }
+    const missingId = `transparency.tearleads.com/v1/test/missing-${crypto.randomUUID()}`;
+    expect(
+      await sequenceTransparencyLogBatch(db, { logId: missingId }),
+    ).toEqual({ logId: missingId, status: "not_found" });
   });
 });

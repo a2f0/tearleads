@@ -5,16 +5,20 @@ import {
   transparencyLogs,
 } from "@tearleads/api-shared/schema";
 import { generateSigningKeyPair, toFingerprint } from "@tearleads/crypto";
+import { workersFetch } from "../../../test/helpers/workersFetch";
 import {
   C2SP_COSIGNATURE_V1_SIG_TYPE,
   C2SP_ED25519_SIG_TYPE,
   computeC2spKeyId,
+  reconstructC2spSignedNote,
 } from "./c2spNote";
 import type {
   TransparencyLogSigningKeyConfig,
   TransparencyWitnessTargetConfig,
 } from "./config";
+import { runGetTransparencyCheckpointWorkflow } from "./readLog";
 import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
+import type { WitnessFetchFn } from "./witnessClient";
 
 const ED25519_PKCS8_PREFIX = Buffer.from(
   "302e020100300506032b657004220420",
@@ -229,4 +233,39 @@ export function testDekLeaf(input: {
     organizationId: input.orgId,
     prevHash: null,
   };
+}
+
+export function wrapWorkersFetch(fn: WitnessFetchFn): WitnessFetchFn {
+  const checked = workersFetch((url, init) => fn(String(url), init ?? {}));
+  return checked as unknown as WitnessFetchFn;
+}
+
+export async function loadSignedC2spNoteForTest(
+  provisioned: ProvisionedTestTransparencyLog,
+) {
+  const checkpoint = await runGetTransparencyCheckpointWorkflow(
+    db,
+    provisioned.logId,
+  );
+  if (!checkpoint.signedCheckpoint || !provisioned.c2spLogVkey) {
+    throw new Error("expected signed checkpoint and c2spLogVkey");
+  }
+  const reconstructed = reconstructC2spSignedNote(
+    checkpoint.signedCheckpoint,
+    provisioned.c2spLogVkey,
+  );
+  return {
+    noteBody: reconstructed.noteBody,
+    signedCheckpoint: checkpoint.signedCheckpoint,
+    signedNote: reconstructed.signedNote,
+  };
+}
+
+export function cosignWitnessResponse(input: {
+  readonly keyPair: TestEd25519KeyPair;
+  readonly noteBody: string;
+  readonly timestampUnixSeconds: number;
+  readonly witnessId: string;
+}): Response {
+  return new Response(signTestC2spCosignatureLine(input), { status: 200 });
 }

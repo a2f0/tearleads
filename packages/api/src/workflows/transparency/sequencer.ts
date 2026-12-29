@@ -49,18 +49,32 @@ export interface QuarantinedPendingLeafEvent {
   readonly reason: string;
 }
 
-export interface SequenceBatchResult {
-  readonly hasMore: boolean;
+interface SequenceBatchCommon {
   readonly logId: string;
-  readonly logStatus: TransparencyLogStatus;
   readonly quarantinedEvents: readonly QuarantinedPendingLeafEvent[];
-  readonly sequencedCount: number;
   readonly sequencedLogRoot: string;
   readonly sequencedTreeSize: number;
   readonly signedCheckpointPresent: boolean;
   readonly signedTreeSize: number;
-  readonly status: "not_found" | "sequenced" | "skipped_inactive";
 }
+
+export type SequenceBatchResult =
+  | {
+      readonly logId: string;
+      readonly status: "not_found";
+    }
+  | (SequenceBatchCommon & {
+      readonly hasMore: false;
+      readonly logStatus: TransparencyLogStatus;
+      readonly sequencedCount: 0;
+      readonly status: "skipped_inactive";
+    })
+  | (SequenceBatchCommon & {
+      readonly hasMore: boolean;
+      readonly logStatus: "active";
+      readonly sequencedCount: number;
+      readonly status: "sequenced";
+    });
 
 interface EvaluatedBatch {
   readonly acceptedLeafHashes: readonly string[];
@@ -80,23 +94,35 @@ interface EvaluatedBatch {
   }[];
 }
 
-function emptyBatchResult(
-  logId: string,
-  status: SequenceBatchResult["status"],
-  log?: typeof transparencyLogs.$inferSelect,
+const EMPTY_QUARANTINED_EVENTS: readonly QuarantinedPendingLeafEvent[] = [];
+
+function skippedOrIdleBatchResult(
+  log: typeof transparencyLogs.$inferSelect,
+  status: "sequenced" | "skipped_inactive",
 ): SequenceBatchResult {
-  return {
-    hasMore: false,
-    logId,
-    logStatus: log?.status ?? "aborted",
-    quarantinedEvents: [],
-    sequencedCount: 0,
-    sequencedLogRoot: log?.sequencedLogRoot ?? "",
-    sequencedTreeSize: log?.sequencedTreeSize ?? 0,
-    signedCheckpointPresent: log ? log.signedCheckpoint !== null : false,
-    signedTreeSize: log?.signedTreeSize ?? 0,
-    status,
+  const shared = {
+    logId: log.logId,
+    quarantinedEvents: EMPTY_QUARANTINED_EVENTS,
+    sequencedLogRoot: log.sequencedLogRoot,
+    sequencedTreeSize: log.sequencedTreeSize,
+    signedCheckpointPresent: log.signedCheckpoint !== null,
+    signedTreeSize: log.signedTreeSize,
   };
+  return status === "sequenced" && log.status === "active"
+    ? {
+        ...shared,
+        hasMore: false,
+        logStatus: "active",
+        sequencedCount: 0,
+        status: "sequenced",
+      }
+    : {
+        ...shared,
+        hasMore: false,
+        logStatus: log.status,
+        sequencedCount: 0,
+        status: "skipped_inactive",
+      };
 }
 
 async function evaluateSinglePendingRow(
@@ -355,10 +381,10 @@ async function runSequencerTransaction(input: {
     .limit(1);
 
   if (!log) {
-    return emptyBatchResult(logId, "not_found");
+    return { logId, status: "not_found" };
   }
   if (log.status !== "active") {
-    return emptyBatchResult(log.logId, "skipped_inactive", log);
+    return skippedOrIdleBatchResult(log, "skipped_inactive");
   }
   if (log.sequencedTreeSize < log.genesisTreeSize) {
     throw new Error(
@@ -389,7 +415,7 @@ async function runSequencerTransaction(input: {
   const hasMore = fetched.length > batchSize;
   const pendingRows = hasMore ? fetched.slice(0, batchSize) : fetched;
   if (pendingRows.length === 0) {
-    return emptyBatchResult(log.logId, "sequenced", log);
+    return skippedOrIdleBatchResult(log, "sequenced");
   }
 
   const context = await loadBatchLookupContext(tx, log.logId, pendingRows);
@@ -461,11 +487,13 @@ export async function sequenceTransparencyLogBatch(
     runSequencerTransaction({ batchSize, logId: input.logId, now, tx }),
   );
 
-  for (const event of result.quarantinedEvents) {
-    console.error(
-      `[transparency.quarantine] log=${event.logId} pendingSeq=${event.pendingSeq} objectKey=${event.objectKey} kind=${event.leafKind}: ${event.reason}`,
-    );
-    input.onQuarantinedLeaf?.(event);
+  if (result.status !== "not_found") {
+    for (const event of result.quarantinedEvents) {
+      console.error(
+        `[transparency.quarantine] log=${event.logId} pendingSeq=${event.pendingSeq} objectKey=${event.objectKey} kind=${event.leafKind}: ${event.reason}`,
+      );
+      input.onQuarantinedLeaf?.(event);
+    }
   }
   return result;
 }

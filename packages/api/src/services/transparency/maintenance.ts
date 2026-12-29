@@ -1,3 +1,4 @@
+import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
 import {
   runTransparencySequenceAndSignSweep,
   type TransparencySequenceSweepSummary,
@@ -12,8 +13,14 @@ import {
 } from "../../workflows/transparency/witnessing";
 import type { ApiServiceRuntime } from "../runtime";
 
+type ReportFailure = (
+  error: unknown,
+  operation: ApiDiagnosticOperation,
+) => void;
+
 export function runTransparencySequenceAndSignMaintenance(
   runtime: ApiServiceRuntime,
+  report: ReportFailure,
   options: {
     readonly env?: NodeJS.ProcessEnv;
     readonly logIds?: readonly string[];
@@ -24,12 +31,14 @@ export function runTransparencySequenceAndSignMaintenance(
   return runTransparencySequenceAndSignSweep(runtime.db, {
     logIds: options.logIds,
     now: options.now,
+    report,
     signingKeysByLogId,
   });
 }
 
 export function runTransparencyWitnessMaintenance(
   runtime: ApiServiceRuntime,
+  report: ReportFailure,
   options: {
     readonly env?: NodeJS.ProcessEnv;
     readonly logIds?: readonly string[];
@@ -41,5 +50,6 @@ export function runTransparencyWitnessMaintenance(
     logIds: options.logIds,
     now: options.now,
     policiesByLogId,
+    report,
   });
 }

@@ -9,9 +9,13 @@ describe("transparency maintenance service facades", () => {
   test("scoped idle maintenance sweeps succeed cleanly when no matching logs exist", async () => {
     const runtime = getDefaultApiServiceRuntime();
     const missingLogId = `transparency.tearleads.com/v1/test/absent-${crypto.randomUUID()}`;
+    const reported: string[] = [];
+    const report = (_error: unknown, operation: string) => {
+      reported.push(operation);
+    };
 
     expect(
-      await runTransparencySequenceAndSignMaintenance(runtime, {
+      await runTransparencySequenceAndSignMaintenance(runtime, report, {
         env: {},
         logIds: [missingLogId],
       }),
@@ -24,7 +28,7 @@ describe("transparency maintenance service facades", () => {
     });
 
     expect(
-      await runTransparencyWitnessMaintenance(runtime, {
+      await runTransparencyWitnessMaintenance(runtime, report, {
         env: {},
         logIds: [missingLogId],
       }),
@@ -35,5 +39,7 @@ describe("transparency maintenance service facades", () => {
       skippedPqOnly: 0,
       witnessedLogs: 0,
     });
+
+    expect(reported).toEqual([]);
   });
 });

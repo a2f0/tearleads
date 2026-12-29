@@ -1,7 +1,4 @@
-import {
-  ML_DSA87_PUBLIC_KEY_BYTES,
-  ML_DSA87_SECRET_KEY_BYTES,
-} from "@tearleads/crypto";
+import { generateSigningKeyPair } from "@tearleads/crypto";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import { MAX_TRANSPARENCY_WITNESS_COSIGNATURES } from "@tearleads/validators/response";
 import {
@@ -16,6 +13,7 @@ const TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY =
   "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON";
 const TRANSPARENCY_WITNESS_CONFIG_ENV_KEY = "TRANSPARENCY_WITNESS_CONFIG_JSON";
 
+const ML_DSA87_SEED_BYTES = 32;
 const ED25519_SEED_BYTES = 32;
 const ED25519_PUBLIC_KEY_BYTES = 32;
 const DEFAULT_WITNESS_REQUEST_TIMEOUT_MS = 10_000;
@@ -253,10 +251,10 @@ function decodeOptionalSeedBase64(
   return decoded;
 }
 
-function parseSigningConfigEntry(
+function parseLogConfigEntryHeader(
   entry: unknown,
   label: string,
-): TransparencyLogSigningKeyConfig {
+): { readonly logId: string; readonly record: Record<string, unknown> } {
   if (!isPlainObject(entry)) {
     throw new Error(`${label} must be an object`);
   }
@@ -264,24 +262,30 @@ function parseSigningConfigEntry(
   if (typeof logId !== "string" || !isValidC2spOrigin(logId)) {
     throw new Error(`${label}.logId is invalid`);
   }
-  const mlDsa87PublicKey = decodeRequiredFixedBase64(
-    entry,
-    "mlDsa87PublicKeyBase64",
-    ML_DSA87_PUBLIC_KEY_BYTES,
+  return { logId, record: entry };
+}
+
+function parseSigningConfigEntry(
+  entry: unknown,
+  label: string,
+): TransparencyLogSigningKeyConfig {
+  const { logId, record } = parseLogConfigEntryHeader(entry, label);
+  // Store the compact 32-byte ML-DSA-87 seed in Worker secrets (well under
+  // Cloudflare's 5 KB per-secret limit) and derive the FIPS 204 key pair.
+  const mlDsa87Seed = decodeRequiredFixedBase64(
+    record,
+    "mlDsa87SeedBase64",
+    ML_DSA87_SEED_BYTES,
     label,
   );
-  const mlDsa87SecretKey = decodeRequiredFixedBase64(
-    entry,
-    "mlDsa87SecretKeyBase64",
-    ML_DSA87_SECRET_KEY_BYTES,
-    label,
-  );
-  const c2spEd25519Seed = decodeOptionalSeedBase64(entry, label);
+  const { signingPrivateKey, signingPublicKey } =
+    generateSigningKeyPair(mlDsa87Seed);
+  const c2spEd25519Seed = decodeOptionalSeedBase64(record, label);
   return {
     ...(c2spEd25519Seed === undefined ? {} : { c2spEd25519Seed }),
     logId,
-    mlDsa87PublicKey,
-    mlDsa87SecretKey,
+    mlDsa87PublicKey: signingPublicKey,
+    mlDsa87SecretKey: signingPrivateKey,
   };
 }
 
@@ -305,7 +309,7 @@ function parseIndexedLogConfigMap<T extends { readonly logId: string }>(
 
 /**
  * Parses `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` into a `Map<logId, config>`.
- * Never echoes secret key material in thrown error messages.
+ * Never echoes secret seed material in thrown error messages.
  */
 export function parseTransparencySigningConfigJson(
   rawJson: string | undefined,
@@ -363,26 +367,25 @@ function parseWitnessPolicyEntry(
   entry: unknown,
   label: string,
 ): TransparencyLogWitnessPolicyConfig {
-  if (!isPlainObject(entry)) {
-    throw new Error(`${label} must be an object`);
-  }
-  const logId = readProp(entry, "logId");
-  if (typeof logId !== "string" || !isValidC2spOrigin(logId)) {
-    throw new Error(`${label}.logId is invalid`);
-  }
-  const rawWitnesses = readProp(entry, "witnesses");
+  const { logId, record } = parseLogConfigEntryHeader(entry, label);
+  const rawWitnesses = readProp(record, "witnesses");
   if (!Array.isArray(rawWitnesses)) {
     throw new Error(`${label}.witnesses must be an array`);
   }
   const witnesses = rawWitnesses.map((item, wIndex) =>
     parseWitnessTarget(item, `${label}.witnesses[${wIndex}]`),
   );
-  const rawRequired = readProp(entry, "requiredWitnesses");
-  const rawFaults = readProp(entry, "maxColludingFaults");
-  const rawTimeout = readProp(entry, "requestTimeoutMs");
+  const rawRequired = readProp(record, "requiredWitnesses");
+  const rawFaults = readProp(record, "maxColludingFaults");
+  if (typeof rawFaults !== "number") {
+    throw new Error(
+      `${label}.maxColludingFaults must be a non-negative integer`,
+    );
+  }
+  const rawTimeout = readProp(record, "requestTimeoutMs");
   const policy: TransparencyLogWitnessPolicyConfig = {
     logId,
-    maxColludingFaults: typeof rawFaults === "number" ? rawFaults : 0,
+    maxColludingFaults: rawFaults,
     requestTimeoutMs:
       rawTimeout === undefined
         ? DEFAULT_WITNESS_REQUEST_TIMEOUT_MS

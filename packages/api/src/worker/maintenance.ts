@@ -47,8 +47,13 @@ const jobSteps: Record<
     }),
   "transparency-witnessing": async (runtime) =>
     transparencyWitnessingSteps({
-      sequenceAndSign: () => runTransparencySequenceAndSignMaintenance(runtime),
-      witnessCheckpoints: () => runTransparencyWitnessMaintenance(runtime),
+      sequenceAndSign: () =>
+        runTransparencySequenceAndSignMaintenance(
+          runtime,
+          reportBackgroundFailure,
+        ),
+      witnessCheckpoints: () =>
+        runTransparencyWitnessMaintenance(runtime, reportBackgroundFailure),
     }),
 };
 

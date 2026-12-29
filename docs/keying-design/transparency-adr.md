@@ -254,9 +254,10 @@ transparency.tearleads.com/v1/prod
   `tearleads.keying.transparency-checkpoint-signing`. Clients always require
   this post-quantum signature.
 - **Witness-interoperability note signature (C2SP `signed-note` Ed25519):**
-  signs the exact note body above with `TRANSPARENCY_LOG_C2SP_SIGNING_KEY`
-  strictly for stock external C2SP `tlog-witness` submission; clients never
-  accept it in place of ML-DSA-87.
+  signs the exact note body above using the log's 32-byte C2SP Ed25519 seed
+  from `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` (alongside its 32-byte ML-DSA-87
+  seed) strictly for stock external C2SP `tlog-witness` submission; clients
+  never accept it in place of ML-DSA-87.
 - **Witness cosignatures (`ed25519-cosignature-v1` and Option B
   `tearleads-ml-dsa-87`):** stock external C2SP witnesses sign:
 

@@ -10,6 +10,7 @@ import {
   signTransparencyCheckpoint,
   verifyTransparencyCheckpoint,
 } from "@tearleads/crypto/transparency";
+import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
 import { TransparencyCheckpointResponseSchema } from "@tearleads/validators/response";
 import { and, asc, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { C2SP_ED25519_SIG_TYPE, parseC2spVkey } from "./c2spNote";
@@ -20,6 +21,11 @@ import {
 } from "./sequencer";
 
 const DEFAULT_MAX_DRAIN_BATCHES = 16;
+
+export type SequenceFailureReporter = (
+  error: unknown,
+  operation: ApiDiagnosticOperation,
+) => void;
 
 export type SignCheckpointFn = (
   input: SignTransparencyCheckpointInput,
@@ -274,6 +280,9 @@ export async function sequenceAndSignTransparencyLog(
       onQuarantinedLeaf: input.onQuarantinedLeaf,
     });
     batchesRun += 1;
+    if (batchResult.status === "not_found") {
+      break;
+    }
     sequencedCount += batchResult.sequencedCount;
     sequencedTreeSize = batchResult.sequencedTreeSize;
     quarantinedEvents.push(...batchResult.quarantinedEvents);
@@ -301,6 +310,81 @@ export async function sequenceAndSignTransparencyLog(
   };
 }
 
+async function runSequenceSweepForLog(input: {
+  readonly batchSize?: number | undefined;
+  readonly db: ApiDatabase;
+  readonly handleQuarantinedLeaf: (event: QuarantinedPendingLeafEvent) => void;
+  readonly log: {
+    readonly logId: string;
+    readonly sequencedTreeSize: number;
+    readonly signedCheckpoint: TransparencyStoredCheckpoint | null;
+    readonly signedTreeSize: number;
+    readonly status: string;
+  };
+  readonly maxBatchesPerLog?: number | undefined;
+  readonly now?: Date | undefined;
+  readonly report?: SequenceFailureReporter | undefined;
+  readonly signCheckpoint?: SignCheckpointFn | undefined;
+  readonly signingKey: TransparencyLogSigningKeyConfig | undefined;
+}): Promise<{
+  readonly failed: number;
+  readonly quarantinedLeaves: number;
+  readonly sequencedLeaves: number;
+  readonly signedLogs: number;
+}> {
+  const { log } = input;
+  const needsSigning =
+    log.sequencedTreeSize > log.signedTreeSize ||
+    (log.signedTreeSize === 0 && log.signedCheckpoint === null);
+  if (log.status === "frozen" && !needsSigning) {
+    return {
+      failed: 0,
+      quarantinedLeaves: 0,
+      sequencedLeaves: 0,
+      signedLogs: 0,
+    };
+  }
+  if (input.signingKey === undefined) {
+    const error = new Error(
+      `Missing transparency signing key configuration for log '${log.logId}'`,
+    );
+    console.error(`[transparency.sequence] ${error.message}`);
+    input.report?.(error, "transparency.sequence");
+    return {
+      failed: 1,
+      quarantinedLeaves: 0,
+      sequencedLeaves: 0,
+      signedLogs: 0,
+    };
+  }
+  try {
+    const outcome = await sequenceAndSignTransparencyLog(input.db, {
+      batchSize: input.batchSize,
+      logId: log.logId,
+      maxBatches: input.maxBatchesPerLog,
+      now: input.now,
+      onQuarantinedLeaf: input.handleQuarantinedLeaf,
+      signCheckpoint: input.signCheckpoint,
+      signingKey: input.signingKey,
+    });
+    return {
+      failed: outcome.quarantinedEvents.length,
+      quarantinedLeaves: outcome.quarantinedEvents.length,
+      sequencedLeaves: outcome.sequencedCount,
+      signedLogs: outcome.signResult.advanced ? 1 : 0,
+    };
+  } catch (error) {
+    console.error(`[transparency.sequence] log '${log.logId}' failed:`, error);
+    input.report?.(error, "transparency.sequence");
+    return {
+      failed: 1,
+      quarantinedLeaves: 0,
+      sequencedLeaves: 0,
+      signedLogs: 0,
+    };
+  }
+}
+
 /**
  * Scheduled maintenance sweep: drains pending leaves on all `active` logs and
  * recovers/signs any `active` or `frozen` log whose `sequencedTreeSize` leads
@@ -316,6 +400,7 @@ export async function runTransparencySequenceAndSignSweep(
     readonly onQuarantinedLeaf?:
       | ((event: QuarantinedPendingLeafEvent) => void)
       | undefined;
+    readonly report?: SequenceFailureReporter | undefined;
     readonly signCheckpoint?: SignCheckpointFn | undefined;
     readonly signingKeysByLogId: ReadonlyMap<
       string,
@@ -352,48 +437,37 @@ export async function runTransparencySequenceAndSignSweep(
     .where(whereClause)
     .orderBy(asc(transparencyLogs.logId));
 
+  const handleQuarantinedLeaf = (event: QuarantinedPendingLeafEvent) => {
+    input.onQuarantinedLeaf?.(event);
+    input.report?.(
+      new Error(
+        `Transparency leaf quarantined on '${event.logId}' (${event.objectKey}, pendingSeq=${event.pendingSeq}): ${event.reason}`,
+      ),
+      "transparency.sequence",
+    );
+  };
+
   let failed = 0;
   let quarantinedLeaves = 0;
   let sequencedLeaves = 0;
   let signedLogs = 0;
 
   for (const log of logs) {
-    const needsSigning =
-      log.sequencedTreeSize > log.signedTreeSize ||
-      (log.signedTreeSize === 0 && log.signedCheckpoint === null);
-    if (log.status === "frozen" && !needsSigning) {
-      continue;
-    }
-    try {
-      const signingKey = input.signingKeysByLogId.get(log.logId);
-      if (signingKey === undefined) {
-        failed += 1;
-        console.error(
-          `[transparency.sequence] missing signing key configuration for log '${log.logId}'`,
-        );
-        continue;
-      }
-      const outcome = await sequenceAndSignTransparencyLog(db, {
-        batchSize: input.batchSize,
-        logId: log.logId,
-        maxBatches: input.maxBatchesPerLog,
-        now: input.now,
-        onQuarantinedLeaf: input.onQuarantinedLeaf,
-        signCheckpoint: input.signCheckpoint,
-        signingKey,
-      });
-      sequencedLeaves += outcome.sequencedCount;
-      quarantinedLeaves += outcome.quarantinedEvents.length;
-      if (outcome.signResult.advanced) {
-        signedLogs += 1;
-      }
-    } catch (error) {
-      failed += 1;
-      console.error(
-        `[transparency.sequence] log '${log.logId}' failed:`,
-        error,
-      );
-    }
+    const step = await runSequenceSweepForLog({
+      batchSize: input.batchSize,
+      db,
+      handleQuarantinedLeaf,
+      log,
+      maxBatchesPerLog: input.maxBatchesPerLog,
+      now: input.now,
+      report: input.report,
+      signCheckpoint: input.signCheckpoint,
+      signingKey: input.signingKeysByLogId.get(log.logId),
+    });
+    failed += step.failed;
+    quarantinedLeaves += step.quarantinedLeaves;
+    sequencedLeaves += step.sequencedLeaves;
+    signedLogs += step.signedLogs;
   }
 
   return {

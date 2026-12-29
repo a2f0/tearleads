@@ -1,28 +1,28 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { signTransparencyCheckpoint } from "@tearleads/crypto/transparency";
-import { reconstructC2spSignedNote } from "./c2spNote";
+import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
 import { sequenceAndSignTransparencyLog } from "./checkpointSigner";
 import type { TransparencyLogWitnessPolicyConfig } from "./config";
 import { enqueuePendingTransparencyLeaves } from "./pendingQueue";
 import { runGetTransparencyCheckpointWorkflow } from "./readLog";
 import {
+  cosignWitnessResponse,
   createTestWitnessTarget,
+  loadSignedC2spNoteForTest,
   provisionTestTransparencyLog,
   signTestC2spCosignatureLine,
   testDocManifestChain,
+  wrapWorkersFetch,
 } from "./sequencerWitness.testFixtures";
-import {
-  TRANSPARENCY_WITNESS_MAX_CLOCK_SKEW_SECONDS,
-  type WitnessFetchFn,
-} from "./witnessClient";
+import { TRANSPARENCY_WITNESS_MAX_CLOCK_SKEW_SECONDS } from "./witnessClient";
 import {
   runTransparencyWitnessSweep,
   witnessTransparencyLogCheckpoint,
 } from "./witnessing";
 
 describe("C2SP tlog-witness client and quiet-log refresh", () => {
-  test("witnesses a 3-of-4 quorum with 409 text/x.tlog.size retry and quiet-log re-cosigning", async () => {
+  test("witnesses a 3-of-4 quorum with 409 text/x.tlog.size retry, quiet-log refresh, and anti-regression", async () => {
     const provisioned = await provisionTestTransparencyLog({
       c2spFillByte: 0x61,
       prefix: "wit-quorum",
@@ -62,30 +62,21 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
       signingKey: provisioned.signingKey,
     });
 
-    const cpState = await runGetTransparencyCheckpointWorkflow(
-      db,
-      provisioned.logId,
-    );
-    if (!cpState.signedCheckpoint || !provisioned.c2spLogVkey) {
-      throw new Error("expected signed checkpoint and c2spLogVkey");
-    }
+    const { noteBody, signedCheckpoint, signedNote } =
+      await loadSignedC2spNoteForTest(provisioned);
 
     const rustDirect = await signTransparencyCheckpoint({
       ...(provisioned.signingKey.c2spEd25519Seed
         ? { c2spEd25519Seed: provisioned.signingKey.c2spEd25519Seed }
         : {}),
-      issuedAt: cpState.signedCheckpoint.issuedAt,
+      issuedAt: signedCheckpoint.issuedAt,
       logId: provisioned.logId,
       logMlDsa87PublicKey: provisioned.signingKey.mlDsa87PublicKey,
       logMlDsa87SecretKey: provisioned.signingKey.mlDsa87SecretKey,
-      logRoot: cpState.signedCheckpoint.logRoot,
+      logRoot: signedCheckpoint.logRoot,
       treeSize: 5,
     });
-    const reconstructed = reconstructC2spSignedNote(
-      cpState.signedCheckpoint,
-      provisioned.c2spLogVkey,
-    );
-    expect(reconstructed.signedNote).toBe(rustDirect.c2spSignedNote ?? "");
+    expect(signedNote).toBe(rustDirect.c2spSignedNote ?? "");
 
     const w1 = createTestWitnessTarget("w1.example/v1", 0x71);
     const w2 = createTestWitnessTarget("w2.example/v1", 0x72);
@@ -103,7 +94,7 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
     const t1 = new Date("2026-12-29T12:02:00.000Z");
     const ts1 = Math.floor(t1.getTime() / 1000);
 
-    const mockFetch: WitnessFetchFn = async (url, init) => {
+    const mockFetch = wrapWorkersFetch(async (url, init) => {
       const parsedUrl = new URL(url);
       expect(parsedUrl.pathname).toBe("/v1/add-checkpoint");
       const body = String(init.body ?? "");
@@ -113,15 +104,12 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
       requestsByHost.set(host, prior);
 
       if (host === "w1.example") {
-        return new Response(
-          signTestC2spCosignatureLine({
-            keyPair: w1.keyPair,
-            noteBody: reconstructed.noteBody,
-            timestampUnixSeconds: ts1,
-            witnessId: w1.target.witnessId,
-          }),
-          { status: 200 },
-        );
+        return cosignWitnessResponse({
+          keyPair: w1.keyPair,
+          noteBody,
+          timestampUnixSeconds: ts1,
+          witnessId: w1.target.witnessId,
+        });
       }
       if (host === "w2.example") {
         if (prior.length === 1) {
@@ -133,33 +121,30 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
         const headerLines = (body.split("\n\n")[0] ?? "").split("\n");
         expect(headerLines[0]).toBe("old 2");
         expect(headerLines.length).toBeGreaterThan(1);
-        return new Response(
-          signTestC2spCosignatureLine({
-            keyPair: w2.keyPair,
-            noteBody: reconstructed.noteBody,
-            timestampUnixSeconds: ts1,
-            witnessId: w2.target.witnessId,
-          }),
-          { status: 200 },
-        );
+        return cosignWitnessResponse({
+          keyPair: w2.keyPair,
+          noteBody,
+          timestampUnixSeconds: ts1,
+          witnessId: w2.target.witnessId,
+        });
       }
       if (host === "w3.example") {
         const spoof = signTestC2spCosignatureLine({
           keyPair: w1.keyPair,
-          noteBody: reconstructed.noteBody,
+          noteBody,
           timestampUnixSeconds: ts1,
           witnessId: w3.target.witnessId,
         });
         const real = signTestC2spCosignatureLine({
           keyPair: w3.keyPair,
-          noteBody: reconstructed.noteBody,
+          noteBody,
           timestampUnixSeconds: ts1,
           witnessId: w3.target.witnessId,
         });
         return new Response(`${spoof}${real}`, { status: 200 });
       }
       return new Response("unavailable", { status: 503 });
-    };
+    });
 
     const firstRound = await witnessTransparencyLogCheckpoint(db, {
       fetchFn: mockFetch,
@@ -176,38 +161,53 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
     expect(firstRound.witnessFailures).toHaveLength(1);
     expect(requestsByHost.get("w2.example")).toHaveLength(2);
 
-    const afterFirst = await runGetTransparencyCheckpointWorkflow(
-      db,
-      provisioned.logId,
-    );
-    expect(afterFirst.witnessedTreeSize).toBe(5);
-    expect(afterFirst.witnessedAt).toBe(t1.toISOString());
-    expect(
-      afterFirst.witnessedCheckpoint?.witnessCosignatures.map(
-        (cosig) => cosig.witnessId,
-      ),
-    ).toEqual(["w1.example/v1", "w2.example/v1", "w3.example/v1"]);
+    // Replaying older timestamps (ts1 - 10, still within 300s skew!) on quiet-log
+    // refresh MUST NOT overwrite fresher stored cosignatures.
+    const tReplay = new Date("2026-12-29T12:03:00.000Z");
+    const replayFetch = wrapWorkersFetch(async (url) => {
+      const host = new URL(url).host;
+      const match = [w1, w2, w3, w4].find((w) =>
+        w.target.submissionUrl.includes(host),
+      );
+      if (!match) return new Response("not found", { status: 404 });
+      return cosignWitnessResponse({
+        keyPair: match.keyPair,
+        noteBody,
+        timestampUnixSeconds: ts1 - 10,
+        witnessId: match.target.witnessId,
+      });
+    });
+    const replayRound = await witnessTransparencyLogCheckpoint(db, {
+      fetchFn: replayFetch,
+      logId: provisioned.logId,
+      now: tReplay,
+      policy,
+    });
+    expect(replayRound).toMatchObject({
+      advanced: false,
+      quietLogRefresh: true,
+      quorumMet: false,
+      status: "quorum_failed",
+    });
 
+    // Fresh quiet-log re-cosigning at t2 succeeds and advances witnessedAt + timestamps.
     const t2 = new Date("2026-12-29T12:04:00.000Z");
     const ts2 = Math.floor(t2.getTime() / 1000);
     const quietBodies: string[] = [];
-    const quietFetch: WitnessFetchFn = async (url, init) => {
+    const quietFetch = wrapWorkersFetch(async (url, init) => {
       const host = new URL(url).host;
       quietBodies.push(String(init.body ?? ""));
       const match = [w1, w2, w3, w4].find((w) =>
         w.target.submissionUrl.includes(host),
       );
       if (!match) return new Response("not found", { status: 404 });
-      return new Response(
-        signTestC2spCosignatureLine({
-          keyPair: match.keyPair,
-          noteBody: reconstructed.noteBody,
-          timestampUnixSeconds: ts2,
-          witnessId: match.target.witnessId,
-        }),
-        { status: 200 },
-      );
-    };
+      return cosignWitnessResponse({
+        keyPair: match.keyPair,
+        noteBody,
+        timestampUnixSeconds: ts2,
+        witnessId: match.target.witnessId,
+      });
+    });
 
     const quietRound = await witnessTransparencyLogCheckpoint(db, {
       fetchFn: quietFetch,
@@ -237,7 +237,7 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
     ).toBe(true);
   });
 
-  test("refuses relabeled witness cosignatures, future timestamps, and ahead-of-log 409 responses", async () => {
+  test("refuses relabeled, future, stale, oversize streaming, and ahead-of-log 409 responses", async () => {
     const provisioned = await provisionTestTransparencyLog({
       c2spFillByte: 0x62,
       prefix: "wit-refusal",
@@ -247,76 +247,74 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
       now: new Date("2026-12-29T12:00:00.000Z"),
       signingKey: provisioned.signingKey,
     });
-    const cp = await runGetTransparencyCheckpointWorkflow(
-      db,
-      provisioned.logId,
-    );
-    if (!cp.signedCheckpoint || !provisioned.c2spLogVkey) {
-      throw new Error("expected signed checkpoint");
-    }
-    const { noteBody } = reconstructC2spSignedNote(
-      cp.signedCheckpoint,
-      provisioned.c2spLogVkey,
-    );
+    const { noteBody } = await loadSignedC2spNoteForTest(provisioned);
 
     const w1 = createTestWitnessTarget("w1.refuse/v1", 0x81);
     const w2 = createTestWitnessTarget("w2.refuse/v1", 0x82);
     const w3 = createTestWitnessTarget("w3.refuse/v1", 0x83);
     const w4 = createTestWitnessTarget("w4.refuse/v1", 0x84);
+    const w5 = createTestWitnessTarget("w5.refuse/v1", 0x85);
     const policy: TransparencyLogWitnessPolicyConfig = {
       logId: provisioned.logId,
       maxColludingFaults: 1,
       requestTimeoutMs: 5_000,
-      requiredWitnesses: 3,
-      witnesses: [w1.target, w2.target, w3.target, w4.target],
+      requiredWitnesses: 4,
+      witnesses: [w1.target, w2.target, w3.target, w4.target, w5.target],
     };
 
     const now = new Date("2026-12-29T12:05:00.000Z");
     const nowSec = Math.floor(now.getTime() / 1000);
     let w4Calls = 0;
+    let streamCancelled = false;
+    let streamChunksEmitted = 0;
 
-    const hostileFetch: WitnessFetchFn = async (url) => {
+    const hostileFetch = wrapWorkersFetch(async (url) => {
       const host = new URL(url).host;
       if (host === "w1.refuse") {
-        return new Response(
-          signTestC2spCosignatureLine({
-            keyPair: w1.keyPair,
-            noteBody,
-            timestampUnixSeconds: nowSec,
-            witnessId: w1.target.witnessId,
-          }),
-          { status: 200 },
-        );
+        // Stale timestamp past -MAX_CLOCK_SKEW_SECONDS (301s old).
+        return cosignWitnessResponse({
+          keyPair: w1.keyPair,
+          noteBody,
+          timestampUnixSeconds:
+            nowSec - TRANSPARENCY_WITNESS_MAX_CLOCK_SKEW_SECONDS - 1,
+          witnessId: w1.target.witnessId,
+        });
       }
       if (host === "w2.refuse") {
-        return new Response(
-          signTestC2spCosignatureLine({
-            keyPair: w1.keyPair,
-            noteBody,
-            timestampUnixSeconds: nowSec,
-            witnessId: w2.target.witnessId,
-          }),
-          { status: 200 },
-        );
+        return cosignWitnessResponse({
+          keyPair: w1.keyPair,
+          noteBody,
+          timestampUnixSeconds: nowSec,
+          witnessId: w2.target.witnessId,
+        });
       }
       if (host === "w3.refuse") {
-        return new Response(
-          signTestC2spCosignatureLine({
-            keyPair: w3.keyPair,
-            noteBody,
-            timestampUnixSeconds:
-              nowSec + TRANSPARENCY_WITNESS_MAX_CLOCK_SKEW_SECONDS + 1,
-            witnessId: w3.target.witnessId,
-          }),
-          { status: 200 },
-        );
+        return cosignWitnessResponse({
+          keyPair: w3.keyPair,
+          noteBody,
+          timestampUnixSeconds:
+            nowSec + TRANSPARENCY_WITNESS_MAX_CLOCK_SKEW_SECONDS + 1,
+          witnessId: w3.target.witnessId,
+        });
+      }
+      if (host === "w5.refuse") {
+        const oversizeStream = new ReadableStream<Uint8Array>({
+          cancel() {
+            streamCancelled = true;
+          },
+          pull(controller) {
+            streamChunksEmitted += 1;
+            controller.enqueue(new Uint8Array(8_192).fill(0x41));
+          },
+        });
+        return new Response(oversizeStream, { status: 200 });
       }
       w4Calls += 1;
       return new Response("99\n", {
         headers: { "content-type": "text/x.tlog.size" },
         status: 409,
       });
-    };
+    });
 
     const outcome = await witnessTransparencyLogCheckpoint(db, {
       fetchFn: hostileFetch,
@@ -325,44 +323,81 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
       policy,
     });
     expect(outcome).toMatchObject({
+      quietLogRefresh: false,
       quorumMet: false,
       status: "quorum_failed",
-      verifiedCount: 1,
+      verifiedCount: 0,
     });
-    expect(outcome.witnessFailures).toHaveLength(3);
+    expect(outcome.witnessFailures).toHaveLength(5);
     expect(w4Calls).toBe(1);
-
-    const after = await runGetTransparencyCheckpointWorkflow(
-      db,
-      provisioned.logId,
-    );
-    expect(after.witnessedCheckpoint).toBeNull();
-    expect(after.witnessedAt).toBeNull();
+    expect(streamCancelled).toBe(true);
+    expect(streamChunksEmitted).toBeLessThanOrEqual(4);
   });
 
-  test("PQ-only logs without c2spLogVkey are skipped by C2SP witness sweep", async () => {
+  test("sweep reports missing policy and quorum failures while isolating healthy and PQ-only logs", async () => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
     try {
       const pqLog = await provisionTestTransparencyLog({
         c2spFillByte: null,
         prefix: "wit-pq-only",
       });
-      await sequenceAndSignTransparencyLog(db, {
-        logId: pqLog.logId,
-        signingKey: pqLog.signingKey,
+      const missingPolicyLog = await provisionTestTransparencyLog({
+        c2spFillByte: 0x63,
+        prefix: "wit-missing-policy",
+      });
+      const healthyLog = await provisionTestTransparencyLog({
+        c2spFillByte: 0x64,
+        prefix: "wit-healthy-zero",
       });
 
+      const now = new Date("2026-12-29T12:10:00.000Z");
+      const nowSec = Math.floor(now.getTime() / 1000);
+      for (const item of [pqLog, missingPolicyLog, healthyLog]) {
+        await sequenceAndSignTransparencyLog(db, {
+          logId: item.logId,
+          now,
+          signingKey: item.signingKey,
+        });
+      }
+      const healthyNote = await loadSignedC2spNoteForTest(healthyLog);
+      const wHealthy = createTestWitnessTarget("w1.healthy/v1", 0x86);
+      const reported: ApiDiagnosticOperation[] = [];
+
       const sweep = await runTransparencyWitnessSweep(db, {
-        logIds: [pqLog.logId],
-        policiesByLogId: new Map(),
+        fetchFn: wrapWorkersFetch(async () =>
+          cosignWitnessResponse({
+            keyPair: wHealthy.keyPair,
+            noteBody: healthyNote.noteBody,
+            timestampUnixSeconds: nowSec,
+            witnessId: wHealthy.target.witnessId,
+          }),
+        ),
+        logIds: [pqLog.logId, missingPolicyLog.logId, healthyLog.logId],
+        now,
+        policiesByLogId: new Map([
+          [
+            healthyLog.logId,
+            {
+              logId: healthyLog.logId,
+              maxColludingFaults: 0,
+              requestTimeoutMs: 5_000,
+              requiredWitnesses: 1,
+              witnesses: [wHealthy.target],
+            },
+          ],
+        ]),
+        report: (_err, op) => reported.push(op),
       });
+
+      // First witnessing of empty size-0 healthyLog must NOT count as quietLogRefresh!
       expect(sweep).toEqual({
-        failed: 0,
-        logsExamined: 1,
+        failed: 1,
+        logsExamined: 3,
         quietLogRefreshes: 0,
         skippedPqOnly: 1,
-        witnessedLogs: 0,
+        witnessedLogs: 1,
       });
+      expect(reported).toEqual(["transparency.witness"]);
     } finally {
       errorSpy.mockRestore();
     }
