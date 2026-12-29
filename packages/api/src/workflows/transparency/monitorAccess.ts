@@ -4,6 +4,7 @@ import {
   principalMembershipProjection,
   users,
 } from "@tearleads/api-shared/schema";
+import { MAX_TRANSPARENCY_ENTRIES_LIMIT } from "@tearleads/validators/response";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { OrganizationTwoFactorRequiredError } from "../../utils/requestTwoFactorStanding";
 import { requireDirectOrganizationAccess } from "../organizations/access";
@@ -15,6 +16,16 @@ export interface TransparencyMonitorScope {
   readonly authorizedOrganizationIds: ReadonlySet<string>;
   readonly authorizedUserIds: ReadonlySet<string>;
   readonly twoFactorWithheldOrganizationIds: readonly string[];
+}
+
+export class TransparencyMonitorPolicyIntegrityError extends Error {
+  constructor(
+    readonly organizationId: string,
+    message: string,
+  ) {
+    super(`Organization ${organizationId}: ${message}`);
+    this.name = "TransparencyMonitorPolicyIntegrityError";
+  }
 }
 
 interface CandidateOrganizationGroups {
@@ -74,14 +85,14 @@ async function loadCandidateOrganizationsForCaller(
   return byOrgId;
 }
 
-async function findPeerCandidateOrganizationIds(
+async function findPeerCandidatePeersByOrg(
   executor: DatabaseSession,
   candidateByOrgId: ReadonlyMap<string, CandidateOrganizationGroups>,
   peerUserIds: readonly string[],
-): Promise<Set<string>> {
-  const peerOrgIds = new Set<string>();
+): Promise<Map<string, Set<string>>> {
+  const peersByOrgId = new Map<string, Set<string>>();
   if (peerUserIds.length === 0) {
-    return peerOrgIds;
+    return peersByOrgId;
   }
   const groupToOrgId = new Map<string, string>();
   for (const [orgId, groups] of candidateByOrgId) {
@@ -90,7 +101,7 @@ async function findPeerCandidateOrganizationIds(
   }
   const member = principalMembershipProjection;
   const rows = await executor
-    .select({ principalId: member.principalId })
+    .select({ principalId: member.principalId, userId: member.userId })
     .from(member)
     .innerJoin(users, eq(users.id, member.userId))
     .where(
@@ -110,11 +121,14 @@ async function findPeerCandidateOrganizationIds(
     );
   for (const row of rows) {
     const orgId = groupToOrgId.get(row.principalId);
-    if (orgId !== undefined) {
-      peerOrgIds.add(orgId);
+    if (orgId === undefined) {
+      continue;
     }
+    const peerSet = peersByOrgId.get(orgId) ?? new Set<string>();
+    peerSet.add(row.userId);
+    peersByOrgId.set(orgId, peerSet);
   }
-  return peerOrgIds;
+  return peersByOrgId;
 }
 
 async function verifyOrganizationAccessForMonitor(
@@ -133,14 +147,17 @@ async function verifyOrganizationAccessForMonitor(
     if (error instanceof OrganizationTwoFactorRequiredError) {
       return { status: "two_factor_withheld" };
     }
-    if (
-      error instanceof OrganizationManagerError &&
-      (error.status === 403 || error.status === 404)
-    ) {
-      return { status: "denied" };
+    if (error instanceof OrganizationManagerError) {
+      if (error.status === 403 || error.status === 404) {
+        return { status: "denied" };
+      }
+      if (error.status === 409) {
+        throw new TransparencyMonitorPolicyIntegrityError(
+          organizationId,
+          error.message,
+        );
+      }
     }
-    // Propagate 409 signed-policy integrity failures and unexpected DB errors
-    // so damaged organizations are never silently hidden as redacted entries.
     throw error;
   }
 }
@@ -168,6 +185,32 @@ async function collectVerifiedPeers(
   }
 }
 
+function selectActiveTwoFactorWithheldOrgIds(input: {
+  readonly authorizedUserIds: ReadonlySet<string>;
+  readonly pageOrganizationIds: ReadonlySet<string>;
+  readonly peerCandidatesByOrgId: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly twoFactorCandidateOrgIds: readonly string[];
+}): string[] {
+  const active: string[] = [];
+  for (const orgId of input.twoFactorCandidateOrgIds) {
+    if (input.pageOrganizationIds.has(orgId)) {
+      active.push(orgId);
+      continue;
+    }
+    const candidatePeers = input.peerCandidatesByOrgId.get(orgId);
+    if (
+      candidatePeers &&
+      [...candidatePeers].some(
+        (peerUserId) => !input.authorizedUserIds.has(peerUserId),
+      )
+    ) {
+      active.push(orgId);
+    }
+  }
+  active.sort();
+  return active.slice(0, MAX_TRANSPARENCY_ENTRIES_LIMIT);
+}
+
 /**
  * Resolves the subset of organizations and users referenced on a transparency
  * monitor page that `callerUserId` is authorized to inspect.
@@ -175,9 +218,9 @@ async function collectVerifiedPeers(
  * Callers run this inside one read-only repeatable-read transaction so
  * candidate discovery, signed principal policy verification, and co-member
  * reachability share one snapshot. Non-membership (403/404) stays redacted,
- * two-factor step-up refusals are reported in
- * `twoFactorWithheldOrganizationIds`, and 409 policy-integrity failures
- * propagate so damaged organizations are never silently skipped.
+ * two-factor step-up refusals that actually withheld an entry on the page are
+ * reported in `twoFactorWithheldOrganizationIds` (capped at the page limit),
+ * and 409 policy-integrity failures propagate with the damaged organization id.
  */
 export async function resolveTransparencyMonitorScope(input: {
   readonly callerUserId: string;
@@ -187,7 +230,6 @@ export async function resolveTransparencyMonitorScope(input: {
 }): Promise<TransparencyMonitorScope> {
   const authorizedOrganizationIds = new Set<string>();
   const authorizedUserIds = new Set<string>([input.callerUserId]);
-  const twoFactorWithheldOrganizationIds: string[] = [];
   const peerUserIds = [...input.pageUserIds].filter(
     (userId) => userId !== input.callerUserId,
   );
@@ -195,7 +237,7 @@ export async function resolveTransparencyMonitorScope(input: {
     return {
       authorizedOrganizationIds,
       authorizedUserIds,
-      twoFactorWithheldOrganizationIds,
+      twoFactorWithheldOrganizationIds: [],
     };
   }
 
@@ -207,22 +249,23 @@ export async function resolveTransparencyMonitorScope(input: {
     return {
       authorizedOrganizationIds,
       authorizedUserIds,
-      twoFactorWithheldOrganizationIds,
+      twoFactorWithheldOrganizationIds: [],
     };
   }
 
-  const peerCandidateOrgIds = await findPeerCandidateOrganizationIds(
+  const peerCandidatesByOrgId = await findPeerCandidatePeersByOrg(
     input.executor,
     candidateByOrgId,
     peerUserIds,
   );
-  const orgIdsToVerify = new Set<string>(peerCandidateOrgIds);
+  const orgIdsToVerify = new Set<string>(peerCandidatesByOrgId.keys());
   for (const orgId of input.pageOrganizationIds) {
     if (candidateByOrgId.has(orgId)) {
       orgIdsToVerify.add(orgId);
     }
   }
 
+  const twoFactorCandidateOrgIds: string[] = [];
   const peerUserIdSet = new Set(peerUserIds);
   for (const organizationId of orgIdsToVerify) {
     const outcome = await verifyOrganizationAccessForMonitor(
@@ -231,14 +274,14 @@ export async function resolveTransparencyMonitorScope(input: {
       input.callerUserId,
     );
     if (outcome.status === "two_factor_withheld") {
-      twoFactorWithheldOrganizationIds.push(organizationId);
+      twoFactorCandidateOrgIds.push(organizationId);
       continue;
     }
     if (outcome.status !== "authorized") {
       continue;
     }
     authorizedOrganizationIds.add(organizationId);
-    if (peerCandidateOrgIds.has(organizationId)) {
+    if (peerCandidatesByOrgId.has(organizationId)) {
       await collectVerifiedPeers(
         input.executor,
         outcome.access.organization,
@@ -248,10 +291,14 @@ export async function resolveTransparencyMonitorScope(input: {
     }
   }
 
-  twoFactorWithheldOrganizationIds.sort();
   return {
     authorizedOrganizationIds,
     authorizedUserIds,
-    twoFactorWithheldOrganizationIds,
+    twoFactorWithheldOrganizationIds: selectActiveTwoFactorWithheldOrgIds({
+      authorizedUserIds,
+      pageOrganizationIds: input.pageOrganizationIds,
+      peerCandidatesByOrgId,
+      twoFactorCandidateOrgIds,
+    }),
   };
 }

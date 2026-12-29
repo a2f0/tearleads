@@ -168,6 +168,28 @@ describe("transparency monitor entries route", () => {
     expect(paged.hasMore).toBe(true);
     expect(paged.nextStartIndex).toBe(2);
 
+    // Caught-up monitor polling at start === signedTreeSize receives an empty page.
+    const caughtUpRes = await routeApp.request(
+      encodedTransparencyLogPath(
+        logId,
+        `/entries?start=${signedSize}&limit=10`,
+      ),
+      { headers: { Authorization: `Bearer ${alice.token}` } },
+    );
+    expect(caughtUpRes.status).toBe(200);
+    const caughtUp = TransparencyMonitorEntriesResponseSchema.parse(
+      await caughtUpRes.json(),
+    );
+    expect(caughtUp).toEqual({
+      entries: [],
+      hasMore: false,
+      logId,
+      nextStartIndex: null,
+      startIndex: signedSize,
+      treeSize: signedSize,
+      twoFactorWithheldOrganizationIds: [],
+    });
+
     // Require 2FA for bob in sharedOrg and open a fresh session without 2FA.
     // Bob sees his own user entry (1), while sharedOrg (3) AND alice (0,
     // only reachable via sharedOrg) MUST be redacted!
@@ -205,9 +227,34 @@ describe("transparency monitor entries route", () => {
     });
     expect(bobPage.entries[4]?.visible).toBe(false);
 
+    // Add a second shared org (without 2FA) containing both alice and bob.
+    // On a page containing only entries 0..1 (alice + bob, no sharedOrg leaf),
+    // alice is now authorized via secondOrg so sharedOrg withheld NOTHING on
+    // this page and must NOT appear in twoFactorWithheldOrganizationIds.
+    const secondSharedOrgId = await createSharedOrganizationForAccountDeletion(
+      alice,
+      { activateBilling: true },
+    );
+    await addMemberGroupUser({
+      actor: alice,
+      memberUserId: bob.userId,
+      organizationId: secondSharedOrgId,
+    });
+    const bobOverlapRes = await routeApp.request(
+      encodedTransparencyLogPath(logId, "/entries?start=0&limit=2"),
+      { headers: { Authorization: `Bearer ${bob.token}` } },
+    );
+    expect(bobOverlapRes.status).toBe(200);
+    const bobOverlapPage = TransparencyMonitorEntriesResponseSchema.parse(
+      await bobOverlapRes.json(),
+    );
+    expect(bobOverlapPage.entries[0]?.visible).toBe(true);
+    expect(bobOverlapPage.entries[1]?.visible).toBe(true);
+    expect(bobOverlapPage.twoFactorWithheldOrganizationIds).toEqual([]);
+
     // Tamper with sharedOrg's signed principal policy signature: a member's
-    // monitor request MUST fail closed with 409 rather than silently redacting
-    // the damaged organization's entries as if they belonged to another tenant.
+    // monitor request MUST fail closed with 409 naming the damaged org rather
+    // than silently redacting the damaged organization's entries.
     await db
       .update(principalStates)
       .set({ signature: "corrupted-signature" })
@@ -222,6 +269,9 @@ describe("transparency monitor entries route", () => {
       { headers: { Authorization: `Bearer ${alice.token}` } },
     );
     expect(damagedRes.status).toBe(409);
+    expect(await damagedRes.json()).toEqual({
+      error: expect.stringContaining(sharedOrgId),
+    });
 
     // Outsider Charlie is not a member of sharedOrg, so Charlie never triggers
     // verification on sharedOrg and still receives 200 with sharedOrg redacted.

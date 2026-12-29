@@ -14,8 +14,10 @@ import {
   type TransparencyTileResponse,
 } from "@tearleads/validators/response";
 import { and, asc, eq, gte, lt, or } from "drizzle-orm";
-import { OrganizationManagerError } from "../organizations/errors";
-import { resolveTransparencyMonitorScope } from "./monitorAccess";
+import {
+  resolveTransparencyMonitorScope,
+  TransparencyMonitorPolicyIntegrityError,
+} from "./monitorAccess";
 import {
   buildConsistencyProofFromTiles,
   buildInclusionProofFromTiles,
@@ -446,7 +448,7 @@ export async function runListTransparencyEntriesWorkflow(
       { accessMode: "read only", isolationLevel: "repeatable read" },
     );
   } catch (error) {
-    if (error instanceof OrganizationManagerError && error.status === 409) {
+    if (error instanceof TransparencyMonitorPolicyIntegrityError) {
       throw new TransparencyLogError(error.message, 409);
     }
     throw error;
