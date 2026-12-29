@@ -102,41 +102,52 @@ test("readBoundedTail bounds lines and bytes and strips ANSI escape sequences", 
   }
 });
 
-test("formatCommandFailure keeps private output hidden and prints bounded tails for local builds", () => {
+test("formatCommandFailure hides private output and prints bounded tails for local builds", () => {
   const dir = mkdtempSync(join(tmpdir(), "soft-reset-fmt-"));
   try {
     const prefix = join(dir, "command-21");
     writeFileSync(`${prefix}.err`, "SECRET_CANARY stderr failure\n");
     writeFileSync(`${prefix}.out`, "SECRET_CANARY stdout failure\n");
 
-    const privateMessage = formatCommandFailure({
-      args: ["drop-postgres-owned.sh", "prod"],
-      code: 9,
-      sequence: 21,
-      prefix,
-      visibility: "private",
-    });
-    expect(privateMessage).toContain(
-      "drop-postgres-owned.sh failed; exit code 9 (drop-postgres-owned.sh prod).",
-    );
-    expect(privateMessage).toContain(`stderr (29 B): ${prefix}.err`);
-    expect(privateMessage).toContain(`stdout (29 B): ${prefix}.out`);
-    expect(privateMessage).not.toContain("SECRET_CANARY");
-
-    const localMessage = formatCommandFailure({
-      args: ["bun", "run", "build:runtime"],
-      code: 1,
-      sequence: 21,
-      prefix,
-      visibility: "local-build-tail",
-    });
-    expect(localMessage).toContain(
-      "bun failed; exit code 1 (bun run build:runtime).",
-    );
-    expect(localMessage).toContain("--- stderr tail (1 line) ---");
-    expect(localMessage).toContain("SECRET_CANARY stderr failure");
-    expect(localMessage).toContain("--- stdout tail (1 line) ---");
-    expect(localMessage).toContain("SECRET_CANARY stdout failure");
+    const cases = [
+      {
+        args: ["drop-postgres-owned.sh", "prod"],
+        code: 9,
+        visibility: "private" as const,
+        includes: [
+          "drop-postgres-owned.sh failed; exit code 9 (drop-postgres-owned.sh prod).",
+          `stderr (29 B): ${prefix}.err`,
+          `stdout (29 B): ${prefix}.out`,
+        ],
+        excludes: ["SECRET_CANARY", "--- stderr tail"],
+      },
+      {
+        args: ["bun", "run", "build:runtime"],
+        code: 1,
+        visibility: "local-build-tail" as const,
+        includes: [
+          "bun failed; exit code 1 (bun run build:runtime).",
+          "--- stderr tail (1 line) ---",
+          "SECRET_CANARY stderr failure",
+          "--- stdout tail (1 line) ---",
+          "SECRET_CANARY stdout failure",
+        ],
+        excludes: [],
+      },
+    ];
+    for (const entry of cases) {
+      const message = formatCommandFailure({
+        args: entry.args,
+        code: entry.code,
+        sequence: 21,
+        prefix,
+        visibility: entry.visibility,
+      });
+      for (const expected of entry.includes)
+        expect(message).toContain(expected);
+      for (const forbidden of entry.excludes)
+        expect(message).not.toContain(forbidden);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
