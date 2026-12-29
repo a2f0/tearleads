@@ -125,7 +125,7 @@ Your device holds both the locally verified attribution ledger in SQLite and
 the decrypted Loro document. All contributor summaries, blame views, peer-writer
 maps, and history annotations are computed locally in Rust.
 
-![On the device, the Rust engine joins the local SQLite verified attribution ledger (or on-demand verifyHistory ranges) with the decrypted full-history Loro snapshot. Note text maps each code point to an exact peer and counter via binary search; structured fields and rows map a peer only when it belongs to one signing identity; history stops match upload spans so server upload times bound self-reported change times.](diagrams/attribution-client-blame.svg)
+![On the device, the Rust engine joins the local SQLite verified attribution ledger (or on-demand verifyHistory ranges) with the decrypted full-history Loro snapshot. Note text walks LoroText leaf chunks against attribution spans with no character cap; structured fields, rows, and tombstones resolve counter-exact winning op IDs from the Loro oplog (matching live rows by ContainerID); history stops match upload spans so server upload times bound self-reported change times.](diagrams/attribution-client-blame.svg)
 
 Each view reads Loro metadata at the granularity that container provides:
 

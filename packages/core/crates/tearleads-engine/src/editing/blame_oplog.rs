@@ -237,6 +237,92 @@ pub(super) fn build_row_container_index(schema: &JsonSchema) -> RowContainerInde
     }
 }
 
+struct PendingRowEntry {
+    cid: String,
+    action: &'static str,
+    op_counter: i32,
+    lamport: u32,
+    cell_changes: Vec<RowCellChange>,
+}
+
+struct RowHistoryChangeCtx<'a> {
+    peer_str: &'a str,
+    committed_at: i64,
+    resolver: &'a OpIdResolver<'a>,
+}
+
+fn flush_pending_row_entry(
+    pending: &mut Option<PendingRowEntry>,
+    ctx: &RowHistoryChangeCtx<'_>,
+    entries: &mut Vec<RowHistoryEntry>,
+) {
+    let Some(mut entry) = pending.take() else {
+        return;
+    };
+    tearleads_core::canonical::sort_stable_by(&mut entry.cell_changes, |l, r| {
+        compare_canonical_strings(&l.field_key, &r.field_key)
+    });
+    entries.push(RowHistoryEntry {
+        op_peer_id: ctx.peer_str.to_owned(),
+        op_counter: entry.op_counter,
+        lamport: entry.lamport,
+        committed_at: ctx.committed_at,
+        action: entry.action.to_owned(),
+        cell_changes: entry.cell_changes,
+        writer: ctx.resolver.resolve(ctx.peer_str, entry.op_counter),
+    });
+}
+
+fn apply_row_map_op(
+    pending: &mut Option<PendingRowEntry>,
+    ctx: &RowHistoryChangeCtx<'_>,
+    op_counter: i32,
+    lamport: u32,
+    cid_str: String,
+    map_op: &JsonMapOp,
+    entries: &mut Vec<RowHistoryEntry>,
+) {
+    if pending.as_ref().is_some_and(|p| p.cid != cid_str) {
+        flush_pending_row_entry(pending, ctx, entries);
+    }
+    let (key, deleted, value) = match map_op {
+        JsonMapOp::Insert { key, value } => (key.as_str(), false, format_loro_value_string(value)),
+        JsonMapOp::Delete { key } => (key.as_str(), true, None),
+    };
+    if key == ROW_CREATED_AT_KEY {
+        if pending.is_none() {
+            *pending = Some(PendingRowEntry {
+                cid: cid_str,
+                action: "created",
+                op_counter,
+                lamport,
+                cell_changes: Vec::new(),
+            });
+        }
+    } else if key == ROW_UPDATED_AT_KEY {
+        flush_pending_row_entry(pending, ctx, entries);
+    } else if !key.starts_with('@') {
+        if pending
+            .as_ref()
+            .is_some_and(|p| p.cell_changes.iter().any(|c| c.field_key == key))
+        {
+            flush_pending_row_entry(pending, ctx, entries);
+        }
+        let entry = pending.get_or_insert_with(|| PendingRowEntry {
+            cid: cid_str,
+            action: "updated",
+            op_counter,
+            lamport,
+            cell_changes: Vec::new(),
+        });
+        entry.cell_changes.push(RowCellChange {
+            field_key: key.to_owned(),
+            deleted,
+            value,
+        });
+    }
+}
+
 fn collect_row_history_for_change(
     change: &loro::JsonChange,
     idx: &RowContainerIndex,
@@ -245,9 +331,12 @@ fn collect_row_history_for_change(
     entries: &mut Vec<RowHistoryEntry>,
 ) {
     let peer_str = change.id.peer.to_string();
-    let mut created_for_change: Option<(i32, u32)> = None;
-    let mut first_cell_op: Option<(i32, u32)> = None;
-    let mut cell_changes: Vec<RowCellChange> = Vec::new();
+    let ctx = RowHistoryChangeCtx {
+        peer_str: &peer_str,
+        committed_at: change.timestamp,
+        resolver,
+    };
+    let mut pending: Option<PendingRowEntry> = None;
 
     for op in &change.ops {
         let lamp = op_lamport(change.lamport, change.id.counter, op.counter);
@@ -255,14 +344,21 @@ fn collect_row_history_for_change(
             match &op.content {
                 JsonOpContent::List(JsonListOp::Insert { value, .. }) => {
                     for (offset, item) in value.iter().enumerate() {
-                        if let LoroValue::Container(cid) = item
-                            && idx.cid_to_row_id.get(&cid.to_string()).map(String::as_str)
-                                == Some(row_id)
-                        {
-                            let c = op
-                                .counter
-                                .saturating_add(i32::try_from(offset).unwrap_or(0));
-                            created_for_change = Some((c, lamp));
+                        if let LoroValue::Container(cid) = item {
+                            let cid_str = cid.to_string();
+                            if idx.cid_to_row_id.get(&cid_str).map(String::as_str) == Some(row_id) {
+                                flush_pending_row_entry(&mut pending, &ctx, entries);
+                                let c = op
+                                    .counter
+                                    .saturating_add(i32::try_from(offset).unwrap_or(0));
+                                pending = Some(PendingRowEntry {
+                                    cid: cid_str,
+                                    action: "created",
+                                    op_counter: c,
+                                    lamport: op_lamport(change.lamport, change.id.counter, c),
+                                    cell_changes: Vec::new(),
+                                });
+                            }
                         }
                     }
                 }
@@ -277,6 +373,7 @@ fn collect_row_history_for_change(
                             .map(String::as_str)
                             == Some(row_id)
                         {
+                            flush_pending_row_entry(&mut pending, &ctx, entries);
                             entries.push(RowHistoryEntry {
                                 op_peer_id: peer_str.clone(),
                                 op_counter: op.counter,
@@ -291,54 +388,26 @@ fn collect_row_history_for_change(
                 }
                 _ => {}
             }
-        } else if idx
-            .cid_to_row_id
-            .get(&op.container.to_string())
-            .map(String::as_str)
-            == Some(row_id)
+            continue;
+        }
+
+        let cid_str = op.container.to_string();
+        if idx.cid_to_row_id.get(&cid_str).map(String::as_str) == Some(row_id)
             && let JsonOpContent::Map(map_op) = &op.content
         {
-            let (key, deleted, value) = match map_op {
-                JsonMapOp::Insert { key, value } => {
-                    (key.as_str(), false, format_loro_value_string(value))
-                }
-                JsonMapOp::Delete { key } => (key.as_str(), true, None),
-            };
-            if key == ROW_CREATED_AT_KEY && created_for_change.is_none() {
-                created_for_change = Some((op.counter, lamp));
-            }
-            if !key.starts_with('@') {
-                if first_cell_op.is_none() {
-                    first_cell_op = Some((op.counter, lamp));
-                }
-                cell_changes.push(RowCellChange {
-                    field_key: key.to_owned(),
-                    deleted,
-                    value,
-                });
-            }
+            apply_row_map_op(
+                &mut pending,
+                &ctx,
+                op.counter,
+                lamp,
+                cid_str,
+                map_op,
+                entries,
+            );
         }
     }
 
-    if let Some((op_counter, lamport)) = created_for_change.or(first_cell_op) {
-        tearleads_core::canonical::sort_stable_by(&mut cell_changes, |l, r| {
-            compare_canonical_strings(&l.field_key, &r.field_key)
-        });
-        let action = if created_for_change.is_some() {
-            "created"
-        } else {
-            "updated"
-        };
-        entries.push(RowHistoryEntry {
-            op_peer_id: peer_str.clone(),
-            op_counter,
-            lamport,
-            committed_at: change.timestamp,
-            action: action.to_owned(),
-            cell_changes,
-            writer: resolver.resolve(&peer_str, op_counter),
-        });
-    }
+    flush_pending_row_entry(&mut pending, &ctx, entries);
 }
 
 /// Returns chronological revisions (creation, cell updates, deletion) for row

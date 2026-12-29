@@ -327,31 +327,6 @@ fn push_content_slice_cases(
         )?
         .into_case("engine.slice.calendar", 100),
     );
-    cases.push(
-        SteadyCall::new(
-            engine,
-            method::INSPECT_DOCUMENT_BLAME,
-            &pb::InspectDocumentBlameRequest {
-                local_id: LARGE_BLAME_NOTE_ID.to_owned(),
-                app_kind: None,
-                max_characters: None,
-                stop_index: None,
-            },
-            |resp: &pb::InspectDocumentBlameResponse| {
-                let chars = resp
-                    .blame
-                    .as_ref()
-                    .and_then(|b| b.text_blame.as_ref())
-                    .map_or(0, |tb| tb.total_character_count);
-                if chars > 100_000 {
-                    Ok(())
-                } else {
-                    Err(format!("expected >100k blamed chars, got {chars}"))
-                }
-            },
-        )?
-        .into_case("engine.read.inspect-document-blame-100k", 20),
-    );
     Ok(())
 }
 
@@ -396,31 +371,6 @@ fn push_status_slice_cases(
             },
         )?
         .into_case("engine.slice.sync-queues", 200),
-    );
-    cases.push(
-        SteadyCall::new(
-            engine,
-            method::INSPECT_DOCUMENT_BLAME,
-            &pb::InspectDocumentBlameRequest {
-                local_id: LARGE_BLAME_NOTE_ID.to_owned(),
-                app_kind: None,
-                max_characters: None,
-                stop_index: None,
-            },
-            |resp: &pb::InspectDocumentBlameResponse| {
-                let chars = resp
-                    .blame
-                    .as_ref()
-                    .and_then(|b| b.text_blame.as_ref())
-                    .map_or(0, |tb| tb.total_character_count);
-                if chars > 100_000 {
-                    Ok(())
-                } else {
-                    Err(format!("expected >100k blamed chars, got {chars}"))
-                }
-            },
-        )?
-        .into_case("engine.read.inspect-document-blame-100k", 20),
     );
     Ok(())
 }

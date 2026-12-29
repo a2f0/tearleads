@@ -92,7 +92,10 @@ pub fn inspect_deleted_regions(
             }
             let del_start = start_id.counter;
             let del_end = del_start.saturating_add(del_len);
-            let first = inserts.partition_point(|run| run.peer < start_id.peer);
+            let first = inserts.partition_point(|run| {
+                run.peer < start_id.peer
+                    || (run.peer == start_id.peer && run.end_counter <= del_start)
+            });
             let author_peer = start_id.peer.to_string();
             let lamp = op_lamport(change.lamport, change.id.counter, op.counter);
             let deleter = resolver.resolve(&deleter_peer, op.counter);
@@ -152,6 +155,10 @@ pub fn inspect_deleted_regions(
 
 /// Recovers deleted row tombstones from `doc.get_list("rows")` with last cell
 /// values, creator attribution, and deleter attribution.
+///
+/// Concurrent deletes of the same row by multiple peers emit one tombstone
+/// entry per delete op so every deleter's verified identity, counter, and
+/// timestamp are preserved.
 ///
 /// # Errors
 /// Returns [`EditingError`] if exporting the document oplog fails.

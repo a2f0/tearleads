@@ -24,6 +24,26 @@ fn seg(peer: &str, start: i32, end: i32, user: &str) -> DocumentAttributionInter
     }
 }
 
+fn upsert_cell(
+    doc: &LoroDoc,
+    row_id: &str,
+    key: &str,
+    val: &str,
+    user: &str,
+    at: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    upsert_document_row(
+        doc,
+        row_id,
+        &StringMap::from([(key.to_owned(), val.to_owned())]),
+        &DocumentRowAttribution {
+            user_id: user.to_owned(),
+            at: at.to_owned(),
+        },
+    )?;
+    Ok(())
+}
+
 fn naive_char_blame(doc: &LoroDoc) -> Result<TextCharBlameSource, Box<dyn std::error::Error>> {
     let text = doc.get_text("text");
     let content = text.to_string();
@@ -134,14 +154,13 @@ fn build_row_recreate_fixture()
         &doc_a,
         &StringMap::from([("firstName".to_owned(), Some("Ada".to_owned()))]),
     )?;
-    upsert_document_row(
+    upsert_cell(
         &doc_a,
         "row-1",
-        &StringMap::from([("email".to_owned(), "ada@v1".to_owned())]),
-        &DocumentRowAttribution {
-            user_id: "alice".to_owned(),
-            at: "2026-04-01T00:00:00Z".to_owned(),
-        },
+        "email",
+        "ada@v1",
+        "alice",
+        "2026-04-01T00:00:00Z",
     )?;
     doc_a.commit_with(CommitOptions::new().timestamp(100));
     let a1 = doc_a.oplog_vv().get(&11).copied().unwrap_or(0);
@@ -153,14 +172,13 @@ fn build_row_recreate_fixture()
         &doc_b,
         &StringMap::from([("firstName".to_owned(), Some("Grace".to_owned()))]),
     )?;
-    upsert_document_row(
+    upsert_cell(
         &doc_b,
         "row-1",
-        &StringMap::from([("email".to_owned(), "grace@v2".to_owned())]),
-        &DocumentRowAttribution {
-            user_id: "bob".to_owned(),
-            at: "2026-04-01T00:05:00Z".to_owned(),
-        },
+        "email",
+        "grace@v2",
+        "bob",
+        "2026-04-01T00:05:00Z",
     )?;
     doc_b.commit_with(CommitOptions::new().timestamp(200));
     let _ = delete_document_row(&doc_b, "row-1")?;
@@ -172,14 +190,13 @@ fn build_row_recreate_fixture()
     // Peer 33 recreates row-1 with a brand new ContainerID.
     let doc_c = create_document_with_peer_id(33)?;
     import_updates(&doc_c, &[bob_updates.as_slice()])?;
-    upsert_document_row(
+    upsert_cell(
         &doc_c,
         "row-1",
-        &StringMap::from([("email".to_owned(), "carol@v3".to_owned())]),
-        &DocumentRowAttribution {
-            user_id: "carol".to_owned(),
-            at: "2026-04-01T00:10:00Z".to_owned(),
-        },
+        "email",
+        "carol@v3",
+        "carol",
+        "2026-04-01T00:10:00Z",
     )?;
     doc_c.commit_with(CommitOptions::new().timestamp(400));
     let c_end = doc_c.oplog_vv().get(&33).copied().unwrap_or(0);
@@ -334,5 +351,121 @@ fn inspect_deleted_regions_recovers_forward_and_backspace_deletes_with_both_iden
         Some("bob")
     );
     assert_eq!(regions[1].deleter_committed_at, 3_000);
+    Ok(())
+}
+
+#[test]
+fn row_history_preserves_same_peer_merged_create_edit_delete_recreate()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Create -> edit email (identical @updatedAt so Loro elides it) -> edit
+    // email again -> edit disjoint cell -> delete -> recreate within one change.
+    let doc = create_document_with_peer_id(55)?;
+    initialize_document_kind(&doc, "contact")?;
+    for (k, v, at) in [
+        ("email", "v1@example.com", "2026-04-02T00:00:00.000Z"),
+        ("email", "v2@example.com", "2026-04-02T00:00:00.000Z"),
+        ("email", "v2b@example.com", "2026-04-02T00:00:00.010Z"),
+        ("note", "memo", "2026-04-02T00:00:00.020Z"),
+    ] {
+        upsert_cell(&doc, "row-fast", k, v, "alice", at)?;
+    }
+    assert!(delete_document_row(&doc, "row-fast")?);
+    upsert_cell(
+        &doc,
+        "row-fast",
+        "email",
+        "v3@example.com",
+        "alice",
+        "2026-04-02T00:00:00.030Z",
+    )?;
+
+    let end = doc.oplog_vv().get(&55).copied().unwrap_or(0);
+    let schema = doc.export_json_updates_without_peer_compression(
+        &loro::VersionVector::new(),
+        &doc.state_vv(),
+    )?;
+    assert_eq!(schema.changes.len(), 1);
+    let rh = inspect_row_history(&doc, &[seg("55", 0, end, "alice")], "row-fast")?;
+
+    let actions: Vec<&str> = rh.iter().map(|e| e.action.as_str()).collect();
+    assert_eq!(
+        actions,
+        vec![
+            "created", "updated", "updated", "updated", "deleted", "created"
+        ]
+    );
+    let vals: Vec<Option<&str>> = rh
+        .iter()
+        .map(|e| e.cell_changes.first().and_then(|c| c.value.as_deref()))
+        .collect();
+    assert_eq!(
+        vals,
+        vec![
+            Some("v1@example.com"),
+            Some("v2@example.com"),
+            Some("v2b@example.com"),
+            Some("memo"),
+            None,
+            Some("v3@example.com"),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn inspect_deleted_rows_preserves_both_deleters_on_concurrent_deletes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let doc_a = create_document_with_peer_id(61)?;
+    initialize_document_kind(&doc_a, "contact")?;
+    upsert_cell(
+        &doc_a,
+        "row-shared",
+        "email",
+        "shared@example.com",
+        "alice",
+        "2026-04-02T00:00:00Z",
+    )?;
+    doc_a.commit_with(CommitOptions::new().timestamp(100));
+    let a_end = doc_a.oplog_vv().get(&61).copied().unwrap_or(0);
+    let u_a = export_all_updates(&doc_a)?;
+
+    let fork_delete = |peer: u64, ts: i64| -> Result<(i32, Vec<u8>), Box<dyn std::error::Error>> {
+        let fork = create_document_with_peer_id(peer)?;
+        import_updates(&fork, &[u_a.as_slice()])?;
+        assert!(delete_document_row(&fork, "row-shared")?);
+        fork.commit_with(CommitOptions::new().timestamp(ts));
+        let end = fork.oplog_vv().get(&peer).copied().unwrap_or(0);
+        Ok((end, export_all_updates(&fork)?))
+    };
+    let (b_end, u_b) = fork_delete(62, 200)?;
+    let (c_end, u_c) = fork_delete(63, 210)?;
+
+    import_updates(&doc_a, &[u_b.as_slice(), u_c.as_slice()])?;
+    let segments = vec![
+        seg("61", 0, a_end, "alice"),
+        seg("62", 0, b_end, "bob"),
+        seg("63", 0, c_end, "carol"),
+    ];
+    let deleted = inspect_deleted_rows(&doc_a, &segments)?;
+    assert_eq!(deleted.len(), 2);
+    let deleters: Vec<Option<&str>> = deleted
+        .iter()
+        .map(|d| d.deleted_by.as_ref().map(|w| w.writer_user_id.as_str()))
+        .collect();
+    assert_eq!(deleters, vec![Some("bob"), Some("carol")]);
+    for tombstone in &deleted {
+        assert_eq!(tombstone.row_id, "row-shared");
+        assert_eq!(
+            tombstone.fields.get("email").map(String::as_str),
+            Some("shared@example.com")
+        );
+        assert_eq!(
+            tombstone
+                .created_by
+                .as_ref()
+                .map(|w| w.writer_user_id.as_str()),
+            Some("alice")
+        );
+    }
     Ok(())
 }

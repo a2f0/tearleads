@@ -10,9 +10,11 @@ import {
 } from "react";
 import { UsersIcon } from "../../components/icons/themedIcons";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
+import { DocumentHistoryViewContext } from "../../stores/document-history/historicalDocumentView";
 import {
   DocumentContext,
   DocumentEngineSliceContext,
+  DocumentIsHistoricalContext,
   DocumentLocalIdContext,
 } from "../../stores/documents/DocumentsProvider";
 import { useDocumentRowPlace } from "./DocumentRowPlace";
@@ -86,6 +88,9 @@ export function useInlineDocumentBlame(params: {
   const activeDocument = useContext(DocumentContext);
   const localId = useContext(DocumentLocalIdContext);
   const engineSlice = useContext(DocumentEngineSliceContext);
+  const isHistorical = useContext(DocumentIsHistoricalContext);
+  const historyView = useContext(DocumentHistoryViewContext);
+  const isHistoricalView = isHistorical || historyView !== null;
   const engineClient = useIdentityEngineClient();
   const { isRowShown } = useDocumentRowPlace();
   const [state, dispatch] = useReducer(
@@ -122,14 +127,29 @@ export function useInlineDocumentBlame(params: {
     }
   }, [activeDocument, localId, versionVector]);
 
-  useFetchInlineBlame(engineClient, localId, state, dispatch);
+  useEffect(() => {
+    if (isHistoricalView) {
+      dispatch({ type: "closed" });
+    }
+  }, [isHistoricalView]);
 
-  const isOpen = state.status !== "off";
+  useFetchInlineBlame(
+    engineClient,
+    isHistoricalView ? null : localId,
+    state,
+    dispatch,
+  );
+
+  const isOpen = !isHistoricalView && state.status !== "off";
   const toggle = useCallback(() => dispatch({ type: "toggled" }), []);
   const close = useCallback(() => dispatch({ type: "closed" }), []);
 
   const canShowAction =
-    enabled && !isRowShown && Boolean(localId) && engineClient !== null;
+    enabled &&
+    !isRowShown &&
+    !isHistoricalView &&
+    Boolean(localId) &&
+    engineClient !== null;
   const action = useMemo(
     () =>
       canShowAction

@@ -3,7 +3,11 @@ import type { EngineClient, EngineClientCommand } from "@tearleads/client-sdk";
 import { WindowMenuProvider, WindowToolBar } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import * as IdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
-import { DocumentLocalIdContext } from "../../stores/documents/DocumentsProvider";
+import { DocumentHistoryViewContext } from "../../stores/document-history/historicalDocumentView";
+import {
+  DocumentIsHistoricalContext,
+  DocumentLocalIdContext,
+} from "../../stores/documents/DocumentsProvider";
 import { NoteEditorFields } from "../note/NoteEditorFields";
 import {
   StructuredDocument,
@@ -197,5 +201,77 @@ describe("inline document blame toggles", () => {
     fireEvent.click(view.getByRole("button", { name: "Close Blame" }));
     expect(view.queryByRole("region", { name: "Note blame" })).toBeNull();
     expect(view.getByRole("textbox")).toBeTruthy();
+  });
+
+  test("suppresses live Show Blame action inside historical document previews", () => {
+    const { client, dispatched } = createFakeBlameEngineClient();
+    mockEngineClient(client);
+
+    // PastDocumentVersion clears DocumentHistoryViewContext for nested docs and
+    // sets DocumentIsHistoricalContext=true while DocumentLocalIdContext remains
+    // set to the live document id.
+    const pastView = render(
+      <DocumentLocalIdContext.Provider value="doc-live-1">
+        <DocumentIsHistoricalContext.Provider value={true}>
+          <WindowMenuProvider>
+            <WindowToolBar />
+            <StructuredDocument
+              fields={
+                <StructuredDocumentReadFields
+                  fields={[
+                    {
+                      fieldKey: "firstName",
+                      label: "First Name",
+                      value: "Ada",
+                    },
+                  ]}
+                />
+              }
+            />
+          </WindowMenuProvider>
+        </DocumentIsHistoricalContext.Provider>
+      </DocumentLocalIdContext.Provider>,
+    );
+    expect(pastView.queryByRole("button", { name: "Show Blame" })).toBeNull();
+    expect(dispatched).toEqual([]);
+    pastView.unmount();
+
+    // Direct DocumentHistoryViewContext wrapper also suppresses live blame.
+    const directHistoryView = render(
+      <DocumentLocalIdContext.Provider value="doc-live-1">
+        <DocumentHistoryViewContext.Provider
+          value={{
+            attachments: [],
+            documentKind: "contact",
+            fieldValidationIssues: [],
+            rows: [],
+            structuredFields: { firstName: "Ada" },
+            text: "",
+            title: "Ada",
+          }}
+        >
+          <WindowMenuProvider>
+            <WindowToolBar />
+            <StructuredDocument
+              fields={
+                <StructuredDocumentReadFields
+                  fields={[
+                    {
+                      fieldKey: "firstName",
+                      label: "First Name",
+                      value: "Ada",
+                    },
+                  ]}
+                />
+              }
+            />
+          </WindowMenuProvider>
+        </DocumentHistoryViewContext.Provider>
+      </DocumentLocalIdContext.Provider>,
+    );
+    expect(
+      directHistoryView.queryByRole("button", { name: "Show Blame" }),
+    ).toBeNull();
+    expect(dispatched).toEqual([]);
   });
 });

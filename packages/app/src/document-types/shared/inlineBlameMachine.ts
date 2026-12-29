@@ -47,6 +47,12 @@ export const INITIAL_INLINE_BLAME_STATE: InlineBlameState = {
   status: "off",
 };
 
+function retainedReport(state: InlineBlameState): InlineBlameReport | null {
+  return state.status === "ready" || state.status === "loading"
+    ? state.report
+    : null;
+}
+
 export function transitionInlineBlameState(
   state: InlineBlameState,
   event: InlineBlameEvent,
@@ -71,7 +77,7 @@ export function transitionInlineBlameState(
       if (state.status === "off") return state;
       return {
         nextRequestId: state.nextRequestId + 1,
-        report: state.status === "ready" ? state.report : null,
+        report: retainedReport(state),
         requestId: state.nextRequestId,
         status: "loading",
       };

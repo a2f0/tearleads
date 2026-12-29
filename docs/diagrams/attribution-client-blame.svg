@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="572" viewBox="0 0 360 572" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Joining local attribution ledger with Loro state</title>
-  <desc>On the device, the Rust engine combines the local SQLite verified attribution ledger (or raw history verify ranges) with the decrypted full-history Loro snapshot. Note text resolves each Unicode code point to its exact peer and counter via binary search. Structured fields and rows resolve a peer only when every span on that peer names one signing identity. History stops match upload spans so server upload times bound self-reported change times from above.</desc>
+  <desc>On the device, the Rust engine combines the local SQLite verified attribution ledger (or raw history verify ranges) with the decrypted full-history Loro snapshot. Note text walks LoroText leaf chunks against attribution spans with no character cap. Structured fields, rows, and tombstones resolve counter-exact winning op IDs from the Loro oplog (matching live rows by ContainerID). History stops match upload spans so server upload times bound self-reported change times from above.</desc>
   <defs>
     <marker id="attribution-client-blame-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <marker id="attribution-client-blame-key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
@@ -53,16 +53,16 @@
   <text x="16" y="186" class="colhead">HOW EACH VIEW RESOLVES A WRITER</text>
 
   <rect x="16" y="198" width="328" height="88" rx="4" class="box"/>
-  <text x="26" y="219" class="name">Note text · per character</text>
-  <text x="26" y="238" class="meta">Code point → exact (peerId, counter)</text>
-  <text x="26" y="256" class="meta">Binary-search segments → char counts</text>
-  <text x="26" y="274" class="meta">and highlights (50,000 UTF-16 unit cap)</text>
+  <text x="26" y="219" class="name">Note text · span chunks</text>
+  <text x="26" y="238" class="meta">LoroText leaf chunks → (peerId, counter)</text>
+  <text x="26" y="256" class="meta">Split across spans → counts &amp; highlights</text>
+  <text x="26" y="274" class="meta">No character cap · O(chunks + spans)</text>
 
   <rect x="16" y="298" width="328" height="88" rx="4" class="box"/>
-  <text x="26" y="319" class="name">Fields &amp; rows · per peer</text>
-  <text x="26" y="338" class="meta">LoroMap getLastEditor → peerId only</text>
-  <text x="26" y="356" class="meta">Resolves only if every segment on that</text>
-  <text x="26" y="374" class="meta">peer has one signing identity; else null</text>
+  <text x="26" y="319" class="name">Fields, rows &amp; tombstones · oplog</text>
+  <text x="26" y="338" class="meta">Loro oplog LWW winners → (peerId, counter)</text>
+  <text x="26" y="356" class="meta">Matches live rows by ContainerID; also</text>
+  <text x="26" y="374" class="meta">recovers history &amp; deleted tombstones</text>
 
   <rect x="16" y="398" width="328" height="88" rx="4" class="box"/>
   <text x="26" y="419" class="name">History stops · per upload range</text>

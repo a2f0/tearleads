@@ -11,6 +11,10 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import { NOTE_DOCUMENT_LABELS } from "./noteDocumentLabels";
 
+// Gates attachment removal behind a confirm dialog: the trash buttons only
+// stage a pending slot, and the destructive store edit runs on confirm. The
+// pending attachment is derived from the live list so a remote merge that drops
+// the file also dismisses the prompt (never confirming a missing attachment).
 export function useRemoveAttachmentConfirmation(
   attachments: readonly DocumentAttachment[],
   removeAttachment: (slotId: string) => void,
@@ -26,6 +30,9 @@ export function useRemoveAttachmentConfirmation(
           (attachment) => attachment.slotId === pendingRemovalSlotId,
         ) ?? null);
 
+  // Adjust state during render (React's recommended pattern over an effect) so
+  // the prompt drops in the same commit its attachment vanishes — no extra
+  // paint, no flash of an empty dialog.
   if (pendingRemovalSlotId !== null && pendingRemovalAttachment === null) {
     setPendingRemovalSlotId(null);
   }

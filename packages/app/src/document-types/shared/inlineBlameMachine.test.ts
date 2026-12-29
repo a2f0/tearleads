@@ -71,8 +71,25 @@ describe("inlineBlameMachine", () => {
     expect(refreshing.report).toBe(SAMPLE_REPORT);
     expect(refreshing.requestId).toBeGreaterThan(loading.requestId);
 
+    // A second consecutive version bump while still loading preserves the report
+    // and advances requestId so the superseded load is ignored.
+    const refreshingAgain = transitionInlineBlameState(refreshing, {
+      type: "version-changed",
+    });
+    expect(refreshingAgain.status).toBe("loading");
+    if (refreshingAgain.status !== "loading") return;
+    expect(refreshingAgain.report).toBe(SAMPLE_REPORT);
+    expect(refreshingAgain.requestId).toBeGreaterThan(refreshing.requestId);
+    expect(
+      transitionInlineBlameState(refreshingAgain, {
+        report: SAMPLE_REPORT,
+        requestId: refreshing.requestId,
+        type: "loaded",
+      }),
+    ).toBe(refreshingAgain);
+
     // Document switch resets cleanly to off.
-    const off = transitionInlineBlameState(refreshing, {
+    const off = transitionInlineBlameState(refreshingAgain, {
       type: "document-changed",
     });
     expect(off.status).toBe("off");
@@ -80,7 +97,7 @@ describe("inlineBlameMachine", () => {
     // Late failure after close is discarded.
     const stillOff = transitionInlineBlameState(off, {
       message: "boom",
-      requestId: refreshing.requestId,
+      requestId: refreshingAgain.requestId,
       type: "failed",
     });
     expect(stillOff).toBe(off);
