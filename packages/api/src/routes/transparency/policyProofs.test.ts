@@ -11,7 +11,12 @@ import type {
   PrincipalPolicySnapshotPageResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
+import { authenticate } from "../../../test/helpers/authenticate";
 import { createGroupRequest } from "../../../test/helpers/organizationGroup";
+import {
+  addMemberGroupUser,
+  removeMemberGroupUser,
+} from "../../../test/helpers/organizationMember";
 import { withGroupMembershipContainerMutations } from "../../../test/helpers/organizationMembershipGrants";
 import {
   buildOrganizationGroupDeletionRequest,
@@ -29,6 +34,7 @@ import {
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
+import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { loadAuthoritativeOrganizationGroupHeads } from "../../workflows/organizations/organizationGroupDirectoryValidation";
@@ -278,5 +284,118 @@ describe("Gate 3 Slice 5 principal and organization policy transparencyProof ser
       `/principals/history?grant=${encodeURIComponent(deletedGroupGrant.grant)}`,
       2,
     );
+  });
+
+  test("policy-commit revokes unverified sessions and publishes access events even when transparency proof assembly fails, and retry succeeds with verified proof", async () => {
+    const { app, provisioned, witness } =
+      await createWitnessedTransparencyRouteApp("s5-pol-fail", 0x52);
+    const alice = await registerActorInTransparencyLog(provisioned.logId);
+    const bob = await registerActorInTransparencyLog(provisioned.logId);
+    const org = await loadDefaultOrganization(alice.userId);
+    const bobOrg = await loadDefaultOrganization(bob.userId);
+
+    // Enroll Bob, require 2FA, then disable Bob via policy-commit through `app`
+    // so every policy version in the chain is logged continuously into
+    // `provisioned.logId`, then open an unverified Bob session while disabled.
+    const appRequest = (path: string, init: RequestInit) =>
+      app.request(path, init);
+    await addMemberGroupUser({
+      actor: alice,
+      memberUserId: bob.userId,
+      organizationId: org.organizationId,
+      request: appRequest,
+    });
+    const reqTwoFactorRes = await app.request(
+      `/organizations/${org.organizationId}/roster/${bob.userId}/two-factor`,
+      {
+        body: JSON.stringify({ required: true }),
+        headers: transparencyAuthHeaders(alice.token, undefined, true),
+        method: "PUT",
+      },
+    );
+    expect(reqTwoFactorRes.status).toBe(200);
+    await removeMemberGroupUser({
+      actor: alice,
+      memberUserId: bob.userId,
+      organizationId: org.organizationId,
+      request: appRequest,
+    });
+    await authenticate(bob);
+    const preReactivationToken = bob.token;
+    expect(
+      (
+        await app.request(
+          `/organizations/${bobOrg.organizationId}/read-model`,
+          {
+            headers: transparencyAuthHeaders(preReactivationToken),
+          },
+        )
+      ).status,
+    ).toBe(200);
+
+    // Submit the reactivation policy-commit through an app that uses the real
+    // active log (so the policy transaction commits and enqueues its leaves),
+    // but has no signing key configured so read-your-writes proof draining
+    // fails with 503 after commit.
+    const published: PublishedRealtimeEvent[] = [];
+    const brokenLogApp = createRouteApp({
+      publish: async (event) => {
+        published.push(event);
+      },
+      runtime: {
+        ...getDefaultApiServiceRuntime(),
+        transparencyLogId: provisioned.logId,
+        transparencySigningKeys: new Map(),
+      },
+    });
+    const captured: {
+      readonly init: RequestInit;
+      readonly path: string;
+      readonly status: number;
+    }[] = [];
+    await expect(
+      addMemberGroupUser({
+        actor: alice,
+        memberUserId: bob.userId,
+        organizationId: org.organizationId,
+        request: async (path, init) => {
+          const response = await brokenLogApp.request(path, init);
+          captured.push({ init, path, status: response.status });
+          return response;
+        },
+      }),
+    ).rejects.toThrow("503");
+
+    const failedCommit = captured[0];
+    invariant(failedCommit, "expected captured policy-commit request");
+    expect(failedCommit.status).toBe(503);
+    // Unverified pre-reactivation session MUST already be revoked, and realtime
+    // principal_access_changed notifications MUST already have been published.
+    expect(
+      (
+        await app.request(
+          `/organizations/${bobOrg.organizationId}/read-model`,
+          {
+            headers: transparencyAuthHeaders(preReactivationToken),
+          },
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      published.some((event) => event.type === "principal_access_changed"),
+    ).toBe(true);
+
+    // Retrying the exact committed policy-commit against the healthy witnessed
+    // app replays cleanly and returns a Rust-verified transparencyProof.
+    const retryRes = await app.request(failedCommit.path, failedCommit.init);
+    expect(retryRes.status, await retryRes.clone().text()).toBe(200);
+    const retryBody =
+      (await retryRes.json()) as CommitOrganizationGroupPolicyResponse;
+    await verifyProofEnvelopeInRust({
+      envelope: retryBody.transparencyProof,
+      minInclusions: 2,
+      provisioned,
+      witness,
+    });
   });
 });

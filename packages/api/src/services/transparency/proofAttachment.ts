@@ -18,6 +18,7 @@ import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/lea
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import {
   buildTransparencyProofEnvelope,
+  MAX_ENVELOPE_REQUIRED_LEAVES,
   resolveTransparencySigningKey,
 } from "../../workflows/transparency/proofEnvelope";
 import { TransparencyLogError } from "../../workflows/transparency/readLog";
@@ -252,21 +253,57 @@ async function loadPrincipalPolicyLeaves(
   if (uniqueRefs.length === 0) {
     return [];
   }
-  const stateHashes = [...new Set(uniqueRefs.map((ref) => ref.stateHash))];
-  const rows = await db
-    .select({
-      keyEpoch: principalStates.keyEpoch,
-      keyFingerprint: principalStates.keyFingerprint,
-      prevStateHash: principalStates.prevStateHash,
-      principalId: principalStates.principalId,
-      principalType: principalStates.principalType,
-      stateHash: principalStates.stateHash,
-      version: principalStates.version,
-    })
-    .from(principalStates)
-    .where(inArray(principalStates.stateHash, stateHashes));
-
-  const rowByKey = new Map(rows.map((row) => [principalRefKey(row), row]));
+  const rowByKey = new Map<
+    string,
+    {
+      readonly keyEpoch: number;
+      readonly keyFingerprint: string;
+      readonly prevStateHash: string | null;
+      readonly principalId: string;
+      readonly principalType: "group" | "organization";
+      readonly stateHash: string;
+      readonly version: number;
+    }
+  >();
+  const principalTypes = [
+    ...new Set(uniqueRefs.map((ref) => ref.principalType)),
+  ];
+  // Query per principalType with (principalType, principalId, stateHash) so
+  // Postgres uses principal_states_principal_state_hash_idx instead of a scan.
+  const batches = await Promise.all(
+    principalTypes.map((principalType) => {
+      const refsForType = uniqueRefs.filter(
+        (ref) => ref.principalType === principalType,
+      );
+      const principalIds = [
+        ...new Set(refsForType.map((ref) => ref.principalId)),
+      ];
+      const stateHashes = [...new Set(refsForType.map((ref) => ref.stateHash))];
+      return db
+        .select({
+          keyEpoch: principalStates.keyEpoch,
+          keyFingerprint: principalStates.keyFingerprint,
+          prevStateHash: principalStates.prevStateHash,
+          principalId: principalStates.principalId,
+          principalType: principalStates.principalType,
+          stateHash: principalStates.stateHash,
+          version: principalStates.version,
+        })
+        .from(principalStates)
+        .where(
+          and(
+            eq(principalStates.principalType, principalType),
+            inArray(principalStates.principalId, principalIds),
+            inArray(principalStates.stateHash, stateHashes),
+          ),
+        );
+    }),
+  );
+  for (const rows of batches) {
+    for (const row of rows) {
+      rowByKey.set(principalRefKey(row), row);
+    }
+  }
   const groupIds = [
     ...new Set(
       uniqueRefs
@@ -358,9 +395,20 @@ export async function resolvePrincipalPolicyTransparencyProof(
     refMap.set(principalRefKey(ref), ref);
   }
   const uniqueRefs = [...refMap.values()];
+  // Policy commits with large staged carried-rekey batches (up to
+  // MAX_STAGED_CARRIED_REKEYS = 1,024 plus direct grants) can exceed a single
+  // envelope's inclusion limit. Keep every principal policy head in the inline
+  // envelope and cap inline container manifests to the remaining budget so a
+  // committed revocation never fails with 400 on first attempt or replay;
+  // callers can verify any overflow manifests against the same signed
+  // checkpoint via GET /transparency/logs/{logId}/inclusion.
+  const manifestBudget = Math.max(
+    0,
+    MAX_ENVELOPE_REQUIRED_LEAVES - uniqueRefs.length,
+  );
   const uniqueManifestHashes = [
     ...new Set(input.containerManifestHashes ?? []),
-  ];
+  ].slice(0, manifestBudget);
   if (uniqueRefs.length === 0 && uniqueManifestHashes.length === 0) {
     return undefined;
   }

@@ -2,6 +2,7 @@ import type {
   CommitOrganizationGroupPolicyRequest,
   KnownTransparencyCheckpoints,
 } from "@tearleads/validators/request";
+import type { CommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import {
   type CommitOrganizationGroupPolicyResult,
   runCommitOrganizationGroupPolicyWorkflow,
@@ -12,31 +13,29 @@ import { resolvePrincipalPolicyTransparencyProof } from "../transparency/proofAt
 
 interface CommitOrganizationGroupPolicyServiceInput {
   readonly groupId: string;
-  readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
   readonly organizationId: string;
   readonly readModelCursor?: string | undefined;
   readonly request: CommitOrganizationGroupPolicyRequest;
   readonly requesterUserId: string;
 }
 
-const runCommitOrganizationGroupPolicy =
+export const commitOrganizationGroupPolicy =
   createIdentityBoundDatabaseWorkflowService<
-    Omit<CommitOrganizationGroupPolicyServiceInput, "knownCheckpoints">,
+    CommitOrganizationGroupPolicyServiceInput,
     CommitOrganizationGroupPolicyResult
   >(runCommitOrganizationGroupPolicyWorkflow);
 
-export async function commitOrganizationGroupPolicy(
+/**
+ * Resolves and attaches `transparencyProof` to an already-committed policy
+ * response. Must run AFTER post-commit session revocation and realtime
+ * publishes so a proof-assembly failure (503/409/500) can never skip them or
+ * strand them behind an idempotent replay.
+ */
+export async function attachCommitOrganizationGroupPolicyTransparencyProof(
   runtime: ApiServiceRuntime,
-  input: CommitOrganizationGroupPolicyServiceInput,
-  requestUrl?: string,
-): Promise<CommitOrganizationGroupPolicyResult> {
-  const { knownCheckpoints, ...workflowInput } = input;
-  const result = await runCommitOrganizationGroupPolicy(
-    runtime,
-    workflowInput,
-    requestUrl,
-  );
-  const { policy } = result;
+  policy: CommitOrganizationGroupPolicyResponse,
+  knownCheckpoints?: KnownTransparencyCheckpoints | undefined,
+): Promise<CommitOrganizationGroupPolicyResponse> {
   const principalRefs = [
     policy.groupPolicy.head,
     policy.organizationPolicy.head,
@@ -53,13 +52,10 @@ export async function commitOrganizationGroupPolicy(
     knownCheckpoints,
   );
   if (transparencyProof === undefined) {
-    return result;
+    return policy;
   }
   return {
-    ...result,
-    policy: {
-      ...policy,
-      transparencyProof,
-    },
+    ...policy,
+    transparencyProof,
   };
 }

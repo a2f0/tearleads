@@ -20,6 +20,11 @@ export async function getOrganizationPolicyHistory(
     runtime.db,
     workflowInput,
   );
+  // Prove the organization's own head and returned directory payloads (bounded
+  // by PRINCIPAL_DISPLAY_HISTORY_PAGE_SIZE + 2 <= 34 leaves regardless of org
+  // group count). Every group head in `evidence.groups` is cryptographically
+  // committed inside those signed directory payloads, and each group's own
+  // `principal_policy_head` is proved when fetched via GET /principals/history.
   const principalRefs = [
     {
       principalId: result.organizationId,
@@ -30,7 +35,6 @@ export async function getOrganizationPolicyHistory(
       ? [result.evidence.organization.head]
       : []),
     ...result.evidence.organizationPayloads.map((entry) => entry.reference),
-    ...result.evidence.groups.map((entry) => entry.head),
   ];
   const transparencyProof = await resolvePrincipalPolicyTransparencyProof(
     runtime,

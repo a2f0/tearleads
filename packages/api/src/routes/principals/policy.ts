@@ -17,7 +17,10 @@ import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEve
 import type { RosterTwoFactorSessionStore } from "../../services/organizations/orgManager";
 import { getCurrentPrincipalPolicy } from "../../services/principals/getCurrentPrincipalPolicy";
 import { getPrincipalMemberEnvelopes } from "../../services/principals/getPrincipalMemberEnvelopes";
-import { commitOrganizationGroupPolicy } from "../../services/principals/putPrincipalPolicy";
+import {
+  attachCommitOrganizationGroupPolicyTransparencyProof,
+  commitOrganizationGroupPolicy,
+} from "../../services/principals/putPrincipalPolicy";
 import { PrincipalPolicyError } from "../../services/principals/shared";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { publishBestEffort } from "../../utils/publishBestEffort";
@@ -180,9 +183,6 @@ export function createPrincipalPolicyRoute({
           runtime,
           {
             groupId,
-            knownCheckpoints: readKnownTransparencyCheckpoints(
-              c.req.valid("header"),
-            ),
             organizationId,
             readModelCursor: c.req.valid("query").readModelCursor,
             request: c.req.valid("json"),
@@ -206,7 +206,13 @@ export function createPrincipalPolicyRoute({
             result.sharedWithYouUserIds,
           );
         }
-        return c.json<CommitOrganizationGroupPolicyResponse>(result.policy);
+        const policy =
+          await attachCommitOrganizationGroupPolicyTransparencyProof(
+            runtime,
+            result.policy,
+            readKnownTransparencyCheckpoints(c.req.valid("header")),
+          );
+        return c.json<CommitOrganizationGroupPolicyResponse>(policy);
       } catch (error) {
         const response =
           respondToTransparencyProofError(c, error) ??

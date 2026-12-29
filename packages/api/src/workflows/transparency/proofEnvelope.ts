@@ -38,7 +38,7 @@ import {
 } from "./tileEngine";
 import { loadTransparencyTilesByCoordinates } from "./tileStore";
 
-const MAX_ENVELOPE_REQUIRED_LEAVES = 1_024;
+export const MAX_ENVELOPE_REQUIRED_LEAVES = 1_024;
 
 export type SigningKeyResolver =
   | TransparencyLogSigningKeyConfig
