@@ -32,40 +32,6 @@
   margin-block-start: var(--space-xs);
 }
 
-.note-document-attachments-toggle {
-  display: inline-flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: var(--space-xs);
-  min-width: 0;
-  min-height: var(--control-height);
-  padding: 0 var(--space-xs);
-  border: var(--border-width) solid transparent;
-  border-radius: var(--app-radius-control);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.note-document-attachments-toggle:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: -2px;
-}
-
-@media (hover: hover) {
-  .note-document-attachments-toggle:hover {
-    background: var(--app-hover-surface);
-  }
-}
-
-.note-document-attachments-toggle-caret {
-  flex: 0 0 auto;
-  opacity: var(--opacity-icon);
-}
-
 .note-document-attachments-toggle .note-document-attachments-title {
   flex: 0 1 auto;
 }

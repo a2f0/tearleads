@@ -5,8 +5,17 @@
   min-width: 0;
 }
 
-.file-document-fields > .mini-app-button {
+.file-document-fields > .mini-app-button,
+.file-document-notices > .mini-app-button {
   align-self: flex-start;
+}
+
+.file-document-notices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  min-width: 0;
 }
 
 /* A view whose preview fills the pane: the fields stretch to the document's
