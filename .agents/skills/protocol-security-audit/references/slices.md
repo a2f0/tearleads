@@ -3,19 +3,20 @@
 Read only the selected slice section when preparing an auditor prompt. Keep
 the other slices in the coverage queue described in [batching.md](batching.md).
 
-Client paths are under `packages/client-sdk/src` and API paths are under
-`packages/api/src` unless a full path is shown.
+Client paths are under `packages/client-sdk/src`, Rust engine paths under
+`packages/core/crates` (prefixed `core:`, e.g. `core:tearleads-engine/src/...`),
+and API paths under `packages/api/src` unless a full path is shown.
 
 | Slice | Client scope | API scope |
 | --- | --- | --- |
-| `documents` | `data/documents`, `workflows/documents`, `stores/documents`, `packages/loro` | `workflows/documents`, `documents`, `routes/documents`, `services/documents` |
-| `containers` | `data/keyingProjectionVerification`, `data/containers`, `workflows/containers`, `workflows/container-contents/container-state` | `workflows/containers`, `routes/containers`, `services/containers`, `access` |
-| `principals` | `data/principals`, `workflows/principals`, `workflows/organizations`, `client/organizations` | `workflows/principals`, `workflows/organizations`, matching routes and services |
-| `blobs` | `data/blobs`, `workflows/blobs`, attachment hydration in `stores/documents` | `workflows/blobs`, `routes/blobs`, `services/blobs`, `adapters` |
-| `sync-placement` | `workflows/container-contents` (except `container-state`), `stores/container-contents`, `stores/local-projection` | listing and feed routes, `access/read` |
-| `sync-runtime` | `sync`, `data/sync`, `workflows/sync`, `data/persistence`, `data/sqlite`, `packages/sqlite-worker`, outbox and pending-write paths in `stores/documents` | `realtime` |
-| `crypto` | `packages/crypto/src/keying` (except transparency), `packages/crypto/src/signing`, `packages/crypto/src/encapsulation`, `packages/encoding`, `packages/validators` | how both sides call the shared verifiers |
-| `identity` | `data/trustedUserIdentity`, `client/session`, `client/root`, `client/localKeyring`, `workflows/registration`, `packages/api-client`, `packages/app/src/providers/db/*Backup*` | `routes/auth`, `workflows/auth`, `services/auth`, `middleware`, root routes and services |
+| `documents` | `core:tearleads-engine/src/sync`, `core:tearleads-client/src/{repos,projectors,sync}`, `data/documents`, `workflows/documents`, `stores/documents`, `packages/loro` | `workflows/documents`, `documents`, `routes/documents`, `services/documents` |
+| `containers` | `core:tearleads-engine/src/{sync,admin}`, `core:tearleads-client/src/{repos,subsystems}`, `workflows/containers`, `workflows/container-contents` | `workflows/containers`, `routes/containers`, `services/containers`, `access` |
+| `principals` | `core:tearleads-engine/src/{admin,sync}`, `core:tearleads-client/src/{repos,subsystems}`, `data/principals`, `workflows/organizations`, `client/organizations` | `workflows/principals`, `workflows/organizations`, matching routes and services |
+| `blobs` | `core:tearleads-engine/src/sync`, `data/blobs`, `workflows/blobs`, attachment hydration in `stores/documents` | `workflows/blobs`, `routes/blobs`, `services/blobs`, `adapters` |
+| `sync-placement` | `core:tearleads-engine/src/sync`, `core:tearleads-client/src/{repos,projectors}`, `workflows/container-contents`, `stores/container-contents` | listing and feed routes, `access/read` |
+| `sync-runtime` | `core:tearleads-engine/src/sync`, `core:tearleads-client/src/{sync,persistence,schema}`, `core:tearleads-sqlite/src`, `data/sqlite`, `sqlite/engine-worker`, `packages/sqlite-worker` | `realtime` |
+| `crypto` | `core:tearleads-core/src`, `packages/crypto/src/keying` (except transparency), `packages/crypto/src/signing`, `packages/crypto/src/encapsulation`, `packages/encoding`, `packages/validators` | how both sides call the shared verifiers |
+| `identity` | `core:tearleads-engine/src/{admin,backup}`, `core:tearleads-client/src/backup`, `data/trustedUserIdentity`, `client/session`, `client/root`, `client/localKeyring`, `workflows/registration`, `packages/api-client`, `packages/app/src/providers/db/*Backup*` | `routes/auth`, `workflows/auth`, `services/auth`, `middleware`, root routes and services |
 | `api-writes` | none | every mutating route, `validators`, `packages/api-shared` schemas |
 
 ## `documents`

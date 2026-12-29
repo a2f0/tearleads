@@ -26,11 +26,11 @@ Before pushing, run `bun tsc --build --pretty false`; after import changes, run
 - **Rebuild SDK & core engines before trusting app or api tests.**
   `packages/app` and `packages/api` resolve `@tearleads/client-sdk` from
   `packages/client-sdk/dist` (app fails on stale dist; **`packages/api` has no
-  guard and passes against old code**), and `packages/core` native and WASM
-  engines must also be rebuilt after Rust changes. Run
+  guard and passes against old code**). After SDK edits, run
   `bun run --filter='@tearleads/client-sdk' build` (or
-  `bun run --cwd packages/core build` / `bun run build:runtime` /
-  `bun run check:package @tearleads/api`) before trusting test results.
+  `bun run check:package @tearleads/api`). After Rust edits in `packages/core`,
+  run `bun run --cwd packages/core build` (and `bun run build:runtime` when
+  SDK/app tests consume the updated engines).
 - **Desktop devkit prerequisite.** After `bun install`, run
   `bun run --cwd packages/app-electrobun prepare:devkit` before standalone
   TypeScript, Knip, or editor checks (`check:fast` and `build:packages` run it).

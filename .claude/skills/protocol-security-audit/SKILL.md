@@ -11,9 +11,10 @@ Keep byte-identical copies of this skill under
 (default) and `full` mode across every harness.
 
 Audit the Tearleads protocol boundary and data-integrity guarantees across
-`packages/client-sdk`, `packages/api`, `packages/crypto`, `packages/validators`,
-`packages/api-client`, `packages/sqlite-worker`, and the backup paths in
-`packages/app`, against three invariants:
+`packages/core` (`tearleads-core`, `tearleads-client`, `tearleads-engine`,
+`tearleads-sqlite`), `packages/client-sdk`, `packages/api`, `packages/crypto`,
+`packages/validators`, `packages/api-client`, `packages/sqlite-worker`, and the
+backup paths in `packages/app`, against three invariants:
 
 - **A. An honest client detects a dishonest API.** Server data that drives
   decryption, recipient wrapping, signing, local deletion or overwrite,

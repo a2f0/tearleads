@@ -19,8 +19,8 @@ it.
 | `api-listings-and-sync-reads` | `services/containers` listing and paging, document sync pull and pagination in `services/documents`, `workflows/organizations/readModel*`, principal history pages, data usage |
 | `api-background` | `workflows/blobs/gc`, `packages/api/scripts/blobGc.ts`, stage and session cleanup, retention and purge sweeps |
 | `api-indexes` | every API PostgreSQL index, collating the other API slices |
-| `client-sync-persistence` | `data/sync`, `data/documents`, `data/containers`, `data/blobs`, `workflows/container-contents`, `sync/`, the `local_intents` outbox |
-| `client-principal-and-keying` | `data/principals`, `data/persistence`, `data/keyingProjectionVerification`, principal history stages, nodes, evidence, and retention |
+| `client-sync-persistence` | `packages/core/crates/tearleads-client/src/{repos,schema,sync}`, `packages/core/crates/tearleads-engine/src/sync`, `packages/core/crates/tearleads-sqlite/src`, `data/sqlite`, `data/documents`, `data/blobs`, `workflows/container-contents`, the `local_intents` outbox |
+| `client-principal-and-keying` | `packages/core/crates/tearleads-client/src/{repos,schema,persistence,subsystems}`, `packages/core/crates/tearleads-engine/src/admin`, `data/principals`, principal history stages, nodes, evidence, and retention |
 | `client-indexes` | every client index and the schema ensure path, collating the other client slices |
 
 ## `api-auth-and-registration`
