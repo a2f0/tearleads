@@ -26,6 +26,8 @@ mod scenarios_access_catchup;
 mod scenarios_attach_policy;
 #[path = "live-api-parity/scenarios_doc.rs"]
 mod scenarios_doc;
+#[path = "live-api-parity/scenarios_staged_rekey.rs"]
+mod scenarios_staged_rekey;
 
 use std::time::Duration;
 
@@ -418,6 +420,13 @@ fn live_api_06_principal_policy_sync_and_org_read_model_v6() {
 fn live_api_07_catchup_propagates_access_below_root() {
     let provision = load_provision_data();
     scenarios_access_catchup::run_catchup_access_propagation_below_root_scenario(&provision);
+}
+
+#[test]
+#[ignore = "requires live @tearleads/api server; run via `bun run test:rust-live-api`"]
+fn live_api_08_staged_carried_rekeys_exceeding_inline_cap() {
+    let provision = load_provision_data();
+    scenarios_staged_rekey::run_staged_carried_rekeys_exceeding_inline_cap_scenario(&provision);
 }
 
 fn create_child(
