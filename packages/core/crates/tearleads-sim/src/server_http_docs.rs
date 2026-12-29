@@ -114,6 +114,9 @@ pub(crate) fn handle_document_sync(
     if !pushed.inserted.is_empty() {
         srv.touch_document(doc_id, now_iso);
         srv.hint_document_update(doc_id, &pushed.inserted, device_id);
+        if let Some(dropped) = maybe_drop_committed_doc_sync_response(srv, device_id) {
+            return dropped;
+        }
     }
 
     build_sync_pull_response(
@@ -217,6 +220,27 @@ pub(crate) fn handle_document_pulls(
         return min_lsn_unsatisfied_response();
     }
     json_response(200, &json!({ "results": results }))
+}
+
+fn maybe_drop_committed_doc_sync_response(
+    srv: &mut SimServer,
+    device_id: &str,
+) -> Option<HttpResponse> {
+    let rem = srv
+        .faults
+        .drop_doc_sync_response_after_commit
+        .get_mut(device_id)?;
+    if *rem == 0 {
+        return None;
+    }
+    *rem -= 1;
+    Some(json_response(
+        503,
+        &json!({
+            "code": "service_unavailable",
+            "error": "injected lost ack after commit",
+        }),
+    ))
 }
 
 fn maybe_inject_sync_conflict(

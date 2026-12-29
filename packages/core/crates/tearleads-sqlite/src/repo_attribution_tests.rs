@@ -12,9 +12,7 @@ use tearleads_client::repos::document_attribution::{
     delete_local_uncommitted_attribution, list_document_verified_attribution,
     record_document_verified_attribution, replace_document_verified_attribution,
 };
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, delete_document_local_records, upsert_document,
-};
+use tearleads_client::repos::documents::delete_document_local_records;
 use tearleads_client::repos::verdicts::{
     DocumentSyncVerdictInput, PullPageKind, PullPagePosition, get_document_sync_progress,
     record_committed_seed_progress, record_document_sync_verdicts,
@@ -65,29 +63,24 @@ fn seed_doc_kind(
     local_id: &str,
     document_id: &str,
 ) {
-    let _ = upsert_document(
-        conn,
-        &DocumentRecord {
-            app_kind: app_kind.to_owned(),
-            local_id: local_id.to_owned(),
-            document_id: Some(document_id.to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: "vv".to_owned(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-10T00:00:00.000Z".to_owned(),
-        },
-    )
-    .unwrap();
+    let _ = conn
+        .exec(&SqlQuery {
+            sql: r#"INSERT OR REPLACE INTO "documents" (app_kind, local_id, document_id, effective_access_level, snapshot_end_version, updated_at) VALUES (?1, ?2, ?3, 'write', 'vv', '2026-04-10T00:00:00.000Z')"#.to_owned(),
+            bindings: [app_kind, local_id, document_id]
+                .into_iter()
+                .map(|s| SqlValue::Text(s.to_owned()))
+                .collect(),
+        })
+        .unwrap();
+}
+
+fn set_baseline(db: &mut NativeSqliteConnection, local_id: &str, vv: &str) {
+    let _ = db
+        .exec(&SqlQuery {
+            sql: r#"UPDATE "document_sync_progress" SET attribution_baseline_version = ?2 WHERE app_kind = 'documents' AND local_id = ?1"#.to_owned(),
+            bindings: vec![SqlValue::Text(local_id.to_owned()), SqlValue::Text(vv.to_owned())],
+        })
+        .unwrap();
 }
 
 fn seed_doc(conn: &mut NativeSqliteConnection, local_id: &str, document_id: &str) {
@@ -324,6 +317,7 @@ fn attribution_repo_cleans_up_on_progress_rebind_and_document_delete() {
         "rebinding document_sync_progress to doc-2 must clear doc-1 attribution rows"
     );
 
+    set_baseline(&mut db, "loc-1", "vv-old");
     let u2 = direct(
         "u-2",
         "bob",
@@ -334,6 +328,13 @@ fn attribution_repo_cleans_up_on_progress_rebind_and_document_delete() {
     assert_eq!(
         replace_document_verified_attribution(&mut db, "documents", "loc-1", &[u2]).unwrap(),
         1
+    );
+    assert_eq!(
+        get_document_sync_progress(&mut db, "documents", "loc-1")
+            .unwrap()
+            .unwrap()
+            .attribution_baseline_version,
+        None
     );
     assert!(delete_document_local_records(&mut db, "documents", "loc-1").unwrap());
     assert_eq!(
@@ -456,12 +457,7 @@ fn rebinding_via_pulling_or_abandoned_clears_attribution_baseline() {
         seed_doc(&mut db, local_id, "doc-1");
         record_committed_seed_progress(&mut db, "documents", local_id, "doc-1", "u-1", "vv1", "j1")
             .unwrap();
-        let _ = db
-            .exec(&SqlQuery {
-                sql: r#"UPDATE "document_sync_progress" SET attribution_baseline_version = 'vv-old' WHERE app_kind = 'documents' AND local_id = ?1"#.to_owned(),
-                bindings: vec![SqlValue::Text(local_id.to_owned())],
-            })
-            .unwrap();
+        set_baseline(&mut db, local_id, "vv-old");
         seed_doc(&mut db, local_id, "doc-2");
         let _ = record_document_sync_verdicts(
             &mut db,

@@ -3,7 +3,9 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
-use tearleads_client::repos::history::DocumentHistoryUpdate;
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, mark_queued_history_updates_push_attempted,
+};
 use zeroize::Zeroizing;
 
 use super::SyncError;
@@ -323,6 +325,8 @@ fn encrypt_and_build_push_request<P: StepPorts>(
     let req = deps
         .env
         .build_json_request(HttpMethod::Post, &path, Some(&body_val), true)?;
+    let sent_ids: Vec<String> = sent_meta.iter().map(|m| m.update_id.clone()).collect();
+    mark_queued_history_updates_push_attempted(deps.storage, app_kind, local_id, &sent_ids)?;
     let sent_start_vvs: Vec<String> = outgoing_wires
         .iter()
         .map(|w| w.partial_start_version_vector.clone())

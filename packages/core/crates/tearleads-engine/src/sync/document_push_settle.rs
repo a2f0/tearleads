@@ -102,6 +102,16 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
     echoed_created_at: &tearleads_core::canonical::StringMap<&str>,
     local_author: &LocalUncommittedAuthor,
 ) -> Result<u32, RepoError> {
+    let existing_doc = get_document(tx, req.app_kind, req.local_id)?;
+    if let Some(ref doc_row) = existing_doc
+        && let Some(bound_doc_id) = doc_row.document_id.as_deref()
+        && bound_doc_id != req.frontier.document_id
+    {
+        return Err(RepoError::InvalidInput(format!(
+            "refusing to settle push for {} on local row ({}, {}) already bound to {bound_doc_id}",
+            req.frontier.document_id, req.app_kind, req.local_id
+        )));
+    }
     record_accepted_queued_own_peers(
         tx,
         req.app_kind,
@@ -137,6 +147,11 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
             })?);
         }
     }
+    // Skip attribution writes when the local document and its queue were deleted
+    // mid-push so an in-flight ack never leaves orphan attribution rows behind.
+    if existing_doc.is_none() && count == 0 {
+        return Ok(0);
+    }
     if !verified_incoming.is_empty() {
         let _ = record_document_verified_attribution_in_tx(
             tx,
@@ -146,15 +161,7 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
         )?;
     }
     persist_queued_local_uncommitted_in_tx(tx, req.app_kind, req.local_id, local_author)?;
-    if let Some(mut doc_row) = get_document(tx, req.app_kind, req.local_id)? {
-        if let Some(bound_doc_id) = doc_row.document_id.as_deref()
-            && bound_doc_id != req.frontier.document_id
-        {
-            return Err(RepoError::InvalidInput(format!(
-                "refusing to settle push for {} on local row ({}, {}) already bound to {bound_doc_id}",
-                req.frontier.document_id, req.app_kind, req.local_id
-            )));
-        }
+    if let Some(mut doc_row) = existing_doc {
         if response.commit_lsn_tracked
             && let Some(ref lsn) = response.commit_lsn
         {
@@ -266,6 +273,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
     use serde_json::json;
+    use tearleads_client::ports::SqlQuery;
     use tearleads_client::repos::document_attribution::{
         AttributionAuthorityKind, list_document_verified_attribution,
     };
@@ -277,9 +285,22 @@ mod tests {
     use crate::crdt::{create_document_with_peer_id, empty_version_vector, encode_version_vector};
     use crate::sync::document_sync_wire::DocumentPullFrontier;
 
-    fn settle_case(accepted_created_at: Option<&str>) -> String {
+    fn run_settle_case(
+        accepted_created_at: Option<&str>,
+        seed_document: bool,
+    ) -> Vec<tearleads_client::repos::document_attribution::VerifiedAttributionSpan> {
         let mut db = NativeSqliteConnection::open_memory().unwrap();
         ensure_full_database_schema(&mut db, 1000).unwrap();
+        if seed_document {
+            let _ = db
+                .exec(&SqlQuery {
+                    sql: r#"INSERT INTO "documents" (app_kind, local_id, document_id, updated_at)
+                            VALUES ('documents', 'loc-1', 'doc-1', '2026-04-10T00:00:00.000Z')"#
+                        .to_owned(),
+                    bindings: Vec::new(),
+                })
+                .unwrap();
+        }
         let doc = create_document_with_peer_id(55).unwrap();
         doc.get_text("text").insert(0, "abc").unwrap();
         let start_vv = empty_version_vector();
@@ -342,18 +363,27 @@ mod tests {
             );
         }
         let _ = settle_push_success(&mut db, &req, &resp, &sent_meta, 1).unwrap();
-        let rows = list_document_verified_attribution(&mut db, "documents", "loc-1").unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].authority_kind, AttributionAuthorityKind::Direct);
-        rows[0].server_created_at.clone()
+        list_document_verified_attribution(&mut db, "documents", "loc-1").unwrap()
     }
 
     #[test]
     fn push_ack_uses_server_created_at_and_never_client_clock() {
-        assert_eq!(
-            settle_case(Some("2026-04-10T12:34:56.000Z")),
-            "2026-04-10T12:34:56.000Z"
+        let with_ts = run_settle_case(Some("2026-04-10T12:34:56.000Z"), true);
+        assert_eq!(with_ts.len(), 1);
+        assert_eq!(with_ts[0].authority_kind, AttributionAuthorityKind::Direct);
+        assert_eq!(with_ts[0].server_created_at, "2026-04-10T12:34:56.000Z");
+
+        let without_ts = run_settle_case(None, true);
+        assert_eq!(without_ts.len(), 1);
+        assert_eq!(without_ts[0].server_created_at, "");
+    }
+
+    #[test]
+    fn push_ack_skips_attribution_when_document_deleted_mid_push() {
+        let rows = run_settle_case(Some("2026-04-10T12:34:56.000Z"), false);
+        assert!(
+            rows.is_empty(),
+            "in-flight push ack for a deleted document must not leave orphan attribution rows"
         );
-        assert_eq!(settle_case(None), "");
     }
 }

@@ -31,13 +31,14 @@ use crate::app_device::{APP_KIND, AppDevice};
 use crate::app_mutation_tests::{BOB_LAPTOP, note_text};
 use crate::app_rpc::rpc;
 use crate::app_scenario_fixture::{LAPTOP, PHONE};
+use crate::attribution_lost_ack_parity_tests::{SharedNoteWorld, setup_shared_note_world};
 use crate::error::SimError;
 use crate::server_types::SimCommittedDocUpdate;
 
 /// Canonical 10-tuple comparing `document_verified_attribution` against `verifyHistory`.
-type ParityRow = [String; 10];
+pub(crate) type ParityRow = [String; 10];
 
-fn ledger_to_parity(spans: &[VerifiedAttributionSpan]) -> Vec<ParityRow> {
+pub(crate) fn ledger_to_parity(spans: &[VerifiedAttributionSpan]) -> Vec<ParityRow> {
     spans
         .iter()
         .filter(|s| s.authority_kind.is_verified())
@@ -58,7 +59,7 @@ fn ledger_to_parity(spans: &[VerifiedAttributionSpan]) -> Vec<ParityRow> {
         .collect()
 }
 
-fn verify_report_to_parity(report: &Value) -> Vec<ParityRow> {
+pub(crate) fn verify_report_to_parity(report: &Value) -> Vec<ParityRow> {
     let f = |r: &Value, k: &str| r[k].as_str().unwrap().to_owned();
     report["ranges"]
         .as_array()
@@ -81,7 +82,7 @@ fn verify_report_to_parity(report: &Value) -> Vec<ParityRow> {
         .collect()
 }
 
-fn run_verify_history(
+pub(crate) fn run_verify_history(
     world: &mut AppWorld,
     device_name: &str,
     local_id: &str,
@@ -111,7 +112,7 @@ fn run_verify_history(
     Ok(parsed)
 }
 
-fn device_signer_id(dev: &mut AppDevice) -> Result<String, SimError> {
+pub(crate) fn device_signer_id(dev: &mut AppDevice) -> Result<String, SimError> {
     let enrollment = dev.enrollment()?;
     device_signer_name(&enrollment.device_id, &enrollment.chain_state_hash)
         .ok_or_else(|| SimError::Internal("invalid device_signer_name".to_owned()))
@@ -252,35 +253,15 @@ fn craft_signed_voided_overclaim(
 #[test]
 fn incremental_ledger_matches_verify_history_offline_reads_and_local_uncommitted_upgrade()
 -> Result<(), SimError> {
-    let mut world = AppWorld::new(0xA771_0001, &[LAPTOP, PHONE])?;
-    let alice_root = world.root_folder_id()?;
+    let SharedNoteWorld {
+        mut world,
+        bob_uid,
+        note_local,
+        doc_id,
+        alice_laptop_did,
+    } = setup_shared_note_world(0xA771_0001, "Provenance", "Initial line by Alice")?;
     let alice_uid = world.device(LAPTOP)?.user_id().to_owned();
-    let alice_laptop_did = device_signer_id(world.device(LAPTOP)?)?;
-    let bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
     let bob_device_id = device_signer_id(world.device(BOB_LAPTOP)?)?;
-    world.start_all()?;
-
-    let folder = world
-        .device(LAPTOP)?
-        .create_folder(&alice_root, "Provenance")?;
-    world.settle()?;
-    let note_local = world
-        .device(LAPTOP)?
-        .create_note(&folder, "Initial line by Alice")?;
-    world.settle()?;
-    let doc_id = world
-        .device(LAPTOP)?
-        .server_document_id(&note_local)?
-        .expect("synced note has server id");
-
-    world
-        .device(LAPTOP)?
-        .share_folder(&folder, &bob_uid, "write")?;
-    world.settle()?;
-    assert_eq!(
-        note_text(&mut world, BOB_LAPTOP, &doc_id),
-        "Initial line by Alice"
-    );
 
     // Offline read on Bob: zero network traffic, Alice's verified Direct span is durable.
     world.device(BOB_LAPTOP)?.go_offline()?;
@@ -345,20 +326,21 @@ fn incremental_ledger_matches_verify_history_offline_reads_and_local_uncommitted
         .expect("Bob's device must persist its own verified span on push-ack");
     assert_ne!(bob_own.server_created_at, "");
 
-    assert_all_devices_match_verify_history(&mut world, &note_local, &doc_id)
+    assert_all_devices_match_verify_history(&mut world, &note_local, &doc_id, 2)
 }
 
-fn assert_all_devices_match_verify_history(
+pub(crate) fn assert_all_devices_match_verify_history(
     world: &mut AppWorld,
     note_local: &str,
     doc_id: &str,
+    expected_len: usize,
 ) -> Result<(), SimError> {
     let verify_laptop = run_verify_history(world, LAPTOP, note_local, doc_id)?;
     let verify_bob = run_verify_history(world, BOB_LAPTOP, doc_id, doc_id)?;
     assert_eq!(verify_laptop["status"], "verified");
     assert_eq!(verify_bob["status"], "verified");
     let expected = verify_report_to_parity(&verify_laptop);
-    assert_eq!(expected.len(), 2);
+    assert_eq!(expected.len(), expected_len);
     assert_eq!(verify_report_to_parity(&verify_bob), expected);
     for (dev_name, local_id) in [(LAPTOP, note_local), (PHONE, doc_id), (BOB_LAPTOP, doc_id)] {
         let persisted = list_document_verified_attribution(
@@ -378,26 +360,13 @@ fn assert_all_devices_match_verify_history(
 #[test]
 fn dishonest_api_post_void_valid_carrier_credited_and_forged_header_leaves_ledger_untainted()
 -> Result<(), SimError> {
-    let mut world = AppWorld::new(0xA771_0002, &[LAPTOP, PHONE])?;
-    let alice_root = world.root_folder_id()?;
-    let bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
+    let SharedNoteWorld {
+        mut world,
+        bob_uid,
+        doc_id,
+        ..
+    } = setup_shared_note_world(0xA771_0002, "VoidCredit", "Genesis")?;
     let bob_device_id = device_signer_id(world.device(BOB_LAPTOP)?)?;
-    world.start_all()?;
-
-    let folder = world
-        .device(LAPTOP)?
-        .create_folder(&alice_root, "VoidCredit")?;
-    world.settle()?;
-    let note_local = world.device(LAPTOP)?.create_note(&folder, "Genesis")?;
-    world.settle()?;
-    let doc_id = world
-        .device(LAPTOP)?
-        .server_document_id(&note_local)?
-        .expect("doc id");
-    world
-        .device(LAPTOP)?
-        .share_folder(&folder, &bob_uid, "write")?;
-    world.settle()?;
 
     // Take PHONE offline so PHONE hasn't pulled Bob's upcoming update yet.
     world.device(PHONE)?.go_offline()?;

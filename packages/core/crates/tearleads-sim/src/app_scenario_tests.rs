@@ -290,10 +290,12 @@ fn two_quick_edits_and_restart_queue_each_edit_once() -> Result<(), SimError> {
         app.device(PHONE).go_online()?;
         app.world.settle()?;
         assert_eq!(app.queued_updates(PHONE, &note), 0);
-        // The two queued local edits coalesce into one uploaded update on sync.
+        // Offline edits coalesce into one uploaded update; an edit already
+        // transmitted before a network partition preserves its update_id so
+        // lost-ack 409 recovery never overwrites earliest-accepted attribution.
         assert_eq!(
             app.world.server().unwrap().documents[&note].updates.len(),
-            before + 1,
+            before + if sync_between { 2 } else { 1 },
             "sync_between={sync_between}"
         );
         assert_eq!(app.text(LAPTOP, &note), "Groceries\nmilk\nfirst\nsecond");

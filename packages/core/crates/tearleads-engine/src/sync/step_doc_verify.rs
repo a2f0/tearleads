@@ -44,7 +44,7 @@ pub const DEFAULT_MAX_VERIFY_HISTORY_UPDATES: usize = 20_000;
 
 /// Maximum consecutive empty pages with `hasMore: true` and distinct cursors
 /// tolerated during raw history verification before stopping as `unsettled`.
-const MAX_CONSECUTIVE_EMPTY_VERIFY_PAGES: u32 = 256;
+pub(super) const MAX_CONSECUTIVE_EMPTY_VERIFY_PAGES: u32 = 256;
 
 pub(super) struct VerifyScratchState {
     pub(super) signed: LoroDoc,
@@ -260,7 +260,7 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
     ))
 }
 
-fn advance_verify_cursor_after_page(
+pub(super) fn advance_verify_cursor_after_page(
     state: &mut VerifyScratchState,
     page: PullPageContext,
     deferred_ids: &[String],

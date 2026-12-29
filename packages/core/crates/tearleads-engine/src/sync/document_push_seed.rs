@@ -6,7 +6,8 @@ use tearleads_client::ports::{BulkCryptoPort, RngPort, StoragePort};
 use tearleads_client::repos::document_attribution::record_document_verified_attribution;
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
-    HistoryUpdateState, list_queued_history_updates, settle_queued_history_update,
+    HistoryUpdateState, list_queued_history_updates, mark_queued_history_updates_push_attempted,
+    settle_queued_history_update,
 };
 use tearleads_client::repos::verdicts::{
     record_committed_seed_progress, record_document_own_peers,
@@ -250,6 +251,12 @@ where
     {
         return Ok(None);
     }
+    mark_queued_history_updates_push_attempted(
+        storage,
+        input.app_kind,
+        input.local_id,
+        std::slice::from_ref(&update_id),
+    )?;
     Ok(Some(PreparedInitialSeedUpdate {
         update_id,
         partial_start_vv: blob_meta.partial_start_version_vector,

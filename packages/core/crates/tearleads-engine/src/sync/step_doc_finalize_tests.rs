@@ -322,3 +322,89 @@ fn adopted_seed_reconcile_aborts_when_verify_cursor_stalled() {
         "expected stalled Protocol error, got {err:?}"
     );
 }
+
+#[test]
+fn verify_cursor_stops_after_256_empty_pages_and_resets_streak_on_non_empty() {
+    use crate::sync::document_sync_wire::{
+        DocumentPullFrontier, DocumentSyncPullPageWire, DocumentSyncResponseWire,
+    };
+    use crate::sync::held_people::HeldPeople;
+    use crate::sync::step_doc_pull_dek::PullPageContext;
+    use crate::sync::step_doc_verify::{
+        MAX_CONSECUTIVE_EMPTY_VERIFY_PAGES, VerifyScratchState, VerifyStopReason,
+        advance_verify_cursor_after_page,
+    };
+
+    let make_page = |cursor: &str, page_count: u32| PullPageContext {
+        base_frontier: DocumentPullFrontier {
+            document_id: "doc-empty".to_owned(),
+            content_key_epoch: 1,
+            expected_link_set_manifest_hash: "m".to_owned(),
+            expected_target_hash: "t".to_owned(),
+            local_version_vector: None,
+            max_page_updates: None,
+            min_lsn: None,
+            processed_through_update_id: None,
+            pull_cursor: None,
+        },
+        response: DocumentSyncResponseWire {
+            document_id: "doc-empty".to_owned(),
+            commit_lsn: None,
+            commit_lsn_tracked: false,
+            accepted_outgoing_update_ids: Vec::new(),
+            accepted_outgoing_update_created_at: None,
+            content_key_bundles: Vec::new(),
+            updates: Vec::new(),
+            pull_page: DocumentSyncPullPageWire {
+                has_more: true,
+                next_cursor: Some(cursor.to_owned()),
+                through_update_count: 1,
+                through_update_id: None,
+                committed_version_vector: None,
+                processed_cursor_missing: false,
+            },
+        },
+        is_first_page: page_count == 0,
+        sent_cursor: None,
+        page_count,
+        held: HeldPeople::default(),
+    };
+
+    let mut state = VerifyScratchState::default();
+    let mut page_count = 0_u32;
+    let limit = MAX_CONSECUTIVE_EMPTY_VERIFY_PAGES;
+    for i in 0..(limit - 1) {
+        let next = advance_verify_cursor_after_page(
+            &mut state,
+            make_page(&format!("a-{i}"), page_count),
+            &[],
+            0,
+        );
+        assert!(next.is_some(), "should advance on empty page {i}");
+        page_count = next.unwrap().2;
+    }
+    // One non-empty page resets the empty-page streak back to 0.
+    let reset =
+        advance_verify_cursor_after_page(&mut state, make_page("non-empty", page_count), &[], 1);
+    assert!(reset.is_some());
+    page_count = reset.unwrap().2;
+
+    for i in 0..(limit - 1) {
+        let next = advance_verify_cursor_after_page(
+            &mut state,
+            make_page(&format!("b-{i}"), page_count),
+            &[],
+            0,
+        );
+        assert!(
+            next.is_some(),
+            "should advance after reset on empty page {i}"
+        );
+        page_count = next.unwrap().2;
+    }
+    assert_eq!(state.stop_reason, None);
+    let stopped =
+        advance_verify_cursor_after_page(&mut state, make_page("b-limit", page_count), &[], 0);
+    assert!(stopped.is_none());
+    assert_eq!(state.stop_reason, Some(VerifyStopReason::Unsettled));
+}

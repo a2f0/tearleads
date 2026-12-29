@@ -181,6 +181,14 @@ pub(super) fn step_36_add_document_verified_attribution<S: StoragePort + ?Sized>
   PRIMARY KEY ("app_kind", "local_id", "peer_id", "start_counter")
 )"#,
     )?;
+    if has_table(storage, "document_history_updates")? {
+        add_column_if_missing(
+            storage,
+            "document_history_updates",
+            "push_attempted",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+    }
     if !has_table(storage, "document_sync_progress")? {
         return Ok(());
     }
@@ -193,6 +201,12 @@ pub(super) fn step_36_add_document_verified_attribution<S: StoragePort + ?Sized>
     if !has_table(storage, "documents")? {
         return Ok(());
     }
+    backfill_pre_v36_attribution_baseline(storage)
+}
+
+fn backfill_pre_v36_attribution_baseline<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
     let progress_cols = table_columns(storage, "document_sync_progress")?;
     let doc_cols = table_columns(storage, "documents")?;
     let progress_ready = [

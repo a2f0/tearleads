@@ -4,7 +4,9 @@
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
+use tearleads_client::repos::history::{
+    HistoryUpdateState, list_queued_history_updates, mark_queued_history_updates_push_attempted,
+};
 use tearleads_client::sync::settlement::OutgoingSettlementDecision;
 use zeroize::Zeroizing;
 
@@ -169,6 +171,8 @@ where
 
     let (outgoing_wires, sent_meta) = encrypt_outgoing_batch(crypto, rng, req, &queued)?;
     let body_val = build_push_body(req, &outgoing_wires)?;
+    let sent_ids: Vec<String> = sent_meta.iter().map(|m| m.update_id.clone()).collect();
+    mark_queued_history_updates_push_attempted(storage, req.app_kind, req.local_id, &sent_ids)?;
     let path = format!("/documents/{}/sync", req.frontier.document_id);
 
     match client.post_json(&path, Some(&body_val), true) {
