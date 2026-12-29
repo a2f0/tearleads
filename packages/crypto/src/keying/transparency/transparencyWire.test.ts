@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { TransparencyRefusalCode } from "@tearleads/core";
+import {
+  TransparencyHashScheme,
+  TransparencyRefusalCode,
+} from "@tearleads/core";
 import { KeyingVerificationError } from "../core/verificationError";
 import {
   packDigest,
@@ -8,8 +11,12 @@ import {
   throwRefusal,
   unpackDigest,
   unpackDigests,
+  unpackSafeNonNegativeInteger,
+  wireFixedBytes,
+  wireHashScheme,
   wireIndex,
   wireLogId,
+  wireSafeNonNegativeInteger,
   wireSize,
 } from "./transparencyWire";
 
@@ -177,4 +184,40 @@ test("a log id that Protobuf text cannot carry is refused", () => {
       "checkpoint.logId must be well-formed Unicode",
     ]);
   }
+});
+
+test("hash scheme, safe integer, and fixed-byte conversions fail closed", () => {
+  expect(wireHashScheme()).toBe(TransparencyHashScheme.CANONICAL_JSON);
+  expect(wireHashScheme("canonical_json")).toBe(
+    TransparencyHashScheme.CANONICAL_JSON,
+  );
+  expect(wireHashScheme("rfc6962_binary")).toBe(
+    TransparencyHashScheme.RFC6962_BINARY,
+  );
+  expect(refusal(() => wireHashScheme("unknown" as "canonical_json"))).toEqual([
+    "invalid_shape",
+    "unsupported transparency hash scheme: unknown",
+  ]);
+
+  expect(wireSafeNonNegativeInteger(0, "treeSize")).toBe(0n);
+  expect(wireSafeNonNegativeInteger(Number.MAX_SAFE_INTEGER, "treeSize")).toBe(
+    BigInt(Number.MAX_SAFE_INTEGER),
+  );
+  for (const bad of [-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(refusal(() => wireSafeNonNegativeInteger(bad, "treeSize"))).toEqual([
+      "invalid_shape",
+      "treeSize must be a safe non-negative integer",
+    ]);
+  }
+
+  expect(unpackSafeNonNegativeInteger(42n, "treeSize")).toBe(42);
+  expect(() =>
+    unpackSafeNonNegativeInteger(BigInt(Number.MAX_SAFE_INTEGER) + 1n, "ts"),
+  ).toThrow("transparency core returned an out-of-range ts");
+
+  const seed = new Uint8Array(32).fill(7);
+  expect(wireFixedBytes(seed, 32, "seed")).toBe(seed);
+  expect(refusal(() => wireFixedBytes(new Uint8Array(31), 32, "seed"))).toEqual(
+    ["invalid_shape", "seed must be a 32-byte Uint8Array"],
+  );
 });

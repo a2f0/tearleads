@@ -16321,6 +16321,643 @@
         "additionalProperties": {},
         "description": "The last row a listing page returned, by update time and id; the next page starts after it."
       },
+      "TransparencyCheckpointResponse": {
+        "type": "object",
+        "properties": {
+          "c2spNoteSignature": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional auxiliary Ed25519 C2SP signed-note signature for external witness interoperability."
+          },
+          "issuedAt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Canonical UTC ISO-8601 timestamp when the log signed the checkpoint."
+          },
+          "logId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string",
+            "description": "Canonical schema-less C2SP origin identifying the transparency log."
+          },
+          "logKeyFingerprint": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "SHA-256 hex fingerprint of the log's authoritative ML-DSA-87 public key."
+          },
+          "logRoot": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "64-character lowercase hex RFC 6962 Merkle tree root hash."
+          },
+          "mapRoot": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional 64-character lowercase hex verifiable map root (null in Option A)."
+          },
+          "signature": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Authoritative canonical base64 ML-DSA-87 log signature."
+          },
+          "treeSize": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Number of leaves committed by `logRoot`."
+          },
+          "version": {
+            "type": "number",
+            "const": 1,
+            "description": "Checkpoint wire format version (`1`)."
+          },
+          "witnessCosignatures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransparencyWitnessCosignatureResponse"
+            },
+            "maxItems": 64,
+            "description": "Up to 64 attached witness cosignatures over the canonical checkpoint note."
+          }
+        },
+        "required": [
+          "c2spNoteSignature",
+          "issuedAt",
+          "logId",
+          "logKeyFingerprint",
+          "logRoot",
+          "mapRoot",
+          "signature",
+          "treeSize",
+          "version",
+          "witnessCosignatures"
+        ],
+        "additionalProperties": {},
+        "description": "Dual-signed RFC 6962 / C2SP transparency log checkpoint with optional witness cosignatures."
+      },
+      "TransparencyConsistencyProofResponse": {
+        "type": "object",
+        "properties": {
+          "firstTreeSize": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Older tree size (`0 <= firstTreeSize <= secondTreeSize`)."
+          },
+          "logId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string",
+            "description": "Canonical transparency log identifier."
+          },
+          "nodeHashes": {
+            "type": "array",
+            "items": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "description": "Ordered 64-character lowercase hex RFC 6962 consistency digests."
+          },
+          "secondTreeSize": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Newer committed tree size."
+          }
+        },
+        "required": [
+          "firstTreeSize",
+          "logId",
+          "nodeHashes",
+          "secondTreeSize"
+        ],
+        "additionalProperties": {},
+        "description": "RFC 9162 Merkle consistency proof showing an older transparency tree is a prefix of a newer one."
+      },
+      "TransparencyInclusionProofResponse": {
+        "type": "object",
+        "properties": {
+          "auditPath": {
+            "type": "array",
+            "items": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "description": "Ordered 64-character lowercase hex RFC 6962 sibling digests."
+          },
+          "leafHash": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "64-character lowercase hex RFC 6962 leaf digest."
+          },
+          "leafIndex": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Zero-based dense leaf index in the transparency log."
+          },
+          "logId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string",
+            "description": "Canonical transparency log identifier."
+          },
+          "treeSize": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Committed tree size the proof verifies against."
+          }
+        },
+        "required": [
+          "auditPath",
+          "leafHash",
+          "leafIndex",
+          "logId",
+          "treeSize"
+        ],
+        "additionalProperties": {},
+        "description": "RFC 9162 Merkle inclusion proof binding one leaf hash to a committed transparency tree size."
+      },
+      "TransparencyLogCheckpointResponse": {
+        "type": "object",
+        "properties": {
+          "c2spLogVkey": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional C2SP Ed25519 verifying key string for external witness interoperability."
+          },
+          "genesisLogRoot": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "RFC 6962 root hash at `genesisTreeSize`."
+          },
+          "genesisTreeSize": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Size of the imported genesis snapshot (`0` on greenfield logs)."
+          },
+          "logId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string",
+            "description": "Canonical schema-less C2SP origin identifying the transparency log."
+          },
+          "logKeyFingerprint": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "SHA-256 hex fingerprint of the log's authoritative ML-DSA-87 public key."
+          },
+          "sequencedTreeSize": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Total leaves committed in dense log storage."
+          },
+          "signedCheckpoint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransparencyCheckpointResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest ML-DSA-87-signed checkpoint, or null before the first checkpoint is signed."
+          },
+          "signedTreeSize": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Highest tree size covered by `signedCheckpoint`."
+          },
+          "sourceCheckpoint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransparencySourceCheckpointResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Predecessor log checkpoint for non-greenfield logs, or null on greenfield logs."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "frozen",
+              "retired"
+            ],
+            "description": "Published log lifecycle state (`active`, `frozen`, or `retired`)."
+          },
+          "witnessedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "UTC ISO-8601 server timestamp when `witnessedCheckpoint` was last refreshed, or null."
+          },
+          "witnessedCheckpoint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransparencyCheckpointResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest quorum-verified witness-cosigned checkpoint, or null before first witness quorum."
+          },
+          "witnessedTreeSize": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Highest tree size covered by `witnessedCheckpoint`."
+          }
+        },
+        "required": [
+          "c2spLogVkey",
+          "genesisLogRoot",
+          "genesisTreeSize",
+          "logId",
+          "logKeyFingerprint",
+          "sequencedTreeSize",
+          "signedCheckpoint",
+          "signedTreeSize",
+          "sourceCheckpoint",
+          "status",
+          "witnessedAt",
+          "witnessedCheckpoint",
+          "witnessedTreeSize"
+        ],
+        "additionalProperties": {},
+        "description": "Latest transparency log frontier metadata, log-signed checkpoint, and witness-cosigned checkpoint."
+      },
+      "TransparencyMonitorEntriesResponse": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransparencyMonitorEntryResponse"
+            },
+            "maxItems": 256,
+            "description": "Contiguous monitor entries starting at `startIndex`."
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "True when additional signed entries exist after this page."
+          },
+          "logId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string",
+            "description": "Canonical transparency log identifier."
+          },
+          "nextStartIndex": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Next leaf index to fetch when `hasMore` is true, or null at the end of the signed tree."
+          },
+          "startIndex": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "First dense leaf index requested for this page."
+          },
+          "treeSize": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Signed tree size bounding this page."
+          },
+          "twoFactorWithheldOrganizationIds": {
+            "type": "array",
+            "items": {
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+              "type": "string"
+            },
+            "maxItems": 256,
+            "description": "Sorted organization ids where the caller is a verified member whose session lacks required two-factor authentication, so those entries were withheld on this page."
+          }
+        },
+        "required": [
+          "entries",
+          "hasMore",
+          "logId",
+          "nextStartIndex",
+          "startIndex",
+          "treeSize",
+          "twoFactorWithheldOrganizationIds"
+        ],
+        "additionalProperties": {},
+        "description": "A contiguous page of tenant-scoped transparency log entries bounded by the signed tree size."
+      },
+      "TransparencyMonitorEntryResponse": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/TransparencyVisibleEntryResponse"
+          },
+          {
+            "$ref": "#/components/schemas/TransparencyRedactedEntryResponse"
+          }
+        ],
+        "description": "One entry in a tenant-scoped transparency monitor page: either full authorized leaf data or an opaque hash."
+      },
+      "TransparencyRedactedEntryResponse": {
+        "type": "object",
+        "properties": {
+          "leafHash": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "64-character lowercase hex RFC 6962 leaf digest."
+          },
+          "leafIndex": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Zero-based dense position in the transparency log."
+          },
+          "visible": {
+            "type": "boolean",
+            "const": false,
+            "description": "Discriminator indicating this entry is outside the caller's authorized scope."
+          }
+        },
+        "required": [
+          "leafHash",
+          "leafIndex",
+          "visible"
+        ],
+        "additionalProperties": {},
+        "description": "An unauthorized transparency log entry redacted to its opaque index and leaf hash."
+      },
+      "TransparencySourceCheckpointResponse": {
+        "type": "object",
+        "properties": {
+          "breakGlassDr": {
+            "type": "boolean",
+            "description": "True when initialized from a break-glass disaster-recovery backup restore."
+          },
+          "sourceLogId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string",
+            "description": "Predecessor log identifier."
+          },
+          "sourceLogRoot": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "64-character lowercase hex RFC 6962 root of the predecessor log."
+          },
+          "sourceTreeSize": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Predecessor tree size at the cutover boundary."
+          }
+        },
+        "required": [
+          "breakGlassDr",
+          "sourceLogId",
+          "sourceLogRoot",
+          "sourceTreeSize"
+        ],
+        "additionalProperties": {},
+        "description": "Predecessor transparency log checkpoint committed at shard cutover, rotation, or disaster recovery."
+      },
+      "TransparencyTileResponse": {
+        "type": "object",
+        "properties": {
+          "hashesHex": {
+            "maxLength": 16384,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "Concatenation of `tileWidth` 64-character lowercase hex RFC 6962 subtree digests."
+          },
+          "logId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string",
+            "description": "Canonical transparency log identifier."
+          },
+          "tileIndex": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Zero-based tile index within `tileLevel`."
+          },
+          "tileLevel": {
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Tile level `0..=7` (tree height `tileLevel * 8`)."
+          },
+          "tileWidth": {
+            "maximum": 256,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Number of complete 32-byte subtree hashes in this tile (`1..=256`)."
+          }
+        },
+        "required": [
+          "hashesHex",
+          "logId",
+          "tileIndex",
+          "tileLevel",
+          "tileWidth"
+        ],
+        "additionalProperties": {},
+        "description": "Opaque height-8 RFC 6962 / C2SP Merkle subtree tile carrying zero tenant metadata."
+      },
+      "TransparencyVisibleEntryResponse": {
+        "type": "object",
+        "properties": {
+          "canonicalLeafJson": {
+            "maxLength": 65536,
+            "minLength": 1,
+            "type": "string",
+            "description": "Exact canonical UTF-8 JSON leaf payload whose framed RFC 6962 digest equals `leafHash`."
+          },
+          "isTerminal": {
+            "type": "boolean",
+            "description": "True when the leaf terminates or locks its `objectKey` (`root_identity_pop` or `purge_proof`)."
+          },
+          "leafHash": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "64-character lowercase hex RFC 6962 leaf digest."
+          },
+          "leafIndex": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Zero-based dense position in the transparency log."
+          },
+          "leafKind": {
+            "type": "string",
+            "enum": [
+              "root_identity_pop",
+              "user_device_state_head",
+              "principal_policy_head",
+              "access_manifest_head",
+              "document_content_key_bundle",
+              "attachment_binding_event",
+              "purge_proof",
+              "document_content_head"
+            ],
+            "description": "Canonical `v1` transparency leaf kind."
+          },
+          "lineageHash": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "64-character lowercase hex digest that any direct successor on `objectKey` must cite in `prevHash`."
+          },
+          "objectKey": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Canonical `v1` object lineage key."
+          },
+          "prevHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prior committed lineage digest, or null on an initial leaf."
+          },
+          "sequencedAt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "UTC ISO-8601 server timestamp when the entry was sequenced."
+          },
+          "visible": {
+            "type": "boolean",
+            "const": true,
+            "description": "Discriminator indicating the caller is authorized to inspect this leaf."
+          }
+        },
+        "required": [
+          "canonicalLeafJson",
+          "isTerminal",
+          "leafHash",
+          "leafIndex",
+          "leafKind",
+          "lineageHash",
+          "objectKey",
+          "prevHash",
+          "sequencedAt",
+          "visible"
+        ],
+        "additionalProperties": {},
+        "description": "An authorized transparency log entry exposing its canonical leaf payload and lineage digests."
+      },
+      "TransparencyWitnessCosignatureResponse": {
+        "type": "object",
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "enum": [
+              "ed25519-cosignature-v1",
+              "tearleads-ml-dsa-87"
+            ],
+            "description": "Cosignature algorithm tag (`ed25519-cosignature-v1` or `tearleads-ml-dsa-87`)."
+          },
+          "signature": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Canonical base64 witness cosignature bytes."
+          },
+          "timestampUnixSeconds": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Witness-signed POSIX timestamp in seconds bound inside the cosignature payload."
+          },
+          "witnessId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Pinned witness identifier / C2SP verifying key name."
+          }
+        },
+        "required": [
+          "algorithm",
+          "signature",
+          "timestampUnixSeconds",
+          "witnessId"
+        ],
+        "additionalProperties": {},
+        "description": "One verified witness cosignature over a transparency checkpoint note and Unix timestamp."
+      },
       "TwoFactorConfirmationRequest": {
         "type": "object",
         "properties": {
@@ -30478,6 +31115,574 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/transparency/logs/{logId}/checkpoint": {
+      "get": {
+        "operationId": "transparency.checkpoint.get",
+        "summary": "Read the latest transparency log checkpoint",
+        "description": "Returns the latest log-signed and witness-cosigned checkpoints together with frontier tree sizes and genesis metadata for a published transparency log. Draft and aborted logs are refused with 404, and no session is required.",
+        "tags": [
+          "Transparency"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "logId",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransparencyLogCheckpointResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "signedTreeSize <= sequencedTreeSize, witnessedTreeSize <= signedTreeSize, witnessedCheckpoint/witnessedAt presence matches, and checkpoint logId/treeSize match the log frontier",
+            "id": "response.transparency-checkpoint-invariants"
+          }
+        ]
+      }
+    },
+    "/transparency/logs/{logId}/entries": {
+      "get": {
+        "operationId": "transparency.entries.list",
+        "summary": "List tenant-scoped transparency log monitor entries",
+        "description": "Returns a contiguous page of transparency log entries up to the signed tree size. The authenticated caller receives canonical leaf preimages only for authorized organizations and users; every other index is redacted to its leafIndex and opaque leafHash, with twoFactorWithheldOrganizationIds naming any member organization withheld for step-up authentication and 409 returned if a member organization's signed policy fails integrity verification.",
+        "tags": [
+          "Transparency"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "logId",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 256,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransparencyMonitorEntriesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "entries are dense and contiguous starting at startIndex and nextStartIndex matches hasMore",
+            "id": "response.transparency-monitor-entries-contiguous"
+          }
+        ]
+      }
+    },
+    "/transparency/logs/{logId}/proofs/consistency": {
+      "get": {
+        "operationId": "transparency.proofs.consistency.get",
+        "summary": "Read an RFC 9162 consistency proof between two tree sizes",
+        "description": "Builds an RFC 9162 Merkle consistency proof showing that the transparency log at first is an exact append-only prefix of the log at second, both bounded by the log's signed tree size.",
+        "tags": [
+          "Transparency"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "logId",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "first",
+            "required": true,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "second",
+            "required": true,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransparencyConsistencyProofResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "first <= second",
+            "id": "request.transparency-consistency-query-order"
+          },
+          {
+            "description": "firstTreeSize <= secondTreeSize",
+            "id": "response.transparency-consistency-proof-order"
+          }
+        ]
+      }
+    },
+    "/transparency/logs/{logId}/proofs/inclusion": {
+      "get": {
+        "operationId": "transparency.proofs.inclusion.get",
+        "summary": "Read an RFC 9162 inclusion proof for a transparency leaf",
+        "description": "Builds an RFC 9162 Merkle inclusion proof for one leaf identified by either leafIndex or leafHash against a committed treeSize at or below the log's signed tree size, using stored height-8 tiles.",
+        "tags": [
+          "Transparency"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "logId",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "leafHash",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "leafIndex",
+            "required": false,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "treeSize",
+            "required": true,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransparencyInclusionProofResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "exactly one of leafIndex or leafHash is provided, and leafIndex < treeSize when leafIndex is given",
+            "id": "request.transparency-inclusion-query-selector"
+          },
+          {
+            "description": "treeSize >= 1 and leafIndex < treeSize",
+            "id": "response.transparency-inclusion-proof-bounds"
+          }
+        ]
+      }
+    },
+    "/transparency/logs/{logId}/tiles/{tileLevel}/{tileIndex}": {
+      "get": {
+        "operationId": "transparency.tiles.get",
+        "summary": "Read an opaque RFC 6962 transparency Merkle tile",
+        "description": "Returns one opaque height-8 RFC 6962 subtree tile (levels 0 through 7, width 1 through 256) bounded by the log's signed tree size, exposing zero tenant metadata. An optional width query returns a shorter prefix of a grown tile.",
+        "tags": [
+          "Transparency"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "logId",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "path",
+            "name": "tileLevel",
+            "required": true,
+            "schema": {
+              "maximum": 7,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "path",
+            "name": "tileIndex",
+            "required": true,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "width",
+            "required": false,
+            "schema": {
+              "maximum": 256,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransparencyTileResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "hashesHex length equals tileWidth * 64",
+            "id": "response.transparency-tile-width-hashes"
           }
         ]
       }

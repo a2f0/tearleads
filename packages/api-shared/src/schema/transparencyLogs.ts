@@ -56,7 +56,7 @@ export type TransparencyWitnessCosignatureAlgorithm =
 export interface TransparencyStoredWitnessCosignature {
   readonly witnessId: string;
   readonly algorithm: TransparencyWitnessCosignatureAlgorithm;
-  readonly timestamp: number;
+  readonly timestampUnixSeconds: number;
   readonly signature: string;
 }
 

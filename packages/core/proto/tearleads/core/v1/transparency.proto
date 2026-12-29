@@ -2,29 +2,45 @@ syntax = "proto3";
 
 package tearleads.core.v1;
 
-// The keying transparency log's Merkle tree: the RFC 9162 tree shape over
-// Tearleads domain-separated SHA-256 hashes, with inclusion and consistency
-// proofs.
+import "tearleads/core/v1/keying.proto";
+import "tearleads/core/v1/rpc.proto";
+
+// The keying transparency log's Merkle tree, canonical `v1` root-identity
+// proof-of-possession statements, and C2SP checkpoint/cosignature codecs.
 //
 // A digest is 32 raw bytes and a list of digests is their concatenation, so a
 // `bytes` field holding leaves, an audit path, or proof nodes is a whole
-// number of 32-byte digests. Leaf hashes, node hashes, and roots are public:
-// no message here carries a secret.
+// number of 32-byte digests.
 //
 // A request the engine refuses on its merits (a proof that does not verify, an
-// index outside the tree) is answered with a `TransparencyRefusal`, not an RPC
-// error. An RPC error means the request itself was malformed.
+// index outside the tree, a signature or domain mismatch) is answered with a
+// refusal (`TransparencyRefusal` or `KeyingRefusal`), not an RPC error. An RPC
+// error means the request itself was malformed.
 service TransparencyService {
   rpc MerkleRoot(MerkleRootRequest) returns (MerkleRootResponse);
   rpc MerkleNodeHash(MerkleNodeHashRequest) returns (MerkleNodeHashResponse);
+  rpc Rfc6962LeafHash(Rfc6962LeafHashRequest) returns (Rfc6962LeafHashResponse);
   rpc CreateInclusionProof(CreateInclusionProofRequest) returns (CreateInclusionProofResponse);
   rpc CreateConsistencyProof(CreateConsistencyProofRequest) returns (CreateConsistencyProofResponse);
   rpc VerifyInclusionProof(VerifyInclusionProofRequest) returns (VerifyInclusionProofResponse);
   rpc VerifyConsistencyProof(VerifyConsistencyProofRequest) returns (VerifyConsistencyProofResponse);
+  rpc SignRootIdentityPop(SignRootIdentityPopRequest) returns (SignRootIdentityPopResponse);
+  rpc VerifyRootIdentityPop(VerifyRootIdentityPopRequest) returns (VerifyRootIdentityPopResponse);
+  rpc SignTransparencyCheckpoint(SignTransparencyCheckpointRequest) returns (SignTransparencyCheckpointResponse);
+  rpc VerifyTransparencyCheckpoint(VerifyTransparencyCheckpointRequest) returns (VerifyTransparencyCheckpointResponse);
+  rpc ParseC2spCosignatureLine(ParseC2spCosignatureLineRequest) returns (ParseC2spCosignatureLineResponse);
 }
 
-// Why the engine refused a request. Each value is the keying verification
-// code of the same name.
+// Hash framing for Merkle tree roots and proofs. Unspecified (proto3 zero
+// default) selects canonical-JSON framing for `principal_history_index_nodes`.
+enum TransparencyHashScheme {
+  TRANSPARENCY_HASH_SCHEME_UNSPECIFIED = 0;
+  TRANSPARENCY_HASH_SCHEME_CANONICAL_JSON = 1;
+  TRANSPARENCY_HASH_SCHEME_RFC6962_BINARY = 2;
+}
+
+// Why the engine refused a Merkle tree request. Each value is the keying
+// verification code of the same name.
 enum TransparencyRefusalCode {
   TRANSPARENCY_REFUSAL_CODE_UNSPECIFIED = 0;
   TRANSPARENCY_REFUSAL_CODE_EQUIVOCATION = 1;
@@ -76,6 +92,7 @@ message TransparencyConsistencyProof {
 // leaf is its own root.
 message MerkleRootRequest {
   bytes leaf_hashes = 1;
+  TransparencyHashScheme scheme = 2;
 }
 
 message MerkleRootResponse {
@@ -86,16 +103,27 @@ message MerkleRootResponse {
 message MerkleNodeHashRequest {
   bytes left_hash = 1;
   bytes right_hash = 2;
+  TransparencyHashScheme scheme = 3;
 }
 
 message MerkleNodeHashResponse {
   bytes node_hash = 1;
 }
 
+// Computes `SHA-256(0x00 || leaf_bytes)` for RFC 6962 / RFC 9162 binary trees.
+message Rfc6962LeafHashRequest {
+  bytes leaf_bytes = 1;
+}
+
+message Rfc6962LeafHashResponse {
+  bytes leaf_hash = 1;
+}
+
 // The audit path for leaf `leaf_index` of the tree over `leaf_hashes`.
 message CreateInclusionProofRequest {
   bytes leaf_hashes = 1;
   uint64 leaf_index = 2;
+  TransparencyHashScheme scheme = 3;
 }
 
 message CreateInclusionProofResponse {
@@ -110,6 +138,7 @@ message CreateInclusionProofResponse {
 message CreateConsistencyProofRequest {
   bytes leaf_hashes = 1;
   uint64 previous_tree_size = 2;
+  TransparencyHashScheme scheme = 3;
 }
 
 message CreateConsistencyProofResponse {
@@ -125,6 +154,7 @@ message VerifyInclusionProofRequest {
   bytes leaf_hash = 1;
   TransparencyCheckpoint checkpoint = 2;
   TransparencyInclusionProof proof = 3;
+  TransparencyHashScheme scheme = 4;
 }
 
 // A response with no outcome is not a verdict, and callers treat it as a
@@ -142,6 +172,7 @@ message VerifyConsistencyProofRequest {
   TransparencyCheckpoint previous_checkpoint = 1;
   TransparencyCheckpoint checkpoint = 2;
   TransparencyConsistencyProof proof = 3;
+  TransparencyHashScheme scheme = 4;
 }
 
 // A response with no outcome is not a verdict, and callers treat it as a
@@ -150,5 +181,140 @@ message VerifyConsistencyProofResponse {
   oneof outcome {
     TransparencyAcceptance accepted = 1;
     TransparencyRefusal refusal = 2;
+  }
+}
+
+// Builds and ML-DSA-87 signs a `root_identity_pop` statement from a user's
+// root signing and recovery keys.
+message SignRootIdentityPopRequest {
+  string user_id = 1 [(require_well_formed) = true];
+  string identity_trust_domain = 2 [(require_well_formed) = true];
+  bytes root_signing_public_key = 3;
+  bytes root_signing_secret_key = 4 [(zeroize) = true];
+  bytes root_recovery_public_key = 5;
+  string signed_at = 6 [(require_well_formed) = true];
+  bytes randomness = 7 [(zeroize) = true];
+  bool deterministic = 8;
+}
+
+message SignRootIdentityPopSuccess {
+  string signed_json = 1;
+  string statement_hash = 2;
+  string leaf_frame_json = 3;
+  bytes rfc6962_leaf_hash = 4;
+}
+
+message SignRootIdentityPopResponse {
+  oneof outcome {
+    SignRootIdentityPopSuccess signed = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// Parses and cryptographically verifies a signed `root_identity_pop` JSON
+// statement against raw root public keys and expected trust domain.
+message VerifyRootIdentityPopRequest {
+  string signed_json = 1 [(require_well_formed) = true];
+  bytes root_signing_public_key = 2;
+  bytes root_recovery_public_key = 3;
+  string expected_identity_trust_domain = 4 [(require_well_formed) = true];
+  optional string expected_user_id = 5 [(require_well_formed) = true];
+}
+
+message VerifyRootIdentityPopSuccess {
+  string user_id = 1;
+  string identity_trust_domain = 2;
+  string root_signing_key_fingerprint = 3;
+  string root_recovery_key_fingerprint = 4;
+  string identity_bundle_fingerprint = 5;
+  string signed_at = 6;
+  string statement_hash = 7;
+  string leaf_frame_json = 8;
+  bytes rfc6962_leaf_hash = 9;
+}
+
+message VerifyRootIdentityPopResponse {
+  oneof outcome {
+    VerifyRootIdentityPopSuccess verified = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// Dual-signs a transparency checkpoint with authoritative ML-DSA-87 and
+// optional auxiliary C2SP Ed25519 `signed-note` key.
+message SignTransparencyCheckpointRequest {
+  string log_id = 1 [(require_well_formed) = true];
+  uint64 tree_size = 2;
+  bytes log_root = 3;
+  optional bytes map_root = 4;
+  string issued_at = 5 [(require_well_formed) = true];
+  bytes log_ml_dsa87_public_key = 6;
+  bytes log_ml_dsa87_secret_key = 7 [(zeroize) = true];
+  bytes randomness = 8 [(zeroize) = true];
+  bool deterministic = 9;
+  optional bytes c2sp_ed25519_seed = 10 [(zeroize) = true];
+}
+
+message SignTransparencyCheckpointSuccess {
+  string checkpoint_json = 1;
+  string c2sp_note_body = 2;
+  optional string c2sp_signed_note = 3;
+}
+
+message SignTransparencyCheckpointResponse {
+  oneof outcome {
+    SignTransparencyCheckpointSuccess signed = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// Verifies the authoritative ML-DSA-87 log signature (and, when
+// `c2sp_ed25519_public_key` is supplied, also verifies the auxiliary C2SP
+// Ed25519 note signature) on a signed checkpoint JSON string.
+message VerifyTransparencyCheckpointRequest {
+  string checkpoint_json = 1 [(require_well_formed) = true];
+  bytes log_ml_dsa87_public_key = 2;
+  optional bytes c2sp_ed25519_public_key = 3;
+}
+
+message VerifyTransparencyCheckpointSuccess {
+  string log_id = 1;
+  uint64 tree_size = 2;
+  bytes log_root = 3;
+  optional bytes map_root = 4;
+  string issued_at = 5;
+  string c2sp_note_body = 6;
+}
+
+message VerifyTransparencyCheckpointResponse {
+  oneof outcome {
+    VerifyTransparencyCheckpointSuccess verified = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// Parses one C2SP `cosignature/v1` witness signature line and optionally
+// verifies it strictly against `witness_ed25519_public_key`,
+// `expected_witness_id`, and `note_body` (all three must be set together when
+// verifying so `witness_id` is authenticated against the pinned witness).
+message ParseC2spCosignatureLineRequest {
+  string line = 1 [(require_well_formed) = true];
+  optional string note_body = 2 [(require_well_formed) = true];
+  optional bytes witness_ed25519_public_key = 3;
+  optional string expected_witness_id = 4 [(require_well_formed) = true];
+}
+
+message ParseC2spCosignatureLineSuccess {
+  string witness_id = 1;
+  bytes key_id = 2;
+  uint64 timestamp_unix_seconds = 3;
+  bytes signature = 4;
+  string signature_base64 = 5;
+}
+
+message ParseC2spCosignatureLineResponse {
+  oneof outcome {
+    ParseC2spCosignatureLineSuccess cosignature = 1;
+    KeyingRefusal refusal = 2;
   }
 }

@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::c2sp::{
     C2spCheckpointNote, ED25519_PUBLIC_KEY_BYTES, ed25519_is_valid_public_key, validate_c2sp_origin,
 };
-use super::checkpoint::{SignedTransparencyCheckpoint, verify_checkpoint_log_signature};
+use super::checkpoint::{
+    SignedTransparencyCheckpoint, WitnessCosignatureAlgorithm, verify_checkpoint_log_signature,
+};
 use super::frame::{digest_from_hex, rfc6962_empty_tree_hash};
 use super::leaf::{MAX_TRANSPARENCY_SAFE_INT, TransparencyLeaf, TransparencyLeafKind};
 use super::leaf_validate::{validate_hex_digest, validate_key_segment};
@@ -210,8 +212,8 @@ impl TrustedTransparencyLog {
     ///
     /// # Errors
     ///
-    /// Refuses with `invalid_shape`, `hash_mismatch`, `duplicate_entry`, or
-    /// `missing_dependency`.
+    /// Refuses with `invalid_shape`, `hash_mismatch`, `duplicate_entry`,
+    /// `missing_dependency`, or `unauthorized`.
     pub fn validate(&self) -> KeyingResult<()> {
         validate_c2sp_origin(&self.log_id)?;
         if self.log_ml_dsa87_public_key.len() != ML_DSA87_PUBLIC_KEY_BYTES {
@@ -235,6 +237,22 @@ impl TrustedTransparencyLog {
             self.max_colluding_faults,
         )?;
         let _ = validate_unique_pinned_witnesses(&self.witnesses)?;
+        for witness in &self.witnesses {
+            let reuses_log_key = match witness.algorithm {
+                WitnessCosignatureAlgorithm::TearleadsMlDsa87 => {
+                    witness.public_key == self.log_ml_dsa87_public_key
+                }
+                WitnessCosignatureAlgorithm::Ed25519CosignatureV1 => self
+                    .c2sp_ed25519_public_key
+                    .is_some_and(|pk| witness.public_key.as_slice() == pk.as_slice()),
+            };
+            if reuses_log_key {
+                return refuse(
+                    KeyingVerificationCode::Unauthorized,
+                    "pinned witness public key must not reuse the log's own signing key",
+                );
+            }
+        }
         Ok(())
     }
 
@@ -244,8 +262,9 @@ impl TrustedTransparencyLog {
     ///
     /// # Errors
     ///
-    /// Refuses with `object_mismatch`, `rollback`, `signer_mismatch`,
-    /// `signature_mismatch`, `hash_mismatch`, or `invalid_shape`.
+    /// Refuses with `object_mismatch`, `rollback`, `equivocation`,
+    /// `signer_mismatch`, `signature_mismatch`, `hash_mismatch`, or
+    /// `invalid_shape`.
     pub fn verify_signed_checkpoint(
         &self,
         checkpoint: &SignedTransparencyCheckpoint,
@@ -321,7 +340,7 @@ impl TransparencyTrustManifest {
     /// # Errors
     ///
     /// Refuses with `invalid_domain`, `invalid_shape`, `duplicate_entry`,
-    /// `hash_mismatch`, or `missing_dependency`.
+    /// `hash_mismatch`, `missing_dependency`, or `unauthorized`.
     pub fn validate(&self) -> KeyingResult<()> {
         if self.version != TRANSPARENCY_TRUST_MANIFEST_VERSION {
             return refuse(
@@ -351,11 +370,18 @@ impl TransparencyTrustManifest {
                 "production global transparency log must tolerate at least f = 1 colluding witness",
             );
         }
+        let shard_prefix = format!("{tier_prefix}/shards/");
         let mut seen_log_ids = BTreeSet::new();
         seen_log_ids.insert(self.global_log.log_id.as_str());
         for (org_id, shard) in &self.org_shards {
             validate_key_segment(org_id, "transparency trust manifest org_shards key")?;
             shard.validate()?;
+            if !shard.log_id.starts_with(&shard_prefix) {
+                return refuse(
+                    KeyingVerificationCode::InvalidShape,
+                    "org shard logId must sit under the manifest tier's /shards/<id> namespace",
+                );
+            }
             if !seen_log_ids.insert(shard.log_id.as_str()) {
                 return refuse(
                     KeyingVerificationCode::DuplicateEntry,

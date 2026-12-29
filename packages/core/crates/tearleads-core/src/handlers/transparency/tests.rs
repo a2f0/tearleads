@@ -67,6 +67,7 @@ fn inclusion_request(tree: &[Digest], leaf_index: u64) -> VerifyInclusionProofRe
             leaf_index,
             audit_path: packed(&path),
         }),
+        scheme: 0,
     }
 }
 
@@ -85,6 +86,7 @@ fn consistency_request(tree: &[Digest], previous: usize) -> VerifyConsistencyPro
             tree_size,
             node_hashes: packed(&nodes),
         }),
+        scheme: 0,
     }
 }
 
@@ -95,6 +97,7 @@ fn roots_and_node_hashes_round_trip_packed_digests() {
         &format!("{SERVICE}/MerkleRoot"),
         &MerkleRootRequest {
             leaf_hashes: packed(&tree),
+            scheme: 0,
         },
     )
     .unwrap();
@@ -104,6 +107,7 @@ fn roots_and_node_hashes_round_trip_packed_digests() {
         &format!("{SERVICE}/MerkleRoot"),
         &MerkleRootRequest {
             leaf_hashes: Vec::new(),
+            scheme: 0,
         },
     )
     .unwrap();
@@ -114,6 +118,7 @@ fn roots_and_node_hashes_round_trip_packed_digests() {
         &MerkleNodeHashRequest {
             left_hash: tree[0].to_vec(),
             right_hash: tree[1].to_vec(),
+            scheme: 0,
         },
     )
     .unwrap();
@@ -130,6 +135,7 @@ fn proof_generation_answers_with_a_proof_or_a_refusal() {
             &CreateInclusionProofRequest {
                 leaf_hashes: packed(&tree),
                 leaf_index,
+                scheme: 0,
             },
         )
         .unwrap()
@@ -159,6 +165,7 @@ fn proof_generation_answers_with_a_proof_or_a_refusal() {
             &CreateConsistencyProofRequest {
                 leaf_hashes: packed(&tree),
                 previous_tree_size,
+                scheme: 0,
             },
         )
         .unwrap()
@@ -278,6 +285,7 @@ fn malformed_digests_and_missing_messages_are_invalid_arguments() {
             &format!("{SERVICE}/MerkleRoot"),
             &MerkleRootRequest {
                 leaf_hashes: vec![0; 33],
+                scheme: 0,
             },
         ),
         "leaf_hashes must be a whole number of 32-byte digests",
@@ -288,6 +296,7 @@ fn malformed_digests_and_missing_messages_are_invalid_arguments() {
             &MerkleNodeHashRequest {
                 left_hash: vec![0; 32],
                 right_hash: vec![0; 31],
+                scheme: 0,
             },
         ),
         "right_hash must be a 32-byte digest",
@@ -298,6 +307,7 @@ fn malformed_digests_and_missing_messages_are_invalid_arguments() {
             &CreateInclusionProofRequest {
                 leaf_hashes: vec![0; 31],
                 leaf_index: 0,
+                scheme: 0,
             },
         ),
         "leaf_hashes must be a whole number of 32-byte digests",

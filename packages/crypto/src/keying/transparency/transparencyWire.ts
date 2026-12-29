@@ -1,4 +1,7 @@
-import { TransparencyRefusalCode } from "@tearleads/core";
+import {
+  TransparencyHashScheme,
+  TransparencyRefusalCode,
+} from "@tearleads/core";
 import { bytesToHex } from "../../primitives/hex";
 import { throwVerification } from "../core/shared";
 import {
@@ -19,6 +22,25 @@ import {
 
 const DIGEST_BYTES = 32;
 const DIGEST_HEX_LENGTH = DIGEST_BYTES * 2;
+const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** Merkle tree hash framing supported by `TransparencyService`. */
+export type TransparencyHashSchemeName = "canonical_json" | "rfc6962_binary";
+
+export function wireHashScheme(
+  scheme?: TransparencyHashSchemeName,
+): TransparencyHashScheme {
+  if (scheme === undefined || scheme === "canonical_json") {
+    return TransparencyHashScheme.CANONICAL_JSON;
+  }
+  if (scheme === "rfc6962_binary") {
+    return TransparencyHashScheme.RFC6962_BINARY;
+  }
+  throwVerification(
+    "invalid_shape",
+    `unsupported transparency hash scheme: ${String(scheme)}`,
+  );
+}
 
 /**
  * One more than the longest proof any tree has. A longer proof is refused as
@@ -140,18 +162,60 @@ export function wireIndex(value: number): bigint {
 }
 
 /**
+ * A UTF-8 string as the wire carries it. Protobuf text is UTF-8, which has no
+ * form for a lone surrogate; refuse lone surrogates before crossing.
+ */
+export function wireWellFormedString(value: string, label: string): string {
+  if (typeof value !== "string" || !value.isWellFormed()) {
+    throwVerification("invalid_shape", `${label} must be well-formed Unicode`);
+  }
+  return value;
+}
+
+/**
  * A log id as the wire carries it. Protobuf text is UTF-8, which has no form
  * for a lone surrogate: two ids that differ only in one would cross as the
  * same text and be taken for one log. Such an id is refused here.
  */
 export function wireLogId(logId: string, label: string): string {
-  if (typeof logId !== "string" || !logId.isWellFormed()) {
+  return wireWellFormedString(logId, `${label}.logId`);
+}
+
+export function wireSafeNonNegativeInteger(
+  value: number,
+  label: string,
+): bigint {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throwVerification(
       "invalid_shape",
-      `${label}.logId must be well-formed Unicode`,
+      `${label} must be a safe non-negative integer`,
     );
   }
-  return logId;
+  return BigInt(value);
+}
+
+export function unpackSafeNonNegativeInteger(
+  value: bigint,
+  label: string,
+): number {
+  if (value < 0n || value > MAX_SAFE_INTEGER_BIGINT) {
+    throw new Error(`transparency core returned an out-of-range ${label}`);
+  }
+  return Number(value);
+}
+
+export function wireFixedBytes(
+  value: Uint8Array,
+  expectedLength: number,
+  label: string,
+): Uint8Array {
+  if (!(value instanceof Uint8Array) || value.byteLength !== expectedLength) {
+    throwVerification(
+      "invalid_shape",
+      `${label} must be a ${expectedLength}-byte Uint8Array`,
+    );
+  }
+  return value;
 }
 
 /**

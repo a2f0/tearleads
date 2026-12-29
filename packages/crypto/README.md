@@ -40,7 +40,7 @@ The keying folders:
 | [`src/keying/principalPolicy`](src/keying/principalPolicy/) | Principal policy bundles, chain entries, transitions, signatures, and authorization selection |
 | [`src/keying/principalPolicyCurrent`](src/keying/principalPolicyCurrent/) | The current principal policy and its mutation, successor, and predecessor-reference checks |
 | [`src/keying/principalPolicyHistory`](src/keying/principalPolicyHistory/) | The principal policy history verifier, its index, pages, progress, and reference proofs |
-| [`src/keying/transparency`](src/keying/transparency/) | Canonical-JSON Merkle trees and inclusion/consistency proofs (RFC 6962 leaves and lineage live in `tearleads-core`) |
+| [`src/keying/transparency`](src/keying/transparency/) | Canonical-JSON and RFC 6962 Merkle trees/proofs, plus `@tearleads/crypto/transparency` helpers for `root_identity_pop` and C2SP checkpoints/cosignatures |
 | [`src/keying/userDeviceState`](../../docs/developer/user-device-state.md) | A user's signed device chain: per-device keys under a root identity, key epoch envelopes, and the sealed user keyring |
 | [`src/keying/writeHeader`](src/keying/writeHeader/) | Signed document and blob write headers and their authorization |
 | [`src/keying/properties`](src/keying/properties/) | Property-based tests over generated keying histories |

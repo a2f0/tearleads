@@ -11,6 +11,7 @@ import { OrganizationArea } from "./organizations";
 import { PrincipalPolicyArea } from "./principalPolicies";
 import { RootAdminArea } from "./rootAdmin";
 import { SessionArea } from "./session";
+import { TransparencyArea } from "./transparency";
 import { TwoFactorArea } from "./twoFactor";
 import { UserDeviceStateArea } from "./userDeviceStates";
 import { WriterProjectionArea } from "./writerProjections";
@@ -43,6 +44,7 @@ export abstract class ApiClientAreas implements ApiClientSelf {
   protected readonly documents: DocumentArea;
   protected readonly blobs: BlobArea;
   protected readonly projections: WriterProjectionArea;
+  protected readonly transparency: TransparencyArea;
 
   constructor(
     baseUrl?: string | null,
@@ -67,5 +69,6 @@ export abstract class ApiClientAreas implements ApiClientSelf {
       this.projections.noteDocumentBatchSlotParked,
     );
     this.blobs = new BlobArea(context);
+    this.transparency = new TransparencyArea(context);
   }
 }

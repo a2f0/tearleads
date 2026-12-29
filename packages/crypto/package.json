@@ -9,6 +9,7 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./transparency": "./src/keying/transparency/index.ts",
     "./access-event-test-fixtures": "./src/keying/access/accessEvent.testFixtures.ts",
     "./attachment-access-event-test-fixtures": "./src/keying/documentAccess/attachmentAccessEvent.testFixtures.ts",
     "./canonical-test-fixtures": "./src/keying/core/canonical.testFixtures.ts",

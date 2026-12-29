@@ -9,12 +9,18 @@ use super::leaf::{
     TransparencyAttachmentEventType, TransparencyLeaf, TransparencyManifestObjectKind,
     UserDeviceStateHeadLeaf,
 };
+use crate::encode_lower_hex;
+use crate::hash::sha256_bytes;
 use crate::keying::enums::ManagedPrincipalKind;
 use crate::keying::{Draft, KeyingResult, KeyingVerificationCode, refuse};
 
 #[allow(clippy::cast_precision_loss)]
-const fn safe_u64_to_f64(value: u64) -> f64 {
+pub(super) const fn safe_u64_to_f64(value: u64) -> f64 {
     value as f64
+}
+
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
+    encode_lower_hex(&sha256_bytes(bytes))
 }
 
 pub(super) fn validate_non_empty(value: &str, label: &str) -> KeyingResult<()> {

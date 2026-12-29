@@ -54,6 +54,7 @@ const OPERATION_TAGS: readonly (readonly [prefix: string, tag: string])[] = [
   ["organizations.", "Organizations"],
   ["principals.", "Principals"],
   ["root.", "Root operator"],
+  ["transparency.", "Transparency"],
 ];
 
 export function openApiOperationTag(operation: Pick<HttpOperation, "id">) {

@@ -2,15 +2,14 @@
 //! C2SP `signed-note` Ed25519) and witness cosignature structures.
 
 use super::c2sp::{
-    C2spCheckpointNote, ED25519_PUBLIC_KEY_BYTES, ED25519_SECRET_KEY_BYTES,
-    ED25519_SIGNATURE_BYTES, ed25519_sign, ed25519_verify_strict, validate_c2sp_key_name,
+    C2SP_ED25519_SIG_TYPE, C2spCheckpointNote, ED25519_PUBLIC_KEY_BYTES, ED25519_SECRET_KEY_BYTES,
+    ED25519_SIGNATURE_BYTES, c2sp_key_id, ed25519_sign, ed25519_verify_strict,
+    format_c2sp_note_signature_line, validate_c2sp_key_name,
 };
 use super::frame::digest_from_hex;
 use super::leaf::MAX_TRANSPARENCY_SAFE_INT;
-use super::leaf_validate::validate_hex_digest;
+use super::leaf_validate::{safe_u64_to_f64, sha256_hex, validate_hex_digest};
 use crate::canonical::KeyingHashDomain;
-use crate::encode_lower_hex;
-use crate::hash::sha256_bytes;
 use crate::keying::base64::{decode_canonical_base64_of_length, encode_canonical_base64};
 use crate::keying::{
     Draft, KeyingRefusal, KeyingResult, KeyingVerificationCode, canonical_text,
@@ -20,15 +19,6 @@ use crate::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ml_dsa87_sign, ml_dsa87_verify};
 
 /// Wire version of structured `SignedTransparencyCheckpoint` JSON objects.
 pub const TRANSPARENCY_CHECKPOINT_VERSION: u32 = 1;
-
-#[allow(clippy::cast_precision_loss)]
-const fn safe_u64_to_f64(value: u64) -> f64 {
-    value as f64
-}
-
-fn key_fingerprint(public_key: &[u8]) -> String {
-    encode_lower_hex(&sha256_bytes(public_key))
-}
 
 /// Cryptographic algorithm tag of a witness cosignature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -354,7 +344,7 @@ pub fn verify_checkpoint_log_signature(
             "transparency log ML-DSA-87 public key length is invalid",
         );
     }
-    if key_fingerprint(log_ml_dsa87_public_key) != checkpoint.unsigned.log_key_fingerprint {
+    if sha256_hex(log_ml_dsa87_public_key) != checkpoint.unsigned.log_key_fingerprint {
         return refuse(
             KeyingVerificationCode::SignerMismatch,
             "transparency checkpoint logKeyFingerprint does not match pinned log key",
@@ -376,18 +366,9 @@ pub fn verify_checkpoint_log_signature(
     Ok(note)
 }
 
-/// Verifies the auxiliary C2SP `signed-note` Ed25519 signature over the exact
-/// reconstructed note body (used when submitting to or auditing external C2SP
-/// witnesses; never replaces [`verify_checkpoint_log_signature`]).
-///
-/// # Errors
-///
-/// Refuses with `missing_dependency` or `signature_mismatch`.
-pub fn verify_checkpoint_c2sp_note_signature(
+fn decode_c2sp_note_signature(
     checkpoint: &SignedTransparencyCheckpoint,
-    c2sp_ed25519_public_key: &[u8; ED25519_PUBLIC_KEY_BYTES],
-) -> KeyingResult<()> {
-    let note_body = checkpoint.unsigned.to_c2sp_note_body()?;
+) -> KeyingResult<[u8; ED25519_SIGNATURE_BYTES]> {
     let Some(sig_b64) = checkpoint.c2sp_note_signature.as_deref() else {
         return refuse(
             KeyingVerificationCode::MissingDependency,
@@ -401,12 +382,54 @@ pub fn verify_checkpoint_c2sp_note_signature(
                 "transparency checkpoint c2spNoteSignature must be canonical base64 of 64 bytes",
             )
         })?;
-    let sig_arr: [u8; ED25519_SIGNATURE_BYTES] = sig_bytes.try_into().map_err(|_| {
+    sig_bytes.try_into().map_err(|_| {
         KeyingRefusal::verification(
             KeyingVerificationCode::SignatureMismatch,
             "transparency checkpoint c2spNoteSignature length mismatch",
         )
-    })?;
+    })
+}
+
+impl SignedTransparencyCheckpoint {
+    /// Formats this checkpoint as a C2SP `signed-note` (`note_body + "\n" +
+    /// signature_line`) when `c2sp_note_signature` is present.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `invalid_shape` or `signature_mismatch` if the checkpoint
+    /// fields or `c2sp_note_signature` are malformed.
+    pub fn to_c2sp_signed_note(
+        &self,
+        c2sp_ed25519_public_key: &[u8; ED25519_PUBLIC_KEY_BYTES],
+    ) -> KeyingResult<Option<String>> {
+        if self.c2sp_note_signature.is_none() {
+            return Ok(None);
+        }
+        let note_body = self.unsigned.to_c2sp_note_body()?;
+        let sig_arr = decode_c2sp_note_signature(self)?;
+        let key_id = c2sp_key_id(
+            &self.unsigned.log_id,
+            C2SP_ED25519_SIG_TYPE,
+            c2sp_ed25519_public_key,
+        );
+        let line = format_c2sp_note_signature_line(&self.unsigned.log_id, key_id, &sig_arr)?;
+        Ok(Some(format!("{note_body}\n{line}")))
+    }
+}
+
+/// Verifies the auxiliary C2SP `signed-note` Ed25519 signature over the exact
+/// reconstructed note body (used when submitting to or auditing external C2SP
+/// witnesses; never replaces [`verify_checkpoint_log_signature`]).
+///
+/// # Errors
+///
+/// Refuses with `missing_dependency` or `signature_mismatch`.
+pub fn verify_checkpoint_c2sp_note_signature(
+    checkpoint: &SignedTransparencyCheckpoint,
+    c2sp_ed25519_public_key: &[u8; ED25519_PUBLIC_KEY_BYTES],
+) -> KeyingResult<()> {
+    let note_body = checkpoint.unsigned.to_c2sp_note_body()?;
+    let sig_arr = decode_c2sp_note_signature(checkpoint)?;
     if !ed25519_verify_strict(c2sp_ed25519_public_key, note_body.as_bytes(), &sig_arr) {
         return refuse(
             KeyingVerificationCode::SignatureMismatch,

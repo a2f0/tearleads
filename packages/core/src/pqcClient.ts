@@ -9,6 +9,7 @@ import type {
   MlKem1024EncapsulateRequestSchema,
 } from "./generated/tearleads/core/v1/pqc_pb";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+import { withMlDsa87HedgeRandomness } from "./mlDsa87Hedge";
 import { TearleadsCoreError } from "./rpc";
 import type { CoreWasmTransport } from "./transport";
 
@@ -30,20 +31,12 @@ export function createPqcClient(
   return {
     ...raw,
     mlDsa87Sign(request?: MessageInitShape<typeof MlDsa87SignRequestSchema>) {
-      const deterministic = request?.deterministic === true;
-      const generatedRandomness =
-        deterministic || request?.randomness !== undefined
-          ? undefined
-          : crypto.getRandomValues(new Uint8Array(32));
-      const randomness = generatedRandomness ?? request?.randomness;
-      try {
-        return raw.mlDsa87Sign({
+      return withMlDsa87HedgeRandomness(request, (randomness) =>
+        raw.mlDsa87Sign({
           ...request,
           ...(randomness === undefined ? {} : { randomness }),
-        });
-      } finally {
-        generatedRandomness?.fill(0);
-      }
+        }),
+      );
     },
     mlDsa87VerifyBatch(
       request?: MessageInitShape<typeof MlDsa87VerifyBatchRequestSchema>,

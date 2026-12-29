@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use super::checkpoint_tests::{KAT_LOG_NAME, KAT_TS, ml_dsa_pair, prod_log_fixture};
+use super::checkpoint_tests::{
+    KAT_LOG_NAME, KAT_TS, ml_dsa_pair, prod_log_fixture, sign_prod_checkpoint,
+};
 use super::kat_tests::hex64;
 use super::lineage_tests::{assert_refused, manifest_leaf};
 use super::*;
@@ -24,27 +26,8 @@ fn witness_quorum_enforces_intersection_distinctness_skew_and_freshness() {
     }
 
     let fixture = prod_log_fixture();
-    let (log, log_secret, c2sp_seed, witness_seeds) = (
-        fixture.log,
-        fixture.log_secret,
-        fixture.c2sp_seed,
-        fixture.witness_seeds,
-    );
-    let mut signed = sign_transparency_checkpoint(
-        UnsignedTransparencyCheckpoint {
-            log_id: KAT_LOG_NAME.to_owned(),
-            tree_size: 7,
-            log_root: hex64('7'),
-            map_root: None,
-            issued_at: "2026-12-28T20:00:00.000Z".to_owned(),
-            log_key_fingerprint: log.log_key_fingerprint(),
-        },
-        &log_secret,
-        &[],
-        true,
-        Some(&c2sp_seed),
-    )
-    .unwrap();
+    let mut signed = sign_prod_checkpoint(&fixture, 7, hex64('7'), true);
+    let (log, witness_seeds) = (fixture.log, fixture.witness_seeds);
     let note_body = signed.unsigned.to_c2sp_note_body().unwrap();
     let now = KAT_TS + 1_000;
 
@@ -121,6 +104,34 @@ fn witness_quorum_enforces_intersection_distinctness_skew_and_freshness() {
 }
 
 #[test]
+fn witness_at_exact_max_clock_skew_boundary_is_accepted() {
+    let fixture = prod_log_fixture();
+    let mut signed = sign_prod_checkpoint(&fixture, 7, hex64('7'), true);
+    let note_body = signed.unsigned.to_c2sp_note_body().unwrap();
+    let now = KAT_TS + 2_000;
+    let sign_at = |idx: usize, ts: u64| {
+        sign_witness_cosignature_ed25519(
+            &fixture.witness_seeds[idx].1,
+            &fixture.witness_seeds[idx].0,
+            &note_body,
+            ts,
+        )
+        .unwrap()
+    };
+    signed.witness_cosignatures = vec![
+        sign_at(0, now - 30),
+        sign_at(1, now + MAX_CLOCK_SKEW_SECONDS),
+        sign_at(2, now - 60),
+    ];
+    let (_, quorum) = fixture
+        .log
+        .verify_witnessed_checkpoint(&signed, now)
+        .unwrap();
+    assert_eq!(quorum.verified_witnesses.len(), 3);
+    assert_eq!(quorum.quorum_cosignature_age_seconds, 60);
+}
+
+#[test]
 fn option_b_ml_dsa87_witness_cosignatures_verify_and_refuse_algorithm_confusion() {
     let note_body = C2spCheckpointNote {
         origin: KAT_LOG_NAME.to_owned(),
@@ -172,12 +183,35 @@ fn unwitnessed_queue_coalesces_conservatively_at_cap_64_and_prevents_quiet_log_m
         assert!(queue.entries().len() <= MAX_UNWITNESSED_QUEUE_LEN);
     }
     assert_eq!(queue.entries().len(), MAX_UNWITNESSED_QUEUE_LEN);
+    assert!(
+        queue
+            .entries()
+            .windows(2)
+            .all(|pair| pair[0].tree_size < pair[1].tree_size)
+    );
+    // Smallest-gap conservative `(s_b, t_a)` coalescing merges earliest uniform
+    // buckets (101..=104) into `(104, t0 + 10)` while keeping the oldest timestamp.
+    assert_eq!(
+        queue.entries()[0],
+        UnwitnessedCheckpointEntry {
+            tree_size: 104,
+            first_seen_unix_seconds: t0 + 10,
+        }
+    );
     assert_eq!(queue.entries().last().unwrap().tree_size, 250);
     let check_now = t0 + 10 + MAX_CHECKPOINT_AGE_SECONDS + 1;
     assert_eq!(
         queue.oldest_age_seconds(check_now),
         Some(MAX_CHECKPOINT_AGE_SECONDS + 1)
     );
+
+    // Pruning below 104 keeps the merged earliest bucket; pruning at 104 drops it.
+    let mut partial = queue.clone();
+    partial.prune_witnessed(103);
+    assert_eq!(partial.entries()[0].tree_size, 104);
+    partial.prune_witnessed(104);
+    assert!(partial.entries()[0].tree_size > 104);
+    assert_eq!(partial.entries()[0].first_seen_unix_seconds, t0 + 50);
 
     // Quiet-log re-cosigning (`quorum_age = 0`) cannot mask an unwitnessed tail past 24h.
     let status = evaluate_transparency_freshness(0, &queue, check_now);
@@ -401,17 +435,40 @@ fn manifest_validation_enforces_quorum_tier_and_uniqueness_refusals() {
     prod_f0.global_log.max_colluding_faults = 0;
     let mut wrong_tier = base_manifest.clone();
     wrong_tier.global_log.log_id = "transparency.tearleads.com/v1/staging".to_owned();
-    let mut reused_log_id = base_manifest;
-    reused_log_id
+    let mut wrong_shard_tier = base_manifest.clone();
+    let mut bad_shard = fixture.log.clone();
+    bad_shard.log_id = "transparency.tearleads.com/v1/staging/shards/org-x".to_owned();
+    wrong_shard_tier
         .org_shards
-        .insert("org-dup".to_owned(), fixture.log);
+        .insert("org-x".to_owned(), bad_shard);
+    let mut witness_reuses_ed25519 = base_manifest.clone();
+    witness_reuses_ed25519.global_log.witnesses[0].public_key =
+        fixture.log.c2sp_ed25519_public_key.unwrap().to_vec();
+    let mut witness_reuses_ml_dsa = base_manifest.clone();
+    witness_reuses_ml_dsa.global_log.witnesses[0] = PinnedWitnessKey {
+        witness_id: "w-self.tearleads.com/v1".to_owned(),
+        algorithm: WitnessCosignatureAlgorithm::TearleadsMlDsa87,
+        public_key: fixture.log.log_ml_dsa87_public_key.clone(),
+    };
+    let mut reused_shard_id = base_manifest;
+    let mut shard_dup = fixture.log;
+    shard_dup.log_id = "transparency.tearleads.com/v1/prod/shards/org-shared".to_owned();
+    reused_shard_id
+        .org_shards
+        .insert("org-dup-1".to_owned(), shard_dup.clone());
+    reused_shard_id
+        .org_shards
+        .insert("org-dup-2".to_owned(), shard_dup);
 
     for (invalid, code) in [
         (dup_id, KeyingVerificationCode::DuplicateEntry),
         (bad_ver, KeyingVerificationCode::InvalidDomain),
         (prod_f0, KeyingVerificationCode::InvalidShape),
         (wrong_tier, KeyingVerificationCode::InvalidShape),
-        (reused_log_id, KeyingVerificationCode::DuplicateEntry),
+        (wrong_shard_tier, KeyingVerificationCode::InvalidShape),
+        (witness_reuses_ed25519, KeyingVerificationCode::Unauthorized),
+        (witness_reuses_ml_dsa, KeyingVerificationCode::Unauthorized),
+        (reused_shard_id, KeyingVerificationCode::DuplicateEntry),
     ] {
         assert_refused(invalid.validate(), code);
     }

@@ -321,6 +321,29 @@ fn c2sp_note_vkey_and_cosignature_line_parsers_reject_malformed_inputs() {
     }
 }
 
+pub(super) fn sign_prod_checkpoint(
+    fixture: &ProdLogFixture,
+    tree_size: u64,
+    log_root: String,
+    with_c2sp: bool,
+) -> SignedTransparencyCheckpoint {
+    sign_transparency_checkpoint(
+        UnsignedTransparencyCheckpoint {
+            log_id: KAT_LOG_NAME.to_owned(),
+            tree_size,
+            log_root,
+            map_root: None,
+            issued_at: "2026-12-28T20:00:00.000Z".to_owned(),
+            log_key_fingerprint: fixture.log.log_key_fingerprint(),
+        },
+        &fixture.log_secret,
+        &[],
+        true,
+        with_c2sp.then_some(&fixture.c2sp_seed),
+    )
+    .unwrap()
+}
+
 #[test]
 fn duplicate_witness_public_key_and_cosignature_cap_are_refused() {
     let fixture = prod_log_fixture();
@@ -382,21 +405,7 @@ fn duplicate_witness_public_key_and_cosignature_cap_are_refused() {
         verify_witness_quorum(&note_body, &too_many, &fixture.log.witnesses, 3, KAT_TS),
         KeyingVerificationCode::InvalidShape,
     );
-    let mut over_cap_cp = sign_transparency_checkpoint(
-        UnsignedTransparencyCheckpoint {
-            log_id: KAT_LOG_NAME.to_owned(),
-            tree_size: 5,
-            log_root: hex64('5'),
-            map_root: None,
-            issued_at: "2026-12-28T20:00:00.000Z".to_owned(),
-            log_key_fingerprint: fixture.log.log_key_fingerprint(),
-        },
-        &fixture.log_secret,
-        &[],
-        true,
-        None,
-    )
-    .unwrap();
+    let mut over_cap_cp = sign_prod_checkpoint(&fixture, 5, hex64('5'), false);
     over_cap_cp.witness_cosignatures = vec![sig_a.clone()];
     let one_json = over_cap_cp.to_canonical_json().unwrap();
     let cosig_entry = format!(
@@ -413,5 +422,56 @@ fn duplicate_witness_public_key_and_cosignature_cap_are_refused() {
     assert_refused(
         parse_signed_transparency_checkpoint(&many_json),
         KeyingVerificationCode::InvalidShape,
+    );
+}
+
+#[test]
+fn freshness_boundaries_and_persisted_unwitnessed_queue_from_entries_validate() {
+    let empty = UnwitnessedCheckpointQueue::new();
+    let now = KAT_TS + 100_000;
+    assert!(matches!(
+        evaluate_transparency_freshness(MAX_WITNESS_LAG_SECONDS, &empty, now),
+        TransparencyFreshnessStatus::Fresh {
+            effective_lag_seconds: MAX_WITNESS_LAG_SECONDS,
+            ..
+        }
+    ));
+    assert!(matches!(
+        evaluate_transparency_freshness(MAX_WITNESS_LAG_SECONDS + 1, &empty, now),
+        TransparencyFreshnessStatus::Degraded { .. }
+    ));
+    assert!(matches!(
+        evaluate_transparency_freshness(MAX_CHECKPOINT_AGE_SECONDS, &empty, now),
+        TransparencyFreshnessStatus::Degraded { .. }
+    ));
+    assert!(matches!(
+        evaluate_transparency_freshness(MAX_CHECKPOINT_AGE_SECONDS + 1, &empty, now),
+        TransparencyFreshnessStatus::Expired { .. }
+    ));
+
+    let entry = |tree_size: u64, first_seen_unix_seconds: u64| UnwitnessedCheckpointEntry {
+        tree_size,
+        first_seen_unix_seconds,
+    };
+    let too_long: Vec<UnwitnessedCheckpointEntry> = (1..=65).map(|s| entry(s, KAT_TS)).collect();
+    assert_refused(
+        UnwitnessedCheckpointQueue::from_entries(too_long),
+        KeyingVerificationCode::InvalidShape,
+    );
+    for bad in [
+        vec![entry(5, KAT_TS), entry(5, KAT_TS + 1)],
+        vec![entry(6, KAT_TS), entry(5, KAT_TS + 1)],
+    ] {
+        assert_refused(
+            UnwitnessedCheckpointQueue::from_entries(bad),
+            KeyingVerificationCode::InvalidShape,
+        );
+    }
+    let valid = vec![entry(5, KAT_TS), entry(9, KAT_TS + 30)];
+    assert_eq!(
+        UnwitnessedCheckpointQueue::from_entries(valid.clone())
+            .unwrap()
+            .entries(),
+        valid.as_slice()
     );
 }

@@ -139,6 +139,8 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_core_and_client_messages()
     assert_zeroize_on_drop::<core_v1::ParseDevicePairingTokenRequest>();
     assert_zeroize_on_drop::<core_v1::FormatDevicePairingTokenResponse>();
     assert_zeroize_on_drop::<core_v1::DevicePairingApprovalTagRequest>();
+    assert_zeroize_on_drop::<core_v1::SignRootIdentityPopRequest>();
+    assert_zeroize_on_drop::<core_v1::SignTransparencyCheckpointRequest>();
 
     assert_zeroize_on_drop::<client_v1::DerivePurgeReplacementIdRequest>();
     assert_zeroize_on_drop::<client_v1::DerivePurgeReplacementIdsBatchRequest>();

@@ -86,6 +86,7 @@ describe("crypto tree-shaking", () => {
     expect(bundled).not.toContain("createContainerKeyingServiceClient");
     expect(bundled).not.toContain("createDocumentKeyingServiceClient");
     expect(bundled).not.toContain("createUserDeviceStateServiceClient");
+    expect(bundled).not.toContain("createTransparencyClient");
     expect(bundled).not.toContain("createTransparencyServiceClient");
     expect(bundled).not.toContain("createEnvelopeClient");
     expect(bundled).not.toContain("createHashServiceClient");
