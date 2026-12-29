@@ -470,30 +470,26 @@ if (tool.startsWith("run-")) {
 } else if (tool === "deployApi.sh") {
   if (fault("fail-staging-deploy-api") && tier === "staging") process.exit(11);
   markTierState("api-deployed");
-} else if (tool === "bunx" && args.includes("secret") && args.includes("list"))
-  output([
-    ...(fault("held-two-factor-key")
-      ? [{ name: "TWO_FACTOR_SECRET_KEY" }]
-      : []),
-    ...(fault("held-transparency-active-log")
-      ? [{ name: "TRANSPARENCY_ACTIVE_LOG_ID" }]
-      : []),
-  ]);
-else if (tool === "jq" && args.includes(".[].name")) {
-  for (const row of JSON.parse(readFileSync(0, "utf8") || "[]") as {
-    name?: string;
-  }[])
-    if (row.name) console.log(row.name);
+} else if (tool === "bunx" && args.includes("secret")) {
+  output(
+    Object.entries({
+      "held-two-factor-key": "TWO_FACTOR_SECRET_KEY",
+      "held-transparency-signing-config":
+        "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
+      "held-transparency-active-log": "TRANSPARENCY_ACTIVE_LOG_ID",
+    }).flatMap(([k, name]) => (fault(k) ? [{ name }] : [])),
+  );
+} else if (tool === "jq" && args.includes(".[].name")) {
+  for (const r of JSON.parse(readFileSync(0, "utf8") || "[]"))
+    if (r?.name) console.log(r.name);
 } else if (tool === "bun") {
-  if (args[1]?.includes("validateTransparencyEnvConfig")) {
-    const cwd = apiDir ?? join(root, "repo/packages/api");
+  if (args[1]?.includes("validateTransparencyEnvConfig"))
     process.exit(
       Bun.spawnSync([process.execPath, ...args], {
-        cwd,
+        cwd: apiDir ?? join(root, "repo/packages/api"),
         stdio: ["ignore", "inherit", "inherit"],
       }).exitCode ?? 1,
     );
-  }
   if (args[0] === "scripts/workerDefines.ts" && !fault("empty-worker-defines"))
     console.log("ENVIRONMENT:production");
 }

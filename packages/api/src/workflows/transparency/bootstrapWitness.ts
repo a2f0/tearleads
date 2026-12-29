@@ -76,7 +76,7 @@ export async function bootstrapActiveTransparencyLogWitness(
       witnessedTreeSize: outcome.treeSize,
     };
   }
-  if (outcome.status === "superseded") {
+  if (outcome.status === "superseded" || outcome.status === "quorum_failed") {
     const refreshed = await readWitnessedCheckpointState(database, input.logId);
     if (refreshed !== null) {
       return refreshed;

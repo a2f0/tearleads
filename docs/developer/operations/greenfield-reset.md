@@ -96,15 +96,15 @@ tiers (`transparency-config`), builds SQLite/SDK runtime dependencies, prepares
 **devkit configuration only** for website Astro discovery, and prebuilds website
 and both browser variants (missing/stale captures fail before cloud calls).
 
-Before downtime it verifies database/branch, Cloudflare account, blob
-bucket/endpoint, migration role, unchanged hostnames, healthy endpoints, no
-actionable drift ([narrow exceptions](soft-reset-drift.md)), read-only TLS DB
-access, blob listings, Worker-held secret guards (export `*_RESET=1` flags for
-`bun run soft-reset` itself), and an API Wrangler dry-run. Register any fresh
-`logId` with its witnesses beforehand: `deploy-api` bootstraps initial
-witnessing (if witness quorum fails after teardown, rerun `deployApi.sh`).
-Saved destruction plans match explicit allowlists (database, roles, Hyperdrive,
-blob bucket config/token), avoiding `destroy-stack.sh`.
+Before downtime it verifies database/branch, Cloudflare account, blob bucket,
+migration role, hostnames, healthy endpoints, no actionable drift
+([narrow exceptions](soft-reset-drift.md)), read-only TLS DB access, blob
+listings, Worker-held secret guards (export `*_RESET=1` for `soft-reset`), and
+an API Wrangler dry-run. Register any fresh `logId` with witnesses beforehand:
+`deploy-api` bootstraps witnessing (if quorum fails after teardown, manually
+re-run `deployApi.sh` with `*_RESET=1` flags, then finish verification, deploys,
+and lock release). Saved destruction plans match allowlists (database, roles,
+Hyperdrive, blob bucket config/token).
 
 The explicit data/deploy sequence is:
 

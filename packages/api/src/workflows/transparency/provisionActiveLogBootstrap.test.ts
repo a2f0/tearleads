@@ -84,46 +84,63 @@ describe("bootstrapActiveTransparencyLogWitness", () => {
         witnessedTreeSize: 0,
       });
 
-      // Reset witnessed state, then simulate a concurrent cron persisting a
-      // newer witnessedAt mid-flight so the bootstrap CAS returns `superseded`.
-      const cronWitnessedAt = new Date(1_780_002_060 * 1000);
-      await isolatedDb
-        .update(transparencyLogs)
-        .set({
-          witnessedAt: null,
-          witnessedCheckpoint: null,
-          witnessedTreeSize: 0,
-        })
+      // Reset witnessed state, then simulate a concurrent cron winning mid-flight
+      // (both equal-size `superseded` and larger-tree HTTP 409 `quorum_failed`).
+      const [initialRow] = await isolatedDb
+        .select({ signedCheckpoint: transparencyLogs.signedCheckpoint })
+        .from(transparencyLogs)
         .where(eq(transparencyLogs.logId, logId));
-      const raced = await bootstrapActiveTransparencyLogWitness(isolatedDb, {
-        fetchFn: wrapWorkersFetch(async (_url, init) => {
-          await isolatedDb
-            .update(transparencyLogs)
-            .set({
-              witnessedAt: cronWitnessedAt,
-              witnessedCheckpoint: {
-                c2spNoteSignature: null,
-                issuedAt: "2026-05-29T00:01:00.000Z",
-                logId,
-                logKeyFingerprint: "f".repeat(64),
-                logRoot: RFC6962_EMPTY_TREE_HASH,
-                mapRoot: null,
-                signature: "sig",
-                treeSize: 0,
-                version: 1,
-                witnessCosignatures: [],
-              },
-              witnessedTreeSize: 0,
-            })
-            .where(eq(transparencyLogs.logId, logId));
-          return cosignRequest(init);
-        }),
-        logId,
-        now: new Date(1_780_002_000 * 1000),
-        signingKey,
-        witnessPolicy,
-      });
-      expect(raced).toEqual({
+      const cronWitnessedAt = new Date(1_780_002_060 * 1000);
+      const runConcurrentCronRace = async (
+        cronTreeSize: number,
+        respond: (init: RequestInit) => Response,
+      ) => {
+        await isolatedDb
+          .update(transparencyLogs)
+          .set({
+            sequencedTreeSize: 0,
+            signedCheckpoint: initialRow?.signedCheckpoint ?? null,
+            signedTreeSize: 0,
+            witnessedAt: null,
+            witnessedCheckpoint: null,
+            witnessedTreeSize: 0,
+          })
+          .where(eq(transparencyLogs.logId, logId));
+        return bootstrapActiveTransparencyLogWitness(isolatedDb, {
+          fetchFn: wrapWorkersFetch(async (_url, init) => {
+            const simulatedCheckpoint = {
+              c2spNoteSignature: null,
+              issuedAt: "2026-05-29T00:01:00.000Z",
+              logId,
+              logKeyFingerprint: "f".repeat(64),
+              logRoot: RFC6962_EMPTY_TREE_HASH,
+              mapRoot: null,
+              signature: "sig",
+              treeSize: cronTreeSize,
+              version: 1,
+              witnessCosignatures: [],
+            } as const;
+            await isolatedDb
+              .update(transparencyLogs)
+              .set({
+                sequencedTreeSize: cronTreeSize,
+                signedCheckpoint: simulatedCheckpoint,
+                signedTreeSize: cronTreeSize,
+                witnessedAt: cronWitnessedAt,
+                witnessedCheckpoint: simulatedCheckpoint,
+                witnessedTreeSize: cronTreeSize,
+              })
+              .where(eq(transparencyLogs.logId, logId));
+            return respond(init);
+          }),
+          logId,
+          now: new Date(1_780_002_000 * 1000),
+          signingKey,
+          witnessPolicy,
+        });
+      };
+
+      expect(await runConcurrentCronRace(0, cosignRequest)).toEqual({
         logId,
         status: "already_witnessed",
         witnessedTreeSize: 0,
@@ -134,6 +151,21 @@ describe("bootstrapActiveTransparencyLogWitness", () => {
         .where(eq(transparencyLogs.logId, logId))
         .limit(1);
       expect(row?.witnessedAt?.getTime()).toBe(cronWitnessedAt.getTime());
+
+      expect(
+        await runConcurrentCronRace(
+          2,
+          () =>
+            new Response("2\n", {
+              headers: { "content-type": "text/x.tlog.size" },
+              status: 409,
+            }),
+        ),
+      ).toEqual({
+        logId,
+        status: "already_witnessed",
+        witnessedTreeSize: 2,
+      });
     });
   });
 });
