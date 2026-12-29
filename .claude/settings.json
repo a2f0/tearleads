@@ -69,6 +69,7 @@
       "Bash(bun run agent-tool pr cancel-runs *)",
       "Bash(bun run agent-tool pr threads reply *)",
       "Bash(bun run agent-tool pr threads resolve *)",
+      "Bash(bun run agent-tool issue open *)",
       "Bash(bun run agent-tool space --ensure *)",
       "Bash(bun run agent-tool repo cleanup *)",
       "Bash(bun run agent-tool checkVersions *)",
@@ -149,6 +150,7 @@
       "Bash(node_modules/.bin/agent-tool pr cancel-runs *)",
       "Bash(node_modules/.bin/agent-tool pr threads reply *)",
       "Bash(node_modules/.bin/agent-tool pr threads resolve *)",
+      "Bash(node_modules/.bin/agent-tool issue open *)",
       "Bash(node_modules/.bin/agent-tool space --ensure *)",
       "Bash(node_modules/.bin/agent-tool repo cleanup *)",
       "Bash(node_modules/.bin/agent-tool checkVersions *)",
@@ -229,6 +231,7 @@
       "Bash(agent-tool pr cancel-runs *)",
       "Bash(agent-tool pr threads reply *)",
       "Bash(agent-tool pr threads resolve *)",
+      "Bash(agent-tool issue open *)",
       "Bash(agent-tool space --ensure *)",
       "Bash(agent-tool repo cleanup *)",
       "Bash(agent-tool checkVersions *)",
@@ -241,6 +244,14 @@
       "Bash(agent-tool bun x cap *)",
       "Bash(agent-tool bun x commitlint *)",
       "Bash(agent-tool bun x tsc *)"
+    ],
+    "deny": [
+      "Bash(gh pr merge)",
+      "Bash(gh pr merge *)",
+      "Bash(npm publish)",
+      "Bash(npm publish *)",
+      "Bash(bun publish)",
+      "Bash(bun publish *)"
     ]
   }
 }

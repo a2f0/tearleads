@@ -5,7 +5,8 @@ the other slices in the coverage queue described in [batching.md](batching.md).
 
 API paths are under `packages/api/src` and client paths under
 `packages/client-sdk/src` unless a full path is shown. API tables are defined
-in `packages/api-shared/src/schema` and client tables in `data/sqlite/schema/`.
+in `packages/api-shared/src/schema` and client SQLite tables in
+`packages/core/crates/tearleads-client/src/schema/tables/`.
 Attach each slice's live PlanetScale leads and baseline rows when dispatching
 it.
 
@@ -18,8 +19,8 @@ it.
 | `api-listings-and-sync-reads` | `services/containers` listing and paging, document sync pull and pagination in `services/documents`, `workflows/organizations/readModel*`, principal history pages, data usage |
 | `api-background` | `workflows/blobs/gc`, `packages/api/scripts/blobGc.ts`, stage and session cleanup, retention and purge sweeps |
 | `api-indexes` | every API PostgreSQL index, collating the other API slices |
-| `client-sync-persistence` | `data/sync`, `data/documents`, `data/containers`, `data/blobs`, `workflows/container-contents`, `sync/`, the `local_intents` outbox |
-| `client-principal-and-keying` | `data/principals`, `data/persistence`, `data/keyingProjectionVerification`, principal history stages, nodes, evidence, and retention |
+| `client-sync-persistence` | `packages/core/crates/tearleads-client/src/{repos,schema,sync}`, `packages/core/crates/tearleads-engine/src/sync`, `packages/core/crates/tearleads-sqlite/src`, `data/sqlite`, `data/documents`, `data/blobs`, `workflows/container-contents`, the `local_intents` outbox |
+| `client-principal-and-keying` | `packages/core/crates/tearleads-client/src/{repos,schema,persistence,subsystems}`, `packages/core/crates/tearleads-engine/src/admin`, `data/principals`, principal history stages, nodes, evidence, and retention |
 | `client-indexes` | every client index and the schema ensure path, collating the other client slices |
 
 ## `api-auth-and-registration`
@@ -129,8 +130,8 @@ it.
   keying checkpoints and projection verification caches: statements per
   recovery, per page, and per retention pass, and how they scale with
   history length.
-- Retention passes that scan growing tables; existing plan tests in
-  `data/persistence/*Retention*.test.ts` show the expected shape.
+- Retention passes that scan growing tables; inspect repository queries under
+  `packages/core/crates/tearleads-client/src/repos/` with `EXPLAIN QUERY PLAN`.
 
 ## `client-indexes`
 

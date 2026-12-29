@@ -1,0 +1,4 @@
+interface:
+  display_name: "Capture Artifacts"
+  short_description: "Capture screenshots or videos once into the shared matrix-artifacts store"
+  default_prompt: "Use $capture-artifacts to check this repository's screenshots or videos and capture them into the shared store if stale."

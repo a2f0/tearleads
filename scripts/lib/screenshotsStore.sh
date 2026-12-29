@@ -42,7 +42,7 @@ process.stdout.write(report.artifacts);
 # MATRIX_ARTIFACTS_DIR) uses the shared captures instead of a local or empty
 # directory. A clone that already holds a .screenshots is left alone: choosing
 # between two captures is the skill's `link`. It never creates a store: CI and a
-# machine that never used one have none, and the take-screenshots skill's `link`
+# machine that never used one have none, and the capture-artifacts skill's `link`
 # or `capture` creates it on purpose. Outside a Git checkout, without the store,
 # or before the CLI is installed it does nothing, and it never fails its caller.
 screenshots_store_link() {
@@ -58,6 +58,6 @@ screenshots_store_link() {
   # Unlike status, link may ask GitHub for the namespace's current name, which
   # the owner file records; offline it falls back to the name in origin's URL.
   (cd "$1" && "$screenshots_store_agent_tool" screenshots link --apply) ||
-    echo "warning: could not link .screenshots to the shared screenshot store; run the take-screenshots skill's link" >&2
+    echo "warning: could not link .screenshots to the shared screenshot store; run the capture-artifacts skill's link" >&2
   return 0
 }

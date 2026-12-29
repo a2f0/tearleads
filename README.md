@@ -37,6 +37,7 @@ instead of a fresh hook install. The API keeps its data in memory by default;
 | Path | Contents |
 | --- | --- |
 | [`packages/app`](packages/app/README.md) | React application shell, mini-apps, and product UI |
+| [`packages/app-domain`](packages/app-domain/README.md) | React-free headless domain layer (document definitions, client projections, Continuity helpers, system containers) below `packages/app` |
 | [`packages/app-web`](packages/app-web/README.md) | Web app build and hosting |
 | [`packages/app-capacitor`](packages/app-capacitor/README.md) | iOS and Android app and store releases |
 | [`packages/app-electrobun`](packages/app-electrobun/README.md) | Desktop app and desktop releases |
@@ -52,6 +53,7 @@ instead of a fresh hook install. The API keeps its data in memory by default;
 | [`packages/diagnostics`](packages/diagnostics/README.md), [`packages/loro`](packages/loro/README.md) | Error diagnostics and Loro build support |
 | [`packages/bob-and-alice`](packages/bob-and-alice/README.md), [`packages/chaos-monkey`](packages/chaos-monkey/README.md), [`packages/test-utils`](packages/test-utils/README.md) | Multi-party keying scenarios, fault and restore scenarios, and shared test helpers |
 | [`packages/performance`](packages/performance/README.md) | SDK and database performance experiments |
+| [`packages/core`](packages/core/README.md) | Shared Rust core crates (WASM/native engine, crypto, keying, client SQLite schema and repositories) |
 | [`packages/core/crates/tearleads-cli`](packages/core/crates/tearleads-cli/README.md) | Standalone native Rust `tearleads` CLI (`bun run tearleads`), including KeePass (`.kdbx`), matrix-secrets, `.tbu` backup/restore, VFS (`fs`), and Continuity seeding |
 | [`formal`](formal/README.md) | Formal verification: TLA+ protocol models (`tla/`) and Lean 4 proofs (`lean/`) |
 | [`scripts`](scripts/README.md) | Repository scripts, grouped by purpose |

@@ -2,6 +2,13 @@
 
 Title: `<Scope> audit: <n> security/integrity findings (<k> High)`
 
+Draft the consolidated issue after the requested audit coverage and candidate
+verification are complete. Each earlier batch updates its local checkpoint,
+not a new issue. If the user explicitly requests an interim issue, prefix the
+title with `Partial` and identify pending coverage and unverified candidates.
+Only the coordinator may publish an issue or comment, under the authorization
+rules in `SKILL.md`; a slice auditor never publishes.
+
 Include an **Audit usage receipt** in the body using the shared
 [receipt template](../../../../docs/developer/audits/audit-usage-receipts.md#cutoff-and-public-template),
 including for zero findings or partial reports. Keep it in the body when
@@ -11,7 +18,9 @@ Write the rest of the body in this order:
 
 1. **Scope.** State the three invariants (A, B, and C data integrity), the
    parity definition, the exclusions, the no-brick rule, and the audited
-   revision. Pin every `file:line` reference to that revision.
+   revision. Pin every `file:line` reference to that revision. Include
+   completed, partial, pending, and blocked slices/models from the checkpoint;
+   do not present partial coverage or unrun checks as a completed clean audit.
    When coverage is partial (slices grouped, skipped, or not audited at full
    depth, or an interim `Partial` issue), add a coverage table with the
    columns `Slice`, `Covered`, and `Not covered at depth`: one row per

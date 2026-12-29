@@ -1,6 +1,6 @@
 ---
 name: optimize-tests
-description: Reduce Tearleads test and CI runtime by measuring the slowest tests, optimizing fixtures and waits, and deleting demonstrably redundant tests while preserving regression coverage. Start with API and client SDK unless timings or the requested scope point elsewhere. Use for test-suite optimization, not production performance audits or weakening CI gates.
+description: Reduce Tearleads test and CI runtime by measuring slowest tests, optimizing fixtures/waits, and removing redundant tests while preserving coverage. Not for production audits or weakening CI.
 ---
 
 # Optimize Tests
@@ -112,12 +112,12 @@ Read the test and its fixture helpers, not only the name or coverage percentage.
   (for example, delay the follow-up query) and log the state transitions. The
   cause may be a product bug the test correctly detected. Read the DOM in the
   same snapshot that satisfies a wait instead of querying it again afterward.
-- **Delete only with a coverage map.** For every removal or consolidated case,
-  name the surviving test and assertion that detects the same failure at the
-  same relevant boundary and layer. For obsolete behavior, cite the removed
-  contract or code. Similar names or overlapping line coverage are insufficient.
-  Keep distinct inputs/error outcomes in a parameterized test when they matter;
-  parameterization alone does not save runtime.
+- **Delete or consolidate tests per `deslopify-refactor`.** Follow
+  [deslopify-refactor](../deslopify-refactor/SKILL.md) and its
+  [coverage-parity rules](../deslopify-refactor/references/campaigns.md#coverage-parity-for-deleted-or-merged-tests)
+  for every deleted or merged case (case-to-surviving-test coverage map, lcov
+  line comparison, and guard-reversion negative control for consolidated
+  security assertions). Parameterization alone does not save runtime.
 - **Keep production semantics.** Do not lower crypto parameters, replace the
   verifier under test with a fake, drop backends, skip/quarantine tests, relax
   assertions/timeouts, weaken required checks, or hide work behind cache hits
@@ -135,12 +135,11 @@ record why. There is no deletion quota.
    differences, repeat paired runs and compare medians/ranges; avoid repeated
    full-suite baselines when targeted measurements answer the question. Record
    wall time, test/pass/skip/failure counts, and measured setup cost where useful.
-2. When changing a security regression's fixture or replacing/deleting its
-   test, perform a negative control: temporarily restore the relevant bug or
-   disable the exact guard in an isolated scratch checkout, and show that the
-   retained test fails for the intended assertion. Restore the source before
-   validation. A fixture rejected by an earlier guard does not prove the target
-   check. Check fresh state and order independence when introducing reuse.
+2. When changing a security regression's fixture or consolidating/deleting its
+   test, prove the guard still bites with a negative control per
+   `deslopify-refactor` (revert the guard, confirm failure for the intended
+   assertion, restore) and verify fresh state and order independence when
+   introducing fixture reuse.
 3. Run affected full package suites via
    `bun run agent:run --label api-tests -- bun run check:package @tearleads/api`
    and/or the equivalent `@tearleads/client-sdk` command. These bypass Turbo test

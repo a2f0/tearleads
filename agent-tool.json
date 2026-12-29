@@ -1,5 +1,8 @@
 {
   "schemaVersion": 1,
+  "skills": {
+    "profiles": ["core", "code", "web", "mobile", "media", "ci", "refactor"]
+  },
   "subject": {
     "maxLength": 50,
     "types": [

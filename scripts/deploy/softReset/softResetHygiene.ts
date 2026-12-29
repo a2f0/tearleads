@@ -10,7 +10,7 @@ export const RESET_SCRUB_TARGETS = [
   "OpenAPI & wire shims: temporary openApiCompatibilityErrors.ignore/openApiCustomCompatibility.ignore entries, rollout-only optional fields, and dual-version routes/validators.",
   "Dual readers/writers: legacy envelope, header, cursor, WS frame, rotation-baseline, or blob-stage fallback decoders across API and client-sdk (keep assertExactKeys refusal).",
   "Transitional schema paths: app host-table SqlTableSchema.migrate shims for pre-reset projections and nullable-for-rollout API columns (drop via new append-only migrations; never collapse shipped ledgers).",
-  "Backup, keyring & storage bridges: pre-current BACKUP_FORMAT_VERSION converters, stale securityAnchorBackupMerge.ts bridges (bump BACKUP_FORMAT_VERSION when retiring an older local-schema shape), legacy OPFS/IndexedDB/keyring key fallbacks, and old key-package aliases.",
+  "Backup, keyring & storage bridges: pre-current BACKUP_FORMAT_VERSION converters, stale backup column bridges or validators (bump BACKUP_FORMAT_VERSION when retiring an older local-schema shape), legacy OPFS/IndexedDB/keyring key fallbacks, and old key-package aliases.",
   "SDK, app & Worker flags: pass-through re-export shims, deprecated TearleadsOptions/public exports, and one-off rollout defines or env toggles.",
   "Deploy, CLI & release aliases: retired CLI/deploy flag aliases, obsolete desktop updater/manifest channel aliases, and leftover migration-backfill scripts.",
   "Legacy-acceptance fixtures: tests that assert converting or accepting retired formats (preserve negative tests proving strict refusal of obsolete shapes).",

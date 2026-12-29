@@ -141,6 +141,21 @@ test("a stale request cannot finish a newer one", () => {
   `await act(...)`.
 - **Dismissals name what they dismiss** (outside click, escape): otherwise the
   listener of the menu that just closed can close the menu that replaced it.
+- **Key effects on whole state identity, not `status` alone**: an effect keyed
+  only on `status` misses `loading(A) -> loading(B)` and never starts B; key on
+  both `status` and the request tag and test a replacement request.
+- **Keep derived booleans stable across intermediate states**: derive old
+  booleans (`const isLoading = state.status === "loading"`) to keep call sites
+  small, ensuring effects keyed on a derived boolean (such as `editing`) do not
+  refire across intermediate states (`reserving`). Keep event-tied side effects
+  (such as resuming audio on press) in the event handler, not in an effect.
+- **Check new guards against mid-render listeners**: a guard that acts only in
+  `ready` breaks a listener reacting to an event fired mid-render.
+- **Initial and mirrored props**: treat "initial" props (`initialEditing`) as
+  one-time requests on mount or when they turn true, not levels that re-apply on
+  unrelated input changes. Fold mirrored props the machine depends on
+  (`canWrite`) into state, synced by an effect declared before the request
+  effect.
 
 ### Placement and lint
 

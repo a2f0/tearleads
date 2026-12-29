@@ -258,8 +258,8 @@ bun run --filter=metrics test             # validate data, logic, and SEO output
 ## Cleanup passes
 
 A cleanup pass is a squash-merged `refactor`, `cleanup`, or `test` pull request
-whose description says `deslop` (a `deslopify-refactor` or `deslop-campaign`
-pass) or `greenfield` (a `greenfield-reset` scrub), such as
+whose description says `deslop` (a `deslopify-refactor` pass or multi-wave
+campaign) or `greenfield` (a `greenfield-reset` scrub), such as
 `refactor(app): deslop calendar helpers`, `test(api): deslop route fixtures`, or
 `cleanup: drop greenfield backup bridges`. Other types and wording are not
 recorded, so title passes that way; a `chore` subject never counts as one.

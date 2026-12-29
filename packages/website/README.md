@@ -215,12 +215,12 @@ publishes the newest capture. The pinned
 the website's `predev` and `prebuild` and the capture wrapper also create it in
 a clone or worktree that has no `.screenshots` yet, so a fresh clone never
 publishes an empty gallery. Where no store exists, as in CI, they create none.
-In a linked clone `agent-tool screenshots capture --apply` (the take-screenshots
-skill) runs `bun run screenshots` under the store's lock and records the capture
-in `.screenshots/capture.json`; a direct `bun run screenshots` there refuses to
-start. A clone that is not linked keeps a plain local `.screenshots` directory
-and captures directly. Builds never capture. From the repository root of an
-unlinked clone, capture and then build:
+In a linked clone `agent-tool screenshots capture --apply` (the
+`capture-artifacts` skill) runs `bun run screenshots` under the store's lock
+and records the capture in `.screenshots/capture.json`; a direct
+`bun run screenshots` there refuses to start. A clone that is not linked keeps
+a plain local `.screenshots` directory and captures directly. Builds never
+capture. From the repository root of an unlinked clone, capture and then build:
 
 ```sh
 bun install --frozen-lockfile

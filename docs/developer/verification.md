@@ -397,8 +397,7 @@ includes the ones marked *fast*.
   and ShellCheck inventory fixtures.
 - `bun run lint:doc-links` (*fast*): Markdown links, fragments, and linked code
   references, with `-- --fix` and `-- --external`; see
-  [documentation links](static-analysis.md#documentation-links) and the
-  `validate-docs` skill.
+  [documentation links](static-analysis.md#documentation-links).
 - `bun run lint:canonical-ordering` (*fast*): sorting that feeds hashes; see
   [canonical ordering](static-analysis.md#canonical-ordering).
 - `bun run lint:icon-buttons` (*fast*): app buttons that draw only an icon; see

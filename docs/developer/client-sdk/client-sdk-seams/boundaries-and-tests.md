@@ -108,8 +108,9 @@ Probe each new rule with a temporary violating import before relying on it.
 - Let the compiler drive renames, then rebuild the SDK
   (`bun run --filter='@tearleads/client-sdk' build`) and typecheck each
   dependent package directly with
-  `bunx tsc -p packages/<name>/tsconfig.json --noEmit`. An incremental
-  `tsc --build` can report success while a dependent still uses the old shape.
+  `bun run agent-tool bun x tsc -- -p packages/<name>/tsconfig.json --noEmit`.
+  An incremental `tsc --build` can report success while a dependent still uses
+  the old shape.
 - A renamed option on an exported function is a public API change even when no
   export name changes. Call it out in the pull request.
 - [Formal abstraction maps](../../../../formal/tla/README.md#abstraction-maps)
@@ -122,6 +123,46 @@ Probe each new rule with a temporary violating import before relying on it.
   run scenario tests by path.
 - When a refactor changes behavior, even only the keying, add a test that fails
   under the old behavior and confirm it fails before relying on it.
+
+## Isolation checklist
+
+Step-by-step sequence when extracting or untangling one SDK component:
+
+1. **Survey before cutting.** Record size/tests, list runtime collaborators,
+   runtime fields (`apiClient`, `infra.execSql`, timers, sync coordinator),
+   option-bag callbacks, and process-local state (`WeakMap`/`Map`/`Set` keys —
+   canonical executor
+   [`resolveCanonicalExecSql`](../../../../packages/client-sdk/src/data/sqlite/sqlExec.ts),
+   [`DomainScope`](../../../../packages/client-sdk/src/data/shared/domainScope.ts),
+   or other). Note every implementation (production, alternate, test fake): a
+   collaborator with only one implementation is a dependency, not yet a seam.
+2. **Cut a port (PR 1).** Declare the interface once (`…Reader`, `…Clock`),
+   replace inline signatures, lambdas, and `.bind` wrappers, let the compiler
+   find callers, rebuild the SDK, and run
+   `bun run agent-tool bun x tsc -- -p packages/<name>/tsconfig.json --noEmit`
+   on each dependent package.
+3. **Move state into a scoped singleton (PR 2).** Place one
+   `getOrCreate<Name>(scope)` backed by a private `WeakMap` in the lowest layer
+   that writes the state (`src/data/` for data writers), deleting old modules
+   rather than leaving wrappers. If the key changes, audit re-entrant queueing
+   for deadlocks and prove sharing and per-key ordering with a test that fails
+   under the old keying.
+4. **Compose a service and enforce the boundary (PR 3).** Put one class per
+   subsystem in `workflows/<name>` whose constructor takes lifetime-fixed
+   collaborators and whose methods take per-call inputs (keeping call-start
+   reads and pure verifiers/encoders as functions). Add rules in
+   [`dependencyCruiserClientSdkRules.ts`](../../../../scripts/architecture/dependencyCruiserClientSdkRules.ts),
+   probe each rule with a temporary violation, and register new paths in
+   [`scripts/architecture/subsystems.ts`](../../../../scripts/architecture/subsystems.ts).
+5. **Hold back and validate.** Do not wrap single-implementation dependencies,
+   replace trust-boundary fakes (`Bun.serve`) with in-memory adapters, merge
+   look-alike verifier paths with different provenance, or split out a new
+   workspace package without measured need (the SDK publishes to npm, so every
+   new workspace dependency must publish too). Validate with focused + full SDK
+   tests, SDK rebuild + affected API tests (`API_DATABASE=memory`, or
+   `API_DATABASE=postgres` + `DATABASE_URL` for `*.pg.test.ts`),
+   `bun run lint:architecture`, `bun run lint:source-shape -- --staged`,
+   `bun run lint:formal-maps`, and `bun run check:fast`.
 
 ## Tests behind ports
 
