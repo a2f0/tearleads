@@ -33,23 +33,12 @@ switch (command.kind) {
     );
     break;
   }
-  case "verify-env": {
-    const verified = verifyClientManifestMatchesApiEnv(
-      process.env[command.envVarName],
-      process.env,
-      {
-        genesisAnchor: command.genesisAnchor,
-        logId: command.logId,
-        tier: command.tier,
-      },
-    );
-    console.log(
-      `Verified transparency trust manifest for '${verified.logId}' (tier ${verified.tier}, key fingerprint ${verified.logKeyFingerprint.slice(0, 12)}..., quorum ${verified.requiredWitnesses}-of-${verified.witnessCount}, f=${verified.maxColludingFaults}, ${verified.orgShardCount} org shard(s)).`,
-    );
-    break;
-  }
+  case "verify-env":
   case "verify-file": {
-    const rawManifest = readFileSync(command.filePath, "utf8");
+    const rawManifest =
+      command.kind === "verify-env"
+        ? process.env[command.envVarName]
+        : readFileSync(command.filePath, "utf8");
     const verified = verifyClientManifestMatchesApiEnv(
       rawManifest,
       process.env,

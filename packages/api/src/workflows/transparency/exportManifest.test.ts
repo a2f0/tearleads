@@ -41,6 +41,7 @@ function createTierEnv(
       readonly mlDsaFillByte: number;
       readonly witnessByte: number;
     }[];
+    readonly requiredWitnessesOverride?: number;
     readonly reverseWitnesses?: boolean;
   },
 ): NodeJS.ProcessEnv {
@@ -65,7 +66,7 @@ function createTierEnv(
     {
       logId,
       maxColludingFaults: isProd ? 1 : 0,
-      requiredWitnesses: isProd ? 3 : 1,
+      requiredWitnesses: options?.requiredWitnessesOverride ?? (isProd ? 3 : 1),
       witnesses: orderedWitnesses.map((item) => ({
         submissionUrl: `https://${item.target.witnessId}`,
         vkey: item.vkey,
@@ -253,6 +254,7 @@ describe("transparency trust manifest derivation and verification", () => {
 
   test("verifyClientManifestMatchesApiEnv accepts reordered witnesses and valid org shards, and fails closed on every drift vector", () => {
     const shardLogId = "transparency.tearleads.com/v1/prod/shards/org-alpha";
+    const envPlainProd = createTierEnv("prod");
     const envWithShard = createTierEnv("prod", {
       extraShards: [
         {
@@ -263,9 +265,22 @@ describe("transparency trust manifest derivation and verification", () => {
         },
       ],
     });
-    const derivedGlobal = deriveTransparencyTrustManifestFromEnv(envWithShard, {
+    const derivedGlobal = deriveTransparencyTrustManifestFromEnv(envPlainProd, {
       tier: "prod",
     });
+    // Deriving without pinning an API-configured tier shard fails closed.
+    expect(() =>
+      deriveTransparencyTrustManifestFromEnv(envWithShard, { tier: "prod" }),
+    ).toThrow("not pinned in orgShards");
+    // Verifying a manifest that omits an API-configured tier shard fails closed.
+    expect(() =>
+      verifyClientManifestMatchesApiEnv(
+        derivedGlobal.manifestJson,
+        envWithShard,
+        { tier: "prod" },
+      ),
+    ).toThrow("not pinned in orgShards");
+
     const derivedWithShard = deriveTransparencyTrustManifestFromEnv(
       envWithShard,
       {
@@ -292,6 +307,28 @@ describe("transparency trust manifest derivation and verification", () => {
     );
     expect(verifiedWithShard.orgShardCount).toBe(1);
 
+    // Explicit maxColludingFaults drift test (M=4, N=4, f=1 vs client f=2).
+    const envStrictQuorum = createTierEnv("prod", {
+      requiredWitnessesOverride: 4,
+    });
+    const strictDerived = deriveTransparencyTrustManifestFromEnv(
+      envStrictQuorum,
+      { tier: "prod" },
+    );
+    expect(() =>
+      verifyClientManifestMatchesApiEnv(
+        canonicalManifestJson({
+          ...strictDerived.manifest,
+          globalLog: {
+            ...strictDerived.manifest.globalLog,
+            maxColludingFaults: 2,
+          },
+        }),
+        envStrictQuorum,
+        { tier: "prod" },
+      ),
+    ).toThrow("globalLog.maxColludingFaults mismatch");
+
     const base = derivedGlobal.manifest;
     const altWitness = createTestWitnessTarget("w5.alt.example/v1", 0xe5);
     const altKeyB64 = Buffer.from(altWitness.target.ed25519PublicKey).toString(
@@ -304,8 +341,8 @@ describe("transparency trust manifest derivation and verification", () => {
         ...base,
         globalLog: { ...base.globalLog, ...patch },
       });
-    const driftCases: readonly [string, string, string][] = [
-      ["blank manifest", "   ", "empty or unset"],
+    const driftCases: readonly [string, string, string, NodeJS.ProcessEnv][] = [
+      ["blank manifest", "   ", "empty or unset", envPlainProd],
       [
         "duplicate JSON key smuggling",
         derivedGlobal.manifestJson.replace(
@@ -313,16 +350,19 @@ describe("transparency trust manifest derivation and verification", () => {
           '"version":1,"version":1',
         ),
         "core validation",
+        envPlainProd,
       ],
       [
         "unknown top-level key",
         `${derivedGlobal.manifestJson.slice(0, -1)},"extra":1}`,
         "core validation",
+        envPlainProd,
       ],
       [
         "drifted globalLog.logId",
         withGlobalLog({ logId: "transparency.tearleads.com/v1/prod/other" }),
         "globalLog.logId mismatch",
+        envPlainProd,
       ],
       [
         "tampered ML-DSA-87 public key",
@@ -332,21 +372,25 @@ describe("transparency trust manifest derivation and verification", () => {
           ),
         }),
         "globalLog.logMlDsa87PublicKey",
+        envPlainProd,
       ],
       [
         "tampered C2SP Ed25519 public key",
         withGlobalLog({ c2spEd25519PublicKey: altKeyB64 }),
         "globalLog.c2spEd25519PublicKey",
+        envPlainProd,
       ],
       [
         "drifted requiredWitnesses",
         withGlobalLog({ requiredWitnesses: 4 }),
         "globalLog.requiredWitnesses mismatch",
+        envPlainProd,
       ],
       [
         "missing witness in client manifest (3-of-3 vs 3-of-4)",
         withGlobalLog({ witnesses: base.globalLog.witnesses.slice(0, 3) }),
         "globalLog.witnesses count mismatch",
+        envPlainProd,
       ],
       [
         "substituted witnessId in client manifest",
@@ -361,6 +405,7 @@ describe("transparency trust manifest derivation and verification", () => {
           ],
         }),
         "missing API-configured witness",
+        envPlainProd,
       ],
       [
         "swapped witness public key",
@@ -370,6 +415,7 @@ describe("transparency trust manifest derivation and verification", () => {
           ),
         }),
         "does not match API witness public key",
+        envPlainProd,
       ],
       [
         "tampered orgShard ML-DSA-87 public key",
@@ -385,6 +431,30 @@ describe("transparency trust manifest derivation and verification", () => {
           },
         }),
         "orgShards.org-alpha.logMlDsa87PublicKey",
+        envWithShard,
+      ],
+      [
+        "drifted orgShard genesisAnchor",
+        canonicalManifestJson({
+          ...manifestWithShard,
+          orgShards: {
+            "org-alpha": {
+              ...derivedShard,
+              genesisAnchor: {
+                logRoot: "c".repeat(64),
+                sourceCheckpoint: {
+                  breakGlassDr: false,
+                  logId: "transparency.tearleads.com/v1/prod",
+                  logRoot: "d".repeat(64),
+                  treeSize: 9,
+                },
+                treeSize: 9,
+              },
+            },
+          },
+        }),
+        "orgShards.org-alpha.genesisAnchor",
+        envWithShard,
       ],
       [
         "orgShard missing from API env",
@@ -398,13 +468,14 @@ describe("transparency trust manifest derivation and verification", () => {
           },
         }),
         "orgShards.org-unknown",
+        envWithShard,
       ],
     ];
 
-    for (const [name, mutated, expectedError] of driftCases) {
+    for (const [name, mutated, expectedError, targetEnv] of driftCases) {
       expect(
         () =>
-          verifyClientManifestMatchesApiEnv(mutated, envWithShard, {
+          verifyClientManifestMatchesApiEnv(mutated, targetEnv, {
             tier: "prod",
           }),
         name,

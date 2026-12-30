@@ -73,10 +73,12 @@ export interface DeriveTransparencyTrustManifestOptions {
   readonly tier: TransparencyManifestTier;
 }
 
-export type VerifyClientManifestOptions = Omit<
-  DeriveTransparencyTrustManifestOptions,
-  "orgShards"
->;
+export interface VerifyClientManifestOptions
+  extends Omit<DeriveTransparencyTrustManifestOptions, "orgShards"> {
+  readonly orgShardGenesisAnchors?:
+    | Readonly<Record<string, TransparencyManifestGenesisAnchor>>
+    | undefined;
+}
 
 export interface DerivedTransparencyTrustManifestResult {
   readonly c2spLogVkey: string;
@@ -227,12 +229,27 @@ function deriveConfiguredLogFromValidated(
   });
 }
 
+function assertNoUnpinnedTierShards(
+  validated: ReturnType<typeof validateTransparencyEnvConfig>,
+  tier: TransparencyManifestTier,
+  pinnedShardLogIds: ReadonlySet<string>,
+): void {
+  const shardPrefix = `transparency.tearleads.com/v1/${tier}/shards/`;
+  for (const logId of validated.witnessConfigs.keys()) {
+    if (logId.startsWith(shardPrefix) && !pinnedShardLogIds.has(logId)) {
+      throw new Error(
+        `API env configures org shard '${logId}' which is not pinned in orgShards`,
+      );
+    }
+  }
+}
+
 /**
  * Derives a canonical `TransparencyTrustManifest` JSON string directly from
  * API transparency worker environment variables (`TRANSPARENCY_ACTIVE_LOG_ID`,
  * `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`, `TRANSPARENCY_WITNESS_CONFIG_JSON`),
- * validates the output through Rust `@tearleads/core`, and zeroizes all secret
- * key buffers before returning.
+ * validates the output through Rust `@tearleads/core`, refuses silently
+ * omitting tier org shards configured in env, and zeroizes all secret buffers.
  */
 export function deriveTransparencyTrustManifestFromEnv(
   env: NodeJS.ProcessEnv,
@@ -253,7 +270,9 @@ export function deriveTransparencyTrustManifestFromEnv(
       );
 
     const orgShards: Record<string, TransparencyManifestTrustedLog> = {};
+    const pinnedShardLogIds = new Set<string>();
     for (const [orgId, shardSpec] of Object.entries(options.orgShards ?? {})) {
+      pinnedShardLogIds.add(shardSpec.logId);
       orgShards[orgId] = deriveConfiguredLogFromValidated(
         validated,
         shardSpec.logId,
@@ -261,6 +280,7 @@ export function deriveTransparencyTrustManifestFromEnv(
         shardSpec.genesisAnchor ?? GREENFIELD_GENESIS_ANCHOR,
       ).trustedLog;
     }
+    assertNoUnpinnedTierShards(validated, options.tier, pinnedShardLogIds);
 
     const manifest: TransparencyTrustManifest = {
       globalLog: trustedLog,
@@ -293,13 +313,11 @@ function readWitnessMap(
   label: string,
 ): ReadonlyMap<string, TransparencyManifestWitness> {
   const result = new Map<string, TransparencyManifestWitness>();
-  for (const witness of witnesses) {
-    if (result.has(witness.witnessId)) {
-      throw new Error(
-        `${label} contains duplicate witness '${witness.witnessId}'`,
-      );
+  for (const w of witnesses) {
+    if (result.has(w.witnessId)) {
+      throw new Error(`${label} contains duplicate witness '${w.witnessId}'`);
     }
-    result.set(witness.witnessId, witness);
+    result.set(w.witnessId, w);
   }
   return result;
 }
@@ -368,9 +386,8 @@ function assertTrustedLogMatches(
   actual: TransparencyManifestTrustedLog,
   expected: TransparencyManifestTrustedLog,
   label: string,
-  checkGenesisAnchor: boolean,
 ): void {
-  const fieldChecks: readonly [unknown, unknown, string][] = [
+  const checks: readonly [unknown, unknown, string][] = [
     [
       actual.logId,
       expected.logId,
@@ -397,36 +414,21 @@ function assertTrustedLogMatches(
       `${label}.maxColludingFaults mismatch: client manifest has ${actual.maxColludingFaults}, API env has ${expected.maxColludingFaults}`,
     ],
   ];
-  for (const [actualValue, expectedValue, errorMessage] of fieldChecks) {
-    if (actualValue !== expectedValue) {
-      throw new Error(errorMessage);
-    }
+  for (const [got, want, msg] of checks) {
+    if (got !== want) throw new Error(msg);
   }
   assertWitnessListMatches(actual.witnesses, expected.witnesses, label);
-  if (checkGenesisAnchor) {
-    assertGenesisAnchorMatches(
-      actual.genesisAnchor,
-      expected.genesisAnchor,
-      label,
-    );
-  }
-}
-
-function parseValidatedManifestObject(
-  manifestJson: string,
-): TransparencyTrustManifest {
-  const parsed: unknown = JSON.parse(manifestJson);
-  if (!isPlainObject(parsed)) {
-    throw new Error("Validated transparency trust manifest is not an object");
-  }
-  return parsed as unknown as TransparencyTrustManifest;
+  assertGenesisAnchorMatches(
+    actual.genesisAnchor,
+    expected.genesisAnchor,
+    label,
+  );
 }
 
 /**
- * Verifies that a client `TransparencyTrustManifest` JSON string passes Rust
- * `@tearleads/core` validation for `options.tier` AND matches the API worker's
- * configured active log, derived ML-DSA-87 / C2SP Ed25519 public keys, witness
- * policy, quorum parameters, genesis anchor, and any configured org shards.
+ * Verifies a client `TransparencyTrustManifest` JSON string against Rust
+ * `@tearleads/core` and API transparency worker env (active log, derived keys,
+ * witness quorum, genesis anchors, and all tier org shards).
  */
 export function verifyClientManifestMatchesApiEnv(
   clientManifestJson: string | undefined,
@@ -438,7 +440,11 @@ export function verifyClientManifestMatchesApiEnv(
     throw new Error("Client transparency trust manifest is empty or unset");
   }
   validateManifestWithCore(trimmed, options.tier);
-  const clientManifest = parseValidatedManifestObject(trimmed);
+  const parsed: unknown = JSON.parse(trimmed);
+  if (!isPlainObject(parsed)) {
+    throw new Error("Validated transparency trust manifest is not an object");
+  }
+  const clientManifest = parsed as unknown as TransparencyTrustManifest;
 
   const validated = validateTransparencyEnvConfig(env);
   try {
@@ -456,24 +462,27 @@ export function verifyClientManifestMatchesApiEnv(
       clientManifest.globalLog,
       expectedGlobal.trustedLog,
       "globalLog",
-      true,
     );
 
     const shardEntries = Object.entries(clientManifest.orgShards);
+    const pinnedShardLogIds = new Set<string>();
     for (const [orgId, clientShard] of shardEntries) {
+      pinnedShardLogIds.add(clientShard.logId);
+      const expectedShardAnchor =
+        options.orgShardGenesisAnchors?.[orgId] ?? GREENFIELD_GENESIS_ANCHOR;
       const expectedShard = deriveConfiguredLogFromValidated(
         validated,
         clientShard.logId,
         `orgShards.${orgId} log`,
-        clientShard.genesisAnchor,
+        expectedShardAnchor,
       );
       assertTrustedLogMatches(
         clientShard,
         expectedShard.trustedLog,
         `orgShards.${orgId}`,
-        false,
       );
     }
+    assertNoUnpinnedTierShards(validated, options.tier, pinnedShardLogIds);
 
     return {
       logId: targetLogId,
