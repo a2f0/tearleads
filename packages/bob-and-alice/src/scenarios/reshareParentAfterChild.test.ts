@@ -75,12 +75,14 @@ for (const order of ["inside-then-deeper", "deeper-then-inside"] as const) {
     // name read waits out any 403 backoff from the revoke gap (see #4384). In
     // `deeper-then-inside`, Carol syncs while Inside is revoked so restoring
     // Inside clears `meta:inside` immediately; in `inside-then-deeper`, Inside
-    // is re-shared before any listing runs.
-    const mayWaitMeta = (lane: string) =>
-      lane.startsWith(`meta:${deeper.id}:`) ||
-      (order === "inside-then-deeper" && lane.startsWith(`meta:${inside.id}:`));
+    // may be re-shared before a listing runs.
+    const mayWaitMeta = (lane: string, message: string) =>
+      message.startsWith("HTTP 403") &&
+      (lane.startsWith(`meta:${deeper.id}:`) ||
+        (order === "inside-then-deeper" &&
+          lane.startsWith(`meta:${inside.id}:`)));
     const failed = Object.entries(status.status.lastLaneErrors ?? {}).filter(
-      ([lane]) => !mayWaitMeta(lane),
+      ([lane, message]) => !mayWaitMeta(lane, message),
     );
     expect(failed).toEqual([]);
 
