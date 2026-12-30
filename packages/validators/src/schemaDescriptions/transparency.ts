@@ -220,7 +220,7 @@ describeSchema(
     currentCheckpoint:
       "Latest ML-DSA-87 log-signed checkpoint covering every included leaf in this bundle.",
     inclusions:
-      "Deduplicated RFC 9162 inclusion proofs for up to 1,024 prioritized leaves in this response. On large batches exceeding 1,024 leaves (such as full staged carried-rekey rotations or wide writer-projection batches), primary heads/purge/DEK leaves are always included first and clients may verify any remaining manifest leaves against the same verified `currentCheckpoint` via `GET /transparency/logs/{logId}/proofs/inclusion`.",
+      "Deduplicated RFC 9162 inclusion proofs for up to 1,024 prioritized leaves in this response. On large batches exceeding 1,024 leaves (such as full staged carried-rekey rotations, wide writer-projection or document-pull batches, deep purge histories, or wide attachment listings), primary purge/DEK/binding/head leaves are always included first and clients must verify any remaining leaves (policy heads, historical policy references, historical or carried manifests, or overflow DEK/attachment leaves) against the same verified `currentCheckpoint` via `GET /transparency/logs/{logId}/proofs/inclusion` before accepting them (resolving overflow `prevHash`/canonical leaves for historical DEK epochs via `GET /documents/{documentId}/dek-log` or `GET /transparency/logs/{logId}/entries`, and for replaced/re-bound attachment slots via `GET /transparency/logs/{logId}/entries`).",
     logId: "Authoritative canonical transparency log identifier.",
     witnessConsistencyProof:
       "RFC 9162 consistency proof binding `witnessedCheckpoint` to `currentCheckpoint`.",

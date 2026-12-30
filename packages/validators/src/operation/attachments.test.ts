@@ -141,7 +141,7 @@ test("attachment OpenAPI documents shared inputs and responses", () => {
   ]);
   expect(
     detach.parameters.map((parameter) => Reflect.get(parameter, "name")),
-  ).toEqual(["blobId", "bindingId"]);
+  ).toEqual(["blobId", "bindingId", "x-tearleads-known-checkpoints"]);
   expect(list.operationId).toBe("documents.attachments.list");
   expect(list.parameters[0]).toMatchObject({ name: "documentId" });
   expect(list.security).toEqual([{ bearerAuth: [] }]);

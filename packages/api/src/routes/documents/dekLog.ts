@@ -15,9 +15,14 @@ import {
 } from "../../services/documents/dekLog";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { isCanonicalLowercaseUuid } from "../../utils/postgresSql";
+import { headersValidator } from "../../validators/headers";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { respondToStatusError } from "../errorResponse";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 
 interface DocumentDekLogRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
@@ -34,6 +39,7 @@ export function createDocumentDekLogRoute({
     getDocumentDekLogOperation.method,
     operationRoutePath(getDocumentDekLogOperation),
     requireAuth,
+    headersValidator(getDocumentDekLogOperation.headers),
     pathParamsValidator(
       getDocumentDekLogOperation.params,
       "Invalid documentId",
@@ -53,10 +59,15 @@ export function createDocumentDekLogRoute({
             afterKeyEpoch: Number(afterKeyEpoch ?? 0),
             documentId,
             keyringForEpoch: Number(keyringForEpoch ?? 0),
+            knownCheckpoints: readKnownTransparencyCheckpoints(
+              c.req.valid("header"),
+            ),
             userId: session.userId,
           }),
         );
       } catch (error) {
+        const proofError = respondToTransparencyProofError(c, error);
+        if (proofError) return proofError;
         return respondToStatusError(c, error, DocumentWriterProjectionError, {
           code: DOCUMENT_NOT_FOUND_ERROR_CODE,
           status: 404,

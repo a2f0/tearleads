@@ -79,7 +79,7 @@ fn is_accepted(device: &mut Device, note: &Note) -> Value {
         let id = folder["containerId"].as_str().unwrap().to_owned();
         device.lane.prime_verified_container_projection(id, folder);
     }
-    let takes = |_: &HttpRequest| status_resp(200, &json!([]));
+    let takes = |_: &HttpRequest| status_resp(200, &json!({ "attachments": [] }));
     assert!(send_move(device, note, takes));
     let own = device.lane.cached_verified_doc_projection(&note.id);
     own.unwrap().clone()

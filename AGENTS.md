@@ -78,14 +78,25 @@ migrations (unless generating a migration), or `generated/` (regenerate per
   Users run production deploys; never deploy production without explicit
   authorization.
 - **Downward baseline ratchet.** Keep files under 500 lines / 20 KB (40 KB for
-  Markdown; `scripts/checks/lintSourceShape.ts`). Do not grow over-limit files
-  incidentally, avoid casual suppressions or new `export *` barrels, and lower
-  budgets in `scripts/checks/sourceShapeBaseline.json` in the same commit when
-  an over-limit file shrinks. Record duplication drops or justified rises via
-  `bun run lint:duplication -- --apply`
+  Markdown, 25 KB for production `.rs`, 800 lines / 36 KB for Rust test and
+  fixture files; `scripts/checks/lintSourceShape.ts`). Do not grow over-limit
+  files incidentally, avoid casual suppressions (including Rust
+  `clippy::too_many_arguments`) or new `export *` barrels, and lower budgets in
+  `scripts/checks/sourceShapeBaseline.json` in the same commit when an
+  over-limit file shrinks or a suppression is removed. Record duplication drops
+  or justified rises via `bun run lint:duplication -- --apply`
   (`scripts/checks/duplicationBaseline.json`); whenever a recording lowers any
   entry, verify the branch merged with fresh `main` before merging per the
   [duplication ratchet](docs/developer/static-analysis.md#duplication-ratchet).
+- **Rust core conventions.** Follow
+  [Rust maintainability conventions](docs/developer/rust-standards.md#6-maintainability-conventions):
+  group Rust modules into single-word feature folders with sibling tests, use
+  zero-cost `Verified*` wrappers and concrete non-generic ID/hash newtypes over
+  raw `&Value`/`&str` at trust boundaries without `serde::Deserialize` bloat,
+  prefer context structs over `too_many_arguments`, default to `pub(crate)` in
+  `tearleads-engine`/`tearleads-runtime` so `dead_code` catches unwired code,
+  and test `tearleads-runtime` through Protobuf dispatch. In docs, omit
+  volatile crate/table/line counts and track open audit items in GitHub issues.
 - **Canonical ordering.** In `packages/crypto/src` and
   `packages/client-sdk/src/data`, never call bare `localeCompare` or
   `Intl.Collator`; use `compareCanonicalStrings`

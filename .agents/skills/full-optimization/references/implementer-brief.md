@@ -82,8 +82,9 @@ branch; you never push, open a PR, or touch GitHub state.
    (`bun run generate:database-reference` after any schema or schema-comment
    edit), and regenerate OpenAPI through the repository's script. New source
    files under API, SDK, or app are registered in
-   `scripts/architecture/subsystems.ts`. Files stay under 500 lines / 20 KB
-   (`bun run lint:source-shape -- --staged`).
+   `scripts/architecture/subsystems.ts`. Files stay within `lint:source-shape`
+   budgets (500 lines / 20 KB default, 25 KB for production `.rs`, 800 lines /
+   36 KB for Rust tests; `bun run lint:source-shape -- --staged`).
 8. **State machines** are explicit (see AGENTS.md) when you add or change one.
 
 ## Validation before you report

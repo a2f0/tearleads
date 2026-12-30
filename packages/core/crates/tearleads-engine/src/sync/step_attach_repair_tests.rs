@@ -210,7 +210,7 @@ pub(super) fn run_repair_pass(
 pub(super) fn broken_listing() -> HttpResponse {
     status_resp(
         200,
-        &json!([dummy_summary("slot-1", BROKEN_BINDING, BROKEN_BLOB, true)]),
+        &json!({ "attachments": [dummy_summary("slot-1", BROKEN_BINDING, BROKEN_BLOB, true)] }),
     )
 }
 
@@ -291,7 +291,7 @@ fn transient_503_on_part_put_keeps_repair_retryable_and_completes_next_pass() {
     // A buggy API still reporting the same broken binding is skipped in this session.
     let stale_listing = status_resp(
         200,
-        &json!([dummy_summary("slot-1", BROKEN_BINDING, new_blob, true)]),
+        &json!({ "attachments": [dummy_summary("slot-1", BROKEN_BINDING, new_blob, true)] }),
     );
     let pass3 = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
         req.url
@@ -316,7 +316,7 @@ fn uncoded_409_bind_verifies_relist_before_absorbing_or_failing() {
             } else {
                 status_resp(
                     200,
-                    &json!([dummy_summary("slot-1", OTHER_BINDING, OTHER_BLOB, false)]),
+                    &json!({ "attachments": [dummy_summary("slot-1", OTHER_BINDING, OTHER_BLOB, false)] }),
                 )
             });
         }
@@ -401,7 +401,7 @@ fn corrupt_file_pending_upload_and_already_replaced_binding_skip_repair_upload()
             } else {
                 status_resp(
                     200,
-                    &json!([dummy_summary("slot-1", OTHER_BINDING, OTHER_BLOB, false)]),
+                    &json!({ "attachments": [dummy_summary("slot-1", OTHER_BINDING, OTHER_BLOB, false)] }),
                 )
             });
         }

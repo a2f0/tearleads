@@ -20,18 +20,22 @@ testApiClient(
         requests += 1;
         return unavailable
           ? new HttpResponse(null, { status: 503 })
-          : HttpResponse.json(bindings);
+          : HttpResponse.json({ attachments: bindings });
       }),
     );
     const client = new ApiClient(apiBaseUrl);
-    expect(await client.listDocumentAttachments("document-1")).toEqual([]);
+    expect(await client.listDocumentAttachments("document-1")).toEqual({
+      attachments: [],
+    });
 
     bindings = [binding];
-    expect(await client.listDocumentAttachments("document-1")).toEqual([]);
+    expect(await client.listDocumentAttachments("document-1")).toEqual({
+      attachments: [],
+    });
     expect(requests).toBe(1);
     expect(
       await client.listDocumentAttachments("document-1", { refresh: true }),
-    ).toEqual([binding]);
+    ).toEqual({ attachments: [binding] });
 
     unavailable = true;
     expect(
@@ -39,7 +43,9 @@ testApiClient(
     ).toBeNull();
     unavailable = false;
     bindings = [];
-    expect(await client.listDocumentAttachments("document-1")).toEqual([]);
+    expect(await client.listDocumentAttachments("document-1")).toEqual({
+      attachments: [],
+    });
     expect(requests).toBe(4);
   },
 );

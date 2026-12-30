@@ -105,7 +105,7 @@ fn link_of_bob(
         } else if req.url.ends_with("/containers/writer-projections/query") {
             encode_container_query_response(&[folder])
         } else {
-            json_resp(200, &json!([]))
+            json_resp(200, &json!({ "attachments": [] }))
         }
     };
     let held = &mut HeldProjectionCitations::default();

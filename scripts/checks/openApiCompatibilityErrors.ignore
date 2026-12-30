@@ -1,5 +1,8 @@
-# Issue #3771: Gate 3 Slice 6a adds optional `transparencyProof` to the
-# strict-object writer-projection query responses. Remove this file as soon as
-# main contains the updated contract.
-POST /containers/writer-projections/query added the optional property `transparencyProof` to the response with the `200` status
-POST /documents/writer-projections/query added the optional property `transparencyProof` to the response with the `200` status
+# Issue #3771: Gate 3 Slice 6b adds optional `transparencyProof` to the
+# strict-object `POST /documents/pulls/query` response and performs the
+# greenfield `{ attachments, transparencyProof? }` object-wrapper cutover on
+# both document attachment list responses. Remove this file immediately after
+# Slice 6b merges to main.
+POST /documents/pulls/query added the optional property `transparencyProof` to the response with the `200` status
+GET /documents/{documentId}/attachments the response's body `type` changed from `array<object>` to `object` for status `200`
+GET /documents/{documentId}/attachments/recoverable the response's body `type` changed from `array<object>` to `object` for status `200`

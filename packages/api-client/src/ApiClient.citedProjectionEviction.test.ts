@@ -116,7 +116,7 @@ testApiClient(
         `${apiBaseUrl}/documents/:documentId/attachments`,
         ({ params: { documentId } }) => {
           listed.push(String(documentId));
-          return HttpResponse.json([]);
+          return HttpResponse.json({ attachments: [] });
         },
       ),
     );

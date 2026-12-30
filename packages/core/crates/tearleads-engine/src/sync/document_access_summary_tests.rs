@@ -120,7 +120,7 @@ fn read_only_member_with_unreadable_colinked_folder_succeeds_with_null_doc_targe
         if req.url.ends_with("/documents/writer-projections/query") {
             doc_resp.clone()
         } else {
-            ok_json(&json!([]))
+            ok_json(&json!({ "attachments": [] }))
         }
     })
     .unwrap();
@@ -201,7 +201,7 @@ fn refetches_once_on_torn_kek_targets_and_refuses_without_incident_if_persistent
                 fresh_resp.clone()
             }
         } else {
-            ok_json(&json!([]))
+            ok_json(&json!({ "attachments": [] }))
         }
     })
     .unwrap();

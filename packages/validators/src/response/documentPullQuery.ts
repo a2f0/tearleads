@@ -15,6 +15,7 @@ import { DocumentSyncResponseSchema } from "./documentSyncSchema";
 import { ErrorResponseSchema } from "./error";
 import { PaymentRequiredErrorResponseSchema } from "./organizationBilling";
 import { OrganizationTwoFactorRequiredResponseSchema } from "./organizationTwoFactor";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 export const DocumentPullBatchFailureSchema = z.union([
   z.strictObject({
@@ -70,6 +71,7 @@ const QueryDocumentPullsResponseViewSchema = z.strictObject({
     DocumentPullBatchResultItemSchema,
     MAX_DOCUMENT_PULL_BATCH_ITEMS,
   ),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export const QueryDocumentPullsResponseSchema =

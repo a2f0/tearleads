@@ -342,7 +342,7 @@ fn seed_held_hint_repair_note(host: &NativeCallbackHost, state: &WasmEngineState
 }
 
 fn broken_listing_json() -> serde_json::Value {
-    json!([{
+    json!({ "attachments": [{
         "bindingId": "bind-broken-1",
         "blobId": "55555555-5555-4555-8555-555555555501",
         "slotId": "slot-1",
@@ -354,7 +354,7 @@ fn broken_listing_json() -> serde_json::Value {
         "writeAuthorization": { "blobKeyTargetHash": "d".repeat(64) },
         "contentKeyBundle": { "contentKeyEpoch": 1 },
         "bytesMissing": true,
-    }])
+    }] })
 }
 
 #[test]

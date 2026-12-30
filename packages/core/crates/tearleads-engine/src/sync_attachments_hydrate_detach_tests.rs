@@ -283,7 +283,7 @@ fn removed_slot_detach_handles_settled_stale_retry_and_document_changed_refusal(
     let doc_manifest = "a".repeat(64);
     let ctr_mh = "b".repeat(64);
 
-    let list_json = json!([{
+    let list_json = json!({ "attachments": [{
         "bindingId": "bind-det-1",
         "blobId": "55555555-5555-4555-8555-555555555555",
         "slotId": "slot-live",
@@ -305,7 +305,7 @@ fn removed_slot_detach_handles_settled_stale_retry_and_document_changed_refusal(
         "blobKekTargets": { "blobKeyTargetHash": "1".repeat(64), "targets": [] },
         "writeAuthorization": { "blobKeyTargetHash": "1".repeat(64) },
         "contentKeyBundle": { "contentKeyEpoch": 1, "targets": [] },
-    }]);
+    }] });
 
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &list_json),
@@ -420,7 +420,7 @@ fn removed_slot_detach_skips_already_refused_slot_without_reposting() {
     let doc_mh = "a".repeat(64);
     let mut http = ScriptedHttp::new(vec![json_resp(
         200,
-        &json!([{
+        &json!({ "attachments": [{
             "bindingId": "bind-refused-1",
             "blobId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
             "slotId": "slot-refused",
@@ -431,7 +431,7 @@ fn removed_slot_detach_skips_already_refused_slot_without_reposting() {
             "blobKekTargets": { "blobKeyTargetHash": "1".repeat(64), "targets": [] },
             "writeAuthorization": { "blobKeyTargetHash": "1".repeat(64) },
             "contentKeyBundle": { "contentKeyEpoch": 1, "targets": [] },
-        }]),
+        }] }),
     )]);
     let mut client = authed_client(&mut http, &clock);
     let mut states = tearleads_core::canonical::StringMap::new();

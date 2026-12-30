@@ -328,7 +328,7 @@ impl Server {
             return json_resp(200, &json!({ "deletedAt": NOW }));
         }
         if req.url.ends_with("/attachments") {
-            return json_resp(200, &json!([]));
+            return json_resp(200, &json!({ "attachments": [] }));
         }
         if req.url.ends_with("/attachment-bindings") {
             if let Some((next, code)) = self.next_document.borrow_mut().take() {

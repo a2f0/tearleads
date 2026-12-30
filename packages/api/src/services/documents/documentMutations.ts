@@ -1,3 +1,4 @@
+import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
 import {
   type CreateDocumentInput,
   type DocumentCreateWorkflowResult,
@@ -17,6 +18,10 @@ import {
 } from "../../workflows/documents/mutations";
 import { createDatabaseWorkflowService } from "../databaseWorkflowService";
 import type { ApiServiceRuntime } from "../runtime";
+import {
+  resolveDocumentPullBatchWithIsolation,
+  resolveDocumentPurgeTransparencyProof,
+} from "../transparency/documentProofAttachment";
 
 export {
   buildDocumentSyncErrorBody,
@@ -45,15 +50,22 @@ export function syncDocument(
   );
 }
 
-export function queryDocumentPulls(
+export async function queryDocumentPulls(
   runtime: ApiServiceRuntime,
-  input: QueryDocumentPullsInput,
+  input: QueryDocumentPullsInput & {
+    readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
+  },
 ): Promise<Awaited<ReturnType<typeof runQueryDocumentPullsWorkflow>>> {
-  return runQueryDocumentPullsWorkflow(
+  const { knownCheckpoints, ...workflowInput } = input;
+  const response = await runQueryDocumentPullsWorkflow(
     runtime.db,
-    input,
+    workflowInput,
     runtime.documentSyncCursorHmacKey,
   );
+  return resolveDocumentPullBatchWithIsolation(runtime, {
+    knownCheckpoints,
+    response,
+  });
 }
 
 export async function purgeDocument(
@@ -81,13 +93,26 @@ export async function purgeDocument(
   return result;
 }
 
-export function getDocumentPurgeProof(
+export async function getDocumentPurgeProof(
   runtime: ApiServiceRuntime,
   input: {
     readonly documentCheckpointManifestHash?: string | undefined;
     readonly documentId: string;
+    readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
     readonly userId: string;
   },
 ): Promise<Awaited<ReturnType<typeof runDocumentPurgeProofWorkflow>>> {
-  return runDocumentPurgeProofWorkflow(runtime.db, input);
+  const { knownCheckpoints, ...workflowInput } = input;
+  const response = await runDocumentPurgeProofWorkflow(
+    runtime.db,
+    workflowInput,
+  );
+  const transparencyProof = await resolveDocumentPurgeTransparencyProof(
+    runtime,
+    response,
+    { knownCheckpoints },
+  );
+  return transparencyProof === undefined
+    ? response
+    : { ...response, transparencyProof };
 }
