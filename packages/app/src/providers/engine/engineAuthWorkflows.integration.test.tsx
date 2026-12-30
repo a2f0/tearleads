@@ -410,12 +410,13 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     ).toEqual(["NEW-1"]);
     expect(
       (
-        await disableEngineTwoFactor(harness.client, {
+        await disableEngineTwoFactor(harness.client, tearleads, {
           code: "123456",
           method: "totp",
         })
       ).enabled,
     ).toBe(false);
+    expect(tearleads.session.snapshot.twoFactorDeviceToken).toBeNull();
 
     const sessions = await listEngineSessions(harness.client);
     expect(sessions.map((s) => s.id)).toEqual(["sess-1"]);

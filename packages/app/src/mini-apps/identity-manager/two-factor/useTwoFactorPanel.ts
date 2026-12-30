@@ -110,7 +110,11 @@ function buildTwoFactorPanelActions(input: {
     disable: (answer: TwoFactorAnswer) =>
       run("disable", async () => {
         await codes.turnOff(() =>
-          disableEngineTwoFactor(requireEngineClient(engineClient), answer),
+          disableEngineTwoFactor(
+            requireEngineClient(engineClient),
+            tearleads,
+            answer,
+          ),
         );
         return { type: "disabled" };
       }),
