@@ -25,7 +25,6 @@ export type LoroHostLifetimeState =
   | {
       readonly status: "crashed";
       readonly lifetimeId: string;
-      readonly hiddenAtCrash: boolean;
     };
 
 export type LoroHostLifetimeEvent =
@@ -112,7 +111,6 @@ export function transitionLoroHostLifetime(
       return {
         effects: [{ type: "DETACH_LISTENERS" }],
         state: {
-          hiddenAtCrash: state.hidden,
           lifetimeId: state.lifetimeId,
           status: "crashed",
         },

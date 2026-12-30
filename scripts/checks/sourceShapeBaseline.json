@@ -516,7 +516,7 @@
       "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_loro_isolation.rs": {
-      "rustTooManyArguments": 5
+      "rustTooManyArguments": 4
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_pull_settle.rs": {
       "rustTooManyArguments": 1

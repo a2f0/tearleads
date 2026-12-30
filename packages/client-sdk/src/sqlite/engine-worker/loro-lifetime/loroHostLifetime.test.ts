@@ -140,7 +140,6 @@ describe("transitionLoroHostLifetime", () => {
       type: "CRASHED",
     });
     expect(crashed.state).toEqual({
-      hiddenAtCrash: false,
       lifetimeId: "life-1",
       status: "crashed",
     });

@@ -84,7 +84,7 @@ export interface CreateCoLocatedRustEngineCoordinatorOptions
   ) => CoLocatedRustBroadcastChannel;
   readonly onStateChange?: (state: EngineWorkerLeaderState) => void;
   readonly onLeaderChange?: (event: CoLocatedRustLeaderChangeEvent) => void;
-  /** Optional storage/visibility overrides for host Loro clean-exit marker tracking. */
+  /** Optional storage/visibility overrides for host Loro positive visibility marker tracking. */
   readonly loroLifetime?: LoroHostLifetimeEnvOptions;
 }
 

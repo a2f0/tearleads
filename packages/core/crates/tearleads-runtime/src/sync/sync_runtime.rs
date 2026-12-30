@@ -154,7 +154,7 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) hinted_user_key_epochs: StringMap<u32>,
     /// Active foreground parallel `loadPolicyHistoryPage` workflows keyed by `workflow_id`.
     pub(crate) parallel_policy_reads: BTreeMap<u64, ParallelPolicyReadWorkflow>,
-    /// Host-supplied Loro crash-window policy, stable lifetime ID, and ended markers.
+    /// Host-supplied Loro crash-window policy, stable lifetime ID, and confirmed-visible lifetimes.
     pub(crate) loro_lifetime: SyncLoroLifetimeHostConfig,
 }
 

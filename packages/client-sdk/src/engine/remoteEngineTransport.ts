@@ -74,7 +74,7 @@ export interface CreateRemoteEngineTransportOptions {
   readonly deleteDatabase?: (() => Promise<void> | void) | undefined;
   /** Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`, `seedLocalSyncRefusals`). Defaults to `false`. */
   readonly allowLocalSeeding?: boolean | undefined;
-  /** Optional host clean-exit marker config enabling `LoroWindowPolicy::CountVisibleDeaths`. */
+  /** Optional host positive visibility marker config enabling `LoroWindowPolicy::CountVisibleDeaths`. */
   readonly loroLifetime?: RemoteEngineLoroLifetimeOptions | undefined;
 }
 
