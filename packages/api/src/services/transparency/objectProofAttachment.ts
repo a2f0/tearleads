@@ -169,25 +169,36 @@ export async function resolveContainerManifestTransparencyProof(
 
 function collectOrderedPolicyRefs(
   byOrg: Readonly<Record<string, ProjectionPolicyEvidenceWireResponse>>,
-): PrincipalPolicyTransparencyRef[] {
-  const dedup = new Map<string, PrincipalPolicyTransparencyRef>();
-  const add = (ref: PrincipalPolicyTransparencyRef) => {
-    dedup.set(`${ref.principalType}:${ref.principalId}:${ref.stateHash}`, ref);
+): {
+  readonly historicalPolicyRefs: PrincipalPolicyTransparencyRef[];
+  readonly primaryPolicyRefs: PrincipalPolicyTransparencyRef[];
+} {
+  const seen = new Set<string>();
+  const primaryPolicyRefs: PrincipalPolicyTransparencyRef[] = [];
+  const historicalPolicyRefs: PrincipalPolicyTransparencyRef[] = [];
+  const add = (
+    target: PrincipalPolicyTransparencyRef[],
+    ref: PrincipalPolicyTransparencyRef,
+  ) => {
+    const key = `${ref.principalType}:${ref.principalId}:${ref.stateHash}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    target.push(ref);
   };
   for (const evidence of Object.values(byOrg)) {
     if (evidence.organization) {
-      add(evidence.organization.head);
+      add(primaryPolicyRefs, evidence.organization.head);
     }
-    for (const payload of evidence.organizationPayloads) {
-      add(payload.reference);
+    for (const group of evidence.groups) {
+      add(primaryPolicyRefs, group.head);
     }
   }
   for (const evidence of Object.values(byOrg)) {
-    for (const group of evidence.groups) {
-      add(group.head);
+    for (const payload of evidence.organizationPayloads) {
+      add(historicalPolicyRefs, payload.reference);
     }
   }
-  return [...dedup.values()];
+  return { historicalPolicyRefs, primaryPolicyRefs };
 }
 
 /**
@@ -195,8 +206,9 @@ function collectOrderedPolicyRefs(
  * queries (`POST /containers/writer-projections/query` and
  * `POST /documents/writer-projections/query`), fitting up to
  * `MAX_ENVELOPE_REQUIRED_LEAVES` (1,024) leaves in strict priority order:
- * deletion purge proofs -> DEK bundles -> organization/group policy heads ->
- * queried item head manifests -> remaining cited/omitted manifest history.
+ * deletion purge proofs -> DEK bundles -> queried item primary head manifests
+ * -> current org/group policy heads -> historical org directory payload refs
+ * -> remaining cited/omitted manifest history.
  */
 export async function resolveWriterProjectionBatchTransparencyProof(
   runtime: ApiServiceRuntime,
@@ -224,37 +236,50 @@ export async function resolveWriterProjectionBatchTransparencyProof(
   const uniqueDeks = [
     ...new Map(input.dekRefs.map((ref) => [dekRefKey(ref), ref])).values(),
   ];
-  const allPolicyRefs = collectOrderedPolicyRefs(
+  const primaryManifests = uniqueOrderedStrings(input.priorityManifestHashes);
+  const primaryManifestSet = new Set(primaryManifests);
+  const remainingManifests = uniqueOrderedStrings(input.manifestHashes).filter(
+    (hash) => !primaryManifestSet.has(hash),
+  );
+  const { historicalPolicyRefs, primaryPolicyRefs } = collectOrderedPolicyRefs(
     input.policyEvidenceByOrganization,
   );
-  const allManifestHashes = uniqueOrderedStrings([
-    ...input.priorityManifestHashes,
-    ...input.manifestHashes,
-  ]);
   if (
     deletions.length === 0 &&
     uniqueDeks.length === 0 &&
-    allPolicyRefs.length === 0 &&
-    allManifestHashes.length === 0
+    primaryManifests.length === 0 &&
+    primaryPolicyRefs.length === 0 &&
+    historicalPolicyRefs.length === 0 &&
+    remainingManifests.length === 0
   ) {
     return undefined;
   }
 
   let budget = MAX_ENVELOPE_REQUIRED_LEAVES;
-  const budgetedDeletions = deletions.slice(0, budget);
-  budget -= budgetedDeletions.length;
-  const budgetedDeks = uniqueDeks.slice(0, budget);
-  budget -= budgetedDeks.length;
-  const budgetedPolicies = allPolicyRefs.slice(0, budget);
-  budget -= budgetedPolicies.length;
-  const budgetedManifests = allManifestHashes.slice(0, budget);
+  const take = <T>(items: readonly T[]): readonly T[] => {
+    const taken = items.slice(0, budget);
+    budget -= taken.length;
+    return taken;
+  };
+  const budgetedDeletions = take(deletions);
+  const budgetedDeks = take(uniqueDeks);
+  const budgetedPrimaryManifests = take(primaryManifests);
+  const budgetedPrimaryPolicies = take(primaryPolicyRefs);
+  const budgetedHistoricalPolicies = take(historicalPolicyRefs);
+  const budgetedRemainingManifests = take(remainingManifests);
 
   const [purgeLeaves, dekLeaves, policyLeaves, manifestLeaves] =
     await Promise.all([
       loadContainerDeletePurgeLeaves(runtime.db, budgetedDeletions),
       loadDocumentContentKeyBundleLeaves(runtime.db, budgetedDeks),
-      loadPrincipalPolicyLeaves(runtime.db, budgetedPolicies),
-      loadAccessManifestLeavesByHash(runtime.db, budgetedManifests),
+      loadPrincipalPolicyLeaves(runtime.db, [
+        ...budgetedPrimaryPolicies,
+        ...budgetedHistoricalPolicies,
+      ]),
+      loadAccessManifestLeavesByHash(runtime.db, [
+        ...budgetedPrimaryManifests,
+        ...budgetedRemainingManifests,
+      ]),
     ]);
   return resolveServiceTransparencyProof(
     runtime,

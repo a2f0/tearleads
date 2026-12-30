@@ -30,6 +30,59 @@ export function uniqueOrderedStrings(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
 
+function resolveDocumentDekLeaf(
+  ref: DocumentContentKeyEpochRef,
+  rowByKey: ReadonlyMap<
+    string,
+    {
+      readonly bundleHash: string;
+      readonly contentKeyCommitment: string;
+      readonly contentKeyEpoch: number;
+      readonly documentId: string;
+      readonly signedBundle: {
+        readonly linkSetManifestHash: string;
+        readonly organizationId: string;
+      };
+    }
+  >,
+  allowMissing: boolean,
+): CanonicalTransparencyLeaf | null {
+  const row = rowByKey.get(dekRefKey(ref));
+  if (!row) {
+    if (allowMissing) return null;
+    throw new TransparencyProofServiceError(
+      "Required document content-key bundle is unavailable for transparency proof",
+      409,
+    );
+  }
+  const prior =
+    row.contentKeyEpoch > 1
+      ? rowByKey.get(
+          dekRefKey({
+            contentKeyEpoch: row.contentKeyEpoch - 1,
+            documentId: row.documentId,
+          }),
+        )
+      : undefined;
+  if (row.contentKeyEpoch > 1 && !prior) {
+    if (allowMissing) return null;
+    throw new TransparencyProofServiceError(
+      "Previous document content-key epoch is unavailable for transparency proof",
+      409,
+    );
+  }
+  return {
+    bundleHash: row.bundleHash,
+    contentKeyCommitment: row.contentKeyCommitment,
+    contentKeyEpoch: row.contentKeyEpoch,
+    documentId: row.documentId,
+    leafKind: "document_content_key_bundle",
+    linkSetManifestHash: row.signedBundle.linkSetManifestHash,
+    organizationId: row.signedBundle.organizationId,
+    prevHash: prior?.bundleHash ?? null,
+  };
+}
+
 /**
  * Loads `document_content_key_bundle` leaves from `document_content_key_epochs`
  * using the immutable `signedBundle.linkSetManifestHash` and `organizationId`
@@ -39,6 +92,7 @@ export function uniqueOrderedStrings(values: readonly string[]): string[] {
 export async function loadDocumentContentKeyBundleLeaves(
   db: ApiDatabase,
   refs: readonly DocumentContentKeyEpochRef[],
+  options: { readonly allowMissing?: boolean | undefined } = {},
 ): Promise<CanonicalTransparencyLeaf[]> {
   const uniqueRefs = [
     ...new Map(refs.map((ref) => [dekRefKey(ref), ref])).values(),
@@ -74,41 +128,11 @@ export async function loadDocumentContentKeyBundleLeaves(
       ),
     );
   const rowByKey = new Map(rows.map((row) => [dekRefKey(row), row]));
+  const allowMissing = options.allowMissing ?? false;
   const leaves: CanonicalTransparencyLeaf[] = [];
   for (const ref of uniqueRefs) {
-    const row = rowByKey.get(dekRefKey(ref));
-    if (!row) {
-      throw new TransparencyProofServiceError(
-        "Required document content-key bundle is unavailable for transparency proof",
-        409,
-      );
-    }
-    let prevHash: string | null = null;
-    if (row.contentKeyEpoch > 1) {
-      const prior = rowByKey.get(
-        dekRefKey({
-          contentKeyEpoch: row.contentKeyEpoch - 1,
-          documentId: row.documentId,
-        }),
-      );
-      if (!prior) {
-        throw new TransparencyProofServiceError(
-          "Previous document content-key epoch is unavailable for transparency proof",
-          409,
-        );
-      }
-      prevHash = prior.bundleHash;
-    }
-    leaves.push({
-      bundleHash: row.bundleHash,
-      contentKeyCommitment: row.contentKeyCommitment,
-      contentKeyEpoch: row.contentKeyEpoch,
-      documentId: row.documentId,
-      leafKind: "document_content_key_bundle",
-      linkSetManifestHash: row.signedBundle.linkSetManifestHash,
-      organizationId: row.signedBundle.organizationId,
-      prevHash,
-    });
+    const leaf = resolveDocumentDekLeaf(ref, rowByKey, allowMissing);
+    if (leaf) leaves.push(leaf);
   }
   return leaves;
 }
@@ -219,6 +243,7 @@ export async function loadContainerDeletePurgeLeaves(
     readonly organizationId: string;
     readonly prevHash: string;
   }[],
+  options: { readonly allowMissing?: boolean | undefined } = {},
 ): Promise<CanonicalTransparencyLeaf[]> {
   if (deletions.length === 0) {
     return [];
@@ -242,22 +267,25 @@ export async function loadContainerDeletePurgeLeaves(
   const eventHashByContainerId = new Map(
     rows.map((row) => [row.objectId, row.eventHash]),
   );
-  return deletions.map((entry) => {
+  const leaves: CanonicalTransparencyLeaf[] = [];
+  for (const entry of deletions) {
     const eventHash = eventHashByContainerId.get(entry.containerId);
     if (!eventHash) {
+      if (options.allowMissing) continue;
       throw new TransparencyProofServiceError(
         "Required container deletion event is unavailable for transparency proof",
         409,
       );
     }
-    return {
+    leaves.push({
       eventHash,
-      leafKind: "purge_proof" as const,
+      leafKind: "purge_proof",
       objectId: entry.containerId,
-      objectKind: "container" as const,
+      objectKind: "container",
       organizationId: entry.organizationId,
       prevHash: entry.prevHash,
       sourceContainerId: null,
-    };
-  });
+    });
+  }
+  return leaves;
 }

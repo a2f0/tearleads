@@ -2,28 +2,56 @@ import type {
   KnownTransparencyCheckpoints,
   QueryDocumentWriterProjectionsRequest,
 } from "@tearleads/validators/request";
-import { encodeDocumentWriterProjectionBatch } from "@tearleads/validators/response";
+import {
+  type DocumentWriterProjectionBatchItemInput,
+  encodeDocumentWriterProjectionBatch,
+} from "@tearleads/validators/response";
 import { runQueryDocumentWriterProjectionsWorkflow } from "../../workflows/documents/queryWriterProjections";
 import { heldKekLevelDigests } from "../containers/heldKekLevelDigests";
 import { createDatabaseWorkflowService } from "../databaseWorkflowService";
 import {
-  type DocumentContentKeyEpochRef,
-  resolveWriterProjectionBatchTransparencyProof,
-} from "../transparency/objectProofAttachment";
+  type BatchItemLeafDependencies,
+  resolveBatchProjectionWithIsolation,
+} from "../transparency/batchProjectionProof";
+import type { DocumentContentKeyEpochRef } from "../transparency/objectProofAttachment";
 
 const queryBatchProjections = createDatabaseWorkflowService(
   runQueryDocumentWriterProjectionsWorkflow,
 );
 
-function collectDocumentProjectionProofInputs(
-  results: ReturnType<typeof encodeDocumentWriterProjectionBatch>["results"],
-): {
-  readonly dekRefs: DocumentContentKeyEpochRef[];
-  readonly priorityManifestHashes: string[];
-} {
+function describeDocumentBatchItem(
+  item: DocumentWriterProjectionBatchItemInput,
+): BatchItemLeafDependencies | null {
+  if ("failure" in item) return null;
+  const doc = item.projection;
+  return {
+    dekRefs: [
+      {
+        contentKeyEpoch: doc.contentKeyBundle.contentKeyEpoch,
+        documentId: doc.documentId,
+      },
+    ],
+    manifestBundles: [
+      doc.documentManifest,
+      ...doc.documentManifestHistory,
+      ...doc.documentContainerManifestHistory,
+      ...doc.documentManifestContainerPaths.flat(),
+      ...doc.authorizingContainerPaths.flatMap((p) => [
+        ...p.path,
+        ...p.containerKeks.flatMap((kek) => kek.containerManifestHistory),
+      ]),
+      ...(doc.linkedContainerPublicPaths?.flatMap((entry) => entry.path) ?? []),
+    ],
+    organizationId: item.organizationId,
+  };
+}
+
+function extractDocumentWireProofInputs(
+  wire: ReturnType<typeof encodeDocumentWriterProjectionBatch>,
+) {
   const dekRefs: DocumentContentKeyEpochRef[] = [];
   const priorityManifestHashes: string[] = [];
-  for (const item of results) {
+  for (const item of wire.results) {
     if ("failure" in item) continue;
     priorityManifestHashes.push(item.projection.documentManifest);
     for (const entry of [
@@ -53,32 +81,32 @@ export async function queryDocumentWriterProjections(
     runtime,
     workflowInput,
   );
-  const paths = results.flatMap((item) =>
-    "failure" in item ? [] : item.projection.authorizingContainerPaths,
-  );
   const hints = input.knownCitations;
-  const wire = encodeDocumentWriterProjectionBatch({
-    heldDirectories: new Set(hints?.directories),
-    heldLevel: await heldKekLevelDigests(paths, hints?.kekLevels ?? []),
-    known: new Set(hints?.manifests),
+  return resolveBatchProjectionWithIsolation({
+    describeItem: describeDocumentBatchItem,
+    encode: async (state) => {
+      const paths = state.results.flatMap((item) =>
+        "failure" in item ? [] : item.projection.authorizingContainerPaths,
+      );
+      return encodeDocumentWriterProjectionBatch({
+        heldDirectories: new Set(hints?.directories),
+        heldLevel: await heldKekLevelDigests(paths, hints?.kekLevels ?? []),
+        known: new Set(hints?.manifests),
+        policyEvidenceByOrganization: state.policyEvidenceByOrganization,
+        results: state.results,
+      });
+    },
+    extractProofInputs: extractDocumentWireProofInputs,
+    knownCheckpoints,
     policyEvidenceByOrganization,
     results,
-  });
-
-  const { dekRefs, priorityManifestHashes } =
-    collectDocumentProjectionProofInputs(wire.results);
-  const transparencyProof = await resolveWriterProjectionBatchTransparencyProof(
     runtime,
-    {
-      dekRefs,
-      manifestHashes: [...Object.keys(wire.bundles), ...wire.omittedBundles],
-      policyEvidenceByOrganization: wire.policyEvidenceByOrganization,
-      priorityManifestHashes,
-    },
-    { knownCheckpoints },
-  );
-  return {
-    ...wire,
-    ...(transparencyProof === undefined ? {} : { transparencyProof }),
-  };
+    toItemFailure: (item) => ({
+      documentId: item.documentId,
+      failure: {
+        error: "Required transparency proof is unavailable for this item",
+        status: 409 as const,
+      },
+    }),
+  });
 }

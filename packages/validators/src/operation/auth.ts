@@ -108,7 +108,7 @@ export const registerOperation = defineJsonOperation({
   id: "auth.register",
   summary: "Register an identity and bootstrap its root state",
   description:
-    "Creates a new identity from its signing and encapsulation public keys and, in one transaction, provisions its personal organization: the reserved `Admins` and `Members` groups, the root container, and their signed policies and metadata documents. The response carries a fresh login challenge, so the client signs in next with `POST /auth/verify`. A signing key that is already registered returns 409, as does a legal terms revision other than the current one, with code `legal_terms_outdated`.",
+    "Creates a new identity from its signing and encapsulation public keys and, in one transaction, provisions its personal organization: the reserved `Admins` and `Members` groups, the root container, and their signed policies and metadata documents. The response carries a fresh login challenge, so the client signs in next with `POST /auth/verify`. A signing key that is already registered returns 409, as does a legal terms revision other than the current one, with code `legal_terms_outdated`. A 503 response may follow a committed registration when post-commit transparency proof assembly is unavailable; because retrying `POST /auth/register` then returns 409 and discards the initial challenge, recover by signing in via `POST /auth/challenge` and `POST /auth/verify` and verifying the registered state.",
   method: "POST",
   params: AuthPathParamsSchema,
   path: "/auth/register",

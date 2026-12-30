@@ -65,7 +65,7 @@ export const createContainerWithMetadataDocumentOperation = defineJsonOperation(
     id: "containers.withMetadataDocument.create",
     summary: "Create a container with its metadata document",
     description:
-      "Creates a container and its encrypted metadata document in one transaction, optionally seeding the document's first update. Requires write access to the parent container, or admin access for a system container; a 409 `container_manifest_already_exists` lets the client adopt a retried create, a stale parent returns 409 `container_mutation_state_stale`, a taken system slot returns an uncoded 409 with `systemSlotTaken: true`, an id reserved by a billing purge returns an uncoded 409 to any other user that the client must not adopt, and a 409 `document_manifest_already_exists` may have rolled the new container back so clients treat it as terminal unless they verify both artifacts.",
+      "Creates a container and its encrypted metadata document in one transaction, optionally seeding the document's first update. Requires write access to the parent container, or admin access for a system container; a 409 `container_manifest_already_exists` lets the client adopt a retried create, a stale parent returns 409 `container_mutation_state_stale`, a taken system slot returns an uncoded 409 with `systemSlotTaken: true`, an id reserved by a billing purge returns an uncoded 409 to any other user that the client must not adopt, and a 409 `document_manifest_already_exists` may have rolled the new container back so clients treat it as terminal unless they verify both artifacts. A 503 response may follow a committed create when post-commit transparency proof assembly is unavailable; recover by querying container listings or writer projections before retrying.",
     method: "POST",
     params: EmptyContainerMutationPathParamsSchema,
     path: "/containers/with-metadata-document",
@@ -118,7 +118,7 @@ export const shareContainerOperation = defineJsonOperation({
   id: "containers.share",
   summary: "Share a container",
   description:
-    "Adds or changes a user or group grant on a container through a signed `container.grant` event, wrapping the current container KEK to the new recipients. Requires admin access through the container's path. Cited heads must be current: a stale container head returns 409 `container_mutation_state_stale`, and a stale principal policy returns 409 `principal_policy_stale` with the current heads. When `readModelCursor` names the read-model head the share's grants stamp advanced from, the response carries the read-model delta a feed read from that cursor returns.",
+    "Adds or changes a user or group grant on a container through a signed `container.grant` event, wrapping the current container KEK to the new recipients. Requires admin access through the container's path. Cited heads must be current: a stale container head returns 409 `container_mutation_state_stale`, and a stale principal policy returns 409 `principal_policy_stale` with the current heads. When `readModelCursor` names the read-model head the share's grants stamp advanced from, the response carries the read-model delta a feed read from that cursor returns. A 503 response may follow a committed share when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the container writer projection.",
   method: "POST",
   params: ContainerMutationPathParamsSchema,
   path: "/containers/{containerId}/share",
@@ -139,7 +139,7 @@ export const reciteContainerOperation = defineJsonOperation({
   id: "containers.recite",
   summary: "Re-cite a held container's current ancestor path",
   description:
-    "Advances a container's access manifest so it cites its ancestors' current heads, without changing grants, keys, or parent. Clients call it after changing an ancestor so descendants they already hold stop citing superseded heads. Requires admin access; after 512 epochs the container no longer accepts re-citations.",
+    "Advances a container's access manifest so it cites its ancestors' current heads, without changing grants, keys, or parent. Clients call it after changing an ancestor so descendants they already hold stop citing superseded heads. Requires admin access; after 512 epochs the container no longer accepts re-citations. A 503 response may follow a committed re-citation when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the container writer projection.",
   method: "POST",
   params: ContainerMutationPathParamsSchema,
   path: "/containers/{containerId}/recite",
@@ -151,7 +151,7 @@ export const revokeContainerOperation = defineContainerRotationOperation({
   id: "containers.revoke",
   summary: "Revoke a container grant",
   description:
-    "Removes a grant from a container through a signed `container.revoke` event and rotates the container KEK so the removed principal cannot read later content. The request carries the new KEK epoch, its predecessor bridge, and the re-sealed container KEK keyring. Requires admin access; stale cited heads return 409.",
+    "Removes a grant from a container through a signed `container.revoke` event and rotates the container KEK so the removed principal cannot read later content. The request carries the new KEK epoch, its predecessor bridge, and the re-sealed container KEK keyring. Requires admin access; stale cited heads return 409. A 503 response may follow a committed revocation when post-commit transparency proof assembly is unavailable; because resending the same signed rotation then cites a stale head (409), recover by refetching the container writer projection.",
   path: "/containers/{containerId}/revoke",
 });
 
@@ -159,7 +159,7 @@ export const rekeyContainerOperation = defineContainerRotationOperation({
   id: "containers.rekey",
   summary: "Rekey a container",
   description:
-    "Rotates a container's KEK to a new epoch without changing grants, carrying the predecessor bridge and the re-sealed container KEK keyring. Requires write access. Stale cited heads return 409, and epochs above 65536 are refused.",
+    "Rotates a container's KEK to a new epoch without changing grants, carrying the predecessor bridge and the re-sealed container KEK keyring. Requires write access. Stale cited heads return 409, and epochs above 65536 are refused. A 503 response may follow a committed rekey when post-commit transparency proof assembly is unavailable; because resending the same signed rotation then cites a stale head (409), recover by refetching the container writer projection.",
   path: "/containers/{containerId}/rekey",
 });
 
@@ -167,7 +167,7 @@ export const moveContainerOperation = defineContainerRotationOperation({
   id: "containers.move",
   summary: "Move a container",
   description:
-    "Moves a container under a new parent through a signed `container.move` event and rotates its container KEK. Requires admin access at the source and write access at the destination; root and system containers cannot move. Moving into Trash is an ordinary move and can be undone.",
+    "Moves a container under a new parent through a signed `container.move` event and rotates its container KEK. Requires admin access at the source and write access at the destination; root and system containers cannot move. Moving into Trash is an ordinary move and can be undone. A 503 response may follow a committed move when post-commit transparency proof assembly is unavailable; because resending the same signed rotation then cites a stale head (409), recover by refetching the container writer projection.",
   path: "/containers/{containerId}/move",
 });
 
@@ -182,7 +182,7 @@ export const deleteContainerOperation = defineJsonOperation({
   id: "containers.delete",
   summary: "Delete a container",
   description:
-    "Deletes an empty folder: a container with no child containers and no linked user documents, along with its own metadata document. A signed `container.delete` event cites its exact current path, and the API keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. Peers learn of the deletion from a sync tombstone. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`.",
+    "Deletes an empty folder: a container with no child containers and no linked user documents, along with its own metadata document. A signed `container.delete` event cites its exact current path, and the API keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. Peers learn of the deletion from a sync tombstone. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`. A 503 response may follow a committed deletion when post-commit transparency proof assembly is unavailable; because retrying returns 404 `container_not_found`, recover by refetching container listings or deletion proofs via `POST /containers/writer-projections/query`.",
   method: "POST",
   params: ContainerMutationPathParamsSchema,
   path: "/containers/{containerId}/delete",

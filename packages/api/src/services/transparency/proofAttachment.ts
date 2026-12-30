@@ -303,85 +303,96 @@ async function resolveGroupOrganizationIds(
   return orgByGroup;
 }
 
+type PrincipalStateLeafRow = {
+  readonly keyEpoch: number;
+  readonly keyFingerprint: string;
+  readonly prevStateHash: string | null;
+  readonly principalId: string;
+  readonly principalType: "group" | "organization";
+  readonly stateHash: string;
+  readonly version: number;
+};
+
+function resolvePrincipalPolicyLeafRow(
+  ref: PrincipalPolicyTransparencyRef,
+  rowByKey: ReadonlyMap<string, PrincipalStateLeafRow>,
+  orgByGroup: ReadonlyMap<string, string>,
+  allowMissing: boolean,
+): CanonicalTransparencyLeaf | null {
+  const row = rowByKey.get(principalRefKey(ref));
+  if (!row) {
+    if (allowMissing) return null;
+    throw new TransparencyProofServiceError(
+      "Required principal policy state is unavailable for transparency proof",
+      409,
+    );
+  }
+  const organizationId =
+    row.principalType === "organization"
+      ? row.principalId
+      : orgByGroup.get(row.principalId);
+  if (organizationId === undefined) {
+    if (allowMissing) return null;
+    throw new TransparencyProofServiceError(
+      "Missing owning organization for group transparency proof",
+      409,
+    );
+  }
+  return principalPolicyTransparencyLeaf(organizationId, row);
+}
+
 export async function loadPrincipalPolicyLeaves(
   db: ApiDatabase,
   uniqueRefs: readonly PrincipalPolicyTransparencyRef[],
+  options: { readonly allowMissing?: boolean | undefined } = {},
 ): Promise<CanonicalTransparencyLeaf[]> {
-  if (uniqueRefs.length === 0) {
-    return [];
-  }
-  const rowByKey = new Map<
-    string,
-    {
-      readonly keyEpoch: number;
-      readonly keyFingerprint: string;
-      readonly prevStateHash: string | null;
-      readonly principalId: string;
-      readonly principalType: "group" | "organization";
-      readonly stateHash: string;
-      readonly version: number;
-    }
-  >();
-  const principalTypes = [
-    ...new Set(uniqueRefs.map((ref) => ref.principalType)),
-  ];
+  if (uniqueRefs.length === 0) return [];
+  const rowByKey = new Map<string, PrincipalStateLeafRow>();
+  const principalTypes = [...new Set(uniqueRefs.map((r) => r.principalType))];
   // Query per principalType with (principalType, principalId, stateHash) so
   // Postgres uses principal_states_principal_state_hash_idx instead of a scan.
   const batches = await Promise.all(
     principalTypes.map((principalType) => {
-      const refsForType = uniqueRefs.filter(
-        (ref) => ref.principalType === principalType,
+      const forType = uniqueRefs.filter(
+        (r) => r.principalType === principalType,
       );
-      const principalIds = [
-        ...new Set(refsForType.map((ref) => ref.principalId)),
-      ];
-      const stateHashes = [...new Set(refsForType.map((ref) => ref.stateHash))];
       return db
         .select(PRINCIPAL_STATE_LEAF_COLUMNS)
         .from(principalStates)
         .where(
           and(
             eq(principalStates.principalType, principalType),
-            inArray(principalStates.principalId, principalIds),
-            inArray(principalStates.stateHash, stateHashes),
+            inArray(principalStates.principalId, [
+              ...new Set(forType.map((r) => r.principalId)),
+            ]),
+            inArray(principalStates.stateHash, [
+              ...new Set(forType.map((r) => r.stateHash)),
+            ]),
           ),
         );
     }),
   );
   for (const rows of batches) {
-    for (const row of rows) {
-      rowByKey.set(principalRefKey(row), row);
-    }
+    for (const row of rows) rowByKey.set(principalRefKey(row), row);
   }
   const groupIds = [
     ...new Set(
       uniqueRefs
-        .filter((ref) => ref.principalType === "group")
-        .map((ref) => ref.principalId),
+        .filter((r) => r.principalType === "group")
+        .map((r) => r.principalId),
     ),
   ];
   const orgByGroup = await resolveGroupOrganizationIds(db, groupIds);
-
+  const allowMissing = options.allowMissing ?? false;
   const leaves: CanonicalTransparencyLeaf[] = [];
   for (const ref of uniqueRefs) {
-    const row = rowByKey.get(principalRefKey(ref));
-    if (!row) {
-      throw new TransparencyProofServiceError(
-        "Required principal policy state is unavailable for transparency proof",
-        409,
-      );
-    }
-    const organizationId =
-      row.principalType === "organization"
-        ? row.principalId
-        : orgByGroup.get(row.principalId);
-    if (organizationId === undefined) {
-      throw new TransparencyProofServiceError(
-        "Missing owning organization for group transparency proof",
-        409,
-      );
-    }
-    leaves.push(principalPolicyTransparencyLeaf(organizationId, row));
+    const leaf = resolvePrincipalPolicyLeafRow(
+      ref,
+      rowByKey,
+      orgByGroup,
+      allowMissing,
+    );
+    if (leaf) leaves.push(leaf);
   }
   return leaves;
 }
@@ -389,6 +400,7 @@ export async function loadPrincipalPolicyLeaves(
 export async function loadAccessManifestLeavesByHash(
   db: ApiDatabase,
   uniqueManifestHashes: readonly string[],
+  options: { readonly allowMissing?: boolean | undefined } = {},
 ): Promise<CanonicalTransparencyLeaf[]> {
   if (uniqueManifestHashes.length === 0) {
     return [];
@@ -404,28 +416,33 @@ export async function loadAccessManifestLeavesByHash(
     })
     .from(accessManifests)
     .where(inArray(accessManifests.manifestHash, [...uniqueManifestHashes]));
-  if (rows.length < uniqueManifestHashes.length) {
+  if (!options.allowMissing && rows.length < uniqueManifestHashes.length) {
     throw new TransparencyProofServiceError(
       "Required access manifest is unavailable for transparency proof",
       409,
     );
   }
-  return rows.map((row) => {
+  const leaves: CanonicalTransparencyLeaf[] = [];
+  for (const row of rows) {
     if (row.objectKind !== "container" && row.objectKind !== "document") {
+      if (options.allowMissing) continue;
       throw new TransparencyProofServiceError(
         `Unexpected manifest objectKind '${row.objectKind}' for transparency proof`,
         409,
       );
     }
-    return accessManifestTransparencyLeaf({
-      epoch: row.epoch,
-      manifestHash: row.manifestHash,
-      objectId: row.objectId,
-      objectKind: row.objectKind,
-      organizationId: row.organizationId,
-      prevHash: row.previousManifestHash,
-    });
-  });
+    leaves.push(
+      accessManifestTransparencyLeaf({
+        epoch: row.epoch,
+        manifestHash: row.manifestHash,
+        objectId: row.objectId,
+        objectKind: row.objectKind,
+        organizationId: row.organizationId,
+        prevHash: row.previousManifestHash,
+      }),
+    );
+  }
+  return leaves;
 }
 
 export async function resolvePrincipalPolicyTransparencyProof(

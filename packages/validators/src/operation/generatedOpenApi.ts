@@ -256,7 +256,7 @@ export type paths = {
         put?: never;
         /**
          * Register an identity and bootstrap its root state
-         * @description Creates a new identity from its signing and encapsulation public keys and, in one transaction, provisions its personal organization: the reserved `Admins` and `Members` groups, the root container, and their signed policies and metadata documents. The response carries a fresh login challenge, so the client signs in next with `POST /auth/verify`. A signing key that is already registered returns 409, as does a legal terms revision other than the current one, with code `legal_terms_outdated`.
+         * @description Creates a new identity from its signing and encapsulation public keys and, in one transaction, provisions its personal organization: the reserved `Admins` and `Members` groups, the root container, and their signed policies and metadata documents. The response carries a fresh login challenge, so the client signs in next with `POST /auth/verify`. A signing key that is already registered returns 409, as does a legal terms revision other than the current one, with code `legal_terms_outdated`. A 503 response may follow a committed registration when post-commit transparency proof assembly is unavailable; because retrying `POST /auth/register` then returns 409 and discards the initial challenge, recover by signing in via `POST /auth/challenge` and `POST /auth/verify` and verifying the registered state.
          */
         post: operations["auth.register"];
         delete?: never;
@@ -676,7 +676,7 @@ export type paths = {
         put?: never;
         /**
          * Delete a container
-         * @description Deletes an empty folder: a container with no child containers and no linked user documents, along with its own metadata document. A signed `container.delete` event cites its exact current path, and the API keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. Peers learn of the deletion from a sync tombstone. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`.
+         * @description Deletes an empty folder: a container with no child containers and no linked user documents, along with its own metadata document. A signed `container.delete` event cites its exact current path, and the API keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. Peers learn of the deletion from a sync tombstone. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`. A 503 response may follow a committed deletion when post-commit transparency proof assembly is unavailable; because retrying returns 404 `container_not_found`, recover by refetching container listings or deletion proofs via `POST /containers/writer-projections/query`.
          */
         post: operations["containers.delete"];
         delete?: never;
@@ -716,7 +716,7 @@ export type paths = {
         put?: never;
         /**
          * Move a container
-         * @description Moves a container under a new parent through a signed `container.move` event and rotates its container KEK. Requires admin access at the source and write access at the destination; root and system containers cannot move. Moving into Trash is an ordinary move and can be undone.
+         * @description Moves a container under a new parent through a signed `container.move` event and rotates its container KEK. Requires admin access at the source and write access at the destination; root and system containers cannot move. Moving into Trash is an ordinary move and can be undone. A 503 response may follow a committed move when post-commit transparency proof assembly is unavailable; because resending the same signed rotation then cites a stale head (409), recover by refetching the container writer projection.
          */
         post: operations["containers.move"];
         delete?: never;
@@ -736,7 +736,7 @@ export type paths = {
         put?: never;
         /**
          * Re-cite a held container's current ancestor path
-         * @description Advances a container's access manifest so it cites its ancestors' current heads, without changing grants, keys, or parent. Clients call it after changing an ancestor so descendants they already hold stop citing superseded heads. Requires admin access; after 512 epochs the container no longer accepts re-citations.
+         * @description Advances a container's access manifest so it cites its ancestors' current heads, without changing grants, keys, or parent. Clients call it after changing an ancestor so descendants they already hold stop citing superseded heads. Requires admin access; after 512 epochs the container no longer accepts re-citations. A 503 response may follow a committed re-citation when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the container writer projection.
          */
         post: operations["containers.recite"];
         delete?: never;
@@ -756,7 +756,7 @@ export type paths = {
         put?: never;
         /**
          * Rekey a container
-         * @description Rotates a container's KEK to a new epoch without changing grants, carrying the predecessor bridge and the re-sealed container KEK keyring. Requires write access. Stale cited heads return 409, and epochs above 65536 are refused.
+         * @description Rotates a container's KEK to a new epoch without changing grants, carrying the predecessor bridge and the re-sealed container KEK keyring. Requires write access. Stale cited heads return 409, and epochs above 65536 are refused. A 503 response may follow a committed rekey when post-commit transparency proof assembly is unavailable; because resending the same signed rotation then cites a stale head (409), recover by refetching the container writer projection.
          */
         post: operations["containers.rekey"];
         delete?: never;
@@ -776,7 +776,7 @@ export type paths = {
         put?: never;
         /**
          * Revoke a container grant
-         * @description Removes a grant from a container through a signed `container.revoke` event and rotates the container KEK so the removed principal cannot read later content. The request carries the new KEK epoch, its predecessor bridge, and the re-sealed container KEK keyring. Requires admin access; stale cited heads return 409.
+         * @description Removes a grant from a container through a signed `container.revoke` event and rotates the container KEK so the removed principal cannot read later content. The request carries the new KEK epoch, its predecessor bridge, and the re-sealed container KEK keyring. Requires admin access; stale cited heads return 409. A 503 response may follow a committed revocation when post-commit transparency proof assembly is unavailable; because resending the same signed rotation then cites a stale head (409), recover by refetching the container writer projection.
          */
         post: operations["containers.revoke"];
         delete?: never;
@@ -796,7 +796,7 @@ export type paths = {
         put?: never;
         /**
          * Share a container
-         * @description Adds or changes a user or group grant on a container through a signed `container.grant` event, wrapping the current container KEK to the new recipients. Requires admin access through the container's path. Cited heads must be current: a stale container head returns 409 `container_mutation_state_stale`, and a stale principal policy returns 409 `principal_policy_stale` with the current heads. When `readModelCursor` names the read-model head the share's grants stamp advanced from, the response carries the read-model delta a feed read from that cursor returns.
+         * @description Adds or changes a user or group grant on a container through a signed `container.grant` event, wrapping the current container KEK to the new recipients. Requires admin access through the container's path. Cited heads must be current: a stale container head returns 409 `container_mutation_state_stale`, and a stale principal policy returns 409 `principal_policy_stale` with the current heads. When `readModelCursor` names the read-model head the share's grants stamp advanced from, the response carries the read-model delta a feed read from that cursor returns. A 503 response may follow a committed share when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the container writer projection.
          */
         post: operations["containers.share"];
         delete?: never;
@@ -920,7 +920,7 @@ export type paths = {
         put?: never;
         /**
          * Create a container with its metadata document
-         * @description Creates a container and its encrypted metadata document in one transaction, optionally seeding the document's first update. Requires write access to the parent container, or admin access for a system container; a 409 `container_manifest_already_exists` lets the client adopt a retried create, a stale parent returns 409 `container_mutation_state_stale`, a taken system slot returns an uncoded 409 with `systemSlotTaken: true`, an id reserved by a billing purge returns an uncoded 409 to any other user that the client must not adopt, and a 409 `document_manifest_already_exists` may have rolled the new container back so clients treat it as terminal unless they verify both artifacts.
+         * @description Creates a container and its encrypted metadata document in one transaction, optionally seeding the document's first update. Requires write access to the parent container, or admin access for a system container; a 409 `container_manifest_already_exists` lets the client adopt a retried create, a stale parent returns 409 `container_mutation_state_stale`, a taken system slot returns an uncoded 409 with `systemSlotTaken: true`, an id reserved by a billing purge returns an uncoded 409 to any other user that the client must not adopt, and a 409 `document_manifest_already_exists` may have rolled the new container back so clients treat it as terminal unless they verify both artifacts. A 503 response may follow a committed create when post-commit transparency proof assembly is unavailable; recover by querying container listings or writer projections before retrying.
          */
         post: operations["containers.withMetadataDocument.create"];
         delete?: never;
@@ -1268,7 +1268,7 @@ export type paths = {
         put?: never;
         /**
          * Create an organization
-         * @description Provisions an additional organization for the signed-in user, who becomes its founding administrator: reserved `Admins` and `Members` groups, root container, signed policies, and metadata documents in one transaction. It also creates the replacement for the caller's purged personal organization, which must use a fresh organization id. A root container id that is in use, or that an organization billing purge reserved for another user, returns 409. After checking replays, a fresh request whose bootstrap member envelopes target an older user key epoch than the caller's current device chain head returns HTTP 409 with `user_key_epoch_stale`, certifying the request did not commit so the client may refresh its device chain and rebuild. An exact ordinary-create replay returns HTTP 410 with organization_creation_purged only after current signer and user/request binding validation proves that its previously committed organization was purged. Reversible unavailability and other failures do not certify abandonment.
+         * @description Provisions an additional organization for the signed-in user, who becomes its founding administrator: reserved `Admins` and `Members` groups, root container, signed policies, and metadata documents in one transaction. It also creates the replacement for the caller's purged personal organization, which must use a fresh organization id. A root container id that is in use, or that an organization billing purge reserved for another user, returns 409. After checking replays, a fresh request whose bootstrap member envelopes target an older user key epoch than the caller's current device chain head returns HTTP 409 with `user_key_epoch_stale`, certifying the request did not commit so the client may refresh its device chain and rebuild. An exact ordinary-create replay returns HTTP 410 with organization_creation_purged only after current signer and user/request binding validation proves that its previously committed organization was purged. A 503 response may follow a committed creation when post-commit transparency proof assembly is unavailable; safely retry the identical idempotent request once proofs recover to receive a dynamically attached fresh `transparencyProof`. Reversible unavailability and other failures do not certify abandonment.
          */
         post: operations["organizations.create"];
         delete?: never;
