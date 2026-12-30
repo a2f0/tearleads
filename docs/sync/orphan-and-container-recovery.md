@@ -180,15 +180,13 @@ placement/link-target intents referencing the container. Clean synced metadata
 is disposable; a `sync_failure_message` alone without queued updates or intents
 does not retain metadata.
 
-A genuine server `denied -> restored` organization access edge (excluding local
-session resets) requests restoration sweeps for every distinct organization
-present in the user's dormant markers, followed by a fully unwatermarked
-recursive container crawl (`resetAllLaneWatermarks: true`). Reattached
-containers clear their markers on commit. Failed crawls retry with durable
-exponential backoff (60-second base, 15-minute cap) up to five attempts; busy
-SQLite claim refusals do not spend a sweep attempt. Unmatched metadata stays
-dormant after the sweep completes: absence and unsigned 404s never authorize
-erasing queued edits or structural intents.
+The repository layer tracks dormant-metadata restoration sweep state and
+exponential backoff (60-second base, 15-minute cap, up to five attempts),
+while wiring automatic post-access-restoration sweeps into the Rust runtime is
+tracked in [#4687](https://github.com/a2f0/tearleads/issues/4687). Until wired,
+explicit Refresh or Rebuild Sync State re-crawls restored folders, and unmatched
+metadata stays dormant: absence and unsigned 404s never authorize erasing queued
+edits or structural intents.
 
 Explorer Recovery exposes retained folder copies for explicit user discard.
 Discard recomputes a revision fingerprint over the dormant, metadata, create,

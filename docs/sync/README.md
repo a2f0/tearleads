@@ -41,7 +41,7 @@ start with the [protocol specification](../protocol-specification.md),
 - [Edge cases](edge-cases.md): expected failure outcomes and
   write-queue statuses.
 - [Orphan and container recovery](orphan-and-container-recovery.md): Explorer
-  Recovery, container tombstone fences, dormant metadata sweeps, and deletion
+  Recovery, container tombstone fences, dormant metadata retention, and deletion
   teardown guards.
 - [Interruption safety](interruption-safety.md): crash and
   interruption recovery across multi-request sync flows.

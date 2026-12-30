@@ -38,10 +38,10 @@ recorded failure evidence. A folder move the server refused has
 [wakes of its own](#waking-a-refused-move). An app restart re-attempts everything
 retriable. Bounded timers also run alongside
 those triggers, including the `1,000ms` cooldown on failed lane re-arms and busy
-SQLite refusals, a `60,000ms` watermarked HTTP catch-up poll while online and
-authenticated without an acknowledged WebSocket, accepted-move settlement
-retries, dormant-metadata restoration sweep backoff, and attachment-byte reclaim
-deferral.
+SQLite refusals, accepted-move settlement retries, and attachment-byte reclaim
+deferral (wiring the `60,000ms` unacknowledged HTTP catch-up timer and automatic
+dormant-metadata restoration sweep in the Rust runtime is tracked in
+[#4687](https://github.com/a2f0/tearleads/issues/4687)).
 
 ## Queue statuses
 
