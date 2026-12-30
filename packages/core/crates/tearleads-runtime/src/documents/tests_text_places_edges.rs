@@ -285,9 +285,12 @@ fn placement_intent_without_local_id_gets_normalized_by_list_pending_writes() {
     assert_eq!(pending.items.len(), 1, "{pending:?}");
     let item = &pending.items[0];
     assert_eq!(item.local_id, LOCAL_ID, "{pending:?}");
-    assert_eq!(
-        item.primary_refusal_code.as_deref(),
-        Some("folder_place_changed"),
+    assert!(
+        item.operations.iter().any(|op| {
+            op.kind() == tearleads_proto::engine::v1::PendingWriteOperationKind::Move
+                && op.refusal_code.as_deref() == Some("folder_place_changed")
+                && op.updated_at.is_some()
+        }),
         "{pending:?}"
     );
     assert!(item.held_place.is_some(), "{pending:?}");
@@ -393,9 +396,18 @@ fn assert_held_child_intent_and_confirm(
     );
     assert_eq!(held.local_id, SUB_ID);
     assert_eq!(held.held_place.as_ref().unwrap().held_path, held_path);
-    assert_eq!(
-        held.primary_refusal_code.as_deref(),
-        Some("folder_place_changed")
+    let expected_kind = if endpoint == "/move" {
+        tearleads_proto::engine::v1::PendingWriteOperationKind::Move
+    } else {
+        tearleads_proto::engine::v1::PendingWriteOperationKind::Create
+    };
+    assert!(
+        held.operations.iter().any(|op| {
+            op.kind() == expected_kind
+                && op.refusal_code.as_deref() == Some("folder_place_changed")
+                && op.updated_at.is_some()
+        }),
+        "{held:?}"
     );
     assert!(confirm::confirm_place(
         host,

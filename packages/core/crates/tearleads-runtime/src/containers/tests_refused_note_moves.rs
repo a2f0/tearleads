@@ -10,10 +10,11 @@ impl Device {
             pending.items.iter().any(|item| item.local_id == NOTE),
             "{pending:?}"
         );
+        let only = json!([NOTE, DOC_ID]).to_string();
         tearleads_client::repos::intents::list_unsynced_local_intents(
             &mut HostStoragePort::new(&self.host),
             16,
-            None,
+            Some(&only),
         )
         .unwrap()
         .remove(0)

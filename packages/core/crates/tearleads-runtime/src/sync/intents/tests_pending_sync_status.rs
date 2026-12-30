@@ -193,12 +193,10 @@ fn queued_doc_and_attachment_syncs_appear_before_step_in_json_and_proto() {
     h.assert_pending(&[("loc-1", DOC_ID)], &[]);
 
     let req_att = h.req_att("loc-1", DOC_ID);
-    let att_pairs: Vec<(String, String)> = req_att
-        .pending_attachment_syncs
-        .iter()
-        .map(|p| (p.local_id.clone(), p.document_id.clone()))
-        .collect();
-    assert_eq!(att_pairs, to_owned_pairs(&[("loc-1", DOC_ID)]));
+    assert_eq!(
+        proto_pairs(&req_att.pending_attachment_syncs),
+        to_owned_pairs(&[("loc-1", DOC_ID)])
+    );
     h.assert_pending(&[("loc-1", DOC_ID)], &[("loc-1", DOC_ID)]);
 
     // Re-installing credentials cancels the in-flight HTTP op and re-requests

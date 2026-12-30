@@ -160,7 +160,7 @@ pub(crate) fn count_orphaned_documents<H: EngineHostCallbacks>(
     Ok(count)
 }
 
-/// Core pending-writes query shared between Protobuf and JSON dispatchers.
+/// Core pending-writes query used by the Protobuf dispatcher.
 #[inline(never)]
 pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     host: &H,
