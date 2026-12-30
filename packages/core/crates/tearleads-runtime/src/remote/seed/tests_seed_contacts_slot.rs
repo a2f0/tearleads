@@ -9,21 +9,25 @@
 use serde_json::{Value, json};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ML_KEM1024_SECRET_KEY_BYTES;
 use tearleads_engine::auth::device_enrollment::encode_key_epoch_secrets;
 use tearleads_engine::seed::deterministic::{
     derive_contacts_system_slot_v1, derive_contacts_system_slot_v2,
 };
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
+use tearleads_proto::engine::v1::{SeedLocalContinuityRequest, SeedVerifyLocalRequest};
+use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::HostStoragePort;
-use crate::remote::seed::tests_seed_local::{install_blob_key, minimal_continuity_assets};
+use crate::remote::seed::tests_seed_local::{
+    install_blob_key, minimal_continuity_assets, seed_local_continuity_proto,
+    seed_local_continuity_req, seed_verify_local_proto, seed_verify_local_req,
+};
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, USER_ID};
-use crate::sync::tests_live_sync_fixtures::{LiveActor, call_cmd, call_ok};
-use crate::test_host::{NativeCallbackHost, save_test_device_enrollment};
+use crate::sync::tests_live_sync_fixtures::{LiveActor, call_ok};
+use crate::test_host::{NativeCallbackHost, assert_proto_err_tag, save_test_device_enrollment};
 
 const TRUST_DOMAIN: &str = "https://api.example.test";
 
@@ -31,7 +35,6 @@ struct SeedSlotHarness {
     host: NativeCallbackHost,
     state: WasmEngineState,
     actor: LiveActor,
-    signing_sk_b64: String,
     assets: Value,
 }
 
@@ -43,13 +46,11 @@ impl SeedSlotHarness {
         install_blob_key(&host, &mut state, true);
         upsert_root(&host, &mut state);
         let actor = LiveActor::new(23, ORG_ID, USER_ID, "dev-seed-slot-1");
-        let signing_sk_b64 = encode_canonical_base64(&actor.author.signer_secret_key);
         let assets = minimal_continuity_assets();
         Self {
             host,
             state,
             actor,
-            signing_sk_b64,
             assets,
         }
     }
@@ -68,38 +69,48 @@ impl SeedSlotHarness {
         );
     }
 
-    fn seed_params(&self, trust_domain: Option<&str>, explicit_epoch1_b64: Option<&str>) -> Value {
-        let mut params = json!({
-            "organizationId": ORG_ID,
-            "rootId": ROOT_ID,
-            "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": self.signing_sk_b64,
-            "assets": self.assets,
-        });
-        if let Some(domain) = trust_domain {
-            params["identityTrustDomain"] = json!(domain);
-        }
-        if let Some(sk) = explicit_epoch1_b64 {
-            params["epoch1UserEncryptionSecretKeyBase64"] = json!(sk);
-        }
-        params
+    fn seed_req(
+        &self,
+        trust_domain: Option<&str>,
+        explicit_epoch1: Option<&[u8]>,
+    ) -> SeedLocalContinuityRequest {
+        let mut req = seed_local_continuity_req(
+            ORG_ID,
+            ROOT_ID,
+            USER_ID,
+            &self.actor.author.signer_secret_key,
+            &self.assets,
+        );
+        req.identity_trust_domain = trust_domain.map(str::to_owned);
+        req.epoch1_user_encryption_secret_key = explicit_epoch1.map(<[u8]>::to_vec);
+        req
+    }
+
+    fn verify_req(&self, trust_domain: Option<&str>) -> SeedVerifyLocalRequest {
+        let mut req = seed_verify_local_req(
+            ROOT_ID,
+            USER_ID,
+            &self.actor.author.signer_secret_key,
+            &self.assets,
+        );
+        req.identity_trust_domain = trust_domain.map(str::to_owned);
+        req
     }
 
     fn seed_and_read_contacts_slot(&mut self, trust_domain: Option<&str>) -> Option<String> {
-        let params = self.seed_params(trust_domain, None);
-        let seeded = call_ok(&self.host, &mut self.state, "seedLocalContinuity", &params);
-        let contacts_id = seeded["contactsContainerId"].as_str().unwrap();
+        let req = self.seed_req(trust_domain, None);
+        let seeded = seed_local_continuity_proto(&self.host, &mut self.state, &req).unwrap();
         let mut storage = HostStoragePort::new(&self.host);
-        get_container(&mut storage, contacts_id)
+        get_container(&mut storage, &seeded.contacts_container_id)
             .unwrap()
             .unwrap()
             .system_slot
     }
 
     fn verify_ok(&mut self, trust_domain: Option<&str>) {
-        let params = self.seed_params(trust_domain, None);
-        let verified = call_ok(&self.host, &mut self.state, "seedVerifyLocal", &params);
-        assert_eq!(verified["verified"], true);
+        let req = self.verify_req(trust_domain);
+        let verified = seed_verify_local_proto(&self.host, &mut self.state, &req).unwrap();
+        assert!(verified.verified);
     }
 }
 
@@ -182,15 +193,14 @@ fn local_seed_falls_back_to_v1_when_enrollment_removed_and_rejects_short_explici
     h.save_enrollment(DeviceEnrollmentStatus::Enrolled, &[epoch1_seed]);
     h.save_enrollment(DeviceEnrollmentStatus::Removed, &[]);
 
-    let bad_params = h.seed_params(None, Some(&encode_canonical_base64(&epoch1_seed)));
-    let bad = call_cmd(&h.host, &mut h.state, "seedLocalContinuity", &bad_params);
-    assert_eq!(bad["ok"], false);
-    assert_eq!(bad["code"], "invalid_params");
+    let bad_req = h.seed_req(None, Some(&epoch1_seed));
+    let bad = seed_local_continuity_proto(&h.host, &mut h.state, &bad_req).unwrap_err();
+    assert_proto_err_tag(&bad, ErrorCode::InvalidArgument, "invalid_params");
     assert!(
-        bad["message"]
-            .as_str()
-            .unwrap_or("")
-            .contains(&ML_KEM1024_SECRET_KEY_BYTES.to_string())
+        bad.message
+            .contains(&ML_KEM1024_SECRET_KEY_BYTES.to_string()),
+        "{}",
+        bad.message
     );
 
     let slot = h.seed_and_read_contacts_slot(Some(TRUST_DOMAIN));

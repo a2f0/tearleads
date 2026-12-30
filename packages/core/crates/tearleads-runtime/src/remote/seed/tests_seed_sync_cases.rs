@@ -16,11 +16,16 @@ use tearleads_engine::seed::deterministic::{
     derive_organization_trash_system_slot, derive_stable_document_id, seed_folder_id, seed_local_id,
 };
 
+use tearleads_proto::engine::v1::SeedLocalContinuityResponse;
+
 use crate::documents::tests_child_projection_fixtures::{
     build_container_fixture, build_container_fixture_impl, projection_batch,
 };
 use crate::host_bridge::{HostRng, HostStoragePort};
-use crate::remote::seed::tests_seed_local::install_blob_key;
+use crate::remote::seed::tests_seed_local::{
+    install_blob_key, seed_local_continuity_proto, seed_local_continuity_req,
+    seed_verify_local_proto, seed_verify_local_req,
+};
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, USER_ID, setup_authed_engine};
@@ -152,18 +157,10 @@ fn seed_linked_note(
     state: &mut WasmEngineState,
     signing_sk: &[u8],
 ) -> (String, String) {
-    let seeded = call_ok(
-        host,
-        state,
-        "seedLocalContinuity",
-        &json!({
-            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(signing_sk),
-            "assets": linked_note_seed_assets(),
-        }),
-    );
-    let dataset_sha = seeded["datasetSha256"].as_str().unwrap();
-    let note_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "note/0").unwrap();
+    let assets = linked_note_seed_assets();
+    let req = seed_local_continuity_req(ORG_ID, ROOT_ID, USER_ID, signing_sk, &assets);
+    let seeded = seed_local_continuity_proto(host, state, &req).unwrap();
+    let note_local = seed_local_id(signing_sk, ROOT_ID, &seeded.dataset_sha256, "note/0").unwrap();
     let note_doc_id = derive_stable_document_id(&note_local);
     (note_local, note_doc_id)
 }
@@ -272,18 +269,10 @@ fn run_local_seed(
     signing_sk: &[u8],
     assets: &Value,
     apply_member_additions: bool,
-) -> Value {
-    call_ok(
-        host,
-        state,
-        "seedLocalContinuity",
-        &json!({
-            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(signing_sk),
-            "applyMemberAdditions": apply_member_additions,
-            "assets": assets,
-        }),
-    )
+) -> SeedLocalContinuityResponse {
+    let mut req = seed_local_continuity_req(ORG_ID, ROOT_ID, USER_ID, signing_sk, assets);
+    req.apply_member_additions = apply_member_additions;
+    seed_local_continuity_proto(host, state, &req).unwrap()
 }
 
 #[test]
@@ -296,9 +285,9 @@ fn apply_member_additions_queues_initial_and_addition_deltas_and_drains_both_on_
     let signing_sk = &actor.author.signer_secret_key;
     let assets = additions_seed_assets();
     let seeded = run_local_seed(&host, &mut state, signing_sk, &assets, true);
-    assert_eq!(seeded["noteAdditionsApplied"], 1);
-    assert_eq!(seeded["fileAdditionsApplied"], 1);
-    let dataset_sha = seeded["datasetSha256"].as_str().unwrap();
+    assert_eq!(seeded.note_additions_applied, 1);
+    assert_eq!(seeded.file_additions_applied, 1);
+    let dataset_sha = seeded.dataset_sha256.as_str();
     let note_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "folder/0/note/0").unwrap();
     let todo_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "folder/0/file/0").unwrap();
     for local_id in [&note_local, &todo_local] {
@@ -335,18 +324,10 @@ fn apply_member_additions_queues_initial_and_addition_deltas_and_drains_both_on_
             "all queued updates must drain for {local_id}"
         );
     }
-    let verified = call_ok(
-        &host,
-        &mut state,
-        "seedVerifyLocal",
-        &json!({
-            "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(signing_sk),
-            "expectMemberAdditions": true,
-            "assets": assets,
-        }),
-    );
-    assert_eq!(verified["verified"], true);
+    let mut verify_req = seed_verify_local_req(ROOT_ID, USER_ID, signing_sk, &assets);
+    verify_req.expect_member_additions = true;
+    let verified = seed_verify_local_proto(&host, &mut state, &verify_req).unwrap();
+    assert!(verified.verified);
 }
 
 #[test]
@@ -359,8 +340,13 @@ fn member_additions_preserve_prior_uncompacted_local_edits() {
     let signing_sk = &actor.author.signer_secret_key;
     let assets = additions_seed_assets();
     let seeded = run_local_seed(&host, &mut state, signing_sk, &assets, false);
-    let dataset_sha = seeded["datasetSha256"].as_str().unwrap();
-    let note_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "folder/0/note/0").unwrap();
+    let note_local = seed_local_id(
+        signing_sk,
+        ROOT_ID,
+        &seeded.dataset_sha256,
+        "folder/0/note/0",
+    )
+    .unwrap();
 
     // Edit note locally (uncompacted tail update) BEFORE applying member additions.
     let _ = call_ok(
@@ -375,7 +361,7 @@ fn member_additions_preserve_prior_uncompacted_local_edits() {
         }),
     );
     let reseeded = run_local_seed(&host, &mut state, signing_sk, &assets, true);
-    assert_eq!(reseeded["noteAdditionsApplied"], 1);
+    assert_eq!(reseeded.note_additions_applied, 1);
 
     let expected = "Plan\n- Pack bag\n- User local edit\n- Bring charger";
     assert_eq!(

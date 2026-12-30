@@ -320,12 +320,7 @@ fn cancelled_synced_folder_move_settled_under_shared_still_holds_queued_text() {
         "moveContainer",
         &json!({ "containerId": PLANS_ID, "targetParentId": SHARED_ID }),
     );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "cancelContainerMove",
-        &json!({ "containerId": PLANS_ID }),
-    );
+    let _ = crate::test_host::cancel_container_move_proto(&host, &mut state, PLANS_ID).unwrap();
 
     // Server settles the cancelled move showing PLANS verified under SHARED. That server-supplied
     // parent must NOT advance `document_typed_places`, so the queued text still holds!

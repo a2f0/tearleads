@@ -25,7 +25,9 @@ use crate::sync::tests_live_sync::{
 use crate::sync::tests_live_sync_fixtures::{
     build_doc_projection_for_container, call_ok, deliver_http_json, find_http_effect,
 };
-use crate::test_host::{NativeCallbackHost, list_security_incidents_proto};
+use crate::test_host::{
+    NativeCallbackHost, cancel_container_move_proto, list_security_incidents_proto,
+};
 
 const NOTE: &str = "moved-note";
 /// The folder that needs a new key, and the one above it.
@@ -282,8 +284,8 @@ fn such_a_folder_move_names_its_reason_until_it_is_cancelled() {
     assert_eq!(device.sync(), [path("containers", TEAM, "rekey")]);
     assert_eq!(device.moves(), [named]);
 
-    let cancelled = device.call("cancelContainerMove", &json!({ "containerId": STUCK }));
-    assert_eq!(cancelled["cancelled"], true);
+    let cancelled = cancel_container_move_proto(&device.host, &mut device.state, STUCK).unwrap();
+    assert!(cancelled.cancelled);
     assert_eq!(
         device.moves(),
         [[json!(STUCK), json!("pending"), Value::Null]]
@@ -407,8 +409,8 @@ fn text_below_such_a_move_waits_until_the_move_is_cancelled() {
     let text = &pending["queuedUpdates"][0];
     assert_eq!(text["syncFailureCode"], "folder_move_refused", "{pending}");
 
-    let cancelled = device.call("cancelContainerMove", &json!({ "containerId": CTR_ID }));
-    assert_eq!(cancelled["cancelled"], true);
+    let cancelled = cancel_container_move_proto(&device.host, &mut device.state, CTR_ID).unwrap();
+    assert!(cancelled.cancelled);
     device.host.advance_ms(60_000);
     assert_eq!(device.sync(), [""; 0]);
     assert_eq!(device.sent_texts, 1);
@@ -438,8 +440,8 @@ fn nothing_is_put_into_such_a_folder_until_its_move_is_cancelled() {
     device.host.advance_ms(60_000);
     assert_eq!(device.sync(), [stuck]);
 
-    let cancelled = device.call("cancelContainerMove", &json!({ "containerId": STUCK }));
-    assert_eq!(cancelled["cancelled"], true);
+    let cancelled = cancel_container_move_proto(&device.host, &mut device.state, STUCK).unwrap();
+    assert!(cancelled.cancelled);
     let expected = [
         NEW_FOLDER.to_owned(),
         path("containers", OTHER, "move"),

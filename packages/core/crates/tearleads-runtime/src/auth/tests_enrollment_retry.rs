@@ -17,6 +17,7 @@ use crate::auth::commands_remote_auth_enroll::tests::{
 use crate::auth::commands_remote_auth_enroll::{
     LOGIN_ENROLLMENT_TIMEOUT_MS, is_retryable_enrollment_error,
 };
+use crate::test_host::{last_remote_workflow_result, sync_on_timer_proto};
 
 fn open(now_ms: u64) -> EnrollmentRetryEvent {
     EnrollmentRetryEvent::SignedIn(SignInEnrollment::Open {
@@ -461,9 +462,9 @@ fn stalled_login_enrollment_times_out_keeping_session_and_retries() {
             timer_id.unwrap_or_else(|| panic!("expected armed timer for {path}: {stalled}"));
 
         world.laptop.host.advance_ms(LOGIN_ENROLLMENT_TIMEOUT_MS);
-        let settled = world.call("syncOnTimer", &json!({ "timerId": timer_id }));
-        assert_eq!(settled["lastWorkflowResult"]["ok"], true, "{settled}");
-        assert_eq!(settled["authenticated"], true, "{settled}");
+        let settled = sync_on_timer_proto(&world.laptop.host, &mut world.laptop.state, timer_id);
+        assert!(last_remote_workflow_result(&settled).ok, "{settled:?}");
+        assert!(settled.authenticated, "{settled:?}");
         assert!(world.is_open(), "enrollment retry must be armed for {path}");
 
         let late = crate::auth::tests_remote_auth_ops::deliver_json(
@@ -476,7 +477,7 @@ fn stalled_login_enrollment_times_out_keeping_session_and_retries() {
         assert!(late["lastWorkflowResult"].is_null(), "{late}");
 
         // Drain any background crawl emitted when the session installed, then let retry run.
-        let _ = world.run(settled, CROWDED);
+        world.drain_proto(&settled, CROWDED);
         let _ = world.wait(5_000, CROWDED);
         world.expect_added();
     }

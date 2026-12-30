@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
 use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_proto::engine::v1 as pb;
 
 use crate::auth::enrollment_retry::EnrollmentRetry;
 use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
@@ -160,6 +161,47 @@ impl World {
             };
         }
         panic!("it did not end: {paths:?}");
+    }
+
+    pub(crate) fn drain_proto(&mut self, status: &pb::SyncStatus, fault: Option<(&str, Fault)>) {
+        let Some(id) = status.pending_http_request_id else {
+            return;
+        };
+        let Some(http) = status.effects.iter().find_map(|eff| match &eff.effect {
+            Some(pb::host_effect::Effect::SendHttp(http)) if http.request_id == id => Some(http),
+            _ => None,
+        }) else {
+            return;
+        };
+        let path = http.url.replace("https://api.tearleads.test", "");
+        let path = path.split('?').next().unwrap_or_default();
+        let next = match fault.filter(|(wanted, _)| at(path, wanted)) {
+            Some((_, Fault::Answer(code))) => deliver_json(
+                &self.laptop.host,
+                &mut self.laptop.state,
+                id,
+                code,
+                &json!({ "error": "no" }),
+            ),
+            None => {
+                let method = match pb::SyncHttpMethod::try_from(http.method).unwrap() {
+                    pb::SyncHttpMethod::Post => "POST",
+                    pb::SyncHttpMethod::Put => "PUT",
+                    pb::SyncHttpMethod::Patch => "PATCH",
+                    pb::SyncHttpMethod::Delete => "DELETE",
+                    pb::SyncHttpMethod::Get | pb::SyncHttpMethod::Unspecified => "GET",
+                };
+                let body: Value = http
+                    .body
+                    .as_deref()
+                    .and_then(|b| serde_json::from_slice(b).ok())
+                    .unwrap_or(Value::Null);
+                let (code, resp) = self.server.handle(method, &http.url, &body);
+                deliver_json(&self.laptop.host, &mut self.laptop.state, id, code, &resp)
+            }
+            _ => panic!("unsupported fault on proto status"),
+        };
+        let _ = self.run(next, fault);
     }
 
     pub(crate) fn sign_in(&mut self, fault: Option<(&str, Fault)>) -> Ended {

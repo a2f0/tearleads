@@ -282,18 +282,19 @@ fn refuses_the_root_that_was_left(is_held: bool) {
 
     enroll_test_device(&check.host, USER_ID, &[0x42_u8; 32]);
     pin_founder(&check.host, BOBS_ORG, USER_ID);
-    let recovery = json!({
-        "organizationId": ORG_ID,
-        "replacement": {
-            "organizationId": BOBS_ORG, "rootContainerId": GROUP_ID, "userId": USER_ID,
-        },
-    });
-    let _ = call_ok(
+    let _ = crate::test_host::clear_remote_sync_state_proto(
         &check.host,
         &mut check.state,
-        "clearRemoteSyncState",
-        &recovery,
-    );
+        ORG_ID,
+        None,
+        Some(tearleads_proto::engine::v1::RemoteSyncStateReplacement {
+            organization_id: BOBS_ORG.to_owned(),
+            root_container_id: GROUP_ID.to_owned(),
+            user_id: USER_ID.to_owned(),
+            identity_trust_domain: None,
+        }),
+    )
+    .unwrap();
     name_root(&mut check.state, ROOT_ID);
     let step = replay_step(&check.host, &mut check.state);
     let _ = answer_projection(&check.host, &mut check.state, &step, 200, &root);

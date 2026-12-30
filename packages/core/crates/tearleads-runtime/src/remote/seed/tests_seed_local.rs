@@ -3,26 +3,33 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse, InstallBlobKeyRequest,
     InstallBlobKeyResponse, ListDocumentsRequest, ListDocumentsResponse,
-    SeedLocalSyncRefusalsRequest, SeedLocalSyncRefusalsResponse,
+    SeedLocalContinuityRequest, SeedLocalContinuityResponse, SeedLocalSyncRefusalsRequest,
+    SeedLocalSyncRefusalsResponse, SeedVerifyLocalRequest, SeedVerifyLocalResponse,
 };
-use tearleads_proto::v1::ErrorCode;
+use tearleads_proto::v1::{ErrorCode, ErrorResponse};
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::containers::tests_proto_containers::TestRes;
+use crate::host_bridge::EngineHostCallbacks;
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
 use crate::sync::tests_live_sync_fixtures::{LiveActor, call_cmd, call_ok};
 use crate::sync::tests_proto_sync_remote::{init_authed_sync, remote_rpc};
-use crate::test_host::{NativeCallbackHost, call_proto_ok, clear_session_proto};
+use crate::test_host::{
+    NativeCallbackHost, assert_proto_err_tag, call_proto_ok, clear_session_proto,
+};
+use crate::test_host_proto::call_proto_result;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 #[path = "tests_seed_sync.rs"]
@@ -103,14 +110,76 @@ pub(crate) fn install_blob_key(
     );
 }
 
+pub(crate) fn assets_value_to_proto_map(assets: &Value) -> HashMap<String, Vec<u8>> {
+    assets
+        .as_object()
+        .expect("seed assets JSON object")
+        .iter()
+        .map(|(path, raw)| {
+            let b64 = raw.as_str().expect("seed asset base64 string");
+            let bytes = decode_canonical_base64(b64).expect("seed asset canonical base64");
+            (path.clone(), bytes)
+        })
+        .collect()
+}
+
+pub(crate) fn seed_local_continuity_req(
+    organization_id: &str,
+    root_id: &str,
+    writer_user_id: &str,
+    signing_sk: &[u8],
+    assets: &Value,
+) -> SeedLocalContinuityRequest {
+    let mut req = SeedLocalContinuityRequest::default();
+    organization_id.clone_into(&mut req.organization_id);
+    root_id.clone_into(&mut req.root_id);
+    writer_user_id.clone_into(&mut req.writer_user_id);
+    req.signing_private_key = signing_sk.to_vec();
+    req.assets = assets_value_to_proto_map(assets);
+    req
+}
+
+pub(crate) fn seed_verify_local_req(
+    root_id: &str,
+    writer_user_id: &str,
+    signing_sk: &[u8],
+    assets: &Value,
+) -> SeedVerifyLocalRequest {
+    let mut req = SeedVerifyLocalRequest::default();
+    root_id.clone_into(&mut req.root_id);
+    writer_user_id.clone_into(&mut req.writer_user_id);
+    req.signing_private_key = signing_sk.to_vec();
+    req.assets = assets_value_to_proto_map(assets);
+    req
+}
+
+pub(crate) fn seed_local_continuity_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &SeedLocalContinuityRequest,
+) -> Result<SeedLocalContinuityResponse, ErrorResponse> {
+    call_proto_result(host, state, &remote_rpc("SeedLocalContinuity"), req)
+}
+
+pub(crate) fn seed_verify_local_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &SeedVerifyLocalRequest,
+) -> Result<SeedVerifyLocalResponse, ErrorResponse> {
+    call_proto_result(host, state, &remote_rpc("SeedVerifyLocal"), req)
+}
+
 fn assert_default_seed_blocked_and_non_escalatable(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    seed_params: &Value,
+    seed_req: &SeedLocalContinuityRequest,
 ) {
-    let denied = call_cmd(host, state, "seedLocalContinuity", seed_params);
-    assert_eq!(denied["ok"], false);
-    assert_eq!(denied["code"], "local_seeding_disabled");
+    let denied = seed_local_continuity_proto(host, state, seed_req).unwrap_err();
+    assert_proto_err_tag(
+        &denied,
+        ErrorCode::InvalidArgument,
+        "local_seeding_disabled",
+    );
     let esc_params = json!({ "blobKeyBase64": encode_canonical_base64(&[0x3C_u8; 32]), "blobNamespace": "seed-test-ns", "allowLocalSeeding": true });
     let esc1 = call_cmd(host, state, "installBlobKey", &esc_params);
     assert_eq!(esc1["ok"], false);
@@ -131,10 +200,10 @@ fn local_continuity_seed_refusals_and_tamper_sensitive_verify() {
     upsert_root(&host, &mut default_state);
 
     let actor = LiveActor::new(17, ORG_ID, USER_ID, "dev-seed-1");
-    let signing_sk_b64 = encode_canonical_base64(&actor.author.signer_secret_key);
+    let signing_sk = &actor.author.signer_secret_key;
     let assets = minimal_continuity_assets();
-    let seed_params = json!({ "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID, "signingPrivateKeyBase64": signing_sk_b64, "assets": assets });
-    assert_default_seed_blocked_and_non_escalatable(&host, &mut default_state, &seed_params);
+    let seed_req = seed_local_continuity_req(ORG_ID, ROOT_ID, USER_ID, signing_sk, &assets);
+    assert_default_seed_blocked_and_non_escalatable(&host, &mut default_state, &seed_req);
 
     // A fresh engine instance explicitly constructed with allowLocalSeeding: true succeeds.
     let mut state = WasmEngineState::new();
@@ -145,30 +214,21 @@ fn local_continuity_seed_refusals_and_tamper_sensitive_verify() {
         Some("stale".to_owned()),
     );
 
-    let seeded = call_ok(&host, &mut state, "seedLocalContinuity", &seed_params);
-    assert!(seeded["documentsCreated"].as_u64().unwrap() >= 3);
-    assert!(seeded["foldersCreated"].as_u64().unwrap() >= 1);
-    assert_eq!(seeded["attachmentsWritten"], 1);
+    let seeded = seed_local_continuity_proto(&host, &mut state, &seed_req).unwrap();
+    assert!(seeded.documents_created >= 3);
+    assert!(seeded.folders_created >= 1);
+    assert_eq!(seeded.attachments_written, 1);
     assert!(matches!(
         state.primary_doc_cache.get(ROOT_ID, "fp"),
         crate::session_state::PrimaryDocCacheLookup::Miss
     ));
 
     // Verification passes against untampered seeded DB + encrypted blobs!
-    let verified = call_ok(
-        &host,
-        &mut state,
-        "seedVerifyLocal",
-        &json!({
-            "rootId": ROOT_ID,
-            "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": signing_sk_b64,
-            "assets": assets,
-        }),
-    );
-    assert_eq!(verified["verified"], true);
-    assert!(verified["documentsVerified"].as_u64().unwrap() >= 3);
-    assert_eq!(verified["attachmentsVerified"], 1);
+    let verify_req = seed_verify_local_req(ROOT_ID, USER_ID, signing_sk, &assets);
+    let verified = seed_verify_local_proto(&host, &mut state, &verify_req).unwrap();
+    assert!(verified.verified);
+    assert!(verified.documents_verified >= 3);
+    assert_eq!(verified.attachments_verified, 1);
 
     // SECURITY: tampering a seeded document causes seedVerifyLocal to fail!
     let docs: ListDocumentsResponse = call_proto_ok(
@@ -190,22 +250,18 @@ fn local_continuity_seed_refusals_and_tamper_sensitive_verify() {
             "runtimePeerSeed": RUNTIME_SEED,
         }),
     );
-    let tampered_verify = call_cmd(
-        &host,
-        &mut state,
-        "seedVerifyLocal",
-        &json!({
-            "rootId": ROOT_ID,
-            "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": signing_sk_b64,
-            "assets": assets,
-        }),
+    let tampered_verify = seed_verify_local_proto(&host, &mut state, &verify_req).unwrap_err();
+    assert_proto_err_tag(
+        &tampered_verify,
+        ErrorCode::Internal,
+        "seed_verification_failed",
     );
-    assert_eq!(tampered_verify["ok"], false);
-    assert_eq!(tampered_verify["code"], "seed_verification_failed");
     // For what it says, and not for a folder that the save has lost.
-    let reason = tampered_verify["message"].as_str().unwrap();
-    assert!(reason.contains("Fixture content differs"), "{reason}");
+    assert!(
+        tampered_verify.message.contains("Fixture content differs"),
+        "{}",
+        tampered_verify.message
+    );
 
     // Local sync refusals seeds all 17 fixtures (16 scenarios + notice) cleanly!
     let refusals: SeedLocalSyncRefusalsResponse = call_proto_ok(

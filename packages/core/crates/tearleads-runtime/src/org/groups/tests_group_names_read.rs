@@ -361,8 +361,14 @@ fn a_refused_name_is_asked_for_again_after_a_reset() {
     names.want();
     assert_ne!(names.step(), NOTHING);
     names.refusal = None;
-    let organization = json!({ "organizationId": ORG_ID });
-    let _ = names.call("clearRemoteSyncState", &organization);
+    let _ = crate::test_host::clear_remote_sync_state_proto(
+        &names.device.host,
+        &mut names.device.state,
+        ORG_ID,
+        None,
+        None,
+    )
+    .unwrap();
     names.list_groups();
     assert_ne!(names.step(), NOTHING);
     assert_eq!(names.shown(), family());

@@ -325,7 +325,6 @@ fn seeded_docs_and_folder_links_sync_in_shared_workspace_without_consent_hold() 
     use crate::remote::seed::tests_seed_local::install_blob_key;
     use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
     use crate::sync::tests_live_sync::USER_ID;
-    use tearleads_core::keying::base64::encode_canonical_base64;
     use tearleads_engine::seed::deterministic::{
         derive_stable_document_id, seed_folder_id, seed_local_id,
     };
@@ -362,17 +361,14 @@ fn seeded_docs_and_folder_links_sync_in_shared_workspace_without_consent_hold() 
     .to_string();
     let assets = super::cases::pack_seed_assets_with_files(&seed_json, &[]);
 
-    let seeded = call_ok(
-        &host,
-        &mut state,
-        "seedLocalContinuity",
-        &json!({
-            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(signing_sk),
-            "assets": assets,
-        }),
+    let seed_req = crate::remote::seed::tests_seed_local::seed_local_continuity_req(
+        ORG_ID, ROOT_ID, USER_ID, signing_sk, &assets,
     );
-    let dataset_sha = seeded["datasetSha256"].as_str().unwrap();
+    let seeded = crate::remote::seed::tests_seed_local::seed_local_continuity_proto(
+        &host, &mut state, &seed_req,
+    )
+    .unwrap();
+    let dataset_sha = seeded.dataset_sha256.as_str();
     let note_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "note/0").unwrap();
     let root_only_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "note/1").unwrap();
     let child_folder_id = seed_folder_id(signing_sk, ROOT_ID, "NewSharedChild").unwrap();
@@ -423,10 +419,11 @@ fn seeded_docs_and_folder_links_sync_in_shared_workspace_without_consent_hold() 
 
 #[test]
 fn cancelling_unsynced_folder_link_narrows_document_typed_places() {
-    use crate::remote::seed::tests_seed_local::install_blob_key;
+    use crate::remote::seed::tests_seed_local::{
+        install_blob_key, seed_local_continuity_proto, seed_local_continuity_req,
+    };
     use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
     use crate::sync::tests_live_sync::USER_ID;
-    use tearleads_core::keying::base64::encode_canonical_base64;
     use tearleads_engine::seed::deterministic::{seed_folder_id, seed_local_id};
 
     let (host, mut state, actor) = setup_authed_engine(true);
@@ -449,18 +446,10 @@ fn cancelling_unsynced_folder_link_narrows_document_typed_places() {
         }]
     })
     .to_string();
-    let seeded = call_ok(
-        &host,
-        &mut state,
-        "seedLocalContinuity",
-        &json!({
-            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(signing_sk),
-            "assets": super::cases::pack_seed_assets_with_files(&seed_json, &[]),
-        }),
-    );
-    let dataset_sha = seeded["datasetSha256"].as_str().unwrap();
-    let note_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "note/0").unwrap();
+    let assets = super::cases::pack_seed_assets_with_files(&seed_json, &[]);
+    let seed_req = seed_local_continuity_req(ORG_ID, ROOT_ID, USER_ID, signing_sk, &assets);
+    let seeded = seed_local_continuity_proto(&host, &mut state, &seed_req).unwrap();
+    let note_local = seed_local_id(signing_sk, ROOT_ID, &seeded.dataset_sha256, "note/0").unwrap();
     let before = read_typed_places(&host, &note_local);
     assert!(
         before.iter().any(|c| c == &target_id),

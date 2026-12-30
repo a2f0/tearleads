@@ -14,20 +14,22 @@ use tearleads_client::repos::attachments::{
     upsert_pending_attachment,
 };
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::crdt::document_shape::{
     RawFieldValue, list_document_attachments, list_document_rows, read_raw_structured_fields,
 };
 use tearleads_engine::seed::deterministic::derive_stable_document_id;
 use tearleads_engine::sync::attachments::seed_file_key;
+use tearleads_proto::engine::v1::{SeedLocalContinuityRequest, SeedLocalContinuityResponse};
 
 use crate::auth::tests_remote_auth_parse::sample_open_root_identity;
 use crate::documents::tests_child_projection_fixtures::{
     build_container_fixture, projection_batch,
 };
 use crate::host_bridge::{HostRng, HostStoragePort};
-use crate::remote::seed::tests_seed_local::install_blob_key;
+use crate::remote::seed::tests_seed_local::{
+    install_blob_key, seed_local_continuity_proto, seed_local_continuity_req,
+};
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
@@ -124,32 +126,32 @@ impl OwnerTwoDeviceHarness {
         }
     }
 
-    pub(super) fn seed_params(&self, assets: &Value) -> Value {
-        json!({
-            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(&self.actor.author.signer_secret_key),
-            "assets": assets,
-        })
-    }
-
-    pub(super) fn seed_a(&mut self, email: &str, include_extra: bool) -> Value {
-        let params = self.seed_params(&owner_seed_assets(email, include_extra));
-        call_ok(
-            &self.host_a,
-            &mut self.state_a,
-            "seedLocalContinuity",
-            &params,
+    pub(super) fn seed_req(&self, assets: &Value) -> SeedLocalContinuityRequest {
+        seed_local_continuity_req(
+            ORG_ID,
+            ROOT_ID,
+            USER_ID,
+            &self.actor.author.signer_secret_key,
+            assets,
         )
     }
 
-    pub(super) fn seed_b(&mut self, email: &str, include_extra: bool) -> Value {
-        let params = self.seed_params(&owner_seed_assets(email, include_extra));
-        call_ok(
-            &self.host_b,
-            &mut self.state_b,
-            "seedLocalContinuity",
-            &params,
-        )
+    pub(super) fn seed_a(
+        &mut self,
+        email: &str,
+        include_extra: bool,
+    ) -> SeedLocalContinuityResponse {
+        let req = self.seed_req(&owner_seed_assets(email, include_extra));
+        seed_local_continuity_proto(&self.host_a, &mut self.state_a, &req).unwrap()
+    }
+
+    pub(super) fn seed_b(
+        &mut self,
+        email: &str,
+        include_extra: bool,
+    ) -> SeedLocalContinuityResponse {
+        let req = self.seed_req(&owner_seed_assets(email, include_extra));
+        seed_local_continuity_proto(&self.host_b, &mut self.state_b, &req).unwrap()
     }
 
     pub(super) fn sync_b_and_pull_a(&mut self) {
@@ -306,7 +308,7 @@ fn owner_self_contact_bootstrapped_pre_between_and_post_merge_edits_survive_409(
     let mut env = OwnerTwoDeviceHarness::new();
     // Device A seeds v2 and uploads it.
     let seeded_a = env.seed_a("maya@v2.example", false);
-    let contacts_id = seeded_a["contactsContainerId"].as_str().unwrap().to_owned();
+    let contacts_id = seeded_a.contacts_container_id;
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
     assert!(env.server.created_docs.contains(&env.owner_doc_id));
 

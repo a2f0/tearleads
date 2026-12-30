@@ -7,7 +7,7 @@ use crate::auth::tests_remote_auth_ops::{
     call_ok, call_raw, deliver_json, enroll_signing_device, first_http,
 };
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, require_send_http_effect, sync_on_timer_proto};
 
 const OLD_TOKEN: &str = "old-session-token-0123456789abcdef";
 const NEW_TOKEN: &str = "new-session-token-0123456789abcdef";
@@ -69,8 +69,7 @@ impl Sync {
     }
 
     /// Answers the challenge and returns the `/auth/verify` request.
-    fn answer_challenge(&mut self, challenge: &Value) -> (u64, Value) {
-        let (request_id, _, url, _) = first_http(challenge);
+    fn answer_challenge_id(&mut self, request_id: u64, url: &str) -> (u64, Value) {
         assert!(url.ends_with("/auth/challenge"), "{url}");
         let verify = self.deliver(request_id, 200, &json!({ "challenge": "a".repeat(64) }));
         let (request_id, _, url, body) = first_http(&verify);
@@ -78,9 +77,14 @@ impl Sync {
         (request_id, body)
     }
 
+    fn answer_challenge(&mut self, challenge: &Value) -> (u64, Value) {
+        let (request_id, _, url, _) = first_http(challenge);
+        self.answer_challenge_id(request_id, &url)
+    }
+
     /// Completes a renewal, including the revocation of the replaced token.
-    fn finish_renewal(&mut self, challenge: &Value) -> Value {
-        let (verify_id, _) = self.answer_challenge(challenge);
+    fn finish_renewal_from_challenge(&mut self, request_id: u64, url: &str) -> Value {
+        let (verify_id, _) = self.answer_challenge_id(request_id, url);
         let revoke = self.deliver(
             verify_id,
             200,
@@ -89,6 +93,11 @@ impl Sync {
         let (revoke_id, _, url, _) = first_http(&revoke);
         assert!(url.ends_with("/auth/logout"), "{url}");
         self.expire(revoke_id)
+    }
+
+    fn finish_renewal(&mut self, challenge: &Value) -> Value {
+        let (request_id, _, url, _) = first_http(challenge);
+        self.finish_renewal_from_challenge(request_id, &url)
     }
 
     fn claim(&mut self, workflow_id: &Value, token: &str) -> Value {
@@ -269,10 +278,11 @@ fn temporary_failure_retries_after_backoff_without_other_requests() {
     assert_eq!(timer["delayMs"], 2_000);
     assert!(effect(&sync.call("syncStep", &json!({})), "sendHttp").is_none());
 
-    let timer_id = timer["timerId"].clone();
+    let timer_id = timer["timerId"].as_u64().expect("retry timerId");
     sync.host.advance_ms(2_000);
-    let retry = sync.call("syncOnTimer", &json!({ "timerId": timer_id }));
-    let done = sync.finish_renewal(&retry);
+    let retry = sync_on_timer_proto(&sync.host, &mut sync.state, timer_id);
+    let http = require_send_http_effect(&retry);
+    let done = sync.finish_renewal_from_challenge(http.request_id, &http.url);
     assert!(done["renewedSessionWorkflowId"].is_u64());
 }
 

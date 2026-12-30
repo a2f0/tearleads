@@ -11,7 +11,9 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_proto::engine::v1::{GetOrganizationRootRequest, GetOrganizationRootResponse};
+use tearleads_proto::engine::v1::{
+    GetOrganizationRootRequest, GetOrganizationRootResponse, RemoteSyncStateReplacement,
+};
 
 use crate::WasmEngineState;
 use crate::auth::commands_session_root::get_organization_root_core;
@@ -198,18 +200,19 @@ fn a_replaced_organization_takes_its_root_with_it() {
     verify_root_of(&host, NEW_ORG, NEW_ROOT);
     pin_founder(&host, NEW_ORG, USER);
 
-    let _ = call_ok(
+    let _ = crate::test_host::clear_remote_sync_state_proto(
         &host,
         &mut state,
-        "clearRemoteSyncState",
-        &json!({
-            "organizationId": ORG,
-            "replacement": {
-                "organizationId": NEW_ORG, "rootContainerId": NEW_ROOT, "userId": USER,
-            },
-            "nowIso": NOW,
+        ORG,
+        Some(NOW),
+        Some(RemoteSyncStateReplacement {
+            organization_id: NEW_ORG.to_owned(),
+            root_container_id: NEW_ROOT.to_owned(),
+            user_id: USER.to_owned(),
+            identity_trust_domain: None,
         }),
-    );
+    )
+    .unwrap();
     assert_eq!(bound_root(&state), None);
     assert_eq!(ask_root(&host, ORG).root_container_id, None);
     assert_eq!(

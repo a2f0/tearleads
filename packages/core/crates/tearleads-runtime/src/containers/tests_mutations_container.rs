@@ -11,8 +11,9 @@ use crate::remote::tests_mutations::{
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
 use crate::test_host::{
-    assert_proto_err_tag, delete_document_proto, discard_blocked_container_create_proto,
-    get_container_proto, set_container_icon_proto, set_container_primary_doc_proto,
+    assert_proto_err_tag, cancel_container_move_proto, delete_document_proto,
+    discard_blocked_container_create_proto, get_container_proto, rename_container_proto,
+    set_container_icon_proto, set_container_primary_doc_proto,
 };
 
 #[test]
@@ -34,22 +35,14 @@ fn rename_icon_and_primary_doc_update_metadata_without_relaxing_session_guard() 
     mark_container_synced(&host, &cid, "meta-doc-alpha");
 
     // Root rename is refused.
-    let root_rename = call_cmd(
-        &host,
-        &mut state,
-        "renameContainer",
-        &json!({ "containerId": ROOT_ID, "name": "Nope", "runtimePeerSeed": RUNTIME_SEED }),
+    assert!(
+        rename_container_proto(&host, &mut state, ROOT_ID, "Nope", RUNTIME_SEED, None).is_err()
     );
-    assert_eq!(root_rename["ok"], false);
 
     // Rename updates projection + FTS + queues metadata sync (admitted on syncStep).
-    let renamed = call_ok(
-        &host,
-        &mut state,
-        "renameContainer",
-        &json!({ "containerId": cid, "name": "Beta Folder", "runtimePeerSeed": RUNTIME_SEED }),
-    );
-    assert_eq!(renamed["container"]["name"], "Beta Folder");
+    let renamed =
+        rename_container_proto(&host, &mut state, &cid, "Beta Folder", RUNTIME_SEED, None).unwrap();
+    assert_eq!(renamed.name.as_deref(), Some("Beta Folder"));
     let _ = call_ok(&host, &mut state, "syncStep", &json!({}));
     assert!(
         state
@@ -154,15 +147,13 @@ fn move_and_cancel_enforce_cycle_guard() {
     assert_eq!(moved["previousParentId"], ROOT_ID);
     assert_eq!(moved["container"]["parentId"], c_id);
 
-    let cancelled = call_ok(
-        &host,
-        &mut state,
-        "cancelContainerMove",
-        &json!({ "containerId": a_id }),
+    let cancelled = cancel_container_move_proto(&host, &mut state, &a_id).unwrap();
+    assert!(cancelled.cancelled);
+    assert_eq!(cancelled.restored_parent_id.as_deref(), Some(ROOT_ID));
+    assert_eq!(
+        cancelled.container.unwrap().parent_id.as_deref(),
+        Some(ROOT_ID)
     );
-    assert_eq!(cancelled["cancelled"], true);
-    assert_eq!(cancelled["restoredParentId"], ROOT_ID);
-    assert_eq!(cancelled["container"]["parentId"], ROOT_ID);
 }
 
 #[test]

@@ -216,6 +216,11 @@ impl World {
         let _ = self.call("syncRequestCrawl", &json!({ "retryItemId": folder }));
     }
 
+    pub(crate) fn cancel_move(&mut self, folder: &str) {
+        let _ = crate::test_host::cancel_container_move_proto(&self.host, &mut self.state, folder)
+            .unwrap();
+    }
+
     /// Lists the root folder again, with `items` changed since the last time.
     pub(crate) fn list(&mut self, items: Vec<Value>) -> Vec<String> {
         self.list_in(ROOT_ID, items)
