@@ -19,6 +19,7 @@ export type SuppressionCounts = Record<
 export interface SourceShapeBaseline {
   readonly directoryFileCounts: Readonly<Record<string, number>>;
   readonly fileSizes: Readonly<Record<string, FileSizeBudget>>;
+  readonly rustNonWireValueParams: Readonly<Record<string, number>>;
   readonly suppressions: Readonly<Record<string, Partial<SuppressionCounts>>>;
   readonly approvedStarExports: Readonly<Record<string, readonly string[]>>;
 }
@@ -109,33 +110,52 @@ function starExports(value: unknown, context: string): readonly string[] {
   return items;
 }
 
+function positiveCountMap(
+  value: unknown,
+  context: string,
+): Readonly<Record<string, number>> {
+  return Object.fromEntries(
+    entries(value, context).map(([path, entry]) => [
+      path,
+      count(entry, `${context}.${path}`, 1),
+    ]),
+  );
+}
+
 export function parseSourceShapeBaseline(source: string): SourceShapeBaseline {
   const baseline = record(JSON.parse(source), "source-shape baseline");
   keys(
     baseline,
-    ["directoryFileCounts", "fileSizes", "suppressions", "approvedStarExports"],
+    [
+      "directoryFileCounts",
+      "fileSizes",
+      "rustNonWireValueParams",
+      "suppressions",
+      "approvedStarExports",
+    ],
     "source-shape baseline",
   );
   const {
     directoryFileCounts: directoryCountEntries,
     fileSizes: sizeEntries,
+    rustNonWireValueParams: rustNonWireValueEntries,
     suppressions: suppressionEntries,
     approvedStarExports: exportEntries,
   } = baseline;
   return {
-    directoryFileCounts: Object.fromEntries(
-      entries(directoryCountEntries, "directoryFileCounts").map(
-        ([path, value]) => [
-          path,
-          count(value, `directoryFileCounts.${path}`, 1),
-        ],
-      ),
+    directoryFileCounts: positiveCountMap(
+      directoryCountEntries,
+      "directoryFileCounts",
     ),
     fileSizes: Object.fromEntries(
       entries(sizeEntries, "fileSizes").map(([path, value]) => [
         path,
         fileSize(value, `fileSizes.${path}`),
       ]),
+    ),
+    rustNonWireValueParams: positiveCountMap(
+      rustNonWireValueEntries,
+      "rustNonWireValueParams",
     ),
     suppressions: Object.fromEntries(
       entries(suppressionEntries, "suppressions").map(([path, value]) => [
