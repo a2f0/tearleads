@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -12,12 +13,13 @@ use tearleads_core::keying::canonical_text;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_core::transparency::{
     Digest, GenesisSnapshotAnchor, MAX_CHECKPOINT_AGE_SECONDS, PinnedWitnessKey,
-    RootIdentityPopLeaf, SignedTransparencyCheckpoint, TRANSPARENCY_TRUST_MANIFEST_VERSION,
-    TransparencyDeploymentTier, TransparencyLeaf, TransparencyTrustManifest,
-    TrustedTransparencyLog, UnsignedTransparencyCheckpoint, UserDeviceStateHeadLeaf,
-    WitnessCosignatureAlgorithm, ed25519_public_key_from_seed, rfc6962_create_consistency_proof,
-    rfc6962_leaf_hash, rfc6962_merkle_root, serialize_transparency_trust_manifest,
-    sign_transparency_checkpoint, sign_witness_cosignature_ed25519,
+    RootIdentityPopLeaf, SignedTransparencyCheckpoint, SourceCheckpointAnchor,
+    TRANSPARENCY_TRUST_MANIFEST_VERSION, TransparencyDeploymentTier, TransparencyLeaf,
+    TransparencyTrustManifest, TrustedTransparencyLog, UnsignedTransparencyCheckpoint,
+    UserDeviceStateHeadLeaf, WitnessCosignatureAlgorithm, ed25519_public_key_from_seed,
+    rfc6962_create_consistency_proof, rfc6962_leaf_hash, rfc6962_merkle_root,
+    serialize_transparency_trust_manifest, sign_transparency_checkpoint,
+    sign_witness_cosignature_ed25519,
 };
 use tearleads_engine::keyring::format_unix_ms_iso8601;
 use tearleads_host::account_store::NativeAccountStore;
@@ -52,52 +54,90 @@ struct Faults {
     corrupt_consistency_proof: bool,
     corrupt_opaque_entry_hash: bool,
     override_checkpoint_size: Option<usize>,
+    witnessed_size_override: Option<usize>,
     equivocate_root_salt: Option<u8>,
     withheld_orgs: Vec<String>,
+    hide_first_scan_index: Option<u64>,
 }
 
 struct MockServerState {
+    log_id: String,
     log_pk: Vec<u8>,
     log_sk: Vec<u8>,
     c2sp_seed: [u8; 32],
     witness_seed: [u8; 32],
+    genesis_tree_size: usize,
     entries: Vec<MockLogEntry>,
     faults: Faults,
     now_secs: u64,
+    entries_requests: AtomicUsize,
+    org_shards: BTreeMap<String, MockServerState>,
 }
 
 impl MockServerState {
     fn new(now_secs: u64) -> Self {
-        let (public_key, secret_key) = ml_dsa87_keygen(&[0x41; 32]).unwrap();
+        Self::new_for_log(LOG_ID, 0x41, now_secs)
+    }
+
+    fn new_for_log(log_id: &str, key_seed_byte: u8, now_secs: u64) -> Self {
+        let (public_key, secret_key) = ml_dsa87_keygen(&[key_seed_byte; 32]).unwrap();
         Self {
+            log_id: log_id.to_owned(),
             log_pk: public_key,
             log_sk: secret_key,
-            c2sp_seed: [0x42; 32],
-            witness_seed: [0x43; 32],
+            c2sp_seed: [key_seed_byte.wrapping_add(1); 32],
+            witness_seed: [key_seed_byte.wrapping_add(2); 32],
+            genesis_tree_size: 0,
             entries: Vec::new(),
             faults: Faults::default(),
             now_secs,
+            entries_requests: AtomicUsize::new(0),
+            org_shards: BTreeMap::new(),
         }
     }
 
-    fn manifest(&self) -> TransparencyTrustManifest {
+    fn trusted_log(&self) -> TrustedTransparencyLog {
         let witness = PinnedWitnessKey {
             algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
             public_key: ed25519_public_key_from_seed(&self.witness_seed).to_vec(),
             witness_id: WITNESS_ID.to_owned(),
         };
-        let global_log = TrustedTransparencyLog {
+        let genesis_anchor = if self.genesis_tree_size == 0 {
+            GenesisSnapshotAnchor::greenfield()
+        } else {
+            let hashes = self.leaf_hashes_prefix(self.genesis_tree_size as u64);
+            let root = encode_lower_hex(&rfc6962_merkle_root(&hashes));
+            GenesisSnapshotAnchor {
+                tree_size: self.genesis_tree_size as u64,
+                log_root: root.clone(),
+                source_checkpoint: Some(SourceCheckpointAnchor {
+                    log_id: format!("{}/prev", self.log_id),
+                    tree_size: self.genesis_tree_size as u64,
+                    log_root: root,
+                    break_glass_dr: false,
+                }),
+            }
+        };
+        TrustedTransparencyLog {
             c2sp_ed25519_public_key: Some(ed25519_public_key_from_seed(&self.c2sp_seed)),
-            genesis_anchor: GenesisSnapshotAnchor::greenfield(),
-            log_id: LOG_ID.to_owned(),
+            genesis_anchor,
+            log_id: self.log_id.clone(),
             log_ml_dsa87_public_key: self.log_pk.clone(),
             max_colluding_faults: 0,
             required_witnesses: 1,
             witnesses: vec![witness],
-        };
+        }
+    }
+
+    fn manifest(&self) -> TransparencyTrustManifest {
+        let org_shards = self
+            .org_shards
+            .iter()
+            .map(|(org_id, shard)| (org_id.clone(), shard.trusted_log()))
+            .collect();
         TransparencyTrustManifest {
-            global_log,
-            org_shards: BTreeMap::new(),
+            global_log: self.trusted_log(),
+            org_shards,
             tier: TransparencyDeploymentTier::Local,
             version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
         }
@@ -126,26 +166,22 @@ impl MockServerState {
         });
     }
 
-    fn signed_and_witnessed(&self) -> SignedTransparencyCheckpoint {
-        let size = self
-            .faults
-            .override_checkpoint_size
-            .unwrap_or(self.entries.len());
+    fn checkpoint_at(&self, size: usize, salt: Option<u8>) -> SignedTransparencyCheckpoint {
         let mut hashes: Vec<Digest> = self.entries[..size].iter().map(|e| e.leaf_hash).collect();
-        if let Some(salt) = self.faults.equivocate_root_salt
+        if let Some(s) = salt
             && let Some(last) = hashes.last_mut()
         {
-            last[0] ^= salt;
+            last[0] ^= s;
         }
         let root_hex = encode_lower_hex(&rfc6962_merkle_root(&hashes));
         let issued_at = format_unix_ms_iso8601(self.now_secs * 1_000);
         let unsigned = UnsignedTransparencyCheckpoint {
-            log_id: LOG_ID.to_owned(),
+            log_id: self.log_id.clone(),
             tree_size: size as u64,
             log_root: root_hex,
             map_root: None,
             issued_at,
-            log_key_fingerprint: self.manifest().global_log.log_key_fingerprint(),
+            log_key_fingerprint: self.trusted_log().log_key_fingerprint(),
         };
         let mut cp =
             sign_transparency_checkpoint(unsigned, &self.log_sk, &[], true, Some(&self.c2sp_seed))
@@ -159,6 +195,28 @@ impl MockServerState {
                 .unwrap();
         cp.witness_cosignatures.push(cosig);
         cp
+    }
+
+    fn signed_and_witnessed(&self) -> SignedTransparencyCheckpoint {
+        let size = self
+            .faults
+            .override_checkpoint_size
+            .unwrap_or(self.entries.len());
+        self.checkpoint_at(size, self.faults.equivocate_root_salt)
+    }
+
+    fn target_log_for_path<'a>(&'a self, path: &str) -> &'a Self {
+        let encoded_prefix = "/transparency/logs/";
+        if let Some(rest) = path.strip_prefix(encoded_prefix)
+            && let Some(seg) = rest.split('/').next()
+        {
+            for shard in self.org_shards.values() {
+                if super::http::encode_log_id_segment(&shard.log_id) == seg {
+                    return shard;
+                }
+            }
+        }
+        self
     }
 
     fn handle_request(&self, req: &HttpRequest) -> HttpResponse {
@@ -184,9 +242,11 @@ impl MockServerState {
                 }),
             ),
             "/auth/logout" => (200, json!({ "ok": true })),
-            p if p.ends_with("/checkpoint") => self.handle_checkpoint(),
-            p if p.contains("/proofs/consistency?") => self.handle_consistency(p),
-            p if p.contains("/entries?") => self.handle_entries(p),
+            p if p.ends_with("/checkpoint") => self.target_log_for_path(p).handle_checkpoint(),
+            p if p.contains("/proofs/consistency?") => {
+                self.target_log_for_path(p).handle_consistency(p)
+            }
+            p if p.contains("/entries?") => self.target_log_for_path(p).handle_entries(p),
             _ => (404, json!({ "error": format!("unhandled path: {path}") })),
         };
         HttpResponse {
@@ -197,34 +257,46 @@ impl MockServerState {
     }
 
     fn handle_checkpoint(&self) -> (u16, Value) {
-        let manifest = self.manifest();
+        let trusted = self.trusted_log();
         let cp = self.signed_and_witnessed();
         let cp_val: Value = serde_json::from_str(&cp.to_canonical_json().unwrap()).unwrap();
-        let witnessed_val = if self.faults.drop_witnessed_checkpoint {
-            Value::Null
+        let (witnessed_val, witnessed_size) = if self.faults.drop_witnessed_checkpoint {
+            (Value::Null, 0)
+        } else if let Some(w_size) = self.faults.witnessed_size_override {
+            let w_cp = self.checkpoint_at(w_size, None);
+            let w_val: Value = serde_json::from_str(&w_cp.to_canonical_json().unwrap()).unwrap();
+            (w_val, w_cp.unsigned.tree_size)
         } else {
-            cp_val.clone()
-        };
-        let witnessed_size = if self.faults.drop_witnessed_checkpoint {
-            0
-        } else {
-            cp.unsigned.tree_size
+            (cp_val.clone(), cp.unsigned.tree_size)
         };
         let fp = self
             .faults
             .override_fingerprint
             .clone()
-            .unwrap_or_else(|| manifest.global_log.log_key_fingerprint());
+            .unwrap_or_else(|| trusted.log_key_fingerprint());
+        let source_cp_val =
+            trusted
+                .genesis_anchor
+                .source_checkpoint
+                .as_ref()
+                .map_or(Value::Null, |src| {
+                    json!({
+                        "logId": src.log_id,
+                        "treeSize": src.tree_size,
+                        "logRoot": src.log_root,
+                        "breakGlassDr": src.break_glass_dr,
+                    })
+                });
         (
             200,
             json!({
-                "logId": LOG_ID,
+                "logId": self.log_id,
                 "status": "active",
                 "logKeyFingerprint": fp,
                 "c2spLogVkey": null,
-                "genesisTreeSize": 0,
-                "genesisLogRoot": manifest.global_log.genesis_anchor.log_root,
-                "sourceCheckpoint": null,
+                "genesisTreeSize": trusted.genesis_anchor.tree_size,
+                "genesisLogRoot": trusted.genesis_anchor.log_root,
+                "sourceCheckpoint": source_cp_val,
                 "sequencedTreeSize": cp.unsigned.tree_size,
                 "signedTreeSize": cp.unsigned.tree_size,
                 "witnessedTreeSize": witnessed_size,
@@ -248,7 +320,7 @@ impl MockServerState {
         (
             200,
             json!({
-                "logId": LOG_ID,
+                "logId": self.log_id,
                 "firstTreeSize": first,
                 "secondTreeSize": second,
                 "nodeHashes": proof.iter().map(|h| encode_lower_hex(h)).collect::<Vec<_>>(),
@@ -257,6 +329,7 @@ impl MockServerState {
     }
 
     fn handle_entries(&self, path: &str) -> (u16, Value) {
+        let req_num = self.entries_requests.fetch_add(1, Ordering::SeqCst);
         let query = path.split_once('?').map_or("", |(_, q)| q);
         let start = query_u64(query, "start");
         let limit = query_u64(query, "limit").max(1);
@@ -273,7 +346,8 @@ impl MockServerState {
                 hash_bytes[0] ^= 0xff;
             }
             let hash_hex = encode_lower_hex(&hash_bytes);
-            if let Some(leaf) = &entry.visible_leaf {
+            let hide_this = req_num == 0 && self.faults.hide_first_scan_index == Some(idx);
+            if !hide_this && let Some(leaf) = &entry.visible_leaf {
                 let canon = entry
                     .tamper_json
                     .clone()
@@ -306,7 +380,7 @@ impl MockServerState {
         (
             200,
             json!({
-                "logId": LOG_ID,
+                "logId": self.log_id,
                 "treeSize": total,
                 "startIndex": start,
                 "hasMore": has_more,
@@ -421,20 +495,36 @@ fn setup_saved_env(
     (env, tmp, manifest_path.to_string_lossy().into_owned())
 }
 
-fn current_pin_size(env: &CliEnv<MemoryKeychain, MockMonitorFactory>) -> Option<u64> {
+fn open_test_store(env: &CliEnv<MemoryKeychain, MockMonitorFactory>) -> NativeAccountStore {
     let ident = make_identity(0x5a).unwrap();
-    let mut store = NativeAccountStore::open_persistent(
+    NativeAccountStore::open_persistent(
         env.data_dir.as_deref().unwrap(),
         TargetName::Development,
         &ident.fingerprint,
         &ident.secret_key,
         0,
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn current_pin_size(env: &CliEnv<MemoryKeychain, MockMonitorFactory>) -> Option<u64> {
+    let mut store = open_test_store(env);
     list_transparency_log_pins(store.db_mut())
         .unwrap()
         .first()
         .map(|p| p.latest_seen_checkpoint.unsigned.tree_size)
+}
+
+fn state_with_device_chain(now_secs: u64, count: u64) -> Arc<Mutex<MockServerState>> {
+    let mut s = MockServerState::new(now_secs);
+    let mut prev: Option<String> = None;
+    for v in 1..=count {
+        let fill = char::from_digit(u32::try_from((9 + v) % 16).unwrap(), 16).unwrap();
+        let leaf = device_leaf(v, prev.as_deref(), fill);
+        prev = Some(leaf.commitment_hash().to_owned());
+        s.push_visible(leaf);
+    }
+    Arc::new(Mutex::new(s))
 }
 
 #[test]
@@ -630,121 +720,7 @@ fn assert_audit_refused(
     assert_eq!(current_pin_size(env), expected_pin);
 }
 
-#[test]
-fn adversarial_attacks_fail_closed_and_leave_durable_pins_unchanged() {
-    let now_secs = NativeClock.now_ms() / 1_000;
-    let state = Arc::new(Mutex::new(MockServerState::new(now_secs)));
-    {
-        let mut s = state.lock().unwrap();
-        let v1 = device_leaf(1, None, 'a');
-        let v2 = device_leaf(2, Some(v1.commitment_hash()), 'b');
-        s.push_visible(v1);
-        s.push_visible(v2);
-        s.push_opaque("tenant-2");
-    }
-    let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
-    let args = audit_args(&manifest_arg);
-    run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
-    assert_eq!(current_pin_size(&env), Some(3));
-
-    for (faults, expected) in [
-        (
-            Faults {
-                override_checkpoint_size: Some(2),
-                ..Faults::default()
-            },
-            "rollback",
-        ),
-        (
-            Faults {
-                equivocate_root_salt: Some(0x55),
-                ..Faults::default()
-            },
-            "equivocation",
-        ),
-        (
-            Faults {
-                witness_age_override_secs: Some(MAX_CHECKPOINT_AGE_SECONDS + 60),
-                ..Faults::default()
-            },
-            "freshness expired",
-        ),
-        (
-            Faults {
-                drop_witnessed_checkpoint: true,
-                ..Faults::default()
-            },
-            "no witnessed checkpoint",
-        ),
-        (
-            Faults {
-                override_fingerprint: Some("0".repeat(64)),
-                ..Faults::default()
-            },
-            "logKeyFingerprint",
-        ),
-    ] {
-        state.lock().unwrap().faults = faults;
-        assert_audit_refused(&mut env, &args, expected, Some(3));
-    }
-
-    // Grow log 3 -> 4 and verify forged consistency and inclusion proofs are refused.
-    {
-        let mut s = state.lock().unwrap();
-        let prev = s.entries[1]
-            .visible_leaf
-            .as_ref()
-            .unwrap()
-            .commitment_hash()
-            .to_owned();
-        s.push_visible(device_leaf(3, Some(&prev), 'c'));
-        s.faults = Faults {
-            corrupt_consistency_proof: true,
-            ..Faults::default()
-        };
-    }
-    assert_audit_refused(&mut env, &args, "consistency proof failed", Some(3));
-
-    state.lock().unwrap().faults = Faults {
-        corrupt_opaque_entry_hash: true,
-        ..Faults::default()
-    };
-    assert_audit_refused(
-        &mut env,
-        &args,
-        "reconstructed RFC 6962 Merkle root",
-        Some(3),
-    );
-}
-
-#[test]
-fn refuses_tampered_visible_leaf_broken_lineage_and_post_terminal_sibling() {
-    type StateMutator = fn(&mut MockServerState);
-    let now_secs = NativeClock.now_ms() / 1_000;
-
-    let cases: [(&str, StateMutator); 3] = [
-        ("hash mismatch", |s| {
-            let v1 = device_leaf(1, None, 'a');
-            let tampered = canonical_text(device_leaf(1, None, 'f').draft()).unwrap();
-            s.push_visible(v1);
-            s.entries[0].tamper_json = Some(tampered);
-        }),
-        ("prevHash", |s| {
-            s.push_visible(device_leaf(1, None, 'a'));
-            s.push_visible(device_leaf(2, Some(&"f".repeat(64)), 'b'));
-        }),
-        ("terminal or immutable", |s| {
-            s.push_visible(pop_leaf("user-monitor", '4'));
-            s.push_visible(pop_leaf("user-monitor", '5'));
-        }),
-    ];
-    for (expected, populate) in cases {
-        let state = Arc::new(Mutex::new(MockServerState::new(now_secs)));
-        populate(&mut state.lock().unwrap());
-        let (mut env, _tmp, manifest_arg) = setup_saved_env(state);
-        assert_audit_refused(&mut env, &audit_args(&manifest_arg), expected, None);
-    }
-}
-
+#[path = "tests_multi_log.rs"]
+mod tests_multi_log;
 #[path = "tests_security.rs"]
 mod tests_security;

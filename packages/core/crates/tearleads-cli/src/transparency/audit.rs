@@ -1,22 +1,24 @@
 //! Independent cryptographic transparency log auditor (`tearleads transparency audit`).
 //!
 //! Verifies checkpoint ML-DSA-87 signatures, witness quorums and freshness
-//! ceilings, anti-rollback/anti-equivocation against durable pins, RFC 9162
-//! consistency proofs, authenticated entries contiguity from genesis, full
-//! RFC 6962 Merkle root reconstruction, canonical leaf frames, authoritative log
-//! routing, and full `tearleads-core` lineage rules before atomically
-//! advancing `transparency_log_pins`.
+//! ceilings (reading the clock per log right after `fetch_checkpoint`),
+//! anti-rollback/anti-equivocation against durable pins, RFC 9162 consistency
+//! proofs, authenticated entries contiguity from genesis, full RFC 6962 Merkle
+//! root reconstruction, canonical leaf frames, authoritative log routing, and
+//! full `tearleads-core` lineage rules — persisting durable `security_incidents`
+//! on proven violations and atomically advancing `transparency_log_pins` only
+//! after every check passes.
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::transparency_pins::{
     ExpectedTransparencyPin, TransparencyLogPin, TransparencyLogPinAdvance,
     VerifiedCandidateWitnessed, advance_transparency_log_pin_cas, get_transparency_log_pin,
 };
+use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::transparency::{
-    Checkpoint, ConsistencyProof, SignedTransparencyCheckpoint, TransparencyFreshnessStatus,
-    TransparencyTrustManifest, TrustedTransparencyLog, UnwitnessedCheckpointQueue,
-    VerifiedWitnessQuorum, check_checkpoint_pair_equivocation, digest_from_hex,
-    evaluate_transparency_freshness, rfc6962_verify_consistency,
+    SignedTransparencyCheckpoint, TransparencyFreshnessStatus, TransparencyTrustManifest,
+    TrustedTransparencyLog, UnwitnessedCheckpointQueue, VerifiedWitnessQuorum,
+    check_checkpoint_pair_equivocation, evaluate_transparency_freshness,
 };
 use tearleads_engine::keyring::format_unix_ms_iso8601;
 use tearleads_engine::sync::http::SyncHttpClient;
@@ -30,14 +32,18 @@ use crate::io_ctx::{
 };
 use crate::trace::Tracer;
 
-use super::entries::audit_log_entries;
-use super::http::{CheckpointApiResponse, fetch_checkpoint, fetch_consistency_proof};
+use super::consistency::{
+    AuditViolationContext, record_audit_violation, verify_all_consistency_links,
+};
+use super::entries::{EntryAuditError, audit_log_entries};
+use super::http::{CheckpointApiResponse, fetch_checkpoint};
 use super::report::write_audit_report;
 
 /// Verified audit outcome for one pinned transparency log.
 #[derive(Debug, Clone)]
 pub(super) struct AuditLogReport {
     pub(super) log_id: String,
+    pub(super) organization_id: Option<String>,
     pub(super) log_status: String,
     pub(super) freshness: &'static str,
     pub(super) effective_lag_seconds: u64,
@@ -74,9 +80,7 @@ pub(super) fn run_transparency_audit<K: KeychainBackend, F: HttpPortFactory, I: 
     let api_origin = resolve_api_origin(env, global).to_owned();
     let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let mut store = open_sync_account_store(env, global, &cred)?;
-    let now_ms = env.clock.now_ms();
-    let now_unix_seconds = now_ms / 1_000;
-    let updated_at = format_unix_ms_iso8601(now_ms);
+    let clock = env.clock;
 
     let report = with_authenticated_session(
         env,
@@ -86,28 +90,61 @@ pub(super) fn run_transparency_audit<K: KeychainBackend, F: HttpPortFactory, I: 
         tracer,
         io,
         |client, _auth, _rng| {
-            let mut logs = Vec::with_capacity(1 + manifest.org_shards.len());
-            let mut audit_ctx = AuditExecContext {
+            audit_manifest_logs(
                 client,
                 manifest,
-                store: store.db_mut(),
-                now_unix_seconds,
-                updated_at: &updated_at,
+                store.db_mut(),
+                &api_origin,
+                &clock,
                 tracer,
-            };
-            logs.push(audit_single_log(&mut audit_ctx, &manifest.global_log)?);
-            for shard in manifest.org_shards.values() {
-                logs.push(audit_single_log(&mut audit_ctx, shard)?);
-            }
-            Ok(TransparencyAuditReport {
-                tier: manifest.tier.as_str().to_owned(),
-                api_origin: api_origin.clone(),
-                logs,
-            })
+            )
         },
     )?;
 
     write_audit_report(&report, json_out, io)
+}
+
+/// Audits `manifest.global_log` and every `manifest.org_shards` log using a
+/// caller-supplied `clock` sampled fresh right after each log's checkpoint
+/// fetch.
+pub(super) fn audit_manifest_logs<
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    S: StoragePort + ?Sized,
+>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    manifest: &TransparencyTrustManifest,
+    store: &mut S,
+    api_origin: &str,
+    clock: &dyn ClockPort,
+    tracer: &Tracer,
+) -> Result<TransparencyAuditReport, CliError> {
+    let mut logs = Vec::with_capacity(1 + manifest.org_shards.len());
+    let mut audit_ctx = AuditExecContext {
+        client,
+        manifest,
+        store,
+        api_origin,
+        clock,
+        tracer,
+    };
+    logs.push(audit_single_log(
+        &mut audit_ctx,
+        &manifest.global_log,
+        None,
+    )?);
+    for (org_id, shard) in &manifest.org_shards {
+        logs.push(audit_single_log(
+            &mut audit_ctx,
+            shard,
+            Some(org_id.as_str()),
+        )?);
+    }
+    Ok(TransparencyAuditReport {
+        tier: manifest.tier.as_str().to_owned(),
+        api_origin: api_origin.to_owned(),
+        logs,
+    })
 }
 
 struct AuditExecContext<
@@ -120,15 +157,28 @@ struct AuditExecContext<
     client: &'ctx mut SyncHttpClient<'client, H, K>,
     manifest: &'ctx TransparencyTrustManifest,
     store: &'ctx mut S,
-    now_unix_seconds: u64,
-    updated_at: &'ctx str,
+    api_origin: &'ctx str,
+    clock: &'ctx dyn ClockPort,
     tracer: &'ctx Tracer,
 }
 
-fn verify_signed_and_witnessed_pair<'a>(
+struct PairVerifyInput<'a> {
+    now_unix_seconds: u64,
+    now_iso: &'a str,
+    org_id: Option<&'a str>,
+    existing_pin: Option<&'a TransparencyLogPin>,
+}
+
+fn verify_signed_and_witnessed_pair<
+    'a,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    S: StoragePort + ?Sized,
+>(
+    ctx: &mut AuditExecContext<'_, '_, H, K, S>,
     cp_resp: &'a CheckpointApiResponse,
     trusted_log: &TrustedTransparencyLog,
-    now_unix_seconds: u64,
+    input: &PairVerifyInput<'_>,
 ) -> Result<
     (
         &'a SignedTransparencyCheckpoint,
@@ -160,7 +210,7 @@ fn verify_signed_and_witnessed_pair<'a>(
         )));
     }
     let (witnessed_note, verified_quorum) = trusted_log
-        .verify_witnessed_checkpoint(witnessed_cp, now_unix_seconds)
+        .verify_witnessed_checkpoint(witnessed_cp, input.now_unix_seconds)
         .map_err(|err| {
             CliError::Runtime(format!(
                 "witnessed checkpoint refused for '{log_id}': {err}"
@@ -178,17 +228,28 @@ fn verify_signed_and_witnessed_pair<'a>(
             witnessed_cp.unsigned.tree_size, signed_cp.unsigned.tree_size
         )));
     }
-    check_checkpoint_pair_equivocation(&witnessed_note, &signed_note).map_err(|err| {
-        CliError::Runtime(format!(
+    if let Err(err) = check_checkpoint_pair_equivocation(&witnessed_note, &signed_note) {
+        let vctx = AuditViolationContext {
+            log_id,
+            trust_domain: ctx.api_origin,
+            organization_id: input.org_id,
+            durable_pin: input.existing_pin,
+            candidate_seen: signed_cp,
+            candidate_witnessed: witnessed_cp,
+            now_iso: input.now_iso,
+        };
+        record_audit_violation(ctx.store, &vctx, KeyingVerificationCode::Equivocation);
+        return Err(CliError::Runtime(format!(
             "checkpoint pair equivocation for '{log_id}': {err}"
-        ))
-    })?;
+        )));
+    }
     Ok((signed_cp, witnessed_cp, verified_quorum))
 }
 
 fn audit_single_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized, S: StoragePort + ?Sized>(
     ctx: &mut AuditExecContext<'_, '_, H, K, S>,
     trusted_log: &TrustedTransparencyLog,
+    org_id: Option<&str>,
 ) -> Result<AuditLogReport, CliError> {
     let log_id = &trusted_log.log_id;
     let existing_pin = get_transparency_log_pin(ctx.store, log_id)?;
@@ -197,27 +258,52 @@ fn audit_single_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized, S: StoragePort 
     let cp_resp = ctx.tracer.span("fetch transparency checkpoint", || {
         fetch_checkpoint(ctx.client, log_id)
     })?;
+    let now_ms = ctx.clock.now_ms();
+    let now_unix_seconds = now_ms / 1_000;
+    let updated_at = format_unix_ms_iso8601(now_ms);
+
     verify_checkpoint_metadata(&cp_resp, trusted_log)?;
-    let (signed_cp, witnessed_cp, verified_quorum) =
-        verify_signed_and_witnessed_pair(&cp_resp, trusted_log, ctx.now_unix_seconds)?;
+    let (signed_cp, witnessed_cp, verified_quorum) = verify_signed_and_witnessed_pair(
+        ctx,
+        &cp_resp,
+        trusted_log,
+        &PairVerifyInput {
+            now_unix_seconds,
+            now_iso: &updated_at,
+            org_id,
+            existing_pin: existing_pin.as_ref(),
+        },
+    )?;
+
+    let vctx = AuditViolationContext {
+        log_id,
+        trust_domain: ctx.api_origin,
+        organization_id: org_id,
+        durable_pin: existing_pin.as_ref(),
+        candidate_seen: signed_cp,
+        candidate_witnessed: witnessed_cp,
+        now_iso: &updated_at,
+    };
 
     let freshness = evaluate_audit_freshness(
         existing_pin.as_ref(),
         signed_cp,
         witnessed_cp,
         verified_quorum.quorum_cosignature_age_seconds,
-        ctx.now_unix_seconds,
+        now_unix_seconds,
     )?;
 
-    let consistency_verified = verify_all_consistency_links(
-        ctx.client,
-        trusted_log,
-        existing_pin.as_ref(),
-        signed_cp,
-        witnessed_cp,
-    )?;
+    let consistency_verified =
+        verify_all_consistency_links(ctx.client, ctx.store, trusted_log, &vctx)?;
 
-    let entry_audit = audit_log_entries(ctx.client, ctx.manifest, trusted_log, signed_cp)?;
+    let entry_audit = match audit_log_entries(ctx.client, ctx.manifest, trusted_log, signed_cp) {
+        Ok(outcome) => outcome,
+        Err(EntryAuditError::SecurityViolation { code, error }) => {
+            record_audit_violation(ctx.store, &vctx, code);
+            return Err(error);
+        }
+        Err(EntryAuditError::Other(err)) => return Err(err),
+    };
 
     let _ = advance_transparency_log_pin_cas(
         ctx.store,
@@ -228,8 +314,8 @@ fn audit_single_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized, S: StoragePort 
                 checkpoint: witnessed_cp,
                 quorum: &verified_quorum,
             }),
-            now_unix_seconds: ctx.now_unix_seconds,
-            updated_at: ctx.updated_at,
+            now_unix_seconds,
+            updated_at: &updated_at,
         },
     )?;
 
@@ -237,6 +323,7 @@ fn audit_single_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized, S: StoragePort 
 
     Ok(AuditLogReport {
         log_id: log_id.clone(),
+        organization_id: org_id.map(str::to_owned),
         log_status: cp_resp.status.clone(),
         freshness: freshness_label,
         effective_lag_seconds,
@@ -324,142 +411,4 @@ fn evaluate_audit_freshness(
         )));
     }
     Ok(status)
-}
-
-fn verify_all_consistency_links<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut SyncHttpClient<'_, H, K>,
-    trusted_log: &TrustedTransparencyLog,
-    existing_pin: Option<&TransparencyLogPin>,
-    signed_cp: &SignedTransparencyCheckpoint,
-    witnessed_cp: &SignedTransparencyCheckpoint,
-) -> Result<bool, CliError> {
-    let log_id = &trusted_log.log_id;
-    let mut verified_any = false;
-
-    if let Some(pin) = existing_pin {
-        verified_any |= verify_pin_transition(
-            client,
-            log_id,
-            &pin.latest_seen_checkpoint,
-            signed_cp,
-            "seen checkpoint",
-        )?;
-        if let Some(prev_witnessed) = pin.latest_witnessed_checkpoint.as_ref() {
-            verified_any |= verify_pin_transition(
-                client,
-                log_id,
-                prev_witnessed,
-                witnessed_cp,
-                "witnessed checkpoint",
-            )?;
-        }
-    }
-
-    if witnessed_cp.unsigned.tree_size > 0
-        && witnessed_cp.unsigned.tree_size < signed_cp.unsigned.tree_size
-    {
-        verify_consistency_between(
-            client,
-            log_id,
-            witnessed_cp.unsigned.tree_size,
-            &witnessed_cp.unsigned.log_root,
-            signed_cp.unsigned.tree_size,
-            &signed_cp.unsigned.log_root,
-            "witnessed->signed",
-        )?;
-        verified_any = true;
-    }
-
-    let genesis = &trusted_log.genesis_anchor;
-    if genesis.tree_size > 0 && signed_cp.unsigned.tree_size > genesis.tree_size {
-        verify_consistency_between(
-            client,
-            log_id,
-            genesis.tree_size,
-            &genesis.log_root,
-            signed_cp.unsigned.tree_size,
-            &signed_cp.unsigned.log_root,
-            "genesis->signed",
-        )?;
-        verified_any = true;
-    }
-
-    Ok(verified_any)
-}
-
-fn verify_pin_transition<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut SyncHttpClient<'_, H, K>,
-    log_id: &str,
-    previous: &SignedTransparencyCheckpoint,
-    candidate: &SignedTransparencyCheckpoint,
-    label: &str,
-) -> Result<bool, CliError> {
-    let prev_size = previous.unsigned.tree_size;
-    let cand_size = candidate.unsigned.tree_size;
-    if cand_size < prev_size {
-        return Err(CliError::Runtime(format!(
-            "rollback detected on {label} for '{log_id}': server treeSize {cand_size} < pinned {prev_size}"
-        )));
-    }
-    if cand_size == prev_size {
-        if candidate.unsigned.log_root != previous.unsigned.log_root
-            || candidate.unsigned.map_root != previous.unsigned.map_root
-        {
-            return Err(CliError::Runtime(format!(
-                "equivocation detected on {label} for '{log_id}' at treeSize {cand_size}"
-            )));
-        }
-        return Ok(false);
-    }
-    if prev_size == 0 {
-        return Ok(false);
-    }
-    verify_consistency_between(
-        client,
-        log_id,
-        prev_size,
-        &previous.unsigned.log_root,
-        cand_size,
-        &candidate.unsigned.log_root,
-        label,
-    )?;
-    Ok(true)
-}
-
-fn verify_consistency_between<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut SyncHttpClient<'_, H, K>,
-    log_id: &str,
-    first_size: u64,
-    first_root_hex: &str,
-    second_size: u64,
-    second_root_hex: &str,
-    label: &str,
-) -> Result<(), CliError> {
-    let first_root = digest_from_hex(first_root_hex)
-        .ok_or_else(|| CliError::Runtime(format!("invalid {label} first logRoot hex")))?;
-    let second_root = digest_from_hex(second_root_hex)
-        .ok_or_else(|| CliError::Runtime(format!("invalid {label} second logRoot hex")))?;
-    let proof_nodes = fetch_consistency_proof(client, log_id, first_size, second_size)?;
-    rfc6962_verify_consistency(
-        &Checkpoint {
-            log_id,
-            tree_size: first_size,
-            root_hash: first_root,
-        },
-        &Checkpoint {
-            log_id,
-            tree_size: second_size,
-            root_hash: second_root,
-        },
-        &ConsistencyProof {
-            previous_tree_size: first_size,
-            tree_size: second_size,
-            node_hashes: &proof_nodes,
-        },
-    )
-    .map_err(|err| {
-        CliError::Runtime(format!(
-            "RFC 9162 consistency proof failed ({label} {first_size}->{second_size}) for '{log_id}': {err}"
-        ))
-    })
 }

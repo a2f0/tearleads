@@ -2,6 +2,7 @@
 //! (`tearleads transparency verify-manifest|pins|audit`, `#3771`).
 
 mod audit;
+mod consistency;
 mod entries;
 mod http;
 mod lineage;

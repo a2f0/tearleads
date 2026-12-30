@@ -155,8 +155,11 @@ pub(super) fn write_audit_report<I: CliIo>(
             .logs
             .iter()
             .map(|entry| {
+                let incomplete_shard_visibility =
+                    entry.organization_id.is_some() && entry.opaque_entries_count > 0;
                 json!({
                     "logId": entry.log_id,
+                    "organizationId": entry.organization_id,
                     "logStatus": entry.log_status,
                     "freshness": entry.freshness,
                     "effectiveLagSeconds": entry.effective_lag_seconds,
@@ -167,6 +170,7 @@ pub(super) fn write_audit_report<I: CliIo>(
                     "entriesAudited": entry.entries_audited,
                     "visibleEntriesVerified": entry.visible_entries_verified,
                     "opaqueEntriesCount": entry.opaque_entries_count,
+                    "incompleteShardVisibility": incomplete_shard_visibility,
                     "consistencyVerified": entry.consistency_verified,
                     "merkleRootVerified": entry.merkle_root_verified,
                     "twoFactorWithheldOrganizationIds": entry.two_factor_withheld_org_ids,
@@ -211,6 +215,12 @@ pub(super) fn write_audit_report<I: CliIo>(
             io.write_stdout_line(&printable(&format!(
                 "    WARNING: 2FA-withheld organizations (leaves opaque): {}",
                 entry.two_factor_withheld_org_ids.join(", ")
+            )))?;
+        }
+        if entry.organization_id.is_some() && entry.opaque_entries_count > 0 {
+            io.write_stdout_line(&printable(&format!(
+                "    WARNING: org shard '{}' returned {} opaque leaf(ves); lineage coverage is incomplete",
+                entry.log_id, entry.opaque_entries_count
             )))?;
         }
     }
