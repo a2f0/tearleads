@@ -461,12 +461,15 @@ fn hydrate_then_rename_then_deleted_tombstone_retains_dormant_and_multi_move_kee
     );
     let mut storage = HostStoragePort::new(&host);
     let _ = run_parent_crawl(&mut storage, Some(ROOT_ID), vec![live], now).unwrap();
-    let _ = call_ok(
+    let _ = crate::test_host::rename_container_proto(
         &host,
         &mut state,
-        "renameContainer",
-        &json!({ "containerId": cid, "name": "Post-Hydrate Rename", "runtimePeerSeed": RUNTIME_SEED }),
-    );
+        &cid,
+        "Post-Hydrate Rename",
+        RUNTIME_SEED,
+        None,
+    )
+    .unwrap();
     let tomb = parent_page(
         &lane,
         &json!([]),

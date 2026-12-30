@@ -21,6 +21,9 @@ use crate::org::personal_org_rotation_retry::PersonalOrgRotationEvent;
 use crate::org::tests_remote_unanswered_rotation::{Install, Request, pending};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync_fixtures::acknowledge_ws;
+use crate::test_host::{
+    last_remote_workflow_result, parse_workflow_data_json, sync_on_timer_proto,
+};
 
 pub(super) const ORIGIN: &str = "https://api.tearleads.test";
 pub(super) const PERSONAL_ORG: &str = "org-personal";
@@ -285,15 +288,14 @@ fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
     let (_, _, timer_id) = advance_to_principal_policy_get(&mut tablet, &mut server, started2);
     let timer_id = timer_id.expect("expected removal rotation timeout timer");
     tablet.host.advance_ms(REMOVAL_ROTATION_TIMEOUT_MS);
-    let timed_out = call_ok(
-        &tablet.host,
-        &mut tablet.state,
-        "syncOnTimer",
-        &json!({ "timerId": timer_id }),
+    let timed_out = sync_on_timer_proto(&tablet.host, &mut tablet.state, timer_id);
+    let res2 = last_remote_workflow_result(&timed_out);
+    assert!(res2.ok, "{timed_out:?}");
+    assert_eq!(
+        parse_workflow_data_json(res2)["personalOrgRotated"],
+        false,
+        "{res2:?}"
     );
-    let res2 = &timed_out["lastWorkflowResult"];
-    assert_eq!(res2["ok"], true, "{timed_out}");
-    assert_eq!(res2["data"]["personalOrgRotated"], false, "{res2}");
     assert_eq!(held_epochs(&tablet), 3);
     assert!(waiting_at_ms(&tablet).is_some());
 }

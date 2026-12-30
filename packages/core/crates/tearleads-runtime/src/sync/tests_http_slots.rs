@@ -10,7 +10,7 @@ use crate::auth::tests_remote_auth_ops::{
 };
 use crate::session_state::WasmEngineState;
 use crate::sync::sync_http_slots::READ_MODEL_BUSY_MESSAGE;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, find_send_http_effect, sync_on_timer_proto};
 
 /// Drain lease plus a margin.
 const PAST_LEASE_MS: u64 = 2_001;
@@ -183,8 +183,8 @@ fn an_abandoned_drain_lets_background_sync_resume() {
     assert!(delay_ms < PAST_LEASE_MS, "{delay_ms}");
 
     sync.host.advance_ms(PAST_LEASE_MS);
-    let resumed = sync.call("syncOnTimer", &json!({ "timerId": timer_id }));
-    assert!(sends_http(&resumed), "{resumed}");
+    let resumed = sync_on_timer_proto(&sync.host, &mut sync.state, timer_id);
+    assert!(find_send_http_effect(&resumed).is_some(), "{resumed:?}");
 }
 
 #[test]

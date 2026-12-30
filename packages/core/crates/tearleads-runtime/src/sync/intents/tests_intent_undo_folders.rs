@@ -7,6 +7,8 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 
+use tearleads_proto::engine::v1::CancelContainerMoveResponse;
+
 use crate::documents::tests_child_projection_fixtures::{
     build_container_fixture, build_container_fixture_impl, projection_batch,
 };
@@ -18,7 +20,7 @@ use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::intents::tests_intent_undo_after_send::{assert_next_is_a_read, lose_the_answer};
 use crate::sync::tests_live_sync::{ORG_ID, setup_acknowledged_engine};
 use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, cancel_container_move_proto};
 
 const FOLDER_READ: &str = "/containers/writer-projections/query";
 const MOVED: &str = "20000000-0000-4000-8000-0000000000a1";
@@ -43,13 +45,11 @@ fn move_to(host: &NativeCallbackHost, state: &mut WasmEngineState, target: &str)
     )
 }
 
-fn cancel_moved(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
-    call_ok(
-        host,
-        state,
-        "cancelContainerMove",
-        &json!({ "containerId": MOVED }),
-    )
+fn cancel_moved(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+) -> CancelContainerMoveResponse {
+    cancel_container_move_proto(host, state, MOVED).unwrap()
 }
 
 fn seed_root_moved_team(host: &NativeCallbackHost, state: &mut WasmEngineState) {
@@ -147,7 +147,10 @@ fn a_folder_move_without_an_answer_is_taken_back_on_the_server() {
 fn a_folder_move_without_an_answer_that_is_cancelled_is_checked_on_the_server() {
     let (host, mut state) = folder_move_without_an_answer();
     let cancelled = cancel_moved(&host, &mut state);
-    assert_eq!(cancelled["container"]["parentId"], ROOT_ID);
+    assert_eq!(
+        cancelled.container.unwrap().parent_id.as_deref(),
+        Some(ROOT_ID)
+    );
     let intent = move_intent(&host).expect("the check of where it is");
     assert_eq!(intent.target_container_id, ROOT_ID);
     assert_next_is_a_read(&host, &mut state, FOLDER_READ);
@@ -302,7 +305,7 @@ fn a_cancelled_folder_move_checks_the_server_even_if_its_target_is_missing() {
 #[test]
 fn a_cancelled_folder_move_that_cannot_be_checked_stays_and_is_checked_again() {
     let (host, mut state, _) = folder_that_the_server_has_in_team();
-    assert_eq!(cancel_moved(&host, &mut state)["cancelled"], true);
+    assert!(cancel_moved(&host, &mut state).cancelled);
     let step = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (read, _, url, _) = find_http_effect(&step).expect("the folder's head");
     assert!(url.ends_with(FOLDER_READ), "{url}");
@@ -311,7 +314,7 @@ fn a_cancelled_folder_move_that_cannot_be_checked_stays_and_is_checked_again() {
     assert_eq!(refused.sync_status, LocalIntentSyncStatus::Denied);
     assert!(tearleads_engine::editing::is_cancelled(&refused));
 
-    assert_eq!(cancel_moved(&host, &mut state)["cancelled"], true);
+    assert!(cancel_moved(&host, &mut state).cancelled);
     let again = move_intent(&host).expect("one more check");
     assert_eq!(again.sync_status, LocalIntentSyncStatus::Pending);
     assert_eq!(again.failure_code, None);
@@ -433,12 +436,7 @@ fn a_local_reparent_that_breaks_a_cycle_wakes_a_blocked_cancelled_folder_move() 
     let (_, next) = answer_the_read_step(&host, &mut state, &batch);
     assert_parked_for_crawl(&host, next, Some("container_cycle"));
 
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "cancelContainerMove",
-        &json!({ "containerId": TEAM }),
-    );
+    let _ = cancel_container_move_proto(&host, &mut state, TEAM).unwrap();
     let woken = move_intent(&host).expect("cancelled move must wake to Pending");
     assert_eq!(woken.sync_status, LocalIntentSyncStatus::Pending);
     assert_eq!(woken.failure_code, None);

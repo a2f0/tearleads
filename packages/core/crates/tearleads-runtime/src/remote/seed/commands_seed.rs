@@ -26,13 +26,6 @@ use crate::backup::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
-#[cfg(test)]
-#[path = "commands_seed_json.rs"]
-mod json_harness;
-
-#[cfg(test)]
-pub(crate) use self::json_harness::{cmd_seed_local_continuity, cmd_seed_verify_local};
-
 pub(crate) const MAX_SEED_ASSET_COUNT: usize = 256;
 pub(crate) const MAX_SEED_ASSET_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 

@@ -6,12 +6,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::crdt::document_shape::{
     RawFieldValue, list_document_rows, read_document_text, read_raw_structured_fields,
 };
 use tearleads_engine::seed::deterministic::seed_folder_id;
 
+use crate::remote::seed::tests_seed_local::{
+    seed_local_continuity_proto, seed_local_continuity_req, seed_verify_local_proto,
+    seed_verify_local_req,
+};
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
@@ -160,17 +163,11 @@ fn untouched_seed_add_tail_does_not_overwrite_or_resurrect_remote_edits_on_409()
         "Checklist\n- Lock door\n- Check windows",
         RUNTIME_SEED_B,
     );
-    let _ = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "seedLocalContinuity",
-        &json!({
-            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(&env.signing_sk),
-            "referenceDate": "2026-04-02", "applyMemberAdditions": true,
-            "runtimePeerSeed": RUNTIME_SEED_B, "assets": env.assets,
-        }),
-    );
+    let mut reseed_req =
+        seed_local_continuity_req(ORG_ID, ROOT_ID, USER_ID, &env.signing_sk, &env.assets);
+    reseed_req.reference_date = Some("2026-04-02".to_owned());
+    reseed_req.apply_member_additions = true;
+    let _ = seed_local_continuity_proto(&env.host_b, &mut env.state_b, &reseed_req).unwrap();
 
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
     env.pull_on_a(&[
@@ -378,19 +375,9 @@ fn unsynced_non_owner_seeded_doc_moved_away_and_back_verifies() {
             "targetContainerId": shared_folder,
         }),
     );
-    let verify = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "seedVerifyLocal",
-        &json!({
-            "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(&env.signing_sk),
-            "verifyFoldersReferenceDate": "2026-04-02",
-            "expectMemberAdditions": false, "assets": env.assets,
-        }),
-    );
-    assert_eq!(
-        verify["verified"], true,
-        "verify after round-trip move: {verify}"
-    );
+    let mut verify_req = seed_verify_local_req(ROOT_ID, USER_ID, &env.signing_sk, &env.assets);
+    verify_req.verify_folders_reference_date = Some("2026-04-02".to_owned());
+    verify_req.expect_member_additions = false;
+    let verify = seed_verify_local_proto(&env.host_b, &mut env.state_b, &verify_req).unwrap();
+    assert!(verify.verified, "verify after round-trip move: {verify:?}");
 }

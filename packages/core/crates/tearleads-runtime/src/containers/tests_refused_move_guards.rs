@@ -316,7 +316,7 @@ fn a_waiting_move_survives_deleted_destination_and_cancels_or_retargets_cleanly(
     );
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
 
-    let _ = world.call("cancelContainerMove", &json!({ "containerId": FOLDER }));
+    world.cancel_move(FOLDER);
     assert_eq!(world.run(), NOTHING);
     assert_eq!(world.queued_move(FOLDER), None);
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ROOT_ID));

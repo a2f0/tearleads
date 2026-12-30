@@ -135,15 +135,13 @@ pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> 
 #[cfg(test)]
 fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec<SliceId>> {
     match method {
-        "createChildContainer" | "renameContainer" | "moveContainer" | "cancelContainerMove" => {
-            Some(vec![
-                SliceId::Explorer,
-                SliceId::Favorites,
-                SliceId::OrgManager,
-                SliceId::SyncQueues,
-                SliceId::SystemMonitor,
-            ])
-        }
+        "createChildContainer" | "moveContainer" => Some(vec![
+            SliceId::Explorer,
+            SliceId::Favorites,
+            SliceId::OrgManager,
+            SliceId::SyncQueues,
+            SliceId::SystemMonitor,
+        ]),
         "ensureSystemContainer"
             if result.get("documentsMoved").and_then(Value::as_bool) == Some(true) =>
         {
@@ -206,7 +204,7 @@ pub(crate) fn dirty_slices_for_command(
         return slices;
     }
     match method {
-        "migrateSchema" | "clearRemoteSyncState" | "seedLocalContinuity" => SliceId::ALL.to_vec(),
+        "migrateSchema" => SliceId::ALL.to_vec(),
         "saveDocument" => dirty_slices_for_save_document(params, result),
         "upsertContainer" => vec![
             SliceId::Explorer,
@@ -269,8 +267,7 @@ fn dirty_slices_for_sync_command(
         | "syncDeliverHttpResponse"
         | "syncDeliverHttpError"
         | "syncOnWsOpen"
-        | "syncOnWsFrame"
-        | "syncOnTimer" => {
+        | "syncOnWsFrame" => {
             let mut slices = Vec::new();
             push_effect_slices(result, &mut slices);
             if sync_status_changed || !slices.is_empty() {

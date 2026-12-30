@@ -37,11 +37,11 @@ pub(crate) use crate::test_host_sync::{
     send_known_containers_ack_proto,
 };
 pub(crate) use crate::test_host_sync::{
-    bootstrap_local_root_proto, clear_download_history_proto, clear_session_proto,
-    discard_blocked_container_create_proto, list_download_history_proto,
-    list_security_incidents_proto, open_identity_proto, parse_workflow_data_json,
-    record_security_incident_proto, restore_document_content_proto, set_container_icon_proto,
-    set_identity_account_binding_proto,
+    bootstrap_local_root_proto, cancel_container_move_proto, clear_download_history_proto,
+    clear_remote_sync_state_proto, clear_session_proto, discard_blocked_container_create_proto,
+    list_download_history_proto, list_security_incidents_proto, open_identity_proto,
+    parse_workflow_data_json, record_security_incident_proto, rename_container_proto,
+    restore_document_content_proto, set_container_icon_proto, set_identity_account_binding_proto,
 };
 pub(crate) use crate::test_host_sync::{
     remote_auth_proto, remote_container_mutation_proto, remote_org_proto,

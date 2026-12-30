@@ -19,9 +19,9 @@ use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projectio
 use crate::sync::intents::tests_intent_replay_extra::{first_http_body_utf8, upsert_synced_ctr};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_cmd, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, cancel_container_move_proto};
 
 #[test]
 fn container_create_slot_taken_and_path_too_deep_holds_without_tight_loop() {
@@ -422,15 +422,10 @@ fn cancel_move_and_structural_revert_refuse_cycles() {
     );
 
     // Cancelling A's move would restore A.parent = P while P.parent = A -> cycle! Must refuse.
-    let cancel_err = call_cmd(
-        &host,
-        &mut state,
-        "cancelContainerMove",
-        &json!({ "containerId": a_id }),
-    );
-    assert_eq!(
-        cancel_err["ok"], false,
-        "expected cycle refusal: {cancel_err}"
+    let cancel_err = cancel_container_move_proto(&host, &mut state, a_id);
+    assert!(
+        cancel_err.is_err(),
+        "expected cycle refusal: {cancel_err:?}"
     );
     {
         let mut storage = HostStoragePort::new(&host);

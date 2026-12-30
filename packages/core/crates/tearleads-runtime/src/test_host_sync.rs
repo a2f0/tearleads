@@ -556,17 +556,18 @@ pub(crate) fn set_container_icon_proto(
     user_id: Option<&str>,
 ) -> pb::ProjectionContainerNode {
     let mut req = pb::SetContainerIconRequest::default();
-    req.container_id = container_id.to_owned();
+    container_id.clone_into(&mut req.container_id);
     req.icon = icon.map(str::to_owned);
-    req.runtime_peer_seed = runtime_peer_seed.to_owned();
+    runtime_peer_seed.clone_into(&mut req.runtime_peer_seed);
     req.user_id = user_id.map(str::to_owned);
-    let resp: pb::SetContainerIconResponse = call_proto_ok(
+    call_proto_ok::<_, pb::SetContainerIconResponse>(
         host,
         state,
         "tearleads.engine.v1.EngineContainerService/SetContainerIcon",
         &req,
-    );
-    resp.container.expect("set_container_icon container")
+    )
+    .container
+    .expect("set_container_icon container")
 }
 
 pub(crate) fn discard_blocked_container_create_proto(
@@ -574,15 +575,15 @@ pub(crate) fn discard_blocked_container_create_proto(
     state: &mut WasmEngineState,
     container_id: &str,
 ) -> Result<bool, ErrorResponse> {
-    let resp: pb::DiscardBlockedContainerCreateResponse = call_proto_result(
+    call_proto_result::<_, pb::DiscardBlockedContainerCreateResponse>(
         host,
         state,
         "tearleads.engine.v1.EngineContainerService/DiscardBlockedContainerCreate",
         &pb::DiscardBlockedContainerCreateRequest {
             container_id: container_id.to_owned(),
         },
-    )?;
-    Ok(resp.discarded)
+    )
+    .map(|resp| resp.discarded)
 }
 
 pub(crate) fn set_identity_account_binding_proto(
@@ -618,5 +619,61 @@ pub(crate) fn restore_document_content_proto(
         state,
         "tearleads.engine.v1.EngineDocumentService/RestoreDocumentContent",
         req,
+    )
+}
+
+pub(crate) fn clear_remote_sync_state_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    organization_id: &str,
+    now_iso: Option<&str>,
+    replacement: Option<pb::RemoteSyncStateReplacement>,
+) -> Result<pb::ClearRemoteSyncStateResponse, ErrorResponse> {
+    call_proto_result(
+        host,
+        state,
+        &format!("{SYNC_SVC}/ClearRemoteSyncState"),
+        &pb::ClearRemoteSyncStateRequest {
+            organization_id: organization_id.to_owned(),
+            now_iso: now_iso.map(str::to_owned),
+            replacement,
+        },
+    )
+}
+
+pub(crate) fn rename_container_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    container_id: &str,
+    name: &str,
+    runtime_peer_seed: &str,
+    user_id: Option<&str>,
+) -> Result<pb::ProjectionContainerNode, ErrorResponse> {
+    let mut req = pb::RenameContainerRequest::default();
+    container_id.clone_into(&mut req.container_id);
+    name.clone_into(&mut req.name);
+    runtime_peer_seed.clone_into(&mut req.runtime_peer_seed);
+    req.user_id = user_id.map(str::to_owned);
+    call_proto_result::<_, pb::RenameContainerResponse>(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/RenameContainer",
+        &req,
+    )
+    .map(|resp| resp.container.expect("rename_container container"))
+}
+
+pub(crate) fn cancel_container_move_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    container_id: &str,
+) -> Result<pb::CancelContainerMoveResponse, ErrorResponse> {
+    call_proto_result(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/CancelContainerMove",
+        &pb::CancelContainerMoveRequest {
+            container_id: container_id.to_owned(),
+        },
     )
 }

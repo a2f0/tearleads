@@ -29,7 +29,7 @@ use crate::sync::tests_live_sync_attach::seed_pending_attachment_doc;
 use crate::sync::tests_live_sync_fixtures::{
     ContainerFixture, LiveActor, call_ok, deliver_http_json, find_http_effect,
 };
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, rename_container_proto};
 use crate::tests_proto_dispatch::call_proto;
 
 #[path = "tests_changes_into_moved_folders.rs"]
@@ -420,9 +420,15 @@ fn the_name_of_a_moved_folder_waits_until_the_move_is_settled() {
     let _ = device.sync();
     mark_container_synced(&device.host, CTR_ID, &format!("meta-{CTR_ID}"));
     device.move_folder();
-    let renamed =
-        json!({ "containerId": CTR_ID, "name": "Private", "runtimePeerSeed": RUNTIME_SEED });
-    let _ = device.call("renameContainer", &renamed);
+    let _ = rename_container_proto(
+        &device.host,
+        &mut device.state,
+        CTR_ID,
+        "Private",
+        RUNTIME_SEED,
+        None,
+    )
+    .unwrap();
     assert_eq!(device.sync(), ["move", "read"]);
 
     device.cancel_move_of(CTR_ID);

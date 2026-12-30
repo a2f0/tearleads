@@ -10,7 +10,7 @@ use crate::documents::tests_child_projection_fixtures::{
 use crate::host_bridge::HostRng;
 use crate::sync::tests_live_sync::USER_ID;
 use crate::sync::tests_live_sync_fixtures::build_doc_projection_for_container;
-use crate::test_host::call_proto_ok;
+use crate::test_host::{call_proto_ok, rename_container_proto};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 pub(super) fn confirm_place(
@@ -343,17 +343,15 @@ fn folder_rename_in_unexpected_place_waits_and_sends_after_confirm() {
     assert_eq!(server.sent_to("/sync"), 0);
 
     // The user names it before the device can read where it is signed.
-    let _ = call_ok(
+    let _ = rename_container_proto(
         &host,
         &mut state,
-        "renameContainer",
-        &json!({
-            "containerId": PLANS_ID,
-            "name": "Private Tax Returns",
-            "userId": USER_ID,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
+        PLANS_ID,
+        "Private Tax Returns",
+        RUNTIME_SEED,
+        Some(USER_ID),
+    )
+    .unwrap();
     server.folders.push((PLANS_ID, plans_batch));
     host.advance_ms(120_000);
     server.serve(&host, &mut state);

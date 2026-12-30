@@ -21,6 +21,7 @@ use crate::sync::intents::tests_create_adoption_recovery::create_child_id;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_http_slots::{Sync, sends_http, timer};
 use crate::sync::tests_live_sync::setup_authed_engine;
+use crate::test_host::{last_remote_workflow_result, sync_on_timer_proto};
 
 pub(crate) fn test_root_identity_pop(
     origin: &str,
@@ -159,9 +160,12 @@ fn reads_that_commit_wait_for_an_open_replay_to_end() {
     let result = &ended["lastWorkflowResult"];
     assert_eq!(result["requestId"], json!(commits), "{ended}");
     assert_eq!(result["ok"], true);
-    let next = sync.call("syncOnTimer", &json!({ "timerId": timer(&ended).0 }));
-    assert_eq!(next["lastWorkflowResult"]["requestId"], json!(also_commits));
-    assert_eq!(next["activeForegroundWorkflowIds"], json!([]));
+    let next = sync_on_timer_proto(&sync.host, &mut sync.state, timer(&ended).0);
+    assert_eq!(
+        last_remote_workflow_result(&next).request_id,
+        Some(also_commits)
+    );
+    assert_eq!(next.active_foreground_workflow_ids, Vec::<u64>::new());
 }
 
 /// Another operation may evict what a folder read has cited.
@@ -228,9 +232,9 @@ fn a_renewal_waits_only_until_held_reads_are_answered() {
     );
     assert_eq!(ended["sessionStanding"], "renewing");
     assert_eq!(ended["lastWorkflowResult"]["requestId"], json!(held[0]));
-    let next = sync.call("syncOnTimer", &json!({ "timerId": timer(&ended).0 }));
-    assert_eq!(next["lastWorkflowResult"]["requestId"], json!(held[1]));
-    assert_eq!(next["activeForegroundWorkflowIds"], json!([]));
+    let next = sync_on_timer_proto(&sync.host, &mut sync.state, timer(&ended).0);
+    assert_eq!(last_remote_workflow_result(&next).request_id, Some(held[1]));
+    assert_eq!(next.active_foreground_workflow_ids, Vec::<u64>::new());
 }
 
 fn read_model_page(organization_id: &str) -> Value {

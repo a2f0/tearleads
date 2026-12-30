@@ -217,17 +217,6 @@ pub(crate) fn cmd_sync_ws_frame<H: EngineHostCallbacks>(
     Ok(runtime.status_json(&effects))
 }
 
-pub(crate) fn cmd_sync_timer<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let timer_id = req_u64(params, "timerId")?;
-    let (runtime, mut sync_deps) = split_sync(state)?;
-    let (effects, workflow) = runtime.on_timer(host, &mut sync_deps, timer_id);
-    Ok(runtime.status_json_with_workflow(&effects, workflow.as_ref()))
-}
-
 pub(crate) fn cmd_sync_logout<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,

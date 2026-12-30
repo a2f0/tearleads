@@ -28,7 +28,7 @@ use crate::sync::tests_live_sync_fixtures::{
     DocProjectionFixture, LiveActor, build_doc_projection_for_container, call_ok,
     deliver_http_json, find_http_effect, install_credentials_with_foreign_signer,
 };
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, clear_remote_sync_state_proto};
 use crate::tests_proto_dispatch::call_proto;
 
 const NOTE: &str = "note-shared";
@@ -330,9 +330,13 @@ fn a_reset_takes_the_values_away() {
         ),
         (Some(1), Some("0/7"), 1),
     );
-    let _ = device.call(
-        "clearRemoteSyncState",
-        &json!({ "organizationId": ORG_ID, "nowIso": "2026-04-08T00:00:00.000Z" }),
-    );
+    let _ = clear_remote_sync_state_proto(
+        &device.host,
+        &mut device.state,
+        ORG_ID,
+        Some("2026-04-08T00:00:00.000Z"),
+        None,
+    )
+    .unwrap();
     assert_eq!(device.security(), DocumentSecurity::default());
 }
