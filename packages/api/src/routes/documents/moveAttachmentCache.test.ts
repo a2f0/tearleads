@@ -35,7 +35,8 @@ test("a warm client moves an uploaded attachment on its first attempt", async ()
   const client = new ApiClient(server.url.origin);
   client.setAuthToken(owner.token);
   try {
-    const original = (await client.listDocumentAttachments(document.id))?.[0];
+    const original = (await client.listDocumentAttachments(document.id))
+      ?.attachments[0];
     const sourceTarget = original?.contentKeyBundle.targets[0];
     if (!original || !sourceTarget)
       throw new Error("Expected uploaded attachment");
@@ -59,7 +60,8 @@ test("a warm client moves an uploaded attachment on its first attempt", async ()
     const linked = await client.linkDocumentResult(document.id, linkRequest);
     if (!linked.ok) throw new Error(linked.message);
 
-    const afterLink = (await client.listDocumentAttachments(document.id))?.[0];
+    const afterLink = (await client.listDocumentAttachments(document.id))
+      ?.attachments[0];
     // The upload's write committed to the pre-link target set, which the
     // listing now carries in full: only a set matching the current one is
     // omitted (#2903 P22).
@@ -109,7 +111,8 @@ test("a warm client moves an uploaded attachment on its first attempt", async ()
     );
     expect(moved).toMatchObject({ ok: true });
     if (!moved.ok) throw new Error(moved.message);
-    const afterMove = (await client.listDocumentAttachments(document.id))?.[0];
+    const afterMove = (await client.listDocumentAttachments(document.id))
+      ?.attachments[0];
     expect(afterMove?.contentKeyBundle.targets).toEqual([
       { ...destinationTarget, wrappingMetadata: sourceTarget.wrappingMetadata },
     ]);

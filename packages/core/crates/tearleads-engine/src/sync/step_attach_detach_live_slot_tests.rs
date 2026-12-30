@@ -71,13 +71,13 @@ fn detach_pass(live: bool, seen: bool, memory: Option<RemovedSlotDetachState>) -
     }
     let mut access = fx.access(&"a".repeat(64), &"b".repeat(64));
     access.organization_id = "org-1".to_owned();
-    let listing = json!([{
+    let listing = json!({ "attachments": [{
         "bindingId": "bind-x", "blobId": "blob-x", "slotId": SLOT,
         "documentManifestHash": "a".repeat(64), "bindingEvent": {}, "writeHeader": {},
         "blobKekTargets": { "blobKeyTargetHash": "c".repeat(64), "targets": [] },
         "writeAuthorization": { "blobKeyTargetHash": "c".repeat(64), "targets": [] },
         "contentKeyBundle": { "contentKeyEpoch": 1 },
-    }]);
+    }] });
     let refusal = json!({ "code": "attachment_document_changed", "error": "changed" });
     let mut held = HeldProjectionCitations::default();
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);

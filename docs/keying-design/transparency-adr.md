@@ -327,25 +327,25 @@ Each `LogProofBundle` carries:
       CAS-advancing. Record a security incident only on failed consistency,
       conflicting `(logRoot, mapRoot)`, or response behind the request's pins.
 - `inclusions`: deduplicated RFC 9162 inclusion proofs keyed by `leafHash`,
-  capped at **1,024 inline leaves per log bundle** so wide batches (staged
-  carried-rekey rotations or large writer-projection responses) stay bounded.
-  When a response references more than 1,024 leaves, the server budgets inline
-  inclusions in strict priority order: `purge_proof` leaves,
-  `document_content_key_bundle` leaves, queried/primary head manifests, current
-  organization/group `principal_policy_head`s, historical directory payload
+  capped at **1,024 inline leaves per log bundle** so wide batches (carried
+  rekeys, writer-projection/document-pull batches, deep purge histories, or
+  wide attachment listings) stay bounded. When a response exceeds 1,024 leaves,
+  inline inclusions are prioritized in order: `purge_proof`,
+  `document_content_key_bundle` / `attachment_binding_event`, queried/primary
+  head manifests, current `principal_policy_head`s, historical directory
   policy references, and remaining historical/carried manifests. Clients must
-  fetch inclusion proofs for any omitted overflow leaf against the same
-  verified `currentCheckpoint` via
+  verify inclusion proofs for any omitted overflow leaf (policy, manifest,
+  DEK, or attachment) against the same verified `currentCheckpoint` via
   `GET /transparency/logs/{logId}/proofs/inclusion` before accepting it.
-- **Per-item batch isolation:** on batch writer-projection queries
-  (`POST /containers/writer-projections/query` and
-  `POST /documents/writer-projections/query`), if one item's leaf is
-  quarantined or disappears in a concurrent purge after the projection read,
-  the server drains any in-flight pending leaves (still returning HTTP `503`
-  for unwitnessed or in-flight/unsigned infrastructure states) and isolates
-  only the affected items (or `metadataDocumentFailure`) as per-item `409`
-  failures while pruning unprovable policy evidence and proving all unaffected
-  items and organizations in the same response.
+- **Per-item batch isolation:** on batch queries
+  (`POST /containers/writer-projections/query`,
+  `POST /documents/writer-projections/query`, `POST /documents/pulls/query`),
+  if an item's leaf is quarantined or concurrently purged after the read, the
+  server drains in-flight pending leaves (still returning HTTP `503` for
+  unwitnessed or in-flight/unsigned infrastructure states) and isolates only
+  affected items (or `metadataDocumentFailure`, or stripping an unprovable
+  `deletion` proof while preserving `404 container_not_found`) as per-item
+  `409` failures while proving all unaffected items and organizations.
 
 ## Batched Sequencing, Witnessing, Freshness, And Infrastructure
 

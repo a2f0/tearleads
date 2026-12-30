@@ -199,7 +199,7 @@ fn run_refused_group_removal_pass(
         }
         if req.url.ends_with("/attachments") {
             reads += 1;
-            return status_resp(200, &json!([]));
+            return status_resp(200, &json!({ "attachments": [] }));
         }
         status_resp(404, &json!({ "error": "not found" }))
     });
@@ -314,7 +314,7 @@ fn attachment_409_refresh_after_multi_linked_downgrade_records_refusal_and_hydra
             }
             if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
                 attach_lists += 1;
-                return status_resp(200, &json!([]));
+                return status_resp(200, &json!({ "attachments": [] }));
             }
             status_resp(404, &json!({ "error": "not found" }))
         });
@@ -418,7 +418,7 @@ fn multi_linked_group_removal_refreshes_groups_for_doc_and_attach() {
             }
             if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
                 reads += 1;
-                return status_resp(200, &json!([]));
+                return status_resp(200, &json!({ "attachments": [] }));
             }
             status_resp(404, &json!({ "error": "not found" }))
         });

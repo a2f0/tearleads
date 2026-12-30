@@ -1,0 +1,340 @@
+import { describe, expect, test } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import { accessManifests } from "@tearleads/api-shared/schema";
+import { createTestUser } from "@tearleads/test-utils";
+import {
+  DOCUMENT_SYNC_ERROR_CODES,
+  isDocumentSyncErrorResponse,
+} from "@tearleads/validators/response";
+import invariant from "invariant";
+import {
+  buildBind,
+  buildDetach,
+} from "../../../test/helpers/blobAttachmentKit";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
+import {
+  buildDocumentLinkRequest,
+  buildDocumentUnlinkRequest,
+  commitDocumentLinkSet,
+} from "../../../test/helpers/documentLinkMutation";
+import { buildDocumentPurgeRequest } from "../../../test/helpers/documentPurge";
+import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
+import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
+import {
+  asVerifiedContainerManifest,
+  bootstrapRoot,
+  createDocument,
+  createDocumentRequest,
+} from "../../../test/helpers/keyingWriterProjectionKit";
+import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
+import { stageBlobEnvelopeFixture } from "../../../test/helpers/stagedBlobEnvelope";
+import {
+  createWitnessedTransparencyRouteApp,
+  registerActorInTransparencyLog,
+  transparencyAuthHeaders,
+  verifyProofEnvelopeInRust,
+} from "../../../test/helpers/transparencyProofFixtures";
+import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
+import { createRouteApp } from "../../routeApp";
+import { getDefaultApiServiceRuntime } from "../../services/runtime";
+import { resolveDocumentPurgeTransparencyProof } from "../../services/transparency/documentProofAttachment";
+import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
+import { enqueuePendingTransparencyLeaves } from "../../workflows/transparency/pendingQueue";
+import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
+import {
+  digestTag,
+  witnessCurrentFrontierForTest,
+} from "../../workflows/transparency/sequencerWitness.testFixtures";
+
+describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", () => {
+  test("post-commit proof failure still runs realtime publishes and returns 503 (never 409) across document and attachment mutations, while read-only sync emits coded 409", async () => {
+    const { provisioned } = await createWitnessedTransparencyRouteApp(
+      "s6b-resilience",
+      0xc1,
+    );
+    const published: PublishedRealtimeEvent[] = [];
+    const runtime = {
+      ...createServiceTestRuntime(),
+      eventPublisher: {
+        publish: async (event: PublishedRealtimeEvent) => {
+          published.push(event);
+        },
+      },
+      transparencyLogId: provisioned.logId,
+      transparencySigningKeys: new Map(),
+    };
+    const noKeyApp = createRouteApp({ runtime });
+
+    const alice = createTestUser();
+    await registerAndAuthenticate(alice);
+    const root = await bootstrapRoot(alice);
+    const child = await createChildContainer({ parent: root, signer: alice });
+
+    const expect503WithPublish = async (
+      path: string,
+      body: unknown,
+      expectPublished: boolean,
+    ) => {
+      const before = published.length;
+      const res = await noKeyApp.request(path, {
+        body: JSON.stringify(body),
+        headers: transparencyAuthHeaders(alice.token, undefined, true),
+        method: "POST",
+      });
+      expect(res.status, `${path}: ${await res.clone().text()}`).toBe(503);
+      if (expectPublished) {
+        expect(published.length).toBeGreaterThan(before);
+      }
+    };
+
+    // 1. POST /documents -> 503 after commit
+    const docReq = await createDocumentRequest({ owner: alice, root });
+    await expect503WithPublish("/documents", docReq, false);
+
+    const doc = await createDocument({ owner: alice, root });
+
+    // 2. POST /documents/:id/link -> publishes event, then returns 503
+    const linkReq = await buildDocumentLinkRequest({
+      child,
+      createdDocument: doc,
+      owner: alice,
+      root,
+    });
+    await expect503WithPublish(`/documents/${doc.id}/link`, linkReq, true);
+
+    // 3. POST /documents/:id/sync: write with no new/historical DEK succeeds,
+    //    then link+unlink outside log produces an unlogged historical epoch-1 DEK
+    //    so read-only sync emits coded 409 `document_sync_conflict`.
+    const docSync = await createDocument({ owner: alice, root });
+    const syncWrite = await createSignedDocumentSyncRequest({
+      created: docSync,
+      owner: alice,
+      root,
+    });
+    const syncWriteRes = await noKeyApp.request(
+      `/documents/${docSync.id}/sync`,
+      {
+        body: JSON.stringify(syncWrite.request),
+        headers: transparencyAuthHeaders(alice.token, undefined, true),
+        method: "POST",
+      },
+    );
+    expect(syncWriteRes.status).toBe(200);
+    const linkSyncReq = await buildDocumentLinkRequest({
+      child,
+      createdDocument: docSync,
+      owner: alice,
+      root,
+    });
+    const linkedSync = withDocumentMutationArtifacts(
+      linkSyncReq,
+      await commitDocumentLinkSet({
+        documentId: docSync.id,
+        operation: "link",
+        owner: alice,
+        request: linkSyncReq,
+      }),
+    );
+    const unlinkSyncReq = await buildDocumentUnlinkRequest({
+      child,
+      linkedDocument: linkedSync,
+      owner: alice,
+      root,
+    });
+    const unlinkedSync = withDocumentMutationArtifacts(
+      unlinkSyncReq,
+      await commitDocumentLinkSet({
+        documentId: docSync.id,
+        operation: "unlink",
+        owner: alice,
+        request: unlinkSyncReq,
+      }),
+    );
+    const withKeyApp = createRouteApp({
+      runtime: {
+        ...runtime,
+        transparencySigningKeys: new Map([
+          [provisioned.logId, provisioned.signingKey],
+        ]),
+      },
+    });
+    const readOnlySync409 = await withKeyApp.request(
+      `/documents/${docSync.id}/sync`,
+      {
+        body: JSON.stringify({
+          contentKeyEpoch: unlinkedSync.contentKeyEpoch,
+          expectedLinkSetManifestHash: unlinkedSync.manifestHash,
+          expectedTargetHash: unlinkedSync.targetHash,
+          localVersionVector: null,
+          outgoingUpdates: [],
+          supportsPullPagination: true,
+        }),
+        headers: transparencyAuthHeaders(alice.token, undefined, true),
+        method: "POST",
+      },
+    );
+    expect(readOnlySync409.status).toBe(409);
+    const sync409Body = await readOnlySync409.json();
+    expect(isDocumentSyncErrorResponse(sync409Body)).toBe(true);
+    expect(sync409Body.code).toBe(DOCUMENT_SYNC_ERROR_CODES.conflict);
+
+    // 4. Attachment bind & detach -> publish events, then return 503.
+    const docAtt = await createDocument({ owner: alice, root });
+    const blobId = crypto.randomUUID();
+    const staged = await stageBlobEnvelopeFixture(runtime, {
+      blobId,
+      owner: alice,
+    });
+    const bind = await buildBind({
+      blobId,
+      document: docAtt,
+      owner: alice,
+      root,
+      slotId: "resilience-slot",
+      stagedBlob: { sha256: staged.sha256, stageId: staged.stageId },
+    });
+    await expect503WithPublish(
+      `/blobs/${blobId}/attachment-bindings`,
+      bind.request,
+      true,
+    );
+    const detachReq = await buildDetach({
+      binding: bind.binding,
+      document: docAtt,
+      owner: alice,
+      root,
+    });
+    await expect503WithPublish(
+      `/blobs/${blobId}/attachment-bindings/${bind.binding.bindingId}/detach`,
+      detachReq,
+      true,
+    );
+
+    // 5. POST /documents/:id/purge -> publishes purge event, then returns 503.
+    const purgeReq = await buildDocumentPurgeRequest({
+      documentId: docAtt.id,
+      documentManifestHash: docAtt.manifestHash,
+      owner: alice,
+      root,
+    });
+    await expect503WithPublish(`/documents/${docAtt.id}/purge`, purgeReq, true);
+  });
+
+  test("resolveDocumentPurgeTransparencyProof prioritizes purge_proof and primary manifests over >1,024 overflow history manifests", async () => {
+    const { app, provisioned, witness } =
+      await createWitnessedTransparencyRouteApp("s6b-purge-ovf", 0xcd);
+    const alice = await registerActorInTransparencyLog(app);
+    const root = await bootstrapRoot(alice);
+    const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
+
+    const docReq = await createDocumentRequest({ owner: alice, root });
+    const createRes = await app.request("/documents", {
+      body: JSON.stringify(docReq),
+      headers: transparencyAuthHeaders(alice.token, undefined, true),
+      method: "POST",
+    });
+    expect(createRes.status).toBe(200);
+    const doc = withDocumentMutationArtifacts(docReq, await createRes.json());
+    const purgeReq = await buildDocumentPurgeRequest({
+      documentId: doc.id,
+      documentManifestHash: doc.manifestHash,
+      owner: alice,
+      root,
+    });
+    const purgeRes = await app.request(`/documents/${doc.id}/purge`, {
+      body: JSON.stringify(purgeReq),
+      headers: transparencyAuthHeaders(alice.token, undefined, true),
+      method: "POST",
+    });
+    expect(purgeRes.status).toBe(200);
+    const purged = await purgeRes.json();
+
+    const overflowCount = MAX_ENVELOPE_REQUIRED_LEAVES + 4;
+    const extraManifests = Array.from(
+      { length: overflowCount },
+      (_, index) => ({
+        epoch: 1,
+        eventHash: digestTag(`s6b-ovf-ev-${doc.id}-${index}`),
+        grantRoot: "a".repeat(64),
+        keyTargetHash: "b".repeat(64),
+        manifestHash: digestTag(`s6b-ovf-mf-${doc.id}-${index}`),
+        objectId: crypto.randomUUID(),
+        objectKind: "container" as const,
+        organizationId: orgId,
+        previousManifestHash: null,
+        referencedPrincipalHeads: [],
+        referencedUserDeviceHeads: [],
+        state: {},
+        structuralHash: "c".repeat(64),
+        version: 1,
+      }),
+    );
+    await db.insert(accessManifests).values(extraManifests);
+    await enqueuePendingTransparencyLeaves(db, {
+      leaves: extraManifests.map((row) => ({
+        epoch: 1,
+        leafKind: "access_manifest_head" as const,
+        manifestHash: row.manifestHash,
+        objectId: row.objectId,
+        objectKind: "container" as const,
+        organizationId: orgId,
+        prevHash: null,
+      })),
+      logId: provisioned.logId,
+    });
+
+    const runtime = {
+      ...getDefaultApiServiceRuntime(),
+      transparencyLogId: provisioned.logId,
+      transparencySigningKeys: new Map([
+        [provisioned.logId, provisioned.signingKey],
+      ]),
+    };
+    const envelope = await resolveDocumentPurgeTransparencyProof(runtime, {
+      ...purged,
+      documentContainerManifestHistory: extraManifests.map((row) => ({
+        ...purged.documentManifest,
+        manifestHash: row.manifestHash,
+      })),
+    });
+    await witnessCurrentFrontierForTest(
+      provisioned,
+      witness,
+      new Date("2026-12-29T15:00:00.000Z"),
+    );
+    const bundle = await verifyProofEnvelopeInRust({
+      envelope,
+      minInclusions: MAX_ENVELOPE_REQUIRED_LEAVES,
+      provisioned,
+      witness,
+    });
+    expect(bundle.inclusions).toHaveLength(MAX_ENVELOPE_REQUIRED_LEAVES);
+    const expectedPurgeHash = (
+      await prepareCanonicalTransparencyLeaf({
+        eventHash: purged.purgeEvent.eventHash,
+        leafKind: "purge_proof",
+        objectId: doc.id,
+        objectKind: "document",
+        organizationId: orgId,
+        prevHash: doc.manifestHash,
+        sourceContainerId: null,
+      })
+    ).leafHash;
+    const expectedDocManifestHash = (
+      await prepareCanonicalTransparencyLeaf({
+        epoch: 1,
+        leafKind: "access_manifest_head",
+        manifestHash: doc.manifestHash,
+        objectId: doc.id,
+        objectKind: "document",
+        organizationId: orgId,
+        prevHash: null,
+      })
+    ).leafHash;
+    const included = new Set(bundle.inclusions.map((i) => i.leafHash));
+    expect(included.has(expectedPurgeHash)).toBe(true);
+    expect(included.has(expectedDocManifestHash)).toBe(true);
+    invariant(envelope, "expected overflow envelope");
+  });
+});

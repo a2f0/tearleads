@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
+import { OptionalKnownTransparencyCheckpointsHeadersSchema } from "../request";
 import {
   type ListRecoverableDocumentAttachmentsResponse,
   ListRecoverableDocumentAttachmentsResponseSchema,
@@ -9,6 +10,7 @@ import {
   nonEmptyStringSchema,
   uuidStringSchema,
 } from "../schema";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { DocumentAttachmentsPathParamsSchema } from "./attachments";
 import { blobBytesOperationCommon } from "./blobBytes";
 import { BlobDownloadResponseSchema } from "./blobDownloads";
@@ -81,7 +83,8 @@ const RecoverableDocumentAttachmentPathParamsSchema = z.strictObject({
 
 export const listRecoverableDocumentAttachmentsOperation = defineJsonOperation({
   auth: "session",
-  ...operationFailures([400, 401, 403, 404, 409, 500]),
+  ...operationFailures([400, 401, 403, 404, 409, 500, 503]),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "documents.attachments.recoverable.list",
   summary: "List recoverable detached document attachments",
   description:
@@ -93,6 +96,7 @@ export const listRecoverableDocumentAttachmentsOperation = defineJsonOperation({
   responses: {
     200: ListRecoverableDocumentAttachmentsResponseSchema,
   },
+  runtimeRefinements: [...transparencyProofOperationRefinements],
 });
 
 export const getRecoverableDocumentAttachmentDownloadOperation =

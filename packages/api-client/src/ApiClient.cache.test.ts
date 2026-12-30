@@ -176,7 +176,7 @@ testApiClient(
     const attachmentBinding = createBlobAttachmentBindResponse();
     server.use(
       recordedRoute("get", "/documents/:documentId/attachments", calls, () =>
-        HttpResponse.json([]),
+        HttpResponse.json({ attachments: [] }),
       ),
       recordedRoute("post", "/blobs/:blobId/attachment-bindings", calls, () =>
         HttpResponse.json(attachmentBinding),
@@ -198,16 +198,16 @@ testApiClient(
     const client = new ApiClient(apiBaseUrl);
 
     await expect(client.listDocumentAttachments("document-1")).resolves.toEqual(
-      [],
+      { attachments: [] },
     );
     await expect(client.listDocumentAttachments("document-1")).resolves.toEqual(
-      [],
+      { attachments: [] },
     );
     await expect(
       client.bindBlobAttachment("blob-1", createBlobAttachmentBindRequest()),
     ).resolves.toEqual(attachmentBinding);
     await expect(client.listDocumentAttachments("document-1")).resolves.toEqual(
-      [createBlobAttachmentSummary()],
+      { attachments: [createBlobAttachmentSummary()] },
     );
     await expect(
       client.detachBlobAttachment(
@@ -217,7 +217,7 @@ testApiClient(
       ),
     ).resolves.not.toBeNull();
     await expect(client.listDocumentAttachments("document-1")).resolves.toEqual(
-      [],
+      { attachments: [] },
     );
 
     expect(summarizeHttpCalls(calls)).toEqual([
@@ -291,9 +291,9 @@ testApiClient(
     server.use(
       http.get(`${apiBaseUrl}/documents/:documentId/attachments`, () => {
         reads++;
-        return HttpResponse.json(
-          committed ? [createBlobAttachmentSummary()] : [],
-        );
+        return HttpResponse.json({
+          attachments: committed ? [createBlobAttachmentSummary()] : [],
+        });
       }),
       http.post(`${apiBaseUrl}/blobs/:blobId/attachment-bindings`, async () => {
         current = false;
@@ -304,7 +304,9 @@ testApiClient(
       }),
     );
     const client = new ApiClient(apiBaseUrl);
-    expect(await client.listDocumentAttachments("document-1")).toEqual([]);
+    expect(await client.listDocumentAttachments("document-1")).toEqual({
+      attachments: [],
+    });
     const binding = client.bindBlobAttachment(
       "blob-1",
       {
@@ -318,12 +320,12 @@ testApiClient(
     await entered.promise;
     expect(
       await client.listDocumentAttachments("document-1", { refresh: true }),
-    ).toEqual([]);
+    ).toEqual({ attachments: [] });
     finish.resolve();
     expect(await binding).toBeNull();
-    expect(await client.listDocumentAttachments("document-1")).toEqual([
-      createBlobAttachmentSummary(),
-    ]);
+    expect(await client.listDocumentAttachments("document-1")).toEqual({
+      attachments: [createBlobAttachmentSummary()],
+    });
     expect(reads).toBe(3);
   },
 );

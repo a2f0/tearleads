@@ -516,7 +516,7 @@ export type paths = {
         put?: never;
         /**
          * Bind or replace a blob attachment
-         * @description Attaches an encrypted blob to an attachment slot in a document, or replaces the slot's current binding, through a signed `attachment.bind` event. When it names a blob stage, the server assembles and verifies the staged upload and promotes it to committed blob storage; this is the only way to complete an upload. Requires write access through an authorizing container path; a stale container manifest, document manifest, or blob KEK target set returns `409 attachment_access_state_stale` while keeping any completed stage intact for a replanned retry, a newer committed document returns `409 attachment_document_changed`, another stale binding returns 409, and an organization without active billing returns 402.
+         * @description Attaches an encrypted blob to an attachment slot in a document, or replaces the slot's current binding, through a signed `attachment.bind` event. When it names a blob stage, the server assembles and verifies the staged upload and promotes it to committed blob storage; this is the only way to complete an upload. Requires write access through an authorizing container path; a stale container manifest, document manifest, or blob KEK target set returns `409 attachment_access_state_stale` while keeping any completed stage intact for a replanned retry, a newer committed document returns `409 attachment_document_changed`, another stale binding returns 409, and an organization without active billing returns 402. A 503 response may follow a committed bind when post-commit transparency proof assembly is unavailable; recover by listing `GET /documents/{documentId}/attachments`.
          */
         post: operations["blobs.attachmentBindings.bind"];
         delete?: never;
@@ -536,7 +536,7 @@ export type paths = {
         put?: never;
         /**
          * Detach a blob attachment
-         * @description Removes an active attachment binding from its document slot through a signed `attachment.detach` event. Requires write access through an authorizing container path; a stale container or document manifest head returns `409 attachment_access_state_stale`. The detach carries the document version the client read when it found the slot removed; a document holding a committed op that version lacks, or a binding bound at a version holding such an op, returns `409 attachment_document_changed`. A blob left with no active binding is kept for the attachment-retention grace period before garbage collection.
+         * @description Removes an active attachment binding from its document slot through a signed `attachment.detach` event. Requires write access through an authorizing container path; a stale container or document manifest head returns `409 attachment_access_state_stale`. The detach carries the document version the client read when it found the slot removed; a document holding a committed op that version lacks, or a binding bound at a version holding such an op, returns `409 attachment_document_changed`. A blob left with no active binding is kept for the attachment-retention grace period before garbage collection. A 503 response may follow a committed detach when post-commit transparency proof assembly is unavailable; recover by listing `GET /documents/{documentId}/attachments`.
          */
         post: operations["blobs.attachmentBindings.detach"];
         delete?: never;
@@ -960,7 +960,7 @@ export type paths = {
         put?: never;
         /**
          * Create a document
-         * @description Creates a document from a signed document access event, its document link-set manifest, and its content-key bundle, optionally committing the document's first encrypted update in the same transaction. Requires write access to the target container through an authorizing container path. A retry of a create that already committed returns 409 `document_manifest_already_exists`, which lets the client adopt it. An id an organization billing purge freed is reserved for that organization's owner, and another user's create of it returns an uncoded 409 the client must not adopt.
+         * @description Creates a document from a signed document access event, its document link-set manifest, and its content-key bundle, optionally committing the document's first encrypted update in the same transaction. Requires write access to the target container through an authorizing container path. A retry of a create that already committed returns 409 `document_manifest_already_exists`, which lets the client adopt it. An id an organization billing purge freed is reserved for that organization's owner, and another user's create of it returns an uncoded 409 the client must not adopt. A 503 response may follow a committed create when post-commit transparency proof assembly is unavailable; recover by querying document writer projections or retrying to observe `document_manifest_already_exists`.
          */
         post: operations["documents.create"];
         delete?: never;
@@ -1080,7 +1080,7 @@ export type paths = {
         put?: never;
         /**
          * Link a document to a container
-         * @description Links a document into another container through a signed `document.link` event, advancing its document link-set manifest and rewrapping the content keys of its attached blobs for the new container. Requires write access through the target and authorizing container paths. Stale heads or incomplete rewraps return 409 without changing the document.
+         * @description Links a document into another container through a signed `document.link` event, advancing its document link-set manifest and rewrapping the content keys of its attached blobs for the new container. Requires write access through the target and authorizing container paths. Stale heads or incomplete rewraps return 409 without changing the document. A 503 response may follow a committed link when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the document writer projection.
          */
         post: operations["documents.link"];
         delete?: never;
@@ -1104,7 +1104,7 @@ export type paths = {
         put?: never;
         /**
          * Purge a document
-         * @description Permanently removes a document through a signed `document.purge` event that cites its exact current authorizing container path. Requires admin access on the sole linked container and a document that is not a container's metadata document. The server keeps the signed proof, and blobs only this document referenced enter the attachment-retention grace period; a 202 asks the client to retry the identical request after policy history is prepared.
+         * @description Permanently removes a document through a signed `document.purge` event that cites its exact current authorizing container path. Requires admin access on the sole linked container and a document that is not a container's metadata document. The server keeps the signed proof, and blobs only this document referenced enter the attachment-retention grace period; a 202 asks the client to retry the identical request after policy history is prepared. A 503 response without `committed: false` may follow a committed purge when post-commit transparency proof assembly is unavailable; recover by fetching the retained proof via `GET /documents/{documentId}/purge`.
          */
         post: operations["documents.purge"];
         delete?: never;
@@ -1124,7 +1124,7 @@ export type paths = {
         put?: never;
         /**
          * Sync encrypted Loro updates
-         * @description Uploads encrypted Loro updates with their signed write headers and returns the updates the client is missing from its version vector, one bounded page at a time with a continuation cursor. Writing requires write access through an authorizing container path; reading requires read access. A retried update id is accepted only when its ciphertext and header are identical; 409 responses carry a code that tells the client whether to replan, regenerate, recover, or stop, and 413 means the request is too large.
+         * @description Uploads encrypted Loro updates with their signed write headers and returns the updates the client is missing from its version vector, one bounded page at a time with a continuation cursor. Writing requires write access through an authorizing container path; reading requires read access. A retried update id is accepted only when its ciphertext and header are identical; 409 responses carry a code that tells the client whether to replan, regenerate, recover, or stop, and 413 means the request is too large. A 503 response may follow a committed write when post-commit transparency proof assembly is unavailable; recover by retrying the sync or refetching the document writer projection.
          */
         post: operations["documents.sync"];
         delete?: never;
@@ -1144,7 +1144,7 @@ export type paths = {
         put?: never;
         /**
          * Unlink a document from a container
-         * @description Removes a container from a document's link set through a signed `document.unlink` event and rotates the document content key. Requires write access; stale heads or incomplete rewraps return 409.
+         * @description Removes a container from a document's link set through a signed `document.unlink` event and rotates the document content key. Requires write access; stale heads or incomplete rewraps return 409. A 503 response may follow a committed unlink when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the document writer projection.
          */
         post: operations["documents.unlink"];
         delete?: never;
@@ -1164,7 +1164,7 @@ export type paths = {
         put?: never;
         /**
          * Query read-only document pulls in batch
-         * @description Returns bounded read-only paginated Loro update pull pages for up to 32 unique documents in one database snapshot, sharing container path access checks, current-epoch KEK resolution, and commit LSN evaluation. Per-document existence, access, billing, or sync-state conflicts report per item while sibling documents still resolve; replica lag returns 503 for the batch, and 413 means the serialized request exceeds the document sync byte limit.
+         * @description Returns bounded read-only paginated Loro update pull pages for up to 32 unique documents in one database snapshot, sharing container path access checks, current-epoch KEK resolution, and commit LSN evaluation. Per-document existence, access, billing, sync-state, or quarantined transparency-leaf conflicts report per item while sibling documents still resolve; replica lag or unwitnessed transparency state returns 503 for the batch, and 413 means the serialized request exceeds the document sync byte limit.
          */
         post: operations["documents.pulls.query"];
         delete?: never;
@@ -2357,6 +2357,8 @@ export type components = {
             /** @description Binding this one replaced in the slot, or null. */
             previousBindingId: string | null;
             slotId: string;
+            /** @description Optional Gate 3 transparency proof envelope covering the committed `attachment.bind` leaf, any inline container rekey manifests, and any newly opened carried document content-key bundle epoch when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             /** @description Hash of the stored blob write header. */
             writeHeaderHash: string;
         } & {
@@ -2385,6 +2387,8 @@ export type components = {
             blobId: string;
             documentId: string;
             slotId: string;
+            /** @description Optional Gate 3 transparency proof envelope covering the committed `attachment.detach` leaf and any inline container rekey manifests when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3732,6 +3736,8 @@ export type components = {
             manifestHash: string;
             /** @description Key target hash the API derived. */
             targetHash: string;
+            /** @description Optional Gate 3 transparency proof envelope covering the created document manifest, content-key bundle, and any inline container rekeys when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3767,6 +3773,8 @@ export type components = {
             epochs: components["schemas"]["DocumentDekLogEpochResponse"][];
             /** @description True when epochs above this page's last remain unserved. */
             hasMore: boolean;
+            /** @description Optional Gate 3 transparency proof envelope covering the served DEK bundle leaves and their opening link-set manifest heads when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3816,6 +3824,8 @@ export type components = {
             manifestHash: string;
             /** @description Key target hash the API derived for the new link set. */
             targetHash: string;
+            /** @description Optional Gate 3 transparency proof envelope covering the updated document manifest, content-key bundle, and any inline container rekeys when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3922,6 +3932,8 @@ export type components = {
             purgedAt: string;
             /** @description The signed `document.purge` event. */
             purgeEvent: components["schemas"]["AccessEventBundleWireResponse"];
+            /** @description Optional Gate 3 transparency proof envelope covering the prioritized `purge_proof`, terminal document manifest, authorizing container path, policy evidence, and manifest history when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3949,6 +3961,8 @@ export type components = {
             purgeEvent: components["schemas"]["AccessEventBundleWireResponse"];
             /** @description Object-store keys reclaimed during the request; currently always empty, because reclamation is deferred. */
             reclaimedBlobStorageKeys: string[];
+            /** @description Optional Gate 3 transparency proof envelope covering the prioritized `purge_proof`, terminal document manifest, authorizing container path, policy evidence, and manifest history when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -4102,6 +4116,8 @@ export type components = {
             contentKeyBundles: components["schemas"]["DocumentContentKeyBundleResponse"][];
             documentId: string;
             pullPage: components["schemas"]["DocumentSyncPullPageResponse"];
+            /** @description Optional Gate 3 transparency proof envelope covering any inline container rekey manifests, newly opened content-key bundle epoch, and historical content-key bundles served in this response when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             /** @description Encrypted updates the client's version vector does not cover. */
             updates: components["schemas"]["DocumentSyncUpdateResponse"][];
         } & {
@@ -4354,10 +4370,24 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description A document's active attachment bindings. */
-        ListDocumentAttachmentsResponse: components["schemas"]["BlobAttachmentSummary"][];
-        /** @description A document's detached attachment bindings whose encrypted blobs remain recoverable within the retention grace period, newest detachment first. */
-        ListRecoverableDocumentAttachmentsResponse: components["schemas"]["RecoverableBlobAttachmentSummary"][];
+        /** @description A document's active attachment bindings and optional transparency proof envelope. */
+        ListDocumentAttachmentsResponse: {
+            /** @description Active attachment bindings for the document. */
+            attachments: components["schemas"]["BlobAttachmentSummary"][];
+            /** @description Optional Gate 3 transparency proof envelope covering up to 1,024 prioritized `attachment.bind` leaves and their document manifest heads when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A document's detached attachment bindings whose encrypted blobs remain recoverable within the retention grace period, newest detachment first, with an optional transparency proof envelope. */
+        ListRecoverableDocumentAttachmentsResponse: {
+            /** @description Recoverable detached attachment bindings ordered newest detachment first. */
+            attachments: components["schemas"]["RecoverableBlobAttachmentSummary"][];
+            /** @description Optional Gate 3 transparency proof envelope covering up to 1,024 prioritized `attachment.bind` leaves and their document manifest heads when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
+        } & {
+            [key: string]: unknown;
+        };
         /** @description The signed-in user's live sessions. */
         ListSessionsResponse: {
             sessions: components["schemas"]["UserSessionResponse"][];
@@ -5687,6 +5717,8 @@ export type components = {
         QueryDocumentPullsResponse: {
             /** @description Per-document pull response or failure in request order. */
             results: components["schemas"]["DocumentPullBatchResultItem"][];
+            /** @description Optional Gate 3 transparency proof envelope covering up to 1,024 prioritized historical content-key bundle leaves served across the batch when an active transparency log is configured. */
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         };
         /** @description Batch request for up to 32 document writer projections. */
         QueryDocumentWriterProjectionsRequest: {
@@ -6812,7 +6844,7 @@ export type components = {
             clientWitnessConsistencyProof: string[];
             /** @description Latest ML-DSA-87 log-signed checkpoint covering every included leaf in this bundle. */
             currentCheckpoint: components["schemas"]["TransparencyCheckpointResponse"];
-            /** @description Deduplicated RFC 9162 inclusion proofs for up to 1,024 prioritized leaves in this response. On large batches exceeding 1,024 leaves (such as full staged carried-rekey rotations or wide writer-projection batches), primary heads/purge/DEK leaves are always included first and clients may verify any remaining manifest leaves against the same verified `currentCheckpoint` via `GET /transparency/logs/{logId}/proofs/inclusion`. */
+            /** @description Deduplicated RFC 9162 inclusion proofs for up to 1,024 prioritized leaves in this response. On large batches exceeding 1,024 leaves (such as full staged carried-rekey rotations, wide writer-projection or document-pull batches, deep purge histories, or wide attachment listings), primary purge/DEK/binding/head leaves are always included first and clients must verify any remaining leaves (policy heads, historical policy references, historical or carried manifests, or overflow DEK/attachment leaves) against the same verified `currentCheckpoint` via `GET /transparency/logs/{logId}/proofs/inclusion` before accepting them. */
             inclusions: components["schemas"]["TransparencyInclusionProofEntry"][];
             /** @description Authoritative canonical transparency log identifier. */
             logId: string;
@@ -9141,7 +9173,9 @@ export interface operations {
     "blobs.attachmentBindings.bind": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 blobId: string;
             };
@@ -9239,7 +9273,9 @@ export interface operations {
     "blobs.attachmentBindings.detach": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 bindingId: string;
                 blobId: string;
@@ -11277,7 +11313,9 @@ export interface operations {
     "documents.create": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -11373,7 +11411,9 @@ export interface operations {
     "documents.attachments.list": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 documentId: string;
             };
@@ -11463,7 +11503,9 @@ export interface operations {
                 limit?: number;
                 slotId?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 documentId: string;
             };
@@ -11741,7 +11783,9 @@ export interface operations {
                 afterKeyEpoch?: number;
                 keyringForEpoch?: number;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 documentId: string;
             };
@@ -11826,7 +11870,9 @@ export interface operations {
     "documents.link": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 documentId: string;
             };
@@ -11926,7 +11972,9 @@ export interface operations {
             query?: {
                 documentCheckpointManifestHash?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 documentId: string;
             };
@@ -12029,7 +12077,9 @@ export interface operations {
     "documents.purge": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 documentId: string;
             };
@@ -12136,7 +12186,9 @@ export interface operations {
     "documents.sync": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 documentId: string;
             };
@@ -12243,7 +12295,9 @@ export interface operations {
     "documents.unlink": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 documentId: string;
             };
@@ -12341,7 +12395,9 @@ export interface operations {
     "documents.pulls.query": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -12376,6 +12432,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Serialized document pull batch requests are limited to 16777216 bytes */

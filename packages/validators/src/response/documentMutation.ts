@@ -24,6 +24,7 @@ import {
   DocumentSyncResponseSchema,
 } from "./documentSyncSchema";
 import { ProjectionPolicyEvidenceResponseSchema } from "./projectionPolicyEvidence";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 export {
   type DocumentContentKeyBundleResponse,
@@ -81,15 +82,17 @@ export const DocumentCreateResponseSchema = loosePlainObject({
   createdAt: z.string(),
   /** Present exactly when the request carried a seed. */
   initialSync: DocumentCreateSeedResponseSchema.optional(),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type DocumentCreateResponse = z.infer<
   typeof DocumentCreateResponseSchema
 >;
 
-export const DocumentLinkSetMutationResponseSchema = loosePlainObject(
-  documentMutationAcknowledgementShape,
-);
+export const DocumentLinkSetMutationResponseSchema = loosePlainObject({
+  ...documentMutationAcknowledgementShape,
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
+});
 
 export type DocumentLinkSetMutationResponse = z.infer<
   typeof DocumentLinkSetMutationResponseSchema
@@ -113,6 +116,7 @@ const documentPurgeProofShape = {
   purgeEvent: AccessEventBundleWireResponseSchema,
   purgedAt: nonEmptyStringSchema,
   policyEvidence: ProjectionPolicyEvidenceResponseSchema,
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 } as const;
 
 export const DocumentPurgeProofResponseSchema = loosePlainObject(

@@ -136,7 +136,7 @@ test("recoverable detached attachment routes require write access and serve only
   expect(listResponse.status).toBe(200);
   const listed = ListRecoverableDocumentAttachmentsResponseSchema.parse(
     await listResponse.json(),
-  );
+  ).attachments;
   expect(listed.map((item) => item.blobId)).toEqual([
     detachedNewer.blobId,
     detachedOlder.blobId,
@@ -201,7 +201,7 @@ test("recoverable detached attachment routes require write access and serve only
   await db.delete(blobs).where(eq(blobs.id, detachedNewer.blobId));
   const afterPruneList = ListRecoverableDocumentAttachmentsResponseSchema.parse(
     await (await route.request(base, { headers: ownerHeaders })).json(),
-  );
+  ).attachments;
   expect(afterPruneList.map((item) => item.blobId)).toEqual([
     detachedOlder.blobId,
   ]);
@@ -296,7 +296,7 @@ test("recoverable listing derives blobKekTargets from latest bundle for later de
   expect(response.status).toBe(200);
   const listed = ListRecoverableDocumentAttachmentsResponseSchema.parse(
     await response.json(),
-  );
+  ).attachments;
   expect(listed).toHaveLength(1);
   expect(listed[0]?.bindingId).toBe(laterBindingId);
   expect(listed[0]?.blobKekTargets.activeBindingIds).toEqual([laterBindingId]);

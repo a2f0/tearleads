@@ -65,7 +65,10 @@ pub(super) fn restore(
 
 /// The server has already deleted what the note no longer names.
 fn assert_restored_from_this_device(h: &mut RecoveryHarness, bytes: &[u8]) {
-    assert_eq!(restore(h, bytes, &json!([]), &[]), "Local");
+    assert_eq!(
+        restore(h, bytes, &json!({ "attachments": [] }), &[]),
+        "Local"
+    );
 }
 
 /// The server stored the note, but its answer was lost. A listing then brought the same
@@ -138,7 +141,10 @@ fn a_recovered_file_stays_until_its_note_names_it_again() {
         let detached_at = "2026-04-07T00:00:01.000000Z";
         let (offer, file, _) = h.make_candidate(BLOB, "bind-1", "slot-1", OLD, detached_at);
 
-        assert_eq!(restore(&mut h, OLD, &json!([offer]), &file), source);
+        assert_eq!(
+            restore(&mut h, OLD, &json!({ "attachments": [offer] }), &file),
+            source
+        );
 
         let rows = list_attachment_blob_projections(&mut h.db, "local-1").unwrap();
         assert_eq!(rows, []);

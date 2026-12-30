@@ -330,10 +330,10 @@ fn two_broken_slots_permanent_failure_on_first_still_binds_second() {
     mark_durable_repair(&mut note, SIGNED_AT);
     let both_broken = status_resp(
         200,
-        &json!([
+        &json!({ "attachments": [
             dummy_summary("slot-1", BROKEN_BINDING, BROKEN_BLOB, true),
             dummy_summary("slot-2", "bind-broken-2", broken_blob2, true),
-        ]),
+        ] }),
     );
     let mut stage_calls = 0usize;
     let pass1 = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
@@ -373,10 +373,10 @@ fn two_broken_slots_permanent_failure_on_first_still_binds_second() {
             .then(|| {
                 status_resp(
                     200,
-                    &json!([
+                    &json!({ "attachments": [
                         dummy_summary("slot-1", BROKEN_BINDING, BROKEN_BLOB, true),
                         dummy_summary("slot-2", "bind-repaired-2", new_slot2_blob, false),
-                    ]),
+                    ] }),
                 )
             })
     });
@@ -464,7 +464,7 @@ fn concurrent_remark_during_inflight_repair_is_not_cleared_by_cas() {
                 let resp = if req.url.ends_with("/documents/writer-projections/query") {
                     encode_document_query_response(&proj)
                 } else if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
-                    status_resp(200, &json!([]))
+                    status_resp(200, &json!({ "attachments": [] }))
                 } else {
                     status_resp(404, &json!({ "error": format!("unexpected {}", req.url) }))
                 };
@@ -484,7 +484,7 @@ fn concurrent_remark_during_inflight_repair_is_not_cleared_by_cas() {
     let pass2 = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
         req.url
             .ends_with(&format!("/documents/{DOC}/attachments"))
-            .then(|| status_resp(200, &json!([])))
+            .then(|| status_resp(200, &json!({ "attachments": [] })))
     });
     pass2.result.unwrap();
     let cleared = get_document_attachment_repair_requested(

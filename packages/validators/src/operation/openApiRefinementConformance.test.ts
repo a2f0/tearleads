@@ -8,8 +8,16 @@ import {
   documentSyncResponsePullPageCountRefinement,
   documentSyncResponsePullPageRefinement,
 } from "../documentSyncRefinements";
-import { DocumentSyncRequestSchema } from "../request";
+import {
+  DocumentSyncRequestSchema,
+  KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
+} from "../request";
 import { DocumentSyncResponseSchema } from "../response";
+import {
+  transparencyKnownCheckpointsHeaderRefinement,
+  transparencyProofEnvelopeUniqueLogsRefinement,
+} from "../transparencyRefinements";
 import { documentSyncOperation } from "./documentSync";
 import { openApiDocument } from "./openApi";
 import {
@@ -27,7 +35,7 @@ type RuntimeRefinementId = NonNullable<
 interface RefinementWitness {
   readonly createInput: () => unknown;
   readonly expectedMessage: string;
-  readonly kind: "request" | "response";
+  readonly kind: "header" | "request" | "response";
 }
 
 function firstOutgoingUpdate() {
@@ -143,19 +151,69 @@ const witnesses = {
     expectedMessage: "content-key bundles must be distinct epochs",
     kind: "response",
   },
+  [transparencyKnownCheckpointsHeaderRefinement.id]: {
+    createInput: () => "not-json",
+    expectedMessage: "Invalid X-Tearleads-Known-Checkpoints header",
+    kind: "header",
+  },
+  [transparencyProofEnvelopeUniqueLogsRefinement.id]: {
+    createInput: () => {
+      const logId = "transparency.tearleads.com/v1/prod";
+      const checkpoint = {
+        c2spNoteSignature: null,
+        issuedAt: "2026-12-29T00:00:00.000Z",
+        logId,
+        logKeyFingerprint: "a".repeat(64),
+        logRoot: "b".repeat(64),
+        mapRoot: null,
+        signature: "sig",
+        treeSize: 1,
+        version: 1,
+        witnessCosignatures: [],
+      };
+      const bundle = {
+        clientConsistencyProof: [],
+        clientWitnessConsistencyProof: [],
+        currentCheckpoint: checkpoint,
+        inclusions: [],
+        logId,
+        witnessConsistencyProof: [],
+        witnessedCheckpoint: checkpoint,
+      };
+      return {
+        ...createSyncResponse(),
+        transparencyProof: { logs: [bundle, bundle] },
+      };
+    },
+    expectedMessage: "transparencyProof.logs must not duplicate logId",
+    kind: "response",
+  },
 } satisfies Record<RuntimeRefinementId, RefinementWitness>;
 
 const syncPost = openApiDocument.paths[SYNC_PATH]?.post;
+const headerParam = syncPost?.parameters?.find(
+  (parameter) =>
+    Reflect.get(parameter, "in") === "header" &&
+    Reflect.get(parameter, "name") ===
+      KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY,
+);
+const headerParamSchema =
+  headerParam === undefined ? undefined : Reflect.get(headerParam, "schema");
 const requestSchema =
   syncPost?.requestBody?.content["application/json"]?.schema;
 const responseSchema =
   syncPost?.responses["200"]?.content?.["application/json"]?.schema;
 
-if (requestSchema === undefined || responseSchema === undefined) {
+if (
+  headerParamSchema === undefined ||
+  requestSchema === undefined ||
+  responseSchema === undefined
+) {
   throw new Error("Document sync OpenAPI schemas are missing");
 }
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
+const validateHeaderParam = ajv.compile(headerParamSchema);
 const validateRequest = ajv.compile(requestSchema);
 const validateResponse = ajv.compile(responseSchema);
 
@@ -170,6 +228,20 @@ for (const refinement of documentSyncOperation.runtimeRefinements ?? []) {
   test(`${refinement.id} remains an explicit projection gap`, () => {
     const witness = witnesses[refinement.id];
     const input = jsonRoundTrip(witness.createInput());
+    if (witness.kind === "header") {
+      expect(validateHeaderParam(input)).toBe(true);
+      const runtimeResult =
+        OptionalKnownTransparencyCheckpointsHeadersSchema.safeParse({
+          [KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY]: input,
+        });
+      expect(runtimeResult.success).toBe(false);
+      if (!runtimeResult.success) {
+        expect(
+          runtimeResult.error.issues.map((issue) => issue.message),
+        ).toContain(witness.expectedMessage);
+      }
+      return;
+    }
     const validate =
       witness.kind === "request" ? validateRequest : validateResponse;
     const runtimeSchema =

@@ -56,6 +56,20 @@ test("document sync emits its operation registry as OpenAPI 3.1", () => {
       schema: { type: "string" },
       style: "simple",
     },
+    {
+      explode: false,
+      in: "header",
+      name: "x-tearleads-known-checkpoints",
+      required: false,
+      schema: {
+        description:
+          "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints.",
+        maxLength: 32_768,
+        minLength: 2,
+        type: "string",
+      },
+      style: "simple",
+    },
   ]);
   expect(syncPost.security).toEqual([{ bearerAuth: [] }]);
   expect(syncPost.requestBody?.required).toBe(true);

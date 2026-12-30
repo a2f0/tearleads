@@ -177,8 +177,8 @@ impl RecoveryHarness {
             &self.ctr_mh,
             &ck,
             &plan,
-        )[0]
-        .clone();
+        )["attachments"][0]
+            .clone();
         summary.as_object_mut().unwrap().insert(
             "detachedAt".to_owned(),
             Value::String(detached_at.to_owned()),
@@ -315,8 +315,8 @@ fn paginates_filters_skips_tampered_oversized_and_substituted_and_recovers_valid
     );
 
     let (page1, page2) = (
-        json!([junk_sum, tamp_sum]),
-        json!([over_sum, sub_sum, ok_sum]),
+        json!({ "attachments": [junk_sum, tamp_sum] }),
+        json!({ "attachments": [over_sum, sub_sum, ok_sum] }),
     );
     let mut seen_urls = Vec::new();
     let mut machine = RecoverDetachedAttachmentsStepMachine::new(
@@ -426,7 +426,7 @@ fn stops_on_non_advancing_cursor_and_refuses_terminally_purged_document() {
         b"wrong-length",
         "2026-04-07T00:00:01.000000Z",
     );
-    let stuck_page = json!([stuck_sum]);
+    let stuck_page = json!({ "attachments": [stuck_sum] });
     let mut list_calls = 0_u32;
     let target = RecoverDetachedTargetSlot {
         slot_id: "slot-1".to_owned(),

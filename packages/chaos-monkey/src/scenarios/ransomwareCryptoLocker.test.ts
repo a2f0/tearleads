@@ -138,7 +138,7 @@ test("history restore recovers ransomware-detached attachments during the retent
     document.documentId,
     { refresh: true },
   );
-  const originalBlobId = beforeAttachments?.find(
+  const originalBlobId = beforeAttachments?.attachments.find(
     (entry) => entry.slotId === slotId,
   )?.blobId;
   expect(originalBlobId).toBeTruthy();
@@ -235,7 +235,7 @@ test("history restore recovers ransomware-detached attachments during the retent
   const afterAttachments = await aliceFresh.sdk.documents
     .workflowRuntime()
     .apiClient.listDocumentAttachments(document.documentId, { refresh: true });
-  const recoveredBlobId = afterAttachments?.find(
+  const recoveredBlobId = afterAttachments?.attachments.find(
     (entry) => entry.slotId === slotId,
   )?.blobId;
   expect(recoveredBlobId).toBeTruthy();

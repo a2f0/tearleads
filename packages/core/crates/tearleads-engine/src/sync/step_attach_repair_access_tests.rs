@@ -153,7 +153,7 @@ fn unread_write_group_on_stale_access_refresh_completes_repair() {
     let mut group_reads = 0usize;
     let listing = status_resp(
         200,
-        &json!([dummy_summary("slot-1", BROKEN_BINDING, BROKEN_BLOB, true)]),
+        &json!({ "attachments": [dummy_summary("slot-1", BROKEN_BINDING, BROKEN_BLOB, true)] }),
     );
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
         if let Some(answer) = policy_answer(&now_policies, req) {

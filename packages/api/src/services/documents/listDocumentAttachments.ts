@@ -1,3 +1,4 @@
+import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
 import type {
   ListDocumentAttachmentsResponse,
   ListRecoverableDocumentAttachmentsResponse,
@@ -7,11 +8,13 @@ import {
   runListDocumentAttachmentsWorkflow,
 } from "../../workflows/documents/listDocumentAttachments";
 import { runListRecoverableDocumentAttachmentsWorkflow } from "../../workflows/documents/listRecoverableDocumentAttachments";
-import { createDatabaseWorkflowService } from "../databaseWorkflowService";
+import type { ApiServiceRuntime } from "../runtime";
+import { resolveAttachmentListTransparencyProof } from "../transparency/attachmentProofAttachment";
 
 interface ListDocumentAttachmentsInput {
-  documentId: string;
-  userId: string;
+  readonly documentId: string;
+  readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
+  readonly userId: string;
 }
 
 interface ListRecoverableDocumentAttachmentsInput
@@ -24,12 +27,40 @@ interface ListRecoverableDocumentAttachmentsInput
 
 export { ListDocumentAttachmentsError };
 
-export const listDocumentAttachments = createDatabaseWorkflowService<
-  ListDocumentAttachmentsInput,
-  ListDocumentAttachmentsResponse
->(runListDocumentAttachmentsWorkflow);
+export async function listDocumentAttachments(
+  runtime: ApiServiceRuntime,
+  input: ListDocumentAttachmentsInput,
+): Promise<ListDocumentAttachmentsResponse> {
+  const { knownCheckpoints, ...workflowInput } = input;
+  const response = await runListDocumentAttachmentsWorkflow(
+    runtime.db,
+    workflowInput,
+  );
+  const transparencyProof = await resolveAttachmentListTransparencyProof(
+    runtime,
+    { attachments: response.attachments, documentId: input.documentId },
+    { knownCheckpoints },
+  );
+  return transparencyProof === undefined
+    ? response
+    : { ...response, transparencyProof };
+}
 
-export const listRecoverableDocumentAttachments = createDatabaseWorkflowService<
-  ListRecoverableDocumentAttachmentsInput,
-  ListRecoverableDocumentAttachmentsResponse
->(runListRecoverableDocumentAttachmentsWorkflow);
+export async function listRecoverableDocumentAttachments(
+  runtime: ApiServiceRuntime,
+  input: ListRecoverableDocumentAttachmentsInput,
+): Promise<ListRecoverableDocumentAttachmentsResponse> {
+  const { knownCheckpoints, ...workflowInput } = input;
+  const response = await runListRecoverableDocumentAttachmentsWorkflow(
+    runtime.db,
+    workflowInput,
+  );
+  const transparencyProof = await resolveAttachmentListTransparencyProof(
+    runtime,
+    { attachments: response.attachments, documentId: input.documentId },
+    { knownCheckpoints },
+  );
+  return transparencyProof === undefined
+    ? response
+    : { ...response, transparencyProof };
+}

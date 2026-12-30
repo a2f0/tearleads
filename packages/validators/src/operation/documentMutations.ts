@@ -9,6 +9,7 @@ import {
   isDocumentCreateRequest,
   isDocumentLinkSetMutationRequest,
   isDocumentPurgeRequest,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
 } from "../request";
 import {
   DocumentCreateResponseSchema,
@@ -26,6 +27,7 @@ import {
   PrincipalHistoryPreparationResponseSchema,
   principalHistoryRollbackRefinement,
 } from "../response/principalHistoryPreparation";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { defineJsonOperation, operationFailures } from "./definition";
 import { DocumentSyncPathParamsSchema } from "./documentSync";
 
@@ -62,15 +64,19 @@ export const createDocumentOperation = defineJsonOperation({
   auth: "session",
   body: DocumentCreateRequestSchema,
   ...documentMutationFailures,
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "documents.create",
   summary: "Create a document",
   description:
-    "Creates a document from a signed document access event, its document link-set manifest, and its content-key bundle, optionally committing the document's first encrypted update in the same transaction. Requires write access to the target container through an authorizing container path. A retry of a create that already committed returns 409 `document_manifest_already_exists`, which lets the client adopt it. An id an organization billing purge freed is reserved for that organization's owner, and another user's create of it returns an uncoded 409 the client must not adopt.",
+    "Creates a document from a signed document access event, its document link-set manifest, and its content-key bundle, optionally committing the document's first encrypted update in the same transaction. Requires write access to the target container through an authorizing container path. A retry of a create that already committed returns 409 `document_manifest_already_exists`, which lets the client adopt it. An id an organization billing purge freed is reserved for that organization's owner, and another user's create of it returns an uncoded 409 the client must not adopt. A 503 response may follow a committed create when post-commit transparency proof assembly is unavailable; recover by querying document writer projections or retrying to observe `document_manifest_already_exists`.",
   method: "POST",
   params: EmptyDocumentMutationPathParamsSchema,
   path: "/documents",
   responses: { 200: DocumentCreateResponseSchema },
-  runtimeRefinements: [documentCreateSeedRefinement],
+  runtimeRefinements: [
+    documentCreateSeedRefinement,
+    ...transparencyProofOperationRefinements,
+  ],
 });
 
 function defineDocumentLinkSetMutationOperation<
@@ -86,6 +92,7 @@ function defineDocumentLinkSetMutationOperation<
     auth: "session",
     body: DocumentLinkSetMutationRequestSchema,
     ...documentMutationFailures,
+    headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
     id: input.id,
     summary: input.summary,
     description: input.description,
@@ -93,7 +100,10 @@ function defineDocumentLinkSetMutationOperation<
     params: DocumentMutationPathParamsSchema,
     path: input.path,
     responses: { 200: DocumentLinkSetMutationResponseSchema },
-    runtimeRefinements: [documentLinkSetPathRefinement],
+    runtimeRefinements: [
+      documentLinkSetPathRefinement,
+      ...transparencyProofOperationRefinements,
+    ],
   });
 }
 
@@ -101,7 +111,7 @@ export const linkDocumentOperation = defineDocumentLinkSetMutationOperation({
   id: "documents.link",
   summary: "Link a document to a container",
   description:
-    "Links a document into another container through a signed `document.link` event, advancing its document link-set manifest and rewrapping the content keys of its attached blobs for the new container. Requires write access through the target and authorizing container paths. Stale heads or incomplete rewraps return 409 without changing the document.",
+    "Links a document into another container through a signed `document.link` event, advancing its document link-set manifest and rewrapping the content keys of its attached blobs for the new container. Requires write access through the target and authorizing container paths. Stale heads or incomplete rewraps return 409 without changing the document. A 503 response may follow a committed link when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the document writer projection.",
   path: "/documents/{documentId}/link",
 });
 
@@ -109,7 +119,7 @@ export const unlinkDocumentOperation = defineDocumentLinkSetMutationOperation({
   id: "documents.unlink",
   summary: "Unlink a document from a container",
   description:
-    "Removes a container from a document's link set through a signed `document.unlink` event and rotates the document content key. Requires write access; stale heads or incomplete rewraps return 409.",
+    "Removes a container from a document's link set through a signed `document.unlink` event and rotates the document content key. Requires write access; stale heads or incomplete rewraps return 409. A 503 response may follow a committed unlink when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the document writer projection.",
   path: "/documents/{documentId}/unlink",
 });
 
@@ -130,10 +140,11 @@ export const purgeDocumentOperation = defineJsonOperation({
   auth: "session",
   body: DocumentPurgeRequestSchema,
   ...documentPurgeFailures,
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "documents.purge",
   summary: "Purge a document",
   description:
-    "Permanently removes a document through a signed `document.purge` event that cites its exact current authorizing container path. Requires admin access on the sole linked container and a document that is not a container's metadata document. The server keeps the signed proof, and blobs only this document referenced enter the attachment-retention grace period; a 202 asks the client to retry the identical request after policy history is prepared.",
+    "Permanently removes a document through a signed `document.purge` event that cites its exact current authorizing container path. Requires admin access on the sole linked container and a document that is not a container's metadata document. The server keeps the signed proof, and blobs only this document referenced enter the attachment-retention grace period; a 202 asks the client to retry the identical request after policy history is prepared. A 503 response without `committed: false` may follow a committed purge when post-commit transparency proof assembly is unavailable; recover by fetching the retained proof via `GET /documents/{documentId}/purge`.",
   method: "POST",
   params: DocumentMutationPathParamsSchema,
   path: "/documents/{documentId}/purge",
@@ -142,12 +153,16 @@ export const purgeDocumentOperation = defineJsonOperation({
     200: DocumentPurgeResponseSchema,
     202: PrincipalHistoryPreparationResponseSchema,
   },
-  runtimeRefinements: [principalHistoryRollbackRefinement],
+  runtimeRefinements: [
+    principalHistoryRollbackRefinement,
+    ...transparencyProofOperationRefinements,
+  ],
 });
 
 export const getDocumentPurgeProofOperation = defineJsonOperation({
   auth: "session",
   ...documentPurgeFailures,
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "documents.purgeProof",
   summary: "Get a document purge proof",
   description:
@@ -161,7 +176,10 @@ export const getDocumentPurgeProofOperation = defineJsonOperation({
     200: DocumentPurgeProofResponseSchema,
     202: PrincipalHistoryPreparationResponseSchema,
   },
-  runtimeRefinements: [principalHistoryRollbackRefinement],
+  runtimeRefinements: [
+    principalHistoryRollbackRefinement,
+    ...transparencyProofOperationRefinements,
+  ],
 });
 
 export const isCreateDocumentOperationRequest = isDocumentCreateRequest;

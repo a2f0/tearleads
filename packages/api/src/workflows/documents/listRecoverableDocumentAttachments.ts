@@ -298,7 +298,7 @@ export async function runListRecoverableDocumentAttachmentsWorkflow(
 
   const rows = await loadRecoverableAttachmentRows(input, executor);
   if (rows.length === 0) {
-    return [];
+    return { attachments: [] };
   }
 
   const blobIds = uniqueSortedStrings(rows.map((row) => row.blobId));
@@ -329,5 +329,5 @@ export async function runListRecoverableDocumentAttachmentsWorkflow(
       summaries.push(summary);
     }
   }
-  return summaries;
+  return { attachments: summaries };
 }

@@ -63,6 +63,9 @@ async function syncDocumentTransaction(
     ...result,
     containerPaths: committed.currentTargets.containerPaths,
     containerRekeys: committed.containerRekeys,
+    ...(committed.createdContentKeyEpoch === undefined
+      ? {}
+      : { createdContentKeyEpoch: committed.createdContentKeyEpoch }),
     linkedContainerIds: committed.currentTargets.targets.map(
       (target) => target.containerId,
     ),
@@ -177,6 +180,7 @@ async function buildSyncDocumentTransactionResult(input: {
 export interface DocumentSyncWorkflowResult {
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
   readonly containerRekeys: readonly AppliedContainerRekey[];
+  readonly createdContentKeyEpoch?: number | undefined;
   /**
    * Update ids newly inserted by this sync, excluding idempotent duplicates the
    * client re-sent on retry. The `document_update_created` broadcast is gated on
@@ -205,6 +209,7 @@ interface DocumentCreateSeedInput {
 
 export interface DocumentCreateSeedResult {
   readonly acceptedOutgoingUpdateIds: readonly string[];
+  readonly createdContentKeyEpoch?: number | undefined;
   /** Empty when the seed was already committed (a retried create). */
   readonly insertedUpdateIds: readonly string[];
 }
@@ -272,6 +277,9 @@ async function commitDocumentCreateSeed(
     return {
       acceptedOutgoingUpdateIds:
         committed.appendResult.acceptedOutgoingUpdateIds,
+      ...(committed.createdContentKeyEpoch === undefined
+        ? {}
+        : { createdContentKeyEpoch: committed.createdContentKeyEpoch }),
       insertedUpdateIds: [...committed.appendResult.insertedUpdateIds],
     };
   } catch (error) {
@@ -407,6 +415,9 @@ export async function runDocumentSyncWorkflow(
     return {
       containerPaths: transactionResult.containerPaths,
       containerRekeys: transactionResult.containerRekeys,
+      ...(transactionResult.createdContentKeyEpoch === undefined
+        ? {}
+        : { createdContentKeyEpoch: transactionResult.createdContentKeyEpoch }),
       insertedUpdateIds: transactionResult.insertedUpdateIds,
       linkedContainerIds: transactionResult.linkedContainerIds,
       response,

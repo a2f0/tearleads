@@ -203,7 +203,7 @@ impl Here {
             {
                 encode_container_query_response(&[folder])
             } else {
-                json_resp(200, &json!([]))
+                json_resp(200, &json!({ "attachments": [] }))
             }
         });
         let mut client = authed_mock_client(&mut http, &CLOCK);

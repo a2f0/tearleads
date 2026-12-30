@@ -272,13 +272,14 @@ test.each([1, 2, 4])(
     }
     const recording = createRecordingDb();
 
-    const attachments = await listDocumentAttachments(
+    const listed = await listDocumentAttachments(
       createServiceTestRuntime(recording.db),
       {
         documentId: document.id,
         userId: registration.userId,
       },
     );
+    const attachments = [...listed.attachments];
 
     expect(attachments).toHaveLength(count);
     const counter = { statements: 0 };
@@ -288,7 +289,7 @@ test.each([1, 2, 4])(
         userId: registration.userId,
       }),
     );
-    expect(repeated).toEqual(attachments);
+    expect(repeated).toEqual(listed);
     console.info("attachments", { count, statements: counter.statements });
     expect(counter.statements).toBeLessThanOrEqual(21);
     attachments.sort((left, right) =>

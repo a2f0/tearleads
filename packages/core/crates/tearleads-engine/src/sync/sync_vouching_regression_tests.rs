@@ -350,8 +350,8 @@ fn attachment_hydration_refuses_unvouched_binding_signer_without_pinning() {
     .unwrap();
     let mut bogus = build_signed_attachment_summary_json(
         &fx, &mut rng, blob_id, "bind-1", "doc-hyd", "slot-1", &doc_mh, &ctr_mh, &ck, &plan,
-    )[0]
-    .clone();
+    )["attachments"][0]
+        .clone();
     bogus["writeHeader"]["writerUserId"] = json!(dana.id());
 
     let doc_proj = hydrate_doc_projection(&mut exec, &fx, "doc-hyd", &doc_mh, &ctr_mh);
@@ -373,7 +373,7 @@ fn attachment_hydration_refuses_unvouched_binding_signer_without_pinning() {
                     saw_download |= req.url.ends_with("/download");
                     let resp = dana
                         .introduce(&req)
-                        .unwrap_or_else(|| sec_json_resp(200, &json!([bogus])));
+                        .unwrap_or_else(|| sec_json_resp(200, &json!({ "attachments": [bogus] })));
                     incoming = Some(Ok(resp));
                 }
                 Err(err) => break err,

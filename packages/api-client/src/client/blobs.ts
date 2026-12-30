@@ -119,27 +119,26 @@ export class BlobArea {
       { ...request, stagedBlob },
       response,
     );
-    this.updateCachedDocumentAttachmentList(
-      response.documentId,
-      (attachments) => [
-        ...attachments.filter(
+    this.updateCachedDocumentAttachmentList(response.documentId, (list) => ({
+      ...list,
+      attachments: [
+        ...list.attachments.filter(
           (cachedBinding) => cachedBinding.slotId !== response.slotId,
         ),
         binding,
       ],
-    );
+    }));
   }
 
   private cacheBlobAttachmentDetachResponse(
     response: BlobAttachmentDetachResponse,
   ): void {
-    this.updateCachedDocumentAttachmentList(
-      response.documentId,
-      (attachments) =>
-        attachments.filter(
-          (binding) => binding.bindingId !== response.bindingId,
-        ),
-    );
+    this.updateCachedDocumentAttachmentList(response.documentId, (list) => ({
+      ...list,
+      attachments: list.attachments.filter(
+        (binding) => binding.bindingId !== response.bindingId,
+      ),
+    }));
   }
 
   // An attachment write updates the cached listing from its response; a
