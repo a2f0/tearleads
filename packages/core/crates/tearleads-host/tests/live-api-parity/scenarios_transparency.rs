@@ -415,6 +415,55 @@ fn assert_live_concurrent_pin_bridge(
     (resp_at_t1, t3_seen)
 }
 
+fn parse_unsigned_checkpoint(cp: &Value, flip_root: bool) -> UnsignedTransparencyCheckpoint {
+    let raw_root = cp["logRoot"].as_str().unwrap();
+    UnsignedTransparencyCheckpoint {
+        log_id: cp["logId"].as_str().unwrap().to_owned(),
+        tree_size: cp["treeSize"].as_u64().unwrap(),
+        log_root: if flip_root {
+            flip_first_hex_char(raw_root)
+        } else {
+            raw_root.to_owned()
+        },
+        map_root: cp["mapRoot"].as_str().map(str::to_owned),
+        issued_at: cp["issuedAt"].as_str().unwrap().to_owned(),
+        log_key_fingerprint: cp["logKeyFingerprint"].as_str().unwrap().to_owned(),
+    }
+}
+
+fn run_fault_get_err(
+    provision: &ProvisionData,
+    alice1: &mut LiveClient,
+    target_path: &str,
+    transform: FaultTransform,
+) -> SyncError {
+    let clock = NativeClock;
+    let mut http = FaultInjectingLiveHttp::new(&provision.api_origin, Some(transform));
+    let mut client = make_authed_fault_client(alice1, provision, &mut http, &clock);
+    client
+        .get_json_verified(alice1.store.db_mut(), target_path, true)
+        .unwrap_err()
+}
+
+fn run_json_fault_get_err(
+    provision: &ProvisionData,
+    alice1: &mut LiveClient,
+    target_path: &str,
+    mut mutate: impl FnMut(&mut Value) + 'static,
+) -> SyncError {
+    run_fault_get_err(
+        provision,
+        alice1,
+        target_path,
+        Box::new(move |_, mut resp| {
+            let mut body: Value = serde_json::from_slice(&resp.body).unwrap();
+            mutate(&mut body);
+            resp.body = serde_json::to_vec(&body).unwrap();
+            resp
+        }),
+    )
+}
+
 fn assert_live_rollback(
     provision: &ProvisionData,
     alice1: &mut LiveClient,
@@ -422,17 +471,12 @@ fn assert_live_rollback(
     resp_at_t1: HttpResponse,
     pinned_t3: u64,
 ) {
-    let clock = NativeClock;
-    let mut http_rb = FaultInjectingLiveHttp::new(
-        &provision.api_origin,
-        Some(Box::new(move |_, _| resp_at_t1.clone())),
+    let err_rb = run_fault_get_err(
+        provision,
+        alice1,
+        target_path,
+        Box::new(move |_, _| resp_at_t1.clone()),
     );
-    let err_rb = {
-        let mut client = make_authed_fault_client(alice1, provision, &mut http_rb, &clock);
-        client
-            .get_json_verified(alice1.store.db_mut(), target_path, true)
-            .unwrap_err()
-    };
     assert!(
         matches!(err_rb, SyncError::TransparencySecurityViolation(_)),
         "rollback must fire TransparencySecurityViolation, got {err_rb:?}"
@@ -455,34 +499,19 @@ fn assert_live_rollback(
 }
 
 fn assert_live_equivocation(provision: &ProvisionData, alice1: &mut LiveClient, target_path: &str) {
-    let clock = NativeClock;
     let sk = provision.transparency_test_log_signing_sk.clone();
-    let mut http_eq = FaultInjectingLiveHttp::new(
-        &provision.api_origin,
-        Some(Box::new(move |_, mut resp| {
-            let mut body: Value = serde_json::from_slice(&resp.body).unwrap();
-            let cur = &mut body["transparencyProof"]["logs"][0]["currentCheckpoint"];
-            let forged_unsigned = UnsignedTransparencyCheckpoint {
-                log_id: cur["logId"].as_str().unwrap().to_owned(),
-                tree_size: cur["treeSize"].as_u64().unwrap(),
-                log_root: flip_first_hex_char(cur["logRoot"].as_str().unwrap()),
-                map_root: cur["mapRoot"].as_str().map(str::to_owned),
-                issued_at: cur["issuedAt"].as_str().unwrap().to_owned(),
-                log_key_fingerprint: cur["logKeyFingerprint"].as_str().unwrap().to_owned(),
-            };
-            let forged =
-                sign_transparency_checkpoint(forged_unsigned, &sk, &[], true, None).unwrap();
-            *cur = serde_json::from_str(&forged.to_canonical_json().unwrap()).unwrap();
-            resp.body = serde_json::to_vec(&body).unwrap();
-            resp
-        })),
-    );
-    let err_eq = {
-        let mut client = make_authed_fault_client(alice1, provision, &mut http_eq, &clock);
-        client
-            .get_json_verified(alice1.store.db_mut(), target_path, true)
-            .unwrap_err()
-    };
+    let err_eq = run_json_fault_get_err(provision, alice1, target_path, move |body| {
+        let cur = &mut body["transparencyProof"]["logs"][0]["currentCheckpoint"];
+        let forged = sign_transparency_checkpoint(
+            parse_unsigned_checkpoint(cur, true),
+            &sk,
+            &[],
+            true,
+            None,
+        )
+        .unwrap();
+        *cur = serde_json::from_str(&forged.to_canonical_json().unwrap()).unwrap();
+    });
     assert!(
         matches!(err_eq, SyncError::TransparencySecurityViolation(_)),
         "authenticated split-view must fire TransparencySecurityViolation, got {err_eq:?}"
@@ -500,58 +529,33 @@ fn assert_live_tamper_and_unknown_log(
     alice1: &mut LiveClient,
     target_path: &str,
 ) {
-    let clock = NativeClock;
-    let mut http_tamper = FaultInjectingLiveHttp::new(
-        &provision.api_origin,
-        Some(Box::new(|_, mut resp| {
-            let mut body: Value = serde_json::from_slice(&resp.body).unwrap();
-            let inc = &mut body["transparencyProof"]["logs"][0]["inclusions"][0];
-            if let Some(first_node) = inc["auditPath"]
-                .as_array()
-                .and_then(|a| a.first())
-                .and_then(Value::as_str)
-                .map(flip_first_hex_char)
-            {
-                inc["auditPath"][0] = Value::String(first_node);
-            } else {
-                let flipped = flip_first_hex_char(inc["leafHash"].as_str().unwrap());
-                inc["leafHash"] = Value::String(flipped);
-            }
-            resp.body = serde_json::to_vec(&body).unwrap();
-            resp
-        })),
-    );
-    let err_tamper = {
-        let mut client = make_authed_fault_client(alice1, provision, &mut http_tamper, &clock);
-        client
-            .get_json_verified(alice1.store.db_mut(), target_path, true)
-            .unwrap_err()
-    };
+    let err_tamper = run_json_fault_get_err(provision, alice1, target_path, |body| {
+        let inc = &mut body["transparencyProof"]["logs"][0]["inclusions"][0];
+        if let Some(first_node) = inc["auditPath"]
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .map(flip_first_hex_char)
+        {
+            inc["auditPath"][0] = Value::String(first_node);
+        } else {
+            let flipped = flip_first_hex_char(inc["leafHash"].as_str().unwrap());
+            inc["leafHash"] = Value::String(flipped);
+        }
+    });
     assert!(
         matches!(err_tamper, SyncError::TransparencyProofRefused(_)),
         "tampered inclusion proof must return TransparencyProofRefused, got {err_tamper:?}"
     );
 
-    let mut http_unknown = FaultInjectingLiveHttp::new(
-        &provision.api_origin,
-        Some(Box::new(|_, mut resp| {
-            let mut body: Value = serde_json::from_slice(&resp.body).unwrap();
-            let bundle = &mut body["transparencyProof"]["logs"][0];
-            bundle["logId"] = Value::String("transparency.tearleads.com/v1/rogue".to_owned());
-            bundle["currentCheckpoint"]["logId"] =
-                Value::String("transparency.tearleads.com/v1/rogue".to_owned());
-            bundle["witnessedCheckpoint"]["logId"] =
-                Value::String("transparency.tearleads.com/v1/rogue".to_owned());
-            resp.body = serde_json::to_vec(&body).unwrap();
-            resp
-        })),
-    );
-    let err_unknown = {
-        let mut client = make_authed_fault_client(alice1, provision, &mut http_unknown, &clock);
-        client
-            .get_json_verified(alice1.store.db_mut(), target_path, true)
-            .unwrap_err()
-    };
+    let err_unknown = run_json_fault_get_err(provision, alice1, target_path, |body| {
+        let bundle = &mut body["transparencyProof"]["logs"][0];
+        bundle["logId"] = Value::String("transparency.tearleads.com/v1/rogue".to_owned());
+        bundle["currentCheckpoint"]["logId"] =
+            Value::String("transparency.tearleads.com/v1/rogue".to_owned());
+        bundle["witnessedCheckpoint"]["logId"] =
+            Value::String("transparency.tearleads.com/v1/rogue".to_owned());
+    });
     assert!(
         matches!(err_unknown, SyncError::TransparencyProofRefused(_)),
         "unknown logId must return TransparencyProofRefused, got {err_unknown:?}"
@@ -565,46 +569,27 @@ fn assert_live_expired_witness(
     target_path: &str,
     pinned_t3: u64,
 ) {
-    let clock = NativeClock;
     advance_server_log(alice2, &provision.alice.root_container_id);
     let incidents_before = list_security_incidents(alice1.store.db_mut(), 50)
         .unwrap()
         .len();
     let wit_id = provision.transparency_test_witness_id.clone();
     let wit_seed = *provision.transparency_test_witness_seed;
-    let stale_ts = (clock.now_ms() / 1_000).saturating_sub(90_000);
-    let mut http_stale = FaultInjectingLiveHttp::new(
-        &provision.api_origin,
-        Some(Box::new(move |_, mut resp| {
-            let mut body: Value = serde_json::from_slice(&resp.body).unwrap();
-            let wit_cp = &mut body["transparencyProof"]["logs"][0]["witnessedCheckpoint"];
-            let unsigned = UnsignedTransparencyCheckpoint {
-                log_id: wit_cp["logId"].as_str().unwrap().to_owned(),
-                tree_size: wit_cp["treeSize"].as_u64().unwrap(),
-                log_root: wit_cp["logRoot"].as_str().unwrap().to_owned(),
-                map_root: wit_cp["mapRoot"].as_str().map(str::to_owned),
-                issued_at: wit_cp["issuedAt"].as_str().unwrap().to_owned(),
-                log_key_fingerprint: wit_cp["logKeyFingerprint"].as_str().unwrap().to_owned(),
-            };
-            let note_body = unsigned.to_c2sp_note_body().unwrap();
-            let cosig =
-                sign_witness_cosignature_ed25519(&wit_id, &wit_seed, &note_body, stale_ts).unwrap();
-            wit_cp["witnessCosignatures"] = json!([{
-                "witnessId": cosig.witness_id,
-                "algorithm": "ed25519-cosignature-v1",
-                "timestampUnixSeconds": cosig.timestamp_unix_seconds,
-                "signature": cosig.signature,
-            }]);
-            resp.body = serde_json::to_vec(&body).unwrap();
-            resp
-        })),
-    );
-    let err_stale = {
-        let mut client = make_authed_fault_client(alice1, provision, &mut http_stale, &clock);
-        client
-            .get_json_verified(alice1.store.db_mut(), target_path, true)
-            .unwrap_err()
-    };
+    let stale_ts = (NativeClock.now_ms() / 1_000).saturating_sub(90_000);
+    let err_stale = run_json_fault_get_err(provision, alice1, target_path, move |body| {
+        let wit_cp = &mut body["transparencyProof"]["logs"][0]["witnessedCheckpoint"];
+        let note_body = parse_unsigned_checkpoint(wit_cp, false)
+            .to_c2sp_note_body()
+            .unwrap();
+        let cosig =
+            sign_witness_cosignature_ed25519(&wit_id, &wit_seed, &note_body, stale_ts).unwrap();
+        wit_cp["witnessCosignatures"] = json!([{
+            "witnessId": cosig.witness_id,
+            "algorithm": "ed25519-cosignature-v1",
+            "timestampUnixSeconds": cosig.timestamp_unix_seconds,
+            "signature": cosig.signature,
+        }]);
+    });
     assert!(
         matches!(err_stale, SyncError::TransparencyWitnessFreshnessExpired(_)),
         "expired witness >24h must return TransparencyWitnessFreshnessExpired, got {err_stale:?}"

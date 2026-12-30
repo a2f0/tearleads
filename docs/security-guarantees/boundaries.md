@@ -11,7 +11,7 @@ Part of the [security guarantees](../security-guarantees.md).
 | **First-contact identity trust** | Exact durable full-bundle pins (`self`/`link`), signed `identityBundleFingerprint` in `projectionRoot`, anchored `Members` vouching chains | Observed first-sight pins for signers; careless or malicious vouching admins; a restored backup, which adds identities only as `observed` pins, but whose [waiting work](../backup-and-restore.md#restore-a-backup) the device signs and sends (a password keeps out changes by anybody who does not know it, but shows only that the writer of the file knew it) |
 | **Projection rows** | Derived targets recomputed from signed manifests and verified principal policies | Clients that trust projection rows directly remain outside the guarantee |
 | **Principal shrink atomicity** | Client authors complete container batch; API compares signed `grantRoot` union and rejects incomplete batches atomically | Removed members retain already-learned historical keys |
-| **Transparency proofs** | RFC 6962 inclusion/consistency proofs, canonical `v1` leaves, lineage checks, C2SP checkpoints, witness quorum/freshness, and trust-manifest routing in `tearleads-core`, required end-to-end `root_identity_pop` registration/verification, Gate 2 API log publication/sequencing/witnessing, plus Gate 3 client `transparency_log_pins`, `.tbu` anchor merge, and fail-closed enforcement across sync/auth/admin routes (verified in witnessed live-API parity) | Active when a tier trust manifest is configured (staging/production manifest and external witness rollout pending); classical Ed25519 external witness boundary, `24h + 5m` skew unwitnessed bound, cold-start witness expiry, and withholding remain per the transparency ADR |
+| **Transparency proofs** | RFC 6962 inclusion/consistency proofs, canonical `v1` leaves, lineage checks, C2SP checkpoints, witness quorum/freshness, and trust-manifest routing in `tearleads-core`, required end-to-end `root_identity_pop` registration/verification, Gate 2 API log publication/sequencing/witnessing, plus Gate 3 Rust client `transparency_log_pins`, `.tbu` anchor merge, and fail-closed engine enforcement across sync/auth/admin routes (verified in witnessed live-API parity) | Active only when a host supplies a tier trust manifest (app, SDK, and headless-mobile manifest wiring plus staging/production manifest and external witness rollout remain pending); classical Ed25519 external witness boundary, `24h + 5m` skew unwitnessed bound, cold-start witness expiry, and withholding remain per the transparency ADR |
 | **Availability** | Fail-closed refusal, peer-ownership checks, 3-lifetime Loro failure ledger, DEK/KEK wrap backstops | Server withholding/omission, browser shared-process tab crashes, malicious authorized writers signing undecryptable artifacts |
 
 ### No Universal Compromised-Server Detection
@@ -228,10 +228,11 @@ external C2SP witnessing, `root_identity_pop` registration/readback, and
 business-route pending-leaf writers, and Gate 3 adds client
 `transparency_log_pins`, `.tbu` anchor merge, and fail-closed verification
 across sync, auth, and admin routes (verified in witnessed live-API parity;
-staging/production tier trust-manifest and witness rollout pending). Even with
-an active trust manifest, Merkle proofs prove inclusion in a logged view and
-consistency with a prior pin; they do not prevent withholding or first-contact
-split views without a prior checkpoint, witness quorum, or gossip peer. See the
+app/SDK/headless-mobile manifest wiring and tier manifest/witness rollout
+remain pending). Even with an active trust manifest, Merkle proofs prove
+inclusion in a logged view and consistency with a prior pin; they do not
+prevent withholding or first-contact split views without a prior checkpoint,
+witness quorum, or gossip peer. See the
 [transparency architecture ADR](../keying-design/transparency-adr.md).
 
 ### Availability Is Out Of Scope
@@ -483,10 +484,11 @@ Every API response and app workflow that drives encryption should require the
 signed manifest, verified referenced principal policies, local checkpoint
 comparison, and derived target hash before encrypting or decrypting.
 
-Durable per-`logId` transparency pins and fail-closed proof enforcement are
-implemented per the
+Durable per-`logId` transparency pins and fail-closed engine proof enforcement
+are implemented per the
 [transparency architecture ADR](../keying-design/transparency-adr.md)
 ([#3771](https://github.com/a2f0/tearleads/issues/3771)) and verified in
-witnessed live-API parity; staging and production activation requires deploying
-pinned tier trust manifests and external C2SP witnesses, with cross-device
+witnessed live-API parity; activating them in shipped apps requires wiring
+tier trust manifests through the app, SDK, and headless-mobile hosts plus
+deploying pinned tier manifests and external C2SP witnesses, with cross-device
 checkpoint gossip remaining optional.

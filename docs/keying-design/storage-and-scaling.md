@@ -53,10 +53,11 @@ server stores signed user device chains in `user_device_states` and
 `transparency_log_tiles`, `user_root_identity_pops`), read/proof/monitor
 routes, pending-leaf sequencer, checkpoint signing, external C2SP witnessing,
 `root_identity_pop` registration/readback, and business-route pending-leaf
-writers. Gate 3 adds durable client `transparency_log_pins` (with `.tbu` backup
-security-anchor merge) and fail-closed `tearleads-engine` proof verification
-across sync, auth, and admin routes (verified in witnessed live-API parity;
-staging/production tier trust-manifest and external witness rollout pending).
+writers. Gate 3 adds durable Rust client `transparency_log_pins` (with `.tbu`
+backup security-anchor merge) and fail-closed `tearleads-engine` proof
+verification across sync, auth, and admin routes (verified in witnessed
+live-API parity; app, SDK, and headless-mobile manifest wiring plus
+staging/production manifest and external witness rollout remain pending).
 
 Projection tables are caches; the verifier must be able to reject a projection
 that does not match signed manifests.

@@ -7,10 +7,12 @@ Part of the [keying design](../keying-design.md).
 Signed manifests prevent unauthorized mutation but do not alone prove
 latest-state freshness. Alongside local monotonic checkpoints, Gate 1–3 of the
 [transparency architecture ADR](./transparency-adr.md)
-([#3771](https://github.com/a2f0/tearleads/issues/3771)) are implemented and
-verified in witnessed live-API parity; when a client is configured with a tier
-trust manifest (staging/production rollout pending), proof verification is
-mandatory and fails closed across online sync, auth, and admin routes.
+([#3771](https://github.com/a2f0/tearleads/issues/3771)) are implemented in
+Rust and verified in witnessed live-API parity; when a host configures a tier
+trust manifest (app, SDK, and headless-mobile manifest wiring plus
+staging/production manifest and witness rollout remain pending), proof
+verification is mandatory and fails closed across online sync, auth, and admin
+routes.
 
 Minimum:
 

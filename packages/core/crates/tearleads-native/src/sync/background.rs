@@ -148,11 +148,16 @@ pub(crate) fn parse_request(raw: &[u8]) -> Result<BackgroundSyncRequest, String>
         }
         _ => None,
     };
-    let transparency_trust_manifest_json = obj
-        .get("transparencyTrustManifestJson")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let transparency_trust_manifest_json = match obj.get("transparencyTrustManifestJson") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => (!s.is_empty()).then(|| s.clone()),
+        Some(_) => {
+            return Err(
+                "Background sync request 'transparencyTrustManifestJson' must be a JSON string."
+                    .to_owned(),
+            );
+        }
+    };
     let initial_crawl = obj
         .get("initialCrawl")
         .and_then(Value::as_bool)

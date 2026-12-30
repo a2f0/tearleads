@@ -302,11 +302,20 @@ pub(crate) fn open_sync_account_store<K: KeychainBackend, F: HttpPortFactory>(
 /// enforce online transparency proofs on CLI HTTP traffic.
 pub(crate) const TRANSPARENCY_MANIFEST_ENV_VAR: &str = "TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON";
 
-/// Parses [`TRANSPARENCY_MANIFEST_ENV_VAR`] when set and non-empty.
-pub(crate) fn load_env_transparency_manifest()
--> Result<Option<tearleads_core::transparency::TransparencyTrustManifest>, CliError> {
-    let Ok(raw) = std::env::var(TRANSPARENCY_MANIFEST_ENV_VAR) else {
-        return Ok(None);
+/// Parses a `std::env::var` outcome for [`TRANSPARENCY_MANIFEST_ENV_VAR`],
+/// returning `Ok(None)` only when unset or empty and failing closed on
+/// non-Unicode or malformed JSON values.
+pub(crate) fn parse_transparency_manifest_var(
+    var: Result<String, std::env::VarError>,
+) -> Result<Option<tearleads_core::transparency::TransparencyTrustManifest>, CliError> {
+    let raw = match var {
+        Ok(val) => val,
+        Err(std::env::VarError::NotPresent) => return Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(CliError::Runtime(format!(
+                "invalid {TRANSPARENCY_MANIFEST_ENV_VAR}: value is not valid UTF-8"
+            )));
+        }
     };
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -317,6 +326,31 @@ pub(crate) fn load_env_transparency_manifest()
         .map_err(|err| CliError::Runtime(format!("invalid {TRANSPARENCY_MANIFEST_ENV_VAR}: {err}")))
 }
 
+/// Parses [`TRANSPARENCY_MANIFEST_ENV_VAR`] when set and non-empty.
+pub(crate) fn load_env_transparency_manifest()
+-> Result<Option<tearleads_core::transparency::TransparencyTrustManifest>, CliError> {
+    parse_transparency_manifest_var(std::env::var(TRANSPARENCY_MANIFEST_ENV_VAR))
+}
+
+/// Creates a CLI [`SyncHttpClient`] wired with `manifest` and a tracing
+/// 202-preparation backoff hook.
+pub(crate) fn new_cli_sync_client_with_manifest<'a, H: HttpPort + ?Sized>(
+    api_origin: &str,
+    http: &'a mut H,
+    clock: &'a NativeClock,
+    tracer: &Tracer,
+    manifest: Option<tearleads_core::transparency::TransparencyTrustManifest>,
+) -> Result<SyncHttpClient<'a, H, NativeClock>, CliError> {
+    let mut client = SyncHttpClient::new(api_origin, http, clock)?;
+    client.set_transparency_manifest(manifest);
+    let wait_tracer = tracer.clone();
+    client.set_preparation_wait_hook(move |delay_ms| {
+        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
+        std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
+    });
+    Ok(client)
+}
+
 /// Creates a CLI [`SyncHttpClient`] wired with any configured transparency
 /// trust manifest and a tracing 202-preparation backoff hook.
 pub(crate) fn new_cli_sync_client<'a, H: HttpPort + ?Sized>(
@@ -325,14 +359,13 @@ pub(crate) fn new_cli_sync_client<'a, H: HttpPort + ?Sized>(
     clock: &'a NativeClock,
     tracer: &Tracer,
 ) -> Result<SyncHttpClient<'a, H, NativeClock>, CliError> {
-    let mut client = SyncHttpClient::new(api_origin, http, clock)?;
-    client.set_transparency_manifest(load_env_transparency_manifest()?);
-    let wait_tracer = tracer.clone();
-    client.set_preparation_wait_hook(move |delay_ms| {
-        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
-        std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
-    });
-    Ok(client)
+    new_cli_sync_client_with_manifest(
+        api_origin,
+        http,
+        clock,
+        tracer,
+        load_env_transparency_manifest()?,
+    )
 }
 
 /// Runs `work` inside an authenticated ML-DSA-87 API session and always calls

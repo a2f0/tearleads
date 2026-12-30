@@ -8,9 +8,10 @@ Part of the [keying design](../keying-design.md).
 Security Part C and Phase 0 of the attribution roadmap. Gate 1 core primitives,
 Gate 2 server pipeline (Postgres tables, tile/proof/monitor routes, sequencer,
 signer, `*/2 * * * *` witnessing cron, `root_identity_pop`, pending-leaf
-writers), and Gate 3 client durable pins, `.tbu` merge, fail-closed enforcement,
-`document_verified_attribution` coordinates, and witnessed live-API parity are
-landed; tier manifest/witness rollout remains deployment work (see
+writers), and Gate 3 Rust client durable pins, `.tbu` merge, fail-closed engine
+enforcement, `document_verified_attribution` coordinates, and witnessed
+live-API parity are landed; app/SDK/headless-mobile manifest wiring and
+staging/production manifest/witness rollout remain pending (see
 [storage and scaling](./storage-and-scaling.md#storage-state)).
 
 ## Decision
