@@ -6,6 +6,10 @@ import {
 } from "../../../engine/engineProtoWire.testUtils";
 import { createRemoteEngineTransport } from "../../../engine/remoteEngineTransport";
 import { createCoLocatedRustEngineCoordinator } from "../coLocatedRustEngineCoordinator";
+import {
+  createCoLocatedRustEngineWorkerHost,
+  createInMemoryEngineBlobStore,
+} from "../coLocatedRustEngineWorker";
 import { validateLifecycleOrSyncPayload } from "../coLocatedRustWorkerValidators";
 import { isEngineLostError } from "../engineLostError";
 import {
@@ -240,6 +244,72 @@ describe("real EngineWasmTrappedError through createCoLocatedRustEngineWorkerHos
     );
     await c4.deleteDatabase();
     expect(listVisibleIds()).toEqual([]);
+
+    // 4. Sync-reuse trap: a second syncStart with the same config runs
+    // tryReuseActiveAsyncSync -> syncStatus traps; EngineWasmTrappedError must
+    // propagate so the leader fails and preserves the positive visibility marker.
+    const reuseTrapWasm = buildScriptedTrappingWasm([
+      INSTALL_BLOB_KEY_OK,
+      VERSION_OK,
+      rpcOk([]),
+      ACTIVE_SYNC_STATUS_OK,
+      ACTIVE_SYNC_STATUS_OK,
+    ]);
+    const cReuse = makeCoordinator(reuseTrapWasm);
+    const reuseCfg = {
+      apiOrigin: "https://api.example",
+      deviceId: "dev-1",
+      userId: "u-1",
+    };
+    await cReuse.execute({ config: reuseCfg, method: "syncStart" });
+    const lifeReuse = listVisibleIds()[0] as string;
+    expect(typeof lifeReuse).toBe("string");
+    let reuseErr: unknown;
+    try {
+      await cReuse.execute({ config: reuseCfg, method: "syncStart" });
+    } catch (error) {
+      reuseErr = error;
+    }
+    expect(reuseErr).toBeInstanceOf(Error);
+    expect(isEngineLostError(reuseErr)).toBe(false);
+    expect((reuseErr as Error).message).toMatch(/WASM trapped|unreachable/i);
+    expect(cReuse.getState().status).toBe("failed");
+    fakePage.emitPageHide();
+    await cReuse.close();
+    expect(listVisibleIds()).toContain(lifeReuse);
+
+    // 5. Throwaway withoutDatabase trap (e.g. CheckIdentity) must NOT set
+    // `trapped: true` (so it never kills a healthy open DB worker).
+    const emptyWasmHost = createCoLocatedRustEngineWorkerHost({
+      backend: {
+        close: async () => undefined,
+        delete: async () => undefined,
+        open: async () => ({
+          close: () => undefined,
+          exec: () => [],
+          filename: ":memory:",
+          isOpen: () => true,
+        }),
+      },
+      blobs: createInMemoryEngineBlobStore(),
+      runtimePeerSeed: "seed-without-db",
+      wasmModule: buildScriptedTrappingWasm([]),
+    });
+    const checkIdFrame = new Uint8Array([
+      ...pbStr(1, "tearleads.engine.v1.EngineIdentityService/CheckIdentity"),
+      ...pbBytes(2, []),
+    ]);
+    const throwawayRes = await emptyWasmHost.dispatch({
+      bytes: checkIdFrame,
+      id: 2,
+      method: "rawProto",
+    });
+    expect(throwawayRes.ok).toBe(false);
+    if (!throwawayRes.ok) {
+      expect(throwawayRes.trapped).toBeUndefined();
+      expect(throwawayRes.error).toMatch(/WASM trapped|unreachable/i);
+    }
+    emptyWasmHost.dispose();
   });
 });
 

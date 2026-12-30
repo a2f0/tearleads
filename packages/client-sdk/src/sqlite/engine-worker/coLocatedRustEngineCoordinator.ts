@@ -168,9 +168,10 @@ class CoLocatedRustEngineCoordinatorImpl
       this.commandTimeoutMs,
       this.options.createBroadcastChannel ?? resolveDefaultRustChannel,
       buildCoordinatorCrossTabHandlers({
-        executeOnLeader: (cmd) => this.executeOnLeader(cmd),
-        getReply: () => (reqId, senderId, p) =>
-          this.crossTab.reply(reqId, senderId, p),
+        executeOnLeader: (cmd, onTrapped) =>
+          this.executeOnLeader(cmd, onTrapped),
+        getReply: () => (reqId, senderId, run) =>
+          this.crossTab.reply(reqId, senderId, run),
         handleDatabaseDeleted: (epoch) =>
           this.handleDatabaseDeleted(epoch, true),
         handleDeleteDatabaseRequest: (requestId, senderId, scopeKey, epoch) =>
@@ -284,9 +285,10 @@ class CoLocatedRustEngineCoordinatorImpl
 
   private async executeOnLeader(
     command: CoLocatedRustEngineCommand,
+    onTrapped?: (error: string) => void,
   ): Promise<CoLocatedRustEngineResultPayload> {
     const payload = await this.loroLifetime.runCommand(command, (enriched) =>
-      this.workerClient.runCommand(enriched),
+      this.workerClient.runCommand(enriched, onTrapped),
     );
     const dirtySlices = dirtySlicesForRustCommand(command, payload);
     if (dirtySlices.length > 0 && this.state.status === "leader") {

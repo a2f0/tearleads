@@ -119,11 +119,14 @@ interface PendingForwardedCommand {
 export function buildCoordinatorCrossTabHandlers(input: {
   readonly executeOnLeader: (
     command: CoLocatedRustEngineCommand,
+    onTrapped?: (error: string) => void,
   ) => Promise<CoLocatedRustEngineResultPayload>;
   readonly getReply: () => (
     requestId: string,
     senderId: string,
-    resultPromise: Promise<CoLocatedRustEngineResultPayload>,
+    run: (
+      onTrapped: (error: string) => void,
+    ) => Promise<CoLocatedRustEngineResultPayload>,
   ) => void;
   readonly handleDatabaseDeleted: (epoch: number) => void;
   readonly handleDeleteDatabaseRequest: (
@@ -150,7 +153,9 @@ export function buildCoordinatorCrossTabHandlers(input: {
       input.handleDeleteDatabaseRequest(requestId, senderId, scopeKey, epoch),
     onForwardedCommand: (requestId, senderId, command) => {
       if (input.isLeader()) {
-        input.getReply()(requestId, senderId, input.executeOnLeader(command));
+        input.getReply()(requestId, senderId, (onTrapped) =>
+          input.executeOnLeader(command, onTrapped),
+        );
       }
     },
     onInvalidateSlices: (_id, epoch, sliceKeys) => {
@@ -324,16 +329,35 @@ export class CoLocatedRustCrossTabChannel {
   reply(
     requestId: string,
     targetId: string,
-    execution: Promise<CoLocatedRustEngineResultPayload>,
+    run: (
+      onTrapped: (error: string) => void,
+    ) => Promise<CoLocatedRustEngineResultPayload>,
   ): void {
+    let replied = false;
+    const execution = run((error) => {
+      if (replied) return;
+      replied = true;
+      this.postReply(requestId, targetId, {
+        error,
+        isEngineLost: false,
+        ok: false,
+      });
+    });
     void execution.then(
-      (payload) => this.postReply(requestId, targetId, { ok: true, payload }),
-      (error: unknown) =>
+      (payload) => {
+        if (replied) return;
+        replied = true;
+        this.postReply(requestId, targetId, { ok: true, payload });
+      },
+      (error: unknown) => {
+        if (replied) return;
+        replied = true;
         this.postReply(requestId, targetId, {
           error: describeRustCoordinatorError(error),
           isEngineLost: isEngineLostError(error),
           ok: false,
-        }),
+        });
+      },
     );
   }
 

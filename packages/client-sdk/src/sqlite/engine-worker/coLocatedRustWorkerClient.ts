@@ -63,6 +63,7 @@ type WorkerClientState =
 interface PendingWorkerRequest {
   readonly resolve: (payload: CoLocatedRustWorkerResultPayload) => void;
   readonly reject: (error: Error) => void;
+  readonly onTrapped?: ((error: string) => void) | undefined;
   readonly timeoutId: ReturnType<typeof setTimeout>;
 }
 
@@ -175,7 +176,7 @@ export class CoLocatedRustWorkerClient {
 
     const commands = createCoLocatedRustWorkerCommandRunner({
       runtimePeerSeed: this.sanitizedOpenOptions.runtimePeerSeed,
-      send: (request, isBulk) => {
+      send: (request, isBulk, onTrapped) => {
         if (
           (this.state.status !== "opening" && this.state.status !== "ready") ||
           this.state.generation !== generation
@@ -192,6 +193,7 @@ export class CoLocatedRustWorkerClient {
           isBulk
             ? bulkRustCommandTimeoutMs(this.commandTimeoutMs)
             : this.commandTimeoutMs,
+          onTrapped,
         );
       },
     });
@@ -211,13 +213,14 @@ export class CoLocatedRustWorkerClient {
 
   runCommand(
     command: CoLocatedRustEngineCommand,
+    onTrapped?: (error: string) => void,
   ): Promise<CoLocatedRustEngineResultPayload> {
     if (this.state.status !== "ready") {
       return Promise.reject(
         new EngineLostError("Co-located Rust engine worker is not ready."),
       );
     }
-    return this.state.commands.run(command);
+    return this.state.commands.run(command, onTrapped);
   }
 
   async deleteDatabase(): Promise<void> {
@@ -314,6 +317,9 @@ export class CoLocatedRustWorkerClient {
       if (response.ok) {
         pending.resolve(response.payload);
       } else {
+        if (response.trapped === true) {
+          pending.onTrapped?.(response.error);
+        }
         pending.reject(new Error(response.error));
       }
     } else {
@@ -409,6 +415,7 @@ export class CoLocatedRustWorkerClient {
     worker: CoLocatedRustDedicatedWorker,
     request: CoLocatedRustWorkerRequest,
     timeoutMs = this.commandTimeoutMs,
+    onTrapped?: (error: string) => void,
   ): Promise<CoLocatedRustWorkerResultPayload> {
     return new Promise<CoLocatedRustWorkerResultPayload>((resolve, reject) => {
       const timeoutId = setTimeout(() => {
@@ -418,7 +425,7 @@ export class CoLocatedRustWorkerClient {
         );
       }, timeoutMs);
 
-      this.pending.set(request.id, { reject, resolve, timeoutId });
+      this.pending.set(request.id, { onTrapped, reject, resolve, timeoutId });
       const frame = request.method === "rawProto" ? request.bytes : undefined;
       try {
         const transfer = transferableBuffer(

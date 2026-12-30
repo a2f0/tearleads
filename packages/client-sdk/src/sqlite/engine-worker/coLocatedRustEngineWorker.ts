@@ -86,6 +86,7 @@ class CoLocatedRustEngineWorkerHostImpl
   private queue: Promise<void> = Promise.resolve();
   private attachedPost: ((message: CoLocatedRustWorkerMessage) => void) | null =
     null;
+  private trappedOpenError: EngineWasmTrappedError | null = null;
 
   constructor(
     private readonly options: CreateCoLocatedRustEngineWorkerHostOptions,
@@ -112,6 +113,7 @@ class CoLocatedRustEngineWorkerHostImpl
     const { promise, resolve } =
       Promise.withResolvers<CoLocatedRustWorkerResponse>();
     this.queue = this.queue.then(async () => {
+      this.trappedOpenError = null;
       try {
         resolve({
           id: request.id,
@@ -119,20 +121,16 @@ class CoLocatedRustEngineWorkerHostImpl
           payload: await this.handleRequest(request),
         });
       } catch (error: unknown) {
+        const trapped = this.trappedOpenError === error;
+        this.trappedOpenError = null;
         resolve({
           error: describeWorkerError(error),
           id: request.id,
           ok: false,
-          ...(error instanceof EngineWasmTrappedError
-            ? { trapped: true as const }
-            : {}),
+          ...(trapped ? { trapped: true as const } : {}),
         });
       } finally {
-        // The engine has copied the frame into its own memory, or the worker
-        // refused it; either way no plaintext request stays behind here.
-        if (request.method === "rawProto") {
-          zeroFrame(request.bytes);
-        }
+        if (request.method === "rawProto") zeroFrame(request.bytes);
       }
     });
     return promise;
@@ -417,6 +415,7 @@ class CoLocatedRustEngineWorkerHostImpl
       return await run(openState);
     } catch (error: unknown) {
       if (error instanceof EngineWasmTrappedError) {
+        this.trappedOpenError = error;
         await this.handleEngineTrap(error, openState, false);
       }
       throw error;

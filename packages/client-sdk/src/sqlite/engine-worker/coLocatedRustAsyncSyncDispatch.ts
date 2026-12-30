@@ -1,6 +1,7 @@
-import type {
-  EngineWasmSyncStatus,
-  EngineWasmWorkerSyncMethods,
+import {
+  type EngineWasmSyncStatus,
+  EngineWasmTrappedError,
+  type EngineWasmWorkerSyncMethods,
 } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustEngineCommand as EngineClientCommand } from "./coLocatedRustCommandTypes";
 import type {
@@ -107,7 +108,10 @@ async function tryReuseActiveAsyncSync(
     }
     if (command.online) await setOnline(true);
     return true;
-  } catch {
+  } catch (error: unknown) {
+    if (error instanceof EngineWasmTrappedError) {
+      throw error;
+    }
     return false;
   }
 }
