@@ -2,7 +2,7 @@
 //! shared across `crate::sync` and `crate::admin` trust boundaries.
 //!
 //! Prevents accidental argument swaps (e.g. `OrganizationId` vs `DocumentId`
-//! vs `ContainerId` vs `PrincipalId` vs `StateHash`) at compile time with
+//! vs `PrincipalId` vs `StateHash`) at compile time with
 //! zero WASM code-size or runtime overhead.
 
 macro_rules! borrowed_id_newtype {

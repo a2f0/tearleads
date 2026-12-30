@@ -23,7 +23,7 @@ use super::super::http::AdminHttpClient;
 use super::super::personal_org_rotation::{
     PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
 };
-use super::super::personal_org_rotation_acks::SignedPolicyRequest;
+use super::super::personal_org_rotation_acks::{SignedPolicyRequest, VerifiedRotationProjection};
 use super::super::personal_org_rotation_remat::RekeyPlanState;
 use super::super::policy_mutations::{
     InitialGroupPolicyInput, InitialOrgPolicyInput, MemberEncryptionTarget,
@@ -66,17 +66,21 @@ fn build_257_plan_state() -> RekeyPlanState {
     state.requests.push(json!({ "id": "ctr-direct" }));
     state
         .authored_paths
-        .push(json!({ "path": [{ "state": { "containerId": "ctr-direct" } }] }));
+        .push(VerifiedRotationProjection::from_test_value(
+            json!({ "path": [{ "state": { "containerId": "ctr-direct" } }] }),
+        ));
     for i in 0..=MAX_ROTATION_CONTAINER_REKEYS {
         let cid = format!("ctr-carried-{i:03}");
         state.heads.push(dummy_head(&cid));
         state.requests.push(json!({ "id": cid }));
-        state.authored_paths.push(json!({
-            "path": [
-                { "state": { "containerId": "ctr-direct" } },
-                { "state": { "containerId": cid } }
-            ]
-        }));
+        state
+            .authored_paths
+            .push(VerifiedRotationProjection::from_test_value(json!({
+                "path": [
+                    { "state": { "containerId": "ctr-direct" } },
+                    { "state": { "containerId": cid } }
+                ]
+            })));
         let _ = state.carried_container_ids.insert(cid);
     }
     state

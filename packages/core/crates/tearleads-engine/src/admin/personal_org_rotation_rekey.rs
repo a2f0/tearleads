@@ -32,7 +32,7 @@ use crate::sync::SyncError;
 use crate::sync::ids::PrincipalId;
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerRotationPlanInput, build_container_rekey_plan,
-    outdated_folder_above, path_container_ids, rebase_on_deepest_ancestor,
+    path_container_ids,
 };
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
@@ -169,23 +169,13 @@ where
                 SyncError::Protocol(format!("missing projection for container '{cid}'"))
             })?;
         loop {
-            let proj = rebase_on_deepest_ancestor(served.as_value(), &plan_state.authored_paths)
-                .map_or_else(|| served.clone(), VerifiedRotationProjection::from_authored);
+            let proj = served.rebased_on(&plan_state.authored_paths);
             // A folder in between without a grant gets its new key first.
-            let Some(above) = outdated_folder_above(proj.as_value()) else {
+            let Some(above) = proj.outdated_above() else {
                 plan_rekey(crypto, rng, ctx, &checkpoints, &proj, false, plan_state)?;
                 break;
             };
-            let above_verified = VerifiedRotationProjection::from_authored(above);
-            plan_rekey(
-                crypto,
-                rng,
-                ctx,
-                &checkpoints,
-                &above_verified,
-                true,
-                plan_state,
-            )?;
+            plan_rekey(crypto, rng, ctx, &checkpoints, &above, true, plan_state)?;
         }
     }
     Ok(())
@@ -229,17 +219,17 @@ where
             "container {container_id} would get two new keys in one commit"
         )));
     }
+    let verified_projection = VerifiedRotationProjection::from_rotation_plan(&plan);
     let _ = plan_state
         .temp_keks
         .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
-    let _ = plan_state.projections_by_id.insert(
-        container_id.clone(),
-        VerifiedRotationProjection::from_authored(plan.writer_projection.clone()),
-    );
+    let _ = plan_state
+        .projections_by_id
+        .insert(container_id.clone(), verified_projection.clone());
     if is_carried {
         let _ = plan_state.carried_container_ids.insert(container_id);
     }
-    plan_state.authored_paths.push(plan.writer_projection);
+    plan_state.authored_paths.push(verified_projection);
     plan_state.requests.push(plan.request);
     plan_state.heads.push(plan.head);
     Ok(())

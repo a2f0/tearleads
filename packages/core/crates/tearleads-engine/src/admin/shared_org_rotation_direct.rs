@@ -47,9 +47,13 @@ fn verify_if_outdated<S: StoragePort + ?Sized>(
     look: &UnfinishedKeyLook,
     trust: &ResolvedRotationTrust,
     projection: Value,
-) -> Result<Option<VerifiedFolderProjection>, SyncError> {
+) -> Result<Option<VerifiedFolderProjection>, (Value, SyncError)> {
     let verified = VerifiedFolderProjection::verify(storage, ctx, projection)?;
-    if may_be_outdated(look, trust, &verified.wrapped_people()?) {
+    let people = match verified.wrapped_people() {
+        Ok(people) => people,
+        Err(err) => return Err((verified.as_value().clone(), err)),
+    };
+    if may_be_outdated(look, trust, &people) {
         Ok(Some(verified))
     } else {
         Ok(None)
@@ -200,9 +204,6 @@ where
                     ..
                 } => {
                     people.extend(unverified_named_people(&projection));
-                    let known = &self.trust.writer_signers;
-                    let missing_signers =
-                        collect_missing_projection_signer_users(&projection, known);
                     let sink = std::cell::RefCell::new(
                         crate::sync::executor::SignedAccessSideEffects::default(),
                     );
@@ -216,8 +217,12 @@ where
                             continue;
                         }
                         Ok(None) => (container_id, Ok(())),
-                        Err(err) => {
-                            people.extend(missing_signers);
+                        Err((raw_projection, err)) => {
+                            let known = &self.trust.writer_signers;
+                            people.extend(collect_missing_projection_signer_users(
+                                &raw_projection,
+                                known,
+                            ));
                             (container_id, Err(err))
                         }
                     }

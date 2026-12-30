@@ -22,9 +22,7 @@ use super::personal_org_rotation_rekey::{
     AncestorRenewalState, fetch_verified_projections, plan_rekeys_for_ids, renew_returned_ancestors,
 };
 use super::personal_org_rotation_staged::{CarriedRekeySubmitInput, submit_with_carried_rekeys};
-use super::personal_org_rotation_trust::{
-    ResolvedRotationTrust, build_ext_auth_json, load_group_summary,
-};
+use super::personal_org_rotation_trust::{ResolvedRotationTrust, load_group_summary};
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal::{
     AuthoredPrincipalMutation, DeviceSignerScope, JournalReadResult, JournalRecoveryOutcome,
@@ -51,7 +49,7 @@ use crate::sync::{SyncError, hex_lower};
 #[derive(Default)]
 pub(super) struct RekeyPlanState {
     pub(super) projections_by_id: BTreeMap<String, VerifiedRotationProjection>,
-    pub(super) authored_paths: Vec<Value>,
+    pub(super) authored_paths: Vec<VerifiedRotationProjection>,
     pub(super) temp_keks: StringMap<Zeroizing<[u8; 32]>>,
     pub(super) heads: Vec<ContainerMutationPlanHead>,
     pub(super) requests: Vec<Value>,
@@ -135,7 +133,6 @@ where
         input.admins_summary.head.principal_id.clone(),
         input.admins_summary.clone(),
     );
-    let admins_ext = build_ext_auth_json(input.admins_summary);
     for head in &input.descriptor.group_heads {
         if !all_groups.contains_key(&head.principal_id)
             && !trust.unreadable_groups.contains(&head.principal_id)
@@ -148,7 +145,7 @@ where
                     organization_id: input.organization_id,
                     group_id: PrincipalId::new(&head.principal_id),
                     pinned_state_hash: Some(StateHash::new(&head.state_hash)),
-                    external_authority: Some(&admins_ext),
+                    external_authority: Some(input.admins_summary),
                     now_iso: input.now_iso,
                     now_epoch_ms: input.now_epoch_ms,
                 },

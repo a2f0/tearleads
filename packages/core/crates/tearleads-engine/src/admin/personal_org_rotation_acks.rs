@@ -18,8 +18,9 @@ use crate::sync::SyncError;
 use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
 use crate::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
-    match_acknowledged_mutations_by_container_id,
-    persist_acknowledged_container_mutations_atomically, recite_pinned_descendants_best_effort,
+    ContainerRotationPlan, match_acknowledged_mutations_by_container_id, outdated_folder_above,
+    persist_acknowledged_container_mutations_atomically, rebase_container_writer_projection,
+    recite_pinned_descendants_best_effort,
 };
 use crate::sync::projections::deletion::ProvenDeletions;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -136,8 +137,27 @@ impl VerifiedRotationProjection {
         Ok(Self(raw))
     }
 
-    pub(super) const fn from_authored(projection: Value) -> Self {
-        Self(projection)
+    pub(super) fn from_rotation_plan(plan: &ContainerRotationPlan) -> Self {
+        Self(plan.writer_projection.clone())
+    }
+
+    pub(super) fn rebased_on(&self, authored_paths: &[Self]) -> Self {
+        let mut deepest = 0_usize;
+        let mut winner: Option<Value> = None;
+        for path in authored_paths {
+            let depth = path.path_depth();
+            if winner.as_ref().is_none_or(|_| depth > deepest)
+                && let Some(next) = rebase_container_writer_projection(&self.0, path.as_value())
+            {
+                deepest = depth;
+                winner = Some(next);
+            }
+        }
+        winner.map_or_else(|| self.clone(), Self)
+    }
+
+    pub(super) fn outdated_above(&self) -> Option<Self> {
+        outdated_folder_above(&self.0).map(Self)
     }
 
     pub(super) const fn as_value(&self) -> &Value {
@@ -229,7 +249,7 @@ pub(super) struct GroupSummaryRead<'a> {
     pub(super) organization_id: OrganizationId<'a>,
     pub(super) group_id: PrincipalId<'a>,
     pub(super) pinned_state_hash: Option<StateHash<'a>>,
-    pub(super) external_authority: Option<&'a Value>,
+    pub(super) external_authority: Option<&'a VerifiedPrincipalHistorySummary>,
     pub(super) now_iso: &'a str,
     pub(super) now_epoch_ms: i64,
 }

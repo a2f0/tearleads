@@ -32,7 +32,7 @@ use crate::sync::mutations::carried_rekey_stages_policy::{
 };
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerRotationPlanInput, MAX_STAGED_CARRIED_REKEYS,
-    build_container_rekey_plan, parse_descendant_rekeys_required, rebase_on_deepest_ancestor,
+    build_container_rekey_plan, parse_descendant_rekeys_required,
 };
 use crate::sync::projections::deletion::ProvenDeletions;
 
@@ -103,7 +103,8 @@ where
     }
     let checkpoints = ctx.load_checkpoints(ports.storage)?;
     let resign_set: StringSet = to_resign.iter().cloned().collect();
-    let mut active_paths: Vec<Value> = Vec::with_capacity(plan_state.authored_paths.len());
+    let mut active_paths: Vec<VerifiedRotationProjection> =
+        Vec::with_capacity(plan_state.authored_paths.len());
     let mut to_upload = Vec::with_capacity(to_resign.len());
 
     for ((head, request), authored_path) in plan_state
@@ -120,13 +121,12 @@ where
         let served = refreshed.get(&cid).ok_or_else(|| {
             SyncError::Protocol(format!("missing refreshed projection for stale {cid}"))
         })?;
-        let rebased = rebase_on_deepest_ancestor(served.as_value(), &active_paths)
-            .unwrap_or_else(|| served.as_value().clone());
+        let rebased = served.rebased_on(&active_paths);
         let plan = build_container_rekey_plan(
             ports.crypto,
             ports.rng,
             &ContainerRotationPlanInput {
-                projection: &rebased,
+                projection: rebased.as_value(),
                 keyring_entries_override: None,
                 author: ctx.author,
                 caller_keys: ctx.caller_keys,
@@ -137,17 +137,17 @@ where
                 signed_at: ctx.now_iso,
             },
         )?;
+        let verified_projection = VerifiedRotationProjection::from_rotation_plan(&plan);
         let _ = plan_state
             .temp_keks
             .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
-        let _ = plan_state.projections_by_id.insert(
-            cid.clone(),
-            VerifiedRotationProjection::from_authored(plan.writer_projection.clone()),
-        );
-        *authored_path = plan.writer_projection.clone();
+        let _ = plan_state
+            .projections_by_id
+            .insert(cid.clone(), verified_projection.clone());
+        *authored_path = verified_projection.clone();
         *request = plan.request.clone();
         *head = plan.head;
-        active_paths.push(plan.writer_projection);
+        active_paths.push(verified_projection);
         to_upload.push((cid, plan.request));
     }
     Ok(to_upload)
@@ -195,9 +195,15 @@ where
         &mut self,
         stale_ids: &[String],
     ) -> Result<Option<Vec<(String, Value)>>, SyncError> {
+        let authored_values: Vec<Value> = self
+            .plan_state
+            .authored_paths
+            .iter()
+            .map(|p| p.as_value().clone())
+            .collect();
         let Some(to_resign) = expand_policy_staged_resign_targets(
             &self.plan_state.heads,
-            &self.plan_state.authored_paths,
+            &authored_values,
             &self.plan_state.carried_container_ids,
             stale_ids,
         )?

@@ -19,8 +19,8 @@ pub use super::personal_org_rotation_acks::{OrgRotationContext, RotationPorts};
 use super::personal_org_rotation_rekey::rotate_one_personal_group;
 use super::personal_org_rotation_remat::is_rotation_pending;
 use super::personal_org_rotation_trust::{
-    ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
-    load_org_and_descriptor, refresh_own_devices, trust_own_devices,
+    ResolvedRotationTrust, find_group_head_hash, load_group_summary, load_org_and_descriptor,
+    refresh_own_devices, trust_own_devices,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal_settlement::resend_before_rotation;
@@ -330,7 +330,6 @@ where
         }
     }
     if selected.rotate_members {
-        let latest_admins_ext = build_ext_auth_json(&selected.cur_admins);
         let latest_members = load_group_summary(
             ports.storage,
             ports.client,
@@ -343,7 +342,7 @@ where
                     &selected.cur_desc.member_group_id,
                 )
                 .map(StateHash::new),
-                external_authority: Some(&latest_admins_ext),
+                external_authority: Some(&selected.cur_admins),
                 now_iso: run.now_iso,
                 now_epoch_ms: run.now_epoch_ms,
             },
@@ -469,7 +468,6 @@ where
             now_epoch_ms,
         },
     )?;
-    let admins_ext = build_ext_auth_json(&cur_admins);
     let members_summary = if cur_desc.member_group_id == cur_desc.admin_group_id {
         cur_admins.clone()
     } else {
@@ -482,7 +480,7 @@ where
                 group_id: PrincipalId::new(&cur_desc.member_group_id),
                 pinned_state_hash: find_group_head_hash(&cur_desc, &cur_desc.member_group_id)
                     .map(StateHash::new),
-                external_authority: Some(&admins_ext),
+                external_authority: Some(&cur_admins),
                 now_iso,
                 now_epoch_ms,
             },

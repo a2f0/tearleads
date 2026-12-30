@@ -146,9 +146,9 @@ fn build_personal_resign_plan_state(
             ),
         ]),
         authored_paths: vec![
-            root_plan.writer_projection,
-            parent_plan.writer_projection,
-            child_plan.writer_projection,
+            VerifiedRotationProjection::from_test_value(root_plan.writer_projection),
+            VerifiedRotationProjection::from_test_value(parent_plan.writer_projection),
+            VerifiedRotationProjection::from_test_value(child_plan.writer_projection),
         ],
         heads: vec![root_plan.head, parent_plan.head, child_plan.head],
         requests: vec![root_plan.request, parent_plan.request, child_plan.request],
@@ -161,12 +161,14 @@ fn build_personal_resign_plan_state(
         let cid = format!("ctr-extra-{i:03}");
         plan_state.heads.push(dummy_head(&cid));
         plan_state.requests.push(json!({ "id": cid }));
-        plan_state.authored_paths.push(json!({
-            "path": [
-                { "state": { "containerId": "ctr-root" } },
-                { "state": { "containerId": cid } }
-            ]
-        }));
+        plan_state
+            .authored_paths
+            .push(VerifiedRotationProjection::from_test_value(json!({
+                "path": [
+                    { "state": { "containerId": "ctr-root" } },
+                    { "state": { "containerId": cid } }
+                ]
+            })));
         let _ = plan_state.carried_container_ids.insert(cid);
     }
     PersonalResignFixture {

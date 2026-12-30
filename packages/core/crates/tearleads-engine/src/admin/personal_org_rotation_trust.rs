@@ -1,6 +1,5 @@
 //! Verified device-chain trust resolution and history loading helpers for [`super::personal_org_rotation`].
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
@@ -348,6 +347,9 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let ext_auth = read
+        .external_authority
+        .map(VerifiedPrincipalHistorySummary::external_authority);
     read_history(
         storage,
         client,
@@ -358,7 +360,7 @@ where
             principal_id: read.group_id.as_str(),
             pinned_state_hash: read.pinned_state_hash.map(StateHash::as_str),
             signers: &trust.policy_signers,
-            external_authority: read.external_authority,
+            external_authority: ext_auth.as_ref(),
             expected_references: &[],
             now_iso: read.now_iso,
             now_epoch_ms: read.now_epoch_ms,
@@ -389,10 +391,6 @@ pub(super) fn find_group_head_hash<'a>(
         .iter()
         .find(|h| h.principal_id == group_id)
         .map(|h| h.state_hash.as_str())
-}
-
-pub(super) fn build_ext_auth_json(summary: &VerifiedPrincipalHistorySummary) -> Value {
-    summary.external_authority()
 }
 
 #[cfg(test)]

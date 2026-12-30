@@ -17,14 +17,19 @@ pub(super) struct VerifiedFolderProjection(Value);
 
 impl VerifiedFolderProjection {
     /// Checks organization scope and verifies `projection` against `ctx` before
-    /// returning a [`VerifiedFolderProjection`].
+    /// returning a [`VerifiedFolderProjection`], returning the original
+    /// `projection` alongside the error on failure so error-path diagnostics
+    /// avoid extra work on the success path.
     pub(super) fn verify<S: StoragePort + ?Sized>(
         storage: &mut S,
         ctx: &ContainerMutationContext<'_>,
         projection: Value,
-    ) -> Result<Self, SyncError> {
-        check_organization(&projection, &ctx.author.organization_id)?;
-        ctx.accept(storage, &projection)?;
+    ) -> Result<Self, (Value, SyncError)> {
+        if let Err(err) = check_organization(&projection, &ctx.author.organization_id)
+            .and_then(|()| ctx.accept(storage, &projection))
+        {
+            return Err((projection, err));
+        }
         Ok(Self(projection))
     }
 
