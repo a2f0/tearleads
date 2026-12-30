@@ -134,6 +134,7 @@ impl WasmSyncRuntime {
             InboundTransparencyOutcome::FollowupScheduled => return None,
             InboundTransparencyOutcome::Failed(wf) => return wf,
         };
+        self.transparency_freshness.reset_op_lane_expired();
         let manifest = if tracks_transparency_pins(&op) {
             self.engine.transparency_manifest_arc()
         } else {

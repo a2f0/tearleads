@@ -363,3 +363,130 @@ fn sync_status_transitions_verified_degraded_expired_recovery_and_logout() -> Te
     assert_eq!(s_out.transparency_freshness_error, None);
     Ok(())
 }
+
+fn trigger_doc_projection_http_id(h: &mut ProtoHarness) -> TestRes<u64> {
+    use tearleads_proto::engine::v1::{
+        SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse, SyncStepRequest,
+        SyncStepResponse, host_effect,
+    };
+
+    let _: SyncRequestDocumentSyncResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncRequestDocumentSync",
+        &SyncRequestDocumentSyncRequest {
+            local_id: "local-exp".to_owned(),
+            document_id: "doc-exp".to_owned(),
+            if_needed: false,
+        },
+    )?;
+    let step: SyncStepResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncStep",
+        &SyncStepRequest {},
+    )?;
+    step.status
+        .ok_or("missing step status")?
+        .effects
+        .iter()
+        .find_map(|e| match &e.effect {
+            Some(host_effect::Effect::SendHttp(s))
+                if s.url.contains("/documents/writer-projections/query") =>
+            {
+                Some(s.request_id)
+            }
+            _ => None,
+        })
+        .ok_or_else(|| "expected /documents/writer-projections/query SendHttp".into())
+}
+
+#[test]
+fn lane_runtime_gate_expiry_does_not_leak_into_later_fresh_response() -> TestRes<()> {
+    use tearleads_core::transparency::{
+        AccessManifestHeadLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
+    };
+
+    use crate::documents::tests_child_projection_fixtures::build_container_fixture_impl;
+    use crate::host_bridge::HostRng;
+    use crate::remote::tests_mutations::ROOT_ID;
+    use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
+
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let now_ms = host.now_ms();
+    let (now_unix, now_iso) = (now_ms / 1_000, format_epoch_ms_iso(now_ms));
+    let mut fx = ProtoLogFixture::new([0x85; 32], [0x86; 32]);
+    state
+        .sync
+        .as_mut()
+        .unwrap()
+        .set_transparency_manifest(Some(fx.manifest()));
+    let mut h = ProtoHarness { host, state };
+
+    // 1. Trigger a DocumentSync lane HTTP op (/documents/writer-projections/query)
+    //    and deliver a 200 response whose transparencyProof has >24h witness lag.
+    //    `enforce_inbound_transparency` refuses it via `fail_live_lane` and returns
+    //    `InboundTransparencyOutcome::Failed` before `record_pin_delta` runs.
+    let root_ctr = build_container_fixture_impl(
+        &mut HostRng::new(&h.host),
+        ORG_ID,
+        ROOT_ID,
+        None,
+        None,
+        &actor,
+        None,
+    );
+    let l_root = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+        object_kind: TransparencyManifestObjectKind::Container,
+        object_id: ROOT_ID.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        epoch: 1,
+        prev_hash: None,
+        manifest_hash: root_ctr.manifest_hash.clone(),
+    });
+    let idx_root = fx.append(&l_root);
+    let proj_req_id = trigger_doc_projection_http_id(&mut h)?;
+
+    let mut proj_resp = serde_json::json!({
+        "bundles": { root_ctr.manifest_hash: root_ctr.bundle },
+        "omittedBundles": [],
+        "policyEvidenceByOrganization": {},
+        "results": [{
+            "documentId": "doc-exp",
+            "failure": { "status": 404, "code": "document_not_found", "error": "not found" }
+        }],
+    });
+    proj_resp["transparencyProof"] =
+        bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 90_000, idx_root));
+    let expired_status = deliver_json(&mut h, proj_req_id, &proj_resp)?
+        .status
+        .ok_or("missing expired lane status")?;
+    assert_eq!(
+        expired_status.transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Expired)
+    );
+    assert!(
+        expired_status
+            .transparency_freshness_error
+            .as_deref()
+            .is_some_and(|msg| msg.contains(LOG_ID))
+    );
+
+    // 2. Deliver a fresh response for the same log (treeSize=2, 30s witness lag).
+    //    Status must recover cleanly to Verified with zero leaked expiry error.
+    let (mut peer_body, peer_leaf, peer_fp) =
+        build_verified_user_identity("u-fresh-after-lane", 0x91, &now_iso);
+    let idx_peer = fx.append(&peer_leaf);
+    peer_body["transparencyProof"] =
+        bundle_envelope_json(&fx.bundle(2, 1, &now_iso, now_unix - 30, idx_peer));
+    let (req_fresh, _) = start_import_user(&mut h, "u-fresh-after-lane", &peer_fp)?;
+    let recovered = deliver_json(&mut h, req_fresh, &peer_body)?
+        .status
+        .ok_or("missing recovered status")?;
+    assert_eq!(
+        recovered.transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Verified)
+    );
+    assert_eq!(
+        recovered.transparency_degraded_log_ids,
+        Vec::<String>::new()
+    );
+    assert_eq!(recovered.transparency_freshness_error, None);
+    Ok(())
+}

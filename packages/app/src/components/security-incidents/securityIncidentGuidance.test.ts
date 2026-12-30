@@ -229,57 +229,55 @@ test("engine-recorded transparency incidents provide tailored rollback, equivoca
   const logEvidence = { logId: "transparency.tearleads.com/v1/prod" };
   const cases = [
     [
-      {
-        code: "rollback" as const,
-        evidenceHashes: logEvidence,
-        objectKind: "unknown" as const,
-        operation: "sync.user_identity",
-      },
+      "rollback",
+      "sync.user_identity",
+      "unknown",
+      true,
       "Transparency log went backwards",
       "restore",
     ],
     [
-      {
-        code: "equivocation" as const,
-        evidenceHashes: logEvidence,
-        objectKind: "unknown" as const,
-        operation: "auth.user_identity",
-      },
+      "equivocation",
+      "auth.user_identity",
+      "unknown",
+      true,
       "Conflicting transparency log history",
       "restore",
     ],
     [
-      {
-        code: "rollback" as const,
-        evidenceHashes: logEvidence,
-        objectKind: "unknown" as const,
-        operation: "organization.group.rotate",
-      },
+      "rollback",
+      "organization.group.rotate",
+      "unknown",
+      true,
       "Transparency log went backwards",
       "restore",
     ],
     [
-      {
-        code: "hash_mismatch" as const,
-        objectKind: "unknown" as const,
-        operation: "sync.policy",
-      },
+      "hash_mismatch",
+      "sync.policy",
+      "unknown",
+      true,
+      "Conflicting transparency log history",
+      "restore",
+    ],
+    [
+      "signature_mismatch",
+      "sync.policy",
+      "unknown",
+      false,
       "Transparency proof refused",
       "report",
     ],
-    [
-      {
-        code: "rollback" as const,
-        objectKind: "document" as const,
-        operation: "sync.documents",
-      },
-      "Rollback",
-      "restore",
-    ],
+    ["rollback", "sync.documents", "document", false, "Rollback", "restore"],
   ] as const;
 
-  for (const [incident, title, recovery] of cases) {
-    const guidance = getSecurityIncidentGuidance(incident);
+  for (const [code, op, objectKind, withLog, title, recovery] of cases) {
+    const guidance = getSecurityIncidentGuidance({
+      code,
+      ...(withLog ? { evidenceHashes: logEvidence } : {}),
+      objectKind,
+      operation: op,
+    });
     expect(guidance.title).toBe(title);
     expect(guidance.recovery).toBe(recovery);
   }

@@ -37,7 +37,7 @@ pub(crate) struct TransparencyFreshnessTracker {
     degraded_log_ids: Vec<String>,
     expired_by_log_id: Vec<(String, String)>,
     unattributed_expired_error: Option<String>,
-    pending_expired_lane_error: Option<String>,
+    lane_expired_in_op: bool,
 }
 
 /// Matches `SyncError::TransparencyWitnessFreshnessExpired`'s `Display` prefix
@@ -151,20 +151,19 @@ impl TransparencyFreshnessTracker {
     }
 
     /// Records a fail-closed `>24h` expiry reported by a background sync lane
-    /// (`fail_live_lane`), stashing it so a trailing `record_pin_delta` call
-    /// cannot downgrade it when SQLite retained fresher cosignatures at the
-    /// same `treeSize`.
+    /// (`fail_live_lane`), flagging the current HTTP op so a trailing
+    /// `record_pin_delta` call cannot downgrade it when SQLite retained fresher
+    /// cosignatures at the same `treeSize`.
     #[inline(never)]
     pub(crate) fn note_expired_lane_error(&mut self, message: &str) {
-        self.pending_expired_lane_error = Some(message.to_owned());
+        self.lane_expired_in_op = true;
         self.record_expired(message);
     }
 
     /// Evaluates witness freshness for any `transparency_log_pins` row that
     /// changed during an engine-gated HTTP response (`transparency_gate`),
-    /// then applies any explicit `transparency_witness_freshness_expired`
-    /// workflow or background-lane refusal so stale-cosignature replays never
-    /// downgrade `Expired` back to `Verified`/`Degraded`.
+    /// unless this op already failed closed on a lane expiry, then applies any
+    /// explicit `transparency_witness_freshness_expired` workflow refusal.
     #[inline(never)]
     pub(crate) fn record_pin_delta(
         &mut self,
@@ -174,31 +173,30 @@ impl TransparencyFreshnessTracker {
         now_unix_seconds: u64,
         result: Option<&Value>,
     ) {
-        for pin in after {
-            if before.iter().any(|prev| prev == pin) {
-                continue;
+        if !std::mem::take(&mut self.lane_expired_in_op) {
+            for pin in after {
+                if before.iter().any(|prev| prev == pin) {
+                    continue;
+                }
+                let Ok(trusted) = manifest.resolve_trusted_log(&pin.log_id) else {
+                    continue;
+                };
+                let Some(wit) = pin.latest_witnessed_checkpoint.as_ref() else {
+                    continue;
+                };
+                let Some(quorum_ts) =
+                    kth_freshest_timestamp(&wit.witness_cosignatures, trusted.required_witnesses)
+                else {
+                    continue;
+                };
+                let status = evaluate_transparency_freshness(
+                    now_unix_seconds.saturating_sub(quorum_ts),
+                    &pin.unwitnessed_checkpoints,
+                    now_unix_seconds,
+                );
+                self.unattributed_expired_error = None;
+                self.record_log_freshness(&pin.log_id, status);
             }
-            let Ok(trusted) = manifest.resolve_trusted_log(&pin.log_id) else {
-                continue;
-            };
-            let Some(wit) = pin.latest_witnessed_checkpoint.as_ref() else {
-                continue;
-            };
-            let Some(quorum_ts) =
-                kth_freshest_timestamp(&wit.witness_cosignatures, trusted.required_witnesses)
-            else {
-                continue;
-            };
-            let status = evaluate_transparency_freshness(
-                now_unix_seconds.saturating_sub(quorum_ts),
-                &pin.unwitnessed_checkpoints,
-                now_unix_seconds,
-            );
-            self.unattributed_expired_error = None;
-            self.record_log_freshness(&pin.log_id, status);
-        }
-        if let Some(msg) = self.pending_expired_lane_error.take() {
-            self.record_expired(&msg);
         }
         if let Some(val) = result
             && val.get("ok").and_then(Value::as_bool) == Some(false)
@@ -224,12 +222,18 @@ impl TransparencyFreshnessTracker {
         }
     }
 
+    /// Resets the per-op lane-expiry flag before dispatching an HTTP completion
+    /// so an expiry from an earlier failed op can never suppress later recovery.
+    pub(crate) const fn reset_op_lane_expired(&mut self) {
+        self.lane_expired_in_op = false;
+    }
+
     /// Resets tracked freshness on logout or authenticated user switch.
     pub(crate) fn clear(&mut self) {
         self.degraded_log_ids.clear();
         self.expired_by_log_id.clear();
         self.unattributed_expired_error = None;
-        self.pending_expired_lane_error = None;
+        self.lane_expired_in_op = false;
     }
 
     /// Evaluates the closed aggregate freshness state for `SyncStatus`.

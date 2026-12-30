@@ -255,7 +255,7 @@ function getTransparencyIncidentGuidance(
 ): SecurityIncidentGuidance | null {
   if (!isTransparencyIncident(incident)) return null;
   if (incident.code === "rollback") return TRANSPARENCY_ROLLBACK_GUIDANCE;
-  if (incident.code === "equivocation") {
+  if (incident.code === "equivocation" || incident.code === "hash_mismatch") {
     return TRANSPARENCY_EQUIVOCATION_GUIDANCE;
   }
   return TRANSPARENCY_PROOF_REFUSED_GUIDANCE;
