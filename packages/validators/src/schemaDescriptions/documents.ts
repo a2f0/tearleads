@@ -10,6 +10,7 @@ import {
   DocumentSyncRequestSchema,
 } from "../request";
 import {
+  DocumentContentHeadResponseSchema,
   DocumentContentKeyBundleResponseSchema,
   DocumentContentKeyTargetEnvelopeResponseSchema,
   DocumentCreateResponseSchema,
@@ -156,6 +157,18 @@ describeSchema(
 );
 
 describeSchema(
+  DocumentContentHeadResponseSchema,
+  "Transparency log `document_content_head` coordinates committed for a document update.",
+  {
+    committedVersionVectorHash:
+      "Domain-separated SHA-256 hex digest of the document's cumulative committed version vector through `sequence`.",
+    prevHash:
+      "Prior logged `document_content_head` write-header hash for this document, or null on the first logged content head.",
+    sequence: "Positive server commit sequence for the update.",
+  },
+);
+
+describeSchema(
   DocumentSyncUpdateResponseSchema,
   "One stored encrypted update returned by a sync.",
   {
@@ -163,6 +176,8 @@ describeSchema(
     authorizationTargets:
       "Container KEK targets the write was authorized against. Omitted when the write header's `targetHash` equals the request's `expectedTargetHash`; the client refills them from the content-key bundle it holds and re-hashes them against the signed hash.",
     authorFingerprint: "Signing key fingerprint of the writer.",
+    contentHead:
+      "Optional `document_content_head` transparency leaf coordinates committed for this update when an active transparency log is configured.",
     dependencyVersionVector:
       "Version vector of the operations the update depends on outside itself, as its writer signed it; every one was committed when the update was accepted.",
     encryptedData: "Base64 ciphertext of the update.",
@@ -197,6 +212,8 @@ describeSchema(
   DocumentSyncResponseSchema,
   "The result of a sync: which uploads were accepted, one page of missing updates, and the older-epoch key material to decrypt them. The current epoch's bundle and the key targets are the ones the request named, so they are not echoed.",
   {
+    acceptedOutgoingContentHeads:
+      "Optional `document_content_head` transparency leaf coordinates keyed by accepted outgoing update id when an active transparency log is configured.",
     acceptedOutgoingUpdateCreatedAt:
       "Server-recorded ISO-8601 creation timestamps keyed by accepted outgoing update id.",
     acceptedOutgoingUpdateIds:

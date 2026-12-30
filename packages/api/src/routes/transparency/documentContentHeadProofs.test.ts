@@ -1,0 +1,255 @@
+import { describe, expect, test } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import {
+  transparencyLogEntries,
+  transparencyLogPendingLeaves,
+} from "@tearleads/api-shared/schema";
+import { computeWriteHeaderHash } from "@tearleads/crypto";
+import {
+  DOCUMENT_SYNC_ERROR_CODES,
+  isDocumentCreateResponse,
+  isDocumentSyncResponse,
+  isQueryDocumentPullsResponse,
+} from "@tearleads/validators/response";
+import { and, eq } from "drizzle-orm";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
+import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
+import {
+  asVerifiedContainerManifest,
+  bootstrapRoot,
+  createDocumentRequest,
+} from "../../../test/helpers/keyingWriterProjectionKit";
+import {
+  createWitnessedTransparencyRouteApp,
+  registerActorInTransparencyLog,
+  transparencyAuthHeaders,
+  verifyProofEnvelopeInRust,
+} from "../../../test/helpers/transparencyProofFixtures";
+import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
+
+type PinnedCheckpoint = { readonly root: string; readonly size: number };
+
+async function deleteLoggedContentHead(logId: string, objectKey: string) {
+  await db
+    .delete(transparencyLogEntries)
+    .where(
+      and(
+        eq(transparencyLogEntries.logId, logId),
+        eq(transparencyLogEntries.objectKey, objectKey),
+      ),
+    );
+  await db
+    .delete(transparencyLogPendingLeaves)
+    .where(
+      and(
+        eq(transparencyLogPendingLeaves.logId, logId),
+        eq(transparencyLogPendingLeaves.objectKey, objectKey),
+      ),
+    );
+}
+
+describe("Phase 5 document_content_head transparency logging & proofs", () => {
+  test("sync writes, pulls, and batch pulls chain document_content_head leaves and verify in Rust", async () => {
+    const { app, provisioned, witness } =
+      await createWitnessedTransparencyRouteApp("p5-content-head", 0xb3);
+    const alice = await registerActorInTransparencyLog(app);
+    const root = await bootstrapRoot(alice);
+    const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
+
+    let pinnedSeen: PinnedCheckpoint | undefined;
+    let pinnedWitnessed: PinnedCheckpoint | undefined;
+    const postJson = async (path: string, body: unknown) => {
+      const res = await app.request(path, {
+        body: JSON.stringify(body),
+        headers: transparencyAuthHeaders(
+          alice.token,
+          pinnedSeen && pinnedWitnessed
+            ? {
+                [provisioned.logId]: {
+                  seenTreeSize: pinnedSeen.size,
+                  witnessedTreeSize: pinnedWitnessed.size,
+                },
+              }
+            : undefined,
+          true,
+        ),
+        method: "POST",
+      });
+      expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
+      return res.json();
+    };
+    const verifyAndAdvance = async (
+      envelope: unknown,
+      minInclusions: number,
+    ) => {
+      const bundle = await verifyProofEnvelopeInRust({
+        envelope,
+        minInclusions,
+        pinnedSeen,
+        pinnedWitnessed,
+        provisioned,
+        witness,
+      });
+      pinnedSeen = {
+        root: bundle.currentCheckpoint.logRoot,
+        size: bundle.currentCheckpoint.treeSize,
+      };
+      pinnedWitnessed = {
+        root: bundle.witnessedCheckpoint.logRoot,
+        size: bundle.witnessedCheckpoint.treeSize,
+      };
+      return bundle;
+    };
+
+    const createDoc = async () => {
+      const req = await createDocumentRequest({ owner: alice, root });
+      const created = await postJson("/documents", req);
+      expect(isDocumentCreateResponse(created)).toBe(true);
+      await verifyAndAdvance(created.transparencyProof, 2);
+      return withDocumentMutationArtifacts(req, created);
+    };
+
+    const doc1 = await createDoc();
+    const doc2 = await createDoc();
+
+    // Write update 1 to doc1 -> logs genesis document_content_head (prevHash: null).
+    const sync1Req = await createSignedDocumentSyncRequest({
+      created: doc1,
+      owner: alice,
+      root,
+      text: "first revision",
+    });
+    const sync1Res = await postJson(
+      `/documents/${doc1.id}/sync`,
+      sync1Req.request,
+    );
+    expect(isDocumentSyncResponse(sync1Res)).toBe(true);
+    const u1 = sync1Req.request.outgoingUpdates[0];
+    expect(u1).toBeDefined();
+    if (!u1) return;
+    const u1Head = sync1Res.acceptedOutgoingContentHeads?.[u1.id];
+    expect(u1Head).toBeDefined();
+    expect(u1Head?.prevHash).toBeNull();
+    expect(u1Head?.sequence).toBeGreaterThanOrEqual(1);
+    const u1HeaderHash = await computeWriteHeaderHash(u1.writeHeader);
+    const u1Leaf = await prepareCanonicalTransparencyLeaf({
+      committedVersionVectorHash: u1Head?.committedVersionVectorHash ?? "",
+      documentId: doc1.id,
+      leafKind: "document_content_head",
+      organizationId: orgId,
+      prevHash: null,
+      sequence: u1Head?.sequence ?? 1,
+      writeHeaderHash: u1HeaderHash,
+    });
+    const sync1Bundle = await verifyAndAdvance(sync1Res.transparencyProof, 1);
+    expect(sync1Bundle.inclusions.map((i) => i.leafHash)).toContain(
+      u1Leaf.leafHash,
+    );
+
+    // Write update 2 to doc1 -> chains prevHash == u1HeaderHash and advances sequence.
+    const sync2Req = await createSignedDocumentSyncRequest({
+      created: doc1,
+      owner: alice,
+      root,
+      text: "second revision",
+    });
+    const sync2Res = await postJson(
+      `/documents/${doc1.id}/sync`,
+      sync2Req.request,
+    );
+    expect(isDocumentSyncResponse(sync2Res)).toBe(true);
+    const u2 = sync2Req.request.outgoingUpdates[0];
+    expect(u2).toBeDefined();
+    if (!u2) return;
+    const u2Head = sync2Res.acceptedOutgoingContentHeads?.[u2.id];
+    expect(u2Head).toBeDefined();
+    expect(u2Head?.prevHash).toBe(u1HeaderHash);
+    expect(u2Head?.sequence).toBeGreaterThan(u1Head?.sequence ?? 0);
+    expect(u2Head?.committedVersionVectorHash).not.toBe(
+      u1Head?.committedVersionVectorHash,
+    );
+    const u2HeaderHash = await computeWriteHeaderHash(u2.writeHeader);
+    const u2Leaf = await prepareCanonicalTransparencyLeaf({
+      committedVersionVectorHash: u2Head?.committedVersionVectorHash ?? "",
+      documentId: doc1.id,
+      leafKind: "document_content_head",
+      organizationId: orgId,
+      prevHash: u1HeaderHash,
+      sequence: u2Head?.sequence ?? 2,
+      writeHeaderHash: u2HeaderHash,
+    });
+    const sync2Bundle = await verifyAndAdvance(sync2Res.transparencyProof, 1);
+    expect(sync2Bundle.inclusions.map((i) => i.leafHash)).toContain(
+      u2Leaf.leafHash,
+    );
+
+    // Also write update 1 to doc2 for batch pull verification.
+    const doc2SyncReq = await createSignedDocumentSyncRequest({
+      created: doc2,
+      owner: alice,
+      root,
+      text: "sibling revision",
+    });
+    const doc2SyncRes = await postJson(
+      `/documents/${doc2.id}/sync`,
+      doc2SyncReq.request,
+    );
+    expect(isDocumentSyncResponse(doc2SyncRes)).toBe(true);
+    await verifyAndAdvance(doc2SyncRes.transparencyProof, 1);
+
+    // Read-only sync pull on doc1 attaches contentHead on both pulled updates
+    // and proves both document_content_head leaves in transparencyProof.
+    const pullRes = await postJson(`/documents/${doc1.id}/sync`, {
+      contentKeyEpoch: doc1.contentKeyEpoch,
+      expectedLinkSetManifestHash: doc1.manifestHash,
+      expectedTargetHash: doc1.targetHash,
+      localVersionVector: null,
+      outgoingUpdates: [],
+      supportsPullPagination: true,
+    });
+    expect(isDocumentSyncResponse(pullRes)).toBe(true);
+    expect(pullRes.updates).toHaveLength(2);
+    expect(pullRes.updates[0]?.contentHead).toEqual(u1Head);
+    expect(pullRes.updates[1]?.contentHead).toEqual(u2Head);
+    const pullBundle = await verifyAndAdvance(pullRes.transparencyProof, 2);
+    const pullHashes = pullBundle.inclusions.map((i) => i.leafHash);
+    expect(pullHashes).toContain(u1Leaf.leafHash);
+    expect(pullHashes).toContain(u2Leaf.leafHash);
+
+    // Batch pull proves content heads across both documents.
+    const batchReq = {
+      items: [doc1, doc2].map((doc) => ({
+        contentKeyEpoch: doc.contentKeyEpoch,
+        documentId: doc.id,
+        expectedLinkSetManifestHash: doc.manifestHash,
+        expectedTargetHash: doc.targetHash,
+        localVersionVector: null,
+        supportsPullPagination: true as const,
+      })),
+    };
+    const batchRes = await postJson("/documents/pulls/query", batchReq);
+    expect(isQueryDocumentPullsResponse(batchRes)).toBe(true);
+    const batchBundle = await verifyAndAdvance(batchRes.transparencyProof, 3);
+    expect(batchBundle.inclusions.map((i) => i.leafHash)).toContain(
+      u1Leaf.leafHash,
+    );
+    expect(batchBundle.inclusions.map((i) => i.leafHash)).toContain(
+      u2Leaf.leafHash,
+    );
+
+    // Dropping doc2's content-head leaf while keeping pending/corrupted state
+    // leaves doc1 verifiable.
+    await deleteLoggedContentHead(
+      provisioned.logId,
+      `content:${orgId}:${doc2.id}`,
+    );
+    const afterDrop = await postJson("/documents/pulls/query", batchReq);
+    expect(isQueryDocumentPullsResponse(afterDrop)).toBe(true);
+    const item1 = afterDrop.results.find(
+      (entry: { documentId: string }) => entry.documentId === doc1.id,
+    );
+    expect("sync" in item1).toBe(true);
+    expect(item1.sync.updates[0]?.contentHead).toEqual(u1Head);
+    expect(DOCUMENT_SYNC_ERROR_CODES.conflict).toBe("document_sync_conflict");
+  });
+});

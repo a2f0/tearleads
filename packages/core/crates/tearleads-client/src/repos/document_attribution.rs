@@ -191,7 +191,8 @@ pub fn record_document_verified_attribution_with_baseline<S: StoragePort + ?Size
         Ok(plan
             .insert_rows
             .len()
-            .saturating_add(plan.backfill_server_created_at.len()))
+            .saturating_add(plan.backfill_server_created_at.len())
+            .saturating_add(plan.backfill_transparency_coords.len()))
     })
 }
 
@@ -247,6 +248,32 @@ fn apply_attribution_plan<S: StoragePort + ?Sized>(
                SET server_created_at = ?1
                WHERE app_kind = ?2 AND local_id = ?3 AND peer_id = ?4 AND start_counter = ?5
                  AND server_created_at = ''"#,
+            &upd_batch,
+        )?;
+    }
+    if !plan.backfill_transparency_coords.is_empty() {
+        let upd_batch: Vec<Vec<SqlValue>> = plan
+            .backfill_transparency_coords
+            .iter()
+            .map(|(peer_id, start_counter, coords)| {
+                vec![
+                    opt_text_bind(coords.log_id.as_deref()),
+                    opt_i64_bind(coords.tree_size),
+                    opt_i64_bind(coords.leaf_index),
+                    SqlValue::Text(app_kind.to_owned()),
+                    SqlValue::Text(local_id.to_owned()),
+                    SqlValue::Text(peer_id.clone()),
+                    SqlValue::Integer(i64::from(*start_counter)),
+                ]
+            })
+            .collect();
+        let _ = tx.exec_many(
+            r#"UPDATE "document_verified_attribution"
+               SET transparency_log_id = ?1,
+                   transparency_tree_size = ?2,
+                   transparency_leaf_index = ?3
+               WHERE app_kind = ?4 AND local_id = ?5 AND peer_id = ?6 AND start_counter = ?7
+                 AND (transparency_log_id IS NULL OR transparency_tree_size IS NULL OR transparency_leaf_index IS NULL)"#,
             &upd_batch,
         )?;
     }

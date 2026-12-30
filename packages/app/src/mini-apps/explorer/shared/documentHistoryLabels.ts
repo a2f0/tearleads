@@ -71,6 +71,29 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
   documentHistoryUploadedBy: "Uploaded by",
   documentHistoryUnavailable:
     "This document has no history on this device yet.",
+  documentHistoryProvenanceClearAction: "Dismiss",
+  documentHistoryProvenanceContributorsLabel: "Verified contributors",
+  documentHistoryProvenanceEmbeddedNotice:
+    "Verified against embedded trust manifest (not externally pinned).",
+  documentHistoryProvenanceExportAction: "Export .tlproof",
+  documentHistoryProvenanceExported: (fileName: string) =>
+    `Exported and self-verified ${fileName}.`,
+  documentHistoryProvenanceExporting: "Exporting witnessed .tlproof...",
+  documentHistoryProvenanceLogsLabel: "Witnessed transparency logs",
+  documentHistoryProvenancePinnedNotice:
+    "Verified against pinned trust manifest.",
+  documentHistoryProvenanceSummary: (
+    updates: number,
+    leaves: number,
+    peers: number,
+  ) =>
+    `${updates} update(s), ${leaves} witnessed leaf(s), ${peers} replayed peer(s).`,
+  documentHistoryProvenanceUpdatesLabel: "Witnessed upper bounds",
+  documentHistoryProvenanceVerified: (fileName: string) =>
+    `Verified ${fileName} offline.`,
+  documentHistoryProvenanceVerifyAction: "Verify .tlproof",
+  documentHistoryProvenanceVerifying: (fileName: string) =>
+    `Verifying ${fileName} offline...`,
   documentHistoryVerifyAction: "Verify history",
   documentHistoryVerifyAgainAction: "Check again",
   /** Null before the first page of uploads is read. */

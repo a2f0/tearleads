@@ -319,7 +319,13 @@ fn parse_log_proof_bundle_value(value: &CanonicalJson<'_>) -> KeyingResult<LogPr
 /// `signature_mismatch`.
 pub fn parse_transparency_proof_envelope(json: &str) -> KeyingResult<TransparencyProofEnvelope> {
     let value = parse_canonical_json_within(json, MAX_ENVELOPE_JSON_VALUES)?;
-    let rec = expect_exact_object(&value, &ENVELOPE_KEYS, ENVELOPE_LABEL)?;
+    parse_transparency_proof_envelope_value(&value)
+}
+
+pub(crate) fn parse_transparency_proof_envelope_value(
+    value: &CanonicalJson<'_>,
+) -> KeyingResult<TransparencyProofEnvelope> {
+    let rec = expect_exact_object(value, &ENVELOPE_KEYS, ENVELOPE_LABEL)?;
     let Some(CanonicalJson::Array(items)) = rec.get("logs") else {
         return refuse(
             KeyingVerificationCode::InvalidShape,
@@ -337,4 +343,66 @@ pub fn parse_transparency_proof_envelope(json: &str) -> KeyingResult<Transparenc
         logs.push(parse_log_proof_bundle_value(item)?);
     }
     Ok(TransparencyProofEnvelope { logs })
+}
+
+fn draft_hash_array(hashes: &[String]) -> Draft<'_> {
+    Draft::Array(hashes.iter().map(|h| h.as_str().into()).collect())
+}
+
+pub(crate) fn draft_transparency_proof_envelope(
+    envelope: &TransparencyProofEnvelope,
+) -> KeyingResult<Draft<'_>> {
+    if envelope.logs.len() > MAX_ENVELOPE_LOGS {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "transparency proof envelope.logs exceeds maximum log count of 64",
+        );
+    }
+    let mut logs = Vec::with_capacity(envelope.logs.len());
+    for bundle in &envelope.logs {
+        let mut inclusions = Vec::with_capacity(bundle.inclusions.len());
+        for entry in &bundle.inclusions {
+            inclusions.push(Draft::object([
+                ("auditPath", draft_hash_array(&entry.audit_path)),
+                ("leafHash", entry.leaf_hash.as_str().into()),
+                ("leafIndex", safe_u64_to_f64(entry.leaf_index).into()),
+            ]));
+        }
+        logs.push(Draft::object([
+            (
+                "clientConsistencyProof",
+                draft_hash_array(&bundle.client_consistency_proof),
+            ),
+            (
+                "clientWitnessConsistencyProof",
+                draft_hash_array(&bundle.client_witness_consistency_proof),
+            ),
+            (
+                "currentCheckpoint",
+                bundle.current_checkpoint.draft_signed()?,
+            ),
+            ("inclusions", Draft::Array(inclusions)),
+            ("logId", bundle.log_id.as_str().into()),
+            (
+                "witnessConsistencyProof",
+                draft_hash_array(&bundle.witness_consistency_proof),
+            ),
+            (
+                "witnessedCheckpoint",
+                bundle.witnessed_checkpoint.draft_signed()?,
+            ),
+        ]));
+    }
+    Ok(Draft::object([("logs", Draft::Array(logs))]))
+}
+
+/// Encodes `envelope` as canonical JSON.
+///
+/// # Errors
+///
+/// Refuses if any checkpoint or field fails canonical validation.
+pub fn encode_transparency_proof_envelope_json(
+    envelope: &TransparencyProofEnvelope,
+) -> KeyingResult<String> {
+    canonical_text(draft_transparency_proof_envelope(envelope)?)
 }

@@ -132,6 +132,25 @@ fn container_mutation_decoder_preserves_revoke_verify_and_recover_fields() {
             if document_id == "d-1"
     ));
 
+    let export_prov = decode_remote_container_mutation_request(
+        &cm_req(
+            RemoteContainerMutationOperation::ExportDocumentProvenance,
+            |r| {
+                r.document_id = Some("d-2".to_owned());
+                r.trust_manifest_json = Some("{\"version\":1}".to_owned());
+            },
+        ),
+        None,
+    )
+    .unwrap();
+    assert!(matches!(
+        export_prov,
+        DecodedRemoteContainerMutation::ExportDocumentProvenance {
+            ref document_id,
+            ref trust_manifest_json,
+        } if document_id == "d-2" && trust_manifest_json.as_deref() == Some("{\"version\":1}")
+    ));
+
     let recover = decode_remote_container_mutation_request(
         &cm_req(
             RemoteContainerMutationOperation::RecoverDetachedAttachments,

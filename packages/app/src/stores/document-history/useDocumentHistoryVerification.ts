@@ -26,11 +26,17 @@ import {
   IDLE_DOCUMENT_HISTORY_VERIFICATION,
   transitionDocumentHistoryVerification,
 } from "./documentHistoryVerificationMachine";
+import {
+  type DocumentProvenanceBundleControls,
+  useDocumentProvenanceBundle,
+} from "./useDocumentProvenanceBundle";
 
 export interface DocumentHistoryVerificationControls {
   readonly state: DocumentHistoryVerificationState;
   /** Check the capture against the signed uploads the server holds. */
   readonly verify: () => void;
+  /** Optional `.tlproof` v1 export and offline verification controls. */
+  readonly provenance?: DocumentProvenanceBundleControls | undefined;
 }
 
 function mapEngineVerifyErrorToUnavailable(
@@ -278,6 +284,12 @@ export function useDocumentHistoryVerification(
   const engineClient = useIdentityEngineClient();
   const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const { beginRun, send, state } = useVerificationMachine();
+  const provenance = useDocumentProvenanceBundle({
+    apiBaseUrl,
+    engineClient,
+    localId,
+    tearleads,
+  });
 
   useEffect(
     () => () => send({ type: "capture-changed" }),
@@ -327,5 +339,5 @@ export function useDocumentHistoryVerification(
     tearleads,
   ]);
 
-  return { state, verify };
+  return { provenance, state, verify };
 }

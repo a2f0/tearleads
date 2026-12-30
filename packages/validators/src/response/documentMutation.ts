@@ -5,6 +5,7 @@ import {
   loosePlainObject,
   nonEmptyArraySchema,
   nonEmptyStringSchema,
+  plainRecordSchema,
   positiveIntegerSchema,
   sha256HexStringSchema,
 } from "../schema";
@@ -16,6 +17,7 @@ import {
 import { ContainerKeyingPathResponseSchema } from "./container";
 import {
   commitLsnResponseShape,
+  DocumentContentHeadResponseSchema,
   type DocumentContentKeyBundleResponse,
   DocumentContentKeyBundleResponseSchema,
   type DocumentKekTargetsResponse,
@@ -27,6 +29,8 @@ import { ProjectionPolicyEvidenceResponseSchema } from "./projectionPolicyEviden
 import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 export {
+  type DocumentContentHeadResponse,
+  DocumentContentHeadResponseSchema,
   type DocumentContentKeyBundleResponse,
   DocumentContentKeyBundleResponseSchema,
   type DocumentContentKeyTargetEnvelopeResponse,
@@ -52,6 +56,13 @@ export {
  * them.
  */
 export const DocumentCreateSeedResponseSchema = loosePlainObject({
+  acceptedOutgoingContentHeads: plainRecordSchema(
+    DocumentContentHeadResponseSchema,
+    {
+      maxProperties: 1,
+      nonEmptyKeys: true,
+    },
+  ).optional(),
   acceptedOutgoingUpdateIds: arraySchema(nonEmptyStringSchema, 1),
   ...commitLsnResponseShape,
 });

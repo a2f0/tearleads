@@ -72,16 +72,16 @@ pub(in crate::sync) enum DekRecoveryNeed {
     },
 }
 
-pub(in crate::sync) struct CurrentProjectionDek<'a> {
-    pub(in crate::sync) bundle: &'a Value,
-    pub(in crate::sync) epoch: u32,
-    pub(in crate::sync) commitment: &'a str,
-    pub(in crate::sync) dek: Option<Zeroizing<[u8; 32]>>,
+pub(crate) struct CurrentProjectionDek<'a> {
+    pub(crate) bundle: &'a Value,
+    pub(crate) epoch: u32,
+    pub(crate) commitment: &'a str,
+    pub(crate) dek: Option<Zeroizing<[u8; 32]>>,
 }
 
 /// Collects container KEKs (when `recollect` is set) and attempts to unwrap
 /// the current document DEK from a verified projection's `contentKeyBundle`.
-pub(in crate::sync) fn unwrap_current_projection_dek<'a, P: StepPorts>(
+pub(crate) fn unwrap_current_projection_dek<'a, P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     document_id: &str,
     doc_projection: &'a Value,

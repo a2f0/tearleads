@@ -284,6 +284,32 @@ fn baseline_blocks_pre_ledger_overlap_and_backfills_blank_server_created_at() {
     );
     let s1 = apply_reduction_plan_in_memory(&s0, &p1);
     assert_eq!(s1[0].server_created_at, "2026-04-10T00:00:01.000Z");
+
+    // Missing transparency inclusion coordinates are backfilled once observed
+    // for the same update_id, without overwriting already-verified coordinates.
+    let mut with_coords = direct_update("u-push", "alice", "dev-a", vec![("20", 0, 4)]);
+    let coords = TransparencyProofCoords {
+        log_id: Some("transparency.tearleads.com/v1/local".to_owned()),
+        tree_size: Some(12),
+        leaf_index: Some(7),
+    };
+    with_coords.transparency = coords.clone();
+    let p2 = reduce_verified_attribution_spans(&s1, &[with_coords]);
+    assert_eq!(
+        p2.backfill_transparency_coords,
+        vec![("20".to_owned(), 0, coords.clone())]
+    );
+    let s2 = apply_reduction_plan_in_memory(&s1, &p2);
+    assert_eq!(s2[0].transparency, coords);
+
+    let mut second_coords = direct_update("u-push", "bob", "dev-b", vec![("20", 0, 4)]);
+    second_coords.transparency = TransparencyProofCoords {
+        log_id: Some("transparency.tearleads.com/v1/other".to_owned()),
+        tree_size: Some(99),
+        leaf_index: Some(42),
+    };
+    let p3 = reduce_verified_attribution_spans(&s2, &[second_coords]);
+    assert!(p3.is_empty());
 }
 
 #[test]

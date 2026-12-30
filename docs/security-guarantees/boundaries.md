@@ -11,7 +11,7 @@ Part of the [security guarantees](../security-guarantees.md).
 | **First-contact identity trust** | Exact durable full-bundle pins (`self`/`link`), signed `identityBundleFingerprint` in `projectionRoot`, anchored `Members` vouching chains | Observed first-sight pins for signers; careless or malicious vouching admins; a restored backup, which adds identities only as `observed` pins, but whose [waiting work](../backup-and-restore.md#restore-a-backup) the device signs and sends (a password keeps out changes by anybody who does not know it, but shows only that the writer of the file knew it) |
 | **Projection rows** | Derived targets recomputed from signed manifests and verified principal policies | Clients that trust projection rows directly remain outside the guarantee |
 | **Principal shrink atomicity** | Client authors complete container batch; API compares signed `grantRoot` union and rejects incomplete batches atomically | Removed members retain already-learned historical keys |
-| **Transparency proofs** | RFC 6962 inclusion/consistency proofs, canonical `v1` leaves, lineage checks, C2SP checkpoints, witness quorum/freshness, and trust-manifest routing in `tearleads-core`, required end-to-end `root_identity_pop` registration, serving, and fail-closed client verification before pinning, plus Gate 2 API log publication, sequencing, witnessing, and write hooks (Gate 3 online log-inclusion proof enforcement across sync/auth reads in progress) | Online sync/auth reads do not enforce log-inclusion proofs across all routes yet; cold clients need a pinned checkpoint, witness, or gossip peer |
+| **Transparency proofs** | RFC 6962 inclusion/consistency proofs, canonical `v1` leaves (including `document_content_head`), C2SP checkpoints, witness quorum/freshness, trust-manifest routing, `root_identity_pop` end-to-end verification, Gate 2 API log publication/witnessing, and strict-witnessed offline `.tlproof` v1 export/verification (`#4643`) | Full online non-identity sync/auth proof enforcement remains in progress (`#3771` Gate 3); external C2SP witnesses use classical Ed25519; cold clients need a pinned checkpoint, witness, or gossip peer |
 | **Availability** | Fail-closed refusal, peer-ownership checks, 3-lifetime Loro failure ledger, DEK/KEK wrap backstops | Server withholding/omission, browser shared-process tab crashes, malicious authorized writers signing undecryptable artifacts |
 
 ### No Universal Compromised-Server Detection
@@ -219,15 +219,15 @@ can tell. Otherwise it stays, and the user sees which folder was left out.
 
 ### Transparency Requires A Pinned View Or Witnessing
 
-The shared verifier currently provides RFC 6962 inclusion-proof,
-consistency-proof, canonical `v1` leaf, lineage-validation, `root_identity_pop`,
-C2SP signed checkpoint, witness cosignature quorum/freshness, bounded
-unwitnessed queue, and versioned trust-manifest primitives in `tearleads-core`,
-and the API implements the Gate 2 transparency-log schema, read/proof/monitor
-routes, sequencer, checkpoint signing, external C2SP witnessing,
-`root_identity_pop` registration/readback, and business-route pending-leaf
-writers; Gate 3 client persistence and enforcement remain pending. Even once
-shipped,
+The shared verifier provides RFC 6962 inclusion/consistency proofs, canonical
+`v1` leaves (including `document_content_head`), lineage validation,
+`root_identity_pop`, C2SP signed checkpoints, witness cosignature
+quorum/freshness, bounded unwitnessed queues, versioned trust-manifest routing,
+and strict-witnessed offline `.tlproof` v1 export/verification in Rust
+(`tearleads-core` and `tearleads-engine`), and the API runs the Gate 2
+transparency-log pipeline, witnessing cron, and write hooks; full Gate 3 online
+non-identity client proof enforcement across sync/auth reads remains in
+progress. Even once shipped,
 Merkle proofs prove that a returned leaf is in a logged view and that a newer
 view extends a prior pinned checkpoint; they do not, by themselves, prevent
 withholding or first-contact split views without a prior checkpoint, witness

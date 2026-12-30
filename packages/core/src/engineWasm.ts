@@ -51,6 +51,8 @@ export type {
   EngineInspectRowHistoryResult,
   EngineRowCellChange,
   EngineRowHistoryEntry,
+  EngineVerifyProvenanceBundleInput,
+  EngineVerifyProvenanceBundleResult,
 } from "./engineDocumentOplogTypes";
 export type {
   EngineItemSyncState,

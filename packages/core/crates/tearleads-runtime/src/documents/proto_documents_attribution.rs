@@ -20,6 +20,9 @@ use tearleads_engine::editing::{
     DOCUMENTS_APP_KIND, DocumentAttributionInterval, summarize_document_contributors,
     writer_by_peer_id,
 };
+use tearleads_engine::provenance::{
+    verify_provenance_bundle_offline, verify_provenance_report_to_json,
+};
 use tearleads_engine::sync::document_attribution::{
     read_attribution_baseline_spans, read_document_attribution_ledger,
 };
@@ -27,7 +30,8 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::peer_claim::format_own_device_label;
 use tearleads_proto::engine::v1::{
     DocumentBlameContributor, DocumentVerifiedAttributionSpan, ListDocumentAttributionRequest,
-    ListDocumentAttributionResponse, PeerWriterAttribution,
+    ListDocumentAttributionResponse, PeerWriterAttribution, VerifyProvenanceBundleRequest,
+    VerifyProvenanceBundleResponse,
 };
 
 use crate::blobs::proto_provenance::{
@@ -353,4 +357,23 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
         link_events,
         attachment_events,
     })
+}
+
+/// Offline `.tlproof` v1 cryptographic & strict-witnessed verification RPC.
+pub(crate) fn handle_verify_provenance_bundle(
+    request: &VerifyProvenanceBundleRequest,
+) -> Result<VerifyProvenanceBundleResponse, EngineProtoError> {
+    let bundle_json = require_non_empty(&request.bundle_json, "bundleJson")?;
+    let trust_manifest_json =
+        validate_opt_non_empty(request.trust_manifest_json.as_deref(), "trustManifestJson")?;
+    let report = verify_provenance_bundle_offline(
+        bundle_json,
+        trust_manifest_json,
+        request.now_unix_seconds,
+        request.allow_expired_freshness,
+    )
+    .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::sync_err(err)))?;
+    let report_json = serde_json::to_string(&verify_provenance_report_to_json(&report))
+        .map_err(|err| EngineProtoError::from_cmd_err(("encode_error", err.to_string())))?;
+    Ok(VerifyProvenanceBundleResponse { report_json })
 }

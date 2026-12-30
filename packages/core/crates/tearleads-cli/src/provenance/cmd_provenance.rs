@@ -1,0 +1,336 @@
+//! `tearleads provenance export` and offline `tearleads provenance verify`
+//! commands for strict-witnessed `.tlproof` v1 bundles (`#4643` Phase 5).
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+use serde_json::Value;
+use tearleads_client::ports::RngPort;
+use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::crdt::derive_peer_id;
+use tearleads_engine::provenance::{
+    ExportDocumentProvenanceParams, VerifiedProvenanceBundleReport,
+    verify_provenance_bundle_offline, verify_provenance_report_to_json,
+};
+use tearleads_host::keychain::KeychainBackend;
+
+use super::cmd_history::ensure_history_doc_target;
+use crate::args::{GlobalOptions, ProvenanceCommand};
+use crate::error::CliError;
+use crate::io_ctx::{
+    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, resolve_api_origin,
+    resolve_credential, with_authenticated_session,
+};
+use crate::online_sync_keys::CliSyncSession;
+use crate::online_sync_orgs::{
+    fetch_organization_memberships, select_target_organizations,
+    sync_principal_and_unwrap_with_refusals,
+};
+use crate::trace::Tracer;
+
+/// Executes `tearleads provenance <subcommand>`.
+///
+/// # Errors
+/// Returns [`CliError`] on file I/O, lookup, network, crypto, witnessing, or
+/// offline `.tlproof` verification refusal.
+pub(crate) fn run_provenance<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+    env: &mut CliEnv<K, F>,
+    global: &GlobalOptions,
+    sub: &ProvenanceCommand,
+    tracer: &Tracer,
+    io: &mut I,
+) -> Result<(), CliError> {
+    match sub {
+        ProvenanceCommand::Verify {
+            bundle,
+            trust_manifest,
+            json,
+        } => run_provenance_verify(bundle, trust_manifest.as_deref(), *json, io),
+        ProvenanceCommand::Export {
+            target,
+            output,
+            trust_manifest,
+            force,
+            json,
+        } => run_provenance_export(
+            env,
+            global,
+            &ProvenanceExportArgs {
+                target,
+                output_path: output,
+                trust_manifest_path: trust_manifest.as_deref(),
+                force: *force,
+                json_out: *json,
+            },
+            tracer,
+            io,
+        ),
+    }
+}
+
+struct ProvenanceExportArgs<'a> {
+    target: &'a str,
+    output_path: &'a Path,
+    trust_manifest_path: Option<&'a Path>,
+    force: bool,
+    json_out: bool,
+}
+
+fn read_utf8_file(path: &Path, label: &str) -> Result<String, CliError> {
+    fs::read_to_string(path).map_err(|err| {
+        CliError::Runtime(format!(
+            "failed to read {label} '{}': {err}",
+            path.display()
+        ))
+    })
+}
+
+fn write_bundle_file(path: &Path, contents: &str, force: bool) -> Result<(), CliError> {
+    let mut opts = OpenOptions::new();
+    opts.write(true);
+    if force {
+        opts.create(true).truncate(true);
+    } else {
+        opts.create_new(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::AlreadyExists {
+            CliError::Runtime(format!(
+                "refusing to overwrite existing file '{}' (pass --force to overwrite)",
+                path.display()
+            ))
+        } else {
+            CliError::Runtime(format!(
+                "failed to write provenance bundle '{}': {err}",
+                path.display()
+            ))
+        }
+    })?;
+    file.write_all(contents.as_bytes()).map_err(|err| {
+        CliError::Runtime(format!(
+            "failed to write provenance bundle '{}': {err}",
+            path.display()
+        ))
+    })
+}
+
+/// 100% offline verification — touches zero keychain, SQLite store, or network.
+fn run_provenance_verify<I: CliIo>(
+    bundle_path: &Path,
+    trust_manifest_path: Option<&Path>,
+    json_out: bool,
+    io: &mut I,
+) -> Result<(), CliError> {
+    let bundle_json = read_utf8_file(bundle_path, "provenance bundle")?;
+    let trust_manifest_json = trust_manifest_path
+        .map(|p| read_utf8_file(p, "trust manifest"))
+        .transpose()?;
+    let report =
+        verify_provenance_bundle_offline(&bundle_json, trust_manifest_json.as_deref(), None, true)?;
+    emit_verified_report(&report, json_out, io)
+}
+
+fn run_provenance_export<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+    env: &mut CliEnv<K, F>,
+    global: &GlobalOptions,
+    args: &ProvenanceExportArgs<'_>,
+    tracer: &Tracer,
+    io: &mut I,
+) -> Result<(), CliError> {
+    let ProvenanceExportArgs {
+        target,
+        output_path,
+        trust_manifest_path,
+        force,
+        json_out,
+    } = *args;
+    if !force && output_path.exists() {
+        return Err(CliError::Runtime(format!(
+            "refusing to overwrite existing file '{}' (pass --force to overwrite)",
+            output_path.display()
+        )));
+    }
+    let trust_manifest_json = trust_manifest_path
+        .map(|p| read_utf8_file(p, "trust manifest"))
+        .transpose()?;
+    let cred = resolve_credential(env, global, io)?;
+    let api_origin = resolve_api_origin(env, global).to_owned();
+    let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
+    let now_iso = env.clock.now_iso();
+    let mut store = open_sync_account_store(env, global, &cred)?;
+
+    let res = with_authenticated_session(
+        env,
+        &api_origin,
+        &cred.derived,
+        expected_uid.as_deref(),
+        tracer,
+        io,
+        |client, auth, rng| {
+            let (_local_id, document_id) = ensure_history_doc_target(
+                &mut store,
+                client,
+                rng,
+                (
+                    global,
+                    &cred.derived,
+                    &auth.session.user_id,
+                    target,
+                    &now_iso,
+                ),
+                tracer,
+            )?;
+            let mut peer_seed = [0_u8; 32];
+            rng.fill_bytes(&mut peer_seed)
+                .map_err(|e| CliError::Runtime(e.to_string()))?;
+            let own_peer_id = derive_peer_id(&peer_seed);
+            let crypto = PureRustBulkCrypto;
+            let mut session = tracer.span("sync device chain", || {
+                CliSyncSession::bootstrap(
+                    store.db_mut(),
+                    client,
+                    &crypto,
+                    &cred.derived,
+                    &auth.session.user_id,
+                    "",
+                    own_peer_id,
+                    &now_iso,
+                )
+            })?;
+            let selected = tracer.span("read memberships", || {
+                let memberships = fetch_organization_memberships(client)?;
+                select_target_organizations(&memberships, global.org.as_deref())
+            })?;
+            tracer.span("sync principal policies", || {
+                for membership in &selected.selected {
+                    sync_principal_and_unwrap_with_refusals(
+                        &mut session,
+                        store.db_mut(),
+                        client,
+                        &membership.organization_id,
+                        "organization",
+                        &membership.organization_id,
+                        &now_iso,
+                        None,
+                    )?;
+                }
+                Ok::<(), CliError>(())
+            })?;
+            let exported = tracer.span("export provenance bundle", || {
+                session.executor.export_document_provenance(
+                    store.db_mut(),
+                    client,
+                    &crypto,
+                    rng,
+                    &mut session.held_citations,
+                    ExportDocumentProvenanceParams {
+                        document_id: &document_id,
+                        trust_manifest_json: trust_manifest_json.as_deref(),
+                        now_iso: &now_iso,
+                    },
+                )
+            })?;
+            Ok((document_id, exported))
+        },
+    );
+    store.close_now();
+    let (document_id, exported) = res?;
+    let bundle_json = exported
+        .get("bundleJson")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CliError::Runtime("export result missing bundleJson".to_owned()))?;
+    write_bundle_file(output_path, bundle_json, force)?;
+    if json_out {
+        let out = serde_json::json!({
+            "status": "exported",
+            "documentId": document_id,
+            "outputPath": output_path.display().to_string(),
+            "byteLength": bundle_json.len(),
+            "report": exported.get("report").cloned().unwrap_or(Value::Null),
+        });
+        let encoded = serde_json::to_string_pretty(&out)
+            .map_err(|e| CliError::Runtime(format!("failed to serialize export summary: {e}")))?;
+        io.write_stdout_line(&encoded)?;
+    } else {
+        io.write_stdout_line(&printable(&format!(
+            "exported      {} ({} bytes)",
+            output_path.display(),
+            bundle_json.len()
+        )))?;
+        io.write_stdout_line(&printable(&format!("document_id   {document_id}")))?;
+    }
+    Ok(())
+}
+
+fn emit_verified_report<I: CliIo>(
+    report: &VerifiedProvenanceBundleReport,
+    json_out: bool,
+    io: &mut I,
+) -> Result<(), CliError> {
+    if json_out {
+        let val = verify_provenance_report_to_json(report);
+        let encoded = serde_json::to_string_pretty(&val).map_err(|e| {
+            CliError::Runtime(format!("failed to serialize provenance report: {e}"))
+        })?;
+        io.write_stdout_line(&encoded)?;
+        return Ok(());
+    }
+    let trust_source = if report.used_embedded_trust_manifest {
+        "embedded (unpinned — pass --trust-manifest for external anchor)"
+    } else {
+        "pinned (--trust-manifest)"
+    };
+    let mut lines = vec![
+        "status           verified".to_owned(),
+        format!("document_id      {}", report.document_id),
+        format!("organization_id  {}", report.organization_id),
+        format!("api_origin       {}", report.api_origin),
+        format!("exported_at      {}", report.exported_at),
+        format!("trust_manifest   {trust_source}"),
+        format!("verified_leaves  {}", report.verified_leaf_count),
+        format!(
+            "replayed_loro    {} peer(s), {} op(s)",
+            report.replayed_peer_count, report.replayed_op_count
+        ),
+    ];
+    for log in &report.logs {
+        lines.push(format!(
+            "log              {}  tree_size={}  quorum={}/{}  witnessed_ts={}",
+            log.log_id,
+            log.witnessed_tree_size,
+            log.verified_witness_ids.len(),
+            log.required_witnesses,
+            log.quorum_timestamp_unix_seconds
+        ));
+    }
+    lines.push(format!("updates ({}):", report.updates.len()));
+    for u in &report.updates {
+        lines.push(format!(
+            "  seq={}  {}  writer={}  epoch={}  leaf={}  witnessed_upper_bound={}",
+            u.sequence,
+            u.update_id,
+            u.writer_user_id,
+            u.content_key_epoch,
+            u.transparency_leaf_index,
+            u.witnessed_upper_bound_unix_seconds
+        ));
+    }
+    lines.push(format!("contributors ({}):", report.contributors.len()));
+    for c in &report.contributors {
+        let fp_short: String = c.writer_key_fingerprint.chars().take(12).collect();
+        lines.push(format!(
+            "  {} ({fp_short})  spans={}  ops={}",
+            c.writer_user_id, c.span_count, c.op_count
+        ));
+    }
+    for line in lines {
+        io.write_stdout_line(&printable(&line))?;
+    }
+    Ok(())
+}

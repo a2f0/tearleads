@@ -188,8 +188,10 @@ the late signer still had membership at the head it cites, is accepted: that
 is the documented residual a revoked ancestor member keeps until the next
 legitimate event on the descendant. A device that accepts such a head holds a
 branch the model does not track, so it takes no further step. Detecting that
-split view requires transparency witnessing, not a refusal rule; the system
-does not yet ship live witnessing
+split view requires transparency witnessing, not a refusal rule; Gate 2 server
+witnessing, `document_content_head` logging, and strict-witnessed offline
+`.tlproof` v1 verification have landed, while full online non-identity client
+proof enforcement across sync/auth reads remains in progress
 ([#3771](https://github.com/a2f0/tearleads/issues/3771),
 [transparency architecture ADR](../../../docs/keying-design/transparency-adr.md)).
 Signatures,

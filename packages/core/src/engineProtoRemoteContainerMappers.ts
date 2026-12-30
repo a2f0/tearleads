@@ -15,32 +15,38 @@ type ContainerMutationReqInit = ProtoInit<
   typeof RemoteContainerMutationRequestSchema
 >;
 
-export function buildRemoteContainerMutationRequest(
-  input: EngineRemoteContainerMutationInput,
-) {
-  return runRemoteWorkflowBuilder<
-    ContainerMutationReqInit,
-    EngineRemoteContainerMutationInput
-  >(input, {}, (target, payload, secrets) => {
-    if (payload.operation === "verifyDocumentHistory") {
+function applyReadOrRecoveryOperation(
+  target: ContainerMutationReqInit,
+  payload: Exclude<
+    EngineRemoteContainerMutationInput,
+    { readonly operation: "revoke" | "share" }
+  >,
+): void {
+  switch (payload.operation) {
+    case "verifyDocumentHistory":
       target.operation =
         RemoteContainerMutationOperation.VERIFY_DOCUMENT_HISTORY;
       target.documentId = payload.documentId;
       target.localId = payload.localId;
       if (payload.appKind != null) target.appKind = payload.appKind;
       return;
-    }
-    if (payload.operation === "readFolderAccess") {
+    case "readFolderAccess":
       target.operation = RemoteContainerMutationOperation.READ_FOLDER_ACCESS;
       target.containerId = payload.containerId;
       return;
-    }
-    if (payload.operation === "readDocumentAccess") {
+    case "readDocumentAccess":
       target.operation = RemoteContainerMutationOperation.READ_DOCUMENT_ACCESS;
       target.documentId = payload.documentId;
       return;
-    }
-    if (payload.operation === "recoverDetachedAttachments") {
+    case "exportDocumentProvenance":
+      target.operation =
+        RemoteContainerMutationOperation.EXPORT_DOCUMENT_PROVENANCE;
+      target.documentId = payload.documentId;
+      if (payload.trustManifestJson != null) {
+        target.trustManifestJson = payload.trustManifestJson;
+      }
+      return;
+    case "recoverDetachedAttachments":
       target.operation =
         RemoteContainerMutationOperation.RECOVER_DETACHED_ATTACHMENTS;
       target.attachments = payload.attachments.map((att) => ({
@@ -57,8 +63,23 @@ export function buildRemoteContainerMutationRequest(
       target.documentId = payload.documentId;
       target.localId = payload.localId;
       return;
+    default:
+      assertNeverOperation("remoteContainerMutation operation", payload);
+  }
+}
+
+export function buildRemoteContainerMutationRequest(
+  input: EngineRemoteContainerMutationInput,
+) {
+  return runRemoteWorkflowBuilder<
+    ContainerMutationReqInit,
+    EngineRemoteContainerMutationInput
+  >(input, {}, (target, payload, secrets) => {
+    if (payload.operation === "share" || payload.operation === "revoke") {
+      applyFolderAccess(target, payload, secrets);
+      return;
     }
-    applyFolderAccess(target, payload, secrets);
+    applyReadOrRecoveryOperation(target, payload);
   });
 }
 

@@ -39,6 +39,11 @@ import {
   syncDocument,
 } from "../../services/documents/documentMutations";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import {
+  type CanonicalTransparencyLeaf,
+  enrichDocumentCreateWithContentHeads,
+  enrichDocumentSyncWithContentHeads,
+} from "../../services/transparency/contentHeadLeaves";
 import { resolveContainerManifestTransparencyProof } from "../../services/transparency/objectProofAttachment";
 import { TransparencyProofServiceError } from "../../services/transparency/proofAttachment";
 import { isCanonicalLowercaseUuid } from "../../utils/postgresSql";
@@ -87,6 +92,7 @@ async function attachDocumentManifestMutationProof<
       readonly manifestHead: { readonly manifestHash: string };
     };
   }[];
+  readonly extraLeaves?: readonly CanonicalTransparencyLeaf[] | undefined;
   readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
   readonly response: TResponse;
   readonly runtime: ApiServiceRuntime;
@@ -102,6 +108,7 @@ async function attachDocumentManifestMutationProof<
           documentId: input.response.id,
         },
       ],
+      extraLeaves: input.extraLeaves,
       manifestHashes: input.containerRekeys.map(
         (rekey) => rekey.response.manifestHead.manifestHash,
       ),
@@ -156,8 +163,6 @@ async function respondWithDocumentCreate(
       origin,
       publish: input.publish,
     });
-    // A seeded create stands in for the first sync, so it carries that sync's
-    // update hint; peers learn of the new document from it.
     if (insertedUpdateIds.length > 0) {
       await publishDocumentUpdateCreatedEvent({
         containerIds: linkedContainerIds,
@@ -168,11 +173,14 @@ async function respondWithDocumentCreate(
         updateIds: insertedUpdateIds,
       });
     }
+    const { leaves, response: enriched } =
+      await enrichDocumentCreateWithContentHeads(input.runtime, response);
     return c.json<DocumentCreateResponse>(
       await attachDocumentManifestMutationProof({
         containerRekeys,
+        extraLeaves: leaves,
         knownCheckpoints: input.knownCheckpoints,
-        response,
+        response: enriched,
         runtime: input.runtime,
       }),
     );
@@ -310,12 +318,7 @@ async function respondWithDocumentSync(
       origin,
       publish: input.publish,
     });
-    // Broadcast only when this sync inserted new content. An idempotent retry
-    // re-acknowledges updates that already exist (they stay in the response's
-    // acceptedOutgoingUpdateIds for the caller's own reconciliation), but
-    // inserts nothing new, so re-pinging peers would be a redundant pull. The
-    // updates were already broadcast when first inserted; a peer that missed
-    // that hint recovers on its next reconcile, per the lossy-hint contract.
+    // Broadcast only on newly inserted content; idempotent retries skip peers.
     if (insertedUpdateIds.length > 0) {
       await publishDocumentUpdateCreatedEvent({
         containerIds: linkedContainerIds,
@@ -331,29 +334,32 @@ async function respondWithDocumentSync(
       input.request.outgoingUpdates.length > 0 ||
       containerRekeys.length > 0 ||
       createdContentKeyEpoch !== undefined;
+    const { leaves, response: enriched } =
+      await enrichDocumentSyncWithContentHeads(input.runtime, response);
+    const dekRefs = [
+      ...(createdContentKeyEpoch === undefined
+        ? []
+        : [{ contentKeyEpoch: createdContentKeyEpoch, documentId }]),
+      ...response.contentKeyBundles.map((b) => ({
+        contentKeyEpoch: b.contentKeyEpoch,
+        documentId,
+      })),
+    ];
     const transparencyProof = await resolveContainerManifestTransparencyProof(
       input.runtime,
       {
-        dekRefs: [
-          ...(createdContentKeyEpoch === undefined
-            ? []
-            : [{ contentKeyEpoch: createdContentKeyEpoch, documentId }]),
-          ...response.contentKeyBundles.map((bundle) => ({
-            contentKeyEpoch: bundle.contentKeyEpoch,
-            documentId,
-          })),
-        ],
+        dekRefs,
+        extraLeaves: leaves,
         priorityManifestHashes: containerRekeys.map(
-          (rekey) => rekey.response.manifestHead.manifestHash,
+          (r) => r.response.manifestHead.manifestHash,
         ),
       },
       { knownCheckpoints: input.knownCheckpoints, postCommit: hasWrites },
     );
-
     return c.json<DocumentSyncResponse>(
       transparencyProof === undefined
-        ? response
-        : { ...response, transparencyProof },
+        ? enriched
+        : { ...enriched, transparencyProof },
     );
   } catch (error) {
     return respondToDocumentSyncError(c, error);

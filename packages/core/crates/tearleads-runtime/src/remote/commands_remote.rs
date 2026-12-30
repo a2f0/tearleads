@@ -6,6 +6,9 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
+use tearleads_engine::provenance::{
+    ExportProvenanceBundleParams, ExportProvenanceBundleStepMachine,
+};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::current_folder::document_access::ReadDocumentAccessStepMachine;
 use tearleads_engine::sync::current_folder::folder_access::ReadFolderAccessStepMachine;
@@ -89,6 +92,18 @@ pub(crate) fn start_container_mutation_decoded_raw<H: EngineHostCallbacks>(
         DecodedRemoteContainerMutation::ReadDocumentAccess { document_id } => {
             let read = Box::new(ReadDocumentAccessStepMachine::new(document_id));
             require_sync(state)?.start_stepped_read(host, SteppedRead::DocumentAccess(read))
+        }
+        DecodedRemoteContainerMutation::ExportDocumentProvenance {
+            document_id,
+            trust_manifest_json,
+        } => {
+            let export = Box::new(ExportProvenanceBundleStepMachine::new(
+                ExportProvenanceBundleParams {
+                    document_id,
+                    trust_manifest_json,
+                },
+            ));
+            require_sync(state)?.start_stepped_read(host, SteppedRead::DocumentProvenance(export))
         }
         DecodedRemoteContainerMutation::RecoverDetachedAttachments {
             local_id,

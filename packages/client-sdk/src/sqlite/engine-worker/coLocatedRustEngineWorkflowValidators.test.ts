@@ -187,3 +187,57 @@ describe("validateLifecycleOrSyncPayload syncInstallCredentials open root identi
     }
   });
 });
+
+describe("coLocatedRustEngineWorkflowValidators provenance operations", () => {
+  test("accepts valid verifyProvenanceBundle and exportDocumentProvenance payloads", () => {
+    expect(
+      hasValidWorkflowMethodPayload(
+        {
+          method: "verifyProvenanceBundle",
+          params: {
+            allowExpiredFreshness: true,
+            bundleJson: '{"schemaVersion":"tearleads.provenance-bundle.v1"}',
+            nowUnixSeconds: 1_750_000_000,
+            trustManifestJson: '{"schemaVersion":1}',
+          },
+        },
+        "verifyProvenanceBundle",
+      ),
+    ).toBe(true);
+    expect(
+      hasValidWorkflowMethodPayload(
+        {
+          input: {
+            documentId: "doc-1",
+            operation: "exportDocumentProvenance",
+          },
+          method: "remoteContainerMutation",
+        },
+        "remoteContainerMutation",
+      ),
+    ).toBe(true);
+  });
+
+  test("rejects malformed verifyProvenanceBundle payloads", () => {
+    for (const bad of [
+      { method: "verifyProvenanceBundle" },
+      { method: "verifyProvenanceBundle", params: { bundleJson: "" } },
+      {
+        method: "verifyProvenanceBundle",
+        params: { bundleJson: "{}", nowUnixSeconds: -1 },
+      },
+      {
+        method: "verifyProvenanceBundle",
+        params: { allowExpiredFreshness: "yes", bundleJson: "{}" },
+      },
+      {
+        method: "verifyProvenanceBundle",
+        params: { bundleJson: "{}", trustManifestJson: 42 },
+      },
+    ]) {
+      expect(hasValidWorkflowMethodPayload(bad, "verifyProvenanceBundle")).toBe(
+        false,
+      );
+    }
+  });
+});

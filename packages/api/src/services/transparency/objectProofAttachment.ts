@@ -118,6 +118,7 @@ export async function resolveContainerManifestTransparencyProof(
   runtime: ApiServiceRuntime,
   input: {
     readonly dekRefs?: readonly DocumentContentKeyEpochRef[] | undefined;
+    readonly extraLeaves?: readonly CanonicalTransparencyLeaf[] | undefined;
     readonly manifestHashes?: readonly string[] | undefined;
     readonly priorityManifestHashes?: readonly string[] | undefined;
     readonly purgeLeaves?: readonly CanonicalTransparencyLeaf[] | undefined;
@@ -143,10 +144,16 @@ export async function resolveContainerManifestTransparencyProof(
       ...(input.priorityManifestHashes ?? []),
       ...(input.manifestHashes ?? []),
     ]).slice(0, remainingBudget);
+    const extraBudget = Math.max(
+      0,
+      remainingBudget - orderedManifestHashes.length,
+    );
+    const budgetedExtraLeaves = (input.extraLeaves ?? []).slice(0, extraBudget);
     if (
       purgeLeaves.length === 0 &&
       uniqueDeks.length === 0 &&
-      orderedManifestHashes.length === 0
+      orderedManifestHashes.length === 0 &&
+      budgetedExtraLeaves.length === 0
     ) {
       return undefined;
     }
@@ -156,7 +163,7 @@ export async function resolveContainerManifestTransparencyProof(
     ]);
     return await resolveServiceTransparencyProof(
       runtime,
-      [...purgeLeaves, ...dekLeaves, ...manifestLeaves],
+      [...purgeLeaves, ...dekLeaves, ...manifestLeaves, ...budgetedExtraLeaves],
       options,
     );
   } catch (error) {

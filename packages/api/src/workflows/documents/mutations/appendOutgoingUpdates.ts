@@ -11,6 +11,11 @@ import { insertDocumentUpdateSpans } from "../../../documents/documentUpdateSpan
 import { uniqueSortedStrings } from "../../../utils/array";
 import { isAuthorizedPersonalReplacementOwner } from "../../billing/personalOrganizationTarget";
 import { requestHeaderSigner } from "../../signerPublicKey";
+import { resolveActiveTransparencyLogId } from "../../transparency/activeLog";
+import {
+  enqueueCommittedDocumentUpdatesContentHeads,
+  readDocumentCommittedPeerFrontier,
+} from "../../transparency/contentHeadLeaf";
 import {
   DocumentMutationError,
   documentDependencyUncommitted,
@@ -28,32 +33,18 @@ import type { AppendDocumentUpdatesInput } from "./types";
 
 /**
  * Dedup, idempotent-retry matching, and insertion of a sync request's outgoing
- * updates. Split from syncDocument.ts, which keeps the transaction
- * orchestration; per-update verification lives in outgoingUpdateVerification.
- * One insert takes the request's new updates in request order, so their
- * sequences rise in that order.
+ * updates (split from syncDocument.ts). Multi-row inserts assign sequences in
+ * request order; out-of-order returns fail closed (`documentUpdatesStoredOutOfOrder`).
  */
-function documentUpdateByteLength(update: DocumentOutgoingUpdate): number {
-  return Buffer.byteLength(update.encryptedData, "utf8");
-}
+const documentUpdateByteLength = (update: DocumentOutgoingUpdate): number =>
+  Buffer.byteLength(update.encryptedData, "utf8");
 
-function acceptedOutgoingUpdateIds(
+const acceptedOutgoingUpdateIds = (
   updates: readonly DocumentOutgoingUpdate[],
   acceptedUpdateIds: ReadonlySet<string>,
-): string[] {
-  return updates
-    .filter((update) => acceptedUpdateIds.has(update.id))
-    .map((update) => update.id);
-}
+): string[] =>
+  updates.filter((u) => acceptedUpdateIds.has(u.id)).map((u) => u.id);
 
-/**
- * A request's updates are committed in request order: a pull serves by
- * `sequence`. One multi-row insert assigns the identity column in row order
- * in practice, which Postgres does not promise, so the order is checked from
- * the rows it returned. A request whose rows came back out of order is
- * refused as a coded conflict (`documentUpdatesStoredOutOfOrder`), and its
- * transaction rolls back.
- */
 export function assertStoredInRequestOrder(
   updates: readonly Pick<DocumentOutgoingUpdate, "id">[],
   insertedRows: readonly { readonly id: string; readonly sequence: number }[],
@@ -79,11 +70,13 @@ async function insertNewDocumentUpdates(input: {
   readonly updates: readonly DocumentOutgoingUpdate[];
 }): Promise<{
   readonly createdAtById: Map<string, string>;
+  readonly insertedSequenceById: Map<string, number>;
   readonly insertedUpdateIds: ReadonlySet<string>;
 }> {
   if (input.updates.length === 0) {
     return {
       createdAtById: new Map(),
+      insertedSequenceById: new Map(),
       insertedUpdateIds: new Set<string>(),
     };
   }
@@ -122,12 +115,15 @@ async function insertNewDocumentUpdates(input: {
   const createdAtById = new Map(
     insertedRows.map((row) => [row.id, row.createdAt.toISOString()]),
   );
+  const insertedSequenceById = new Map(
+    insertedRows.map((row) => [row.id, row.sequence]),
+  );
   await insertDocumentUpdateSpans(input.executor, {
     documentId: input.documentId,
     updates: input.updates.filter((update) => insertedUpdateIds.has(update.id)),
   });
 
-  return { createdAtById, insertedUpdateIds };
+  return { createdAtById, insertedSequenceById, insertedUpdateIds };
 }
 
 function contentSha256(column: AnyColumn) {
@@ -383,6 +379,23 @@ async function claimPeersOrThrow(input: {
   }
 }
 
+function buildAcceptedCreatedAt(
+  acceptedIds: readonly string[],
+  createdAtById: ReadonlyMap<string, string>,
+  concurrentCreatedAt: ReadonlyMap<string, string>,
+  existingRowsById: ReadonlyMap<string, { readonly createdAt: Date }>,
+): Record<string, string> {
+  const acceptedCreatedAt: Record<string, string> = {};
+  for (const id of acceptedIds) {
+    const ts =
+      createdAtById.get(id) ??
+      concurrentCreatedAt.get(id) ??
+      existingRowsById.get(id)?.createdAt.toISOString();
+    if (ts !== undefined) acceptedCreatedAt[id] = ts;
+  }
+  return acceptedCreatedAt;
+}
+
 export async function appendDocumentUpdates(
   input: AppendDocumentUpdatesInput,
 ): Promise<AppendDocumentUpdatesResult> {
@@ -399,15 +412,11 @@ export async function appendDocumentUpdates(
       403,
     );
   }
-
   const outgoingUpdates = uniqueOutgoingUpdates(input.request.outgoingUpdates);
-  const updateIds = uniqueSortedStrings(
-    outgoingUpdates.map((update) => update.id),
-  );
   const existingRows = await loadExistingDocumentUpdateRows({
     documentId: input.documentId,
     executor: input.executor,
-    updateIds,
+    updateIds: uniqueSortedStrings(outgoingUpdates.map((u) => u.id)),
   });
   const existingRowsById = new Map(existingRows.map((row) => [row.id, row]));
   const acceptedUpdateIds = new Set(existingRowsById.keys());
@@ -422,21 +431,42 @@ export async function appendDocumentUpdates(
     existingRowsById,
     outgoingUpdates,
   });
-  // Retried ids already committed skip the ownership and dependency checks
-  // as they skip the insert; the caller's document head lock spans the checks
-  // and the insert.
+  // Retried ids already committed skip ownership/dependency checks and insert;
+  // the caller's document head lock spans both checks and insert.
   await claimPeersOrThrow({
     acceptedHeaderHashes,
     appendInput: input,
     newUpdates,
   });
 
-  const { createdAtById, insertedUpdateIds } = await insertNewDocumentUpdates({
-    accessEpoch: input.accessEpoch,
-    documentId: input.documentId,
-    executor: input.executor,
-    updates: newUpdates,
-  });
+  const shouldLogContentHeads =
+    resolveActiveTransparencyLogId() !== null && newUpdates.length > 0;
+  const initialFrontier =
+    shouldLogContentHeads && !input.documentInsertedInTransaction
+      ? await readDocumentCommittedPeerFrontier(
+          input.executor,
+          input.documentId,
+        )
+      : new Map<string, number>();
+
+  const { createdAtById, insertedSequenceById, insertedUpdateIds } =
+    await insertNewDocumentUpdates({
+      accessEpoch: input.accessEpoch,
+      documentId: input.documentId,
+      executor: input.executor,
+      updates: newUpdates,
+    });
+  if (shouldLogContentHeads && insertedUpdateIds.size > 0) {
+    await enqueueCommittedDocumentUpdatesContentHeads(input.executor, {
+      acceptedHeaderHashes,
+      documentId: input.documentId,
+      documentInsertedInTransaction: input.documentInsertedInTransaction,
+      initialFrontier,
+      insertedSequenceById,
+      newUpdates,
+      organizationId: input.organizationId,
+    });
+  }
   const concurrentCreatedAt = await assertConcurrentlyCommittedUpdatesMatch({
     documentId: input.documentId,
     executor: input.executor,
@@ -447,19 +477,13 @@ export async function appendDocumentUpdates(
     outgoingUpdates,
     acceptedUpdateIds,
   );
-  const acceptedCreatedAt: Record<string, string> = {};
-  for (const id of acceptedIds) {
-    const ts =
-      createdAtById.get(id) ??
-      concurrentCreatedAt.get(id) ??
-      existingRowsById.get(id)?.createdAt.toISOString();
-    if (ts !== undefined) {
-      acceptedCreatedAt[id] = ts;
-    }
-  }
-
   return {
-    acceptedOutgoingUpdateCreatedAt: acceptedCreatedAt,
+    acceptedOutgoingUpdateCreatedAt: buildAcceptedCreatedAt(
+      acceptedIds,
+      createdAtById,
+      concurrentCreatedAt,
+      existingRowsById,
+    ),
     acceptedOutgoingUpdateIds: acceptedIds,
     insertedUpdateIds,
   };

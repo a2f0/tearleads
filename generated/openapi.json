@@ -346,6 +346,17 @@
           "documentSync": {
             "type": "object",
             "properties": {
+              "acceptedOutgoingContentHeads": {
+                "type": "object",
+                "propertyNames": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/DocumentContentHeadResponse"
+                },
+                "maxProperties": 1
+              },
               "acceptedOutgoingUpdateIds": {
                 "type": "array",
                 "items": {
@@ -4228,6 +4239,45 @@
         ],
         "description": "Current status of a device pairing rendezvous: either pending approval or completed with the authenticated root identity payload."
       },
+      "DocumentContentHeadResponse": {
+        "type": "object",
+        "properties": {
+          "committedVersionVectorHash": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "Domain-separated SHA-256 hex digest of the document's cumulative committed version vector through `sequence`."
+          },
+          "prevHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prior logged `document_content_head` write-header hash for this document, or null on the first logged content head."
+          },
+          "sequence": {
+            "exclusiveMinimum": 0,
+            "maximum": 1.7976931348623157e+308,
+            "type": "integer",
+            "description": "Positive server commit sequence for the update."
+          }
+        },
+        "required": [
+          "committedVersionVectorHash",
+          "prevHash",
+          "sequence"
+        ],
+        "additionalProperties": {},
+        "description": "Transparency log `document_content_head` coordinates committed for a document update."
+      },
       "DocumentContentKeyBundleRequest": {
         "type": "object",
         "properties": {
@@ -4677,6 +4727,17 @@
           "initialSync": {
             "type": "object",
             "properties": {
+              "acceptedOutgoingContentHeads": {
+                "type": "object",
+                "propertyNames": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/DocumentContentHeadResponse"
+                },
+                "maxProperties": 1
+              },
               "acceptedOutgoingUpdateIds": {
                 "type": "array",
                 "items": {
@@ -5933,6 +5994,18 @@
       "DocumentSyncResponse": {
         "type": "object",
         "properties": {
+          "acceptedOutgoingContentHeads": {
+            "type": "object",
+            "propertyNames": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DocumentContentHeadResponse"
+            },
+            "maxProperties": 64,
+            "description": "Optional `document_content_head` transparency leaf coordinates keyed by accepted outgoing update id when an active transparency log is configured."
+          },
           "acceptedOutgoingUpdateCreatedAt": {
             "type": "object",
             "propertyNames": {
@@ -6062,6 +6135,10 @@
           "authorFingerprint": {
             "type": "string",
             "description": "Signing key fingerprint of the writer."
+          },
+          "contentHead": {
+            "$ref": "#/components/schemas/DocumentContentHeadResponse",
+            "description": "Optional `document_content_head` transparency leaf coordinates committed for this update when an active transparency log is configured."
           },
           "createdAt": {
             "type": "string"

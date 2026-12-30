@@ -20,7 +20,7 @@ use crate::cmd_storage::run_storage;
 use crate::cmd_verify_seed::run_verify_seed;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory};
-use crate::provenance::{run_attribution, run_history};
+use crate::provenance::{run_attribution, run_history, run_provenance};
 use crate::trace::Tracer;
 
 /// Canonical CLI help text.
@@ -70,6 +70,10 @@ Provenance & History:
   attribution <target> [--offline] [--json]
                                        Show verified provenance for a folder, document, or blob
   history verify <doc> [--json]        Stream and cryptographically verify full document history
+  provenance export <doc> -o <file.tlproof> [--trust-manifest <path>] [--force] [--json]
+                                       Export strict-witnessed .tlproof v1 bundle for a document
+  provenance verify <bundle.tlproof> [--trust-manifest <path>] [--json]
+                                       Offline-verify a .tlproof v1 bundle (no network/keychain)
 
 Flags:
   --ephemeral                          Use an in-memory store and leave nothing on disk
@@ -178,6 +182,7 @@ fn dispatch_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             json,
         } => run_attribution(env, global, &target, offline, json, tracer, io),
         Command::History(sub) => run_history(env, global, &sub, tracer, io),
+        Command::Provenance(sub) => run_provenance(env, global, &sub, tracer, io),
         other => dispatch_data_command(other, global, env, tracer, io),
     }
 }
@@ -275,7 +280,8 @@ fn dispatch_data_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         | Command::Storage(_)
         | Command::Fs(_)
         | Command::Attribution { .. }
-        | Command::History(_) => Err(CliError::Runtime(
+        | Command::History(_)
+        | Command::Provenance(_) => Err(CliError::Runtime(
             "internal error: command routed to wrong dispatcher".to_owned(),
         )),
     }

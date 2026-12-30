@@ -74,6 +74,14 @@ pub struct TransparencyProofCoords {
     pub leaf_index: Option<i64>,
 }
 
+impl TransparencyProofCoords {
+    /// Returns `true` when all three inclusion coordinate fields are populated.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        self.log_id.is_some() && self.tree_size.is_some() && self.leaf_index.is_some()
+    }
+}
+
 /// One persisted or synthesized attribution span covering `[start_counter, end_counter)`
 /// for a single decimal Loro `peer_id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +196,10 @@ pub struct AttributionReductionPlan {
     /// `server_created_at` on an already-persisted `Direct` row matching the
     /// exact same `update_id`.
     pub backfill_server_created_at: Vec<(String, i32, String)>,
+    /// `(peer_id, start_counter, transparency)` backfills populating missing
+    /// transparency inclusion coordinates on an already-persisted verified row
+    /// matching the exact same `update_id`.
+    pub backfill_transparency_coords: Vec<(String, i32, TransparencyProofCoords)>,
 }
 
 impl AttributionReductionPlan {
@@ -197,6 +209,7 @@ impl AttributionReductionPlan {
         self.delete_keys.is_empty()
             && self.insert_rows.is_empty()
             && self.backfill_server_created_at.is_empty()
+            && self.backfill_transparency_coords.is_empty()
     }
 }
 

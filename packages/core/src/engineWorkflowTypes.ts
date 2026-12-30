@@ -7,6 +7,8 @@ import type {
   EngineInspectFieldHistoryResult,
   EngineInspectRowHistoryInput,
   EngineInspectRowHistoryResult,
+  EngineVerifyProvenanceBundleInput,
+  EngineVerifyProvenanceBundleResult,
 } from "./engineDocumentOplogTypes";
 import type {
   EngineDocumentBlameReport,
@@ -454,6 +456,9 @@ export interface EngineWorkflowMethods {
   inspectDeletedRows(
     params: EngineInspectDeletedRowsInput,
   ): EngineInspectDeletedRowsResult;
+  verifyProvenanceBundle(
+    params: EngineVerifyProvenanceBundleInput,
+  ): EngineVerifyProvenanceBundleResult;
   measureOrgDeviceDataUsage(
     organizationId: string,
   ): EngineOrgDeviceDataUsageResult;

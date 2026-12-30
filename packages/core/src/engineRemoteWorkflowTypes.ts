@@ -102,6 +102,16 @@ export type EngineRemoteContainerMutationInput =
     }
   | {
       readonly claimToken?: string;
+      /**
+       * Exports and self-verifies a strict-witnessed `.tlproof` v1 provenance
+       * bundle for `documentId`.
+       */
+      readonly operation: "exportDocumentProvenance";
+      readonly documentId: string;
+      readonly trustManifestJson?: string | undefined;
+    }
+  | {
+      readonly claimToken?: string;
       readonly operation: "verifyDocumentHistory";
       readonly localId: string;
       readonly documentId: string;
