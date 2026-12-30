@@ -14,7 +14,11 @@ use crate::sync::SyncError;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 
 const MAX_POLICY_HISTORY_PAGES: u32 = 256;
-const MAX_POLICY_PREP_ATTEMPTS: u32 = 32;
+/// Retry budget for raw HTTP `202 principal_history_preparation_pending`
+/// responses delivered directly to the step machine (WASM/async hosts after
+/// their transport retries; blocking CLI HTTP retries `202` directly inside
+/// `send_step_http_request`).
+pub(super) const MAX_POLICY_PREP_ATTEMPTS: u32 = 32;
 
 pub(super) struct PendingPolicySource {
     pub(super) organization_id: String,
@@ -23,7 +27,6 @@ pub(super) struct PendingPolicySource {
     pub(super) grant: String,
     pub(super) after_version: u64,
     pub(super) pages_fetched: u32,
-    pub(super) progress_token: Option<String>,
     pub(super) prep_attempts: u32,
     pub(super) states_by_version: BTreeMap<u64, String>,
 }
@@ -72,7 +75,6 @@ fn parse_one_source(
             grant: grant.to_owned(),
             after_version: 0,
             pages_fetched: 0,
-            progress_token: None,
             prep_attempts: 0,
             states_by_version: BTreeMap::new(),
         },
@@ -122,14 +124,10 @@ pub(super) fn build_policy_history_req<P: StepPorts>(
     active: &PendingPolicySource,
 ) -> Result<HttpRequest, SyncError> {
     let encoded_grant = encode_log_id_segment(&active.grant);
-    let mut path = format!(
+    let path = format!(
         "/principals/history?grant={encoded_grant}&afterVersion={}",
         active.after_version
     );
-    if let Some(ref token) = active.progress_token {
-        path.push_str("&progressToken=");
-        path.push_str(&encode_log_id_segment(token));
-    }
     deps.env
         .build_json_request(HttpMethod::Get, &path, None, true)
 }
@@ -187,7 +185,6 @@ pub(super) fn ingest_policy_history_page(
             ));
         }
         active.after_version = next_ver;
-        active.progress_token = None;
         active.prep_attempts = 0;
         return Ok(None);
     }
@@ -225,7 +222,6 @@ pub(super) fn advance_policy_history_step<P: StepPorts>(
                         ex.retry_after_ms,
                     ));
                 }
-                active.progress_token = ex.progress_token;
                 work.active_policy = Some(active);
                 return Ok(None);
             }

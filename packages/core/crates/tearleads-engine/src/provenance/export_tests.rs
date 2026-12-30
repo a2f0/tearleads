@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::{Value, json};
-use tearleads_client::ports::HttpResponse;
+use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
@@ -33,15 +33,20 @@ use super::export_bundle::{
 };
 use super::export_bundle::{ExportWork, PendingUserIdentity};
 use super::export_http::ingest_device_states_page;
-use super::export_policy::{PendingPolicySource, ingest_policy_history_page};
+use super::export_policy::{
+    MAX_POLICY_PREP_ATTEMPTS, PendingPolicySource, advance_policy_history_step,
+    ingest_policy_history_page,
+};
 use super::export_test_fixture::{
     BOB_ID, ExportTestWorld, NOW_ISO, NOW_MS, WIT_TS, build_export_test_world,
 };
 use super::test_fixture::{ALICE_ID, API_ORIGIN, DOC_ID, LOG_ID, ORG_ID};
 use super::verify::verify_provenance_bundle_offline;
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::SyncError;
 use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
@@ -234,10 +239,7 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
                     }));
                     continue;
                 }
-                let lookup_path = path
-                    .strip_suffix("&progressToken=tok-prep-1")
-                    .unwrap_or(&path);
-                let body_val = serve_scripted_request(&world, lookup_path, &req.body);
+                let body_val = serve_scripted_request(&world, &path, &req.body);
                 incoming = Some(Ok(HttpResponse {
                     status: 200,
                     headers: Vec::new(),
@@ -248,9 +250,17 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
     };
 
     assert_eq!(done_val["status"].as_str(), Some("exported"));
+    assert_eq!(
+        seen_urls
+            .iter()
+            .filter(|u| u.as_str() == "/principals/history?grant=grant-grp-1&afterVersion=0")
+            .count(),
+        2,
+        "202 retry must re-issue the byte-identical GET /principals/history request"
+    );
     assert!(
-        seen_urls.iter().any(|u| u
-            == "/principals/history?grant=grant-grp-1&afterVersion=0&progressToken=tok-prep-1")
+        !seen_urls.iter().any(|u| u.contains("progressToken")),
+        "GET /principals/history must never append unknown progressToken query param"
     );
     assert!(
         seen_urls
@@ -383,7 +393,6 @@ fn export_rejects_stalled_device_states_and_dek_log_pagination() {
         grant: "grant-org-1".to_owned(),
         after_version: 2,
         pages_fetched: 0,
-        progress_token: None,
         prep_attempts: 0,
         states_by_version: BTreeMap::new(),
     };
@@ -393,4 +402,87 @@ fn export_rejects_stalled_device_states_and_dek_log_pagination() {
         "historyPage": { "afterVersion": 2, "nextAfterVersion": 2 },
     });
     assert!(ingest_policy_history_page(&mut pol_src, &stalled_pol, &mut cited).is_err());
+
+    work.pending_policy_sources.push_back(PendingPolicySource {
+        organization_id: ORG_ID.to_owned(),
+        principal_type: ManagedPrincipalKind::Organization,
+        principal_id: ORG_ID.to_owned(),
+        grant: "grant-org-1".to_owned(),
+        after_version: 0,
+        pages_fetched: 0,
+        prep_attempts: 0,
+        states_by_version: BTreeMap::new(),
+    });
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut db, i64::try_from(NOW_MS).unwrap()).unwrap();
+    let mut exec = DefaultSyncLaneExecutor::new(
+        ContainerMutationAuthor {
+            organization_id: ORG_ID.to_owned(),
+            signer_user_id: ALICE_ID.to_owned(),
+            signer_device_id: "root".to_owned(),
+            signer_public_key: Vec::new(),
+            signer_secret_key: Zeroizing::new(Vec::new()),
+        },
+        CallerUnwrapKeys {
+            user_secret_keys_by_fingerprint: StringMap::new(),
+            group_secret_keys_by_epoch_id: StringMap::new(),
+        },
+        "documents",
+        1,
+    );
+    let mut held = HeldProjectionCitations::default();
+    let mut rng = TestRng(0x41);
+    let crypto = PureRustBulkCrypto;
+    let deps =
+        StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
+            exec: &mut exec,
+            storage: &mut db,
+            blob_store: None,
+            crypto: &crypto,
+            rng: &mut rng,
+            held_citations: &mut held,
+            editing_sessions: None,
+            env: StepHttpEnv {
+                api_origin: API_ORIGIN,
+                bearer_token: Some("tok-1"),
+                now_ms: NOW_MS,
+                now_iso: NOW_ISO,
+            },
+        };
+    let expected_url = format!("{API_ORIGIN}/principals/history?grant=grant-org-1&afterVersion=0");
+    for attempt in 1..=MAX_POLICY_PREP_ATTEMPTS {
+        let req = advance_policy_history_step(&deps, &mut work, None)
+            .unwrap()
+            .expect("expected identical GET /principals/history request");
+        assert_eq!(req.url, expected_url);
+        let resp = HttpResponse {
+            status: 202,
+            headers: vec![HttpHeader {
+                name: "Retry-After".to_owned(),
+                value: "2".to_owned(),
+            }],
+            body: serde_json::to_vec(&json!({
+                "code": "principal_history_preparation_pending",
+                "committed": false,
+                "progressToken": "tok-prep-last",
+            }))
+            .unwrap(),
+        };
+        let step_res = advance_policy_history_step(&deps, &mut work, Some(Ok(resp)));
+        if attempt < MAX_POLICY_PREP_ATTEMPTS {
+            assert!(step_res.unwrap().is_none());
+        } else {
+            let err = step_res.unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    SyncError::PreparationExhausted(ref ex)
+                        if ex.attempts == MAX_POLICY_PREP_ATTEMPTS
+                            && ex.progress_token.as_deref() == Some("tok-prep-last")
+                            && ex.retry_after_ms == Some(2_000)
+                ),
+                "expected PreparationExhausted on attempt {MAX_POLICY_PREP_ATTEMPTS}, got {err:?}"
+            );
+        }
+    }
 }
