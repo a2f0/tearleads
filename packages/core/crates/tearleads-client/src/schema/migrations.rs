@@ -77,7 +77,7 @@ pub struct LocalSchemaCatalogRead {
 }
 
 /// Returns the full canonical migration list (`baseline` at v1 through
-/// [`LOCAL_SCHEMA_LATEST_VERSION`]).
+/// [`super::LOCAL_SCHEMA_LATEST_VERSION`]).
 #[must_use]
 pub fn canonical_local_schema_steps() -> Vec<LocalSchemaStep> {
     let mut steps = Vec::with_capacity(CANONICAL_LOCAL_SCHEMA_MIGRATIONS.len() + 1);
