@@ -119,9 +119,8 @@ Tables: API `container_sync_tombstones`,
 lane check share one row, #2537), `document_discovery_heads`,
 `document_discovery_sequence`, `pending_document_discoveries`,
 `container_hydration_tombstones`, `container_document_tombstone_holds`,
-`dormant_container_metadata`, `dormant_metadata_sweep_requests`,
-`document_container_projection`, and `containers` (which carries display
-name and icon since #2539).
+`dormant_container_metadata`, `document_container_projection`, and
+`containers` (which carries display name and icon since #2539).
 
 - A hint carries ids only, so each costs a listing, a projection, and a sync.
   Every artifact is signed and self-verifying: what could a hint carry (the

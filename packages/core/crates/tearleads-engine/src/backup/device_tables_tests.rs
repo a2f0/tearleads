@@ -70,7 +70,6 @@ const TAKEN_FROM_THE_FILE: &[&str] = &[
     "document_lane_revalidations",
     "document_listing_revalidations",
     "document_sync_progress",
-    "dormant_metadata_sweep_requests",
     "organization_sync_pauses",
     "organization_sync_resume_resets",
     "refuted_container_roles",

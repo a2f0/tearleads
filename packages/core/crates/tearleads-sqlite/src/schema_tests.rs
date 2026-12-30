@@ -426,7 +426,7 @@ fn native_exec_many_prepares_once_and_rolls_back_atomically_inside_savepoint() {
         count.rows[0].columns.get("n"),
         Some(&SqlValue::Integer(500))
     );
-    assert_eq!(client_sdk_tables().len(), 88);
+    assert_eq!(client_sdk_tables().len(), 87);
 }
 
 #[test]

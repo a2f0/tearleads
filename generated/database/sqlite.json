@@ -40,6 +40,7 @@
     "add_document_verified_attribution",
     "add_transparency_log_pins",
     "add_peer_claim_attribution_and_device_labels",
+    "drop_dormant_metadata_sweep_requests",
     "add_blob_and_container_verified_attribution"
   ],
   "tables": [
@@ -4843,7 +4844,7 @@
       "name": "dormant_container_metadata",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
-      "description": "Organization attribution for container metadata retained after access loss.\nThe container row is removed on revocation, so this marker retains the\norganization scope needed by a later access-restoration sweep.",
+      "description": "Organization attribution for container metadata retained after access loss.\nThe container row is removed on revocation, so this marker retains\norganization scope for Explorer Recovery, organization usage/remote-reset\nscoping, and automatic clearing when ordinary crawls restore the folder.",
       "columns": [
         {
           "name": "container_id",
@@ -4863,7 +4864,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Organization the retained metadata is attributed to; the restoration\nsweep runs per organization."
+          "description": "Organization the retained metadata is attributed to."
         },
         {
           "name": "retained_at",
@@ -4896,91 +4897,6 @@
       "ddl": [
         "CREATE TABLE IF NOT EXISTS \"dormant_container_metadata\" (\n  \"container_id\" TEXT NOT NULL PRIMARY KEY,\n  \"organization_id\" TEXT NOT NULL,\n  \"retained_at\" TEXT NOT NULL\n)",
         "CREATE INDEX IF NOT EXISTS \"dormant_container_metadata_organization_idx\" ON \"dormant_container_metadata\" (\"organization_id\", \"container_id\")"
-      ]
-    },
-    {
-      "name": "dormant_metadata_sweep_requests",
-      "kind": "table",
-      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
-      "description": "Durable request for a post-access-restoration crawl and sweep. Attempt state\nenforces exponential backoff and a bounded retry budget across restarts.",
-      "columns": [
-        {
-          "name": "organization_id",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "primaryKey": false,
-          "unique": false,
-          "enumValues": null,
-          "description": "Organization to sweep: one that still has `dormantContainerMetadata`\nrows when the request is made."
-        },
-        {
-          "name": "requester_user_id",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "primaryKey": false,
-          "unique": false,
-          "enumValues": null,
-          "description": "Signed-in user who requested the sweep; each user runs their own."
-        },
-        {
-          "name": "generation",
-          "type": "integer",
-          "notNull": true,
-          "default": "1",
-          "primaryKey": false,
-          "unique": false,
-          "enumValues": null,
-          "description": "Request counter: 1 at first, raised by each new request, which also\nresets the attempts. Claims and completion match it, so a stale run\ncannot settle a newer request."
-        },
-        {
-          "name": "attempt_count",
-          "type": "integer",
-          "notNull": true,
-          "default": "0",
-          "primaryKey": false,
-          "unique": false,
-          "enumValues": null,
-          "description": "Attempts claimed for this generation. Retries back off exponentially\nfrom one minute up to 15 minutes; at 5 the request is retired and the\nmetadata stays dormant."
-        },
-        {
-          "name": "last_attempted_at",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "primaryKey": false,
-          "unique": false,
-          "enumValues": null,
-          "description": "ISO-8601 time of the latest claimed attempt; null before the first."
-        },
-        {
-          "name": "requested_at",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "primaryKey": false,
-          "unique": false,
-          "enumValues": null,
-          "description": "ISO-8601 time of the latest request."
-        }
-      ],
-      "primaryKeys": [
-        {
-          "name": "dormant_metadata_sweep_requests_organization_id_requester_user_id_pk",
-          "columns": [
-            "organization_id",
-            "requester_user_id"
-          ],
-          "description": null
-        }
-      ],
-      "uniqueConstraints": [],
-      "indexes": [],
-      "foreignKeys": [],
-      "checks": [],
-      "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"dormant_metadata_sweep_requests\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"requester_user_id\" TEXT NOT NULL,\n  \"generation\" INTEGER NOT NULL DEFAULT 1,\n  \"attempt_count\" INTEGER NOT NULL DEFAULT 0,\n  \"last_attempted_at\" TEXT,\n  \"requested_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"requester_user_id\")\n)"
       ]
     },
     {

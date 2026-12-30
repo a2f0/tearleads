@@ -300,7 +300,16 @@ pub(super) fn step_38_add_peer_claim_attribution_and_device_labels<S: StoragePor
     exec_plain(storage, super::tables::OWN_DEVICE_LABELS.create_sql)
 }
 
-pub(super) fn step_39_add_blob_and_container_verified_attribution<S: StoragePort + ?Sized>(
+pub(super) fn step_39_drop_dormant_metadata_sweep_requests<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    exec_plain(
+        storage,
+        r#"DROP TABLE IF EXISTS "dormant_metadata_sweep_requests""#,
+    )
+}
+
+pub(super) fn step_40_add_blob_and_container_verified_attribution<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<(), SchemaError> {
     for table in [

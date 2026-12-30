@@ -1,14 +1,11 @@
-//! Repositories for `container_metadata_revalidations`,
-//! `dormant_container_metadata`, and `dormant_metadata_sweep_requests`.
+//! Repositories for `container_metadata_revalidations` and
+//! `dormant_container_metadata`.
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 pub use super::dormant_metadata::{
-    DormantContainerMetadata, DormantMetadataSweepRequest, claim_dormant_metadata_sweep_attempt,
-    clear_dormant_container_metadata, complete_dormant_metadata_sweep_request,
-    list_dormant_container_metadata_by_org, list_dormant_metadata_sweep_requests,
-    list_dormant_organization_ids, request_dormant_metadata_sweeps_for_user,
-    retain_dormant_container_metadata,
+    DormantContainerMetadata, clear_dormant_container_metadata,
+    list_dormant_container_metadata_by_org, retain_dormant_container_metadata,
 };
 use super::{RepoError, exec_sql, req_i64, req_text};
 

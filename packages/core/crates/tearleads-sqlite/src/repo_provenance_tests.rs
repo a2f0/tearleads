@@ -1,4 +1,4 @@
-//! Schema v38 -> v39 migration and repository tests for
+//! Schema v39 -> v40 migration and repository tests for
 //! `blob_verified_attribution` and `container_verified_attribution` (`#4643` Phase 4b).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
@@ -28,12 +28,12 @@ fn open_db() -> NativeSqliteConnection {
 }
 
 #[test]
-fn migration_v38_to_v39_creates_blob_and_container_verified_attribution_tables() {
+fn migration_v39_to_v40_creates_blob_and_container_verified_attribution_tables() {
     let mut conn = open_db();
     for sql in [
         r#"DROP TABLE "blob_verified_attribution""#,
         r#"DROP TABLE "container_verified_attribution""#,
-        r#"DELETE FROM "local_schema_migrations" WHERE version >= 39"#,
+        r#"DELETE FROM "local_schema_migrations" WHERE version >= 40"#,
     ] {
         let _ = conn
             .exec(&SqlQuery {
@@ -46,8 +46,8 @@ fn migration_v38_to_v39_creates_blob_and_container_verified_attribution_tables()
     assert_eq!(
         migrate_local_schema(&mut conn, 2000).unwrap(),
         LocalSchemaState::Behind {
-            version: 38,
-            pending_versions: vec![39],
+            version: 39,
+            pending_versions: vec![40],
         }
     );
     assert_eq!(

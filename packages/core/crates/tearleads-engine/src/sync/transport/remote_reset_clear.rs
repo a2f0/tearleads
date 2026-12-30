@@ -32,7 +32,6 @@ pub(in crate::sync) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
         "organization_read_model_state",
         "organization_presentation_denials",
         "dormant_container_metadata",
-        "dormant_metadata_sweep_requests",
         "folders_left_out",
         "personal_root_proofs",
         "verified_session_roots",

@@ -5,11 +5,9 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 use tearleads_client::repos::container_reconcile::{
-    ContainerMetadataRevalidation, DormantContainerMetadata, claim_dormant_metadata_sweep_attempt,
-    clear_dormant_container_metadata, complete_dormant_metadata_sweep_request,
+    ContainerMetadataRevalidation, DormantContainerMetadata, clear_dormant_container_metadata,
     list_container_metadata_revalidations, list_dormant_container_metadata_by_org,
-    list_dormant_metadata_sweep_requests, request_container_metadata_revalidation,
-    request_dormant_metadata_sweeps_for_user, retain_dormant_container_metadata,
+    request_container_metadata_revalidation, retain_dormant_container_metadata,
     settle_container_metadata_revalidation,
 };
 use tearleads_client::repos::document_discovery::{
@@ -99,7 +97,7 @@ fn a_tombstone_hold_hides_one_link_and_goes_with_it() {
 }
 
 #[test]
-fn container_metadata_revalidations_and_dormant_sweeps() {
+fn container_metadata_revalidations_and_dormant_metadata() {
     let mut db = open_db();
     request_container_metadata_revalidation(
         &mut db,
@@ -141,19 +139,6 @@ fn container_metadata_revalidations_and_dormant_sweeps() {
             .len(),
         1
     );
-    assert_eq!(
-        request_dormant_metadata_sweeps_for_user(&mut db, "u1", "t1").unwrap(),
-        1
-    );
-    assert_eq!(
-        request_dormant_metadata_sweeps_for_user(&mut db, "u1", "t2").unwrap(),
-        1
-    );
-    let sweeps = list_dormant_metadata_sweep_requests(&mut db, "u1").unwrap();
-    assert_eq!(sweeps[0].generation, 2);
-    assert!(claim_dormant_metadata_sweep_attempt(&mut db, "org-1", "u1", 2, 0, "t3").unwrap());
-    assert!(!claim_dormant_metadata_sweep_attempt(&mut db, "org-1", "u1", 2, 0, "t4").unwrap());
-    assert!(complete_dormant_metadata_sweep_request(&mut db, "org-1", "u1", 2).unwrap());
     assert_eq!(
         clear_dormant_container_metadata(&mut db, &["ctr-d1".to_owned()]).unwrap(),
         1

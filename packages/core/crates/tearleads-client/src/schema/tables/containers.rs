@@ -244,13 +244,13 @@ const CONTAINERS: TableDefinition = TableDefinition {
 };
 
 /// Organization attribution for container metadata retained after access loss.
-/// The container row is removed on revocation, so this marker retains the
-/// organization scope needed by a later access-restoration sweep.
+/// The container row is removed on revocation, so this marker retains
+/// organization scope for Explorer Recovery, organization usage/remote-reset
+/// scoping, and automatic clearing when ordinary crawls restore the folder.
 ///
 /// Columns:
 /// - `container_id`: Removed container whose metadata document rows are retained.
-/// - `organization_id`: Organization the retained metadata is attributed to; the restoration
-///   sweep runs per organization.
+/// - `organization_id`: Organization the retained metadata is attributed to.
 /// - `retained_at`: ISO-8601 time the container was removed and its metadata retained.
 const DORMANT_CONTAINER_METADATA: TableDefinition = TableDefinition {
     name: "dormant_container_metadata",
@@ -264,38 +264,6 @@ const DORMANT_CONTAINER_METADATA: TableDefinition = TableDefinition {
     indexes: &[
         r#"CREATE INDEX IF NOT EXISTS "dormant_container_metadata_organization_idx" ON "dormant_container_metadata" ("organization_id", "container_id")"#,
     ],
-    required_columns: &[],
-};
-
-/// Durable request for a post-access-restoration crawl and sweep. Attempt state
-/// enforces exponential backoff and a bounded retry budget across restarts.
-///
-/// Columns:
-/// - `organization_id`: Organization to sweep: one that still has `dormantContainerMetadata`
-///   rows when the request is made.
-/// - `requester_user_id`: Signed-in user who requested the sweep; each user runs their own.
-/// - `generation`: Request counter: 1 at first, raised by each new request, which also
-///   resets the attempts. Claims and completion match it, so a stale run
-///   cannot settle a newer request.
-/// - `attempt_count`: Attempts claimed for this generation. Retries back off exponentially
-///   from one minute up to 15 minutes; at 5 the request is retired and the
-///   metadata stays dormant.
-/// - `last_attempted_at`: ISO-8601 time of the latest claimed attempt; null before the first.
-/// - `requested_at`: ISO-8601 time of the latest request.
-const DORMANT_METADATA_SWEEP_REQUESTS: TableDefinition = TableDefinition {
-    name: "dormant_metadata_sweep_requests",
-    kind: TableKind::Table,
-    category: TableCategory::ClientSdk,
-    create_sql: r#"CREATE TABLE IF NOT EXISTS "dormant_metadata_sweep_requests" (
-  "organization_id" TEXT NOT NULL,
-  "requester_user_id" TEXT NOT NULL,
-  "generation" INTEGER NOT NULL DEFAULT 1,
-  "attempt_count" INTEGER NOT NULL DEFAULT 0,
-  "last_attempted_at" TEXT,
-  "requested_at" TEXT NOT NULL,
-  PRIMARY KEY ("organization_id", "requester_user_id")
-)"#,
-    indexes: &[],
     required_columns: &[],
 };
 
@@ -460,7 +428,6 @@ pub(super) const TABLES: &[TableDefinition] = &[
     REFUTED_CONTAINER_ROLES,
     CONTAINERS,
     DORMANT_CONTAINER_METADATA,
-    DORMANT_METADATA_SWEEP_REQUESTS,
     PERSONAL_ROOT_PROOFS,
     SUPERSEDED_CONTAINER_BINDINGS,
     VERIFIED_SESSION_ROOTS,
