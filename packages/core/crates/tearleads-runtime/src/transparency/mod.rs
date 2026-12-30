@@ -6,6 +6,8 @@ use tearleads_engine::sync::SyncError;
 pub(crate) mod sync_transparency;
 #[cfg(test)]
 pub(crate) mod tests_proto_transparency;
+#[cfg(test)]
+mod tests_transparency_tape_and_followup;
 
 pub(super) fn path_and_query_from_url(url: &str) -> &str {
     if let Some((_, rest)) = url.split_once("://") {

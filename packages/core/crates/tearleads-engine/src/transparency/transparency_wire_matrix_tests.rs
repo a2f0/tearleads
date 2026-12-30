@@ -40,7 +40,7 @@ struct AllRoutesFixture {
     all_proof: Value,
 }
 
-fn make_signed_device_state(user_id: &str) -> (Value, String) {
+pub(super) fn make_signed_device_state(user_id: &str) -> (Value, String) {
     let state = json!({
         "suite": "tearleads.user-device-state.ml-dsa87-ml-kem1024.v1",
         "userId": user_id,

@@ -9,10 +9,10 @@ use tearleads_core::transparency::{
 };
 
 use super::extract::{
-    CompactLeafObligation, ExtractedObligation, compute_access_event_hash_from_value, opt_str,
-    push_dek_bundle_leaf, push_device_state_leaf_from_state, push_manifest_bundle_leaf,
-    push_policy_evidence_leaves, push_root_identity_pop_leaf, req_str, req_u64, resolve_prev_hash,
-    shape_refusal,
+    CompactLeafObligation, ExtractedObligation, compute_access_event_hash_from_value,
+    compute_user_device_state_hash_from_value, opt_str, push_dek_bundle_leaf,
+    push_device_state_leaf_from_state, push_manifest_bundle_leaf, push_policy_evidence_leaves,
+    push_root_identity_pop_leaf, req_str, req_u64, resolve_prev_hash, shape_refusal,
 };
 use super::route::path_segment;
 use crate::sync::SyncError;
@@ -46,18 +46,22 @@ pub(super) fn extract_provisioning(
     leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     out.requires_envelope = true;
-    if include_user_reg && let Some(req) = req_body {
-        if let Some(pop) = req.get("rootIdentityPop") {
-            push_root_identity_pop_leaf(out, pop)?;
-        }
-        if let Some(state) = req
+    if include_user_reg {
+        let req =
+            req_body.ok_or_else(|| shape_refusal("auth register request missing request body"))?;
+        let pop = req
+            .get("rootIdentityPop")
+            .ok_or_else(|| shape_refusal("auth register request missing rootIdentityPop"))?;
+        push_root_identity_pop_leaf(out, pop)?;
+        let state = req
             .get("initialUserDeviceState")
             .and_then(|d| d.get("link"))
             .and_then(|l| l.get("state"))
-            && let Some(sh) = opt_str(state, "stateHash")
-        {
-            push_device_state_leaf_from_state(out, state, sh)?;
-        }
+            .ok_or_else(|| {
+                shape_refusal("auth register request missing initialUserDeviceState.link.state")
+            })?;
+        let sh = compute_user_device_state_hash_from_value(state)?;
+        push_device_state_leaf_from_state(out, state, &sh)?;
     }
     let org_id = opt_str(resp_body, "organizationId")
         .or_else(|| resp_body.get("organization").and_then(|o| opt_str(o, "id")));

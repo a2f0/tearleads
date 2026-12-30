@@ -114,6 +114,14 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
         }) {
             return self.send_step_http_request(&request);
         }
+        // Tape/answered replays run inside `WasmSyncRuntime`, whose HTTP
+        // boundary (`emit_send_http` / `enforce_inbound_transparency`) attaches
+        // `X-Tearleads-Known-Checkpoints` after tape digesting and enforces
+        // proofs outside the tape savepoint so replay digests never diverge.
+        if let Some(tape) = self.http_mut().take_transparency_tape() {
+            self.http_mut().restore_transparency_tape(tape);
+            return self.send_step_http_request(&request);
+        }
         let path_and_query = path_and_query_from_url(&request.url).to_owned();
         let in_flight = prepare_transparency_request_dyn(
             storage,

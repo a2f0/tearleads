@@ -15,12 +15,15 @@ use tearleads_core::transparency::{
     AccessManifestHeadLeaf, DocumentContentKeyBundleLeaf, MAX_ENVELOPE_INCLUSIONS,
     PrincipalPolicyHeadLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
     TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
+    UserDeviceStateHeadLeaf,
 };
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::transparency_enforce_tests::{
     EngineLogFixture, GLOBAL_LOG, SHARD_LOG, envelope_to_json, make_ctx, make_manifest, open_db,
 };
+use super::transparency_wire_matrix_tests::make_signed_device_state;
+use super::transparency_wire_routes_tests::h;
 use super::transparency_wire_tests::{
     API_ORIGIN, FixedClock, NOW_ISO, NOW_MS, NOW_UNIX, ScriptedHttp, build_user_identity_payload,
     json_resp, make_authed_client,
@@ -441,34 +444,50 @@ fn compact_obligation_refuses_relabelled_wrong_log_and_padded_1024_envelopes() {
     );
 }
 
+fn mk_shard_doc_leaf(doc: &str, tag: &str) -> TransparencyLeaf {
+    TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+        object_kind: TransparencyManifestObjectKind::Document,
+        object_id: doc.to_owned(),
+        organization_id: "org-alpha".to_owned(),
+        epoch: 1,
+        prev_hash: None,
+        manifest_hash: encode_lower_hex(&sha256_bytes(tag.as_bytes())),
+    })
+}
+
+fn mk_genesis_dev_leaf(user_id: &str, state_hash: String) -> TransparencyLeaf {
+    TransparencyLeaf::UserDeviceStateHead(UserDeviceStateHeadLeaf {
+        user_id: user_id.to_owned(),
+        device_state_version: 1,
+        prev_hash: None,
+        state_hash,
+        key_epoch: 1,
+        user_encryption_key_fingerprint: h("uek-1"),
+    })
+}
+
 #[test]
 fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_incidents() {
     let mut global_fx = EngineLogFixture::new(GLOBAL_LOG, [0xa1; 32], "wit-g", [0xa2; 32]);
     let mut shard_fx = EngineLogFixture::new(SHARD_LOG, [0xa3; 32], "wit-s", [0xa4; 32]);
     let manifest = Arc::new(make_manifest(&global_fx, Some(&shard_fx)));
 
+    let g2_uid = "22222222-2222-4222-8222-222222222222";
     let (_, g1) = build_user_identity_payload("g1", [0xb1; 32]);
-    let (g2_body, g2) = build_user_identity_payload("g2", [0xb2; 32]);
+    let (g2_body, g2) = build_user_identity_payload(g2_uid, [0xb2; 32]);
+    let (g2_dev_state, g2_dev_sh) = make_signed_device_state(g2_uid);
+    let g2_dev = mk_genesis_dev_leaf(g2_uid, g2_dev_sh);
     let (_, g3) = build_user_identity_payload("g3", [0xb3; 32]);
     let g_idx = [
         global_fx.append(&g1),
         global_fx.append(&g2),
+        global_fx.append(&g2_dev),
         global_fx.append(&g3),
     ];
-    let mk_shard = |doc: &str, tag: &str| {
-        TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
-            object_kind: TransparencyManifestObjectKind::Document,
-            object_id: doc.to_owned(),
-            organization_id: "org-alpha".to_owned(),
-            epoch: 1,
-            prev_hash: None,
-            manifest_hash: encode_lower_hex(&sha256_bytes(tag.as_bytes())),
-        })
-    };
     let (s1, s2, s3) = (
-        mk_shard("sd-1", "s1"),
-        mk_shard("sd-2", "s2"),
-        mk_shard("sd-3", "s3"),
+        mk_shard_doc_leaf("sd-1", "s1"),
+        mk_shard_doc_leaf("sd-2", "s2"),
+        mk_shard_doc_leaf("sd-3", "s3"),
     );
     let s_idx = [
         shard_fx.append(&s1),
@@ -484,25 +503,27 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
         method: HttpMethod::Post,
         url: format!("{API_ORIGIN}/auth/register"),
         headers: Vec::new(),
-        body: serde_json::to_vec(&json!({ "rootIdentityPop": g2_body["rootIdentityPop"] }))
-            .unwrap(),
+        body: serde_json::to_vec(&json!({
+            "rootIdentityPop": g2_body["rootIdentityPop"],
+            "initialUserDeviceState": { "link": { "state": g2_dev_state } },
+        }))
+        .unwrap(),
     };
     let flight =
         prepare_transparency_request_dyn(&mut db, &manifest, &mut req, "/auth/register", None)
             .unwrap()
             .unwrap();
 
-    // Concurrently advance global to 3 (dominating resp's 2) and shard to 2 (behind resp's 3).
-    seed_pin(&mut db, &global_fx, &manifest, 3, 1, &g3, g_idx[2]);
+    // Concurrently advance global to 4 (dominating resp's 3) and shard to 2 (behind resp's 3).
+    seed_pin(&mut db, &global_fx, &manifest, 4, 1, &g3, g_idx[3]);
     seed_pin(&mut db, &shard_fx, &manifest, 2, 1, &s2, s_idx[1]);
 
-    let s3_mh = encode_lower_hex(&sha256_bytes(b"s3"));
     let resp = json!({
         "organization": { "id": "org-alpha" },
-        "rootMetadataDocument": { "id": "sd-3", "manifestHash": s3_mh },
+        "rootMetadataDocument": { "id": "sd-3", "manifestHash": encode_lower_hex(&sha256_bytes(b"s3")) },
         "transparencyProof": envelope_to_json(&TransparencyProofEnvelope {
             logs: vec![
-                global_fx.bundle((2, 2), (1, 1), NOW_UNIX - 5, &[g_idx[1]], 2),
+                global_fx.bundle((3, 3), (1, 1), NOW_UNIX - 5, &[g_idx[1], g_idx[2]], 3),
                 shard_fx.bundle((3, 3), (1, 1), NOW_UNIX - 5, &[s_idx[2]], 3),
             ],
         }),
@@ -515,14 +536,16 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
         test_meta(),
     )
     .unwrap();
-    let global_enc = percent_encode_log_id(GLOBAL_LOG);
-    let shard_enc = percent_encode_log_id(SHARD_LOG);
+    let (global_enc, shard_enc) = (
+        percent_encode_log_id(GLOBAL_LOG),
+        percent_encode_log_id(SHARD_LOG),
+    );
     let mut bridges = 0_usize;
     while let WireVerifyStep::NeedFollowup { request, machine } = step {
         let hashes = if request.url.contains(&shard_enc) {
             shard_fx.consistency_proof_hex(2, 3)
         } else if request.url.contains(&global_enc) {
-            global_fx.consistency_proof_hex(2, 3)
+            global_fx.consistency_proof_hex(3, 4)
         } else {
             panic!("unexpected followup url: {}", request.url);
         };
@@ -531,8 +554,7 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
             .advance(&mut db, &json_resp(200, &json!({ "nodeHashes": hashes })))
             .unwrap();
     }
-    assert!(bridges >= 2);
-    assert!(matches!(step, WireVerifyStep::Complete { .. }));
+    assert!(bridges >= 2 && matches!(step, WireVerifyStep::Complete { .. }));
     assert_eq!(list_security_incidents(&mut db, 50).unwrap().len(), 0);
     let pin_size = |db: &mut NativeSqliteConnection, log_id: &str| {
         get_transparency_log_pin(db, log_id)
@@ -542,8 +564,10 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
             .unsigned
             .tree_size
     };
-    assert_eq!(pin_size(&mut db, GLOBAL_LOG), 3);
-    assert_eq!(pin_size(&mut db, SHARD_LOG), 3);
+    assert_eq!(
+        (pin_size(&mut db, GLOBAL_LOG), pin_size(&mut db, SHARD_LOG)),
+        (4, 3)
+    );
 }
 
 fn build_dek_overflow_fixture(fx: &mut EngineLogFixture, doc_id: &str, total: usize) -> Vec<Value> {

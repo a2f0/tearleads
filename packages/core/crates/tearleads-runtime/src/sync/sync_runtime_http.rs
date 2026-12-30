@@ -96,6 +96,10 @@ impl WasmSyncRuntime {
         }
         let op = if session_refused && !renews_session && !op.is_cancelled() {
             let _ = self.transparency_in_flight.remove(&op.request_id());
+            if matches!(op, PendingHttpOp::TransparencyFollowup(_)) {
+                return self
+                    .handle_session_refused_transparency_followup(host, op, response, effects);
+            }
             self.requeue_interrupted_op(host, op, effects)?
         } else {
             op

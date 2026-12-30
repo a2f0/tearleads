@@ -302,15 +302,24 @@ pub(super) fn push_manifest_bundle_leaf(
         Some(h) => h,
         None => req_str(bundle, "manifestHash")?,
     };
-    let state = bundle
-        .get("state")
-        .ok_or_else(|| shape_refusal("access manifest bundle missing state"))?;
-    let organization_id = req_str(state, "organizationId")?.to_owned();
-    let epoch = req_u64(state, "epoch")?;
-    let prev_hash = opt_str(state, "previousManifestHash").map(str::to_owned);
-    let (object_kind, object_id) = if let Some(cid) = opt_str(state, "containerId") {
+    let manifest = bundle.get("manifest").filter(|v| v.is_object());
+    let state = bundle.get("state").filter(|v| v.is_object());
+    let src = manifest
+        .or(state)
+        .ok_or_else(|| shape_refusal("access manifest bundle missing manifest/state"))?;
+    let organization_id = req_str(src, "organizationId")?.to_owned();
+    let epoch = req_u64(src, "epoch")?;
+    let prev_hash = opt_str(src, "previousManifestHash").map(str::to_owned);
+    let (object_kind, object_id) = if let Some(m) = manifest {
+        let kind = match req_str(m, "objectKind")? {
+            "container" => TransparencyManifestObjectKind::Container,
+            "document" => TransparencyManifestObjectKind::Document,
+            _ => return Err(shape_refusal("access manifest has invalid objectKind")),
+        };
+        (kind, req_str(m, "objectId")?.to_owned())
+    } else if let Some(cid) = state.and_then(|s| opt_str(s, "containerId")) {
         (TransparencyManifestObjectKind::Container, cid.to_owned())
-    } else if let Some(did) = opt_str(state, "documentId") {
+    } else if let Some(did) = state.and_then(|s| opt_str(s, "documentId")) {
         (TransparencyManifestObjectKind::Document, did.to_owned())
     } else {
         return Err(shape_refusal(

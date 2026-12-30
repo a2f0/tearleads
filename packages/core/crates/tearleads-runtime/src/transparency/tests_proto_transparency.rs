@@ -43,10 +43,10 @@ use crate::containers::tests_proto_containers::TestRes;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::tests_proto_dispatch::ProtoHarness;
 
-const LOG_ID: &str = "transparency.tearleads.com/v1/staging";
+pub(super) const LOG_ID: &str = "transparency.tearleads.com/v1/staging";
 const API_ORIGIN: &str = "https://api.example";
 
-struct ProtoLogFixture {
+pub(super) struct ProtoLogFixture {
     log: TrustedTransparencyLog,
     sk: Vec<u8>,
     witness_seed: [u8; 32],
@@ -54,7 +54,7 @@ struct ProtoLogFixture {
 }
 
 impl ProtoLogFixture {
-    fn new(key_seed: [u8; 32], witness_seed: [u8; 32]) -> Self {
+    pub(super) fn new(key_seed: [u8; 32], witness_seed: [u8; 32]) -> Self {
         let (pk, sk) = ml_dsa87_keygen(&key_seed).unwrap();
         let witness = PinnedWitnessKey {
             witness_id: "wit-proto-1".to_owned(),
@@ -77,7 +77,7 @@ impl ProtoLogFixture {
         }
     }
 
-    fn manifest(&self) -> TransparencyTrustManifest {
+    pub(super) fn manifest(&self) -> TransparencyTrustManifest {
         TransparencyTrustManifest {
             version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
             tier: TransparencyDeploymentTier::Staging,
@@ -86,7 +86,7 @@ impl ProtoLogFixture {
         }
     }
 
-    fn append(&mut self, leaf: &TransparencyLeaf) -> usize {
+    pub(super) fn append(&mut self, leaf: &TransparencyLeaf) -> usize {
         let frame = leaf.canonical_frame_bytes().unwrap();
         self.leaf_hashes.push(rfc6962_leaf_hash(&frame));
         self.leaf_hashes.len() - 1
@@ -118,13 +118,24 @@ impl ProtoLogFixture {
         signed
     }
 
-    fn bundle(
+    pub(super) fn bundle(
         &self,
         size: usize,
         prev: usize,
         now_iso: &str,
         wit_ts: u64,
         idx: usize,
+    ) -> LogProofBundle {
+        self.bundle_indices(size, prev, now_iso, wit_ts, &[idx])
+    }
+
+    pub(super) fn bundle_indices(
+        &self,
+        size: usize,
+        prev: usize,
+        now_iso: &str,
+        wit_ts: u64,
+        idxs: &[usize],
     ) -> LogProofBundle {
         let consistency = |a: usize, b: usize| -> Vec<String> {
             if a == 0 || a == b {
@@ -136,9 +147,22 @@ impl ProtoLogFixture {
                 .map(|d| encode_lower_hex(d))
                 .collect()
         };
-        let path =
-            rfc6962_create_inclusion_proof(&self.leaf_hashes[..size], u64::try_from(idx).unwrap())
+        let inclusions = idxs
+            .iter()
+            .map(|&idx| {
+                let path = rfc6962_create_inclusion_proof(
+                    &self.leaf_hashes[..size],
+                    u64::try_from(idx).unwrap(),
+                )
                 .unwrap();
+                TransparencyInclusionProofEntry {
+                    leaf_hash: encode_lower_hex(&self.leaf_hashes[idx]),
+                    leaf_index: u64::try_from(idx).unwrap(),
+                    audit_path: path.iter().map(|d| encode_lower_hex(d)).collect(),
+                    canonical_leaf_json: None,
+                }
+            })
+            .collect();
         LogProofBundle {
             log_id: LOG_ID.to_owned(),
             current_checkpoint: self.checkpoint(size, now_iso, None),
@@ -146,12 +170,7 @@ impl ProtoLogFixture {
             witness_consistency_proof: Vec::new(),
             client_consistency_proof: consistency(prev, size),
             client_witness_consistency_proof: consistency(prev, size),
-            inclusions: vec![TransparencyInclusionProofEntry {
-                leaf_hash: encode_lower_hex(&self.leaf_hashes[idx]),
-                leaf_index: u64::try_from(idx).unwrap(),
-                audit_path: path.iter().map(|d| encode_lower_hex(d)).collect(),
-                canonical_leaf_json: None,
-            }],
+            inclusions,
         }
     }
 
@@ -164,7 +183,7 @@ impl ProtoLogFixture {
     }
 }
 
-fn bundle_envelope_json(bundle: &LogProofBundle) -> Value {
+pub(super) fn bundle_envelope_json(bundle: &LogProofBundle) -> Value {
     let cur: Value =
         serde_json::from_str(&bundle.current_checkpoint.to_canonical_json().unwrap()).unwrap();
     let wit: Value =

@@ -137,7 +137,7 @@ build_engine() {
 # label caching, to 2,512,000B (#4681) for identity transparency enforcement
 # (`ed25519-dalek` + RFC 9162 + tape-replay pin/incident durability), and to
 # 2,562,000B (#3771) when wiring full multi-route client transparency
-# verification (all 27 classified routes, canonical leaf extractors, overflow
+# verification (all classified routes, canonical leaf extractors, overflow
 # inclusion / concurrent consistency follow-ups, and attribution coordinates).
 if [ "$MODE" = "app" ] || [ "$MODE" = "all" ]; then
   build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2562000}"

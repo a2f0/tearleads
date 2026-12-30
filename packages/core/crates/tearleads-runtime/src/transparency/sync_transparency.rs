@@ -228,6 +228,38 @@ impl WasmSyncRuntime {
         self.apply_verify_step(host, op, resp, step, effects)
     }
 
+    /// Handles `401 session_refresh_required` returned by a proof follow-up
+    /// (`GET /transparency/logs/.../proofs/...`) without delivering the 401 as
+    /// the original request's HTTP response (which would erase
+    /// `serverMayHaveCommitted` on an already-2xx mutation). Background ops
+    /// requeue cleanly; waiting foreground workflows fail through
+    /// `fail_http_op_with_transparency_error` with their commit flag preserved.
+    pub(crate) fn handle_session_refused_transparency_followup<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        op: PendingHttpOp,
+        response: Result<HttpResponse, PortError>,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let PendingHttpOp::TransparencyFollowup(followup) = op else {
+            return None;
+        };
+        let waiting = self.requeue_interrupted_op(host, *followup.original_op, effects)?;
+        let err = match response {
+            Ok(resp) => {
+                let mut storage = HostStoragePort::new(host);
+                match followup.machine.advance(&mut storage, &resp) {
+                    Err(err) => err,
+                    Ok(_) => SyncError::protocol(
+                        "unexpected non-error outcome on session-refused transparency followup",
+                    ),
+                }
+            }
+            Err(port_err) => SyncError::Port(port_err),
+        };
+        self.fail_http_op_with_transparency_error(host, waiting, err, effects)
+    }
+
     fn advance_transparency_followup<H: EngineHostCallbacks>(
         &mut self,
         host: &H,

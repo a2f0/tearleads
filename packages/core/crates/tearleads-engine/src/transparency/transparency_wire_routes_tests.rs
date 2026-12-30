@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 //! Server-shaped end-to-end wire extractor and proof verification tests
-//! covering all 27 [`TransparencyRouteKind`] variants against exact TypeScript
-//! API validator response shapes (`#3771`).
+//! covering all classified [`TransparencyRouteKind`] variants against exact
+//! TypeScript API validator response shapes (`#3771`).
 
 use std::sync::Arc;
 
@@ -23,6 +23,7 @@ use tearleads_core::transparency::{
 use super::transparency_enforce_tests::{
     EngineLogFixture, GLOBAL_LOG, envelope_to_json, make_manifest, open_db,
 };
+use super::transparency_wire_matrix_tests::make_signed_device_state;
 use super::transparency_wire_tests::{
     API_ORIGIN, NOW_ISO, NOW_UNIX, build_user_identity_payload, json_resp,
 };
@@ -174,13 +175,14 @@ pub(super) fn proof_json(fx: &EngineLogFixture, idxs: &[usize]) -> Value {
 
 fn append_provisioning_leaves(
     fx: &mut EngineLogFixture,
+    user_id: &str,
     pop_leaf: &TransparencyLeaf,
     dev_sh: &str,
     (root_mh, org_meta_mh, sys_mh, doc_mh): (&str, &str, &str, &str),
     dek_bh: String,
 ) -> [usize; 7] {
     let dev_leaf = TransparencyLeaf::UserDeviceStateHead(UserDeviceStateHeadLeaf {
-        user_id: "alice".to_owned(),
+        user_id: user_id.to_owned(),
         device_state_version: 1,
         prev_hash: None,
         state_hash: dev_sh.to_owned(),
@@ -239,17 +241,19 @@ fn append_provisioning_leaves(
 fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest() {
     let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x11; 32], "wit-1", [0x12; 32]);
     let manifest = Arc::new(make_manifest(&fx, None));
-    let (id_body, pop_leaf) = build_user_identity_payload("alice", [0x13; 32]);
+    let alice_uid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let (id_body, pop_leaf) = build_user_identity_payload(alice_uid, [0x13; 32]);
     let (root_mh, org_meta_mh, sys_mh, doc_mh) = (
         h("root-ctr"),
         h("org-meta-ctr"),
         h("sys-ctr"),
         h("root-doc"),
     );
-    let dev_sh = h("dev-state-1");
+    let (dev_state, dev_sh) = make_signed_device_state(alice_uid);
     let (dek_sb, dek_bh) = make_signed_dek_bundle("doc-root", "org-1", 1, &doc_mh, &h("comm-1"));
     let idxs = append_provisioning_leaves(
         &mut fx,
+        alice_uid,
         &pop_leaf,
         &dev_sh,
         (&root_mh, &org_meta_mh, &sys_mh, &doc_mh),
@@ -257,10 +261,7 @@ fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest()
     );
     let req = json!({
         "rootIdentityPop": id_body["rootIdentityPop"],
-        "initialUserDeviceState": { "link": { "state": {
-            "userId": "alice", "version": 1, "prevStateHash": Value::Null,
-            "stateHash": dev_sh, "keyEpoch": 1, "userEncryptionKeyFingerprint": h("uek-1"),
-        }}},
+        "initialUserDeviceState": { "link": { "state": dev_state } },
         "initialRootMetadataDocument": { "contentKeyBundle": { "signedBundle": dek_sb } },
     });
     let resp = json!({
@@ -294,6 +295,34 @@ fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest()
     assert!(matches!(
         verify_single_response(&manifest, HttpMethod::Post, "/organizations", None, &resp).unwrap(),
         WireVerifyStep::Complete { .. }
+    ));
+
+    let mut missing_dev = resp.clone();
+    missing_dev["transparencyProof"] =
+        proof_json(&fx, &[idxs[0], idxs[2], idxs[3], idxs[4], idxs[5], idxs[6]]);
+    let err = verify_single_response(
+        &manifest,
+        HttpMethod::Post,
+        "/auth/register",
+        Some(&req),
+        &missing_dev,
+    )
+    .unwrap_err();
+    assert!(matches!(err, SyncError::TransparencyProofRefused(_)));
+
+    let req_without_dev = json!({ "rootIdentityPop": id_body["rootIdentityPop"] });
+    let err = verify_single_response(
+        &manifest,
+        HttpMethod::Post,
+        "/auth/register",
+        Some(&req_without_dev),
+        &resp,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        SyncError::TransparencyProofRefused(r)
+            if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::InvalidShape)
     ));
 
     let mut missing_root = resp;
