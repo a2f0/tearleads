@@ -16,9 +16,8 @@ use tearleads_core::transparency::{
     TransparencyDeploymentTier, TransparencyLeaf, TransparencyTrustManifest,
     TrustedTransparencyLog, UnsignedTransparencyCheckpoint, UserDeviceStateHeadLeaf,
     WitnessCosignatureAlgorithm, ed25519_public_key_from_seed, rfc6962_create_consistency_proof,
-    rfc6962_create_inclusion_proof, rfc6962_leaf_hash, rfc6962_merkle_root,
-    serialize_transparency_trust_manifest, sign_transparency_checkpoint,
-    sign_witness_cosignature_ed25519,
+    rfc6962_leaf_hash, rfc6962_merkle_root, serialize_transparency_trust_manifest,
+    sign_transparency_checkpoint, sign_witness_cosignature_ed25519,
 };
 use tearleads_engine::keyring::format_unix_ms_iso8601;
 use tearleads_host::account_store::NativeAccountStore;
@@ -51,9 +50,10 @@ struct Faults {
     drop_witnessed_checkpoint: bool,
     witness_age_override_secs: Option<u64>,
     corrupt_consistency_proof: bool,
-    corrupt_inclusion_proof: bool,
+    corrupt_opaque_entry_hash: bool,
     override_checkpoint_size: Option<usize>,
     equivocate_root_salt: Option<u8>,
+    withheld_orgs: Vec<String>,
 }
 
 struct MockServerState {
@@ -186,7 +186,6 @@ impl MockServerState {
             "/auth/logout" => (200, json!({ "ok": true })),
             p if p.ends_with("/checkpoint") => self.handle_checkpoint(),
             p if p.contains("/proofs/consistency?") => self.handle_consistency(p),
-            p if p.contains("/proofs/inclusion?") => self.handle_inclusion(p),
             p if p.contains("/entries?") => self.handle_entries(p),
             _ => (404, json!({ "error": format!("unhandled path: {path}") })),
         };
@@ -257,29 +256,6 @@ impl MockServerState {
         )
     }
 
-    fn handle_inclusion(&self, path: &str) -> (u16, Value) {
-        let query = path.split_once('?').map_or("", |(_, q)| q);
-        let (tree_size, leaf_index) = (query_u64(query, "treeSize"), query_u64(query, "leafIndex"));
-        let hashes = self.leaf_hashes_prefix(tree_size);
-        let mut audit_path = rfc6962_create_inclusion_proof(&hashes, leaf_index).unwrap();
-        if self.faults.corrupt_inclusion_proof
-            && let Some(node) = audit_path.first_mut()
-        {
-            node[0] ^= 0xff;
-        }
-        let leaf_idx = usize::try_from(leaf_index).unwrap();
-        (
-            200,
-            json!({
-                "logId": LOG_ID,
-                "treeSize": tree_size,
-                "leafIndex": leaf_index,
-                "leafHash": encode_lower_hex(&hashes[leaf_idx]),
-                "auditPath": audit_path.iter().map(|h| encode_lower_hex(h)).collect::<Vec<_>>(),
-            }),
-        )
-    }
-
     fn handle_entries(&self, path: &str) -> (u16, Value) {
         let query = path.split_once('?').map_or("", |(_, q)| q);
         let start = query_u64(query, "start");
@@ -292,7 +268,11 @@ impl MockServerState {
         let mut items = Vec::new();
         for idx in start..end {
             let entry = &self.entries[usize::try_from(idx).unwrap()];
-            let hash_hex = encode_lower_hex(&entry.leaf_hash);
+            let mut hash_bytes = entry.leaf_hash;
+            if self.faults.corrupt_opaque_entry_hash && entry.visible_leaf.is_none() {
+                hash_bytes[0] ^= 0xff;
+            }
+            let hash_hex = encode_lower_hex(&hash_bytes);
             if let Some(leaf) = &entry.visible_leaf {
                 let canon = entry
                     .tamper_json
@@ -332,7 +312,7 @@ impl MockServerState {
                 "hasMore": has_more,
                 "nextStartIndex": if has_more { json!(end) } else { Value::Null },
                 "entries": items,
-                "twoFactorWithheldOrganizationIds": [],
+                "twoFactorWithheldOrganizationIds": self.faults.withheld_orgs,
             }),
         )
     }
@@ -602,7 +582,7 @@ fn honest_full_and_incremental_audit_verifies_root_consistency_and_persists_pins
     let pins_json: Value = serde_json::from_str(&pins_io.stdout_str()).unwrap();
     assert_eq!(pins_json["pins"][0]["seenTreeSize"].as_u64(), Some(3));
 
-    // Round 2: grow log to size 5 -> incremental audit checks consistency + inclusion proofs.
+    // Round 2: grow log to size 5 -> audit checks consistency + full 0..5 root & lineage replay.
     {
         let mut s = state.lock().unwrap();
         let prev_hash = s.entries[2]
@@ -619,8 +599,9 @@ fn honest_full_and_incremental_audit_verifies_root_consistency_and_persists_pins
     let rep2: Value = serde_json::from_str(&io2.stdout_str()).unwrap();
     assert_eq!(rep2["logs"][0]["previousTreeSize"].as_u64(), Some(3));
     assert_eq!(rep2["logs"][0]["signedTreeSize"].as_u64(), Some(5));
-    assert_eq!(rep2["logs"][0]["entriesAudited"].as_u64(), Some(2));
+    assert_eq!(rep2["logs"][0]["entriesAudited"].as_u64(), Some(5));
     assert_eq!(rep2["logs"][0]["consistencyVerified"].as_bool(), Some(true));
+    assert_eq!(rep2["logs"][0]["merkleRootVerified"].as_bool(), Some(true));
     assert_eq!(current_pin_size(&env), Some(5));
 }
 
@@ -725,10 +706,15 @@ fn adversarial_attacks_fail_closed_and_leave_durable_pins_unchanged() {
     assert_audit_refused(&mut env, &args, "consistency proof failed", Some(3));
 
     state.lock().unwrap().faults = Faults {
-        corrupt_inclusion_proof: true,
+        corrupt_opaque_entry_hash: true,
         ..Faults::default()
     };
-    assert_audit_refused(&mut env, &args, "inclusion proof failed", Some(3));
+    assert_audit_refused(
+        &mut env,
+        &args,
+        "reconstructed RFC 6962 Merkle root",
+        Some(3),
+    );
 }
 
 #[test]
@@ -747,7 +733,7 @@ fn refuses_tampered_visible_leaf_broken_lineage_and_post_terminal_sibling() {
             s.push_visible(device_leaf(1, None, 'a'));
             s.push_visible(device_leaf(2, Some(&"f".repeat(64)), 'b'));
         }),
-        ("terminal leaf", |s| {
+        ("terminal or immutable", |s| {
             s.push_visible(pop_leaf("user-monitor", '4'));
             s.push_visible(pop_leaf("user-monitor", '5'));
         }),
@@ -759,3 +745,6 @@ fn refuses_tampered_visible_leaf_broken_lineage_and_post_terminal_sibling() {
         assert_audit_refused(&mut env, &audit_args(&manifest_arg), expected, None);
     }
 }
+
+#[path = "tests_security.rs"]
+mod tests_security;

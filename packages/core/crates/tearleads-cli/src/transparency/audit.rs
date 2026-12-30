@@ -2,10 +2,10 @@
 //!
 //! Verifies checkpoint ML-DSA-87 signatures, witness quorums and freshness
 //! ceilings, anti-rollback/anti-equivocation against durable pins, RFC 9162
-//! consistency proofs, authenticated entries contiguity, full RFC 6962 Merkle
-//! root reconstruction (or incremental inclusion proofs), canonical leaf
-//! frames, authoritative log routing, and visible per-`objectKey` lineage
-//! before atomically advancing `transparency_log_pins`.
+//! consistency proofs, authenticated entries contiguity from genesis, full
+//! RFC 6962 Merkle root reconstruction, canonical leaf frames, authoritative log
+//! routing, and full `tearleads-core` lineage rules before atomically
+//! advancing `transparency_log_pins`.
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::transparency_pins::{
@@ -209,7 +209,7 @@ fn audit_single_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized, S: StoragePort 
         ctx.now_unix_seconds,
     )?;
 
-    let mut consistency_verified = verify_all_consistency_links(
+    let consistency_verified = verify_all_consistency_links(
         ctx.client,
         trusted_log,
         existing_pin.as_ref(),
@@ -217,16 +217,7 @@ fn audit_single_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized, S: StoragePort 
         witnessed_cp,
     )?;
 
-    let entry_audit = audit_log_entries(
-        ctx.client,
-        ctx.manifest,
-        trusted_log,
-        existing_pin.as_ref(),
-        signed_cp,
-    )?;
-    if entry_audit.verified_by_inclusion {
-        consistency_verified = true;
-    }
+    let entry_audit = audit_log_entries(ctx.client, ctx.manifest, trusted_log, signed_cp)?;
 
     let _ = advance_transparency_log_pin_cas(
         ctx.store,

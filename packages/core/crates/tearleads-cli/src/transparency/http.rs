@@ -1,5 +1,5 @@
 //! Typed HTTP client for Tearleads transparency monitor routes
-//! (`/transparency/logs/{logId}/{checkpoint,proofs/consistency,proofs/inclusion,entries}`).
+//! (`/transparency/logs/{logId}/{checkpoint,proofs/consistency,entries}`).
 
 use std::fmt::Write as _;
 
@@ -25,13 +25,6 @@ pub(super) struct CheckpointApiResponse {
     pub(super) witnessed_tree_size: u64,
     pub(super) signed_checkpoint: Option<SignedTransparencyCheckpoint>,
     pub(super) witnessed_checkpoint: Option<SignedTransparencyCheckpoint>,
-}
-
-/// Parsed response from `GET /transparency/logs/{logId}/proofs/inclusion`.
-#[derive(Debug, Clone)]
-pub(super) struct InclusionApiProof {
-    pub(super) leaf_hash: Digest,
-    pub(super) audit_path: Vec<Digest>,
 }
 
 /// One entry returned by `GET /transparency/logs/{logId}/entries`.
@@ -122,32 +115,6 @@ pub(super) fn fetch_consistency_proof<H: HttpPort + ?Sized, K: ClockPort + ?Size
         )));
     }
     req_digest_array(&val, "nodeHashes", "consistency proof")
-}
-
-pub(super) fn fetch_inclusion_proof<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut SyncHttpClient<'_, H, K>,
-    log_id: &str,
-    tree_size: u64,
-    leaf_index: u64,
-) -> Result<InclusionApiProof, CliError> {
-    let suffix = format!("/proofs/inclusion?treeSize={tree_size}&leafIndex={leaf_index}");
-    let val = fetch_log_json(client, log_id, &suffix, false, "inclusion proof")?;
-    let resp_size = req_u64(&val, "treeSize", "inclusion proof")?;
-    let resp_index = req_u64(&val, "leafIndex", "inclusion proof")?;
-    if resp_size != tree_size || resp_index != leaf_index {
-        return Err(CliError::Runtime(format!(
-            "inclusion proof target ({resp_index}/{resp_size}) does not match requested ({leaf_index}/{tree_size})"
-        )));
-    }
-    let leaf_hex = req_str(&val, "leafHash", "inclusion proof")?;
-    let leaf_hash = digest_from_hex(leaf_hex).ok_or_else(|| {
-        CliError::Runtime("inclusion proof.leafHash is not 64-char hex".to_owned())
-    })?;
-    let audit_path = req_digest_array(&val, "auditPath", "inclusion proof")?;
-    Ok(InclusionApiProof {
-        leaf_hash,
-        audit_path,
-    })
 }
 
 pub(super) fn fetch_entries_page<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(

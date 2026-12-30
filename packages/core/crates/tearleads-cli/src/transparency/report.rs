@@ -189,18 +189,30 @@ pub(super) fn write_audit_report<I: CliIo>(
     )))?;
     for entry in &report.logs {
         let short_root: String = entry.log_root.chars().take(12).collect();
+        let range = if entry.entries_audited == 0 {
+            "0".to_owned()
+        } else {
+            format!("0..{}", entry.entries_audited)
+        };
         io.write_stdout_line(&printable(&format!(
-            "  {}  status={}  freshness={} ({}s)  signed={}  witnessed={}  root={short_root}...  entries={} (visible={}, opaque={})",
+            "  {}  status={}  freshness={} ({}s)  signed={}  witnessed={}  root={short_root}...  entries={range} (visible={}, opaque={})  root_verified={}  consistency_verified={}",
             entry.log_id,
             entry.log_status,
             entry.freshness,
             entry.effective_lag_seconds,
             entry.signed_tree_size,
             entry.witnessed_tree_size,
-            entry.entries_audited,
             entry.visible_entries_verified,
-            entry.opaque_entries_count
+            entry.opaque_entries_count,
+            entry.merkle_root_verified,
+            entry.consistency_verified
         )))?;
+        if !entry.two_factor_withheld_org_ids.is_empty() {
+            io.write_stdout_line(&printable(&format!(
+                "    WARNING: 2FA-withheld organizations (leaves opaque): {}",
+                entry.two_factor_withheld_org_ids.join(", ")
+            )))?;
+        }
     }
     Ok(())
 }
