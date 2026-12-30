@@ -1,12 +1,16 @@
 //! Shared sync & remote-workflow binary Protobuf RPC test helpers.
 
-use serde_json::Value;
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::IdentityKeyPairs;
 
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
-use crate::test_host_proto::{call_proto_ok, find_send_http_effect};
+use crate::test_host_proto::{
+    call_proto_ok, deliver_http_json_proto, find_send_http_effect, sync_step_proto,
+};
 
 const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
 const REMOTE_SVC: &str = "tearleads.engine.v1.EngineRemoteWorkflowService";
@@ -231,37 +235,46 @@ pub(crate) fn sync_on_ws_frame_proto(
     )
 }
 
-pub(crate) fn sync_on_ws_close_proto(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
-    code: Option<u32>,
-) -> pb::SyncStatus {
-    let req = pb::SyncOnWsCloseRequest { code };
-    status_rpc(
-        host,
-        state,
-        SYNC_SVC,
-        "SyncOnWsClose",
-        &req,
-        |r: pb::SyncOnWsCloseResponse| r.status,
-    )
+macro_rules! sync_field_rpc {
+    ($fn_name:ident, $arg:ident : $arg_ty:ty, $rpc:literal, $req:ident, $resp:ident) => {
+        pub(crate) fn $fn_name(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            $arg: $arg_ty,
+        ) -> pb::SyncStatus {
+            status_rpc(
+                host,
+                state,
+                SYNC_SVC,
+                $rpc,
+                &pb::$req { $arg },
+                |r: pb::$resp| r.status,
+            )
+        }
+    };
 }
 
-pub(crate) fn sync_on_timer_proto(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
+sync_field_rpc!(
+    sync_on_ws_close_proto,
+    code: Option<u32>,
+    "SyncOnWsClose",
+    SyncOnWsCloseRequest,
+    SyncOnWsCloseResponse
+);
+sync_field_rpc!(
+    sync_on_timer_proto,
     timer_id: u64,
-) -> pb::SyncStatus {
-    let req = pb::SyncOnTimerRequest { timer_id };
-    status_rpc(
-        host,
-        state,
-        SYNC_SVC,
-        "SyncOnTimer",
-        &req,
-        |r: pb::SyncOnTimerResponse| r.status,
-    )
-}
+    "SyncOnTimer",
+    SyncOnTimerRequest,
+    SyncOnTimerResponse
+);
+sync_field_rpc!(
+    sync_set_online_proto,
+    online: bool,
+    "SyncSetOnline",
+    SyncSetOnlineRequest,
+    SyncSetOnlineResponse
+);
 
 pub(crate) fn deliver_http_raw_proto(
     host: &dyn EngineHostCallbacks,
@@ -286,8 +299,126 @@ pub(crate) fn deliver_http_raw_proto(
     )
 }
 
+pub(crate) fn sync_deliver_http_error_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    request_id: u64,
+    message: &str,
+) -> pb::SyncStatus {
+    let req = pb::SyncDeliverHttpErrorRequest {
+        request_id,
+        message: message.to_owned(),
+        response_rejected: false,
+    };
+    status_rpc(
+        host,
+        state,
+        SYNC_SVC,
+        "SyncDeliverHttpError",
+        &req,
+        |r: pb::SyncDeliverHttpErrorResponse| r.status,
+    )
+}
+
+pub(crate) fn sync_install_basic_author_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    runtime_peer_seed: &str,
+    org_id: &str,
+    user_id: &str,
+    device_id: &str,
+    signing_keypair: (&[u8], &[u8]),
+) {
+    let (verify_key, secret_key) = signing_keypair;
+    let mut req = pb::SyncInstallCredentialsRequest::default();
+    req.runtime_peer_seed = runtime_peer_seed.to_owned();
+    req.author = Some(pb::SyncAuthorCredentials {
+        organization_id: org_id.to_owned(),
+        signer_user_id: user_id.to_owned(),
+        signer_device_id: Some(device_id.to_owned()),
+        use_enrolled_device_signer: false,
+        signer_public_key: Some(verify_key.to_vec()),
+        signer_secret_key: Some(secret_key.to_vec()),
+        use_open_root_identity: false,
+        root_signing_key_fingerprint: None,
+    });
+    req.caller_keys = Some(pb::SyncCallerUnwrapKeys {
+        user_secret_keys_by_fingerprint: HashMap::new(),
+        group_secret_keys_by_epoch_id: HashMap::new(),
+        use_open_root_identity: false,
+        root_signing_key_fingerprint: None,
+    });
+    let _: pb::SyncInstallCredentialsResponse = call_proto_ok(
+        host,
+        state,
+        &format!("{SYNC_SVC}/SyncInstallCredentials"),
+        &req,
+    );
+}
+
 pub(crate) fn require_send_http_effect(status: &pb::SyncStatus) -> &pb::SendHttpEffect {
     find_send_http_effect(status).expect("expected sendHttp effect")
+}
+
+pub(crate) fn find_send_ws_text_effect(status: &pb::SyncStatus) -> Option<&str> {
+    status.effects.iter().find_map(|eff| match &eff.effect {
+        Some(pb::host_effect::Effect::SendWebSocket(ws)) => match &ws.frame {
+            Some(pb::send_web_socket_effect::Frame::Text(text)) => Some(text.as_str()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+pub(crate) fn send_known_containers_ack_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    send_text: &str,
+) -> pb::SyncStatus {
+    let decl: Value = serde_json::from_str(send_text).expect("valid known_containers JSON");
+    let ack = json!({
+        "type": "known_containers_ack",
+        "declarationId": decl["declarationId"],
+        "containerIds": decl["containerIds"],
+    });
+    sync_on_ws_frame_proto(host, state, &ack.to_string())
+}
+
+pub(crate) fn acknowledge_ws_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+) -> pb::SyncStatus {
+    let _ = sync_request_crawl_proto(host, state, None, None);
+    let mut step = sync_step_proto(host, state);
+    if let Some(http) = find_send_http_effect(&step)
+        && http.url.contains("/auth/ws-ticket")
+    {
+        let req_id = http.request_id;
+        step = deliver_http_json_proto(host, state, req_id, 200, &json!({ "ticket": "ws-t1" }));
+    }
+    let open = sync_on_ws_open_proto(host, state);
+    let send_text = if let Some(text) = find_send_ws_text_effect(&open) {
+        text.to_owned()
+    } else {
+        let crawl_id = open
+            .pending_http_request_id
+            .or(step.pending_http_request_id)
+            .unwrap_or_else(|| panic!("no crawl http: open={open:?} step={step:?}"));
+        let done = deliver_http_json_proto(
+            host,
+            state,
+            crawl_id,
+            200,
+            &json!({ "results": [{
+                "laneId": "root",
+                "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null },
+            }] }),
+        );
+        find_send_ws_text_effect(&done)
+            .unwrap_or_else(|| panic!("no sendWebSocket: done={done:?} open={open:?}"))
+            .to_owned()
+    };
+    send_known_containers_ack_proto(host, state, &send_text)
 }
 
 pub(crate) fn find_scheduled_timer_effect(status: &pb::SyncStatus) -> Option<(u64, u64)> {

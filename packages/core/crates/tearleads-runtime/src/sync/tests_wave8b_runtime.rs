@@ -7,7 +7,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use std::collections::HashMap;
+
+use serde_json::json;
 use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::document_runtime::record_attachment_slots;
@@ -18,15 +20,20 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, save_container_sync_watermark,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::queries::tests_query_ops::exec_sql;
 use crate::session_state::WasmEngineState;
-use crate::test_host::{NativeCallbackHost, call_state_raw as call_raw};
-use crate::test_host::{call_state_ok_result as call_ok, slice_rev};
+use crate::test_host::{
+    NativeCallbackHost, acknowledge_ws_proto, assert_proto_err_tag, call_proto_err, call_proto_ok,
+    save_doc_proto_req, save_document_proto, save_note_proto, set_org_sync_pause_proto,
+    setup_migrated_host, slice_rev, sync_init_origin_proto, sync_install_basic_author_proto,
+    sync_set_online_proto, sync_set_session_proto, sync_step_proto,
+};
 
 const NOW_ISO: &str = "2026-04-07T00:00:00.000Z";
 
@@ -90,115 +97,31 @@ pub(crate) fn seed_doc_row(host: &NativeCallbackHost, local_id: &str, doc_id: &s
 
 pub(crate) fn init_authed_sync(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     let now_ms = host.now_ms();
-    let _ = call_ok(host, state, "migrateSchema", &json!({}));
-    let _ = call_ok(
+    let _: pb::MigrateSchemaResponse = call_proto_ok(
         host,
         state,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.example", "appKind": "documents",
-            "userId": "user-1", "deviceId": "dev-1",
-        }),
+        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
+        &pb::MigrateSchemaRequest {},
     );
-    let _ = call_ok(
+    let _ = sync_init_origin_proto(
         host,
         state,
-        "syncSetSession",
-        &json!({
-            "userId": "user-1", "token": "tok-1", "issuedAtMs": now_ms,
-            "loginWsTicket": { "ticket": "ws-t1", "issuedAtMs": now_ms },
-        }),
+        "https://api.example",
+        Some("documents"),
+        "user-1",
+        "dev-1",
     );
+    sync_set_session_proto(host, state, "user-1", "tok-1", now_ms, Some("ws-t1"));
     let (pk, sk) = ml_dsa87_keygen(&[0x55; 32]).unwrap();
-    let _ = call_ok(
+    sync_install_basic_author_proto(
         host,
         state,
-        "syncInstallCredentials",
-        &json!({
-            "runtimePeerSeed": "seed-sync-1",
-            "author": {
-                "organizationId": "org-1", "signerUserId": "user-1", "signerDeviceId": "dev-1",
-                "signerPublicKeyBase64": encode_canonical_base64(&pk),
-                "signerSecretKeyBase64": encode_canonical_base64(&sk),
-            },
-            "callerKeys": {},
-        }),
+        "seed-sync-1",
+        "org-1",
+        "user-1",
+        "dev-1",
+        (&pk, &sk),
     );
-}
-
-pub(crate) fn send_known_containers_ack(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    send_text: &str,
-) -> Value {
-    let decl: Value = serde_json::from_str(send_text).unwrap();
-    let ack = json!({
-        "type": "known_containers_ack",
-        "declarationId": decl["declarationId"],
-        "containerIds": decl["containerIds"],
-    });
-    call_ok(
-        host,
-        state,
-        "syncOnWsFrame",
-        &json!({ "text": serde_json::to_string(&ack).unwrap() }),
-    )
-}
-
-pub(crate) fn acknowledge_ws(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
-    let find_ws = |v: &Value| {
-        v["effects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["type"] == "sendWebSocket")
-            .and_then(|e| e["text"].as_str())
-            .map(str::to_owned)
-    };
-    let _ = call_ok(host, state, "syncRequestCrawl", &json!({}));
-    let mut step = call_ok(host, state, "syncStep", &json!({}));
-    if let Some(req_id) = step["pendingHttpRequestId"].as_u64()
-        && step["effects"].as_array().unwrap().iter().any(|e| {
-            e["type"] == "sendHttp" && e["url"].as_str().unwrap_or("").contains("/auth/ws-ticket")
-        })
-    {
-        step = call_ok(
-            host,
-            state,
-            "syncDeliverHttpResponse",
-            &json!({
-                "requestId": req_id, "status": 200,
-                "headers": [{ "name": "content-type", "value": "application/json" }],
-                "bodyBase64": encode_canonical_base64(br#"{"ticket":"ws-t1"}"#),
-            }),
-        );
-    }
-    let open = call_ok(host, state, "syncOnWsOpen", &json!({}));
-    let send_text = if let Some(t) = find_ws(&open) {
-        t
-    } else {
-        let crawl_id = open["pendingHttpRequestId"]
-            .as_u64()
-            .or_else(|| step["pendingHttpRequestId"].as_u64())
-            .unwrap_or_else(|| panic!("no crawl http: open={open} step={step}"));
-        let done = call_ok(
-            host,
-            state,
-            "syncDeliverHttpResponse",
-            &json!({
-                "requestId": crawl_id, "status": 200,
-                "headers": [{ "name": "content-type", "value": "application/json" }],
-                "bodyBase64": encode_canonical_base64(
-                    serde_json::to_vec(&json!({ "results": [{
-                        "laneId": "root",
-                        "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null },
-                    }] })).unwrap().as_slice(),
-                ),
-            }),
-        );
-        find_ws(&done).unwrap_or_else(|| panic!("no sendWebSocket: done={done} open={open}"))
-    };
-    send_known_containers_ack(host, state, &send_text)
 }
 
 #[test]
@@ -217,12 +140,7 @@ fn sync_set_online_suspends_and_resumes_preserving_warm_executor_caches() {
             "c-warm".to_owned(),
             json!({ "path": [{ "state": { "containerId": "c-warm" } }] }),
         );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncSetOnline",
-        &json!({ "online": false }),
-    );
+    let _ = sync_set_online_proto(&host, &mut state, false);
     let rt = state.sync.as_ref().unwrap();
     assert!(!rt.online);
     assert!(
@@ -232,12 +150,7 @@ fn sync_set_online_suspends_and_resumes_preserving_warm_executor_caches() {
             .cached_verified_container_projection("c-warm")
             .is_some()
     );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncSetOnline",
-        &json!({ "online": true }),
-    );
+    let _ = sync_set_online_proto(&host, &mut state, true);
     let rt = state.sync.as_ref().unwrap();
     assert!(rt.online);
     assert!(
@@ -273,28 +186,34 @@ fn pending_ack_discovery_recovery_defers_until_ws_initial_acknowledged() {
     rt.pending_ack_discovery_recovery = true;
     assert!(rt.pending_attachment_syncs.is_empty());
 
-    let _ = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let _ = sync_step_proto(&host, &mut state);
     assert!(state.sync.as_ref().unwrap().pending_ack_discovery_recovery);
-    let ack_status = acknowledge_ws(&host, &mut state);
+    let ack_status = acknowledge_ws_proto(&host, &mut state);
     let rt_after = state.sync.as_ref().unwrap();
     assert!(!rt_after.pending_ack_discovery_recovery);
     assert!(
-        !ack_status["pendingAttachmentSyncs"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-            || !ack_status["effects"].as_array().unwrap().is_empty()
+        !ack_status.pending_attachment_syncs.is_empty()
+            || !ack_status.effects.is_empty()
             || format!("{:?}", rt_after.engine.scheduler()).contains("loc-att"),
     );
 }
 
-/// A device that `c-cov` tells about each change of its document `doc-cov`.
-pub(crate) fn covered_document() -> (NativeCallbackHost, WasmEngineState) {
+pub(crate) fn open_acknowledged_sync() -> (NativeCallbackHost, WasmEngineState) {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
     init_authed_sync(&host, &mut state);
-    let ack = acknowledge_ws(&host, &mut state);
-    assert_eq!(ack["realtimeState"], "acknowledged", "ack={ack}");
+    let ack = acknowledge_ws_proto(&host, &mut state);
+    assert_eq!(
+        ack.realtime_state,
+        i32::from(pb::RealtimeState::Acknowledged),
+        "ack={ack:?}"
+    );
+    (host, state)
+}
+
+/// A device that `c-cov` tells about each change of its document `doc-cov`.
+pub(crate) fn covered_document() -> (NativeCallbackHost, WasmEngineState) {
+    let (host, state) = open_acknowledged_sync();
 
     seed_container(&host, "c-cov", None);
     seed_doc_row(&host, "loc-cov", "doc-cov", "vv-cov");
@@ -311,6 +230,24 @@ pub(crate) fn covered_document() -> (NativeCallbackHost, WasmEngineState) {
     (host, state)
 }
 
+fn request_doc_sync_if_needed(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    document_id: &str,
+) {
+    let _: pb::SyncRequestDocumentSyncResponse = call_proto_ok(
+        host,
+        state,
+        "tearleads.engine.v1.EngineSyncService/SyncRequestDocumentSync",
+        &pb::SyncRequestDocumentSyncRequest {
+            local_id: local_id.to_owned(),
+            document_id: document_id.to_owned(),
+            if_needed: true,
+        },
+    );
+}
+
 #[test]
 fn request_document_sync_if_needed_skips_covered_doc_and_queues_uncovered_doc() {
     let (host, mut state) = covered_document();
@@ -324,12 +261,7 @@ fn request_document_sync_if_needed_skips_covered_doc_and_queues_uncovered_doc() 
     )
     .unwrap();
 
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "loc-cov", "documentId": "doc-cov", "ifNeeded": true }),
-    );
+    request_doc_sync_if_needed(&host, &mut state, "loc-cov", "doc-cov");
     let sched_cov = format!("{:?}", state.sync.as_ref().unwrap().engine.scheduler());
     assert!(
         !sched_cov.contains("DocumentSync { local_id: \"loc-cov\""),
@@ -337,12 +269,7 @@ fn request_document_sync_if_needed_skips_covered_doc_and_queues_uncovered_doc() 
     );
     assert!(sched_cov.contains("AttachmentSync { local_id: \"loc-cov\""));
 
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "loc-uncov", "documentId": "doc-uncov", "ifNeeded": true }),
-    );
+    request_doc_sync_if_needed(&host, &mut state, "loc-uncov", "doc-uncov");
     let sched_uncov = format!("{:?}", state.sync.as_ref().unwrap().engine.scheduler());
     assert!(sched_uncov.contains("DocumentSync { local_id: \"loc-uncov\""));
 }
@@ -383,31 +310,72 @@ fn select_meta_prefetch_targets_respects_warm_cids_gating() {
     );
 }
 
+fn assert_incidents_and_org_pause(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    let mon_before = slice_rev(host, state, "system-monitor");
+    let _: pb::RecordSecurityIncidentResponse = call_proto_ok(
+        host,
+        state,
+        "tearleads.engine.v1.EngineOrgService/RecordSecurityIncident",
+        &pb::RecordSecurityIncidentRequest {
+            code: "manifest_tampered".to_owned(),
+            operation: "verify".to_owned(),
+            object_kind: "document".to_owned(),
+            object_id: Some("loc-inherit".to_owned()),
+            organization_id: Some("org-alpha".to_owned()),
+            trust_domain: None,
+            evidence_hashes: HashMap::new(),
+            detected_at: None,
+            last_detected_at: None,
+            occurrence_count: None,
+        },
+    );
+    assert!(slice_rev(host, state, "system-monitor") > mon_before);
+    let incidents: pb::ListSecurityIncidentsResponse = call_proto_ok(
+        host,
+        state,
+        "tearleads.engine.v1.EngineOrgService/ListSecurityIncidents",
+        &pb::ListSecurityIncidentsRequest { limit: None },
+    );
+    assert_eq!(incidents.incidents.len(), 1);
+
+    for (paused, expected) in [(true, true), (false, false)] {
+        set_org_sync_pause_proto(host, state, "org-alpha", paused);
+        let list: pb::ListOrgSyncPausesResponse = call_proto_ok(
+            host,
+            state,
+            "tearleads.engine.v1.EngineOrgService/ListOrgSyncPauses",
+            &pb::ListOrgSyncPausesRequest {},
+        );
+        let has = list
+            .paused_organization_ids
+            .iter()
+            .any(|p| p == "org-alpha");
+        assert_eq!(has, expected);
+    }
+}
+
 #[test]
 fn container_org_inheritance_incidents_org_pause_and_purge_document() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let (host, mut state) = setup_migrated_host();
 
-    let _ = call_ok(
+    let mut boot_req = pb::BootstrapLocalRootContainerRequest::default();
+    boot_req.container_id = Some("root-alpha".to_owned());
+    boot_req.organization_id = Some("org-alpha".to_owned());
+    let _: pb::BootstrapLocalRootContainerResponse = call_proto_ok(
         &host,
         &mut state,
-        "bootstrapLocalRootContainer",
-        &json!({ "containerId": "root-alpha", "organizationId": "org-alpha" }),
+        "tearleads.engine.v1.EngineContainerService/BootstrapLocalRootContainer",
+        &boot_req,
     );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "loc-inherit",
-            "runtimePeerSeed": "seed-1",
-            "documentKind": "note",
-            "containerId": "root-alpha",
-            "organizationId": "org-caller-wrong",
-            "text": "hello",
-        }),
+    let save_req = save_doc_proto_req(
+        "loc-inherit",
+        "seed-1",
+        Some("root-alpha"),
+        Some("org-caller-wrong"),
+        Some("note"),
+        Some("hello"),
     );
+    let _ = save_document_proto(&host, &mut state, &save_req);
     {
         let mut storage = HostStoragePort::new(&host);
         let proj = get_document_projection(&mut storage, "loc-inherit")
@@ -420,54 +388,18 @@ fn container_org_inheritance_incidents_org_pause_and_purge_document() {
         );
     }
 
-    let mon_before = slice_rev(&host, &mut state, "system-monitor");
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "recordSecurityIncident",
-        &json!({
-            "code": "manifest_tampered",
-            "operation": "verify",
-            "objectKind": "document",
-            "objectId": "loc-inherit",
-            "organizationId": "org-alpha",
-        }),
-    );
-    assert!(slice_rev(&host, &mut state, "system-monitor") > mon_before);
-    let incidents = call_ok(&host, &mut state, "listSecurityIncidents", &json!({}));
-    assert_eq!(incidents["incidents"].as_array().unwrap().len(), 1);
-
-    for (paused, expected) in [(true, true), (false, false)] {
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "setOrgSyncPause",
-            &json!({ "organizationId": "org-alpha", "paused": paused }),
-        );
-        let list = call_ok(&host, &mut state, "listOrgSyncPauses", &json!({}));
-        let has = list["pausedOrganizationIds"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|p| p == "org-alpha");
-        assert_eq!(has, expected);
-    }
+    assert_incidents_and_org_pause(&host, &mut state);
 
     // Local-only document purges directly; synced doc refuses mismatched documentId.
-    let _ = call_ok(
+    save_note_proto(&host, &mut state, "loc-tmp", "root-alpha", "seed-1", "temp");
+    let _: pb::PurgeDocumentResponse = call_proto_ok(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "loc-tmp", "runtimePeerSeed": "seed-1",
-            "documentKind": "note", "containerId": "root-alpha", "text": "temp",
-        }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "purgeDocument",
-        &json!({ "localId": "loc-tmp" }),
+        "tearleads.engine.v1.EngineDocumentService/PurgeDocument",
+        &pb::PurgeDocumentRequest {
+            local_id: "loc-tmp".to_owned(),
+            ..Default::default()
+        },
     );
     assert!(
         get_document(&mut HostStoragePort::new(&host), "documents", "loc-tmp")
@@ -483,14 +415,17 @@ fn container_org_inheritance_incidents_org_pause_and_purge_document() {
             SqlValue::Text("loc-inherit".to_owned()),
         ],
     );
-    let bad = call_raw(
+    let bad = call_proto_err(
         &host,
         &mut state,
-        "purgeDocument",
-        &json!({ "localId": "loc-inherit", "documentId": "doc-other" }),
+        "tearleads.engine.v1.EngineDocumentService/PurgeDocument",
+        &pb::PurgeDocumentRequest {
+            local_id: "loc-inherit".to_owned(),
+            document_id: Some("doc-other".to_owned()),
+            ..Default::default()
+        },
     );
-    assert_eq!(bad["ok"], false);
-    assert_eq!(bad["code"], "invalid_input");
+    assert_proto_err_tag(&bad, ErrorCode::InvalidArgument, "invalid_input");
 }
 
 fn seed_cold_pairing_folder_and_doc_fixture(host: &NativeCallbackHost) {

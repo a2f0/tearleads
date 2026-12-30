@@ -5,13 +5,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::coordinator_lanes::SyncLaneKind;
 use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
+use tearleads_proto::engine::v1 as pb;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::queries::tests_query_ops::exec_sql;
@@ -19,12 +19,14 @@ use crate::session_state::WasmEngineState;
 use crate::sync::sync_effects::{CancelledLiveSync, DocumentSyncOpState, PendingHttpOp};
 use crate::sync::sync_state::DriverEvent;
 use crate::sync::tests_live_sync::setup_authed_engine;
-use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect};
 use crate::sync::tests_wave8b_runtime::{
-    acknowledge_ws, init_authed_sync, seed_container, seed_doc_row, send_known_containers_ack,
+    init_authed_sync, open_acknowledged_sync, seed_container, seed_doc_row,
 };
-use crate::test_host::NativeCallbackHost;
-use crate::test_host::call_state_ok_result as call_ok;
+use crate::test_host::{
+    NativeCallbackHost, deliver_http_json_proto, find_send_ws_text_effect,
+    require_send_http_effect, send_known_containers_ack_proto, sync_on_ws_close_proto,
+    sync_on_ws_open_proto, sync_set_online_proto,
+};
 
 const NOW_ISO: &str = "2026-04-07T00:00:00.000Z";
 
@@ -162,47 +164,37 @@ fn hydrated_empty_metadata_doc_does_not_re_enqueue_metadata_sync() {
 fn reconnect_and_acknowledge_ws(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    online_response: &Value,
-) -> Value {
-    let ticket_req_id = online_response["effects"]
-        .as_array()
-        .unwrap()
+    online_response: &pb::SyncStatus,
+) -> pb::SyncStatus {
+    let ticket_req_id = online_response
+        .effects
         .iter()
-        .find(|e| {
-            e["type"] == "sendHttp" && e["url"].as_str().unwrap_or("").contains("/auth/ws-ticket")
+        .find_map(|eff| match &eff.effect {
+            Some(pb::host_effect::Effect::SendHttp(http))
+                if http.url.contains("/auth/ws-ticket") =>
+            {
+                Some(http.request_id)
+            }
+            _ => None,
         })
-        .and_then(|e| e["requestId"].as_u64())
         .expect("ws-ticket request emitted on reconnect");
-    let _ = call_ok(
+    let _ = deliver_http_json_proto(
         host,
         state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": ticket_req_id,
-            "status": 200,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(br#"{"ticket":"ws-t2"}"#),
-        }),
+        ticket_req_id,
+        200,
+        &json!({ "ticket": "ws-t2" }),
     );
     let _ = drain_scheduled_lanes(state, host.now_ms());
-    let open = call_ok(host, state, "syncOnWsOpen", &json!({}));
-    let send_text = open["effects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["type"] == "sendWebSocket")
-        .and_then(|e| e["text"].as_str())
-        .expect("known_containers declaration on reconnect");
-    send_known_containers_ack(host, state, send_text)
+    let open = sync_on_ws_open_proto(host, state);
+    let send_text =
+        find_send_ws_text_effect(&open).expect("known_containers declaration on reconnect");
+    send_known_containers_ack_proto(host, state, send_text)
 }
 
 #[test]
 fn queued_outbound_updates_recover_on_online_and_ws_ack() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    init_authed_sync(&host, &mut state);
-    let ack = acknowledge_ws(&host, &mut state);
-    assert_eq!(ack["realtimeState"], "acknowledged", "ack={ack}");
+    let (host, mut state) = open_acknowledged_sync();
     let _ = drain_scheduled_lanes(&mut state, host.now_ms());
 
     // Local-only document (no server document_id) must stay skipped by outbound doc recovery.
@@ -213,19 +205,9 @@ fn queued_outbound_updates_recover_on_online_and_ws_ack() {
     seed_doc_row(&host, "loc-1", "srv-1", "vv-1");
     insert_queued_update(&host, "row-1", "loc-1", "upd-1");
 
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncSetOnline",
-        &json!({ "online": false }),
-    );
+    let _ = sync_set_online_proto(&host, &mut state, false);
     let _ = drain_scheduled_lanes(&mut state, host.now_ms());
-    let online = call_ok(
-        &host,
-        &mut state,
-        "syncSetOnline",
-        &json!({ "online": true }),
-    );
+    let online = sync_set_online_proto(&host, &mut state, true);
     let online_lanes = drain_scheduled_lanes(&mut state, host.now_ms());
     assert!(
         online_lanes.iter().any(|k| matches!(
@@ -248,8 +230,9 @@ fn queued_outbound_updates_recover_on_online_and_ws_ack() {
     insert_queued_update(&host, "row-2", "loc-2", "upd-2");
     let reconnect_ack = reconnect_and_acknowledge_ws(&host, &mut state, &online);
     assert_eq!(
-        reconnect_ack["realtimeState"], "acknowledged",
-        "reconnect_ack={reconnect_ack}"
+        reconnect_ack.realtime_state,
+        i32::from(pb::RealtimeState::Acknowledged),
+        "reconnect_ack={reconnect_ack:?}"
     );
     let ack_lanes = drain_scheduled_lanes(&mut state, host.now_ms());
     assert!(
@@ -302,51 +285,56 @@ fn cancel_inflight_live_sync_distinguishes_metadata_and_document_lanes() {
     assert!(rt.driver.cancel_inflight_live_sync().is_none());
 }
 
-fn set_online(host: &NativeCallbackHost, state: &mut WasmEngineState, online: bool) -> Value {
-    call_ok(host, state, "syncSetOnline", &json!({ "online": online }))
-}
-
 /// The page reports the end of a socket when the browser does, which can be after
 /// the network is back and the next connection has asked for its ticket.
 #[test]
 fn a_late_close_of_the_old_socket_does_not_cost_the_new_connection() {
     let (host, mut state, _actor) = setup_authed_engine(false);
-    let _ = set_online(&host, &mut state, false);
-    let online = set_online(&host, &mut state, true);
-    let (ticket_id, _, url, _) = find_http_effect(&online).expect("realtime ticket");
-    assert!(url.ends_with("/auth/ws-ticket"), "{url}");
+    let _ = sync_set_online_proto(&host, &mut state, false);
+    let online = sync_set_online_proto(&host, &mut state, true);
+    let ticket = require_send_http_effect(&online);
+    assert!(ticket.url.ends_with("/auth/ws-ticket"), "{}", ticket.url);
+    let ticket_id = ticket.request_id;
 
-    let _ = call_ok(&host, &mut state, "syncOnWsClose", &json!({ "code": 1000 }));
-    let answered = deliver_http_json(
+    let _ = sync_on_ws_close_proto(&host, &mut state, Some(1000));
+    let answered = deliver_http_json_proto(
         &host,
         &mut state,
         ticket_id,
         200,
         &json!({ "ticket": "ws-2" }),
     );
-    assert_eq!(answered["realtimeState"], "connecting", "{answered}");
-    let effects = answered["effects"].as_array().unwrap();
+    assert_eq!(
+        answered.realtime_state,
+        i32::from(pb::RealtimeState::Connecting),
+        "{answered:?}"
+    );
     assert!(
-        effects
-            .iter()
-            .any(|effect| effect["type"] == "connectWebSocket"),
-        "{answered}"
+        answered.effects.iter().any(|effect| matches!(
+            effect.effect,
+            Some(pb::host_effect::Effect::ConnectWebSocket(_))
+        )),
+        "{answered:?}"
     );
 
     // The new socket's own close still counts.
-    let closed = call_ok(&host, &mut state, "syncOnWsClose", &json!({ "code": 1006 }));
-    assert_eq!(closed["realtimeState"], "disconnected", "{closed}");
+    let closed = sync_on_ws_close_proto(&host, &mut state, Some(1006));
+    assert_eq!(
+        closed.realtime_state,
+        i32::from(pb::RealtimeState::Disconnected),
+        "{closed:?}"
+    );
 }
 
 /// Work that waits for the new connection must not start on the old one's close.
 #[test]
 fn a_late_close_of_the_old_socket_leaves_discovery_waiting_for_the_new_one() {
     let (host, mut state, _actor) = setup_authed_engine(true);
-    let _ = set_online(&host, &mut state, false);
-    let _ = set_online(&host, &mut state, true);
+    let _ = sync_set_online_proto(&host, &mut state, false);
+    let _ = sync_set_online_proto(&host, &mut state, true);
     state.sync.as_mut().unwrap().pending_ack_discovery_recovery = true;
 
-    let _ = call_ok(&host, &mut state, "syncOnWsClose", &json!({ "code": 1000 }));
+    let _ = sync_on_ws_close_proto(&host, &mut state, Some(1000));
     let sync = state.sync.as_ref().unwrap();
     assert!(sync.pending_ack_discovery_recovery);
 }

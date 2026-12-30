@@ -1,23 +1,39 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::repos::documents::replace_document_container_links;
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
-    NativeCallbackHost, call_state_ok as call_ok, call_state_raw as call_state,
-    json_http_response_params, setup_sync_host,
+    NativeCallbackHost, assert_proto_err_tag, call_proto_err, call_proto_ok, delete_document_proto,
+    deliver_http_json_proto, last_remote_workflow_result, queue_doc_sync_proto, remote_auth_proto,
+    save_note_proto, set_org_sync_pause_proto, setup_sync_host, sync_deliver_http_error_proto,
+    sync_logout_proto, sync_status_proto, sync_step_proto, upsert_container_proto,
 };
 
-fn list_sessions(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
-    let read = json!({ "operation": "listSessions" });
-    call_state(host, state, "remoteAuthWorkflow", &read)
+fn list_sessions(host: &NativeCallbackHost, state: &mut WasmEngineState) -> pb::SyncStatus {
+    let mut req = pb::RemoteAuthWorkflowRequest::default();
+    req.set_operation(pb::RemoteAuthWorkflowOperation::ListSessions);
+    remote_auth_proto(host, state, &req)
 }
 
-fn read_folder(host: &NativeCallbackHost, state: &mut WasmEngineState, id: &str) -> Value {
-    let read = json!({ "operation": "readFolderAccess", "containerId": id });
-    call_state(host, state, "remoteContainerMutation", &read)
+fn read_folder_err(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    id: &str,
+) -> tearleads_proto::v1::ErrorResponse {
+    let mut req = pb::RemoteContainerMutationRequest::default();
+    req.set_operation(pb::RemoteContainerMutationOperation::ReadFolderAccess);
+    req.container_id = Some(id.to_owned());
+    call_proto_err(
+        host,
+        state,
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteContainerMutation",
+        &req,
+    )
 }
 
 /// Answers the read `request_id`: nobody is signed in.
@@ -25,13 +41,8 @@ fn answer_sessions(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     request_id: u64,
-) -> Value {
-    call_state(
-        host,
-        state,
-        "syncDeliverHttpResponse",
-        &json_http_response_params(request_id, 200, &json!({ "sessions": [] })),
-    )
+) -> pb::SyncStatus {
+    deliver_http_json_proto(host, state, request_id, 200, &json!({ "sessions": [] }))
 }
 
 fn setup_authenticated_sync() -> (NativeCallbackHost, WasmEngineState) {
@@ -41,19 +52,9 @@ fn setup_authenticated_sync() -> (NativeCallbackHost, WasmEngineState) {
 fn setup_paused_and_active_orgs() -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state) = setup_authenticated_sync();
     for (id, org) in [("ctr-paused", "org-paused"), ("ctr-active", "org-active")] {
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "upsertContainer",
-            &json!({ "id": id, "organizationId": org }),
-        );
+        upsert_container_proto(&host, &mut state, id, org, None);
     }
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "setOrgSyncPause",
-        &json!({ "organizationId": "org-paused", "paused": true }),
-    );
+    set_org_sync_pause_proto(&host, &mut state, "org-paused", true);
     (host, state)
 }
 
@@ -62,121 +63,97 @@ fn concurrent_reads_stale_request_error_delivery_and_one_shot_result() {
     let (host, mut state) = setup_authenticated_sync();
 
     let started = list_sessions(&host, &mut state);
-    assert_eq!(started["ok"], true);
-    let req_id = started["result"]["pendingHttpRequestId"].as_u64().unwrap();
+    let req_id = started.pending_http_request_id.unwrap();
 
     // A second read starts beside it and settles on its own.
     let beside = list_sessions(&host, &mut state);
     let beside_req = req_id + 1;
     assert_eq!(
-        beside["result"]["activeForegroundWorkflowIds"],
-        json!([req_id, beside_req])
+        beside.active_foreground_workflow_ids,
+        vec![req_id, beside_req]
     );
-    let beside_err = call_state(
-        &host,
-        &mut state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": beside_req, "message": "network timeout" }),
-    );
+    let beside_err =
+        sync_deliver_http_error_proto(&host, &mut state, beside_req, "network timeout");
     assert_eq!(
-        beside_err["result"]["lastWorkflowResult"]["requestId"],
-        beside_req
+        last_remote_workflow_result(&beside_err).request_id,
+        Some(beside_req)
     );
 
     // Stale/mismatched requestId is ignored without completing the in-flight op.
-    let mismatched = call_state(
-        &host,
-        &mut state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": req_id + 999, "message": "wrong-id" }),
-    );
-    assert_eq!(mismatched["result"]["pendingHttpRequestId"], req_id);
-    assert!(mismatched["result"]["lastWorkflowResult"].is_null());
+    let mismatched = sync_deliver_http_error_proto(&host, &mut state, req_id + 999, "wrong-id");
+    assert_eq!(mismatched.pending_http_request_id, Some(req_id));
+    assert!(mismatched.last_workflow_result.is_none());
 
     // Valid HTTP delivery returns one-shot workflow result, then clears immediately.
     let delivered = answer_sessions(&host, &mut state, req_id);
+    let delivered_wf = last_remote_workflow_result(&delivered);
     assert_eq!(
-        delivered["result"]["lastWorkflowResult"]["kind"],
-        "remoteAuthWorkflow"
+        delivered_wf.kind,
+        i32::from(pb::RemoteWorkflowKind::RemoteAuthWorkflow)
     );
-    assert_eq!(delivered["result"]["lastWorkflowResult"]["ok"], true);
+    assert!(delivered_wf.ok);
     assert!(
-        call_state(&host, &mut state, "syncStatus", &json!({}))["result"]["lastWorkflowResult"]
-            .is_null()
+        sync_status_proto(&host, &mut state)
+            .last_workflow_result
+            .is_none()
     );
 
     // HTTP error delivery completes the workflow with ok=false and clears in-flight state.
     let failing = list_sessions(&host, &mut state);
-    let failing_req = failing["result"]["pendingHttpRequestId"].as_u64().unwrap();
-    let failed = call_state(
-        &host,
-        &mut state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": failing_req, "message": "network timeout" }),
-    );
+    let failing_req = failing.pending_http_request_id.unwrap();
+    let failed = sync_deliver_http_error_proto(&host, &mut state, failing_req, "network timeout");
+    let failed_wf = last_remote_workflow_result(&failed);
     assert_eq!(
-        failed["result"]["lastWorkflowResult"]["kind"],
-        "remoteAuthWorkflow"
+        failed_wf.kind,
+        i32::from(pb::RemoteWorkflowKind::RemoteAuthWorkflow)
     );
-    assert_eq!(failed["result"]["lastWorkflowResult"]["ok"], false);
-    assert!(failed["result"]["pendingHttpRequestId"].is_null());
+    assert!(!failed_wf.ok);
+    assert!(failed.pending_http_request_id.is_none());
 }
 
 #[test]
 fn paused_organization_refuses_step_driven_sync_workflows_and_logout_clears() {
     let (host, mut state) = setup_paused_and_active_orgs();
-    let ctr_refused = read_folder(&host, &mut state, "ctr-paused");
-    assert_eq!(ctr_refused["ok"], false);
-    assert_eq!(ctr_refused["code"], "org_sync_paused");
+    let ctr_refused = read_folder_err(&host, &mut state, "ctr-paused");
+    assert_proto_err_tag(&ctr_refused, ErrorCode::InvalidArgument, "org_sync_paused");
 
-    let _ = call_ok(
+    save_note_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-paused-resolved",
-            "containerId": "ctr-paused",
-            "runtimePeerSeed": "seed-p",
-            "text": "in paused org"
-        }),
+        "doc-paused-resolved",
+        "ctr-paused",
+        "seed-p",
+        "in paused org",
     );
     // Neither this document is synced, nor one whose organization is not known.
     for document_id in ["doc-paused-resolved", "doc-unresolved"] {
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "syncRequestDocumentSync",
-            &json!({ "localId": document_id, "documentId": document_id }),
-        );
+        queue_doc_sync_proto(&host, &mut state, document_id, document_id);
     }
-    let stepped = call_ok(&host, &mut state, "syncStep", &json!({}));
-    assert_eq!(stepped["result"]["pendingDocumentSyncs"], json!([]));
+    let stepped = sync_step_proto(&host, &mut state);
+    assert_eq!(stepped.pending_document_syncs.len(), 0);
 
-    let logged_out = call_state(&host, &mut state, "syncLogout", &json!({}));
-    assert!(logged_out["result"]["lastWorkflowResult"].is_null());
+    let logged_out = sync_logout_proto(&host, &mut state);
+    assert!(logged_out.last_workflow_result.is_none());
 }
 
 #[test]
 fn pause_gate_blocks_mixed_keys_and_allows_unpaused_org_docs() {
     let (host, mut state) = setup_paused_and_active_orgs();
-    let _ = call_ok(
+    save_note_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-active-only",
-            "containerId": "ctr-active",
-            "runtimePeerSeed": "seed-p",
-            "text": "in active org"
-        }),
+        "doc-active-only",
+        "ctr-active",
+        "seed-p",
+        "in active org",
     );
     // Only the keys to check it with are missing here.
-    let active_allowed = read_folder(&host, &mut state, "ctr-active");
-    assert_eq!(active_allowed["code"], "sync_error", "{active_allowed}");
+    let active_allowed = read_folder_err(&host, &mut state, "ctr-active");
+    assert_proto_err_tag(&active_allowed, ErrorCode::Internal, "sync_error");
     // One whose organization is not known may be of the paused one.
     for refused in ["ctr-paused", "ctr-unknown"] {
-        let refused = read_folder(&host, &mut state, refused);
-        assert_eq!(refused["code"], "org_sync_paused", "{refused}");
+        let err = read_folder_err(&host, &mut state, refused);
+        assert_proto_err_tag(&err, ErrorCode::InvalidArgument, "org_sync_paused");
     }
 
     // Mixed-key adversarial case: local_id -> active org, server document_id -> paused org.
@@ -198,63 +175,64 @@ fn pause_gate_blocks_mixed_keys_and_allows_unpaused_org_docs() {
         )
         .unwrap();
     }
-    let active = json!({ "localId": "doc-active-only", "documentId": "doc-active-only" });
-    let mixed = json!({ "localId": "loc-mixed", "documentId": "srv-mixed" });
-    for request in [&active, &mixed] {
-        let _ = call_ok(&host, &mut state, "syncRequestDocumentSync", request);
+    for (local_id, document_id) in [
+        ("doc-active-only", "doc-active-only"),
+        ("loc-mixed", "srv-mixed"),
+    ] {
+        queue_doc_sync_proto(&host, &mut state, local_id, document_id);
     }
-    let stepped = call_ok(&host, &mut state, "syncStep", &json!({}));
-    assert_eq!(stepped["result"]["pendingDocumentSyncs"], json!([active]));
+    let stepped = sync_step_proto(&host, &mut state);
+    let pairs: Vec<(&str, &str)> = stepped
+        .pending_document_syncs
+        .iter()
+        .map(|p| (p.local_id.as_str(), p.document_id.as_str()))
+        .collect();
+    assert_eq!(pairs, vec![("doc-active-only", "doc-active-only")]);
 }
 
 #[test]
 fn delete_document_prevalidates_blob_store_and_prunes_pending_syncs() {
     let (host, mut state) = setup_authenticated_sync();
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "saveDocument",
-        &json!({ "localId": "doc-keep", "containerId": "ctr-1", "runtimePeerSeed": "s1", "text": "keep" }),
-    );
+    save_note_proto(&host, &mut state, "doc-keep", "ctr-1", "s1", "keep");
+
     // No blob key installed -> purgeBlobs fails BEFORE deleting SQLite row.
-    let failed = call_state(
+    let failed = call_proto_err(
         &host,
         &mut state,
-        "deleteDocument",
-        &json!({ "localId": "doc-keep", "force": true, "purgeBlobs": true }),
+        "tearleads.engine.v1.EngineDocumentService/DeleteDocument",
+        &pb::DeleteDocumentRequest {
+            local_id: "doc-keep".to_owned(),
+            force: true,
+            purge_blobs: true,
+            ..Default::default()
+        },
     );
-    assert_eq!(failed["ok"], false);
-    let _ = call_ok(
+    assert_proto_err_tag(&failed, ErrorCode::InvalidArgument, "invalid_params");
+    assert!(
+        failed.message.contains("blob encryption key"),
+        "unexpected error: {}",
+        failed.message
+    );
+
+    let read: pb::ReadDocumentResponse = call_proto_ok(
         &host,
         &mut state,
-        "readDocument",
-        &json!({ "localId": "doc-keep" }),
+        "tearleads.engine.v1.EngineDocumentService/ReadDocument",
+        &pb::ReadDocumentRequest {
+            local_id: "doc-keep".to_owned(),
+        },
     );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "doc-keep", "documentId": "srv-keep" }),
-    );
-    let stepped = call_ok(&host, &mut state, "syncStep", &json!({}));
+    assert_eq!(read.local_id, "doc-keep");
+
+    queue_doc_sync_proto(&host, &mut state, "doc-keep", "srv-keep");
+    let stepped = sync_step_proto(&host, &mut state);
+    assert_eq!(stepped.pending_document_syncs.len(), 1);
+
+    let deleted = delete_document_proto(&host, &mut state, "doc-keep", true, false);
+    assert!(deleted.deleted);
     assert_eq!(
-        stepped["result"]["pendingDocumentSyncs"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    let deleted = call_ok(
-        &host,
-        &mut state,
-        "deleteDocument",
-        &json!({ "localId": "doc-keep", "force": true }),
-    );
-    assert_eq!(deleted["result"]["deleted"], true);
-    assert_eq!(
-        call_state(&host, &mut state, "syncStatus", &json!({}))["result"]["pendingDocumentSyncs"]
-            .as_array()
-            .unwrap()
+        sync_status_proto(&host, &mut state)
+            .pending_document_syncs
             .len(),
         0
     );

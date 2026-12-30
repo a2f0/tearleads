@@ -25,9 +25,8 @@ use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
     ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok, deliver_http_json,
-    find_http_effect,
+    find_http_effect, send_known_containers_ack,
 };
-use crate::sync::tests_wave8b_runtime::send_known_containers_ack;
 use crate::test_host::NativeCallbackHost;
 
 pub(crate) const FOLDER: &str = "20000000-0000-4000-8000-000000000071";

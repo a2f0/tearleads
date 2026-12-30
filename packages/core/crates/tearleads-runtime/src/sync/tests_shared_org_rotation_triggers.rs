@@ -21,7 +21,7 @@ use crate::auth::tests_remote_pairing_fixtures::{
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::org::tests_remote_unanswered_rotation::{Install, pending};
 use crate::proto_dispatch::dispatch_engine_proto_with_state;
-use crate::sync::tests_wave8b_runtime::send_known_containers_ack;
+use crate::sync::tests_live_sync_fixtures::send_known_containers_ack;
 
 fn pin_link_identity(install: &mut Install, user_id: &str) {
     let (sign_pk, _) = ml_dsa87_keygen(&[91_u8; 32]).unwrap();

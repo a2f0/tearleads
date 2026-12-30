@@ -30,8 +30,8 @@ use crate::{
         cmd_apply_document_session_edit, cmd_close_document_session, cmd_open_document_session,
     },
     org::commands_org::{
-        cmd_get_device_enrollment, cmd_list_local_sync_notices, cmd_list_org_sync_pauses,
-        cmd_list_security_incidents, cmd_record_security_incident, cmd_set_org_sync_pause,
+        cmd_get_device_enrollment, cmd_list_local_sync_notices, cmd_list_security_incidents,
+        cmd_record_security_incident, cmd_set_org_sync_pause,
     },
     queries::commands_pending_writes::json::cmd_list_pending_writes,
     remote::commands_remote::{
@@ -138,7 +138,6 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
         "closeDocumentSession" => cmd_close_document_session(host, state, params),
         "listDownloadHistory" => Ok(cmd_list_download_history(state)),
         "clearDownloadHistory" => Ok(cmd_clear_download_history(state)),
-        "listOrgSyncPauses" => cmd_list_org_sync_pauses(host),
         "setOrgSyncPause" => cmd_set_org_sync_pause(host, state, params),
         "listLocalSyncNotices" => cmd_list_local_sync_notices(host),
         "confirmHeldPlace" => cmd_confirm_held_place(host, state, params),
