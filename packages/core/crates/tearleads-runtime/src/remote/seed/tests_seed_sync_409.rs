@@ -14,7 +14,6 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::crdt::document_shape::{list_document_rows, read_document_text};
 use tearleads_engine::crdt::{
     decode_base64, decode_version_vector, encode_version_vector, get_import_blob_metadata,
@@ -24,10 +23,13 @@ use tearleads_engine::seed::deterministic::{derive_stable_document_id, seed_loca
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 
 use crate::host_bridge::HostStoragePort;
-use crate::remote::seed::tests_seed_local::install_blob_key;
+use crate::remote::seed::tests_seed_local::{
+    install_blob_key, seed_local_continuity_proto, seed_local_continuity_req,
+    seed_verify_local_proto, seed_verify_local_req,
+};
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
-use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
+use crate::sync::tests_live_sync::{ORG_ID, USER_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::NativeCallbackHost;
 
@@ -73,27 +75,18 @@ impl TwoSeededDevices {
 
         let server = setup_seed_server_with_children(&host_a, &mut state_a, &actor, &[]);
         let signing_sk = actor.author.signer_secret_key.to_vec();
-        let build_req = |ref_date: &str, add: bool, rt_seed: &str| {
-            json!({
-                "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
-                "signingPrivateKeyBase64": encode_canonical_base64(&signing_sk),
-                "referenceDate": ref_date, "applyMemberAdditions": add,
-                "runtimePeerSeed": rt_seed, "assets": assets,
-            })
+        let build_req = |ref_date: &str, add: bool| {
+            let mut req = seed_local_continuity_req(ORG_ID, ROOT_ID, USER_ID, &signing_sk, &assets);
+            req.reference_date = Some(ref_date.to_owned());
+            req.apply_member_additions = add;
+            req
         };
-        let seeded_a = call_ok(
-            &host_a,
-            &mut state_a,
-            "seedLocalContinuity",
-            &build_req("2026-04-01", add_a, RUNTIME_SEED),
-        );
-        let _ = call_ok(
-            &host_b,
-            &mut state_b,
-            "seedLocalContinuity",
-            &build_req("2026-04-02", add_b, RUNTIME_SEED_B),
-        );
-        let dataset_sha = seeded_a["datasetSha256"].as_str().unwrap().to_owned();
+        let seeded_a =
+            seed_local_continuity_proto(&host_a, &mut state_a, &build_req("2026-04-01", add_a))
+                .unwrap();
+        let _ = seed_local_continuity_proto(&host_b, &mut state_b, &build_req("2026-04-02", add_b))
+            .unwrap();
+        let dataset_sha = seeded_a.dataset_sha256;
         Self {
             host_a,
             state_a,
@@ -126,18 +119,17 @@ impl TwoSeededDevices {
     }
 
     pub(super) fn verify_both(&mut self, expect_member_additions: bool) {
-        let params = json!({
-            "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(&self.signing_sk),
-            "expectMemberAdditions": expect_member_additions, "assets": self.assets,
-        });
-        assert_eq!(
-            call_ok(&self.host_a, &mut self.state_a, "seedVerifyLocal", &params)["verified"],
-            true
+        let mut req = seed_verify_local_req(ROOT_ID, USER_ID, &self.signing_sk, &self.assets);
+        req.expect_member_additions = expect_member_additions;
+        assert!(
+            seed_verify_local_proto(&self.host_a, &mut self.state_a, &req)
+                .unwrap()
+                .verified
         );
-        assert_eq!(
-            call_ok(&self.host_b, &mut self.state_b, "seedVerifyLocal", &params)["verified"],
-            true
+        assert!(
+            seed_verify_local_proto(&self.host_b, &mut self.state_b, &req)
+                .unwrap()
+                .verified
         );
     }
 

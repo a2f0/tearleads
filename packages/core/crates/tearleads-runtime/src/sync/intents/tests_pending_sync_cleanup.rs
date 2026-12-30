@@ -17,7 +17,7 @@ use crate::sync::intents::tests_pending_sync_status::{
     DOC_ID_2, Harness, has_lane_error, json_pairs,
 };
 use crate::sync::tests_live_sync::{DOC_ID, ORG_ID};
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, clear_remote_sync_state_proto};
 
 const DOC_ID_3: &str = "33333333-4444-4555-8666-999999999999";
 const DOC_ID_4: &str = "33333333-4444-4555-8666-aaaaaaaaaaaa";
@@ -174,7 +174,7 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
         &[("loc-reset-2", DOC_ID_2)],
     );
 
-    let _ = h.call("clearRemoteSyncState", &json!({ "organizationId": ORG_ID }));
+    let _ = clear_remote_sync_state_proto(&h.host, &mut h.state, ORG_ID, None, None).unwrap();
     h.assert_pending(&[], &[]);
     let after_reset = h.call("syncStatus", &json!({}));
     assert!(has_lane_error(&after_reset, &format!("doc:{DOC_ID}")));
@@ -208,6 +208,6 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
         .request_metadata_document_sync("ctr-other".to_owned(), DOC_ID_3.to_owned());
     let _ = h.step();
     h.assert_pending(&[("ctr-other", DOC_ID_3)], &[]);
-    let _ = h.call("clearRemoteSyncState", &json!({ "organizationId": ORG_ID }));
+    let _ = clear_remote_sync_state_proto(&h.host, &mut h.state, ORG_ID, None, None).unwrap();
     h.assert_pending(&[("ctr-other", DOC_ID_3)], &[]);
 }

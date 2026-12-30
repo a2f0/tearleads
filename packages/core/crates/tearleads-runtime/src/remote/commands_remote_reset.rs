@@ -1,9 +1,7 @@
-//! Local `clearRemoteSyncState` command executing atomic SQLite remote-sync
+//! Local `clearRemoteSyncState` core executing atomic SQLite remote-sync
 //! reset / purged personal-organization replacement rebind and clearing
 //! in-memory engine projection caches.
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -14,8 +12,6 @@ use tearleads_engine::sync::remote_reset::{
     ClearRemoteSyncStateResult, RemoteResetInput, RemoteResetReplacement, clear_remote_sync_state,
 };
 
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
@@ -147,7 +143,7 @@ fn drop_reset_sync_lanes<H: EngineHostCallbacks>(
     }
 }
 
-/// Core pure-local `clearRemoteSyncState` shared by Protobuf and JSON handlers.
+/// Core pure-local `clearRemoteSyncState` handler.
 pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -216,44 +212,4 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
         }
     }
     Ok(res)
-}
-
-/// Pure-local command: `clearRemoteSyncState`.
-#[cfg(test)]
-pub(crate) fn cmd_clear_remote_sync_state<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let organization_id = req_str(params, "organizationId")?;
-    let now_iso = opt_str(params, "nowIso")?;
-    let replacement = match params.get("replacement") {
-        None | Some(Value::Null) => None,
-        Some(rep_val) if rep_val.is_object() => Some(RemoteResetReplacementCore {
-            organization_id: req_str(rep_val, "organizationId")?,
-            root_container_id: req_str(rep_val, "rootContainerId")?,
-            user_id: req_str(rep_val, "userId")?,
-            identity_trust_domain: opt_str(rep_val, "identityTrustDomain")?,
-        }),
-        Some(_) => {
-            return Err((
-                "invalid_params",
-                "optional field 'replacement' must be a JSON object".to_owned(),
-            ));
-        }
-    };
-    let res =
-        clear_remote_sync_state_core(host, state, organization_id, now_iso, replacement.as_ref())?;
-    Ok(json!({
-        "clearedContainerCreateIntentCount": res.cleared_container_create_intent_count,
-        "clearedContainerMoveIntentCount": res.cleared_container_move_intent_count,
-        "clearedDocumentMoveIntentCount": res.cleared_document_move_intent_count,
-        "clearedPrincipalPolicyCount": res.cleared_principal_policy_count,
-        "clearedSyncCursorCount": res.cleared_sync_cursor_count,
-        "queuedAttachmentUploadCount": res.queued_attachment_upload_count,
-        "queuedContainerCreateCount": res.queued_container_create_count,
-        "queuedDocumentUpdateCount": res.queued_document_update_count,
-        "resetContainerCount": res.reset_container_count,
-        "resetDocumentCount": res.reset_document_count,
-    }))
 }

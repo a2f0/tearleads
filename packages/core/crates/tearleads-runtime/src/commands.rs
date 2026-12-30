@@ -25,14 +25,12 @@ use crate::{
     remote::commands_remote::{
         cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
     },
-    remote::commands_remote_reset::cmd_clear_remote_sync_state,
     remote::remote_secrets::cmd_take_remote_workflow_result,
     sync::commands_sync::{
         cmd_install_blob_key, cmd_sync_http_error, cmd_sync_http_response, cmd_sync_init,
         cmd_sync_logout, cmd_sync_refresh_root_lane, cmd_sync_request_attachment,
         cmd_sync_request_crawl, cmd_sync_request_document, cmd_sync_set_online,
-        cmd_sync_set_session, cmd_sync_status, cmd_sync_step, cmd_sync_timer, cmd_sync_ws_frame,
-        cmd_sync_ws_open,
+        cmd_sync_set_session, cmd_sync_status, cmd_sync_step, cmd_sync_ws_frame, cmd_sync_ws_open,
     },
     sync::commands_sync_creds::cmd_sync_install_credentials,
 };
@@ -46,7 +44,6 @@ fn is_sync_delta_method(method: &str) -> bool {
             | "syncDeliverHttpError"
             | "syncOnWsOpen"
             | "syncOnWsFrame"
-            | "syncOnTimer"
     )
 }
 
@@ -129,10 +126,7 @@ fn dispatch_method<H: EngineHostCallbacks>(
     if let Some(outcome) = dispatch_proto_migrated_method(host, state, method, params) {
         return outcome;
     }
-    match method {
-        "clearRemoteSyncState" => cmd_clear_remote_sync_state(host, state, params),
-        other => dispatch_sync_or_remote_method(host, state, other, params),
-    }
+    dispatch_sync_or_remote_method(host, state, method, params)
 }
 
 #[cfg(test)]
@@ -159,7 +153,6 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         "syncDeliverHttpError" => cmd_sync_http_error(host, state, params),
         "syncOnWsOpen" => cmd_sync_ws_open(host, state),
         "syncOnWsFrame" => cmd_sync_ws_frame(host, state, params),
-        "syncOnTimer" => cmd_sync_timer(host, state, params),
         "syncLogout" => cmd_sync_logout(host, state, params),
         "syncSetOnline" => cmd_sync_set_online(host, state, params),
         "syncStatus" => cmd_sync_status(state),
@@ -207,11 +200,6 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
             .get("localId")
             .and_then(Value::as_str)
             .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
-        "clearRemoteSyncState" | "seedLocalContinuity" => {
-            let had_open = !state.editing_sessions.is_empty();
-            state.editing_sessions.clear();
-            had_open
-        }
         "relinkDocument"
         | "purgeContainer"
         | "emptyTrash"

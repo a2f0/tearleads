@@ -10,7 +10,6 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::intents::{LocalIntentSyncStatus, list_all_local_intents};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::seed::deterministic::{
     derive_contacts_system_slot_v1, derive_stable_document_id, seed_folder_id, seed_local_id,
     seed_system_container_id,
@@ -40,7 +39,10 @@ use crate::documents::tests_child_projection_fixtures::{
     build_container_fixture, build_container_fixture_impl, projection_batch,
 };
 use crate::host_bridge::{HostRng, HostStoragePort};
-use crate::remote::seed::tests_seed_local::install_blob_key;
+use crate::remote::seed::tests_seed_local::{
+    install_blob_key, seed_local_continuity_proto, seed_local_continuity_req,
+    seed_verify_local_proto, seed_verify_local_req,
+};
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
@@ -327,27 +329,17 @@ fn seed_local_continuity_end_to_end_syncs_all_objects_and_attachments_without_40
         &self_doc_id,
     );
 
-    let signing_sk_b64 = encode_canonical_base64(signing_sk);
     let assets = showcase_seed_assets_with_owner();
-    let verify_params = json!({
-        "rootId": ROOT_ID, "writerUserId": USER_ID,
-        "signingPrivateKeyBase64": signing_sk_b64, "assets": assets,
-    });
-    let seeded = call_ok(
-        &host,
-        &mut state,
-        "seedLocalContinuity",
-        &json!({
-            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": signing_sk_b64, "assets": assets,
-        }),
-    );
-    assert_eq!(seeded["foldersCreated"], 2);
-    assert_eq!(seeded["documentsCreated"], 4);
-    assert_eq!(seeded["documentsSkippedExisting"], 1);
-    assert_eq!(
-        call_ok(&host, &mut state, "seedVerifyLocal", &verify_params)["verified"],
-        true
+    let verify_req = seed_verify_local_req(ROOT_ID, USER_ID, signing_sk, &assets);
+    let seed_req = seed_local_continuity_req(ORG_ID, ROOT_ID, USER_ID, signing_sk, &assets);
+    let seeded = seed_local_continuity_proto(&host, &mut state, &seed_req).unwrap();
+    assert_eq!(seeded.folders_created, 2);
+    assert_eq!(seeded.documents_created, 4);
+    assert_eq!(seeded.documents_skipped_existing, 1);
+    assert!(
+        seed_verify_local_proto(&host, &mut state, &verify_req)
+            .unwrap()
+            .verified
     );
 
     pump_until_idle(&host, &mut state, &mut server);
@@ -361,7 +353,7 @@ fn seed_local_continuity_end_to_end_syncs_all_objects_and_attachments_without_40
     assert!(server.created_containers.contains(&mom_id));
     assert!(server.created_containers.len() >= 3);
 
-    let dataset_sha = seeded["datasetSha256"].as_str().unwrap();
+    let dataset_sha = seeded.dataset_sha256.as_str();
     let rosa_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "contact/0").unwrap();
     let rosa_doc_id = derive_stable_document_id(&rosa_local);
     let pos = |label: &str| server.events_order.iter().position(|e| e == label);
@@ -390,9 +382,10 @@ fn seed_local_continuity_end_to_end_syncs_all_objects_and_attachments_without_40
     );
     pump_until_idle(&host, &mut state, &mut server);
     assert_eq!(server.purge_probes.len(), 0);
-    assert_eq!(
-        call_ok(&host, &mut state, "seedVerifyLocal", &verify_params)["verified"],
-        true
+    assert!(
+        seed_verify_local_proto(&host, &mut state, &verify_req)
+            .unwrap()
+            .verified
     );
 }
 

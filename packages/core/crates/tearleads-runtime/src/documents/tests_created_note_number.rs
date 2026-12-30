@@ -18,7 +18,7 @@ use crate::remote::tests_mutations::{ROOT_ID, mark_container_synced, setup_local
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
 use crate::sync::tests_live_sync_fixtures::call_ok;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, rename_container_proto};
 
 const CARD: &str = "self_contact_v1_card";
 const FOLDER: &str = "folder-1";
@@ -135,10 +135,15 @@ impl Device {
     }
 
     fn rename(&mut self, folder: &str, name: &str) {
-        let _ = self.call(
-            "renameContainer",
-            json!({ "containerId": folder, "name": name }),
-        );
+        let _ = rename_container_proto(
+            &self.host,
+            &mut self.state,
+            folder,
+            name,
+            RUNTIME_SEED,
+            Some(USER_ID),
+        )
+        .unwrap();
     }
 }
 

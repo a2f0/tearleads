@@ -8,17 +8,16 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_client::repos::org_anchors::{OrganizationFounderPin, pin_organization_founder};
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_proto::{engine::v1::RemoteSyncStateReplacement, v1::ErrorCode};
 
-use crate::auth::tests_remote_auth_ops::{call_ok, call_raw, setup_sync};
+use crate::auth::tests_remote_auth_ops::{call_ok, setup_sync};
 use crate::host_bridge::HostStoragePort;
-use crate::test_host::{get_container_proto, list_slice_revisions_proto};
+use crate::test_host::{
+    assert_proto_err_tag, clear_remote_sync_state_proto, get_container_proto,
+    list_slice_revisions_proto,
+};
 
 const ORIGIN: &str = "https://api.example";
-const OLD_ORG: &str = "11111111-1111-4111-8111-111111111111";
-const NEW_ORG: &str = "22222222-2222-4222-8222-222222222222";
-const OLD_ROOT: &str = "33333333-3333-4333-8333-333333333333";
-const NEW_ROOT: &str = "55555555-5555-4555-8555-555555555555";
-const USER_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const NOW_ISO: &str = "2026-04-02T12:00:00.000Z";
 
 pub(crate) fn enroll_test_device<H: crate::host_bridge::EngineHostCallbacks>(
@@ -63,6 +62,21 @@ pub(crate) fn pin_founder<H: crate::host_bridge::EngineHostCallbacks>(
     let _ = pin_organization_founder(&mut HostStoragePort::new(host), &pin).unwrap();
 }
 
+const OLD_ORG: &str = "11111111-1111-4111-8111-111111111111";
+const NEW_ORG: &str = "22222222-2222-4222-8222-222222222222";
+const OLD_ROOT: &str = "33333333-3333-4333-8333-333333333333";
+const NEW_ROOT: &str = "55555555-5555-4555-8555-555555555555";
+const USER_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+fn replacement_target() -> RemoteSyncStateReplacement {
+    RemoteSyncStateReplacement {
+        organization_id: NEW_ORG.to_owned(),
+        root_container_id: NEW_ROOT.to_owned(),
+        user_id: USER_ID.to_owned(),
+        identity_trust_domain: None,
+    }
+}
+
 #[test]
 fn local_data_moves_only_to_a_replacement_that_the_user_is_known_to_have_founded() {
     for founder in [None, Some("another-user")] {
@@ -75,14 +89,19 @@ fn local_data_moves_only_to_a_replacement_that_the_user_is_known_to_have_founded
         if let Some(founder) = founder {
             pin_founder(&host, NEW_ORG, founder);
         }
-        let reset = json!({
-            "organizationId": OLD_ORG,
-            "replacement": {
-                "organizationId": NEW_ORG, "rootContainerId": NEW_ROOT, "userId": USER_ID,
-            },
-        });
-        let refused = call_raw(&host, &mut state, "clearRemoteSyncState", &reset);
-        assert_eq!(refused["code"], "replacement_unverified", "{founder:?}");
+        let refused = clear_remote_sync_state_proto(
+            &host,
+            &mut state,
+            OLD_ORG,
+            None,
+            Some(replacement_target()),
+        )
+        .unwrap_err();
+        assert_proto_err_tag(
+            &refused,
+            ErrorCode::InvalidArgument,
+            "replacement_unverified",
+        );
         let kept = get_container_proto(&host, &mut state, OLD_ROOT).unwrap();
         assert_eq!(kept.organization_id, OLD_ORG, "{kept:?}");
     }
@@ -117,22 +136,15 @@ fn clear_remote_sync_state_fails_closed_without_enrollment_and_rebinds_when_enro
     );
 
     // 1) Replacement fails closed when the user has no enrolled device key epoch secret.
-    let denied = call_raw(
+    let denied = clear_remote_sync_state_proto(
         &host,
         &mut state,
-        "clearRemoteSyncState",
-        &json!({
-            "organizationId": OLD_ORG,
-            "replacement": {
-                "organizationId": NEW_ORG,
-                "rootContainerId": NEW_ROOT,
-                "userId": USER_ID,
-            },
-            "nowIso": NOW_ISO,
-        }),
-    );
-    assert_eq!(denied["ok"], false);
-    assert_eq!(denied["code"], "enrollment_required");
+        OLD_ORG,
+        Some(NOW_ISO),
+        Some(replacement_target()),
+    )
+    .unwrap_err();
+    assert_proto_err_tag(&denied, ErrorCode::InvalidArgument, "enrollment_required");
 
     // 2) Enroll device with a 32-byte key_epoch_secrets[0] and retry replacement reset.
     let epoch_secret = [0x42_u8; 32];
@@ -140,24 +152,18 @@ fn clear_remote_sync_state_fails_closed_without_enrollment_and_rebinds_when_enro
     pin_founder(&host, NEW_ORG, USER_ID);
 
     let before_revs = list_slice_revisions_proto(&host, &mut state);
-    let res = call_ok(
+    let res = clear_remote_sync_state_proto(
         &host,
         &mut state,
-        "clearRemoteSyncState",
-        &json!({
-            "organizationId": OLD_ORG,
-            "replacement": {
-                "organizationId": NEW_ORG,
-                "rootContainerId": NEW_ROOT,
-                "userId": USER_ID,
-            },
-            "nowIso": NOW_ISO,
-        }),
-    );
-    assert_eq!(res["resetContainerCount"], 1);
-    assert_eq!(res["resetDocumentCount"], 1);
-    assert_eq!(res["queuedContainerCreateCount"], 1);
-    assert_eq!(res["queuedDocumentUpdateCount"], 1);
+        OLD_ORG,
+        Some(NOW_ISO),
+        Some(replacement_target()),
+    )
+    .unwrap();
+    assert_eq!(res.reset_container_count, 1);
+    assert_eq!(res.reset_document_count, 1);
+    assert_eq!(res.queued_container_create_count, 1);
+    assert_eq!(res.queued_document_update_count, 1);
 
     let after_revs = list_slice_revisions_proto(&host, &mut state);
     assert_ne!(before_revs, after_revs);

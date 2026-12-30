@@ -26,22 +26,17 @@ function skipBlockComment(source: string, start: number): number {
 function skipQuotedString(source: string, openQuote: number): number {
   let i = openQuote + 1;
   while (i < source.length) {
-    if (source[i] === "\\") {
-      i += 2;
-    } else if (source[i] === '"') {
-      return i + 1;
-    } else {
-      i += 1;
-    }
+    if (source[i] === "\\") i += 2;
+    else if (source[i] === '"') return i + 1;
+    else i += 1;
   }
   return source.length;
 }
 
 function rawStringStart(source: string, i: number): number {
   const ch = source[i];
-  const next = source[i + 1];
   if (ch === "r") return i + 1;
-  if ((ch === "b" || ch === "c") && next === "r") return i + 2;
+  if ((ch === "b" || ch === "c") && source[i + 1] === "r") return i + 2;
   return -1;
 }
 
@@ -67,7 +62,7 @@ function skipCharLiteral(source: string, i: number): number {
   return source[i + 2] === "'" && source[i + 1] !== "\n" ? i + 3 : -1;
 }
 
-function skipRustComment(source: string, i: number): number {
+export function skipRustComment(source: string, i: number): number {
   if (source[i] === "/" && source[i + 1] === "/") {
     return skipLineComment(source, i);
   }
@@ -77,19 +72,19 @@ function skipRustComment(source: string, i: number): number {
   return -1;
 }
 
-function skipRustLiteral(source: string, i: number): number {
+export function skipRustLiteral(source: string, i: number): number {
   if (source[i] === '"') return skipQuotedString(source, i);
   const rawEnd = skipRawString(source, i);
   if (rawEnd >= 0) return rawEnd;
   return skipCharLiteral(source, i);
 }
 
-function skipRustTriviaOrLiteral(source: string, i: number): number {
+export function skipRustTriviaOrLiteral(source: string, i: number): number {
   const commentEnd = skipRustComment(source, i);
   return commentEnd >= 0 ? commentEnd : skipRustLiteral(source, i);
 }
 
-function rustAttributeOpen(source: string, hashIndex: number): number {
+export function rustAttributeOpen(source: string, hashIndex: number): number {
   if (source[hashIndex + 1] === "[") return hashIndex + 1;
   if (source[hashIndex + 1] === "!" && source[hashIndex + 2] === "[") {
     return hashIndex + 2;
@@ -97,7 +92,7 @@ function rustAttributeOpen(source: string, hashIndex: number): number {
   return -1;
 }
 
-function readRustAttributeBody(
+export function readRustAttributeBody(
   source: string,
   openBracket: number,
 ): { readonly body: string; readonly end: number } | null {

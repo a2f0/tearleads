@@ -6,10 +6,7 @@ use tearleads_engine::editing::{
     CreateChildContainerInput, EnsureSystemContainerAction, EnsureSystemContainerInput,
 };
 
-use super::{
-    ContainerMetadataEdit, cancel_container_move_core, create_child_container_core,
-    edit_container_metadata_core, ensure_system_container_core, move_container_core,
-};
+use super::{create_child_container_core, ensure_system_container_core, move_container_core};
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::containers::commands_container_delete_purge::{
     DeleteContainerOutcome, PurgeContainerOutcome, delete_container_core,
@@ -19,11 +16,9 @@ use crate::containers::commands_document_purge::cmd_purge_document;
 use crate::documents::commands_doc_relink_restore::cmd_relink_document;
 use crate::documents::commands_projection::encode_projection_container_node;
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
-#[cfg(feature = "dev-services")]
-use crate::remote::seed::commands_seed::{cmd_seed_local_continuity, cmd_seed_verify_local};
 use crate::session_state::WasmEngineState;
 
-/// Dispatches device-first container/document mutation and local seed commands,
+/// Dispatches device-first container/document mutation commands,
 /// returning `None` for methods owned by other dispatchers.
 pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
     host: &H,
@@ -34,20 +29,6 @@ pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
     match method {
         "createChildContainer" => Some(cmd_create_child_container(host, state, params)),
         "ensureSystemContainer" => Some(cmd_ensure_system_container(host, state, params)),
-        "renameContainer" => Some(
-            req_str(params, "name")
-                .and_then(|name| {
-                    edit_container_metadata_core(
-                        host,
-                        state,
-                        req_str(params, "containerId")?,
-                        req_str(params, "runtimePeerSeed")?,
-                        opt_str(params, "userId")?,
-                        ContainerMetadataEdit::Rename(name),
-                    )
-                })
-                .map(|node| json!({ "container": encode_projection_container_node(&node) })),
-        ),
         "moveContainer" => Some(
             req_str(params, "containerId")
                 .and_then(|cid| {
@@ -62,26 +43,11 @@ pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
                     })
                 }),
         ),
-        "cancelContainerMove" => Some(
-            req_str(params, "containerId")
-                .and_then(|cid| cancel_container_move_core(host, state, cid))
-                .map(|res| {
-                    json!({
-                        "container": encode_projection_container_node(&res.container),
-                        "cancelled": res.cancelled,
-                        "restoredParentId": res.restored_parent_id,
-                    })
-                }),
-        ),
         "deleteContainer" => Some(cmd_delete_container(host, state, params)),
         "purgeContainer" => Some(cmd_purge_container(host, state, params)),
         "emptyTrash" => Some(cmd_empty_trash(host, state, params)),
         "purgeDocument" => Some(cmd_purge_document(host, state, params)),
         "relinkDocument" => Some(cmd_relink_document(host, state, params)),
-        #[cfg(feature = "dev-services")]
-        "seedLocalContinuity" => Some(cmd_seed_local_continuity(host, state, params)),
-        #[cfg(feature = "dev-services")]
-        "seedVerifyLocal" => Some(cmd_seed_verify_local(host, state, params)),
         _ => None,
     }
 }

@@ -4,6 +4,10 @@ import { existsSync, readFileSync } from "node:fs";
 const baselinePath = "scripts/checks/sourceShapeBaseline.json";
 // Lists the agent-tool managed skills, which the check excludes.
 export const managedSkillsManifestPath = ".agent-tool-skills.json";
+// Parent `mod.rs` files declare `#[cfg(test)] mod <name>;` gates that decide
+// whether sibling engine files are test-only modules.
+const engineSyncAdminModPattern =
+  /^packages\/core\/crates\/tearleads-engine\/src\/(?:sync|admin)(?:\/.+)?\/mod\.rs$/;
 // Keep each `git cat-file --batch` call well under the 128 MiB maxBuffer even
 // when a baseline change triggers a full-tree snapshot scan.
 const defaultReadBatchTargetBytes = 32 * 1024 * 1024;
@@ -170,9 +174,32 @@ export function sourceShapeSnapshot(
   const full =
     changed.includes(baselinePath) ||
     changed.includes(managedSkillsManifestPath);
-  const files = full ? [...new Set([...allFiles, ...changed])].sort() : changed;
+  const changedModDirs = full
+    ? []
+    : changed
+        .filter((path) => engineSyncAdminModPattern.test(path))
+        .map((path) => `${path.slice(0, path.lastIndexOf("/"))}/`);
+  const modSiblings =
+    changedModDirs.length === 0
+      ? []
+      : allFiles.filter(
+          (path) =>
+            path.endsWith(".rs") &&
+            changedModDirs.some((dir) => path.startsWith(dir)),
+        );
+  const files = full
+    ? [...new Set([...allFiles, ...changed])].sort()
+    : [...new Set([...changed, ...modSiblings])].sort();
+  const engineMods = allFiles.filter((path) =>
+    engineSyncAdminModPattern.test(path),
+  );
   const uniqueBlobs = new Map<string, TreeBlob>();
-  for (const path of [...files, baselinePath, managedSkillsManifestPath]) {
+  for (const path of [
+    ...files,
+    ...engineMods,
+    baselinePath,
+    managedSkillsManifestPath,
+  ]) {
     const blob = blobs.get(path);
     if (blob && !uniqueBlobs.has(blob.oid)) uniqueBlobs.set(blob.oid, blob);
   }

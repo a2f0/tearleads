@@ -15,6 +15,9 @@ use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::crdt::document_shape::{list_document_rows, read_document_text};
 
 use crate::host_bridge::HostStoragePort;
+use crate::remote::seed::tests_seed_local::{
+    seed_local_continuity_proto, seed_local_continuity_req,
+};
 use crate::sync::tests_live_sync::RUNTIME_SEED;
 use crate::sync::tests_live_sync_fixtures::call_ok;
 
@@ -325,7 +328,6 @@ fn adopted_seed_verification_continues_past_64_pull_pages_and_reconciles() {
 fn add_edit_readd_on_seeded_note_reconciles_on_409_without_unresolved_dependencies() {
     use crate::remote::tests_mutations::ROOT_ID;
     use crate::sync::tests_live_sync::{ORG_ID, USER_ID};
-    use tearleads_core::keying::base64::encode_canonical_base64;
 
     // Device A uploads base note (without additions); Device B starts with
     // applyMemberAdditions=true (`cp.revision = seed-*+add`), edits the added
@@ -359,17 +361,15 @@ fn add_edit_readd_on_seeded_note_reconciles_on_409_without_unresolved_dependenci
         "closeDocumentSession",
         &json!({ "localId": note_local }),
     );
-    let _ = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "seedLocalContinuity",
-        &json!({
-            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(&env.signing_sk),
-            "applyMemberAdditions": true,
-            "assets": super::cases::additions_seed_assets(),
-        }),
+    let mut reseed_req = seed_local_continuity_req(
+        ORG_ID,
+        ROOT_ID,
+        USER_ID,
+        &env.signing_sk,
+        &super::cases::additions_seed_assets(),
     );
+    reseed_req.apply_member_additions = true;
+    let _ = seed_local_continuity_proto(&env.host_b, &mut env.state_b, &reseed_req).unwrap();
     let queued_before = list_queued_history_updates(
         &mut HostStoragePort::new(&env.host_b),
         "documents",
@@ -435,13 +435,8 @@ fn owner_self_contact_v1_vs_v2_seed_tag_mismatch_reconciles_without_duplicate_ro
     };
 
     let mut env = OwnerTwoDeviceHarness::new();
-    let v1_params = env.seed_params(&build_version("maya@v1.example", false));
-    let _ = call_ok(
-        &env.host_a,
-        &mut env.state_a,
-        "seedLocalContinuity",
-        &v1_params,
-    );
+    let v1_req = env.seed_req(&build_version("maya@v1.example", false));
+    let _ = seed_local_continuity_proto(&env.host_a, &mut env.state_a, &v1_req).unwrap();
     edit_open_doc(
         &env.host_a,
         &mut env.state_a,
@@ -451,13 +446,8 @@ fn owner_self_contact_v1_vs_v2_seed_tag_mismatch_reconciles_without_duplicate_ro
     );
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
 
-    let v2_params = env.seed_params(&build_version("maya@v2.example", true));
-    let _ = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "seedLocalContinuity",
-        &v2_params,
-    );
+    let v2_req = env.seed_req(&build_version("maya@v2.example", true));
+    let _ = seed_local_continuity_proto(&env.host_b, &mut env.state_b, &v2_req).unwrap();
     edit_open_doc(
         &env.host_b,
         &mut env.state_b,

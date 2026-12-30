@@ -258,8 +258,8 @@ fn a_document_that_came_from_somebody_else_syncs() {
 fn a_reset_does_not_turn_somebody_elses_document_into_a_note_made_here() {
     let doc_id = "30000000-0000-4000-8000-0000000000f7";
     let (host, mut state, mut server) = sync_note_created_by(&stranger(), doc_id, doc_id);
-    let reset = json!({ "organizationId": ORG_ID });
-    let _ = call_ok(&host, &mut state, "clearRemoteSyncState", &reset);
+    let _ = crate::test_host::clear_remote_sync_state_proto(&host, &mut state, ORG_ID, None, None)
+        .unwrap();
     upsert_root(&host, &mut state);
     let mut storage = HostStoragePort::new(&host);
     let row = get_document(&mut storage, "documents", doc_id)
