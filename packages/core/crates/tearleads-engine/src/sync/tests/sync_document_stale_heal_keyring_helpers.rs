@@ -38,7 +38,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::test_support::{FixedClock, seed_founder};
 
 /// Healed `contentKeyBundle` observed on the outgoing `POST /documents/{id}/sync`
-/// request emitted by production [`push_queued_document_updates_with_heal`].
+/// request emitted by the blocking push path [`push_queued_document_updates_with_heal`].
 pub(crate) struct CapturedHealedBundle {
     pub(crate) content_key_epoch: u32,
     pub(crate) content_key_commitment: String,
@@ -101,7 +101,35 @@ pub(crate) fn sync_ok_resp(document_id: &str, update_id: &str, commit_lsn: &str)
     )
 }
 
-/// Drives a stale-bundle heal through production
+fn stale_heal_frontier(doc_projection: &Value) -> (String, DocumentPullFrontier) {
+    let document_id = doc_projection["documentId"]
+        .as_str()
+        .unwrap_or("doc-missing")
+        .to_owned();
+    let frontier = DocumentPullFrontier {
+        document_id: document_id.clone(),
+        expected_link_set_manifest_hash: doc_projection["documentManifest"]["manifestHash"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned(),
+        content_key_epoch: doc_projection["contentKeyBundle"]["contentKeyEpoch"]
+            .as_u64()
+            .and_then(|e| u32::try_from(e).ok())
+            .unwrap_or(1),
+        expected_target_hash: doc_projection["documentKekTargets"]["documentKeyTargetHash"]
+            .as_str()
+            .unwrap_or("stale")
+            .to_owned(),
+        local_version_vector: None,
+        max_page_updates: Some(64),
+        min_lsn: None,
+        processed_through_update_id: None,
+        pull_cursor: None,
+    };
+    (document_id, frontier)
+}
+
+/// Drives a stale-bundle heal through the blocking push path
 /// [`push_queued_document_updates_with_heal`] against a fresh in-memory SQLite
 /// store with one queued local edit, forwarding any non-`/sync` HTTP request
 /// (such as `/dek-log`) to `on_extra_http`.
@@ -125,29 +153,17 @@ where
     if let Some((org_id, founder_user_id)) = org_founder {
         seed_founder(&mut db, org_id, founder_user_id);
     }
-    let document_id = doc_projection["documentId"]
-        .as_str()
-        .unwrap_or("doc-missing")
-        .to_owned();
-    let manifest_hash = doc_projection["documentManifest"]["manifestHash"]
-        .as_str()
-        .unwrap_or("")
-        .to_owned();
-    let target_hash = doc_projection["documentKekTargets"]["documentKeyTargetHash"]
-        .as_str()
-        .unwrap_or("stale")
-        .to_owned();
-    let stale_epoch = doc_projection["contentKeyBundle"]["contentKeyEpoch"]
-        .as_u64()
-        .and_then(|e| u32::try_from(e).ok())
-        .unwrap_or(1);
+    let (document_id, frontier) = stale_heal_frontier(doc_projection);
 
     let captured = Rc::new(RefCell::new(None::<Value>));
     let captured_ref = Rc::clone(&captured);
+    let sync_posts = Rc::new(Cell::new(0_usize));
+    let sync_posts_ref = Rc::clone(&sync_posts);
     let sync_suffix = format!("/documents/{document_id}/sync");
     let did_resp = document_id.clone();
     let mut http = DynamicMockHttp::new(move |req| {
         if req.url.ends_with(&sync_suffix) {
+            sync_posts_ref.set(sync_posts_ref.get() + 1);
             let body: Value = serde_json::from_slice(&req.body).unwrap();
             if let Some(mut bundle) = body.get("contentKeyBundle").cloned() {
                 if let Some(obj) = bundle.as_object_mut() {
@@ -160,20 +176,9 @@ where
         on_extra_http(req)
     });
     let mut client = authed_mock_client(&mut http, clock);
-    let frontier = DocumentPullFrontier {
-        document_id: document_id.clone(),
-        expected_link_set_manifest_hash: manifest_hash,
-        content_key_epoch: stale_epoch,
-        expected_target_hash: target_hash,
-        local_version_vector: None,
-        max_page_updates: Some(64),
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
-    };
     let mut held = HeldProjectionCitations::default();
     let mut keks = known_keks.clone();
-    let outcome = push_queued_document_updates_with_heal(
+    let outcome = match push_queued_document_updates_with_heal(
         &mut db,
         &mut client,
         &PureRustBulkCrypto,
@@ -187,7 +192,17 @@ where
         0,
         ctx,
         &mut keks,
-    )?;
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            assert_eq!(
+                sync_posts.get(),
+                0,
+                "stale-heal refusal must occur before any /sync POST leaves the device"
+            );
+            return Err(err);
+        }
+    };
     assert!(
         matches!(
             outcome,
