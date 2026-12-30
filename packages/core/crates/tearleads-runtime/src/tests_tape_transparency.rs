@@ -175,10 +175,15 @@ impl TapeTestEnv {
             .unwrap();
     }
 
-    fn run_two_step_pass(
+    fn run_tape_pass<T>(
         &self,
         completed: &mut Vec<RecordedHttpStep>,
         snaps: &mut Vec<TransparencyTapeSnapshot>,
+        may_have_committed: bool,
+        f: impl FnOnce(
+            &mut HostStoragePort<'_, NativeCallbackHost>,
+            &mut tearleads_engine::sync::http::SyncHttpClient<'_, StepHttpPort, FixedClock>,
+        ) -> Result<T, SyncError>,
     ) -> RemoteStepOutcome {
         let mut storage = HostStoragePort::new(&self.host);
         run_in_transparency_savepoint(&mut storage, true, false, true, |tx| {
@@ -187,27 +192,13 @@ impl TapeTestEnv {
                 Vec::new(),
                 std::mem::take(snaps),
             );
-            let mut client = self
-                .rt()
-                .build_step_sync_client(&mut http, &self.clock)
-                .unwrap();
-            let res = fetch_and_pin_user_identity(
-                tx,
-                &mut client,
-                "u-tape-alice",
-                IdentityPinProvenance::Link,
-                &self.now_iso,
-            )
-            .and_then(|_| {
-                fetch_and_pin_user_identity(
-                    tx,
-                    &mut client,
-                    "u-tape-bob",
-                    IdentityPinProvenance::Link,
-                    &self.now_iso,
-                )
-            });
-            drop(client);
+            let res = {
+                let mut client = self
+                    .rt()
+                    .build_step_sync_client(&mut http, &self.clock)
+                    .unwrap();
+                f(tx, &mut client)
+            };
             let (ret_steps, _, ret_snaps, phase) = http.into_tape_parts_with_snapshots();
             *completed = ret_steps;
             *snaps = ret_snaps;
@@ -215,7 +206,7 @@ impl TapeTestEnv {
                 TapePhase::Captured(req) => RemoteStepOutcome::Yield(req),
                 TapePhase::Diverged => RemoteStepOutcome::Diverged {
                     message: "diverged".to_owned(),
-                    server_may_have_committed: false,
+                    server_may_have_committed: may_have_committed,
                 },
                 TapePhase::Replaying { .. } => RemoteStepOutcome::Finished {
                     ok: res.is_ok(),
@@ -223,6 +214,31 @@ impl TapeTestEnv {
                     invalidate_slices: Vec::new(),
                 },
             }
+        })
+    }
+
+    fn run_two_step_pass(
+        &self,
+        completed: &mut Vec<RecordedHttpStep>,
+        snaps: &mut Vec<TransparencyTapeSnapshot>,
+    ) -> RemoteStepOutcome {
+        self.run_tape_pass(completed, snaps, false, |tx, client| {
+            fetch_and_pin_user_identity(
+                tx,
+                client,
+                "u-tape-alice",
+                IdentityPinProvenance::Link,
+                &self.now_iso,
+            )
+            .and_then(|_| {
+                fetch_and_pin_user_identity(
+                    tx,
+                    client,
+                    "u-tape-bob",
+                    IdentityPinProvenance::Link,
+                    &self.now_iso,
+                )
+            })
         })
     }
 }
@@ -443,3 +459,6 @@ fn tape_replay_handles_concurrent_pin_advance_without_divergence_or_false_rollba
         0
     );
 }
+
+#[path = "tests_tape_transparency_swallowed.rs"]
+mod swallowed;

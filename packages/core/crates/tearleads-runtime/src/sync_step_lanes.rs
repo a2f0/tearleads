@@ -53,7 +53,7 @@ pub(crate) fn live_sync_invalidation_effect() -> HostEffect {
 /// Tells the page about a refusal: a refused root folder was shown until now, and
 /// System Monitor lists the incident.
 pub(crate) fn push_refusal_effect(err: &SyncError, effects: &mut Vec<HostEffect>) {
-    if keying_incident_code(err).is_some() {
+    if keying_incident_code(err).is_some() || err.is_transparency_violation() {
         effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["containers".to_owned()],
         });

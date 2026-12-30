@@ -1,0 +1,126 @@
+//! Tape-replay state translation for [`super::enforce_root_identity_transparency_with_tape`].
+
+use std::collections::BTreeMap;
+
+use tearleads_client::ports::{
+    RecordedIncidentStatus, RecordedTransparencyViolation, StoragePort, TransparencyStepTape,
+    TransparencyTapeStepState,
+};
+use tearleads_client::repos::transparency_pins::merge_verified_transparency_log_pin_monotonic;
+
+use super::super::SyncError;
+use super::super::error::{TransparencyIncidentReport, TransparencySecurityViolationError};
+use crate::backup::IncidentRecordingOutcome;
+use crate::transparency::{TransparencyEnforcementOutcome, VerifiedTransparencyEnforcement};
+
+fn to_recorded_status(outcome: &IncidentRecordingOutcome) -> RecordedIncidentStatus {
+    match outcome {
+        IncidentRecordingOutcome::Recorded { incident_id } => {
+            RecordedIncidentStatus::Recorded(incident_id.clone())
+        }
+        IncidentRecordingOutcome::NotRetained => RecordedIncidentStatus::NotRetained,
+        IncidentRecordingOutcome::Failed(msg) => RecordedIncidentStatus::Failed(msg.clone()),
+    }
+}
+
+fn from_recorded_status(status: &RecordedIncidentStatus) -> IncidentRecordingOutcome {
+    match status {
+        RecordedIncidentStatus::Recorded(incident_id) => IncidentRecordingOutcome::Recorded {
+            incident_id: incident_id.clone(),
+        },
+        RecordedIncidentStatus::NotRetained => IncidentRecordingOutcome::NotRetained,
+        RecordedIncidentStatus::Failed(msg) => IncidentRecordingOutcome::Failed(msg.clone()),
+    }
+}
+
+/// Replays a previously recorded non-`Pending` tape state without re-running
+/// transparency verification or CAS against live pins.
+pub(super) fn replay_taped_transparency_state<S, T, F>(
+    storage: &mut S,
+    prior_state: &TransparencyTapeStepState,
+    on_verified: F,
+) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    F: FnOnce(&mut S) -> Result<T, SyncError>,
+{
+    match prior_state {
+        TransparencyTapeStepState::Pending => Err(SyncError::protocol(
+            "replay_taped_transparency_state called on Pending slot",
+        )),
+        TransparencyTapeStepState::Verified(pins) => {
+            for pin in pins {
+                merge_verified_transparency_log_pin_monotonic(storage, pin)?;
+            }
+            let value = on_verified(storage)?;
+            Ok(TransparencyEnforcementOutcome::Committed {
+                verified: VerifiedTransparencyEnforcement {
+                    pins: BTreeMap::new(),
+                    freshness: BTreeMap::new(),
+                    degraded_log_ids: Vec::new(),
+                    verified_leaves: Vec::new(),
+                },
+                value,
+            })
+        }
+        TransparencyTapeStepState::ConcurrentPinAdvance(moved) => {
+            Ok(TransparencyEnforcementOutcome::ConcurrentPinAdvance {
+                moved_log_ids: moved.clone(),
+            })
+        }
+        TransparencyTapeStepState::FreshnessExpired(msg) => {
+            Err(SyncError::TransparencyWitnessFreshnessExpired(msg.clone()))
+        }
+        TransparencyTapeStepState::Refused(refusal) => {
+            Err(SyncError::TransparencyProofRefused(refusal.clone()))
+        }
+        TransparencyTapeStepState::SecurityViolation(rec) => {
+            Err(SyncError::TransparencySecurityViolation(Box::new(
+                TransparencySecurityViolationError {
+                    refusal: rec.refusal.clone(),
+                    incident: TransparencyIncidentReport {
+                        log_id: rec.log_id.clone(),
+                        code: rec.code,
+                        evidence_hashes: rec.evidence_hashes.clone(),
+                        incident_recording: from_recorded_status(&rec.incident_recording),
+                    },
+                },
+            )))
+        }
+    }
+}
+
+/// Records the first-pass enforcement result (committed, concurrent advance, or
+/// transparency failure) onto `tape` so subsequent replay passes reproduce the
+/// exact outcome without diverging or duplicating security incidents.
+pub(super) fn record_taped_transparency_result<T>(
+    tape: &mut TransparencyStepTape,
+    slot: usize,
+    result: &Result<TransparencyEnforcementOutcome<T>, SyncError>,
+) {
+    let next_state = match result {
+        Ok(TransparencyEnforcementOutcome::Committed { verified, .. }) => {
+            TransparencyTapeStepState::Verified(verified.pins.values().cloned().collect())
+        }
+        Ok(TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids }) => {
+            TransparencyTapeStepState::ConcurrentPinAdvance(moved_log_ids.clone())
+        }
+        Err(SyncError::TransparencyWitnessFreshnessExpired(msg)) => {
+            TransparencyTapeStepState::FreshnessExpired(msg.clone())
+        }
+        Err(SyncError::TransparencyProofRefused(refusal)) => {
+            TransparencyTapeStepState::Refused(refusal.clone())
+        }
+        Err(SyncError::TransparencySecurityViolation(violation)) => {
+            TransparencyTapeStepState::SecurityViolation(Box::new(RecordedTransparencyViolation {
+                refusal: violation.refusal.clone(),
+                log_id: violation.incident.log_id.clone(),
+                code: violation.incident.code,
+                evidence_hashes: violation.incident.evidence_hashes.clone(),
+                incident_recording: to_recorded_status(&violation.incident.incident_recording),
+            }))
+        }
+        Err(_) => return,
+    };
+    tape.set_state(slot, next_state);
+}

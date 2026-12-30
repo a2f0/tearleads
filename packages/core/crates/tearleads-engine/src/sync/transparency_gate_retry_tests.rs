@@ -286,12 +286,12 @@ fn fetch_user_identity_unpinned_recaptures_retries_and_exhausts() {
     assert_no_incidents(&mut db2);
 }
 
-struct StepRetryCase<'a> {
-    fx: &'a EngineLogFixture,
-    manifest: &'a TransparencyTrustManifest,
-    users: &'a [IdentityProofFixture; 4],
-    idx: [usize; 4],
-}
+struct StepRetryCase<'a>(
+    &'a EngineLogFixture,
+    &'a TransparencyTrustManifest,
+    &'a [IdentityProofFixture; 4],
+    [usize; 4],
+);
 
 fn drive_step_machine_retry<T>(
     deps: &mut TestDeps<'_>,
@@ -302,8 +302,9 @@ fn drive_step_machine_retry<T>(
         Option<Result<tearleads_client::ports::HttpResponse, tearleads_client::ports::PortError>>,
     ) -> Result<SyncStepProgress<T>, SyncError>,
 ) -> Option<SyncStepProgress<T>> {
-    let target = &case.users[3];
-    let advances = three_advances(case.fx, case.users, case.idx);
+    let StepRetryCase(fx, manifest, users, idx) = *case;
+    let target = &users[3];
+    let advances = three_advances(fx, users, idx);
     let mut next_req = step_fn(deps, None).unwrap();
     if !exhaust {
         let (adv_b, adv_l) = advances.into_iter().next().unwrap();
@@ -311,25 +312,15 @@ fn drive_step_machine_retry<T>(
             panic!("expected initial identity request");
         };
         assert_eq!(known_sizes_from_request(&req0), (0, 0));
-        advance_durable_pin(deps.storage, case.manifest, adv_b, adv_l);
-        let resp0 = ok_http(&target.with_bundle(&case.fx.bundle(
-            (4, 4),
-            (0, 0),
-            now_unix(),
-            &[case.idx[3]],
-            4,
-        )));
+        advance_durable_pin(deps.storage, manifest, adv_b, adv_l);
+        let resp0 =
+            ok_http(&target.with_bundle(&fx.bundle((4, 4), (0, 0), now_unix(), &[idx[3]], 4)));
         let SyncStepProgress::NeedHttp(req1) = step_fn(deps, Some(Ok(resp0))).unwrap() else {
             panic!("expected retry identity request");
         };
         assert_eq!(known_sizes_from_request(&req1), (1, 1));
-        let resp1 = ok_http(&target.with_bundle(&case.fx.bundle(
-            (4, 4),
-            (1, 1),
-            now_unix(),
-            &[case.idx[3]],
-            4,
-        )));
+        let resp1 =
+            ok_http(&target.with_bundle(&fx.bundle((4, 4), (1, 1), now_unix(), &[idx[3]], 4)));
         return Some(step_fn(deps, Some(Ok(resp1))).unwrap());
     }
     for (attempt, (adv_b, adv_l)) in advances.into_iter().enumerate() {
@@ -338,12 +329,12 @@ fn drive_step_machine_retry<T>(
         };
         let sz = u64::try_from(attempt).unwrap();
         assert_eq!(known_sizes_from_request(&req), (sz, sz));
-        advance_durable_pin(deps.storage, case.manifest, adv_b, adv_l);
-        let resp = ok_http(&target.with_bundle(&case.fx.bundle(
+        advance_durable_pin(deps.storage, manifest, adv_b, adv_l);
+        let resp = ok_http(&target.with_bundle(&fx.bundle(
             (4, 4),
             (attempt, attempt),
             now_unix(),
-            &[case.idx[3]],
+            &[idx[3]],
             4,
         )));
         let res = step_fn(deps, Some(Ok(resp)));
@@ -368,12 +359,7 @@ fn peer_chain_warmup_recaptures_retries_and_exhausts() {
         let mut attempted = StringSet::new();
         let raw = PeerChainWarmupStep::new_in(None, vec![users[3].user_id.clone()], &attempted);
         let mut step = if holding { raw.holding() } else { raw };
-        let case = StepRetryCase {
-            fx: &fx,
-            manifest: &manifest,
-            users: &users,
-            idx,
-        };
+        let case = StepRetryCase(&fx, &manifest, &users, idx);
         let next = drive_step_machine_retry(&mut deps, &case, false, |d, i| {
             step.step(d, i, &mut attempted)
         })
@@ -393,12 +379,7 @@ fn peer_chain_warmup_recaptures_retries_and_exhausts() {
     let mut deps = make_deps(&mut exec, &mut db, &mut rng, &mut held);
     let mut attempted = StringSet::new();
     let mut step = PeerChainWarmupStep::new_in(None, vec![users[3].user_id.clone()], &attempted);
-    let case = StepRetryCase {
-        fx: &fx,
-        manifest: &manifest,
-        users: &users,
-        idx,
-    };
+    let case = StepRetryCase(&fx, &manifest, &users, idx);
     let _ = drive_step_machine_retry(&mut deps, &case, true, |d, inc| {
         step.step(d, inc, &mut attempted)
     });
@@ -414,12 +395,7 @@ fn vouch_for_signers_recaptures_retries_and_exhausts() {
         let (mut step, _) = setup_purge_vouch_step(&mut exec, &users[3]);
         let (mut rng, mut held) = (TestRng(13), HeldProjectionCitations::default());
         let mut deps = make_deps(&mut exec, &mut db, &mut rng, &mut held);
-        let case = StepRetryCase {
-            fx: &fx,
-            manifest: &manifest,
-            users: &users,
-            idx,
-        };
+        let case = StepRetryCase(&fx, &manifest, &users, idx);
         let done =
             drive_step_machine_retry(&mut deps, &case, false, |d, i| step.step(d, i)).unwrap();
         assert!(matches!(done, SyncStepProgress::Done(())));
@@ -437,12 +413,7 @@ fn vouch_for_signers_recaptures_retries_and_exhausts() {
     let (mut step, _) = setup_purge_vouch_step(&mut exec, &users[3]);
     let (mut rng, mut held) = (TestRng(14), HeldProjectionCitations::default());
     let mut deps = make_deps(&mut exec, &mut db, &mut rng, &mut held);
-    let case = StepRetryCase {
-        fx: &fx,
-        manifest: &manifest,
-        users: &users,
-        idx,
-    };
+    let case = StepRetryCase(&fx, &manifest, &users, idx);
     let _ = drive_step_machine_retry(&mut deps, &case, true, |d, inc| step.step(d, inc));
     assert!(
         get_org_observed_identity_pin(deps.storage, ORIGIN, "org-1", &users[3].user_id)
@@ -450,4 +421,54 @@ fn vouch_for_signers_recaptures_retries_and_exhausts() {
             .is_none()
     );
     assert_no_incidents(deps.storage);
+}
+
+#[test]
+fn step_ask_person_preserves_recorded_transparency_violation_refusal() {
+    use crate::sync::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
+    use crate::sync::step_repair::{RepairDocumentAncestorsStep, RepairPhase};
+
+    let (mut db, fx, manifest, _, users, idx) = prepare_four_step_fixture(0x39);
+    let b2 = fx.bundle((2, 2), (0, 0), now_unix(), &[idx[0]], 2);
+    advance_durable_pin(&mut db, &manifest, b2, &users[0].leaf);
+    let mut exec = make_executor(manifest);
+    let question = exec
+        .asked_people
+        .question(String::new(), users[3].user_id.clone(), None, 1_000);
+    let mut outdated = OutdatedRecipients::for_org(None);
+    outdated.users.push(users[3].user_id.clone());
+    let mut step = RepairDocumentAncestorsStep::of_unread_folder("c-1".to_owned());
+    let (mut rng, mut held) = (TestRng(15), HeldProjectionCitations::default());
+    let mut deps = make_deps(&mut exec, &mut db, &mut rng, &mut held);
+
+    let req = step
+        .step_ask_person(
+            &mut deps,
+            question,
+            RecipientRefreshStep::new(outdated),
+            RepairPhase::NextTarget,
+            None,
+        )
+        .unwrap()
+        .expect("expected identity GET");
+    assert_eq!(known_sizes_from_request(&req), (2, 2));
+
+    let RepairPhase::AskPerson {
+        question,
+        refresh,
+        then,
+    } = std::mem::replace(&mut step.phase, RepairPhase::NextTarget)
+    else {
+        panic!("expected AskPerson phase");
+    };
+    let rb = ok_http(&users[3].with_bundle(&fx.bundle((1, 1), (0, 0), now_unix(), &[idx[0]], 1)));
+    let next = step
+        .step_ask_person(&mut deps, question, refresh, *then, Some(Ok(rb)))
+        .unwrap();
+    assert!(next.is_none());
+    assert!(
+        step.refusal
+            .as_ref()
+            .is_some_and(SyncError::is_transparency_violation)
+    );
 }

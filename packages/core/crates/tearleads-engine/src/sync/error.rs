@@ -384,6 +384,14 @@ impl SyncError {
     pub const fn is_http_status(&self, status: u16) -> bool {
         matches!(self, Self::HttpStatus(http) if http.status == status)
     }
+
+    /// Returns `true` when this error is a proven transparency security
+    /// violation (even if its incident was already recorded inside an outer
+    /// savepoint that may later roll back).
+    #[must_use]
+    pub const fn is_transparency_violation(&self) -> bool {
+        matches!(self, Self::TransparencySecurityViolation(_))
+    }
 }
 
 #[cfg(test)]

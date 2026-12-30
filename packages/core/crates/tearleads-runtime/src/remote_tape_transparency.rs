@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{PortError, SqlQuery, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::transparency_pins::{
     TransparencyLogPin, list_transparency_log_pins, merge_verified_transparency_log_pin_monotonic,
 };
@@ -46,12 +47,16 @@ fn abort_commit_savepoint<S: StoragePort + ?Sized>(storage: &mut S) {
     let _ = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL);
 }
 
-fn savepoint_error_outcome(err: &PortError, may_have_committed: bool) -> RemoteStepOutcome {
+fn savepoint_sync_error_outcome(err: &SyncError, may_have_committed: bool) -> RemoteStepOutcome {
     RemoteStepOutcome::Finished {
         ok: false,
-        payload: encode_sync_error_payload(&SyncError::Port(err.clone()), may_have_committed),
+        payload: encode_sync_error_payload(err, may_have_committed),
         invalidate_slices: Vec::new(),
     }
+}
+
+fn savepoint_error_outcome(err: &PortError, may_have_committed: bool) -> RemoteStepOutcome {
+    savepoint_sync_error_outcome(&SyncError::Port(err.clone()), may_have_committed)
 }
 
 /// Persists any transparency log pin advances observed inside a savepoint
@@ -61,15 +66,16 @@ fn persist_monotonic_pin_delta<S: StoragePort + ?Sized>(
     storage: &mut S,
     before: &[TransparencyLogPin],
     after: &[TransparencyLogPin],
-) {
+) -> Result<(), RepoError> {
     for pin in after {
         let unchanged = before
             .iter()
             .any(|prev| prev.log_id == pin.log_id && prev == pin);
         if !unchanged {
-            let _ = merge_verified_transparency_log_pin_monotonic(storage, pin);
+            merge_verified_transparency_log_pin_monotonic(storage, pin)?;
         }
     }
+    Ok(())
 }
 
 /// Marks a `TransparencySecurityViolation` whose incident was written inside a
@@ -91,14 +97,14 @@ pub(crate) fn mark_transparency_incident_rolled_back(err: &mut SyncError) {
 fn rollback_savepoint_preserving_pins<S: StoragePort + ?Sized>(
     storage: &mut S,
     before_pins: Option<&[TransparencyLogPin]>,
-) {
-    let after_pins = before_pins
-        .and_then(|_| list_transparency_log_pins(storage).ok())
-        .unwrap_or_default();
+) -> Result<(), RepoError> {
+    let after_pins = before_pins.map(|_| list_transparency_log_pins(storage));
     abort_commit_savepoint(storage);
-    if let Some(before) = before_pins {
-        persist_monotonic_pin_delta(storage, before, &after_pins);
+    if let (Some(before), Some(after_res)) = (before_pins, after_pins) {
+        let after = after_res?;
+        persist_monotonic_pin_delta(storage, before, &after)?;
     }
+    Ok(())
 }
 
 #[inline(never)]
@@ -111,12 +117,16 @@ fn finish_remote_savepoint<S: StoragePort + ?Sized>(
 ) -> RemoteStepOutcome {
     if keeps_rows && matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }) {
         if let Err(err) = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL) {
-            rollback_savepoint_preserving_pins(storage, before_pins);
+            if let Err(pin_err) = rollback_savepoint_preserving_pins(storage, before_pins) {
+                return savepoint_sync_error_outcome(&SyncError::Repo(pin_err), may_have_committed);
+            }
             return savepoint_error_outcome(&err, may_have_committed);
         }
         return outcome;
     }
-    rollback_savepoint_preserving_pins(storage, before_pins);
+    if let Err(pin_err) = rollback_savepoint_preserving_pins(storage, before_pins) {
+        return savepoint_sync_error_outcome(&SyncError::Repo(pin_err), may_have_committed);
+    }
     outcome
 }
 
@@ -140,7 +150,16 @@ pub(crate) fn run_in_transparency_savepoint<S: StoragePort + ?Sized>(
     has_manifest: bool,
     f: impl FnOnce(&mut S) -> RemoteStepOutcome,
 ) -> RemoteStepOutcome {
-    let before_pins = has_manifest.then(|| list_transparency_log_pins(storage).unwrap_or_default());
+    let before_pins = if has_manifest {
+        match list_transparency_log_pins(storage) {
+            Ok(pins) => Some(pins),
+            Err(err) => {
+                return savepoint_sync_error_outcome(&SyncError::Repo(err), may_have_committed);
+            }
+        }
+    } else {
+        None
+    };
     if let Err(err) = exec_savepoint_sql(storage, SAVEPOINT_BEGIN_SQL) {
         return savepoint_error_outcome(&err, may_have_committed);
     }
@@ -176,18 +195,27 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, SyncError>,
 {
-    let before_pins = has_manifest.then(|| list_transparency_log_pins(storage).unwrap_or_default());
+    let before_pins = if has_manifest {
+        Some(list_transparency_log_pins(storage)?)
+    } else {
+        None
+    };
     exec_savepoint_sql(storage, SAVEPOINT_BEGIN_SQL)?;
     match f(storage) {
         Ok(value) => match exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL) {
             Ok(()) => Ok(value),
             Err(err) => {
-                rollback_savepoint_preserving_pins(storage, before_pins.as_deref());
+                rollback_savepoint_preserving_pins(storage, before_pins.as_deref())?;
                 Err(err.into())
             }
         },
         Err(mut err) => {
-            rollback_savepoint_preserving_pins(storage, before_pins.as_deref());
+            if let Err(pin_err) =
+                rollback_savepoint_preserving_pins(storage, before_pins.as_deref())
+                && !err.is_transparency_violation()
+            {
+                return Err(pin_err.into());
+            }
             if has_manifest {
                 mark_transparency_incident_rolled_back(&mut err);
             }

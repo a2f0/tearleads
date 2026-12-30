@@ -166,7 +166,7 @@ impl PolicyHistoryPageReadStep {
                     .with_transparency_manifest(self.transparency_manifest.clone()),
             ))
         } else {
-            HistoryRead::Organization(Box::new(CaughtUpHistoryRead::with_transparency_manifest(
+            HistoryRead::Organization(Box::new(CaughtUpHistoryRead::new(
                 history,
                 pinned,
                 Reach::Cited,
@@ -279,7 +279,7 @@ impl PolicyHistoryPageReadStep {
             expected_references: next.needed.clone(),
             ..self.read.history.about("group", &head.principal_id, source)
         };
-        CaughtUpHistoryRead::with_transparency_manifest(
+        CaughtUpHistoryRead::new(
             read,
             head.state_hash.clone(),
             if reads.groups.is_admins(&head.principal_id) {

@@ -263,19 +263,20 @@ impl RepairDocumentAncestorsStep {
             // Another operation has read them further meanwhile.
             Err(err) if self.rollback.excuses(&err) => {}
             Err(err) => {
-                let outcome = match keying_incident_code(&err) {
-                    Some(_) => Outcome::Refused,
-                    None => Outcome::Failed,
-                };
+                let refused =
+                    keying_incident_code(&err).is_some() || err.is_transparency_violation();
                 // The read records every other refusal itself, and names the user in it.
                 let err = if is_rollback_refusal(&err) && refused_devices(&err).is_none() {
                     record_refusal(deps, &question.user_id, err)
                 } else {
                     err
                 };
-                if outcome == Outcome::Refused {
+                let outcome = if refused {
                     self.refusal = Some(err);
-                }
+                    Outcome::Refused
+                } else {
+                    Outcome::Failed
+                };
                 let ended = AskedPeopleEvent::Ended(question, outcome);
                 deps.exec.change_asked_people(ended);
             }

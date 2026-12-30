@@ -111,7 +111,9 @@ impl PolicyHistoryPageReadStep {
         }
     }
 
-    /// Whether `answer` to `route` says that `group_id` was deleted.
+    /// Whether `answer` to `route` says that `group_id` was deleted: a 403 that
+    /// names no other reason. Admins and Members are never deleted, so there it
+    /// says that the reader has lost access.
     pub(super) fn is_group_deleted_by(
         reads: &GroupReads,
         group_id: &str,

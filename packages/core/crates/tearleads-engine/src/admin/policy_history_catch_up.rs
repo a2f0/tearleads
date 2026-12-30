@@ -21,6 +21,11 @@ use super::policy_history_step::{PolicyHistoryRead, PolicyHistoryReadStep, Polic
 use super::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, parse_organization_authority_descriptor,
 };
+use crate::sync::SyncError;
+use crate::sync::verified_read::{
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep,
+    is_rollback_refusal,
+};
 
 impl PolicyHistorySource {
     /// The principal's own history, up to the state that the server has.
@@ -142,11 +147,6 @@ pub(super) fn false_group_held<S: StoragePort + ?Sized>(
     }
     Ok(None)
 }
-use crate::sync::SyncError;
-use crate::sync::verified_read::{
-    MAX_VERIFIED_READ_RESTARTS, VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep,
-    is_rollback_refusal,
-};
 
 /// Which of its verified heads a history should reach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,7 +170,7 @@ pub(super) struct CaughtUpHistoryRead {
 }
 
 impl CaughtUpHistoryRead {
-    pub(super) fn with_transparency_manifest(
+    pub(super) fn new(
         read: PolicyHistoryRead,
         cited_hash: String,
         reach: Reach,

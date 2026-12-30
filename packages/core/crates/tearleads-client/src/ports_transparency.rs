@@ -3,6 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+
 use crate::repos::transparency_pins::TransparencyLogPin;
 
 /// Replay lookup mode for [`TransparencyStepTape`].
@@ -17,6 +20,34 @@ pub enum TransparencyTapeMode {
     Keyed,
 }
 
+/// Recorded incident-recording status mirrored onto a taped
+/// `TransparencySecurityViolation` replay entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordedIncidentStatus {
+    /// Durably recorded with deterministic incident id.
+    Recorded(String),
+    /// Skipped or pruned at retention cap.
+    NotRetained,
+    /// Recording failed and should be retried outside the rolled-back savepoint.
+    Failed(String),
+}
+
+/// Recorded `TransparencySecurityViolation` outcome replayed on subsequent tape
+/// passes without re-running verification or duplicating `security_incidents`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedTransparencyViolation {
+    /// Underlying keying refusal.
+    pub refusal: KeyingRefusal,
+    /// Authoritative `logId` where the violation occurred.
+    pub log_id: String,
+    /// Keying verification refusal code (`rollback`, `equivocation`, etc.).
+    pub code: KeyingVerificationCode,
+    /// Evidence hashes captured during enforcement.
+    pub evidence_hashes: StringMap<String>,
+    /// Incident recording outcome from the first verification pass.
+    pub incident_recording: RecordedIncidentStatus,
+}
+
 /// Recorded transparency-pin capture and enforcement replay state for one
 /// tape-replayed HTTP step (`StepHttpPort::Tape` / `StepHttpPort::Answered`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +60,15 @@ pub enum TransparencyTapeStepState {
     Verified(Vec<TransparencyLogPin>),
     /// Observed a concurrent pin advance on a prior tape pass and retried.
     ConcurrentPinAdvance(Vec<String>),
+    /// Witness freshness exceeded the 24h fail-closed ceiling on a prior pass
+    /// (monotonic pins already persisted; replay the same expiry error without
+    /// re-running CAS against the advanced live pin).
+    FreshnessExpired(String),
+    /// Non-violation transparency proof refusal observed on a prior pass.
+    Refused(Box<KeyingRefusal>),
+    /// Proven rollback/equivocation/consistency violation observed on a prior
+    /// pass (replayed without re-verifying or incrementing `occurrence_count`).
+    SecurityViolation(Box<RecordedTransparencyViolation>),
 }
 
 /// Per-step snapshot of durable `transparency_log_pins` recorded on a tape

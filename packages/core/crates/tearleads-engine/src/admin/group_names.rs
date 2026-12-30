@@ -70,7 +70,7 @@ impl GroupNamesReport {
         let cause = false_group(&err);
         let mut kept = self.refusals.iter();
         let is_new = kept.all(|(_, kept)| false_group(kept) != cause);
-        if is_new && keying_incident_code(&err).is_some() {
+        if is_new && (keying_incident_code(&err).is_some() || err.is_transparency_violation()) {
             self.refusals.push((group_id.to_owned(), err));
         }
     }

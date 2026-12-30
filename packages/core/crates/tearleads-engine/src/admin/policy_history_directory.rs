@@ -265,7 +265,7 @@ impl GroupHistoryReadStep {
             return Ok(self.group(&named, None));
         }
         let admins = self.named_read(&named.admins);
-        let step = CaughtUpHistoryRead::with_transparency_manifest(
+        let step = CaughtUpHistoryRead::new(
             admins,
             named.admins.state_hash.clone(),
             Reach::Newest,
@@ -279,7 +279,7 @@ impl GroupHistoryReadStep {
             external_authority: admins.map(VerifiedPrincipalHistorySummary::external_authority),
             ..self.named_read(&named.head)
         };
-        let step = CaughtUpHistoryRead::with_transparency_manifest(
+        let step = CaughtUpHistoryRead::new(
             read,
             named.head.state_hash.clone(),
             Reach::Cited,

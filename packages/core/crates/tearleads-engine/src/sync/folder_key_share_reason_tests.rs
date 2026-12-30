@@ -155,3 +155,40 @@ fn what_this_device_refused_is_handed_on_with_its_code() {
         assert_eq!(keying_incident_code(&told), Some(code), "{why}");
     }
 }
+
+#[test]
+fn recorded_transparency_violation_is_preserved_for_less_access_share() {
+    use crate::backup::IncidentRecordingOutcome;
+    use crate::sync::error::{TransparencyIncidentReport, TransparencySecurityViolationError};
+
+    let make_recorded = || {
+        SyncError::TransparencySecurityViolation(Box::new(TransparencySecurityViolationError {
+            refusal: KeyingRefusal::verification(
+                KeyingVerificationCode::Rollback,
+                "rollback inside outer savepoint",
+            ),
+            incident: TransparencyIncidentReport {
+                log_id: "transparency.tearleads.com/v1/staging".to_owned(),
+                code: KeyingVerificationCode::Rollback,
+                evidence_hashes: tearleads_core::canonical::StringMap::new(),
+                incident_recording: IncidentRecordingOutcome::Recorded {
+                    incident_id: "incident_v1_recorded_in_savepoint".to_owned(),
+                },
+            },
+        }))
+    };
+
+    let err = make_recorded();
+    assert_eq!(keying_incident_code(&err), None);
+    let Ok(FolderForShare::AsGiven {
+        refusal: Some(kept),
+    }) = without_a_key(FOLDER, true, err)
+    else {
+        panic!("gives_less must keep recorded TransparencySecurityViolation refusal");
+    };
+    assert!(kept.is_transparency_violation());
+
+    let stop = without_a_key(FOLDER, false, make_recorded())
+        .expect_err("non-lowering share must propagate TransparencySecurityViolation");
+    assert!(stop.is_transparency_violation());
+}

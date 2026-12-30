@@ -13,7 +13,6 @@ use tearleads_client::ports::{
     HttpHeader, HttpMethod, HttpRequest, StoragePort, TransparencyStepTape,
     TransparencyTapeSnapshot, TransparencyTapeStepState,
 };
-use tearleads_client::repos::transparency_pins::merge_verified_transparency_log_pin_monotonic;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
     TransparencyLeaf, TransparencyProofEnvelope, TransparencyTrustManifest,
@@ -27,10 +26,13 @@ use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::{SyncError, artifact_from_json};
 use crate::transparency::{
     CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
-    TransparencyEnforcementOutcome, TransparencyLogScope, VerifiedTransparencyEnforcement,
-    capture_expected_transparency_pins, capture_expected_transparency_pins_with_rows,
-    capture_transparency_pins_from_snapshot, enforce_transparency_proof_with_commit,
+    TransparencyEnforcementOutcome, TransparencyLogScope, capture_expected_transparency_pins,
+    capture_expected_transparency_pins_with_rows, capture_transparency_pins_from_snapshot,
+    enforce_transparency_proof_with_commit,
 };
+
+#[path = "transparency_gate_tape.rs"]
+mod tape_support;
 
 /// Canonical HTTP request header carrying client-known transparency checkpoints.
 pub const KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER: &str = "X-Tearleads-Known-Checkpoints";
@@ -363,32 +365,12 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, SyncError>,
 {
-    if let Some((_, ref prior_state)) = captured.tape_slot {
-        match prior_state {
-            TransparencyTapeStepState::Verified(pins) => {
-                for pin in pins {
-                    merge_verified_transparency_log_pin_monotonic(storage, pin)?;
-                }
-                let value = on_verified(storage)?;
-                return Ok(TransparencyEnforcementOutcome::Committed {
-                    verified: VerifiedTransparencyEnforcement {
-                        pins: std::collections::BTreeMap::new(),
-                        freshness: std::collections::BTreeMap::new(),
-                        degraded_log_ids: Vec::new(),
-                        verified_leaves: Vec::new(),
-                    },
-                    value,
-                });
-            }
-            TransparencyTapeStepState::ConcurrentPinAdvance(moved) => {
-                return Ok(TransparencyEnforcementOutcome::ConcurrentPinAdvance {
-                    moved_log_ids: moved.clone(),
-                });
-            }
-            TransparencyTapeStepState::Pending => {}
-        }
+    if let Some((_, ref prior_state)) = captured.tape_slot
+        && !matches!(prior_state, TransparencyTapeStepState::Pending)
+    {
+        return tape_support::replay_taped_transparency_state(storage, prior_state, on_verified);
     }
-    let outcome = enforce_root_identity_transparency_with_commit(
+    let result = enforce_root_identity_transparency_with_commit(
         storage,
         manifest,
         &captured.captured,
@@ -398,19 +380,11 @@ where
         verified_pop,
         resp,
         on_verified,
-    )?;
+    );
     if let (Some((slot, _)), Some(tape)) = (&captured.tape_slot, tape) {
-        let next_state = match &outcome {
-            TransparencyEnforcementOutcome::Committed { verified, .. } => {
-                TransparencyTapeStepState::Verified(verified.pins.values().cloned().collect())
-            }
-            TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids } => {
-                TransparencyTapeStepState::ConcurrentPinAdvance(moved_log_ids.clone())
-            }
-        };
-        tape.set_state(*slot, next_state);
+        tape_support::record_taped_transparency_result(tape, *slot, &result);
     }
-    Ok(outcome)
+    result
 }
 
 impl DefaultSyncLaneExecutor {
