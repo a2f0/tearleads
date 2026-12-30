@@ -10,6 +10,7 @@ import {
   isListContainerParentLanesRequest,
   ListContainerDocumentLanesRequestSchema,
   ListContainerParentLanesRequestSchema,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
 } from "../request";
 import {
   ContainerKekLogResponseSchema,
@@ -22,6 +23,7 @@ import {
   ListContainerDocumentLanesResponseSchema,
 } from "../response/containerDocumentLanes";
 import { loosePlainObject } from "../schema";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { MAX_CONTAINER_KEY_EPOCH } from "../util";
 import { defineJsonOperation, operationFailures } from "./definition";
 
@@ -64,6 +66,7 @@ export type ContainerKekLogQuery = z.infer<typeof ContainerKekLogQuerySchema>;
 export const getContainerKekLogOperation = defineJsonOperation({
   auth: "session",
   ...operationFailures([400, 401, 403, 404, 409, 500]),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "containers.kekLog.get",
   summary: "Page a container's KEK rotation log",
   description:
@@ -73,7 +76,10 @@ export const getContainerKekLogOperation = defineJsonOperation({
   path: "/containers/{containerId}/kek-log",
   query: ContainerKekLogQuerySchema,
   responses: { 200: ContainerKekLogResponseSchema },
-  runtimeRefinements: containerKekLogResponseRuntimeRefinements,
+  runtimeRefinements: [
+    ...containerKekLogResponseRuntimeRefinements,
+    ...transparencyProofOperationRefinements,
+  ],
 });
 
 export const listContainerDocumentLanesOperation = defineJsonOperation({

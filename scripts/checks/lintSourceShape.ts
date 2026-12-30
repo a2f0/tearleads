@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { checkArguments, requireGitRoot } from "../lib/checkRoot";
+import { countRustTooManyArguments } from "./rustSourceScan";
 import {
   type FileSizeBudget,
   parseSourceShapeBaseline,
@@ -18,6 +19,13 @@ const byteLimit = 20_000;
 // Prose, link markup, and tables make Markdown byte-heavy for its line count,
 // so documents get a larger byte budget under the same line limit.
 const markdownByteLimit = 40_000;
+// Rust files carry verbose imports, doc comments (`missing_docs`), and rustfmt
+// wrapping, so production `.rs` files get a slightly wider byte ceiling while
+// keeping the 500-line cap; Rust test and fixture files get higher limits so
+// `lint:source-shape` stops driving artificial `*_part2_tests.rs` splits.
+const rustByteLimit = 25_000;
+const rustTestLineLimit = 800;
+const rustTestByteLimit = 36_000;
 
 // Older pre-commit hooks invoke plain --staged. Preserve Git's temporary
 // partial-commit index only when it belongs to this worktree's Git directory.
@@ -63,6 +71,7 @@ const sourceShapeBaseline = parseSourceShapeBaseline(
 
 const zeroSuppressions: SuppressionCounts = {
   biomeIgnore: 0,
+  rustTooManyArguments: 0,
   todo: 0,
   tsExpectError: 0,
   tsIgnore: 0,
@@ -84,6 +93,7 @@ const scanExtensions = new Set([
   ".md",
   ".mjs",
   ".mts",
+  ".rs",
   ".sh",
   ".ts",
   ".tsx",
@@ -217,11 +227,24 @@ function fileSizeOf(buffer: Buffer): FileSizeBudget {
   };
 }
 
+const rustTestFilePattern =
+  /(?:^|\/)(?:tests\/|(?:tests?|fixtures?)\.rs$|tests?_[^/]+\.rs$|[^/]+_(?:tests?|fixtures?|test_helpers)\.rs$|[^/]+_fixture_[^/]+\.rs$)/;
+
+function isRustTestFile(filePath: string): boolean {
+  return extensionOf(filePath) === ".rs" && rustTestFilePattern.test(filePath);
+}
+
 function defaultBudgetFor(filePath: string): FileSizeBudget {
-  return {
-    bytes: extensionOf(filePath) === ".md" ? markdownByteLimit : byteLimit,
-    lines: lineLimit,
-  };
+  const ext = extensionOf(filePath);
+  if (ext === ".md") {
+    return { bytes: markdownByteLimit, lines: lineLimit };
+  }
+  if (ext === ".rs") {
+    return isRustTestFile(filePath)
+      ? { bytes: rustTestByteLimit, lines: rustTestLineLimit }
+      : { bytes: rustByteLimit, lines: lineLimit };
+  }
+  return { bytes: byteLimit, lines: lineLimit };
 }
 
 function isOverBudget(size: FileSizeBudget, budget: FileSizeBudget): boolean {
@@ -322,9 +345,23 @@ function fileSizeViolations(): Violation[] {
   return violations;
 }
 
-function suppressionCounts(source: string): SuppressionCounts {
+function suppressionCounts(
+  filePath: string,
+  source: string,
+): SuppressionCounts {
+  if (extensionOf(filePath) === ".rs") {
+    return {
+      biomeIgnore: 0,
+      rustTooManyArguments: countRustTooManyArguments(source),
+      // In Rust, `#` starts attributes and raw strings rather than comments.
+      todo: countMatches(source, /(?:\/\/|\/\*)[^\n]*\bTODO\b/g),
+      tsExpectError: 0,
+      tsIgnore: 0,
+    };
+  }
   return {
     biomeIgnore: countMatches(source, /(?:\/\/|\/\*)\s*biome-ignore\b/g),
+    rustTooManyArguments: 0,
     todo: countMatches(source, /(?:\/\/|#|\/\*)[^\n]*\bTODO\b/g),
     tsExpectError: countMatches(source, /(?:\/\/|\/\*)\s*@ts-expect-error\b/g),
     tsIgnore: countMatches(source, /(?:\/\/|\/\*)\s*@ts-ignore\b/g),
@@ -335,7 +372,7 @@ function findSuppressionViolations(
   filePath: string,
   source: string,
 ): Violation[] {
-  const current = suppressionCounts(source);
+  const current = suppressionCounts(filePath, source);
   const allowed = {
     ...zeroSuppressions,
     ...suppressionBaseline[filePath as keyof typeof suppressionBaseline],
@@ -437,7 +474,9 @@ function sourceShapeViolations(): Violation[] {
     const source = buffer.toString("utf8");
     return [
       ...findSuppressionViolations(filePath, source),
-      ...findStarExportViolations(filePath, source),
+      ...(extensionOf(filePath) === ".rs"
+        ? []
+        : findStarExportViolations(filePath, source)),
     ];
   });
 

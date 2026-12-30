@@ -306,6 +306,7 @@ async function resolveCommittedEntries(
   uniqueHashes: readonly string[],
   entries: readonly ResolvedLeafEntry[],
   signedTreeSize: number,
+  allowMissing409 = false,
 ): Promise<ResolvedLeafEntry[]> {
   const entryByHash = new Map(
     entries.map((entry) => [entry.leafHash, entry.leafIndex]),
@@ -325,12 +326,15 @@ async function resolveCommittedEntries(
     }
   }
   if (missingHashes.length > 0 || hasUnsignedSequencedLeaf) {
-    throw await classifyMissingLeavesError(
+    const classified = await classifyMissingLeavesError(
       db,
       logId,
       missingHashes,
       hasUnsignedSequencedLeaf,
     );
+    if (!allowMissing409 || classified.status !== 409) {
+      throw classified;
+    }
   }
   resolvedEntries.sort((left, right) => left.leafIndex - right.leafIndex);
   return resolvedEntries;
@@ -456,4 +460,34 @@ export async function buildTransparencyProofEnvelope(
     witnessedSize,
   });
   return { logs: [bundle] };
+}
+
+/**
+ * Drains and signs pending leaves for `logId` when a signing key is available,
+ * fails closed with `503` if unwitnessed or any candidate leaf is still
+ * pending/unsigned, and returns the subset committed in the signed frontier.
+ */
+export async function resolveCommittedTransparencyLeafHashes(
+  input: Pick<
+    BuildTransparencyProofEnvelopeInput,
+    | "db"
+    | "logId"
+    | "now"
+    | "reportFailure"
+    | "requiredLeafHashes"
+    | "signingKey"
+  >,
+): Promise<ReadonlySet<string>> {
+  const uniqueHashes = [...new Set(input.requiredLeafHashes)].sort();
+  if (uniqueHashes.length === 0) return new Set();
+  const { entries, log } = await loadAndDrainLogEntries(input, uniqueHashes);
+  const resolved = await resolveCommittedEntries(
+    input.db,
+    log.logId,
+    uniqueHashes,
+    entries,
+    log.signedTreeSize,
+    true,
+  );
+  return new Set(resolved.map((entry) => entry.leafHash));
 }

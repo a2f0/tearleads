@@ -5,6 +5,7 @@ export interface FileSizeBudget {
 
 export const suppressionKinds = [
   "biomeIgnore",
+  "rustTooManyArguments",
   "todo",
   "tsExpectError",
   "tsIgnore",

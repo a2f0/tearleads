@@ -18,7 +18,12 @@ import {
 import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
-import { resolvePrincipalPolicyTransparencyProof } from "../../services/transparency/proofAttachment";
+import { resolveContainerManifestTransparencyProof } from "../../services/transparency/objectProofAttachment";
+import {
+  resolvePrincipalPolicyTransparencyProof,
+  resolveServiceTransparencyProof,
+  TransparencyProofServiceError,
+} from "../../services/transparency/proofAttachment";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import { enqueuePendingTransparencyLeaves } from "../../workflows/transparency/pendingQueue";
 import {
@@ -104,11 +109,9 @@ describe("Gate 3 Slice 5 mutation proof resilience and leaf-cap bounds", () => {
   });
 
   test("caps inline container manifests at MAX_ENVELOPE_REQUIRED_LEAVES while keeping every principal policy head and avoiding 400", async () => {
-    const { provisioned, witness } = await createWitnessedTransparencyRouteApp(
-      "s5-manifest-cap",
-      0x75,
-    );
-    const alice = await registerActorInTransparencyLog(provisioned.logId);
+    const { app, provisioned, witness } =
+      await createWitnessedTransparencyRouteApp("s5-manifest-cap", 0x75);
+    const alice = await registerActorInTransparencyLog(app);
     const org = await loadDefaultOrganization(alice.userId);
     const orgState = await getCurrentPrincipalState(
       "organization",
@@ -235,5 +238,75 @@ describe("Gate 3 Slice 5 mutation proof resilience and leaf-cap bounds", () => {
     ).rejects.toThrow(
       "Requested transparency leaf count exceeds proof envelope limit",
     );
+  });
+
+  test("postCommit normalizes non-TransparencyLogError preparation and storage failures to 503 with cause", async () => {
+    const { provisioned } = await createWitnessedTransparencyRouteApp(
+      "s6a-postcommit-wrap",
+      0x79,
+    );
+    const runtime = {
+      ...getDefaultApiServiceRuntime(),
+      transparencyLogId: provisioned.logId,
+      transparencySigningKeys: new Map([
+        [provisioned.logId, provisioned.signingKey],
+      ]),
+    };
+
+    // 1. Canonical leaf validation error inside prepareCanonicalTransparencyLeaf
+    //    (not a TransparencyLogError) must normalize to 503 under postCommit.
+    let prepError: unknown;
+    try {
+      await resolveServiceTransparencyProof(
+        runtime,
+        [
+          {
+            epoch: 0,
+            leafKind: "access_manifest_head",
+            manifestHash: "not-a-valid-sha256",
+            objectId: crypto.randomUUID(),
+            objectKind: "container",
+            organizationId: crypto.randomUUID(),
+            prevHash: null,
+          },
+        ],
+        { postCommit: true },
+      );
+    } catch (error) {
+      prepError = error;
+    }
+    expect(prepError).toBeInstanceOf(TransparencyProofServiceError);
+    if (prepError instanceof TransparencyProofServiceError) {
+      expect(prepError.status).toBe(503);
+      expect(prepError.cause).toBeInstanceOf(Error);
+    }
+
+    // 2. Unexpected non-transient DB read error inside a post-commit helper
+    //    must also normalize to 503 while preserving the underlying cause.
+    const dbFailure = new Error("unexpected post-commit read failure");
+    const brokenRuntime = {
+      ...runtime,
+      db: {
+        ...runtime.db,
+        select: () => {
+          throw dbFailure;
+        },
+      } as typeof runtime.db,
+    };
+    let storageError: unknown;
+    try {
+      await resolveContainerManifestTransparencyProof(
+        brokenRuntime,
+        { priorityManifestHashes: ["a".repeat(64)] },
+        { postCommit: true },
+      );
+    } catch (error) {
+      storageError = error;
+    }
+    expect(storageError).toBeInstanceOf(TransparencyProofServiceError);
+    if (storageError instanceof TransparencyProofServiceError) {
+      expect(storageError.status).toBe(503);
+      expect(storageError.cause).toBe(dbFailure);
+    }
   });
 });

@@ -167,7 +167,16 @@ or [`.agent-tool-skills.json`](../../.agent-tool-skills.json) triggers a full
 scan. Remove suppression counts and star-export specifiers with the constructs
 they allow.
 
-Default budgets are 500 lines and 20,000 bytes (40,000 bytes for Markdown).
+Default budgets are 500 lines and 20,000 bytes (40,000 bytes for Markdown,
+25,000 bytes for production `.rs` files, and 800 lines / 36,000 bytes for Rust
+test and fixture files: `tests/**`, `tests.rs`, `test.rs`, `fixtures.rs`,
+`fixture.rs`, `test_*.rs`, `tests_*.rs`, `*_tests.rs`, `*_test.rs`,
+`*_fixtures.rs`, `*_fixture.rs`, `*_fixture_*.rs`, and `*_test_helpers.rs`).
+Suppression scanning also covers `.rs` files for `TODO` comments and
+`#[allow(...)]`, `#[expect(...)]`, or `#[cfg_attr(..., allow|expect(...))]`
+attributes naming `clippy::too_many_arguments` (`rustTooManyArguments`),
+ratcheting downward in
+[`scripts/checks/sourceShapeBaseline.json`](../../scripts/checks/sourceShapeBaseline.json).
 File-size allowances are exact: lower a shrunk file's allowance in the same
 commit, remove it once within budget, and explain any reviewed bump. Intentional
 holistic exceptions:

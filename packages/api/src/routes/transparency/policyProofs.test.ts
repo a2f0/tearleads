@@ -33,7 +33,7 @@ describe("Gate 3 Slice 5 principal and organization policy transparencyProof ser
   test("serves Rust-verified proofs across policy reads, member envelopes, history, group create/commit/delete, and deleted-group tombstones", async () => {
     const { app, provisioned, witness } =
       await createWitnessedTransparencyRouteApp("s5-pol", 0x51);
-    const alice = await registerActorInTransparencyLog(provisioned.logId);
+    const alice = await registerActorInTransparencyLog(app);
     const org = await loadDefaultOrganization(alice.userId);
 
     const fetchVerified = async <T extends { transparencyProof?: unknown }>(
@@ -225,8 +225,8 @@ describe("Gate 3 Slice 5 principal and organization policy transparencyProof ser
   test("policy-commit revokes unverified sessions and publishes access events even when transparency proof assembly fails, and retry succeeds with verified proof", async () => {
     const { app, provisioned, witness } =
       await createWitnessedTransparencyRouteApp("s5-pol-fail", 0x52);
-    const alice = await registerActorInTransparencyLog(provisioned.logId);
-    const bob = await registerActorInTransparencyLog(provisioned.logId);
+    const alice = await registerActorInTransparencyLog(app);
+    const bob = await registerActorInTransparencyLog(app);
     const org = await loadDefaultOrganization(alice.userId);
     const bobOrg = await loadDefaultOrganization(bob.userId);
 

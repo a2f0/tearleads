@@ -14,6 +14,7 @@ import {
   ListContainerParentLanesResponseSchema,
 } from "../response";
 import { ListContainerDocumentLanesResponseSchema } from "../response/containerDocumentLanes";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import {
   ContainerKekLogQuerySchema,
   getContainerKekLogOperation,
@@ -42,7 +43,10 @@ test("container read operations own their complete wire metadata", () => {
     failureStatuses: [400, 401, 403, 404, 409, 500, 503],
     method: "GET",
     path: "/containers/{containerId}/kek-log",
-    runtimeRefinements: containerKekLogResponseRuntimeRefinements,
+    runtimeRefinements: [
+      ...containerKekLogResponseRuntimeRefinements,
+      ...transparencyProofOperationRefinements,
+    ],
   });
   expect(listContainerDocumentLanesOperation).toMatchObject({
     auth: "session",
@@ -263,9 +267,10 @@ test("OpenAPI declares each container read runtime-only invariant", () => {
     throw new Error("Container read OpenAPI schemas are missing");
   }
 
-  expect(kekOperation?.["x-tearleads-runtime-refinements"]).toEqual(
-    containerKekLogResponseRuntimeRefinements,
-  );
+  expect(kekOperation?.["x-tearleads-runtime-refinements"]).toEqual([
+    ...containerKekLogResponseRuntimeRefinements,
+    ...transparencyProofOperationRefinements,
+  ]);
   const documentsOperation =
     openApiDocument.paths["/containers/documents/query"]?.post;
   expect(documentsOperation?.["x-tearleads-runtime-refinements"]).toEqual(
