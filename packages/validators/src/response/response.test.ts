@@ -275,26 +275,31 @@ test("isListDocumentAttachmentsResponse", () => {
     contentKeyBundle: createBlobContentKeyBundleResponse(),
     slotId: "slot-a",
   };
-  const validResponse = [validAttachment];
+  const validResponse = { attachments: [validAttachment] };
 
   expect(isListDocumentAttachmentsResponse(validResponse)).toBe(true);
+  expect(isListDocumentAttachmentsResponse([validAttachment])).toBe(false);
   expect(
-    isListDocumentAttachmentsResponse([
-      {
-        ...validAttachment,
-        contentKeyBundle: createBlobContentKeyBundleResponse({
-          contentKeyEpoch: 0,
-        }),
-      },
-    ]),
+    isListDocumentAttachmentsResponse({
+      attachments: [
+        {
+          ...validAttachment,
+          contentKeyBundle: createBlobContentKeyBundleResponse({
+            contentKeyEpoch: 0,
+          }),
+        },
+      ],
+    }),
   ).toBe(false);
   expect(
-    isListDocumentAttachmentsResponse([
-      {
-        ...validAttachment,
-        contentKeyBundle: undefined,
-      },
-    ]),
+    isListDocumentAttachmentsResponse({
+      attachments: [
+        {
+          ...validAttachment,
+          contentKeyBundle: undefined,
+        },
+      ],
+    }),
   ).toBe(false);
   expect(isListDocumentAttachmentsResponse(null)).toBe(false);
 });

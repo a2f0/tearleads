@@ -65,7 +65,7 @@ test("document pull batch operation owns its HTTP contract metadata", () => {
   expect(queryDocumentPullsOperation.path).toBe("/documents/pulls/query");
   expect(queryDocumentPullsOperation.auth).toBe("session");
   expect(queryDocumentPullsOperation.failureStatuses).toEqual([
-    400, 401, 413, 500, 503,
+    400, 401, 409, 413, 500, 503,
   ]);
   expect(queryDocumentPullsOperation.body).toBe(
     QueryDocumentPullsRequestSchema,

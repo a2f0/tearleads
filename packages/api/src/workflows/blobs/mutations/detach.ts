@@ -70,11 +70,12 @@ async function commitVerifiedAttachmentDetach(input: {
   }
 
   await storeVerifiedAttachmentDetachInTransaction(verifiedDetach, executor);
-  await enqueueAttachmentDetachTransparencyLeaf(executor, {
-    activeBindingEventHash: lockedActiveBinding.attachmentEventHash,
-    organizationId: proof.documentManifest.state.organizationId,
-    verifiedDetach,
-  });
+  const attachmentTransparencyLeaf =
+    await enqueueAttachmentDetachTransparencyLeaf(executor, {
+      activeBindingEventHash: lockedActiveBinding.attachmentEventHash,
+      organizationId: proof.documentManifest.state.organizationId,
+      verifiedDetach,
+    });
   await registerAttachmentBlobs({
     blobIds: [verifiedDetach.blobId],
     executor,
@@ -96,6 +97,7 @@ async function commitVerifiedAttachmentDetach(input: {
   });
 
   return {
+    attachmentTransparencyLeaf,
     containerPaths,
     containerRekeys: input.containerRekeys,
     linkedContainerIds: proof.documentManifest.state.linkedContainerIds,

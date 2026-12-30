@@ -53,5 +53,7 @@ describeSchema(
   "Batched read-only document pull responses in request order.",
   {
     results: "Per-document pull response or failure in request order.",
+    transparencyProof:
+      "Optional Gate 3 transparency proof envelope covering up to 1,024 prioritized historical content-key bundle leaves served across the batch when an active transparency log is configured.",
   },
 );

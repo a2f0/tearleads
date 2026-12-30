@@ -133,7 +133,7 @@ fn relink(
         if req.url.ends_with("/documents/writer-projections/query") {
             return encode_document_query_response(served);
         }
-        status_resp(200, &json!([]))
+        status_resp(200, &json!({ "attachments": [] }))
     });
     let clock = FixedClock(2_000);
     let result = mutate_document_link_set(
@@ -171,7 +171,7 @@ fn a_refused_link_change_is_signed_again_only_if_it_is_still_wanted() {
             } else if req.url.ends_with("/link") && !refused.replace(true) {
                 status_resp(409, &json!({ "error": "Document manifest is stale" }))
             } else {
-                status_resp(200, &json!([]))
+                status_resp(200, &json!({ "attachments": [] }))
             }
         });
         let clock = FixedClock(2_000);

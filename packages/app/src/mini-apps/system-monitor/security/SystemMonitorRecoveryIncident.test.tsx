@@ -136,7 +136,7 @@ function serveForgedRemovedFile(
 // result names no incident, and brings back no file that would refresh a page.
 test.each([
   {
-    lastPage: () => Response.json([]),
+    lastPage: () => Response.json({ attachments: [] }),
     outcome: "finds nothing else",
     recovers: true,
   },
@@ -154,7 +154,9 @@ test.each([
     await registerAndWaitForUserId(view);
     const file = createTinySvgImageFile();
     const { client, documentId, localId } = await uploadImage(view, file);
-    const [attachment] = await listServerAttachments(documentId);
+    const {
+      attachments: [attachment],
+    } = await listServerAttachments(documentId);
     invariant(attachment, "The API lists no attachment for the image.");
 
     openSystemMonitor(view);
@@ -170,13 +172,15 @@ test.each([
     );
 
     const served = serveForgedRemovedFile(
-      [
-        {
-          ...attachment,
-          detachedAt: DETACHED_AT,
-          writeHeader: { ...attachment.writeHeader, signature: "AAAA" },
-        },
-      ],
+      {
+        attachments: [
+          {
+            ...attachment,
+            detachedAt: DETACHED_AT,
+            writeHeader: { ...attachment.writeHeader, signature: "AAAA" },
+          },
+        ],
+      },
       lastPage,
     );
     let recovery: "failed" | Readonly<Record<string, unknown>> | null = null;

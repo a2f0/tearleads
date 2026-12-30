@@ -176,7 +176,7 @@ testApiClient(
     const attachmentBinding = createBlobAttachmentBindResponse();
     server.use(
       recordedRoute("get", "/documents/:documentId/attachments", calls, () =>
-        HttpResponse.json([]),
+        HttpResponse.json({ attachments: [] }),
       ),
       recordedRoute("post", "/blobs/:blobId/attachment-bindings", calls, () =>
         HttpResponse.json(attachmentBinding),
@@ -198,16 +198,16 @@ testApiClient(
     const client = new ApiClient(apiBaseUrl);
 
     await expect(client.listDocumentAttachments("document-1")).resolves.toEqual(
-      [],
+      { attachments: [] },
     );
     await expect(client.listDocumentAttachments("document-1")).resolves.toEqual(
-      [],
+      { attachments: [] },
     );
     await expect(
       client.bindBlobAttachment("blob-1", createBlobAttachmentBindRequest()),
     ).resolves.toEqual(attachmentBinding);
     await expect(client.listDocumentAttachments("document-1")).resolves.toEqual(
-      [createBlobAttachmentSummary()],
+      { attachments: [createBlobAttachmentSummary()] },
     );
     await expect(
       client.detachBlobAttachment(
@@ -217,7 +217,7 @@ testApiClient(
       ),
     ).resolves.not.toBeNull();
     await expect(client.listDocumentAttachments("document-1")).resolves.toEqual(
-      [],
+      { attachments: [] },
     );
 
     expect(summarizeHttpCalls(calls)).toEqual([
@@ -291,9 +291,9 @@ testApiClient(
     server.use(
       http.get(`${apiBaseUrl}/documents/:documentId/attachments`, () => {
         reads++;
-        return HttpResponse.json(
-          committed ? [createBlobAttachmentSummary()] : [],
-        );
+        return HttpResponse.json({
+          attachments: committed ? [createBlobAttachmentSummary()] : [],
+        });
       }),
       http.post(`${apiBaseUrl}/blobs/:blobId/attachment-bindings`, async () => {
         current = false;
@@ -304,7 +304,9 @@ testApiClient(
       }),
     );
     const client = new ApiClient(apiBaseUrl);
-    expect(await client.listDocumentAttachments("document-1")).toEqual([]);
+    expect(await client.listDocumentAttachments("document-1")).toEqual({
+      attachments: [],
+    });
     const binding = client.bindBlobAttachment(
       "blob-1",
       {
@@ -318,12 +320,88 @@ testApiClient(
     await entered.promise;
     expect(
       await client.listDocumentAttachments("document-1", { refresh: true }),
-    ).toEqual([]);
+    ).toEqual({ attachments: [] });
     finish.resolve();
     expect(await binding).toBeNull();
-    expect(await client.listDocumentAttachments("document-1")).toEqual([
-      createBlobAttachmentSummary(),
-    ]);
+    expect(await client.listDocumentAttachments("document-1")).toEqual({
+      attachments: [createBlobAttachmentSummary()],
+    });
     expect(reads).toBe(3);
+  },
+);
+
+testApiClient(
+  "strips stale transparencyProof when bind or detach patches the cached attachment list",
+  async () => {
+    const initialSummary = createBlobAttachmentSummary();
+    const checkpoint = {
+      c2spNoteSignature: null,
+      issuedAt: "2026-12-29T00:00:00.000Z",
+      logId: "tearleads.test/v1",
+      logKeyFingerprint: "c".repeat(64),
+      logRoot: "a".repeat(64),
+      mapRoot: null,
+      signature: "sig",
+      treeSize: 1,
+      version: 1 as const,
+      witnessCosignatures: [],
+    };
+    const staleProof = {
+      logs: [
+        {
+          clientConsistencyProof: [],
+          clientWitnessConsistencyProof: [],
+          currentCheckpoint: checkpoint,
+          inclusions: [],
+          logId: "tearleads.test/v1",
+          witnessConsistencyProof: [],
+          witnessedCheckpoint: checkpoint,
+        },
+      ],
+    };
+    const bindRequest = createBlobAttachmentBindRequest();
+    const bindResponse = createBlobAttachmentBindResponse();
+    server.use(
+      http.get(`${apiBaseUrl}/documents/:documentId/attachments`, () =>
+        HttpResponse.json({
+          attachments: [initialSummary],
+          transparencyProof: staleProof,
+        }),
+      ),
+      http.post(`${apiBaseUrl}/blobs/:blobId/attachment-bindings`, () =>
+        HttpResponse.json(bindResponse),
+      ),
+      http.post(
+        `${apiBaseUrl}/blobs/:blobId/attachment-bindings/:bindingId/detach`,
+        () =>
+          HttpResponse.json({
+            bindingId: bindResponse.bindingId,
+            blobId: bindResponse.blobId,
+            documentId: bindResponse.documentId,
+            slotId: bindResponse.slotId,
+          }),
+      ),
+    );
+    const client = new ApiClient(apiBaseUrl);
+    const initial = await client.listDocumentAttachments("document-1");
+    expect(initial?.transparencyProof).toEqual(staleProof);
+
+    await client.bindBlobAttachment("blob-1", bindRequest);
+    const afterBind = await client.listDocumentAttachments("document-1");
+    expect(afterBind?.transparencyProof).toBeUndefined();
+    expect(afterBind?.attachments).toHaveLength(1);
+
+    // Re-populate with stale proof and verify detach also strips it.
+    const refreshed = await client.listDocumentAttachments("document-1", {
+      refresh: true,
+    });
+    expect(refreshed?.transparencyProof).toEqual(staleProof);
+    await client.detachBlobAttachment(
+      "blob-1",
+      bindResponse.bindingId,
+      createBlobAttachmentDetachRequest(),
+    );
+    const afterDetach = await client.listDocumentAttachments("document-1");
+    expect(afterDetach?.transparencyProof).toBeUndefined();
   },
 );

@@ -199,7 +199,11 @@ impl World {
     pub(super) fn served(&mut self, name: &str, blob_id: &str, bytes: &[u8]) -> Vec<HttpResponse> {
         let (slot, bind) = (format!("slot-{name}"), format!("bind-{name}"));
         let (summary, desc, body) = self.served_slot(name, &slot, &bind, blob_id, bytes);
-        vec![sec_json_resp(200, &json!([summary])), desc, body]
+        vec![
+            sec_json_resp(200, &json!({ "attachments": [summary] })),
+            desc,
+            body,
+        ]
     }
 
     pub(super) fn served_slot(
@@ -243,7 +247,11 @@ impl World {
                 "sha256": plan.encrypted_sha256, "source": { "kind": "api" },
             }),
         );
-        (listing[0].clone(), desc, raw_resp(200, ciphertext))
+        (
+            listing["attachments"][0].clone(),
+            desc,
+            raw_resp(200, ciphertext),
+        )
     }
 
     /// Runs one download pass that works and returns the paths that it asked for.

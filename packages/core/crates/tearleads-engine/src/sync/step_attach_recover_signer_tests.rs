@@ -24,7 +24,7 @@ fn a_second_history_of_the_signer_is_recorded_and_the_next_copy_is_taken() {
     let (ours, file, _) = h.make_candidate(BLOB, "bind-2", "slot-1", FILE, detached_at);
     h.person = Some(dana);
 
-    let source = restore(&mut h, FILE, &json!([hers, ours]), &file);
+    let source = restore(&mut h, FILE, &json!({ "attachments": [hers, ours] }), &file);
 
     assert_eq!(source, "Remote");
     let incidents = list_security_incidents(&mut h.db, 10).unwrap();
@@ -53,7 +53,12 @@ fn an_unvouched_stranger_candidate_is_skipped_without_pinning() {
     let (ours, file, _) = h.make_candidate(BLOB, "bind-2", "slot-1", FILE, detached_at);
     h.person = Some(dana);
 
-    let source = restore(&mut h, FILE, &json!([bogus, ours]), &file);
+    let source = restore(
+        &mut h,
+        FILE,
+        &json!({ "attachments": [bogus, ours] }),
+        &file,
+    );
 
     assert_eq!(source, "Remote");
     assert!(

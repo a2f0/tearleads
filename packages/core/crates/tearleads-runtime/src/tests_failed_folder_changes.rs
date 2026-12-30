@@ -171,7 +171,7 @@ impl Device {
                 }
                 "/documents/writer-projections/query" => ("", 200, self.note.clone()),
                 "/containers/documents/query" => ("", 200, nothing_listed(&body)),
-                path if path.ends_with("/attachments") => ("", 200, json!([])),
+                path if path.ends_with("/attachments") => ("", 200, json!({ "attachments": [] })),
                 path if path.ends_with("/sync") => {
                     let name = if edits > 0 { "send" } else { "read" };
                     let doc_id = path.split('/').nth(2).unwrap();

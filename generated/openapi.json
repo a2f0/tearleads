@@ -384,6 +384,10 @@
             ],
             "additionalProperties": {},
             "description": "Present exactly when the request carried `documentSync`; names the accepted update."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Optional Gate 3 transparency proof envelope covering the committed `attachment.bind` leaf, any inline container rekey manifests, and any newly opened carried document content-key bundle epoch when an active transparency log is configured."
           }
         },
         "required": [
@@ -458,6 +462,10 @@
           },
           "slotId": {
             "type": "string"
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Optional Gate 3 transparency proof envelope covering the committed `attachment.detach` leaf and any inline container rekey manifests when an active transparency log is configured."
           }
         },
         "required": [
@@ -4707,6 +4715,10 @@
             ],
             "additionalProperties": {},
             "description": "Present exactly when the request carried a seed; names the accepted update and its commit position."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Optional Gate 3 transparency proof envelope covering the created document manifest, content-key bundle, and any inline container rekeys when an active transparency log is configured."
           }
         },
         "required": [
@@ -4830,6 +4842,10 @@
           "hasMore": {
             "type": "boolean",
             "description": "True when epochs above this page's last remain unserved."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Optional Gate 3 transparency proof envelope covering the served DEK bundle leaves and their opening link-set manifest heads when an active transparency log is configured."
           }
         },
         "required": [
@@ -4976,6 +4992,10 @@
             "type": "string",
             "minLength": 1,
             "description": "Key target hash the API derived for the new link set."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Optional Gate 3 transparency proof envelope covering the updated document manifest, content-key bundle, and any inline container rekeys when an active transparency log is configured."
           }
         },
         "required": [
@@ -5366,6 +5386,10 @@
           },
           "policyEvidence": {
             "$ref": "#/components/schemas/ProjectionPolicyEvidenceResponse"
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Optional Gate 3 transparency proof envelope covering the prioritized `purge_proof`, terminal document manifest, authorizing container path, policy evidence, and manifest history when an active transparency log is configured."
           }
         },
         "required": [
@@ -5456,6 +5480,10 @@
           },
           "policyEvidence": {
             "$ref": "#/components/schemas/ProjectionPolicyEvidenceResponse"
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Optional Gate 3 transparency proof envelope covering the prioritized `purge_proof`, terminal document manifest, authorizing container path, policy evidence, and manifest history when an active transparency log is configured."
           },
           "reclaimedBlobStorageKeys": {
             "type": "array",
@@ -5962,6 +5990,10 @@
           },
           "pullPage": {
             "$ref": "#/components/schemas/DocumentSyncPullPageResponse"
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Optional Gate 3 transparency proof envelope covering any inline container rekey manifests, newly opened content-key bundle epoch, and historical content-key bundles served in this response when an active transparency log is configured."
           },
           "updates": {
             "type": "array",
@@ -6994,18 +7026,46 @@
         "description": "One page of a parent lane's containers."
       },
       "ListDocumentAttachmentsResponse": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/BlobAttachmentSummary"
+        "type": "object",
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlobAttachmentSummary"
+            },
+            "description": "Active attachment bindings for the document."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Optional Gate 3 transparency proof envelope covering up to 1,024 prioritized `attachment.bind` leaves and their document manifest heads when an active transparency log is configured."
+          }
         },
-        "description": "A document's active attachment bindings."
+        "required": [
+          "attachments"
+        ],
+        "additionalProperties": {},
+        "description": "A document's active attachment bindings and optional transparency proof envelope."
       },
       "ListRecoverableDocumentAttachmentsResponse": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/RecoverableBlobAttachmentSummary"
+        "type": "object",
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecoverableBlobAttachmentSummary"
+            },
+            "description": "Recoverable detached attachment bindings ordered newest detachment first."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Optional Gate 3 transparency proof envelope covering up to 1,024 prioritized `attachment.bind` leaves and their document manifest heads when an active transparency log is configured."
+          }
         },
-        "description": "A document's detached attachment bindings whose encrypted blobs remain recoverable within the retention grace period, newest detachment first."
+        "required": [
+          "attachments"
+        ],
+        "additionalProperties": {},
+        "description": "A document's detached attachment bindings whose encrypted blobs remain recoverable within the retention grace period, newest detachment first, with an optional transparency proof envelope."
       },
       "ListSessionsResponse": {
         "type": "object",
@@ -12467,6 +12527,10 @@
             "maxItems": 32,
             "minItems": 1,
             "description": "Per-document pull response or failure in request order."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Optional Gate 3 transparency proof envelope covering up to 1,024 prioritized historical content-key bundle leaves served across the batch when an active transparency log is configured."
           }
         },
         "required": [
@@ -16848,7 +16912,7 @@
               "$ref": "#/components/schemas/TransparencyInclusionProofEntry"
             },
             "maxItems": 1024,
-            "description": "Deduplicated RFC 9162 inclusion proofs for up to 1,024 prioritized leaves in this response. On large batches exceeding 1,024 leaves (such as full staged carried-rekey rotations or wide writer-projection batches), primary heads/purge/DEK leaves are always included first and clients may verify any remaining manifest leaves against the same verified `currentCheckpoint` via `GET /transparency/logs/{logId}/proofs/inclusion`."
+            "description": "Deduplicated RFC 9162 inclusion proofs for up to 1,024 prioritized leaves in this response. On large batches exceeding 1,024 leaves (such as full staged carried-rekey rotations, wide writer-projection or document-pull batches, deep purge histories, or wide attachment listings), primary purge/DEK/binding/head leaves are always included first and clients must verify any remaining leaves (policy heads, historical policy references, historical or carried manifests, or overflow DEK/attachment leaves) against the same verified `currentCheckpoint` via `GET /transparency/logs/{logId}/proofs/inclusion` before accepting them (resolving overflow `prevHash`/canonical leaves for historical DEK epochs via `GET /documents/{documentId}/dek-log` or `GET /transparency/logs/{logId}/entries`, and for replaced/re-bound attachment slots via `GET /transparency/logs/{logId}/entries`)."
           },
           "logId": {
             "maxLength": 256,
@@ -21326,7 +21390,7 @@
       "post": {
         "operationId": "blobs.attachmentBindings.detach",
         "summary": "Detach a blob attachment",
-        "description": "Removes an active attachment binding from its document slot through a signed `attachment.detach` event. Requires write access through an authorizing container path; a stale container or document manifest head returns `409 attachment_access_state_stale`. The detach carries the document version the client read when it found the slot removed; a document holding a committed op that version lacks, or a binding bound at a version holding such an op, returns `409 attachment_document_changed`. A blob left with no active binding is kept for the attachment-retention grace period before garbage collection.",
+        "description": "Removes an active attachment binding from its document slot through a signed `attachment.detach` event. Requires write access through an authorizing container path; a stale container or document manifest head returns `409 attachment_access_state_stale`. The detach carries the document version the client read when it found the slot removed; a document holding a committed op that version lacks, or a binding bound at a version holding such an op, returns `409 attachment_document_changed`. A blob left with no active binding is kept for the attachment-retention grace period before garbage collection. A 503 response may follow a committed detach when post-commit transparency proof assembly is unavailable; recover by listing `GET /documents/{documentId}/attachments`.",
         "tags": [
           "Blobs"
         ],
@@ -21348,6 +21412,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -21458,6 +21535,16 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
+          }
         ]
       }
     },
@@ -21465,7 +21552,7 @@
       "post": {
         "operationId": "blobs.attachmentBindings.bind",
         "summary": "Bind or replace a blob attachment",
-        "description": "Attaches an encrypted blob to an attachment slot in a document, or replaces the slot's current binding, through a signed `attachment.bind` event. When it names a blob stage, the server assembles and verifies the staged upload and promotes it to committed blob storage; this is the only way to complete an upload. Requires write access through an authorizing container path; a stale container manifest, document manifest, or blob KEK target set returns `409 attachment_access_state_stale` while keeping any completed stage intact for a replanned retry, a newer committed document returns `409 attachment_document_changed`, another stale binding returns 409, and an organization without active billing returns 402.",
+        "description": "Attaches an encrypted blob to an attachment slot in a document, or replaces the slot's current binding, through a signed `attachment.bind` event. When it names a blob stage, the server assembles and verifies the staged upload and promotes it to committed blob storage; this is the only way to complete an upload. Requires write access through an authorizing container path; a stale container manifest, document manifest, or blob KEK target set returns `409 attachment_access_state_stale` while keeping any completed stage intact for a replanned retry, a newer committed document returns `409 attachment_document_changed`, another stale binding returns 409, and an organization without active billing returns 402. A 503 response may follow a committed bind when post-commit transparency proof assembly is unavailable; recover by listing `GET /documents/{documentId}/attachments`.",
         "tags": [
           "Blobs"
         ],
@@ -21477,6 +21564,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -21616,6 +21716,14 @@
           {
             "description": "processedThroughUpdateId requires a non-null localVersionVector",
             "id": "request.processed-cursor-frontier"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -24167,11 +24275,25 @@
       "post": {
         "operationId": "documents.pulls.query",
         "summary": "Query read-only document pulls in batch",
-        "description": "Returns bounded read-only paginated Loro update pull pages for up to 32 unique documents in one database snapshot, sharing container path access checks, current-epoch KEK resolution, and commit LSN evaluation. Per-document existence, access, billing, or sync-state conflicts report per item while sibling documents still resolve; replica lag returns 503 for the batch, and 413 means the serialized request exceeds the document sync byte limit.",
+        "description": "Returns bounded read-only paginated Loro update pull pages for up to 32 unique documents in one database snapshot, sharing container path access checks, current-epoch KEK resolution, and commit LSN evaluation. Per-document existence, access, billing, sync-state, or quarantined transparency-leaf conflicts report per item while sibling documents still resolve; replica lag or unwitnessed transparency state returns 503 for the batch, and 413 means the serialized request exceeds the document sync byte limit.",
         "tags": [
           "Documents"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -24212,6 +24334,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "413": {
             "content": {
@@ -24281,6 +24413,14 @@
           {
             "description": "contentKeyBundles carries each content-key epoch at most once",
             "id": "response.historical-content-key-bundles"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -24773,7 +24913,7 @@
       "get": {
         "operationId": "documents.attachments.recoverable.list",
         "summary": "List recoverable detached document attachments",
-        "description": "Pages a document's detached attachment bindings whose encrypted blobs remain on the server (during the retention grace period or while referenced elsewhere), newest detachment first, optionally filtered by `slotId` and paginated with `afterBindingId` / `beforeDetachedAt` and `limit` (1-100). Returns each blob's signed binding event, signed write header, key targets, and blob content-key bundle. Requires write access through a linked container path.",
+        "description": "Pages a document's detached attachment bindings whose encrypted blobs remain on the server (during the retention grace period or while referenced elsewhere), newest detachment first, optionally filtered by `slotId` and paginated with `afterBindingId` / `beforeDetachedAt` and `limit` (1-100). Returns each blob's signed binding event, signed write header, key targets, and blob content-key bundle. When transparency logging is active, rows lacking a committed `attachment.bind` or document manifest leaf are omitted (and reported to server failure telemetry) while scanning in 100-row chunks so healthy detached files stay recoverable without short-page truncation (returning `503` if the scan cap is exhausted before any provable row is found or if a leaf is still pending). Requires write access through a linked container path.",
         "tags": [
           "Documents"
         ],
@@ -24832,6 +24972,19 @@
               "minLength": 1
             },
             "style": "form"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
           }
         ],
         "responses": {
@@ -24920,6 +25073,16 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
+          }
         ]
       }
     },
@@ -24939,6 +25102,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -25029,6 +25205,16 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
+          }
         ]
       }
     },
@@ -25074,6 +25260,19 @@
               "type": "integer"
             },
             "style": "form"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
           }
         ],
         "responses": {
@@ -25167,6 +25366,14 @@
           {
             "description": "a document DEK log page contains at most one sealed keyring",
             "id": "response.document-dek-log-single-keyring"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -25175,7 +25382,7 @@
       "post": {
         "operationId": "documents.link",
         "summary": "Link a document to a container",
-        "description": "Links a document into another container through a signed `document.link` event, advancing its document link-set manifest and rewrapping the content keys of its attached blobs for the new container. Requires write access through the target and authorizing container paths. Stale heads or incomplete rewraps return 409 without changing the document.",
+        "description": "Links a document into another container through a signed `document.link` event, advancing its document link-set manifest and rewrapping the content keys of its attached blobs for the new container. Requires write access through the target and authorizing container paths. Stale heads or incomplete rewraps return 409 without changing the document. A 503 response may follow a committed link when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the document writer projection.",
         "tags": [
           "Documents"
         ],
@@ -25187,6 +25394,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -25302,6 +25522,14 @@
           {
             "description": "authorizingContainerPathRefs and targetContainerPathRefs may contain at most 6400 references in total",
             "id": "request.post-link-authorization-path-total-references"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -25336,6 +25564,19 @@
               "type": "string"
             },
             "style": "form"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
           }
         ],
         "responses": {
@@ -25449,13 +25690,21 @@
           {
             "id": "response.principal-history-preparation-rollback",
             "description": "A 503 with code principal_history_preparation_unavailable requires committed:false; other 503 responses do not guarantee rollback."
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       },
       "post": {
         "operationId": "documents.purge",
         "summary": "Purge a document",
-        "description": "Permanently removes a document through a signed `document.purge` event that cites its exact current authorizing container path. Requires admin access on the sole linked container and a document that is not a container's metadata document. The server keeps the signed proof, and blobs only this document referenced enter the attachment-retention grace period; a 202 asks the client to retry the identical request after policy history is prepared.",
+        "description": "Permanently removes a document through a signed `document.purge` event that cites its exact current authorizing container path. Requires admin access on the sole linked container and a document that is not a container's metadata document. The server keeps the signed proof, and blobs only this document referenced enter the attachment-retention grace period; a 202 asks the client to retry the identical request after policy history is prepared. A 503 response without `committed: false` may follow a committed purge when post-commit transparency proof assembly is unavailable; recover by fetching the retained proof via `GET /documents/{documentId}/purge`.",
         "tags": [
           "Documents"
         ],
@@ -25467,6 +25716,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -25592,6 +25854,14 @@
           {
             "id": "response.principal-history-preparation-rollback",
             "description": "A 503 with code principal_history_preparation_unavailable requires committed:false; other 503 responses do not guarantee rollback."
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -25600,7 +25870,7 @@
       "post": {
         "operationId": "documents.sync",
         "summary": "Sync encrypted Loro updates",
-        "description": "Uploads encrypted Loro updates with their signed write headers and returns the updates the client is missing from its version vector, one bounded page at a time with a continuation cursor. Writing requires write access through an authorizing container path; reading requires read access. A retried update id is accepted only when its ciphertext and header are identical; 409 responses carry a code that tells the client whether to replan, regenerate, recover, or stop, and 413 means the request is too large.",
+        "description": "Uploads encrypted Loro updates with their signed write headers and returns the updates the client is missing from its version vector, one bounded page at a time with a continuation cursor. Writing requires write access through an authorizing container path; reading requires read access. A retried update id is accepted only when its ciphertext and header are identical; 409 responses carry a code that tells the client whether to replan, regenerate, recover, or stop, and 413 means the request is too large. A 503 response may follow a committed write when post-commit transparency proof assembly is unavailable; recover by retrying the sync or refetching the document writer projection.",
         "tags": [
           "Documents"
         ],
@@ -25612,6 +25882,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -25777,6 +26060,14 @@
           {
             "description": "contentKeyBundles carries each content-key epoch at most once",
             "id": "response.historical-content-key-bundles"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -25785,7 +26076,7 @@
       "post": {
         "operationId": "documents.unlink",
         "summary": "Unlink a document from a container",
-        "description": "Removes a container from a document's link set through a signed `document.unlink` event and rotates the document content key. Requires write access; stale heads or incomplete rewraps return 409.",
+        "description": "Removes a container from a document's link set through a signed `document.unlink` event and rotates the document content key. Requires write access; stale heads or incomplete rewraps return 409. A 503 response may follow a committed unlink when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the document writer projection.",
         "tags": [
           "Documents"
         ],
@@ -25797,6 +26088,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -25912,6 +26216,14 @@
           {
             "description": "authorizingContainerPathRefs and targetContainerPathRefs may contain at most 6400 references in total",
             "id": "request.post-link-authorization-path-total-references"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }
@@ -25920,11 +26232,25 @@
       "post": {
         "operationId": "documents.create",
         "summary": "Create a document",
-        "description": "Creates a document from a signed document access event, its document link-set manifest, and its content-key bundle, optionally committing the document's first encrypted update in the same transaction. Requires write access to the target container through an authorizing container path. A retry of a create that already committed returns 409 `document_manifest_already_exists`, which lets the client adopt it. An id an organization billing purge freed is reserved for that organization's owner, and another user's create of it returns an uncoded 409 the client must not adopt.",
+        "description": "Creates a document from a signed document access event, its document link-set manifest, and its content-key bundle, optionally committing the document's first encrypted update in the same transaction. Requires write access to the target container through an authorizing container path. A retry of a create that already committed returns 409 `document_manifest_already_exists`, which lets the client adopt it. An id an organization billing purge freed is reserved for that organization's owner, and another user's create of it returns an uncoded 409 the client must not adopt. A 503 response may follow a committed create when post-commit transparency proof assembly is unavailable; recover by querying document writer projections or retrying to observe `document_manifest_already_exists`.",
         "tags": [
           "Documents"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
+            },
+            "style": "simple"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -26036,6 +26362,14 @@
           {
             "description": "a document create seed must contain exactly one outgoing update and no container rekeys, and with the create's content-key bundle and target path form a valid document sync that serializes within the document sync request limit",
             "id": "request.document-create-seed"
+          },
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }

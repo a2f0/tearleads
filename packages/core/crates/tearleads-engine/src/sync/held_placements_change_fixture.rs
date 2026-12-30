@@ -59,7 +59,7 @@ pub(super) fn send_change(
         if request.url.ends_with("/documents/writer-projections/query") {
             return encode_document_query_response(&head);
         }
-        status_resp(200, &json!([]))
+        status_resp(200, &json!({ "attachments": [] }))
     });
     let sent = mutate_document_link_set(
         lane,

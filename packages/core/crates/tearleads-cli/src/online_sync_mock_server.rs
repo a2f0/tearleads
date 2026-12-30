@@ -249,7 +249,7 @@ fn route_request(
             let resp = if doc_id == DOC_NOTE {
                 ds.attachment.list_json.clone()
             } else {
-                json!([])
+                json!({ "attachments": [] })
             };
             (200, RespBody::Json(resp))
         }

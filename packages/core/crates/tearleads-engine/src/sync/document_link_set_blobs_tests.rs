@@ -123,7 +123,8 @@ fn control_a_link_takes_the_documents_own_attachment_along() {
     let (mut case, target) = case();
     let manifest = manifest_hash(&case);
     case.listed = attached_to(&mut case, DOCUMENT, &manifest);
-    let source_wrapped = case.listed[0]["contentKeyBundle"]["targets"][0]["wrappedKey"].clone();
+    let source_wrapped =
+        case.listed["attachments"][0]["contentKeyBundle"]["targets"][0]["wrappedKey"].clone();
     let result = case.link();
     assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
     assert_eq!(keys_for(&case, &target), [KEY]);
@@ -142,7 +143,7 @@ fn control_a_link_takes_the_documents_own_attachment_along() {
 fn a_link_gives_away_no_key_of_another_documents_attachment() {
     let (mut case, target) = case();
     let mut listed = attached_to(&mut case, PRIVATE, &"ab".repeat(32));
-    listed[0]["contentKeyBundle"]["targets"][0]["documentId"] = json!(DOCUMENT);
+    listed["attachments"][0]["contentKeyBundle"]["targets"][0]["documentId"] = json!(DOCUMENT);
     case.listed = listed;
     let result = case.link();
     assert_eq!(keys_for(&case, &target), [[0_u8; 32]; 0], "the key is out");
@@ -191,7 +192,7 @@ fn a_link_signs_no_attachment_key_that_the_server_made_up() {
     let manifest = manifest_hash(&case);
     let mut listed = attached_to(&mut case, DOCUMENT, &manifest);
     let made_up = sealed_envelope(FOLDER, &case.home, &[0xEE; 32], 72);
-    listed[0]["contentKeyBundle"]["targets"] = Value::Array(vec![made_up]);
+    listed["attachments"][0]["contentKeyBundle"]["targets"] = Value::Array(vec![made_up]);
     case.listed = listed;
     let result = case.link();
     assert_eq!(
@@ -257,7 +258,7 @@ fn a_link_never_retains_a_server_forged_destination_envelope() {
         let manifest = manifest_hash(&case);
         let mut listed = attached_to(&mut case, DOCUMENT, &manifest);
         let forged = sealed_envelope(TARGET, &target, &[0xEE; 32], 73);
-        let targets = listed[0]["contentKeyBundle"]["targets"]
+        let targets = listed["attachments"][0]["contentKeyBundle"]["targets"]
             .as_array_mut()
             .unwrap();
         if forged_first {
@@ -280,7 +281,7 @@ fn a_link_never_retains_a_server_forged_destination_envelope() {
         let mut listed = attached_to(&mut case, DOCUMENT, &manifest);
         let mut corrupt = sealed_envelope(TARGET, &target, &[0xEE; 32], 73);
         corrupt["wrappedKey"] = json!("not-valid-base64!!!");
-        listed[0]["contentKeyBundle"]["targets"]
+        listed["attachments"][0]["contentKeyBundle"]["targets"]
             .as_array_mut()
             .unwrap()
             .insert(0, corrupt);
@@ -312,10 +313,11 @@ fn a_link_never_retains_a_server_forged_destination_envelope() {
                 .map(BlobContentKeyTargetRef::to_json)
                 .collect(),
         );
-        let orig_targets = listed[0]["blobKekTargets"]["targets"].clone();
-        listed[0]["writeAuthorization"]["targets"] = orig_targets;
-        listed[0]["blobKekTargets"] = forged_projection;
-        listed[0]["contentKeyBundle"]["targets"] = Value::Array(vec![forged_home, forged_target]);
+        let orig_targets = listed["attachments"][0]["blobKekTargets"]["targets"].clone();
+        listed["attachments"][0]["writeAuthorization"]["targets"] = orig_targets;
+        listed["attachments"][0]["blobKekTargets"] = forged_projection;
+        listed["attachments"][0]["contentKeyBundle"]["targets"] =
+            Value::Array(vec![forged_home, forged_target]);
         case.listed = listed;
         let result = case.link();
         assert!(refused(&result), "{result:?}");
@@ -335,7 +337,7 @@ fn a_link_refuses_duplicate_or_corrupt_retained_source_envelope() {
         let mut listed = attached_to(&mut case, DOCUMENT, &manifest);
         let mut corrupt = sealed_envelope(FOLDER, &case.home, &[0xEE; 32], 75);
         corrupt["wrappedKey"] = json!("not-valid-base64!!!");
-        let targets = listed[0]["contentKeyBundle"]["targets"]
+        let targets = listed["attachments"][0]["contentKeyBundle"]["targets"]
             .as_array_mut()
             .unwrap();
         if duplicate {

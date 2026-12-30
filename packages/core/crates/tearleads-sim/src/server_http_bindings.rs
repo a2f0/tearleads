@@ -298,7 +298,7 @@ pub(crate) fn handle_list_attachments(
     if let Some(forged) = srv.faults.forged_already_bound_by_doc.get(doc_id) {
         entries.push(binding_summary_json(forged));
     }
-    json_response(200, &Value::Array(entries))
+    json_response(200, &json!({ "attachments": entries }))
 }
 
 fn binding_summary_json(b: &SimAttachmentBinding) -> Value {

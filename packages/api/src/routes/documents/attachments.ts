@@ -22,10 +22,15 @@ import {
   listRecoverableDocumentAttachments,
 } from "../../services/documents/listDocumentAttachments";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { headersValidator } from "../../validators/headers";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { buildBlobBytesHeaders, respondToGetBlobError } from "../blobs/getBlob";
 import { respondToStatusError } from "../errorResponse";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 
 interface DocumentAttachmentsRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
@@ -40,6 +45,7 @@ function registerRecoverableListRoute(
     listRecoverableDocumentAttachmentsOperation.method,
     operationRoutePath(listRecoverableDocumentAttachmentsOperation),
     requireAuth,
+    headersValidator(listRecoverableDocumentAttachmentsOperation.headers),
     pathParamsValidator(
       listRecoverableDocumentAttachmentsOperation.params,
       "Invalid documentId",
@@ -57,12 +63,17 @@ function registerRecoverableListRoute(
             afterBindingId: query.afterBindingId,
             beforeDetachedAt: query.beforeDetachedAt,
             documentId,
+            knownCheckpoints: readKnownTransparencyCheckpoints(
+              c.req.valid("header"),
+            ),
             limit: query.limit === undefined ? undefined : Number(query.limit),
             slotId: query.slotId,
             userId: c.get("session").userId,
           }),
         );
       } catch (error) {
+        const proofError = respondToTransparencyProofError(c, error);
+        if (proofError) return proofError;
         return respondToStatusError(c, error, ListDocumentAttachmentsError);
       }
     },
@@ -133,6 +144,7 @@ export function createDocumentAttachmentsRoute(
     listDocumentAttachmentsOperation.method,
     operationRoutePath(listDocumentAttachmentsOperation),
     requireAuth,
+    headersValidator(listDocumentAttachmentsOperation.headers),
     pathParamsValidator(
       listDocumentAttachmentsOperation.params,
       "Invalid documentId",
@@ -145,10 +157,15 @@ export function createDocumentAttachmentsRoute(
         return c.json<ListDocumentAttachmentsResponse>(
           await listDocumentAttachments(runtime, {
             documentId,
+            knownCheckpoints: readKnownTransparencyCheckpoints(
+              c.req.valid("header"),
+            ),
             userId: session.userId,
           }),
         );
       } catch (error) {
+        const proofError = respondToTransparencyProofError(c, error);
+        if (proofError) return proofError;
         return respondToStatusError(c, error, ListDocumentAttachmentsError);
       }
     },

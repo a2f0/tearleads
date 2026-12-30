@@ -207,6 +207,8 @@ describeSchema(
       "`tracked` for a durable backend position; `untracked` with the `0/0` sentinel when the backend cannot report one.",
     contentKeyBundles:
       "Bundles of older epochs that this page's updates were written at; never the epoch the request synced against.",
+    transparencyProof:
+      "Optional Gate 3 transparency proof envelope covering any inline container rekey manifests, newly opened content-key bundle epoch, and historical content-key bundles served in this response when an active transparency log is configured.",
     updates: "Encrypted updates the client's version vector does not cover.",
   },
 );
@@ -272,6 +274,8 @@ describeSchema(
     targetHash: "Key target hash the API derived.",
     initialSync:
       "Present exactly when the request carried a seed; names the accepted update and its commit position.",
+    transparencyProof:
+      "Optional Gate 3 transparency proof envelope covering the created document manifest, content-key bundle, and any inline container rekeys when an active transparency log is configured.",
   },
 );
 
@@ -298,6 +302,8 @@ describeSchema(
       "Citation digest of the bundle a writer projection serves for the new link-set manifest; the author caches its own bundle for citation only when it matches.",
     manifestHash: "Hash of the new document link-set manifest head.",
     targetHash: "Key target hash the API derived for the new link set.",
+    transparencyProof:
+      "Optional Gate 3 transparency proof envelope covering the updated document manifest, content-key bundle, and any inline container rekeys when an active transparency log is configured.",
   },
 );
 
@@ -328,6 +334,8 @@ describeSchema(
     documentManifest: "The document's last link-set manifest.",
     documentManifestPredecessors: "Earlier link-set manifests of the document.",
     purgeEvent: "The signed `document.purge` event.",
+    transparencyProof:
+      "Optional Gate 3 transparency proof envelope covering the prioritized `purge_proof`, terminal document manifest, authorizing container path, policy evidence, and manifest history when an active transparency log is configured.",
   },
 );
 
@@ -337,5 +345,7 @@ describeSchema(
   {
     reclaimedBlobStorageKeys:
       "Object-store keys reclaimed during the request; currently always empty, because reclamation is deferred.",
+    transparencyProof:
+      "Optional Gate 3 transparency proof envelope covering the prioritized `purge_proof`, terminal document manifest, authorizing container path, policy evidence, and manifest history when an active transparency log is configured.",
   },
 );

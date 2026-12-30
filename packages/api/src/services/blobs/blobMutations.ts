@@ -1,6 +1,8 @@
+import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
 import type {
   BlobAttachmentBindResponse,
   BlobAttachmentDetachResponse,
+  TransparencyProofEnvelope,
 } from "@tearleads/validators/response";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import { uniqueSortedStrings } from "../../utils/array";
@@ -16,6 +18,7 @@ import {
 import { loadOwnedActiveBlobStage } from "../../workflows/blobs/stageAccess";
 import { publishAppliedContainerRekeyEvents } from "../containers/rekeyEvents";
 import type { ApiServiceRuntime } from "../runtime";
+import { resolveAttachmentMutationTransparencyProof } from "../transparency/attachmentProofAttachment";
 import {
   createDeferredEnvelopeReader,
   summarizeBlobEnvelopeStage,
@@ -179,58 +182,127 @@ async function prevalidateMultipartBlobStage(
   };
 }
 
-export async function bindBlobAttachment(
+async function finalizeAttachmentMutation<TResponse extends object>(
   runtime: ApiServiceRuntime,
-  input: BindBlobAttachmentInput,
-): Promise<BlobAttachmentBindResponse> {
-  const prevalidatedMultipartStage = await prevalidateMultipartBlobStage(
-    runtime,
-    input,
-  );
-
-  const result = await runBindBlobAttachmentWorkflow(runtime.db, {
-    ...input,
-    prevalidatedMultipartStage,
-  });
-  const origin = { sessionId: input.sessionId, userId: input.userId };
+  input: {
+    readonly attachmentLeaf: Parameters<
+      typeof resolveAttachmentMutationTransparencyProof
+    >[1]["attachmentLeaf"];
+    readonly containerRekeys: readonly (Parameters<
+      typeof publishAppliedContainerRekeyEvents
+    >[0]["containerRekeys"][number] & {
+      readonly response: {
+        readonly manifestHead: { readonly manifestHash: string };
+      };
+    })[];
+    readonly createdDocumentDekRef?: Parameters<
+      typeof resolveAttachmentMutationTransparencyProof
+    >[1]["createdDocumentDekRef"];
+    readonly event: PublishedRealtimeEvent;
+    readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
+    readonly origin: AttachmentMutationOrigin;
+    readonly response: TResponse;
+  },
+): Promise<
+  TResponse & { readonly transparencyProof?: TransparencyProofEnvelope }
+> {
   await publishAppliedContainerRekeyEvents({
-    containerRekeys: result.containerRekeys,
+    containerRekeys: input.containerRekeys,
     label: "attachment container rekey notification",
-    origin,
+    origin: input.origin,
     publish: runtime.eventPublisher.publish,
   });
   await publishAttachmentDocumentEvent({
+    event: input.event,
+    publish: runtime.eventPublisher.publish,
+  });
+  const transparencyProof = await resolveAttachmentMutationTransparencyProof(
+    runtime,
+    {
+      attachmentLeaf: input.attachmentLeaf,
+      containerRekeyManifestHashes: input.containerRekeys.map(
+        (rekey) => rekey.response.manifestHead.manifestHash,
+      ),
+      ...(input.createdDocumentDekRef === undefined
+        ? {}
+        : { createdDocumentDekRef: input.createdDocumentDekRef }),
+    },
+    { knownCheckpoints: input.knownCheckpoints },
+  );
+  return transparencyProof === undefined
+    ? input.response
+    : { ...input.response, transparencyProof };
+}
+
+export async function bindBlobAttachment(
+  runtime: ApiServiceRuntime,
+  input: BindBlobAttachmentInput & {
+    readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
+  },
+): Promise<BlobAttachmentBindResponse> {
+  const { knownCheckpoints, ...workflowInput } = input;
+  const prevalidatedMultipartStage = await prevalidateMultipartBlobStage(
+    runtime,
+    workflowInput,
+  );
+
+  const result = await runBindBlobAttachmentWorkflow(runtime.db, {
+    ...workflowInput,
+    prevalidatedMultipartStage,
+  });
+  const origin = {
+    sessionId: workflowInput.sessionId,
+    userId: workflowInput.userId,
+  };
+  return finalizeAttachmentMutation(runtime, {
+    attachmentLeaf: result.attachmentTransparencyLeaf,
+    containerRekeys: result.containerRekeys,
+    ...(result.createdDocumentContentKeyEpoch === undefined
+      ? {}
+      : {
+          createdDocumentDekRef: {
+            contentKeyEpoch: result.createdDocumentContentKeyEpoch,
+            documentId: result.response.documentId,
+          },
+        }),
     event: createAttachmentBindDocumentEvent({
       containerIds: result.linkedContainerIds,
       containerPaths: result.containerPaths,
       origin,
       response: result.response,
     }),
-    publish: runtime.eventPublisher.publish,
+    knownCheckpoints,
+    origin,
+    response: result.response,
   });
-  return result.response;
 }
 
 export async function detachBlobAttachment(
   runtime: ApiServiceRuntime,
-  input: DetachBlobAttachmentInput,
+  input: DetachBlobAttachmentInput & {
+    readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
+  },
 ): Promise<BlobAttachmentDetachResponse> {
-  const result = await runDetachBlobAttachmentWorkflow(runtime.db, input);
-  const origin = { sessionId: input.sessionId, userId: input.userId };
-  await publishAppliedContainerRekeyEvents({
+  const { knownCheckpoints, ...workflowInput } = input;
+  const result = await runDetachBlobAttachmentWorkflow(
+    runtime.db,
+    workflowInput,
+  );
+  const origin = {
+    sessionId: workflowInput.sessionId,
+    userId: workflowInput.userId,
+  };
+  return finalizeAttachmentMutation(runtime, {
+    attachmentLeaf: result.attachmentTransparencyLeaf,
     containerRekeys: result.containerRekeys,
-    label: "attachment container rekey notification",
-    origin,
-    publish: runtime.eventPublisher.publish,
-  });
-  await publishAttachmentDocumentEvent({
     event: createAttachmentDetachDocumentEvent({
       containerIds: result.linkedContainerIds,
       containerPaths: result.containerPaths,
       origin,
       response: result.response,
     }),
-    publish: runtime.eventPublisher.publish,
+    knownCheckpoints,
+    origin,
+    response: result.response,
   });
-  return result.response;
 }

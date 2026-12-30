@@ -139,13 +139,19 @@ export async function queryContainerWriterProjections(
     policyEvidenceByOrganization,
     results,
     runtime,
-    toItemFailure: (item) => ({
-      containerId: item.containerId,
-      failure: {
-        error: TRANSPARENCY_PROOF_UNAVAILABLE_MESSAGE,
-        status: 409 as const,
-      },
-    }),
+    toItemFailure: (item) =>
+      "failure" in item
+        ? {
+            containerId: item.containerId,
+            failure: item.failure,
+          }
+        : {
+            containerId: item.containerId,
+            failure: {
+              error: TRANSPARENCY_PROOF_UNAVAILABLE_MESSAGE,
+              status: 409 as const,
+            },
+          },
     toMetadataFailure: (item) =>
       "failure" in item
         ? item

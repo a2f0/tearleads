@@ -8,7 +8,14 @@ import {
   userRootIdentityPops,
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray, or } from "drizzle-orm";
+import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
+import {
+  resolveCommittedTransparencyLeafHashes,
+  resolveTransparencySigningKey,
+} from "../../workflows/transparency/proofEnvelope";
+import { TransparencyLogError } from "../../workflows/transparency/readLog";
+import type { ApiServiceRuntime } from "../runtime";
 import {
   PRINCIPAL_STATE_LEAF_COLUMNS,
   principalPolicyTransparencyLeaf,
@@ -288,4 +295,36 @@ export async function loadContainerDeletePurgeLeaves(
     });
   }
   return leaves;
+}
+
+/**
+ * Resolves committed leaf hashes in `logId` (draining pending leaves when a
+ * signing key is configured) and normalizes `TransparencyLogError` (mapping
+ * 404 to 503) into `TransparencyProofServiceError`.
+ */
+export async function resolveCommittedLeafHashesOrThrow(
+  runtime: ApiServiceRuntime,
+  logId: string,
+  requiredLeafHashes: readonly string[],
+): Promise<ReadonlySet<string>> {
+  try {
+    return await resolveCommittedTransparencyLeafHashes({
+      db: runtime.db,
+      logId,
+      reportFailure:
+        runtime.reportTransparencyFailure ?? reportBackgroundFailure,
+      requiredLeafHashes,
+      signingKey: () =>
+        resolveTransparencySigningKey(logId, runtime.transparencySigningKeys),
+    });
+  } catch (error) {
+    if (error instanceof TransparencyLogError) {
+      throw new TransparencyProofServiceError(
+        error.message,
+        error.status === 404 ? 503 : error.status,
+        { cause: error },
+      );
+    }
+    throw error;
+  }
 }
