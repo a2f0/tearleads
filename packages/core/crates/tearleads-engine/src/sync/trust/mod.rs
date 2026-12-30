@@ -59,6 +59,7 @@ pub(in crate::sync) mod served_organization_tests;
 pub mod session_root;
 /// Online Gate 3 transparency pin capture, `X-Tearleads-Known-Checkpoints`, and
 /// atomic proof-enforcement gate shared by sync/auth workflows.
+#[path = "transparency/transparency_gate.rs"]
 pub mod transparency_gate;
 #[cfg(test)]
 pub(crate) mod unread_people_tests;
