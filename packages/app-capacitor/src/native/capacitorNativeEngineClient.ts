@@ -262,6 +262,7 @@ export async function createCapacitorNativeEngineClient(
       },
       nativeSyncTransport: nativeSync.transport,
       runtimePeerSeed: options.runtimePeerSeed,
+      transparencyTrustManifestJson: options.transparencyTrustManifestJson,
     },
   );
   return createEngineClient(transport);

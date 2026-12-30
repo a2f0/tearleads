@@ -21,11 +21,19 @@ export const INITIAL_ENGINE_LIVE_SYNC_STATE: EngineLiveSyncState = {
 };
 
 function configKeyOf(target: EngineLiveSyncTarget): EngineLiveSyncConfigKey {
+  const {
+    apiOrigin,
+    appKind,
+    deviceId,
+    transparencyTrustManifestJson,
+    userId,
+  } = target;
   return {
-    apiOrigin: target.apiOrigin,
-    appKind: target.appKind,
-    deviceId: target.deviceId,
-    userId: target.userId,
+    apiOrigin,
+    appKind,
+    deviceId,
+    transparencyTrustManifestJson,
+    userId,
   };
 }
 
@@ -37,6 +45,8 @@ function sameConfigKey(
     a.apiOrigin === b.apiOrigin &&
     a.appKind === b.appKind &&
     a.deviceId === b.deviceId &&
+    (a.transparencyTrustManifestJson ?? undefined) ===
+      (b.transparencyTrustManifestJson ?? undefined) &&
     a.userId === b.userId
   );
 }

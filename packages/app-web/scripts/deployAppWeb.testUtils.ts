@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import {
   chmod,
   copyFile,
   mkdir,
   mkdtemp,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,6 +26,29 @@ export async function writeFixtureFile(
 export interface DeployFixtureOptions {
   readonly env?: Record<string, string>;
   readonly failure?: string;
+}
+
+const TEST_ML_DSA87_PK_BASE64 = Buffer.alloc(2592, 0x42).toString("base64");
+const TEST_ED25519_WITNESS_KEYS = Array.from({ length: 4 }, () =>
+  Buffer.from(
+    generateKeyPairSync("ed25519")
+      .publicKey.export({ type: "spki", format: "der" })
+      .subarray(-32),
+  ).toString("base64"),
+);
+
+export function testTransparencyManifestJson(
+  tier: "staging" | "production",
+): string {
+  const manifestTier = tier === "staging" ? "staging" : "prod";
+  const count = manifestTier === "prod" ? 4 : 1;
+  const witnesses = TEST_ED25519_WITNESS_KEYS.slice(0, count)
+    .map(
+      (publicKey, i) =>
+        `{"witnessId":"w${i + 1}.tearleads.com/v1","algorithm":"ed25519-cosignature-v1","publicKey":"${publicKey}"}`,
+    )
+    .join(",");
+  return `{"version":1,"tier":"${manifestTier}","globalLog":{"logId":"transparency.tearleads.com/v1/${manifestTier}","logMlDsa87PublicKey":"${TEST_ML_DSA87_PK_BASE64}","c2spEd25519PublicKey":null,"genesisAnchor":{"treeSize":0,"logRoot":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sourceCheckpoint":null},"witnesses":[${witnesses}],"requiredWitnesses":${manifestTier === "prod" ? 3 : 1},"maxColludingFaults":${manifestTier === "prod" ? 1 : 0}},"orgShards":{}}`;
 }
 
 export async function deployFixture(
@@ -63,6 +88,17 @@ export async function deployFixture(
     await copyFile(join(import.meta.dir, name), join(scripts, name));
     await chmod(join(scripts, name), 0o755);
   }
+  const manifestForTier =
+    failure === "bad-manifest"
+      ? testTransparencyManifestJson(
+          tier === "staging" ? "production" : "staging",
+        )
+      : testTransparencyManifestJson(tier);
+  const sourceRoot = join(import.meta.dir, "../../..");
+  await Promise.all([
+    symlink(join(sourceRoot, "packages/core"), join(root, "packages/core")),
+    symlink(join(sourceRoot, "node_modules"), join(root, "node_modules")),
+  ]);
   await writeFixtureFile(
     join(root, "terraform/scripts/common.sh"),
     `load_secrets_env() {
@@ -73,6 +109,7 @@ export async function deployFixture(
   SENTRY_PRODUCTION_PROJECT=web-production
   SENTRY_ORG=fixture
   export SENTRY_AUTH_TOKEN=private-upload-token
+  export BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON='${manifestForTier}'
   case "$WEB_DEPLOY_FAILURE" in
     missing-team-id) ;;
     lowercase-team-id) TEAM_ID=abcde12345 ;;
@@ -126,6 +163,7 @@ case "$1 $2" in
   'run build')
     printf 'build|%s|%s\\n' "$BUN_PUBLIC_APP_VARIANT" "$APP_WEB_TIER" >> "$WEB_DEPLOY_LOG"
     printf 'warning|%s|%s|%s\\n' "$BUN_PUBLIC_APP_VARIANT" "$APP_WEB_TIER" "\${BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING:-unset}" >> "$WEB_DEPLOY_LOG"
+    printf 'manifest|%s|%s|%s\\n' "$BUN_PUBLIC_APP_VARIANT" "$APP_WEB_TIER" "\${BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON:-unset}" >> "$WEB_DEPLOY_LOG"
     sh "$WEB_DEPLOY_ROOT/scripts/lib/withBuildInfoEnv.sh" sh -c 'test "$BUN_PUBLIC_GIT_SHA" = "$WEB_DEPLOY_EXPECTED_SHA"'
     test -z "\${SENTRY_AUTH_TOKEN:-}"
     test "$BUN_PUBLIC_API_BASE_URL" = "https://$WEB_DEPLOY_API_HOSTNAME"

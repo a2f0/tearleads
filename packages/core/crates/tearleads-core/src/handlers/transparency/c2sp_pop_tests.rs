@@ -494,3 +494,130 @@ fn c2sp_cosignature_line_rpc_parse_only_and_timestamp_bounds() {
         "C2SP cosignature timestamp exceeds safe integer bound",
     );
 }
+
+fn serialized_test_manifests() -> (String, String) {
+    use std::collections::BTreeMap;
+
+    use crate::transparency::{
+        GenesisSnapshotAnchor, PinnedWitnessKey, TRANSPARENCY_TRUST_MANIFEST_VERSION,
+        TransparencyDeploymentTier, TransparencyTrustManifest, TrustedTransparencyLog,
+        WitnessCosignatureAlgorithm, serialize_transparency_trust_manifest,
+    };
+
+    let (log_pk, _) = ml_dsa87_keygen(&[0x61u8; 32]).unwrap();
+    let witness = |seed: u8, id: &str| PinnedWitnessKey {
+        witness_id: id.to_owned(),
+        algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+        public_key: ed25519_public_key_from_seed(&[seed; 32]).to_vec(),
+    };
+    let build = |tier: TransparencyDeploymentTier, witnesses, req, faults| {
+        serialize_transparency_trust_manifest(&TransparencyTrustManifest {
+            version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
+            tier,
+            global_log: TrustedTransparencyLog {
+                log_id: tier.default_global_log_id().to_owned(),
+                log_ml_dsa87_public_key: log_pk.clone(),
+                c2sp_ed25519_public_key: None,
+                genesis_anchor: GenesisSnapshotAnchor::greenfield(),
+                witnesses,
+                required_witnesses: req,
+                max_colluding_faults: faults,
+            },
+            org_shards: BTreeMap::new(),
+        })
+        .unwrap()
+    };
+    let staging = build(
+        TransparencyDeploymentTier::Staging,
+        vec![witness(0x11, "w1.tearleads.com/v1")],
+        1,
+        0,
+    );
+    let prod = build(
+        TransparencyDeploymentTier::Production,
+        vec![
+            witness(0x21, "w1.tearleads.com/v1"),
+            witness(0x22, "w2.tearleads.com/v1"),
+            witness(0x23, "w3.tearleads.com/v1"),
+            witness(0x24, "w4.tearleads.com/v1"),
+        ],
+        3,
+        1,
+    );
+    (staging, prod)
+}
+
+#[test]
+fn validate_transparency_trust_manifest_rpc_enforces_tier_and_core_rules() {
+    use tearleads_proto::v1::{
+        ValidateTransparencyTrustManifestRequest, ValidateTransparencyTrustManifestResponse,
+        validate_transparency_trust_manifest_response,
+    };
+
+    let (staging_json, prod_json) = serialized_test_manifests();
+    let call = |manifest_json: String, expected_tier: Option<&str>| {
+        rpc_call::<_, ValidateTransparencyTrustManifestResponse>(
+            &format!("{SERVICE}/ValidateTransparencyTrustManifest"),
+            &ValidateTransparencyTrustManifestRequest {
+                manifest_json,
+                expected_tier: expected_tier.map(str::to_owned),
+            },
+        )
+    };
+
+    let validate_transparency_trust_manifest_response::Outcome::Valid(ok) =
+        call(staging_json.clone(), Some("staging"))
+            .unwrap()
+            .outcome
+            .unwrap()
+    else {
+        panic!("expected valid staging manifest");
+    };
+    assert_eq!(ok.tier, "staging");
+    assert_eq!(ok.global_log_id, "transparency.tearleads.com/v1/staging");
+    assert_eq!(ok.org_shard_count, 0);
+
+    let validate_transparency_trust_manifest_response::Outcome::Valid(prod_ok) =
+        call(prod_json, Some("prod")).unwrap().outcome.unwrap()
+    else {
+        panic!("expected valid prod manifest");
+    };
+    assert_eq!(prod_ok.tier, "prod");
+
+    let validate_transparency_trust_manifest_response::Outcome::Refusal(mismatch) =
+        call(staging_json.clone(), Some("prod"))
+            .unwrap()
+            .outcome
+            .unwrap()
+    else {
+        panic!("expected tier mismatch refusal");
+    };
+    assert_verification_refusal(
+        &mismatch,
+        WireCode::ObjectMismatch,
+        "transparency trust manifest tier must be \"prod\" (got \"staging\")",
+    );
+
+    let validate_transparency_trust_manifest_response::Outcome::Refusal(bad_key) =
+        call(
+            r#"{"globalLog":{"c2spEd25519PublicKey":null,"genesisAnchor":{"logRoot":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sourceCheckpoint":null,"treeSize":0},"logId":"transparency.tearleads.com/v1/prod","logMlDsa87PublicKey":"AAAA","maxColludingFaults":0,"requiredWitnesses":1,"witnesses":[{"algorithm":"ed25519-cosignature-v1","publicKey":"BBBB","witnessId":"w1.tearleads.com/v1"}]},"orgShards":{},"tier":"prod","version":1}"#.to_owned(),
+            Some("prod"),
+        )
+        .unwrap()
+        .outcome
+        .unwrap()
+    else {
+        panic!("expected invalid key refusal");
+    };
+    assert_verification_refusal(
+        &bad_key,
+        WireCode::InvalidShape,
+        "trusted transparency log.logMlDsa87PublicKey must be canonical base64 of 2592 bytes",
+    );
+
+    let bad_tier = call(staging_json, Some("production")).unwrap_err();
+    assert_malformed(
+        &bad_tier,
+        "expected_tier must be 'local', 'staging', or 'prod' (got 'production')",
+    );
+}

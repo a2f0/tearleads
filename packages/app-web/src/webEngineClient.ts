@@ -50,7 +50,9 @@ export async function createWebEngineClient(
  * Opens an ephemeral in-memory browser Rust engine client
  * opted in to local seeding for a derived multi-account browser seed session.
  */
-export async function createWebSeedAccountEngineClient(): Promise<EngineClient> {
+export async function createWebSeedAccountEngineClient(
+  transparencyTrustManifestJson?: string | undefined,
+): Promise<EngineClient> {
   const id = crypto.randomUUID();
   return createBrowserRustEngineClient({
     allowLocalSeeding: true,
@@ -58,6 +60,9 @@ export async function createWebSeedAccountEngineClient(): Promise<EngineClient> 
     key: randomHexKey32Bytes(),
     persistence: "memory",
     scopeKey: `seed-account-${id}`,
+    ...(transparencyTrustManifestJson !== undefined
+      ? { transparencyTrustManifestJson }
+      : {}),
     workerUrl: releaseWorkerUrl(),
   });
 }

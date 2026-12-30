@@ -30,10 +30,13 @@ if (!elem) {
 // localhost:3001 when unset (the desktop dev shell's usual target); reads
 // BUN_PUBLIC_API_BASE_URL so a packaged build can point elsewhere, which the
 // old hardcoded URL could not.
-const { apiBaseUrl, wsUrl } = resolveAppHostRuntimeConfig({
-  apiBaseUrl: process.env.BUN_PUBLIC_API_BASE_URL,
-  wsUrl: process.env.BUN_PUBLIC_WS_URL,
-});
+const { apiBaseUrl, transparencyTrustManifestJson, wsUrl } =
+  resolveAppHostRuntimeConfig({
+    apiBaseUrl: process.env.BUN_PUBLIC_API_BASE_URL,
+    transparencyTrustManifestJson:
+      process.env.BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON,
+    wsUrl: process.env.BUN_PUBLIC_WS_URL,
+  });
 
 // Both processes' reports follow the user's opt-in, which starts off.
 const telemetryConsent = createTelemetryConsent();
@@ -50,6 +53,9 @@ renderApp(createRoot(elem), {
     showTestSystemWarning:
       process.env.BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING === "true",
     telemetryConsent,
+    ...(transparencyTrustManifestJson !== undefined
+      ? { transparencyTrustManifestJson }
+      : {}),
     useNativeKeystore: nativeStorageConfig.nativeKeystore,
     wsUrl,
   }),

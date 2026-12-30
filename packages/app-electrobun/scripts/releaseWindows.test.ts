@@ -56,3 +56,56 @@ test("build dispatches a verified pushed branch and refuses an unpushed commit",
     false,
   );
 });
+
+test("Windows workflow passes separate tier manifest vars and buildWindowsNative.sh never falls back to staging in production", async () => {
+  const workflowPath = new URL(
+    "../../../.github/workflows/electrobun-windows.yml",
+    import.meta.url,
+  );
+  const workflow = await Bun.file(workflowPath).text();
+  expect(workflow).toMatch(
+    /TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON:\s*\$\{\{\s*vars\.TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON\s*\}\}/,
+  );
+  expect(workflow).toMatch(
+    /TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON:\s*\$\{\{\s*vars\.TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON\s*\}\}/,
+  );
+  expect(workflow).not.toContain(
+    "vars.TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON || vars.TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON",
+  );
+
+  const buildScript = await Bun.file(
+    new URL("./buildWindowsNative.sh", import.meta.url),
+  ).text();
+  const tierCaseMatch = buildScript.match(/case "\$1" in[\s\S]*?esac/);
+  expect(tierCaseMatch).not.toBeNull();
+  const probe = `set -euo pipefail\n${tierCaseMatch?.[0] ?? ""}\nprintf '%s' "\${BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON:-}"`;
+
+  const runTier = (tier: string, env: Record<string, string>) => {
+    const res = Bun.spawnSync(["bash", "-c", probe, "probe", tier], { env });
+    expect(res.exitCode, res.stderr.toString()).toBe(0);
+    return res.stdout.toString();
+  };
+  const staging = '{"tier":"staging"}';
+  const prod = '{"tier":"prod"}';
+  expect(
+    runTier("production", {
+      BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON: staging,
+      TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON: staging,
+    }),
+  ).toBe("");
+  expect(
+    runTier("production", {
+      TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON: prod,
+      TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON: staging,
+    }),
+  ).toBe(prod);
+  expect(
+    runTier("staging", { TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON: prod }),
+  ).toBe("");
+  expect(
+    runTier("staging", {
+      TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON: prod,
+      TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON: staging,
+    }),
+  ).toBe(staging);
+});

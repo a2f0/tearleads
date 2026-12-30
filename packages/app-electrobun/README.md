@@ -361,10 +361,15 @@ runs the packaged setup executable, checks the installed build hash, then
 reopens the installed app twice and checks encrypted database persistence.
 The GitHub repository
 variables `SENTRY_ELECTROBUN_STAGING_DSN` and
-`SENTRY_ELECTROBUN_PRODUCTION_DSN` contain the public desktop DSNs. No R2
-credentials or Sentry upload token are needed on the runner. Release jobs build
-a committed source archive and stage source maps separately, like the Linux
-container.
+`SENTRY_ELECTROBUN_PRODUCTION_DSN` contain the public desktop DSNs, and
+`TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON` /
+`TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON` hold the optional tier-scoped
+Gate 3 transparency trust manifests (macOS and Linux releases read
+`BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON` from `.secrets/<tier>`). When a
+tier's manifest variable is unset, the build succeeds with proof enforcement
+off. No R2 credentials or Sentry upload token are needed on the runner. Release
+jobs build a committed source archive and stage source maps separately, like the
+Linux container.
 
 Push the commit first, then dispatch from the Actions UI, or use:
 

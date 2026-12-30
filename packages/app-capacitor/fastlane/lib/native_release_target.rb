@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'dotenv'
+require 'open3'
 require 'uri'
 
 NATIVE_RELEASE_TARGETS = {
@@ -84,6 +85,7 @@ NATIVE_SHARED_VITE_ENV_NAMES = %w[
 NATIVE_STAGING_PLATFORM_VITE_ENV_NAMES = %w[
   VITE_REVENUECAT_ANDROID_API_KEY
   VITE_REVENUECAT_IOS_API_KEY
+  VITE_TRANSPARENCY_TRUST_MANIFEST_JSON
 ].freeze
 NATIVE_RELEASE_MANAGED_VITE_ENV_NAMES = %w[
   VITE_API_BASE_URL
@@ -130,9 +132,10 @@ end
 
 # Vite client settings each file may provide for the selected tier. Production
 # reads them from its shared.env only, never the server-oriented prod/app.env.
-# Staging takes only explicitly shared settings from its shared.env and only the
-# native RevenueCat client settings from its app.env, so production keys and
-# unrelated deploy values cannot leak into a staging app.
+# Staging takes only explicitly shared settings from its shared.env and only its
+# tier-scoped client settings (RevenueCat keys and
+# VITE_TRANSPARENCY_TRUST_MANIFEST_JSON) from its app.env, so production keys
+# and unrelated deploy values cannot leak into a staging app.
 def native_release_vite_env_names(file_name)
   if NATIVE_RELEASE_TIER == 'staging'
     file_name == 'app.env' ? NATIVE_STAGING_ENV_NAMES : NATIVE_SHARED_VITE_ENV_NAMES
@@ -214,15 +217,42 @@ rescue URI::InvalidURIError
   'must be an absolute URL with a host'
 end
 
+NATIVE_MANIFEST_VALIDATOR_PATH = File.join(
+  NATIVE_REPO_ROOT,
+  'packages/core/scripts/validateTransparencyManifestEnv.ts'
+)
+
+def native_release_transparency_manifest_problem(value)
+  raw = value.to_s.strip
+  return nil if raw.empty?
+
+  env = { 'VITE_TRANSPARENCY_TRUST_MANIFEST_JSON' => raw }
+  cmd = ['bun', '--no-env-file', '--config=/dev/null', NATIVE_MANIFEST_VALIDATOR_PATH,
+         NATIVE_RELEASE_TIER, 'VITE_TRANSPARENCY_TRUST_MANIFEST_JSON']
+  output, status = Open3.capture2e(env, *cmd)
+  return nil if status.success?
+
+  message = output.strip.delete_prefix('Invalid VITE_TRANSPARENCY_TRUST_MANIFEST_JSON: ').delete_suffix('.')
+  message.empty? ? 'failed transparency trust manifest validation' : message
+end
+
+def raise_native_release_env_error!(message)
+  # Fastlane defines no top-level UI; tests load this file without fastlane.
+  defined?(FastlaneCore::UI) ? FastlaneCore::UI.user_error!(message) : raise(message)
+end
+
 def ensure_native_release_service_urls!
   %w[VITE_API_BASE_URL VITE_WS_URL].each do |env_name|
     problem = native_release_service_url_problem(env_name, ENV.fetch(env_name, nil))
-    next if problem.nil?
-
-    message = "#{env_name} #{problem}."
-    # Fastlane defines no top-level UI; tests load this file without fastlane.
-    defined?(FastlaneCore::UI) ? FastlaneCore::UI.user_error!(message) : raise(message)
+    raise_native_release_env_error!("#{env_name} #{problem}.") unless problem.nil?
   end
+
+  manifest_problem = native_release_transparency_manifest_problem(
+    ENV.fetch('VITE_TRANSPARENCY_TRUST_MANIFEST_JSON', nil)
+  )
+  return if manifest_problem.nil?
+
+  raise_native_release_env_error!("VITE_TRANSPARENCY_TRUST_MANIFEST_JSON #{manifest_problem}.")
 end
 
 # Production must resolve to an independent source value so exported candidates

@@ -91,7 +91,8 @@ class BackgroundSyncHeadlessRunnerTest {
     fun coldStartResealsRenewedTokenNeverResurrectsClearedProfileAndReturnsErrorOnCorruptProfile() {
         val backend = StubEngineBackend()
         val (engineDir, store, runner) = makeRunner(label = "cold", backend = backend)
-        val profile = makeTestBackgroundSyncProfile()
+        val manifestJson = """{"version":1,"tier":"staging"}"""
+        val profile = makeTestBackgroundSyncProfile(transparencyTrustManifestJson = manifestJson)
         seedVault(engineDir, profile.dbName)
         store.save(profile)
 
@@ -104,8 +105,10 @@ class BackgroundSyncHeadlessRunnerTest {
         val summary = runner.runHeadlessColdStart(BackgroundSyncTaskKind.PERIODIC)
         assertEquals(BackgroundSyncOutcome.SETTLED, summary.outcome)
         assertTrue(summary.renewedTokenPersisted)
-        assertEquals("cold_start", capturedRequest!!.getString("mode"))
-        assertEquals(true, capturedRequest!!.getBoolean("initialCrawl"))
+        val req = capturedRequest!!
+        assertEquals("cold_start", req.getString("mode"))
+        assertEquals(true, req.getBoolean("initialCrawl"))
+        assertEquals(manifestJson, req.getString("transparencyTrustManifestJson"))
         assertEquals(listOf(1L), backend.closedHandles)
         assertEquals("jwt-v2", store.load()!!.authToken)
 

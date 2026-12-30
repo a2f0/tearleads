@@ -2,6 +2,7 @@ export interface EngineLiveSyncConfigKey {
   readonly apiOrigin: string;
   readonly appKind: string;
   readonly deviceId: string;
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly userId: string;
 }
 

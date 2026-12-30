@@ -3,6 +3,7 @@
   "extends": ["//"],
   "tasks": {
     "build": {
+      "env": ["BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON"],
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/package.json",
@@ -16,7 +17,9 @@
       "description": "Release suites read repository scripts and the downloads Terraform stacks by path. Explicit globs bypass .gitignore, so the negations keep local state out of the hash.",
       "inputs": [
         "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/.github/workflows/electrobun-windows.yml",
         "$TURBO_ROOT$/packages/core/pkg/native/*",
+        "$TURBO_ROOT$/packages/core/scripts/validateTransparencyManifestEnv.ts",
         "$TURBO_ROOT$/scripts/**",
         "!$TURBO_ROOT$/scripts/localstack/data/**",
         "$TURBO_ROOT$/terraform/scripts/**",

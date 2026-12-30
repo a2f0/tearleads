@@ -228,6 +228,7 @@ const baseConfig = {
     "packages/core": {
       // scripts/emitInlineWasm.ts is invoked by scripts/buildWasm.sh,
       // scripts/libfuzzerCorpus.ts by scripts/runLibfuzzer.sh,
+      // scripts/validateTransparencyManifestEnv.ts by release/deploy scripts,
       // scripts/wasmBacktracePrinter.ts by scripts/buildEngineWasm.sh, and
       // scripts/wasmFunctionOrder.ts and scripts/wasmMemoryLayout.ts by both
       // WASM build scripts.
@@ -236,6 +237,7 @@ const baseConfig = {
         "scripts/**/*.test.ts",
         "scripts/emitInlineWasm.ts",
         "scripts/libfuzzerCorpus.ts",
+        "scripts/validateTransparencyManifestEnv.ts",
         "scripts/wasmBacktracePrinter.ts",
         "scripts/wasmFunctionOrder.ts",
         "scripts/wasmMemoryLayout.ts",

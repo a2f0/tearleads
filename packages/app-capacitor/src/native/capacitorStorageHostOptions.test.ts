@@ -221,4 +221,52 @@ describe("resolveCapacitorStorageHostOptions", () => {
     expect(spawnedUrls).toEqual(["/engine-worker.js", "/engine-worker.js"]);
     expect(seenMethods).toEqual(["open", "delete", "close", "delete"]);
   });
+
+  test("pins host transparencyTrustManifestJson on Capacitor native clients and fails closed on override or blank", async () => {
+    const { plugin } = createStubPlugin();
+    const blankOptions = resolveCapacitorStorageHostOptions({
+      isNativePlatform: true,
+      platform: "android",
+      plugin,
+      transparencyTrustManifestJson: "  ",
+      useNativeEngine: true,
+      useNativeKeystore: true,
+    });
+    await expect(
+      blankOptions.createEngineClient?.({
+        dbName: "blank-vault",
+        key: "",
+        persistence: "memory",
+        scopeKey: "blank-scope",
+      }),
+    ).rejects.toThrow(/non-empty JSON string/);
+
+    const pinned = resolveCapacitorStorageHostOptions({
+      isNativePlatform: true,
+      platform: "ios",
+      plugin,
+      transparencyTrustManifestJson: '{"version":1,"tier":"staging"}',
+      useNativeEngine: true,
+      useNativeKeystore: true,
+    });
+    const client = await pinned.createEngineClient?.({
+      dbName: "pinned-vault",
+      key: "",
+      persistence: "memory",
+      scopeKey: "pinned-scope",
+    });
+    const overrideErr = client?.dispatch({
+      config: {
+        apiOrigin: "https://api-staging.tearleads.com",
+        deviceId: "dev-ios-1",
+        transparencyTrustManifestJson: '{"version":1,"tier":"local"}',
+        userId: "user-1",
+      },
+      method: "syncStart",
+    });
+    await expect(overrideErr).rejects.toThrow(
+      /cannot override host-pinned trust manifest/,
+    );
+    await client?.close();
+  });
 });

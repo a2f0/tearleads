@@ -8,10 +8,11 @@ Signed manifests prevent unauthorized mutation but do not alone prove
 latest-state freshness. Alongside local monotonic checkpoints, Gate 1–3 of the
 [transparency architecture ADR](./transparency-adr.md)
 ([#3771](https://github.com/a2f0/tearleads/issues/3771)) are implemented in
-Rust and verified in witnessed live-API parity; when a host configures a tier
-trust manifest (app, SDK, and headless-mobile manifest wiring plus
-staging/production manifest and witness rollout remain pending), proof
-verification is mandatory and fails closed across online sync, auth, and admin
+Rust, verified in witnessed live-API parity and `tearleads-sim`, and wired
+across `@tearleads/client-sdk`, web, Electrobun, and Capacitor hosts; when a
+deployment supplies its tier trust manifest (staging/production manifest
+publication and external witness rollout remain pending), proof verification is
+mandatory and fails closed across online sync, auth, and admin
 routes.
 
 Minimum:
