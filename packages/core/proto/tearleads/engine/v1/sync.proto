@@ -29,6 +29,27 @@ service EngineSyncService {
   rpc ClearRemoteSyncState(ClearRemoteSyncStateRequest) returns (ClearRemoteSyncStateResponse);
 }
 
+// Host crash-window attribution policy for Loro read windows (`VoidUpdateProgress.tla`).
+enum LoroWindowPolicy {
+  LORO_WINDOW_POLICY_UNSPECIFIED = 0;
+  LORO_WINDOW_POLICY_DISABLED = 1;
+  LORO_WINDOW_POLICY_ISOLATE_ONLY = 2;
+  LORO_WINDOW_POLICY_COUNT_VISIBLE_DEATHS = 3;
+}
+
+// Host-supplied Loro crash-window policy, stable lifetime identifier, and
+// positive visibility markers reconciled atomically on `SyncInit`.
+message SyncLoroLifetimeConfig {
+  LoroWindowPolicy policy = 1;
+  optional string lifetime_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  // Previous lifetimes whose positive host visibility marker was still present
+  // when this lifetime initialized (they ended while visible without hiding or
+  // closing cleanly). Under `COUNT_VISIBLE_DEATHS`, any foreign window row NOT
+  // listed here either closed cleanly / while hidden (`HiddenKill`) or lost
+  // storage confirmation, and is discarded atomically on `SyncInit`.
+  repeated string confirmed_visible_lifetimes = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
 message SyncInitRequest {
   string api_origin = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional string app_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
@@ -37,10 +58,15 @@ message SyncInitRequest {
   // Optional canonical JSON TransparencyTrustManifest enabling Gate 3
   // transparency proof enforcement and X-Tearleads-Known-Checkpoints headers.
   optional string transparency_trust_manifest_json = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional SyncLoroLifetimeConfig loro_lifetime = 6;
 }
 
 message SyncInitResponse {
   SyncStatus status = 1;
+  // Subset of `confirmed_visible_lifetimes` that still have unclaimed rows in
+  // `document_loro_windows`. Hosts keep those positive visibility markers until
+  // a later `SyncInit` reports them gone (after the rows are claimed).
+  repeated string retained_loro_visible_lifetimes = 2;
 }
 
 message SyncLoginWsTicket {

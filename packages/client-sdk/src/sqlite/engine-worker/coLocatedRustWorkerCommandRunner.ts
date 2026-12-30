@@ -55,6 +55,7 @@ export function wipeRawProtoResponse(data: unknown): void {
 export interface CoLocatedRustWorkerCommandRunner {
   run(
     command: CoLocatedRustEngineCommand,
+    onTrapped?: (error: string) => void,
   ): Promise<CoLocatedRustEngineResultPayload>;
 }
 
@@ -73,11 +74,15 @@ export function createCoLocatedRustWorkerCommandRunner(options: {
     request: CoLocatedRustWorkerRequestBody,
     /** The frame carries a bulk command, which may take longer. */
     isBulk?: boolean,
+    onTrapped?: (error: string) => void,
   ) => Promise<CoLocatedRustWorkerResultPayload>;
   /** The seed the worker was opened with, stamped into encoded writes. */
   readonly runtimePeerSeed: string | undefined;
 }): CoLocatedRustWorkerCommandRunner {
-  const forwardingHost = (kind?: "bulk" | "signOut"): AsyncEngineHost =>
+  const forwardingHost = (
+    kind?: "bulk" | "signOut",
+    onTrapped?: (error: string) => void,
+  ): AsyncEngineHost =>
     createAsyncEngineHost(
       {
         async dispatch(requestBytes) {
@@ -86,6 +91,7 @@ export function createCoLocatedRustWorkerCommandRunner(options: {
               ? { bytes: requestBytes, method: "rawProto", signsOut: true }
               : { bytes: requestBytes, method: "rawProto" },
             kind === "bulk",
+            onTrapped,
           );
           if (payload.kind !== "rawProto") {
             throw new Error(
@@ -112,11 +118,21 @@ export function createCoLocatedRustWorkerCommandRunner(options: {
       return Promise.resolve();
     },
   };
+  const selectCommandEngine = (
+    kind: "bulk" | "signOut" | undefined,
+    onTrapped?: (error: string) => void,
+  ): AsyncEngineHost => {
+    if (onTrapped) return forwardingHost(kind, onTrapped);
+    if (kind === "signOut") return signOutEngine;
+    if (kind === "bulk") return bulkEngine;
+    return engine;
+  };
   const runCommand = async (
     command: CoLocatedRustEngineCommand,
+    onTrapped?: (error: string) => void,
   ): Promise<CoLocatedRustEngineResultPayload> => {
     if (isSyncControlCommand(command)) {
-      const payload = await options.send(command);
+      const payload = await options.send(command, false, onTrapped);
       if (payload.kind !== "syncStatus") {
         throw new Error(
           "Co-located Rust engine worker answered sync control with no status.",
@@ -127,17 +143,21 @@ export function createCoLocatedRustWorkerCommandRunner(options: {
     const signsOut =
       command.method === "remoteAuthWorkflow" &&
       command.input.operation === "logout";
-    const commandEngine = isBulkRustCommand(command) ? bulkEngine : engine;
+    const kind = signsOut
+      ? "signOut"
+      : isBulkRustCommand(command)
+        ? "bulk"
+        : undefined;
     return dispatchAsyncForwardedEngineCommand(
-      signsOut ? signOutEngine : commandEngine,
+      selectCommandEngine(kind, onTrapped),
       command,
       sync,
     );
   };
   return {
-    async run(command) {
+    async run(command, onTrapped) {
       try {
-        return await runCommand(command);
+        return await runCommand(command, onTrapped);
       } catch (error: unknown) {
         if (error instanceof CoLocatedRustWorkerRequestTimeout) {
           throw new EngineLostError(

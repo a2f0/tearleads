@@ -78,6 +78,13 @@ export type CoLocatedRustWorkerResponse =
       readonly id: number;
       readonly ok: false;
       readonly error: string;
+      /**
+       * Set when the command failed due to a WebAssembly trap
+       * (`EngineWasmTrappedError`) so the leader rejects this caller with the
+       * trap message (not `EngineLostError`) and atomically triggers worker
+       * failure/crash handling before the caller's continuation runs.
+       */
+      readonly trapped?: true;
     };
 
 /**
@@ -224,5 +231,9 @@ export function isCoLocatedRustWorkerResponse(
   if (ok) {
     return isPlainRecord(prop(data, "payload"));
   }
-  return typeof prop(data, "error") === "string";
+  const trapped = prop(data, "trapped");
+  return (
+    typeof prop(data, "error") === "string" &&
+    (trapped === undefined || trapped === true)
+  );
 }

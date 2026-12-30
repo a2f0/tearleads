@@ -319,6 +319,7 @@ fn live_api_black_box_c_abi_auth_ws_org_and_sync() {
             user_id: alice.user_id.clone(),
             device_id: alice.device_id.clone(),
             transparency_trust_manifest_json: Some(alice.transparency_trust_manifest_json.clone()),
+            loro_lifetime: None,
         },
     );
     let init_status = driver.apply_status(init.status.take().expect("SyncInit status"));

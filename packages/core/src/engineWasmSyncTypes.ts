@@ -9,11 +9,21 @@ import type { EngineWasmRemoteWorkflowKind } from "./engineWorkflowTypes";
 
 export type { EngineWasmRemoteWorkflowKind } from "./engineWorkflowTypes";
 
+export type EngineWasmLoroWindowPolicy =
+  "disabled" | "isolateOnly" | "countVisibleDeaths";
+
+export interface EngineWasmSyncLoroLifetimeConfig {
+  readonly policy: EngineWasmLoroWindowPolicy;
+  readonly lifetimeId?: string | undefined;
+  readonly confirmedVisibleLifetimes?: ReadonlyArray<string> | undefined;
+}
+
 export interface EngineWasmSyncConfig {
   readonly apiOrigin: string;
   readonly appKind?: string;
   readonly userId: string;
   readonly deviceId: string;
+  readonly loroLifetime?: EngineWasmSyncLoroLifetimeConfig | undefined;
   readonly transparencyTrustManifestJson?: string;
 }
 
@@ -241,6 +251,12 @@ export interface EngineWasmSyncStatus {
    */
   readonly renewedSessionWorkflowId?: number | null;
   readonly sessionStanding?: EngineWasmSessionStanding;
+  /**
+   * Populated only by `syncInit` under `countVisibleDeaths`: the subset of
+   * `confirmedVisibleLifetimes` that still have unclaimed `document_loro_windows`
+   * rows in SQLite so the host retains their visibility markers until claimed.
+   */
+  readonly retainedLoroVisibleLifetimes?: ReadonlyArray<string> | undefined;
 }
 
 export interface EngineWasmSyncLogoutOptions {

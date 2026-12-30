@@ -1,6 +1,7 @@
-import type {
-  EngineWasmSyncStatus,
-  EngineWasmWorkerSyncMethods,
+import {
+  type EngineWasmSyncStatus,
+  EngineWasmTrappedError,
+  type EngineWasmWorkerSyncMethods,
 } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustEngineCommand as EngineClientCommand } from "./coLocatedRustCommandTypes";
 import type {
@@ -107,7 +108,10 @@ async function tryReuseActiveAsyncSync(
     }
     if (command.online) await setOnline(true);
     return true;
-  } catch {
+  } catch (error: unknown) {
+    if (error instanceof EngineWasmTrappedError) {
+      throw error;
+    }
     return false;
   }
 }
@@ -129,9 +133,11 @@ async function handleAsyncSyncStart(
         isClosed,
       )
     : false;
+  let retainedLoroVisibleLifetimes: ReadonlyArray<string> | undefined;
   if (!reused) {
     syncRunner?.stop();
-    await engine.syncInit(command.config);
+    const initStatus = await engine.syncInit(command.config);
+    retainedLoroVisibleLifetimes = initStatus.retainedLoroVisibleLifetimes;
     if (!isClosed?.()) {
       syncRunner?.setActiveSyncConfig(cfg, command.session?.token ?? null);
     }
@@ -144,7 +150,10 @@ async function handleAsyncSyncStart(
       }
     }
   }
-  return engine.syncStep();
+  const status = await engine.syncStep();
+  return retainedLoroVisibleLifetimes !== undefined
+    ? { ...status, retainedLoroVisibleLifetimes }
+    : status;
 }
 
 export async function dispatchAsyncSyncCommand(

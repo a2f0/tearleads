@@ -42,38 +42,53 @@ fn sample_status_with_effect() -> pb::SyncStatus {
     }
 }
 
-#[test]
-fn extract_and_strip_sync_status_handles_field1_and_outcome_field2() {
-    let step_resp = wrap_payload(&pb::SyncStepResponse {
-        status: Some(sample_status_with_effect()),
-    });
-    let (extracted, stripped) =
-        extract_and_strip_sync_status("tearleads.engine.v1.EngineSyncService/SyncStep", &step_resp)
-            .unwrap();
-    assert_eq!(extracted.effects.len(), 1);
+fn strip_and_decode<M: tearleads_proto::Message + Default>(
+    method: &str,
+    msg: &M,
+) -> (pb::SyncStatus, M) {
+    let raw = wrap_payload(msg);
+    let (extracted, stripped) = extract_and_strip_sync_status(method, &raw).unwrap();
     let env = RpcResponse::decode(stripped.as_slice()).unwrap();
     let Some(rpc_response::Result::Payload(ref bytes)) = env.result else {
         panic!("expected payload");
     };
-    let decoded = pb::SyncStepResponse::decode(bytes.as_slice()).unwrap();
+    (extracted, M::decode(bytes.as_slice()).unwrap())
+}
+
+#[test]
+fn extract_and_strip_sync_status_handles_field1_and_outcome_field2() {
+    let (extracted, decoded) = strip_and_decode(
+        "tearleads.engine.v1.EngineSyncService/SyncStep",
+        &pb::SyncStepResponse {
+            status: Some(sample_status_with_effect()),
+        },
+    );
+    assert_eq!(extracted.effects.len(), 1);
     assert_eq!(decoded.status.unwrap().effects.len(), 0);
 
-    let purge_doc_resp = wrap_payload(&pb::PurgeDocumentResponse {
-        outcome: Some(pb::purge_document_response::Outcome::RemoteSyncStatus(
-            sample_status_with_effect(),
-        )),
-    });
-    let (doc_extracted, doc_stripped) = extract_and_strip_sync_status(
+    let (init_extracted, decoded_init) = strip_and_decode(
+        "tearleads.engine.v1.EngineSyncService/SyncInit",
+        &pb::SyncInitResponse {
+            status: Some(sample_status_with_effect()),
+            retained_loro_visible_lifetimes: vec!["life-retained-1".to_owned()],
+        },
+    );
+    assert_eq!(init_extracted.effects.len(), 1);
+    assert_eq!(decoded_init.status.unwrap().effects.len(), 0);
+    assert_eq!(
+        decoded_init.retained_loro_visible_lifetimes,
+        vec!["life-retained-1".to_owned()]
+    );
+
+    let (doc_extracted, decoded_doc) = strip_and_decode(
         "tearleads.engine.v1.EngineDocumentService/PurgeDocument",
-        &purge_doc_resp,
-    )
-    .unwrap();
+        &pb::PurgeDocumentResponse {
+            outcome: Some(pb::purge_document_response::Outcome::RemoteSyncStatus(
+                sample_status_with_effect(),
+            )),
+        },
+    );
     assert_eq!(doc_extracted.effects.len(), 1);
-    let doc_env = RpcResponse::decode(doc_stripped.as_slice()).unwrap();
-    let Some(rpc_response::Result::Payload(ref doc_bytes)) = doc_env.result else {
-        panic!("expected payload");
-    };
-    let decoded_doc = pb::PurgeDocumentResponse::decode(doc_bytes.as_slice()).unwrap();
     let Some(pb::purge_document_response::Outcome::RemoteSyncStatus(s)) = decoded_doc.outcome
     else {
         panic!("expected remote sync status");

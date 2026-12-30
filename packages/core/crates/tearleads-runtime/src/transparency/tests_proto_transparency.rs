@@ -313,18 +313,23 @@ fn deliver_json(
     )
 }
 
+fn sync_init_manifest_req(manifest: String) -> SyncInitRequest {
+    SyncInitRequest {
+        api_origin: API_ORIGIN.to_owned(),
+        app_kind: Some("documents".to_owned()),
+        user_id: "alice".to_owned(),
+        device_id: "dev-1".to_owned(),
+        transparency_trust_manifest_json: Some(manifest),
+        loro_lifetime: None,
+    }
+}
+
 #[test]
 fn sync_init_rejects_invalid_transparency_manifest_json() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     h.expect_err(
         "tearleads.engine.v1.EngineSyncService/SyncInit",
-        &SyncInitRequest {
-            api_origin: API_ORIGIN.to_owned(),
-            app_kind: Some("documents".to_owned()),
-            user_id: "alice".to_owned(),
-            device_id: "dev-1".to_owned(),
-            transparency_trust_manifest_json: Some("{\"version\":999}".to_owned()),
-        },
+        &sync_init_manifest_req("{\"version\":999}".to_owned()),
         ErrorCode::InvalidArgument,
     )?;
     Ok(())
@@ -342,13 +347,7 @@ fn init_proto_harness_with_log(
     let manifest_json = serialize_transparency_trust_manifest(&fx.manifest()).unwrap();
     let _: SyncInitResponse = h.call(
         "tearleads.engine.v1.EngineSyncService/SyncInit",
-        &SyncInitRequest {
-            api_origin: API_ORIGIN.to_owned(),
-            app_kind: Some("documents".to_owned()),
-            user_id: "alice".to_owned(),
-            device_id: "dev-1".to_owned(),
-            transparency_trust_manifest_json: Some(manifest_json),
-        },
+        &sync_init_manifest_req(manifest_json),
     )?;
     let _: SyncSetSessionResponse = h.call(
         "tearleads.engine.v1.EngineSyncService/SyncSetSession",

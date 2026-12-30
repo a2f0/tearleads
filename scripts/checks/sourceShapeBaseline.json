@@ -84,7 +84,7 @@
     },
     "docs/limits-hard.md": {
       "lines": 308,
-      "bytes": 51580
+      "bytes": 51559
     },
     "docs/subsystems.md": {
       "lines": 154,
@@ -516,7 +516,7 @@
       "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_loro_isolation.rs": {
-      "rustTooManyArguments": 5
+      "rustTooManyArguments": 4
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_push_seed.rs": {
       "rustTooManyArguments": 1

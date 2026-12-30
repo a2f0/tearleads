@@ -14,7 +14,6 @@ use tearleads_client::subsystems::loro::{
     LoroIsolation, LoroWindowKind as JudgeWindowKind, OrphanVerdict, judge_orphan_window,
     transition_loro_isolation,
 };
-use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
 pub(in crate::sync) use crate::sync::documents::document_loro_lifetime::{
@@ -42,16 +41,6 @@ pub(in crate::sync) const fn max_pull_pages_for(is_isolating: bool) -> u32 {
     } else {
         MAX_PULL_PAGES_PER_SYNC
     }
-}
-
-/// Context describing ended lifetimes known to have closed while hidden
-/// (`HiddenKill`) or after an earlier runtime failure (`failedInLife`).
-#[derive(Debug, Clone, Copy)]
-pub struct ClaimOrphanContext<'a> {
-    /// Lifetimes that had already met a runtime failure before terminating.
-    pub ended_failed_lifetimes: &'a StringSet,
-    /// Lifetimes that ended while the app was hidden or closing cleanly.
-    pub ended_hidden_lifetimes: &'a StringSet,
 }
 
 /// Summary of ended-lifetime windows claimed for one `(app_kind, local_id)` scope.
@@ -131,118 +120,106 @@ fn save_loro_isolation<S: StoragePort + ?Sized>(
     }
 }
 
+/// Parameters for claiming orphaned `document_loro_windows` rows belonging to
+/// ended lifetimes (`lifetime_id != own_lifetime_id`).
+pub(in crate::sync) struct ClaimForeignLoroWindowsInput<'a> {
+    pub(in crate::sync) app_kind: &'a str,
+    pub(in crate::sync) local_id: &'a str,
+    pub(in crate::sync) document_id: &'a str,
+    pub(in crate::sync) own_lifetime_id: &'a str,
+    pub(in crate::sync) judge: &'a str,
+    pub(in crate::sync) now_iso: &'a str,
+    pub(in crate::sync) policy: LoroWindowPolicy,
+}
+
 /// Atomically claims all orphaned `document_loro_windows` rows for
-/// `(app_kind, local_id)` belonging to ended lifetimes (`lifetime_id != own_lifetime_id`)
-/// using `ctx` for ended-hidden (`HiddenKill`) and ended-failed (`failedInLife`)
-/// classification through [`judge_orphan_window`].
+/// `(app_kind, local_id)` belonging to ended lifetimes (`lifetime_id != own_lifetime_id`).
+///
+/// Under [`LoroWindowPolicy::Disabled`] this is a no-op. Under
+/// [`LoroWindowPolicy::IsolateOnly`], foreign rows are never charged as
+/// `loro_runtime` attempts even if their persisted `counts` flag was `true`
+/// (failing closed so hidden kills followed by a cold-start or fallback
+/// `IsolateOnly` session never void honest updates).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-#[allow(clippy::too_many_arguments)]
-pub fn claim_foreign_loro_windows_with_context<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn claim_foreign_loro_windows_with_policy<S: StoragePort + ?Sized>(
     storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-    own_lifetime_id: &str,
-    judge: &str,
-    now_iso: &str,
-    ctx: &ClaimOrphanContext<'_>,
+    input: &ClaimForeignLoroWindowsInput<'_>,
 ) -> Result<ClaimedOrphanSummary, RepoError> {
+    if input.policy == LoroWindowPolicy::Disabled {
+        return Ok(ClaimedOrphanSummary::default());
+    }
+    let allow_count = input.policy == LoroWindowPolicy::CountVisibleDeaths;
     run_in_savepoint(storage, "claim_foreign_loro_windows", |tx| {
-        let foreign = list_foreign_loro_windows(tx, app_kind, local_id, own_lifetime_id)?;
+        let foreign =
+            list_foreign_loro_windows(tx, input.app_kind, input.local_id, input.own_lifetime_id)?;
         let mut summary = ClaimedOrphanSummary::default();
         if foreign.is_empty() {
             return Ok(summary);
         }
         for win in foreign {
             let update_ids = parse_update_id_list(&win.update_ids);
-            let ended_failed = ctx
-                .ended_failed_lifetimes
-                .contains(win.lifetime_id.as_str());
-            let ended_hidden = ctx
-                .ended_hidden_lifetimes
-                .contains(win.lifetime_id.as_str());
             let verdict = judge_orphan_window(
-                win.counts,
+                win.counts && allow_count,
                 &win.document_id,
                 &win.judge,
                 to_judge_kind(win.kind),
                 &update_ids,
-                document_id,
-                ended_failed,
-                ended_hidden,
-                judge,
+                input.document_id,
+                false,
+                false,
+                input.judge,
             );
             match verdict {
                 OrphanVerdict::Count { update_id } => {
                     if let Some(attempts) = record_loro_runtime_attempt(
                         tx,
                         &LoroRuntimeAttemptInput {
-                            app_kind,
-                            local_id,
-                            document_id,
+                            app_kind: input.app_kind,
+                            local_id: input.local_id,
+                            document_id: input.document_id,
                             update_id: &update_id,
-                            judge,
+                            judge: input.judge,
                             message: LORO_CRASH_ATTEMPT_MESSAGE,
-                            now_iso,
+                            now_iso: input.now_iso,
                         },
                     )? {
                         summary.counted_attempts.push((update_id, attempts));
                     }
                 }
                 OrphanVerdict::Isolate { suspects } => {
-                    let current = load_loro_isolation(tx, app_kind, local_id)?;
-                    let next =
-                        transition_loro_isolation(current, true, document_id, &suspects, false);
-                    save_loro_isolation(tx, app_kind, local_id, &next)?;
+                    let current = load_loro_isolation(tx, input.app_kind, input.local_id)?;
+                    let next = transition_loro_isolation(
+                        current,
+                        true,
+                        input.document_id,
+                        &suspects,
+                        false,
+                    );
+                    save_loro_isolation(tx, input.app_kind, input.local_id, &next)?;
                     summary.isolated_windows = summary.isolated_windows.saturating_add(1);
                 }
                 OrphanVerdict::Discard => {
                     summary.discarded_windows = summary.discarded_windows.saturating_add(1);
                 }
             }
-            let _ =
-                delete_own_loro_window(tx, app_kind, local_id, &win.lifetime_id, &win.window_id)?;
+            let _ = delete_own_loro_window(
+                tx,
+                input.app_kind,
+                input.local_id,
+                &win.lifetime_id,
+                &win.window_id,
+            )?;
         }
         Ok(summary)
     })
 }
 
-/// Convenience wrapper around [`claim_foreign_loro_windows_with_context`] with
-/// empty ended-hidden and ended-failed lifetime sets.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn claim_foreign_loro_windows<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-    own_lifetime_id: &str,
-    judge: &str,
-    now_iso: &str,
-) -> Result<ClaimedOrphanSummary, RepoError> {
-    let empty = StringSet::new();
-    claim_foreign_loro_windows_with_context(
-        storage,
-        app_kind,
-        local_id,
-        document_id,
-        own_lifetime_id,
-        judge,
-        now_iso,
-        &ClaimOrphanContext {
-            ended_failed_lifetimes: &empty,
-            ended_hidden_lifetimes: &empty,
-        },
-    )
-}
-
 /// Claims orphaned windows for `(app_kind, local_id, document_id)` using
-/// `exec`'s lifetime ID, policy, and recorded ended-hidden / ended-failed
-/// markers. Returns immediately when `exec` runs under
-/// [`LoroWindowPolicy::Disabled`] (e.g. CLI).
+/// `exec`'s lifetime ID and policy. Returns immediately when `exec` runs under
+/// [`LoroWindowPolicy::Disabled`] (e.g. CLI) and refuses to charge attempts
+/// under [`LoroWindowPolicy::IsolateOnly`].
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -257,23 +234,22 @@ pub(in crate::sync) fn claim_foreign_loro_windows_for_exec<S: StoragePort + ?Siz
     now_ms: u64,
     now_iso: &str,
 ) -> Result<ClaimedOrphanSummary, RepoError> {
-    if exec.loro_window_policy() == LoroWindowPolicy::Disabled {
+    let policy = exec.loro_window_policy();
+    if policy == LoroWindowPolicy::Disabled {
         return Ok(ClaimedOrphanSummary::default());
     }
     let own_lifetime_id = exec.ensure_loro_lifetime_id(now_ms);
-    let ctx = ClaimOrphanContext {
-        ended_failed_lifetimes: &exec.loro_lifetime.ended_failed_lifetimes,
-        ended_hidden_lifetimes: &exec.loro_lifetime.ended_hidden_lifetimes,
-    };
-    claim_foreign_loro_windows_with_context(
+    claim_foreign_loro_windows_with_policy(
         storage,
-        app_kind,
-        local_id,
-        document_id,
-        &own_lifetime_id,
-        judge,
-        now_iso,
-        &ctx,
+        &ClaimForeignLoroWindowsInput {
+            app_kind,
+            local_id,
+            document_id,
+            own_lifetime_id: &own_lifetime_id,
+            judge,
+            now_iso,
+            policy,
+        },
     )
 }
 

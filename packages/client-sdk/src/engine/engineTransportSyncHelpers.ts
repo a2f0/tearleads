@@ -1,10 +1,17 @@
-import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import {
+  decodeEngineSyncStatusProto,
+  type EngineWasmSyncStatus,
+} from "@tearleads/core/engine-wasm";
+import { base64ToBytes } from "@tearleads/encoding";
+import type { NativeSyncDispatchHooks } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
 import type { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
+import type { EngineHttpMetricEvent } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
 import {
   CoLocatedRustSyncEffectRunner,
   type CoLocatedRustSyncEngine,
   type CoLocatedSyncNetworkOptions,
 } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import { isNativeLockPoisonedError } from "../sqlite/engine-worker/loro-lifetime/loroHostLifetime";
 import type { EngineClientCommandResult } from "./engineClientTypes";
 
 export interface EngineInvalidationBatcher {
@@ -91,6 +98,31 @@ export function createSerializedSyncQueueRunner(
   };
 }
 
+export function createOptionalTransportSyncRunner(
+  engine: CoLocatedRustSyncEngine,
+  syncNetwork: CoLocatedSyncNetworkOptions | undefined,
+  pushHub: CoLocatedRustPushEventHub,
+  batcher: EngineInvalidationBatcher,
+  getQueue: () => Promise<void>,
+  setQueue: (next: Promise<void>) => void,
+  isClosed: () => boolean,
+): CoLocatedRustSyncEffectRunner | undefined {
+  if (!syncNetwork) return undefined;
+  return createTransportSyncRunner(
+    engine,
+    syncNetwork,
+    pushHub,
+    batcher,
+    createSerializedSyncQueueRunner(
+      getQueue,
+      setQueue,
+      isClosed,
+      pushHub,
+      syncNetwork.onSyncError,
+    ),
+  );
+}
+
 export function extractCommandSyncStatus(
   result: EngineClientCommandResult,
 ): EngineWasmSyncStatus | null {
@@ -104,4 +136,133 @@ export function extractCommandSyncStatus(
     return result.result.syncStatus;
   }
   return null;
+}
+
+/**
+ * Push event emitted by the in-process Rust `NativeSyncDriver`
+ * (`tearleads_native_engine_poll_events`).
+ */
+export type NativeSyncPushEvent =
+  | {
+      readonly sliceKeys: ReadonlyArray<string>;
+      readonly type: "invalidateSlices";
+    }
+  | {
+      readonly statusProtoBase64: string;
+      readonly type: "syncStatus";
+    }
+  | {
+      readonly organizationId: string;
+      readonly type: "paymentRequired";
+    }
+  | {
+      readonly event: EngineHttpMetricEvent;
+      readonly type: "httpMetric";
+    }
+  | {
+      readonly message: string;
+      readonly type: "syncError";
+    }
+  | {
+      readonly message: string;
+      readonly type: "syncTrace";
+    };
+
+/**
+ * Push-event subscription source for a remote engine whose sync effects run
+ * natively in Rust (`NativeSyncDriver`) rather than via JS `syncNetwork`.
+ */
+export interface NativeSyncTransportSource {
+  subscribe(listener: (event: NativeSyncPushEvent) => void): () => void;
+}
+
+function dispatchNativeSyncPushEvent(
+  event: NativeSyncPushEvent,
+  pushHub: CoLocatedRustPushEventHub,
+  onLifecycleActiveChange: (active: boolean) => void,
+  onPoisonedLock: (() => void) | undefined,
+): void {
+  switch (event.type) {
+    case "invalidateSlices":
+      if (event.sliceKeys.length > 0) {
+        pushHub.emitInvalidation(event.sliceKeys);
+      }
+      return;
+    case "syncStatus":
+      try {
+        const bytes = base64ToBytes(event.statusProtoBase64);
+        const decoded = decodeEngineSyncStatusProto(bytes);
+        onLifecycleActiveChange(decoded.lifecycle === "active");
+        pushHub.emitSyncStatus(decoded);
+      } catch (error: unknown) {
+        const message =
+          error instanceof Error ? error.message : "Invalid syncStatus proto.";
+        pushHub.emitSyncError(
+          `Failed to decode native syncStatus push event: ${message}`,
+        );
+      }
+      return;
+    case "paymentRequired":
+      pushHub.emitPaymentRequired(event.organizationId);
+      return;
+    case "httpMetric":
+      pushHub.emitHttpMetric(event.event);
+      return;
+    case "syncError":
+      if (isNativeLockPoisonedError(event.message)) onPoisonedLock?.();
+      pushHub.emitSyncError(event.message);
+      return;
+    case "syncTrace":
+      pushHub.emitSyncTrace(event.message);
+      return;
+  }
+}
+
+export function createNativeSyncState(
+  source: NativeSyncTransportSource | undefined,
+  isClosed: () => boolean,
+  pushHub: CoLocatedRustPushEventHub,
+  onPoisonedLock: (() => void) | undefined,
+): {
+  readonly hooks: NativeSyncDispatchHooks | undefined;
+  readonly markInactive: () => void;
+  readonly unsubscribe: (() => void) | undefined;
+} {
+  if (!source) {
+    return {
+      hooks: undefined,
+      markInactive: () => undefined,
+      unsubscribe: undefined,
+    };
+  }
+  let active = false;
+  const unsubscribe = source.subscribe((event) => {
+    if (!isClosed()) {
+      dispatchNativeSyncPushEvent(
+        event,
+        pushHub,
+        (next) => {
+          active = next;
+        },
+        onPoisonedLock,
+      );
+    }
+  });
+  return {
+    hooks: {
+      isSyncActive: () => active,
+      onSyncError: (message) => {
+        if (isNativeLockPoisonedError(message)) onPoisonedLock?.();
+        pushHub.emitSyncError(message);
+      },
+      onSyncStatus: (status) => {
+        active = status.lifecycle === "active";
+        pushHub.emitSyncStatus(status);
+      },
+    },
+    markInactive: () => {
+      active = false;
+    },
+    unsubscribe,
+  };
 }

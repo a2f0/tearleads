@@ -104,11 +104,7 @@ pub fn list_foreign_loro_windows<S: StoragePort + ?Sized>(
            FROM "document_loro_windows"
            WHERE app_kind = ?1 AND local_id = ?2 AND lifetime_id != ?3
            ORDER BY lifetime_id ASC"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(exclude_lifetime_id.to_owned()),
-        ],
+        text_binds(&[app_kind, local_id, exclude_lifetime_id]),
     )?;
     res.rows.iter().map(parse_loro_window).collect()
 }
@@ -186,12 +182,7 @@ pub fn delete_own_loro_window<S: StoragePort + ?Sized>(
         storage,
         r#"DELETE FROM "document_loro_windows"
            WHERE app_kind = ?1 AND local_id = ?2 AND lifetime_id = ?3 AND window_id = ?4"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(lifetime_id.to_owned()),
-            SqlValue::Text(window_id.to_owned()),
-        ],
+        text_binds(&[app_kind, local_id, lifetime_id, window_id]),
     )?;
     Ok(res.rows_affected > 0)
 }
@@ -208,9 +199,55 @@ pub fn has_open_loro_window_for_lifetime<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"SELECT 1 FROM "document_loro_windows" WHERE lifetime_id = ?1 LIMIT 1"#,
-        vec![SqlValue::Text(lifetime_id.to_owned())],
+        text_binds(&[lifetime_id]),
     )?;
     Ok(!res.rows.is_empty())
+}
+
+/// Lists distinct `lifetime_id` values present in `document_loro_windows`
+/// other than `exclude_lifetime_id`, ordered by `lifetime_id ASC`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_foreign_loro_window_lifetimes<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    exclude_lifetime_id: &str,
+) -> Result<Vec<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT DISTINCT lifetime_id FROM "document_loro_windows"
+           WHERE lifetime_id != ?1 ORDER BY lifetime_id ASC"#,
+        text_binds(&[exclude_lifetime_id]),
+    )?;
+    res.rows
+        .iter()
+        .map(|row| req_text(row, "document_loro_windows", "lifetime_id"))
+        .collect()
+}
+
+fn exec_loro_windows_for_lifetime<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    sql: &str,
+    lifetime_id: &str,
+) -> Result<u64, RepoError> {
+    Ok(exec_sql(storage, sql, text_binds(&[lifetime_id]))?.rows_affected)
+}
+
+/// Deletes all `document_loro_windows` rows owned by `lifetime_id` across every
+/// scope. Used when an ended lifetime closed cleanly or while hidden (`HiddenKill`)
+/// or when a native engine handle closes cleanly.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn delete_loro_windows_for_lifetime<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    lifetime_id: &str,
+) -> Result<u64, RepoError> {
+    exec_loro_windows_for_lifetime(
+        storage,
+        r#"DELETE FROM "document_loro_windows" WHERE lifetime_id = ?1"#,
+        lifetime_id,
+    )
 }
 
 /// Marks all windows owned by `lifetime_id` as `counts = 0`.
@@ -221,12 +258,11 @@ pub fn mark_loro_windows_not_counting<S: StoragePort + ?Sized>(
     storage: &mut S,
     lifetime_id: &str,
 ) -> Result<u64, RepoError> {
-    let res = exec_sql(
+    exec_loro_windows_for_lifetime(
         storage,
         r#"UPDATE "document_loro_windows" SET counts = 0 WHERE lifetime_id = ?1"#,
-        vec![SqlValue::Text(lifetime_id.to_owned())],
-    )?;
-    Ok(res.rows_affected)
+        lifetime_id,
+    )
 }
 
 /// Persisted row in `document_loro_isolation`.
@@ -256,10 +292,7 @@ pub fn get_loro_isolation<S: StoragePort + ?Sized>(
         r#"SELECT app_kind, local_id, document_id, suspects
            FROM "document_loro_isolation"
            WHERE app_kind = ?1 AND local_id = ?2"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
+        text_binds(&[app_kind, local_id]),
     )?;
     let Some(row) = res.rows.first() else {
         return Ok(None);
@@ -293,12 +326,7 @@ pub fn set_loro_isolation<S: StoragePort + ?Sized>(
                    ON CONFLICT (app_kind, local_id) DO UPDATE SET
                      document_id = excluded.document_id,
                      suspects = excluded.suspects"#,
-                vec![
-                    SqlValue::Text(app_kind.to_owned()),
-                    SqlValue::Text(local_id.to_owned()),
-                    SqlValue::Text(document_id.to_owned()),
-                    SqlValue::Text(suspects.to_owned()),
-                ],
+                text_binds(&[app_kind, local_id, document_id, suspects]),
             )?;
         }
         None => {
@@ -306,10 +334,7 @@ pub fn set_loro_isolation<S: StoragePort + ?Sized>(
                 storage,
                 r#"DELETE FROM "document_loro_isolation"
                    WHERE app_kind = ?1 AND local_id = ?2"#,
-                vec![
-                    SqlValue::Text(app_kind.to_owned()),
-                    SqlValue::Text(local_id.to_owned()),
-                ],
+                text_binds(&[app_kind, local_id]),
             )?;
         }
     }
@@ -336,22 +361,13 @@ pub fn delete_document_loro_state<S: StoragePort + ?Sized>(
             for id in chunk {
                 bindings.push(SqlValue::Text(id.clone()));
             }
-            let _ = exec_sql(
-                tx,
-                &format!(
-                    r#"DELETE FROM "document_loro_windows"
-                       WHERE app_kind = ?1 AND local_id IN ({ph})"#
-                ),
-                bindings.clone(),
-            )?;
-            let _ = exec_sql(
-                tx,
-                &format!(
-                    r#"DELETE FROM "document_loro_isolation"
-                       WHERE app_kind = ?1 AND local_id IN ({ph})"#
-                ),
-                bindings,
-            )?;
+            for table in ["document_loro_windows", "document_loro_isolation"] {
+                let _ = exec_sql(
+                    tx,
+                    &format!(r#"DELETE FROM "{table}" WHERE app_kind = ?1 AND local_id IN ({ph})"#),
+                    bindings.clone(),
+                )?;
+            }
         }
         Ok(())
     })

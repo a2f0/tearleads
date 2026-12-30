@@ -32,6 +32,7 @@ import {
 } from "./coLocatedRustWorkerFrames";
 import {
   type CoLocatedRustRawProtoRequest,
+  type CoLocatedRustWorkerMessage,
   type CoLocatedRustWorkerRequest,
   type CoLocatedRustWorkerResponse,
   type CoLocatedRustWorkerResultPayload,
@@ -83,6 +84,9 @@ class CoLocatedRustEngineWorkerHostImpl
   private compiledModule: WebAssembly.Module | null = null;
   private openGeneration = 0;
   private queue: Promise<void> = Promise.resolve();
+  private attachedPost: ((message: CoLocatedRustWorkerMessage) => void) | null =
+    null;
+  private trappedOpenError: EngineWasmTrappedError | null = null;
 
   constructor(
     private readonly options: CreateCoLocatedRustEngineWorkerHostOptions,
@@ -109,6 +113,7 @@ class CoLocatedRustEngineWorkerHostImpl
     const { promise, resolve } =
       Promise.withResolvers<CoLocatedRustWorkerResponse>();
     this.queue = this.queue.then(async () => {
+      this.trappedOpenError = null;
       try {
         resolve({
           id: request.id,
@@ -116,17 +121,16 @@ class CoLocatedRustEngineWorkerHostImpl
           payload: await this.handleRequest(request),
         });
       } catch (error: unknown) {
+        const trapped = this.trappedOpenError === error;
+        this.trappedOpenError = null;
         resolve({
           error: describeWorkerError(error),
           id: request.id,
           ok: false,
+          ...(trapped ? { trapped: true as const } : {}),
         });
       } finally {
-        // The engine has copied the frame into its own memory, or the worker
-        // refused it; either way no plaintext request stays behind here.
-        if (request.method === "rawProto") {
-          zeroFrame(request.bytes);
-        }
+        if (request.method === "rawProto") zeroFrame(request.bytes);
       }
     });
     return promise;
@@ -134,6 +138,7 @@ class CoLocatedRustEngineWorkerHostImpl
 
   attach(scope: CoLocatedRustEngineWorkerScope): () => void {
     const post = scope.postMessage.bind(scope);
+    this.attachedPost = post;
     const listener = (event: MessageEvent<unknown>) => {
       if (!isCoLocatedRustWorkerRequest(event.data)) {
         wipeRefusedFrame(event.data);
@@ -158,7 +163,10 @@ class CoLocatedRustEngineWorkerHostImpl
     };
     scope.addEventListener("message", listener);
     post({ event: "workerStarted" });
-    return () => scope.removeEventListener?.("message", listener);
+    return () => {
+      if (this.attachedPost === post) this.attachedPost = null;
+      scope.removeEventListener?.("message", listener);
+    };
   }
 
   dispose(): void {
@@ -407,7 +415,8 @@ class CoLocatedRustEngineWorkerHostImpl
       return await run(openState);
     } catch (error: unknown) {
       if (error instanceof EngineWasmTrappedError) {
-        await this.handleEngineTrap(error, openState);
+        this.trappedOpenError = error;
+        await this.handleEngineTrap(error, openState, false);
       }
       throw error;
     }
@@ -416,7 +425,12 @@ class CoLocatedRustEngineWorkerHostImpl
   private async handleEngineTrap(
     error: unknown,
     openState: OpenWorkerState,
+    emitPushEvent: boolean,
   ): Promise<void> {
+    const message = describeWorkerError(error);
+    if (emitPushEvent) {
+      this.attachedPost?.({ event: "engineTrapped", message });
+    }
     this.openGeneration += 1;
     this.syncRunner.stop();
     openState.ownedBlobs?.clear();
@@ -424,7 +438,7 @@ class CoLocatedRustEngineWorkerHostImpl
       this.workerState,
       {
         openOptions: openState.openOptions,
-        reason: describeWorkerError(error),
+        reason: message,
         scopeKey: openState.scopeKey,
         type: "ENGINE_FAILED",
       },
@@ -459,34 +473,25 @@ class CoLocatedRustEngineWorkerHostImpl
   ): Promise<void> {
     const next = this.queue
       .then(async () => {
-        if (this.workerState.status !== "open") {
-          return;
-        }
+        if (this.workerState.status !== "open") return;
         const openState = this.workerState;
         try {
           await fn(openState.engine);
         } catch (error: unknown) {
           if (error instanceof EngineWasmTrappedError) {
-            await this.handleEngineTrap(error, openState);
+            await this.handleEngineTrap(error, openState, true);
           } else {
             this.syncRunner.reportError(error);
           }
         }
       })
-      .catch(() => {
-        // Never poison the serialized worker queue with a rejected promise.
-      });
+      .catch(() => undefined);
     this.queue = next;
     return next;
   }
 }
 
-/**
- * Creates the browser Dedicated Worker host that co-locates the compiled Rust
- * `tearleads-engine-wasm` module (`loro` + 93-table schema + 26 projectors +
- * FTS5 + `.tbu` v19 backup/restore) alongside `sqlite3.wasm` (`opfs-sahpool`
- * + ChaCha20) and synchronous blob storage in a single worker thread.
- */
+/** Creates the browser Dedicated Worker host for `tearleads-engine-wasm` + `sqlite3.wasm`. */
 export function createCoLocatedRustEngineWorkerHost(
   options: CreateCoLocatedRustEngineWorkerHostOptions,
 ): CoLocatedRustEngineWorkerHost {

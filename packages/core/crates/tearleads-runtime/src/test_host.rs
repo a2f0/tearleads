@@ -351,6 +351,7 @@ pub(crate) fn init_sync_session<H: EngineHostCallbacks>(
             user_id: user_id.to_owned(),
             device_id: device_id.to_owned(),
             transparency_trust_manifest_json: None,
+            loro_lifetime: None,
         },
     )
     .expect("syncInit proto RPC");
