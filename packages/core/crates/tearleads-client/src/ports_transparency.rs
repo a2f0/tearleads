@@ -32,6 +32,20 @@ pub enum RecordedIncidentStatus {
     Failed(String),
 }
 
+/// Closed durability state for a taped `TransparencySecurityViolation`
+/// incident across savepoint rollbacks and replays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TapedIncidentDurability {
+    /// First-pass recording ran inside an outer savepoint (or failed) and has
+    /// not yet been durably written outside a rolled-back savepoint.
+    InSavepoint(RecordedIncidentStatus),
+    /// Durably persisted to `security_incidents` outside any rolled-back outer
+    /// savepoint; later rollbacks and replays must not write it again.
+    Durable,
+    /// Skipped or pruned at retention cap (`NotRetained`).
+    NotRetained,
+}
+
 /// Recorded `TransparencySecurityViolation` outcome replayed on subsequent tape
 /// passes without re-running verification or duplicating `security_incidents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,11 +58,8 @@ pub struct RecordedTransparencyViolation {
     pub code: KeyingVerificationCode,
     /// Evidence hashes captured during enforcement.
     pub evidence_hashes: StringMap<String>,
-    /// Incident recording outcome from the first verification pass.
-    pub incident_recording: RecordedIncidentStatus,
-    /// Whether this violation has already been durably written to
-    /// `security_incidents` outside a rolled-back outer workflow savepoint.
-    pub durable_outside_savepoint: bool,
+    /// Closed durability state across savepoint rollbacks and replays.
+    pub durability: TapedIncidentDurability,
 }
 
 /// Recorded transparency-pin capture and enforcement replay state for one

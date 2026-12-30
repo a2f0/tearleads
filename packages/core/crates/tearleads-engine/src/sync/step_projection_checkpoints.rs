@@ -438,7 +438,7 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
 }
 
 /// Best-effort durable persistence of a `security_incidents` row if `err` has a
-/// [`keying_incident_code`]. Callers need not look at the kind of the error.
+/// [`keying_incident_code`]. Returns `true` when the incident row was written.
 #[allow(clippy::too_many_arguments)]
 pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -449,9 +449,9 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
     organization_id: Option<&str>,
     err: &SyncError,
     now_iso: &str,
-) {
+) -> bool {
     let Some(code) = keying_incident_code(err) else {
-        return;
+        return false;
     };
     let (operation, object_kind, object_id, organization_id, evidence_hashes) =
         if let SyncError::TransparencySecurityViolation(v) = err {
@@ -476,7 +476,7 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
                 tearleads_core::canonical::StringMap::new(),
             )
         };
-    let _ = append_security_incident(
+    append_security_incident(
         storage,
         &SecurityIncidentWrite {
             trust_domain: trust_domain.map(str::to_owned),
@@ -490,7 +490,8 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
             last_detected_at: now_iso.to_owned(),
             occurrence_count: 1,
         },
-    );
+    )
+    .is_ok()
 }
 #[cfg(test)]
 #[path = "linked_folder_state_tests.rs"]

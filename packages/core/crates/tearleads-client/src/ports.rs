@@ -254,8 +254,9 @@ pub struct ReciteCandidateSnapshot {
 #[path = "ports_transparency.rs"]
 mod transparency;
 pub use transparency::{
-    RecordedIncidentStatus, RecordedTransparencyViolation, TransparencyStepTape,
-    TransparencyTapeMode, TransparencyTapeSnapshot, TransparencyTapeStepState,
+    RecordedIncidentStatus, RecordedTransparencyViolation, TapedIncidentDurability,
+    TransparencyStepTape, TransparencyTapeMode, TransparencyTapeSnapshot,
+    TransparencyTapeStepState,
 };
 
 /// Target-neutral HTTP transport port.

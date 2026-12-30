@@ -93,7 +93,15 @@ where
         Ok(current) => current,
         Err(err) if is_forbidden_error(&err) => return Ok(false),
         // A second factor is missing, or somebody has forged something.
-        Err(err) if err.is_http_status(403) || matches!(err, SyncError::Keying(_)) => {
+        Err(err)
+            if err.is_http_status(403)
+                || matches!(
+                    err,
+                    SyncError::Keying(_)
+                        | SyncError::TransparencyProofRefused(_)
+                        | SyncError::TransparencySecurityViolation(_)
+                ) =>
+        {
             return Err(err);
         }
         Err(err) if err.is_temporary() => return Err(err),

@@ -432,3 +432,6 @@ fn the_signer_may_have_left_the_group_that_made_them_an_admin() {
     ));
     accepts(&mut world, &proof);
 }
+
+#[path = "deletion_transparency_tests.rs"]
+mod transparency_tests;

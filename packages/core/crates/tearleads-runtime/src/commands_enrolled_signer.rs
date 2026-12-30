@@ -29,8 +29,9 @@ use crate::remote_tape::{
     RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec, TapeRun, encode_sync_error_payload,
 };
 use crate::remote_tape_transparency::{
-    is_taped_security_violation, mark_transparency_incident_rolled_back,
-    persist_taped_transparency_violations, run_in_transparency_commit_savepoint,
+    is_taped_security_violation, mark_transparency_incident_persisted,
+    mark_transparency_incident_rolled_back, persist_taped_transparency_violations,
+    run_in_transparency_commit_savepoint,
 };
 use crate::sync_effects::{StepHttpPort, TapePhase};
 use crate::sync_runtime::WasmSyncRuntime;
@@ -241,9 +242,9 @@ impl WasmSyncRuntime {
         if let Some(mut refusal) = input.refused.take()
             && !std::mem::replace(&mut run.has_recorded_refusal, true)
         {
-            if !matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. })
-                && !is_taped_security_violation(&run.transparency_snapshots, &refusal)
-            {
+            if is_taped_security_violation(&run.transparency_snapshots, &refusal) {
+                mark_transparency_incident_persisted(&mut refusal);
+            } else if !matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }) {
                 mark_transparency_incident_rolled_back(&mut refusal);
             }
             record_workflow_keying_incident(

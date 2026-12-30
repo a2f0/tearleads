@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use tearleads_client::ports::{
-    RecordedIncidentStatus, RecordedTransparencyViolation, StoragePort, TransparencyStepTape,
-    TransparencyTapeStepState,
+    RecordedIncidentStatus, RecordedTransparencyViolation, StoragePort, TapedIncidentDurability,
+    TransparencyStepTape, TransparencyTapeStepState,
 };
 use tearleads_client::repos::transparency_pins::merge_verified_transparency_log_pin_monotonic;
 
@@ -13,23 +13,33 @@ use super::super::error::{TransparencyIncidentReport, TransparencySecurityViolat
 use crate::backup::IncidentRecordingOutcome;
 use crate::transparency::{TransparencyEnforcementOutcome, VerifiedTransparencyEnforcement};
 
-fn to_recorded_status(outcome: &IncidentRecordingOutcome) -> RecordedIncidentStatus {
+fn to_durability(outcome: &IncidentRecordingOutcome) -> TapedIncidentDurability {
     match outcome {
-        IncidentRecordingOutcome::Recorded { incident_id } => {
-            RecordedIncidentStatus::Recorded(incident_id.clone())
+        IncidentRecordingOutcome::Recorded { incident_id } => TapedIncidentDurability::InSavepoint(
+            RecordedIncidentStatus::Recorded(incident_id.clone()),
+        ),
+        IncidentRecordingOutcome::NotRetained => TapedIncidentDurability::NotRetained,
+        IncidentRecordingOutcome::Failed(msg) => {
+            TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::Failed(msg.clone()))
         }
-        IncidentRecordingOutcome::NotRetained => RecordedIncidentStatus::NotRetained,
-        IncidentRecordingOutcome::Failed(msg) => RecordedIncidentStatus::Failed(msg.clone()),
     }
 }
 
-fn from_recorded_status(status: &RecordedIncidentStatus) -> IncidentRecordingOutcome {
-    match status {
-        RecordedIncidentStatus::Recorded(incident_id) => IncidentRecordingOutcome::Recorded {
-            incident_id: incident_id.clone(),
+fn from_durability(durability: &TapedIncidentDurability) -> IncidentRecordingOutcome {
+    match durability {
+        TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::Recorded(incident_id)) => {
+            IncidentRecordingOutcome::Recorded {
+                incident_id: incident_id.clone(),
+            }
+        }
+        TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::Failed(msg)) => {
+            IncidentRecordingOutcome::Failed(msg.clone())
+        }
+        TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::NotRetained)
+        | TapedIncidentDurability::NotRetained => IncidentRecordingOutcome::NotRetained,
+        TapedIncidentDurability::Durable => IncidentRecordingOutcome::Recorded {
+            incident_id: "persisted-outside-savepoint".to_owned(),
         },
-        RecordedIncidentStatus::NotRetained => IncidentRecordingOutcome::NotRetained,
-        RecordedIncidentStatus::Failed(msg) => IncidentRecordingOutcome::Failed(msg.clone()),
     }
 }
 
@@ -44,7 +54,7 @@ pub fn recorded_violation_to_sync_error(
     let incident_recording = if rolled_back {
         IncidentRecordingOutcome::Failed("outer savepoint rolled back".to_owned())
     } else {
-        from_recorded_status(&rec.incident_recording)
+        from_durability(&rec.durability)
     };
     SyncError::TransparencySecurityViolation(Box::new(TransparencySecurityViolationError {
         refusal: rec.refusal.clone(),
@@ -131,8 +141,7 @@ pub(super) fn record_taped_transparency_result<T>(
                 log_id: violation.incident.log_id.clone(),
                 code: violation.incident.code,
                 evidence_hashes: violation.incident.evidence_hashes.clone(),
-                incident_recording: to_recorded_status(&violation.incident.incident_recording),
-                durable_outside_savepoint: false,
+                durability: to_durability(&violation.incident.incident_recording),
             }))
         }
         Err(_) => return,

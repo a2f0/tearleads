@@ -302,3 +302,102 @@ fn savepoint_pin_preservation_surfaces_storage_error_instead_of_dropping() {
         "pin persistence failure after rollback must fail closed, not Yield: {outcome:?}"
     );
 }
+
+struct FailIncidentWriteStorage<'a> {
+    inner: HostStoragePort<'a, NativeCallbackHost>,
+    fail_incident_writes: bool,
+}
+
+impl StoragePort for FailIncidentWriteStorage<'_> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        if self.fail_incident_writes && query.sql.contains("security_incidents") {
+            return Err(PortError::Io("injected incident write failure".to_owned()));
+        }
+        self.inner.exec(query)
+    }
+}
+
+#[test]
+fn taped_violation_retries_after_failed_incident_write_and_never_double_counts() {
+    use tearleads_client::ports::{
+        RecordedIncidentStatus, RecordedTransparencyViolation, TapedIncidentDurability,
+        TransparencyTapeStepState,
+    };
+    use tearleads_core::canonical::StringMap;
+    use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+    use tearleads_engine::sync::transparency_gate::recorded_violation_to_sync_error;
+
+    use crate::remote_tape_transparency::settle_rolled_back_taped_violations;
+
+    let env = TapeTestEnv::new(0x8C);
+    let rec = RecordedTransparencyViolation {
+        refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
+        log_id: LOG_ID.to_owned(),
+        code: KeyingVerificationCode::Rollback,
+        evidence_hashes: StringMap::new(),
+        durability: TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::Failed(
+            "initial savepoint write failed".to_owned(),
+        )),
+    };
+    let mut err = recorded_violation_to_sync_error(&rec, false);
+    let mut snaps = vec![TransparencyTapeSnapshot {
+        key: "/auth/user-identity/u-fail-inc".to_owned(),
+        captured_pins: Vec::new(),
+        state: TransparencyTapeStepState::SecurityViolation(Box::new(rec)),
+    }];
+
+    // First rollback: incident write fails -> durability stays InSavepoint (retryable).
+    let mut failing = FailIncidentWriteStorage {
+        inner: HostStoragePort::new(&env.host),
+        fail_incident_writes: true,
+    };
+    settle_rolled_back_taped_violations(
+        &mut failing,
+        RUNTIME_ORIGIN,
+        "principal.group.rotate",
+        &env.now_iso,
+        false,
+        &mut snaps,
+        Some(&mut err),
+    );
+    assert!(matches!(
+        &snaps[0].state,
+        TransparencyTapeStepState::SecurityViolation(v)
+            if matches!(v.durability, TapedIncidentDurability::InSavepoint(_))
+    ));
+    assert_eq!(
+        list_security_incidents(&mut HostStoragePort::new(&env.host), 10)
+            .unwrap()
+            .len(),
+        0
+    );
+
+    // Next rollback: storage recovers -> persists once, marks Durable + updates err
+    // so subsequent record_keying_security_incident(err) does not double-count.
+    let mut ok_storage = HostStoragePort::new(&env.host);
+    settle_rolled_back_taped_violations(
+        &mut ok_storage,
+        RUNTIME_ORIGIN,
+        "principal.group.rotate",
+        &env.now_iso,
+        false,
+        &mut snaps,
+        Some(&mut err),
+    );
+    assert!(matches!(
+        &snaps[0].state,
+        TransparencyTapeStepState::SecurityViolation(v)
+            if v.durability == TapedIncidentDurability::Durable
+    ));
+    let _ = record_keying_security_incident(
+        &mut ok_storage,
+        Some(RUNTIME_ORIGIN),
+        "principal.group.rotate",
+        "principal",
+        None,
+        None,
+        &err,
+        &env.now_iso,
+    );
+    assert_single_rollback_incident(&env.host);
+}
