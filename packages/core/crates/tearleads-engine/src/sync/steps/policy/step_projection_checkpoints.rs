@@ -22,8 +22,8 @@ use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use crate::sync::projections::deletion::compare_deletion;
 use crate::sync::provenance::access_records::{
-    record_verified_bundle_event, record_verified_container_projection_history,
-    record_verified_document_projection_events,
+    record_verified_bundle_event, record_verified_document_projection_events,
+    record_verified_signature_folders,
 };
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
@@ -210,7 +210,7 @@ pub(in crate::sync) fn advance_document_manifest_checkpoint<S: StoragePort + ?Si
                 )?;
             }
         }
-        record_verified_document_projection_events(tx, doc_projection)?;
+        record_verified_document_projection_events(tx, doc_projection, only_folders)?;
         settle_false_records(tx, false_records, now_iso)
     })
 }
@@ -360,7 +360,7 @@ pub(in crate::sync) fn accept_extra_projection<S: StoragePort + ?Sized>(
     if projection.get("documentManifest").is_some() {
         advance_document_manifest_checkpoint(storage, projection, only_folders, true, now_iso)
     } else {
-        enforce_container_projection_checkpoint(storage, projection, true, now_iso)
+        enforce_container_projection_checkpoint(storage, projection, only_folders, true, now_iso)
     }
 }
 
@@ -369,6 +369,7 @@ pub(in crate::sync) fn accept_extra_projection<S: StoragePort + ?Sized>(
 pub(in crate::sync) fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
+    only_folders: Option<&Signatures>,
     is_newest: bool,
     now_iso: &str,
 ) -> Result<(), SyncError> {
@@ -377,8 +378,8 @@ pub(in crate::sync) fn enforce_container_projection_checkpoint<S: StoragePort + 
         collect_container_projection_links(projection, &mut links);
         run_sync_savepoint(storage, "proj_ctr_cp", |tx| {
             let false_records = hold_to_known_organization(tx, projection)?;
-            advance_container_path_checkpoints(tx, path, &links, None, is_newest, now_iso)?;
-            record_verified_container_projection_history(tx, projection)?;
+            advance_container_path_checkpoints(tx, path, &links, only_folders, is_newest, now_iso)?;
+            record_verified_signature_folders(tx, only_folders)?;
             settle_false_records(tx, false_records, now_iso)
         })?;
     }
@@ -396,10 +397,16 @@ pub(in crate::sync) fn enforce_and_advance_projection_checkpoints<S: StoragePort
 ) -> Result<(), SyncError> {
     match target {
         ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
-            enforce_container_projection_checkpoint(storage, projection, true, now_iso)?;
+            enforce_container_projection_checkpoint(
+                storage,
+                projection,
+                only_folders,
+                true,
+                now_iso,
+            )?;
         }
         ProjectionTarget::DeletedContainer(folder) => {
-            compare_deletion(storage, folder, projection)?;
+            compare_deletion(storage, folder, projection, only_folders)?;
         }
         ProjectionTarget::Document(_)
         | ProjectionTarget::DocumentBatch { .. }

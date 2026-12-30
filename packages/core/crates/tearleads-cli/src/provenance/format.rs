@@ -99,6 +99,7 @@ pub(super) fn format_document_report_lines(
             "attachment_events ({}):",
             data.attachment_events.len()
         ));
+        lines.push("  note: detach events reflect detaches performed on this device".to_owned());
         for ev in data.attachment_events {
             lines.push(format_blob_event_line(ev, labels));
         }

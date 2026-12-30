@@ -172,17 +172,18 @@ fn build_container_report<S: StoragePort + ?Sized>(
                 .map(|d| d.local_id)
         }
         _ => None,
-    };
-    let meta_spans = match meta_local.as_deref() {
-        Some(local_id) => read_document_attribution_ledger(
-            storage,
-            CONTAINER_METADATA_APP_KIND,
-            local_id,
-            None,
-            &LocalUncommittedAuthor::default(),
-        )?,
-        None => Vec::new(),
-    };
+    }
+    .unwrap_or_else(|| container_id.to_owned());
+    let meta_spans: Vec<VerifiedAttributionSpan> = read_document_attribution_ledger(
+        storage,
+        CONTAINER_METADATA_APP_KIND,
+        &meta_local,
+        None,
+        &LocalUncommittedAuthor::default(),
+    )?
+    .into_iter()
+    .filter(|s| !s.writer_user_id.is_empty())
+    .collect();
     let intervals = spans_to_intervals(&meta_spans);
     let contributors = summarize_document_contributors(&intervals);
 
@@ -333,6 +334,7 @@ fn build_blob_report<S: StoragePort + ?Sized>(
         lines.push(format!("slot_id  {slot}"));
     }
     lines.push(format!("events ({}):", events.len()));
+    lines.push("  note: detach events reflect detaches performed on this device".to_owned());
     for ev in &events {
         lines.push(format_blob_event_line(ev, labels));
     }

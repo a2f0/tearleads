@@ -146,6 +146,7 @@ function BlobProvenanceSection(params: {
   if (events.length === 0) return null;
   return (
     <MiniAppInfoSection heading={EXPLORER_LABELS.blobBrowserProvenanceHeading}>
+      <MiniAppStatus>{EXPLORER_LABELS.blobBrowserProvenanceHint}</MiniAppStatus>
       <MiniAppKeyValueList>
         {events.map((ev) => {
           const action = formatExplorerAttachmentEventAction(ev, {

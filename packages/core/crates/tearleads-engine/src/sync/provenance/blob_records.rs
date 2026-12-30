@@ -14,11 +14,7 @@ use crate::sync::attachments::{
     BlobAttachmentBindAck, BlobAttachmentSummaryWire, PreparedBindEnvelope,
 };
 
-fn opt_nonempty<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-}
+use super::opt_nonempty;
 
 fn extract_uploader_from_write_header(
     write_header: &Value,
@@ -50,11 +46,20 @@ pub(crate) fn extract_blob_bind_record_from_wire(
 ) -> Option<BlobVerifiedAttributionRecord> {
     let event_hash = opt_nonempty(&wire.binding_event, "eventHash")?;
     let event = wire.binding_event.get("event")?;
+    let body = wire.binding_event.get("body");
     let binder_user_id = opt_nonempty(event, "signerUserId")?;
     let binder_device_id = opt_nonempty(event, "signerDeviceId")?;
     let binder_key_fingerprint = opt_nonempty(event, "signerKeyFingerprint")?;
     let binder_signed_at = opt_nonempty(event, "signedAt")?;
     let uploader = extract_uploader_from_write_header(&wire.write_header, write_header_hash);
+    let previous_binding_id = body.map_or_else(
+        || wire.previous_binding_id.clone(),
+        |b| opt_nonempty(b, "previousBindingId").map(str::to_owned),
+    );
+    let document_manifest_hash = body
+        .and_then(|b| opt_nonempty(b, "documentManifestHash"))
+        .unwrap_or(&wire.document_manifest_hash)
+        .to_owned();
 
     Some(BlobVerifiedAttributionRecord {
         blob_id: wire.blob_id.clone(),
@@ -63,14 +68,14 @@ pub(crate) fn extract_blob_bind_record_from_wire(
         local_id: local_id.filter(|s| !s.is_empty()).map(str::to_owned),
         slot_id: wire.slot_id.clone(),
         binding_id: wire.binding_id.clone(),
-        previous_binding_id: wire.previous_binding_id.clone(),
+        previous_binding_id,
         event_type: BlobAttributionEventType::Bind,
         binder_user_id: binder_user_id.to_owned(),
         binder_device_id: binder_device_id.to_owned(),
         binder_key_fingerprint: binder_key_fingerprint.to_owned(),
         binder_signed_at: binder_signed_at.to_owned(),
         uploader,
-        document_manifest_hash: wire.document_manifest_hash.clone(),
+        document_manifest_hash,
         transparency: TransparencyProofCoords::default(),
     })
 }

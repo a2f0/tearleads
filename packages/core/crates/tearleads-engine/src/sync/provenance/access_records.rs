@@ -15,13 +15,10 @@ use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
 use tearleads_core::keying::read_artifact;
 
 use crate::sync::mutations::ContainerMutationPlanHead;
+use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::{artifact_from_json, hex_lower};
 
-fn opt_nonempty<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-}
+use super::opt_nonempty;
 
 fn summarize_event_detail(event_type: &str, body: Option<&Value>) -> String {
     let Some(body) = body.filter(|v| v.is_object()) else {
@@ -263,58 +260,38 @@ pub(crate) fn record_verified_bundle_event<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Persists verified container access-event records from a slice of verified
-/// container manifest bundles (e.g. a container `path` or `containerManifestHistory`).
-pub(crate) fn record_verified_container_bundles<S: StoragePort + ?Sized>(
+/// Persists verified container access-event records directly from the
+/// cryptographically verified folder manifest bundles held inside `only_folders`.
+/// Fails closed (writes nothing) when `only_folders` is `None`.
+pub(in crate::sync) fn record_verified_signature_folders<S: StoragePort + ?Sized>(
     storage: &mut S,
-    bundles: &[Value],
+    only_folders: Option<&Signatures>,
 ) -> Result<(), RepoError> {
+    let Some(sigs) = only_folders else {
+        return Ok(());
+    };
     let mut records = Vec::new();
     let mut seen = StringSet::new();
-    for bundle in bundles {
-        push_unique_bundle(
-            &mut records,
-            &mut seen,
-            bundle,
-            VerifiedAccessObjectKind::Container,
-        );
-    }
-    record_container_verified_attribution(storage, &records)
-}
-
-/// Persists verified container history bundles carried inside a verified
-/// container projection's `containerKeks[*].containerManifestHistory`.
-pub(crate) fn record_verified_container_projection_history<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    projection: &Value,
-) -> Result<(), RepoError> {
-    let mut records = Vec::new();
-    let mut seen = StringSet::new();
-    if let Some(keks) = projection.get("containerKeks").and_then(Value::as_array) {
-        for kek in keks {
-            if let Some(hist) = kek
-                .get("containerManifestHistory")
-                .and_then(Value::as_array)
-            {
-                for bundle in hist {
-                    push_unique_bundle(
-                        &mut records,
-                        &mut seen,
-                        bundle,
-                        VerifiedAccessObjectKind::Container,
-                    );
-                }
-            }
+    for raw_bundle in sigs.verified_folder_bundle_jsons() {
+        if let Ok(bundle) = serde_json::from_str::<Value>(raw_bundle) {
+            push_unique_bundle(
+                &mut records,
+                &mut seen,
+                &bundle,
+                VerifiedAccessObjectKind::Container,
+            );
         }
     }
     record_container_verified_attribution(storage, &records)
 }
 
-/// Persists verified `document.link` / `document.unlink` and container history
-/// bundles from an already-verified document writer projection.
-pub(crate) fn record_verified_document_projection_events<S: StoragePort + ?Sized>(
+/// Persists verified `document.link` / `document.unlink` bundles and verified
+/// container history bundles (restricted strictly to `only_folders`) from an
+/// already-verified document writer projection.
+pub(in crate::sync) fn record_verified_document_projection_events<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc_projection: &Value,
+    only_folders: Option<&Signatures>,
 ) -> Result<(), RepoError> {
     let mut records = Vec::new();
     let mut seen = StringSet::new();
@@ -339,17 +316,16 @@ pub(crate) fn record_verified_document_projection_events<S: StoragePort + ?Sized
             );
         }
     }
-    if let Some(hist) = doc_projection
-        .get("documentContainerManifestHistory")
-        .and_then(Value::as_array)
-    {
-        for bundle in hist {
-            push_unique_bundle(
-                &mut records,
-                &mut seen,
-                bundle,
-                VerifiedAccessObjectKind::Container,
-            );
+    if let Some(sigs) = only_folders {
+        for raw_bundle in sigs.verified_folder_bundle_jsons() {
+            if let Ok(bundle) = serde_json::from_str::<Value>(raw_bundle) {
+                push_unique_bundle(
+                    &mut records,
+                    &mut seen,
+                    &bundle,
+                    VerifiedAccessObjectKind::Container,
+                );
+            }
         }
     }
     record_container_verified_attribution(storage, &records)

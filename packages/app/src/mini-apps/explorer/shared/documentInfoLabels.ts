@@ -14,7 +14,7 @@ export const EXPLORER_DOCUMENT_INFO_LABELS = {
   documentInfoAttachmentCountOther: "attachments",
   documentInfoAttachmentHistoryHeading: "Verified Attachment Provenance",
   documentInfoAttachmentHistoryHint:
-    "Cryptographically verified attachment upload, bind, replacement, and detach events.",
+    "Cryptographically verified upload, bind, and replacement events, plus detaches performed on this device.",
   documentInfoAttachmentKindColumn: "State",
   documentInfoAttachmentNameColumn: "Name",
   documentInfoAttachmentsHeading: "Attachments & Blobs",

@@ -79,6 +79,58 @@ fn parses_and_validates_attribution_and_history_flags() -> Result<(), CliError> 
     Ok(())
 }
 
+fn seed_offline_container_meta_and_skey(db: &mut impl StoragePort) -> Result<(), CliError> {
+    let _ = replace_document_verified_attribution(
+        db,
+        "container-metadata",
+        "c-projects",
+        &[
+            IncomingAttributionUpdate {
+                update_id: "meta-upd-1".to_owned(),
+                writer_user_id: "user-cli-test".to_owned(),
+                writer_device_id: "dev-alice".to_owned(),
+                writer_key_fingerprint: "fp-alice-123456".to_owned(),
+                authority_kind: AttributionAuthorityKind::Direct,
+                signed_at: "2026-04-01T10:01:00Z".to_owned(),
+                server_created_at: "2026-04-01T10:01:01Z".to_owned(),
+                transparency: TransparencyProofCoords::default(),
+                spans: vec![IncomingAttributionSpan {
+                    peer_id: "2".to_owned(),
+                    start_counter: 0,
+                    end_counter: 4,
+                    peer_author: None,
+                }],
+            },
+            IncomingAttributionUpdate {
+                update_id: "meta-upd-unattributed".to_owned(),
+                writer_user_id: String::new(),
+                writer_device_id: String::new(),
+                writer_key_fingerprint: String::new(),
+                authority_kind: AttributionAuthorityKind::LocalUncommitted,
+                signed_at: String::new(),
+                server_created_at: String::new(),
+                transparency: TransparencyProofCoords::default(),
+                spans: vec![IncomingAttributionSpan {
+                    peer_id: "3".to_owned(),
+                    start_counter: 0,
+                    end_counter: 2,
+                    peer_author: None,
+                }],
+            },
+        ],
+    )?;
+    let _ = db
+        .exec(&SqlQuery {
+            sql: r#"INSERT INTO "document_attachment_blob_projection"
+                ("local_id", "slot_id", "blob_id", "storage_key", "mime_type", "byte_length", "content_sha256", "updated_at")
+                VALUES ('doc-plan', 'slot-diagram', NULL, 'skey-no-blob', 'image/png', 64, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '2026-04-01T10:07:00Z')"#
+                .to_owned(),
+            bindings: Vec::new(),
+        })
+        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    Ok(())
+}
+
 fn seed_offline_blob_and_span_rows(db: &mut impl StoragePort) -> Result<(), CliError> {
     let _ = replace_document_verified_attribution(
         db,
@@ -106,6 +158,7 @@ fn seed_offline_blob_and_span_rows(db: &mut impl StoragePort) -> Result<(), CliE
             }],
         }],
     )?;
+    seed_offline_container_meta_and_skey(db)?;
     record_blob_verified_attribution(
         db,
         &[BlobVerifiedAttributionRecord {
@@ -227,6 +280,22 @@ fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> R
         "ANSI escape must be stripped from text output: {ctr_out}"
     );
 
+    // 1b. Container target in JSON confirms metadata contributors load via
+    // local_id = container_id (even without metadata_document_id) and skip empty writers.
+    let mut ctr_json_io = MockIo::new();
+    run_cli(
+        &argv(&["attribution", "c-projects", "--offline", "--json"]),
+        &mut env,
+        &mut ctr_json_io,
+    )?;
+    let ctr_json: Value = serde_json::from_str(&ctr_json_io.stdout_str())
+        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    assert_eq!(
+        ctr_json["metadataContributors"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(ctr_json["metadataSpans"].as_array().map(Vec::len), Some(1));
+
     // 2. Document target via VFS path (--json mode).
     let mut doc_io = MockIo::new();
     run_cli(
@@ -246,10 +315,20 @@ fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> R
     );
 
     // 3. Blob target via raw blob_id (--json mode).
+    assert_offline_blob_targets(&mut env)?;
+    Ok(())
+}
+
+fn assert_offline_blob_targets<
+    K: tearleads_host::keychain::KeychainBackend,
+    F: crate::io_ctx::HttpPortFactory,
+>(
+    env: &mut crate::io_ctx::CliEnv<K, F>,
+) -> Result<(), CliError> {
     let mut blob_io = MockIo::new();
     run_cli(
         &argv(&["attribution", "blob-diagram", "--offline", "--json"]),
-        &mut env,
+        env,
         &mut blob_io,
     )?;
     let blob_json: Value = serde_json::from_str(&blob_io.stdout_str())
@@ -257,6 +336,31 @@ fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> R
     assert_eq!(blob_json["kind"], "blob");
     assert_eq!(blob_json["events"][0]["uploaderUserId"], "user-bob");
     assert_eq!(blob_json["events"][0]["binderUserId"], "user-cli-test");
+
+    // 4. Storage-key target with blob_id = NULL resolves via local_id/slot_id and notes local-only detaches.
+    let mut skey_io = MockIo::new();
+    run_cli(
+        &argv(&["attribution", "skey-no-blob", "--offline", "--json"]),
+        env,
+        &mut skey_io,
+    )?;
+    let skey_json: Value = serde_json::from_str(&skey_io.stdout_str())
+        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    assert_eq!(skey_json["kind"], "blob");
+    assert!(skey_json["blobId"].is_null());
+    assert_eq!(skey_json["events"].as_array().map(Vec::len), Some(1));
+
+    let mut blob_txt_io = MockIo::new();
+    run_cli(
+        &argv(&["attribution", "blob-diagram", "--offline"]),
+        env,
+        &mut blob_txt_io,
+    )?;
+    assert!(
+        blob_txt_io
+            .stdout_str()
+            .contains("detach events reflect detaches performed on this device")
+    );
     Ok(())
 }
 

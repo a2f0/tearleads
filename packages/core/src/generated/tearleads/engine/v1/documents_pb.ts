@@ -1087,7 +1087,7 @@ export const ReadDocumentResponseSchema: GenMessage<ReadDocumentResponse> = /*@_
   messageDesc(file_tearleads_engine_v1_documents, 25);
 
 /**
- * A file by slot and content digest.
+ * A file by the slot that names it and by its content.
  *
  * @generated from message tearleads.engine.v1.DocumentFileRef
  */
@@ -1111,6 +1111,8 @@ export const DocumentFileRefSchema: GenMessage<DocumentFileRef> = /*@__PURE__*/
   messageDesc(file_tearleads_engine_v1_documents, 26);
 
 /**
+ * Asks which of a document's files this device has. No file is read for it.
+ *
  * @generated from message tearleads.engine.v1.CheckDocumentFilesRequest
  */
 export type CheckDocumentFilesRequest = Message<"tearleads.engine.v1.CheckDocumentFilesRequest"> & {
@@ -2008,21 +2010,29 @@ export enum DocumentFileState {
   UNSPECIFIED = 0,
 
   /**
+   * It is here, under `storage_key`.
+   *
    * @generated from enum value: DOCUMENT_FILE_STATE_HELD = 1;
    */
   HELD = 1,
 
   /**
+   * The slot has a file on record, and that is gone.
+   *
    * @generated from enum value: DOCUMENT_FILE_STATE_LOST = 2;
    */
   LOST = 2,
 
   /**
+   * It has not been here yet. The sync downloads it.
+   *
    * @generated from enum value: DOCUMENT_FILE_STATE_NOT_YET_HERE = 3;
    */
   NOT_YET_HERE = 3,
 
   /**
+   * It could not be opened, which says nothing about whether it is lost.
+   *
    * @generated from enum value: DOCUMENT_FILE_STATE_UNREADABLE = 4;
    */
   UNREADABLE = 4,

@@ -128,7 +128,7 @@ pub(super) fn resolve_attribution_target<S: StoragePort + ?Sized>(
     let by_storage_key = list_attachment_projections_by_storage_key(storage, trimmed)?;
     if let Some(proj) = by_storage_key.first() {
         return Ok(AttributionTarget::Blob {
-            blob_id: proj.blob_id.clone().unwrap_or_else(|| trimmed.to_owned()),
+            blob_id: proj.blob_id.clone().unwrap_or_default(),
             local_id: Some(proj.local_id.clone()),
             slot_id: Some(proj.slot_id.clone()),
         });

@@ -68,6 +68,28 @@ export function mapVerifiedAttributionSpan(
   };
 }
 
+function decodeObjectKind(value: string): "container" | "document" {
+  if (value === "container" || value === "document") {
+    return value;
+  }
+  throw new TearleadsCoreError(
+    ErrorCode.INTERNAL,
+    `unknown attribution objectKind '${value}'`,
+  );
+}
+
+function decodeBlobAttributionEventType(
+  value: string,
+): "attachment.bind" | "attachment.detach" {
+  if (value === "attachment.bind" || value === "attachment.detach") {
+    return value;
+  }
+  throw new TearleadsCoreError(
+    ErrorCode.INTERNAL,
+    `unknown blob attribution eventType '${value}'`,
+  );
+}
+
 export function mapVerifiedAccessEventAttribution(
   ev: VerifiedAccessEventAttribution,
 ): EngineVerifiedAccessEventAttribution {
@@ -79,7 +101,7 @@ export function mapVerifiedAccessEventAttribution(
     eventType: ev.eventType,
     manifestHash: ev.manifestHash ?? null,
     objectId: ev.objectId,
-    objectKind: ev.objectKind === "document" ? "document" : "container",
+    objectKind: decodeObjectKind(ev.objectKind),
     organizationId: ev.organizationId,
     previousManifestHash: ev.previousManifestHash ?? null,
     signedAt: ev.signedAt,
@@ -113,10 +135,7 @@ export function mapBlobVerifiedAttributionEvent(
     documentId: ev.documentId,
     documentManifestHash: ev.documentManifestHash,
     eventHash: ev.eventHash,
-    eventType:
-      ev.eventType === "attachment.detach"
-        ? "attachment.detach"
-        : "attachment.bind",
+    eventType: decodeBlobAttributionEventType(ev.eventType),
     localId: ev.localId ?? null,
     previousBindingId: ev.previousBindingId ?? null,
     slotId: ev.slotId,

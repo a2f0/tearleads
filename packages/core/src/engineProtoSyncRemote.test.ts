@@ -20,6 +20,10 @@ import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { openNativeMemoryEngine } from "./native";
 import { createNativeCoreTransport } from "./nativeCore";
 import { createPqcClient } from "./pqcClient";
+import {
+  mapBlobVerifiedAttributionEvent,
+  mapVerifiedAccessEventAttribution,
+} from "./provenance/engineProvenanceMappers";
 import { TearleadsCoreError } from "./rpc";
 
 type FullSyncHost = EngineDomainMethods &
@@ -448,5 +452,39 @@ describe("EngineSliceService/GetSliceSnapshot, EngineSyncService, and EngineRemo
     } finally {
       for (const s of built.secrets) s.fill(0);
     }
+
+    expect(() =>
+      mapVerifiedAccessEventAttribution({
+        $typeName: "tearleads.engine.v1.VerifiedAccessEventAttribution",
+        detailJson: "{}",
+        epoch: 1n,
+        eventHash: "h1",
+        eventId: "e1",
+        eventType: "container.create",
+        objectId: "c1",
+        objectKind: "bogus",
+        organizationId: "o1",
+        signedAt: "2026-04-01T00:00:00Z",
+        signerDeviceId: "d1",
+        signerKeyFingerprint: "fp1",
+        signerUserId: "u1",
+      }),
+    ).toThrow(TearleadsCoreError);
+    expect(() =>
+      mapBlobVerifiedAttributionEvent({
+        $typeName: "tearleads.engine.v1.BlobVerifiedAttributionEvent",
+        binderDeviceId: "d1",
+        binderKeyFingerprint: "fp1",
+        binderSignedAt: "2026-04-01T00:00:00Z",
+        binderUserId: "u1",
+        bindingId: "b1",
+        blobId: "blob1",
+        documentId: "doc1",
+        documentManifestHash: "dmh1",
+        eventHash: "h1",
+        eventType: "attachment.bogus",
+        slotId: "s1",
+      }),
+    ).toThrow(TearleadsCoreError);
   });
 });

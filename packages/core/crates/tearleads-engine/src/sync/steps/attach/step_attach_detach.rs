@@ -159,11 +159,16 @@ impl DetachRemovedSlotsStep {
                         .restore_removed_slot_states(&self.document_id, state.slot_states);
                     return Err(err);
                 }
-                if let Some(rec) = state.pending_detach.take() {
-                    tearleads_client::repos::blob_attribution::record_blob_verified_attribution(
-                        deps.storage,
-                        &[rec],
-                    )?;
+                if let Some(rec) = state.pending_detach.take()
+                    && let Err(err) =
+                        tearleads_client::repos::blob_attribution::record_blob_verified_attribution(
+                            deps.storage,
+                            &[rec],
+                        )
+                {
+                    deps.exec
+                        .restore_removed_slot_states(&self.document_id, state.slot_states);
+                    return Err(err.into());
                 }
                 let (next, write, _) =
                     transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);

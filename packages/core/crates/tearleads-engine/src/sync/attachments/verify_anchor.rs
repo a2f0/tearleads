@@ -201,14 +201,25 @@ fn verify_self_authored_binding_event(
         .get("eventHash")
         .and_then(Value::as_str)
         .ok_or_else(|| SyncError::crypto("adopted bindingEvent missing eventHash"))?;
+    let body_prev_binding_id = body_val
+        .get("previousBindingId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let wire_prev_binding_id = active
+        .previous_binding_id
+        .as_deref()
+        .filter(|s| !s.is_empty());
     let body_matches = body_val.get("eventType").and_then(Value::as_str) == Some("attachment.bind")
         && body_val.get("bindingId").and_then(Value::as_str) == Some(active.binding_id.as_str())
         && body_val.get("blobId").and_then(Value::as_str) == Some(plan.blob_id.as_str())
         && body_val.get("documentId").and_then(Value::as_str) == Some(document_id)
-        && body_val.get("slotId").and_then(Value::as_str) == Some(slot_id);
+        && body_val.get("slotId").and_then(Value::as_str) == Some(slot_id)
+        && body_val.get("documentManifestHash").and_then(Value::as_str)
+            == Some(active.document_manifest_hash.as_str())
+        && body_prev_binding_id == wire_prev_binding_id;
     if !body_matches {
         return Err(SyncError::crypto(
-            "adopted bindingEvent body did not match slot, document, blob, or bindingId",
+            "adopted bindingEvent body did not match slot, document, blob, manifestHash, or bindingId",
         ));
     }
     let body_raw = serde_json::to_string(body_val)

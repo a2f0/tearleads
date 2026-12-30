@@ -138,7 +138,7 @@ build_engine() {
 # proof enforcement into the engine (linking RFC 9162 inclusion/consistency
 # verification, `ed25519-dalek` + SHA-512 C2SP witness quorum checks, and
 # atomic dual-pin CAS + security incident persistence), and to 2,528,000B
-# (#4643) for schema v39 cross-surface blob/container verified provenance
+# (#4643) for schema v40 cross-surface blob/container verified provenance
 # tables, sync persistence hooks, and `ListBlobAttribution`/`ListContainerAttribution`
 # Protobuf RPCs.
 if [ "$MODE" = "app" ] || [ "$MODE" = "all" ]; then

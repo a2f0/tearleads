@@ -29,6 +29,8 @@ export const EXPLORER_BLOB_BROWSER_LABELS = {
   blobBrowserProvenanceActionReplaced: "Replaced",
   blobBrowserProvenanceBoundByPrefix: "Bound by",
   blobBrowserProvenanceHeading: "Verified Provenance",
+  blobBrowserProvenanceHint:
+    "Verified upload, bind, and replacement events, plus detaches performed on this device.",
   blobBrowserProvenanceUploadedByPrefix: "Uploaded by",
   blobBrowserReferenceColumn: "References",
   blobBrowserReferenceCountOne: "reference",
