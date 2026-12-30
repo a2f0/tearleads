@@ -211,11 +211,23 @@ function useEngineCloseAndCleanup(input: {
  */
 export function EngineProvider({ children }: PropsWithChildren) {
   const {
-    createEngineClient,
+    createEngineClient: rawCreateEngineClient,
     deleteEngineDatabase,
     localIdentityNamespace,
     storagePersistence,
+    transparencyTrustManifestJson,
   } = useAppHostConfig();
+  const createEngineClient = useMemo(
+    () =>
+      rawCreateEngineClient && transparencyTrustManifestJson !== undefined
+        ? (options: Parameters<typeof rawCreateEngineClient>[0]) =>
+            rawCreateEngineClient({
+              transparencyTrustManifestJson,
+              ...options,
+            })
+        : rawCreateEngineClient,
+    [rawCreateEngineClient, transparencyTrustManifestJson],
+  );
   const store = useEngineProviderStore();
   const { applyEvent, refs } = store;
 

@@ -15,6 +15,7 @@ export interface CapacitorStorageHostOptionsInput {
   readonly isNativePlatform: boolean;
   readonly platform: string;
   readonly plugin: TearleadsEnginePlugin;
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly useNativeEngine: boolean;
   readonly useNativeKeystore: boolean;
 }
@@ -44,14 +45,22 @@ export function resolveCapacitorStorageHostOptions(
     isNativePlatform,
     platform,
     plugin,
+    transparencyTrustManifestJson,
     useNativeEngine,
     useNativeKeystore,
   } = input;
+  const withManifest = (
+    options: Parameters<typeof createCapacitorWebEngineClient>[0],
+  ) =>
+    transparencyTrustManifestJson !== undefined
+      ? { transparencyTrustManifestJson, ...options }
+      : options;
 
   return {
     createEngineClient: useNativeEngine
-      ? (options) => createCapacitorNativeEngineClient(plugin, options)
-      : createCapacitorWebEngineClient,
+      ? (options) =>
+          createCapacitorNativeEngineClient(plugin, withManifest(options))
+      : (options) => createCapacitorWebEngineClient(withManifest(options)),
     deleteEngineDatabase: useNativeEngine
       ? (options) => deleteCapacitorNativeEngineDatabase(plugin, options)
       : deleteCapacitorWebEngineDatabase,

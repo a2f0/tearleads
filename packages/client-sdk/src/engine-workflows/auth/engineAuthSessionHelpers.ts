@@ -151,10 +151,28 @@ async function waitForEndedSignIns(
   }
 }
 
+function buildAuthSyncStartConfig(input: {
+  readonly apiOrigin: string;
+  readonly deviceId: string;
+  readonly transparencyTrustManifestJson?: string | undefined;
+  readonly userId: string;
+}) {
+  return {
+    apiOrigin: input.apiOrigin,
+    appKind: DOCUMENTS_APP_KIND,
+    deviceId: input.deviceId,
+    ...(input.transparencyTrustManifestJson !== undefined
+      ? { transparencyTrustManifestJson: input.transparencyTrustManifestJson }
+      : {}),
+    userId: input.userId,
+  };
+}
+
 export async function ensureUnauthenticatedEngineSyncActive(
   client: EngineClient,
   apiBaseUrl: string,
   signingFingerprint: string | null,
+  transparencyTrustManifestJson?: string | undefined,
 ): Promise<void> {
   const apiOrigin = resolveCanonicalApiOrigin(apiBaseUrl);
   if (!apiOrigin) {
@@ -169,16 +187,16 @@ export async function ensureUnauthenticatedEngineSyncActive(
       return;
     }
     await client.dispatch({
-      config: {
+      config: buildAuthSyncStartConfig({
         apiOrigin,
-        appKind: DOCUMENTS_APP_KIND,
         deviceId: signingFingerprint
           ? createDocumentSignerDeviceId(signingFingerprint)
           : "pre-auth-device",
+        transparencyTrustManifestJson,
         userId: signingFingerprint
           ? `pre-auth-${signingFingerprint.slice(0, 12)}`
           : "pre-auth-user",
-      },
+      }),
       initialCrawl: false,
       method: "syncStart",
     });
@@ -212,6 +230,7 @@ export async function ensureAuthenticatedEngineSyncSession(
   apiBaseUrl: string | undefined,
   tearleads: Tearleads,
   signal?: AbortSignal | undefined,
+  transparencyTrustManifestJson?: string | undefined,
 ): Promise<void> {
   if (!apiBaseUrl || signal?.aborted) return;
   const apiOrigin = resolveCanonicalApiOrigin(apiBaseUrl);
@@ -264,16 +283,16 @@ export async function ensureAuthenticatedEngineSyncSession(
       const signingFingerprint = tearleads.identity.signingFingerprint;
       const session = { issuedAtMs: Date.now(), token: authToken, userId };
       await client.dispatch({
-        config: {
+        config: buildAuthSyncStartConfig({
           apiOrigin,
-          appKind: DOCUMENTS_APP_KIND,
           deviceId:
             enrolledDeviceId ??
             (signingFingerprint
               ? createDocumentSignerDeviceId(signingFingerprint)
               : "pre-auth-device"),
+          transparencyTrustManifestJson,
           userId,
-        },
+        }),
         initialCrawl: false,
         method: "syncStart",
         // Live sync says so once the network is back.

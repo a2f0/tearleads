@@ -8,6 +8,7 @@ const publicEnvironmentNames = [
   "BUN_PUBLIC_GIT_SHA",
   "BUN_PUBLIC_PACKAGE_VERSIONS",
   "BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING",
+  "BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON",
 ];
 
 // Release diagnostics, selected per tier by scripts/withSentryReleaseEnv.ts from

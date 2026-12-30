@@ -5,7 +5,8 @@ import XCTest
 func makeTestBackgroundSyncProfile(
     signingFingerprint: String = "fp-alice",
     authToken: String = "jwt-secret-token-v1",
-    dbName: String = "/app-identity-fp-alice.db"
+    dbName: String = "/app-identity-fp-alice.db",
+    transparencyTrustManifestJson: String? = nil
 ) -> BackgroundSyncProfile {
     BackgroundSyncProfile(
         apiOrigin: "https://api.example.test",
@@ -19,7 +20,8 @@ func makeTestBackgroundSyncProfile(
         issuedAtMs: 1_700_000_000_000,
         signingFingerprint: signingFingerprint,
         sqliteKey: Data((0..<32).map { UInt8(($0 + 0x10) & 0xFF) }).base64EncodedString(),
-        userId: "user-alice"
+        userId: "user-alice",
+        transparencyTrustManifestJson: transparencyTrustManifestJson
     )
 }
 
@@ -117,6 +119,19 @@ final class BackgroundSyncStoreTests: XCTestCase {
             userId: badKeyProfile.userId
         )
         XCTAssertThrowsError(try store.save(badKeyProfile))
+        XCTAssertThrowsError(
+            try store.save(makeTestBackgroundSyncProfile(transparencyTrustManifestJson: "   "))
+        )
+        let withManifest = makeTestBackgroundSyncProfile(
+            transparencyTrustManifestJson: "{\"version\":1,\"tier\":\"local\"}"
+        )
+        try store.save(withManifest)
+        XCTAssertEqual(try store.load(), withManifest)
+        let reqData = try XCTUnwrap(
+            encodeBackgroundSyncColdStartRequest(profile: withManifest, taskKind: .processing, budgetMs: 30_000)
+        )
+        let reqObj = try XCTUnwrap(JSONSerialization.jsonObject(with: reqData) as? [String: Any])
+        XCTAssertEqual(reqObj["transparencyTrustManifestJson"] as? String, withManifest.transparencyTrustManifestJson)
 
         // Seed a wrapping key, then replace profile.sealed with a symlink:
         // clear() must refuse to delete the symlink target AND still delete the Keychain key.

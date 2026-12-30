@@ -317,6 +317,7 @@ export async function createElectrobunNativeEngineClient(
       },
       nativeSyncTransport: activeSync.transport,
       runtimePeerSeed: options.runtimePeerSeed,
+      transparencyTrustManifestJson: options.transparencyTrustManifestJson,
     },
   );
   return createEngineClient(transport);

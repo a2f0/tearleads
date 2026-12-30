@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { assembleReadyProfileInputs } from "./backgroundSyncBridgeEffects";
 import {
   type BackgroundSyncBridgeEffect,
   type BackgroundSyncBridgeEvent,
@@ -197,5 +198,46 @@ describe("transitionBackgroundSyncBridgeState", () => {
         },
       ],
     );
+  });
+
+  test("assembleReadyProfileInputs includes transparencyTrustManifestJson in publishKey and output", () => {
+    const base = {
+      apiOrigin: "https://api.example.test",
+      authToken: "jwt-1",
+      createLocalKeyring: (() => ({})) as never,
+      credentialsFingerprint: "creds-fp",
+      deviceId: "dev-1",
+      enabled: true,
+      encryptionKeys: [],
+      enrollmentLoaded: true,
+      isAuthenticated: true,
+      localIdentityNamespace: null,
+      organizationId: "org-1",
+      persistence: "opfs-sahpool" as const,
+      runtimeReady: true,
+      signer: {
+        deviceId: "dev-1",
+        keyTag: "key-1",
+        mode: "enrolled" as const,
+      },
+      signingFingerprint: "fp-alice",
+      syncEnabled: true,
+      userId: "user-1",
+    };
+    const withoutManifest = assembleReadyProfileInputs(base);
+    const withV1 = assembleReadyProfileInputs({
+      ...base,
+      transparencyTrustManifestJson: '{"version":1,"tier":"staging"}',
+    });
+    const withV2 = assembleReadyProfileInputs({
+      ...base,
+      transparencyTrustManifestJson: '{"version":1,"tier":"production"}',
+    });
+    expect(withoutManifest?.transparencyTrustManifestJson).toBeUndefined();
+    expect(withV1?.transparencyTrustManifestJson).toBe(
+      '{"version":1,"tier":"staging"}',
+    );
+    expect(withoutManifest?.publishKey).not.toBe(withV1?.publishKey);
+    expect(withV1?.publishKey).not.toBe(withV2?.publishKey);
   });
 });

@@ -49,10 +49,13 @@ if (!elem) throw new Error("Root element not found");
 // VITE_ read stays here because only Vite inlines it. A release aimed at a laptop
 // (10.0.1.10:8085) is caught at build time by the store-release scripts
 // (scripts/release/*Release.sh) and the fastlane server.url guard, not here.
-const { apiBaseUrl, wsUrl } = resolveAppHostRuntimeConfig({
-  apiBaseUrl: import.meta.env.VITE_API_BASE_URL,
-  wsUrl: import.meta.env.VITE_WS_URL,
-});
+const { apiBaseUrl, transparencyTrustManifestJson, wsUrl } =
+  resolveAppHostRuntimeConfig({
+    apiBaseUrl: import.meta.env.VITE_API_BASE_URL,
+    transparencyTrustManifestJson: import.meta.env
+      .VITE_TRANSPARENCY_TRUST_MANIFEST_JSON,
+    wsUrl: import.meta.env.VITE_WS_URL,
+  });
 
 // Error reports follow the user's anonymous-telemetry opt-in, which starts off.
 const telemetryConsent = createTelemetryConsent();
@@ -113,6 +116,9 @@ if (!storageBoot.ok) {
     backgroundSyncController,
     diagnostics,
     telemetryConsent,
+    ...(transparencyTrustManifestJson !== undefined
+      ? { transparencyTrustManifestJson }
+      : {}),
     // Resolved and inlined by vite.config.ts.
     buildInfo: createAppBuildInfo({
       commit: import.meta.env.VITE_GIT_SHA,
@@ -130,6 +136,9 @@ if (!storageBoot.ok) {
       isNativePlatform: Capacitor.isNativePlatform(),
       platform: Capacitor.getPlatform(),
       plugin: TearleadsEngine,
+      ...(transparencyTrustManifestJson !== undefined
+        ? { transparencyTrustManifestJson }
+        : {}),
       useNativeEngine,
       useNativeKeystore,
     }),

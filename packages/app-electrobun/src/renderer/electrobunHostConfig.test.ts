@@ -119,4 +119,41 @@ describe("createElectrobunHostConfig", () => {
       }
     }
   });
+
+  test("forwards transparencyTrustManifestJson onto AppHostConfig and native engine client", async () => {
+    const manifest = '{"version":1,"tier":"staging"}';
+    const { bridge } = createStubBridgeClient();
+    const config = createElectrobunHostConfig({
+      apiBaseUrl: "https://api-staging.tearleads.com",
+      appVersion: undefined,
+      diagnostics: undefined,
+      gitSha: undefined,
+      nativeBridgeClient: bridge,
+      packageVersionsJson: undefined,
+      telemetryConsent: createTelemetryConsent(),
+      transparencyTrustManifestJson: manifest,
+      useNativeKeystore: true,
+      wsUrl: "wss://api-staging.tearleads.com/events",
+    });
+    expect(config.transparencyTrustManifestJson).toBe(manifest);
+    const client = await config.createEngineClient?.({
+      dbName: "desktop-vault",
+      key: "",
+      persistence: "memory",
+      scopeKey: "desktop-scope",
+    });
+    expect(client).toBeDefined();
+    await expect(
+      client?.dispatch({
+        config: {
+          apiOrigin: "https://api-staging.tearleads.com",
+          deviceId: "dev-1",
+          transparencyTrustManifestJson: '{"version":1,"tier":"production"}',
+          userId: "user-1",
+        },
+        method: "syncStart",
+      }),
+    ).rejects.toThrow(/cannot override host-pinned trust manifest/);
+    await client?.close();
+  });
 });

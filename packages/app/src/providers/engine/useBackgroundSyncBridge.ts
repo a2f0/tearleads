@@ -46,6 +46,7 @@ export interface UseBackgroundSyncBridgeInput {
   readonly signingFingerprint: string | null;
   readonly subscribeHostConnection?: SubscribeHostConnectionFn | undefined;
   readonly syncEnabled: boolean;
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly userId: string | null;
 }
 
@@ -112,39 +113,54 @@ function useReadyBackgroundSyncInputs(
     () => resolveCanonicalApiOrigin(input.apiBaseUrl),
     [input.apiBaseUrl],
   );
+  const {
+    authToken,
+    createLocalKeyring,
+    isAuthenticated,
+    localIdentityNamespace,
+    organizationId,
+    persistence,
+    runtimeReady,
+    signingFingerprint,
+    syncEnabled,
+    transparencyTrustManifestJson,
+    userId,
+  } = input;
   return useMemo(
     () =>
       assembleReadyProfileInputs({
         ...meta,
         apiOrigin,
-        authToken: input.authToken,
-        createLocalKeyring: input.createLocalKeyring,
+        authToken,
+        createLocalKeyring,
         enabled: canRun,
         enrollmentLoaded,
-        isAuthenticated: input.isAuthenticated,
-        localIdentityNamespace: input.localIdentityNamespace,
-        organizationId: input.organizationId,
-        persistence: input.persistence,
-        runtimeReady: input.runtimeReady,
-        signingFingerprint: input.signingFingerprint,
-        syncEnabled: input.syncEnabled,
-        userId: input.userId,
+        isAuthenticated,
+        localIdentityNamespace,
+        organizationId,
+        persistence,
+        runtimeReady,
+        signingFingerprint,
+        syncEnabled,
+        transparencyTrustManifestJson,
+        userId,
       }),
     [
       apiOrigin,
+      authToken,
       canRun,
+      createLocalKeyring,
       enrollmentLoaded,
-      input.authToken,
-      input.createLocalKeyring,
-      input.isAuthenticated,
-      input.localIdentityNamespace,
-      input.organizationId,
-      input.persistence,
-      input.runtimeReady,
-      input.signingFingerprint,
-      input.syncEnabled,
-      input.userId,
+      isAuthenticated,
+      localIdentityNamespace,
       meta,
+      organizationId,
+      persistence,
+      runtimeReady,
+      signingFingerprint,
+      syncEnabled,
+      transparencyTrustManifestJson,
+      userId,
     ],
   );
 }

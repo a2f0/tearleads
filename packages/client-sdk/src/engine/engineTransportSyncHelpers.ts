@@ -12,7 +12,60 @@ import {
   type CoLocatedSyncNetworkOptions,
 } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import { isNativeLockPoisonedError } from "../sqlite/engine-worker/loro-lifetime/loroHostLifetime";
-import type { EngineClientCommandResult } from "./engineClientTypes";
+import type {
+  EngineClientCommand,
+  EngineClientCommandResult,
+} from "./engineClientTypes";
+
+/**
+ * Validates an optional host-configured `transparencyTrustManifestJson`
+ * string at transport construction time. Returns `undefined` when omitted, and
+ * fails closed if a non-undefined value is empty/whitespace.
+ */
+export function normalizeHostTransparencyTrustManifest(
+  raw: string | undefined,
+): string | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    throw new Error(
+      "Host transparencyTrustManifestJson must be a non-empty JSON string.",
+    );
+  }
+  return trimmed;
+}
+
+/**
+ * Pins a host-configured `transparencyTrustManifestJson` onto every outbound
+ * `syncStart` command. Fails closed if a caller attempts to override the
+ * host-pinned manifest with a different or empty value.
+ */
+export function applyHostTransparencyTrustManifest(
+  command: EngineClientCommand,
+  hostManifestJson: string | undefined,
+): EngineClientCommand {
+  if (command.method !== "syncStart" || hostManifestJson === undefined) {
+    return command;
+  }
+  const explicit = command.config.transparencyTrustManifestJson;
+  if (explicit !== undefined && explicit.trim() !== hostManifestJson) {
+    throw new Error(
+      "syncStart transparencyTrustManifestJson cannot override host-pinned trust manifest.",
+    );
+  }
+  if (explicit === hostManifestJson) {
+    return command;
+  }
+  return {
+    ...command,
+    config: {
+      ...command.config,
+      transparencyTrustManifestJson: hostManifestJson,
+    },
+  };
+}
 
 export interface EngineInvalidationBatcher {
   pendingSlices: Set<string> | null;

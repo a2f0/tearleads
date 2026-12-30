@@ -27,6 +27,7 @@ export interface ElectrobunHostConfigInput {
   readonly packageVersionsJson: string | undefined;
   readonly showTestSystemWarning?: boolean | undefined;
   readonly telemetryConsent: TelemetryConsent;
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly useNativeKeystore: boolean;
   readonly wsUrl: string;
 }
@@ -63,7 +64,15 @@ export function createElectrobunHostConfig(
     createFileSaver: () => createElectrobunFileSaver(input.nativeBridgeClient),
     clearNativeCache: () => input.nativeBridgeClient.wipeStorage(),
     createEngineClient: (options: CreateEngineClientOptions) =>
-      createElectrobunNativeEngineClient(input.nativeBridgeClient, options),
+      createElectrobunNativeEngineClient(input.nativeBridgeClient, {
+        ...(input.transparencyTrustManifestJson !== undefined
+          ? {
+              transparencyTrustManifestJson:
+                input.transparencyTrustManifestJson,
+            }
+          : {}),
+        ...options,
+      }),
     deleteEngineDatabase: (options: DeleteEngineDatabaseOptions) =>
       deleteElectrobunNativeEngineDatabase(input.nativeBridgeClient, options),
     engineIdentityKeys: createElectrobunNativeEngineIdentityKeys(
@@ -94,6 +103,9 @@ export function createElectrobunHostConfig(
     // detection (which WKWebView omits on the main thread).
     storagePersistence: PERSISTENT_STORAGE_POLICY,
     telemetryConsent: input.telemetryConsent,
+    ...(input.transparencyTrustManifestJson !== undefined
+      ? { transparencyTrustManifestJson: input.transparencyTrustManifestJson }
+      : {}),
     wsUrl: input.wsUrl,
   });
 }

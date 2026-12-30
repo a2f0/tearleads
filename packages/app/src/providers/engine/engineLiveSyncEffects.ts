@@ -98,22 +98,20 @@ async function runStartEffect(
       // The network may have gone while this start waited for its turn.
       const now = currentTarget(refs);
       online = now?.online === true && !now.suspended;
+      const { apiOrigin, appKind, authToken, deviceId, userId } = effect.target;
+      const manifest = effect.target.transparencyTrustManifestJson;
       await client.dispatch({
         config: {
-          apiOrigin: effect.target.apiOrigin,
-          appKind: effect.target.appKind,
-          deviceId: effect.target.deviceId,
-          userId: effect.target.userId,
+          apiOrigin,
+          appKind,
+          deviceId,
+          ...(manifest ? { transparencyTrustManifestJson: manifest } : {}),
+          userId,
         },
         initialCrawl: false,
         method: "syncStart",
-        // Said also if it is online: a read may have started this sync without a network.
         online,
-        session: {
-          issuedAtMs: Date.now(),
-          token: effect.target.authToken,
-          userId: effect.target.userId,
-        },
+        session: { issuedAtMs: Date.now(), token: authToken, userId },
       });
       return true;
     });

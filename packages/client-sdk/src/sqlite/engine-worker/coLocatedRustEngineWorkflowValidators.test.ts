@@ -186,4 +186,45 @@ describe("validateLifecycleOrSyncPayload syncInstallCredentials open root identi
       ).toBe(false);
     }
   });
+
+  test("validates optional non-empty transparencyTrustManifestJson on syncStart", () => {
+    const baseConfig = {
+      apiOrigin: "https://api.example.test",
+      appKind: "documents",
+      deviceId: "dev-1",
+      userId: "user-1",
+    };
+    expect(
+      validateLifecycleOrSyncPayload(
+        { config: baseConfig, method: "syncStart" },
+        "syncStart",
+      ),
+    ).toBe(true);
+    expect(
+      validateLifecycleOrSyncPayload(
+        {
+          config: {
+            ...baseConfig,
+            transparencyTrustManifestJson: '{"version":1,"tier":"local"}',
+          },
+          method: "syncStart",
+        },
+        "syncStart",
+      ),
+    ).toBe(true);
+    for (const invalid of ["", null, 42, { version: 1 }]) {
+      expect(
+        validateLifecycleOrSyncPayload(
+          {
+            config: {
+              ...baseConfig,
+              transparencyTrustManifestJson: invalid,
+            },
+            method: "syncStart",
+          },
+          "syncStart",
+        ),
+      ).toBe(false);
+    }
+  });
 });

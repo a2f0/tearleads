@@ -148,12 +148,7 @@ export class CoLocatedRustSyncEffectRunner {
     config: ActiveRustSyncConfigKey,
     sessionToken: string | null,
   ): void {
-    this.activeSyncConfig = {
-      apiOrigin: config.apiOrigin,
-      appKind: config.appKind,
-      deviceId: config.deviceId,
-      userId: config.userId,
-    };
+    this.activeSyncConfig = { ...config };
     this.activeSessionToken = sessionToken;
   }
 
@@ -167,13 +162,15 @@ export class CoLocatedRustSyncEffectRunner {
   }
 
   matchesActiveSyncConfig(config: ActiveRustSyncConfigKey): boolean {
-    const current = this.activeSyncConfig;
+    const c = this.activeSyncConfig;
     return (
-      current !== null &&
-      current.apiOrigin === config.apiOrigin &&
-      current.appKind === config.appKind &&
-      current.deviceId === config.deviceId &&
-      current.userId === config.userId
+      c !== null &&
+      c.apiOrigin === config.apiOrigin &&
+      c.appKind === config.appKind &&
+      c.deviceId === config.deviceId &&
+      c.transparencyTrustManifestJson ===
+        config.transparencyTrustManifestJson &&
+      c.userId === config.userId
     );
   }
 

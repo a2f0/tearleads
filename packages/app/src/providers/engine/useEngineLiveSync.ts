@@ -48,6 +48,7 @@ export interface UseEngineLiveSyncInput {
   readonly startRetryBaseDelayMs?: number | undefined;
   readonly subscribeHostConnection?: SubscribeHostConnectionFn | undefined;
   readonly syncEnabled: boolean;
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly userId: string | null;
 }
 
@@ -120,36 +121,47 @@ function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
     () => resolveCanonicalApiOrigin(input.apiBaseUrl),
     [input.apiBaseUrl],
   );
+  const {
+    authToken,
+    enabled,
+    engineClient,
+    isAuthenticated,
+    online,
+    syncEnabled,
+    transparencyTrustManifestJson,
+  } = input;
   const target = useMemo(
     () =>
       enrollmentCheckEnabled && !enrollmentLoaded
         ? null
         : buildLiveSyncTarget({
             apiOrigin,
-            authToken: input.authToken,
+            authToken,
             credentialsFingerprint,
             deviceId,
-            enabled: input.enabled,
-            engineClient: input.engineClient,
-            isAuthenticated: input.isAuthenticated,
-            online: input.online,
+            enabled,
+            engineClient,
+            isAuthenticated,
+            online,
             organizationId,
-            syncEnabled: input.syncEnabled,
+            syncEnabled,
+            transparencyTrustManifestJson,
             userId,
           }),
     [
       apiOrigin,
+      authToken,
       credentialsFingerprint,
       deviceId,
+      enabled,
+      engineClient,
       enrollmentCheckEnabled,
       enrollmentLoaded,
-      input.authToken,
-      input.enabled,
-      input.engineClient,
-      input.isAuthenticated,
-      input.online,
-      input.syncEnabled,
+      isAuthenticated,
+      online,
       organizationId,
+      syncEnabled,
+      transparencyTrustManifestJson,
       userId,
     ],
   );

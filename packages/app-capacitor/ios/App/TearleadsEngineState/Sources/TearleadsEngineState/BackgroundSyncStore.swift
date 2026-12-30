@@ -14,7 +14,38 @@ struct BackgroundSyncProfile: Codable, Equatable {
     var issuedAtMs: UInt64
     let signingFingerprint: String
     let sqliteKey: String
+    let transparencyTrustManifestJson: String?
     let userId: String
+
+    init(
+        apiOrigin: String,
+        appKind: String,
+        authToken: String,
+        blobKeyBase64: String,
+        blobNamespace: String,
+        credentialsProtoBase64: String,
+        dbName: String,
+        deviceId: String,
+        issuedAtMs: UInt64,
+        signingFingerprint: String,
+        sqliteKey: String,
+        userId: String,
+        transparencyTrustManifestJson: String? = nil
+    ) {
+        self.apiOrigin = apiOrigin
+        self.appKind = appKind
+        self.authToken = authToken
+        self.blobKeyBase64 = blobKeyBase64
+        self.blobNamespace = blobNamespace
+        self.credentialsProtoBase64 = credentialsProtoBase64
+        self.dbName = dbName
+        self.deviceId = deviceId
+        self.issuedAtMs = issuedAtMs
+        self.signingFingerprint = signingFingerprint
+        self.sqliteKey = sqliteKey
+        self.transparencyTrustManifestJson = transparencyTrustManifestJson
+        self.userId = userId
+    }
 
     func validate() throws {
         let required: [(String, String)] = [
@@ -36,6 +67,12 @@ struct BackgroundSyncProfile: Codable, Equatable {
                     "Background sync profile missing non-empty '\(name)'."
                 )
             }
+        }
+        if let manifest = transparencyTrustManifestJson,
+           manifest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw TearleadsEngineStorageError.validation(
+                "Background sync profile transparencyTrustManifestJson must be non-empty when set."
+            )
         }
         _ = try deriveNativeSqliteKey(sqliteKey)
         _ = try deriveNativeSqliteKey(blobKeyBase64)
