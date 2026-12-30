@@ -371,21 +371,23 @@ fn fetch_and_submit_document_purge_http_helpers_validate_paths_and_round_trip() 
 
     // Invalid path segment / non-hex checkpoint hash MUST fail before HTTP.
     assert!(matches!(
-        fetch_document_purge_proof(&mut client, "../evil", None),
+        fetch_document_purge_proof(&mut db, &mut client, "../evil", None),
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(
-        fetch_document_purge_proof(&mut client, "doc-p", Some("not-hex")),
+        fetch_document_purge_proof(&mut db, &mut client, "doc-p", Some("not-hex")),
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(
-        submit_document_purge(&mut client, "doc/p", &json!({})),
+        submit_document_purge(&mut db, &mut client, "doc/p", &json!({})),
         Err(SyncError::Protocol(_))
     ));
 
-    let fetched = fetch_document_purge_proof(&mut client, "doc-p", Some(&cp_hash)).unwrap();
+    let fetched =
+        fetch_document_purge_proof(&mut db, &mut client, "doc-p", Some(&cp_hash)).unwrap();
     assert_eq!(fetched["documentId"], "doc-p");
-    let submitted = submit_document_purge(&mut client, "doc-p", &json!({ "purge": true })).unwrap();
+    let submitted =
+        submit_document_purge(&mut db, &mut client, "doc-p", &json!({ "purge": true })).unwrap();
     let committed = verify_and_commit_document_purge_proof(
         &mut db,
         &submitted,

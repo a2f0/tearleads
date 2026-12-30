@@ -9,13 +9,13 @@ use super::c2sp::validate_c2sp_origin;
 use super::checkpoint::SignedTransparencyCheckpoint;
 use super::checkpoint_parse::parse_signed_transparency_checkpoint_value;
 use super::frame::digest_from_hex;
-use super::json_read::{
-    expect_exact_object, read_hash, read_non_negative_u64, read_nullable_hash, read_string,
-};
-use super::leaf::MAX_TRANSPARENCY_SAFE_INT;
+use super::json_read::{expect_exact_object, read_hash, read_non_negative_u64, read_string};
+use super::leaf::{MAX_TRANSPARENCY_SAFE_INT, TransparencyLeaf, TransparencyLeafKind};
+use super::leaf_parse::parse_transparency_leaf;
 use super::leaf_validate::safe_u64_to_f64;
 use super::{MAX_CONSISTENCY_PROOF_LEN, MAX_INCLUSION_PATH_LEN};
 use crate::canonical::{CanonicalJson, CanonicalObject, parse_canonical_json_within};
+use crate::encode_lower_hex;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_VALUES;
 use crate::keying::{Draft, KeyingResult, KeyingVerificationCode, canonical_text, refuse};
 
@@ -43,14 +43,10 @@ const BUNDLE_KEYS: [&str; 7] = [
     "witnessConsistencyProof",
     "witnessedCheckpoint",
 ];
+const MAX_CANONICAL_LEAF_JSON_BYTES: usize = 4_096;
 const INCLUSION_REQUIRED_KEYS: [&str; 3] = ["auditPath", "leafHash", "leafIndex"];
-const INCLUSION_ALLOWED_KEYS: [&str; 5] = [
-    "auditPath",
-    "leafHash",
-    "leafIndex",
-    "lineageHash",
-    "prevHash",
-];
+const INCLUSION_ALLOWED_KEYS: [&str; 4] =
+    ["auditPath", "canonicalLeafJson", "leafHash", "leafIndex"];
 const KNOWN_ENTRY_KEYS: [&str; 2] = ["seenTreeSize", "witnessedTreeSize"];
 
 /// Per-`logId` known checkpoint sizes sent by clients in `knownCheckpoints`.
@@ -177,13 +173,34 @@ pub struct TransparencyInclusionProofEntry {
     pub leaf_index: u64,
     /// Ordered audit path sibling hashes (64-character lowercase hex, `<= 64`).
     pub audit_path: Vec<String>,
-    /// Optional 64-character lowercase hex lineage digest (`bundleHash`,
-    /// `eventHash`, `manifestHash`, etc.) allowing cold clients to match
-    /// `prev_hash` hints without extra round-trips.
-    pub lineage_hash: Option<String>,
-    /// Optional predecessor lineage digest hint (`Some(None)` = explicit JSON
-    /// `null`, `Some(Some(hash))` = 64-hex string, `None` = field omitted).
-    pub prev_hash: Option<Option<String>>,
+    /// Optional canonical UTF-8 JSON preimage of the logged `v1` leaf payload.
+    /// Callers MUST verify hash binding via [`Self::verified_leaf`] before
+    /// reading any field.
+    pub canonical_leaf_json: Option<String>,
+}
+
+impl TransparencyInclusionProofEntry {
+    /// Parses `canonical_leaf_json` (if present), validates all leaf invariants,
+    /// and verifies `RFC6962LeafHash(canonical_frame(leaf)) == self.leaf_hash`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `hash_mismatch` if the preimage does not hash to `leaf_hash`,
+    /// or `invalid_shape`/`invalid_domain`/`object_mismatch` if malformed.
+    pub fn verified_leaf(&self) -> KeyingResult<Option<TransparencyLeaf>> {
+        let Some(raw) = &self.canonical_leaf_json else {
+            return Ok(None);
+        };
+        let leaf = parse_transparency_leaf(raw)?;
+        let recomputed = encode_lower_hex(&leaf.leaf_hash()?);
+        if recomputed != self.leaf_hash {
+            return refuse(
+                KeyingVerificationCode::HashMismatch,
+                "transparency inclusion canonicalLeafJson hash does not match leafHash",
+            );
+        }
+        Ok(Some(leaf))
+    }
 }
 
 /// Per-`logId` proof bundle inside a unified multi-log Gate 3
@@ -216,22 +233,31 @@ pub struct TransparencyProofEnvelope {
 }
 
 impl TransparencyProofEnvelope {
-    /// Looks up a cold-client `prevHash` hint for `lineage_hash` across all
-    /// inline inclusion entries. Returns `Some(Some(prev))` when a matching
-    /// entry carries a non-null `prevHash`, `Some(None)` when it carries
-    /// explicit `null`, and `None` if no matching entry carries a `prevHash` hint.
-    #[must_use]
-    pub fn prev_hash_hint_for_lineage(&self, lineage_hash: &str) -> Option<Option<&str>> {
+    /// Resolves `prev_hash` from a preimage-verified inline inclusion leaf
+    /// whose `kind()` equals `expected_kind` and `commitment_hash()` equals
+    /// `commitment_hash`. Fails closed if any `canonicalLeafJson` disagrees
+    /// with its `leafHash`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `hash_mismatch` or shape error when a carried
+    /// `canonicalLeafJson` fails preimage verification.
+    pub fn verified_prev_hash_for_commitment(
+        &self,
+        expected_kind: TransparencyLeafKind,
+        commitment_hash: &str,
+    ) -> KeyingResult<Option<Option<String>>> {
         for bundle in &self.logs {
             for entry in &bundle.inclusions {
-                if entry.lineage_hash.as_deref() == Some(lineage_hash)
-                    && let Some(prev) = &entry.prev_hash
+                if let Some(leaf) = entry.verified_leaf()?
+                    && leaf.kind() == expected_kind
+                    && leaf.commitment_hash() == commitment_hash
                 {
-                    return Some(prev.as_deref());
+                    return Ok(Some(leaf.prev_hash().map(str::to_owned)));
                 }
             }
         }
-        None
+        Ok(None)
     }
 }
 
@@ -294,13 +320,15 @@ fn parse_inclusion_entry(
             format!("{INCLUSION_LABEL} contains missing or unknown keys"),
         );
     }
-    let lineage_hash = if rec.get("lineageHash").is_some() {
-        Some(read_hash(rec, "lineageHash", INCLUSION_LABEL)?)
-    } else {
-        None
-    };
-    let prev_hash = if rec.get("prevHash").is_some() {
-        Some(read_nullable_hash(rec, "prevHash", INCLUSION_LABEL)?)
+    let canonical_leaf_json = if rec.get("canonicalLeafJson").is_some() {
+        let raw = read_string(rec, "canonicalLeafJson", INCLUSION_LABEL)?;
+        if raw.len() > MAX_CANONICAL_LEAF_JSON_BYTES {
+            return refuse(
+                KeyingVerificationCode::InvalidShape,
+                "transparency inclusion canonicalLeafJson exceeds maximum length",
+            );
+        }
+        Some(raw)
     } else {
         None
     };
@@ -308,8 +336,7 @@ fn parse_inclusion_entry(
         leaf_hash: read_hash(rec, "leafHash", INCLUSION_LABEL)?,
         leaf_index: read_non_negative_u64(rec, "leafIndex", INCLUSION_LABEL)?,
         audit_path: read_hex_hash_array(rec, "auditPath", MAX_INCLUSION_PATH_LEN, INCLUSION_LABEL)?,
-        lineage_hash,
-        prev_hash,
+        canonical_leaf_json,
     })
 }
 

@@ -373,21 +373,9 @@ impl WasmSyncDriverState {
             .collect()
     }
 
-    /// Drops an in-flight remote workflow so its late response is ignored.
-    pub(crate) fn drop_remote_workflow(&mut self, workflow_id: u64) -> bool {
-        let before = self.http_ops.len();
-        self.http_ops.retain(|flight| {
-            !matches!(flight.op.inner(), PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
-        });
-        self.http_ops.len() < before
-    }
-
-    /// Drops an in-flight remote workflow and strips any unsent `SendHttp` effects for it.
-    pub(crate) fn drop_remote_workflow_removing_effects(
-        &mut self,
-        workflow_id: u64,
-        effects: &mut Vec<HostEffect>,
-    ) -> bool {
+    /// Drops an in-flight remote workflow so its late response is ignored,
+    /// returning the dropped HTTP request IDs.
+    pub(crate) fn drop_remote_workflow_ids(&mut self, workflow_id: u64) -> Vec<u64> {
         let mut dropped_ids = Vec::new();
         self.http_ops.retain(|flight| {
             let drop = matches!(flight.op.inner(), PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id);
@@ -396,12 +384,23 @@ impl WasmSyncDriverState {
             }
             !drop
         });
+        dropped_ids
+    }
+
+    /// Drops an in-flight remote workflow and strips any unsent `SendHttp`
+    /// effects for it, returning the dropped HTTP request IDs.
+    pub(crate) fn drop_remote_workflow_removing_effects_ids(
+        &mut self,
+        workflow_id: u64,
+        effects: &mut Vec<HostEffect>,
+    ) -> Vec<u64> {
+        let dropped_ids = self.drop_remote_workflow_ids(workflow_id);
         if !dropped_ids.is_empty() {
             effects.retain(|e| {
                 !matches!(e, HostEffect::SendHttp { request_id, .. } if dropped_ids.contains(request_id))
             });
         }
-        !dropped_ids.is_empty()
+        dropped_ids
     }
 
     /// Consumes the matching in-flight HTTP operation.

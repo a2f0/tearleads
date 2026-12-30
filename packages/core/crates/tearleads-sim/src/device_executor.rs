@@ -118,13 +118,13 @@ impl SimLaneExecutor {
             match push_out {
                 DocumentPushOutcome::Synced { response, .. } => return Ok(Some(*response)),
                 DocumentPushOutcome::NothingQueued => {
-                    return Ok(Some(pull_document_page(client, frontier)?));
+                    return Ok(Some(pull_document_page(storage, client, frontier)?));
                 }
                 DocumentPushOutcome::RekeyedForRetry { settlement, .. } => {
                     self.rekey_retries_run = self.rekey_retries_run.saturating_add(1);
                     rekey_passes = settlement.next_rekey_only_pass_count;
                     if !settlement.should_rearm {
-                        return Ok(Some(pull_document_page(client, frontier)?));
+                        return Ok(Some(pull_document_page(storage, client, frontier)?));
                     }
                 }
                 DocumentPushOutcome::PeerRefusal {
@@ -143,7 +143,7 @@ impl SimLaneExecutor {
                     )? {
                         self.peer_rebases_run = self.peer_rebases_run.saturating_add(1);
                     } else {
-                        return Ok(Some(pull_document_page(client, frontier)?));
+                        return Ok(Some(pull_document_page(storage, client, frontier)?));
                     }
                 }
                 DocumentPushOutcome::AuthoritativeNotFound => return Ok(None),
@@ -337,6 +337,7 @@ where
 
         if let Some(states) = self.removed_slot_states.get_mut(document_id) {
             let _rep = reconcile_removed_attachment_slots(
+                storage,
                 client,
                 rng,
                 document_id,

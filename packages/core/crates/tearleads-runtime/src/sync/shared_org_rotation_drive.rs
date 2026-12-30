@@ -133,7 +133,7 @@ impl WasmSyncRuntime {
                 .clear_lane_failure(&shared_rotation_lane_key(org_id));
         }
         if let Some(workflow_id) = fx.drop_workflow_id
-            && self.driver.drop_remote_workflow(workflow_id)
+            && self.drop_remote_workflow(workflow_id)
         {
             self.dropped_http_pump = crate::sync::sync_background::DroppedHttpPump::Needed;
         }

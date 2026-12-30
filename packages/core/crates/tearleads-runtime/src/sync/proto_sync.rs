@@ -49,7 +49,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             .to_owned();
         let user_id = require_non_empty(&request.user_id, "userId")?.to_owned();
         let device_id = require_non_empty(&request.device_id, "deviceId")?.to_owned();
-        let manifest = crate::sync::sync_transparency::parse_opt_transparency_manifest(
+        let manifest = crate::transparency::sync_transparency::parse_opt_transparency_manifest(
             request.transparency_trust_manifest_json.as_deref(),
         )
         .map_err(EngineProtoError::from_cmd_err)?;

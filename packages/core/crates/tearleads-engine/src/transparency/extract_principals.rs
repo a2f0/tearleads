@@ -2,13 +2,14 @@
 
 use serde_json::Value;
 use tearleads_core::transparency::{
-    TransparencyLeaf, TransparencyProofEnvelope, UserDeviceStateHeadLeaf,
+    TransparencyLeaf, TransparencyLeafKind, TransparencyManifestObjectKind,
+    TransparencyProofEnvelope, UserDeviceStateHeadLeaf,
 };
 
 use super::extract::{
-    ExtractedObligation, opt_str, push_device_state_leaf_from_state, push_policy_evidence_leaves,
-    push_principal_policy_leaf, push_root_identity_pop_leaf, req_str, req_u64, resolve_prev_hash,
-    shape_refusal,
+    CompactLeafObligation, ExtractedObligation, opt_str, push_device_state_leaf_from_state,
+    push_policy_evidence_leaves, push_principal_policy_leaf, push_root_identity_pop_leaf, req_str,
+    req_u64, resolve_prev_hash, shape_refusal,
 };
 use super::route::{TransparencyRouteKind, path_segment};
 use super::types::TransparencyLogScope;
@@ -30,19 +31,35 @@ fn push_full_principal_state_or_lineage(
     if let Some(org_id) = org_id {
         push_principal_policy_leaf(out, org_id, state, envelope)
     } else {
-        out.push_lineage_hash(req_str(state, "stateHash")?.to_owned());
+        out.push_compact(CompactLeafObligation {
+            leaf_kind: TransparencyLeafKind::PrincipalPolicyHead,
+            object_kind: None,
+            object_id: Some(req_str(state, "principalId")?.to_owned()),
+            organization_id: None,
+            lineage_hash: req_str(state, "stateHash")?.to_owned(),
+        });
         Ok(())
     }
 }
 
-fn push_container_mutation_hashes(out: &mut ExtractedObligation, policy_result: &Value) {
+fn push_container_mutation_hashes(
+    out: &mut ExtractedObligation,
+    org_id: &str,
+    policy_result: &Value,
+) {
     if let Some(muts) = policy_result
         .get("containerMutations")
         .and_then(Value::as_array)
     {
         for m in muts {
             if let Some(hash) = opt_str(m, "manifestHash") {
-                out.push_lineage_hash(hash.to_owned());
+                out.push_compact(CompactLeafObligation {
+                    leaf_kind: TransparencyLeafKind::AccessManifestHead,
+                    object_kind: Some(TransparencyManifestObjectKind::Container),
+                    object_id: opt_str(m, "containerId").map(str::to_owned),
+                    organization_id: Some(org_id.to_owned()),
+                    lineage_hash: hash.to_owned(),
+                });
             }
         }
     }
@@ -102,7 +119,13 @@ fn extract_auth_route(
             {
                 push_device_state_leaf_from_state(out, state, state_hash)?;
             } else {
-                out.push_lineage_hash(state_hash.to_owned());
+                out.push_compact(CompactLeafObligation {
+                    leaf_kind: TransparencyLeafKind::UserDeviceStateHead,
+                    object_kind: None,
+                    object_id: opt_str(head, "userId").map(str::to_owned),
+                    organization_id: None,
+                    lineage_hash: state_hash.to_owned(),
+                });
                 out.required_scopes.push(TransparencyLogScope::Global);
             }
         }
@@ -113,7 +136,13 @@ fn extract_auth_route(
             let state_hash = req_str(head, "stateHash")?;
             let version = req_u64(head, "version")?;
             if let Some(keyring) = resp_body.get("sealedUserKeyring").filter(|v| v.is_object()) {
-                let prev_hash = resolve_prev_hash(None, version == 1, state_hash, envelope)?;
+                let prev_hash = resolve_prev_hash(
+                    TransparencyLeafKind::UserDeviceStateHead,
+                    None,
+                    version == 1,
+                    state_hash,
+                    envelope,
+                )?;
                 let _ = out.push_leaf(TransparencyLeaf::UserDeviceStateHead(
                     UserDeviceStateHeadLeaf {
                         user_id: req_str(head, "userId")?.to_owned(),
@@ -129,7 +158,13 @@ fn extract_auth_route(
                     },
                 ))?;
             } else {
-                out.push_lineage_hash(state_hash.to_owned());
+                out.push_compact(CompactLeafObligation {
+                    leaf_kind: TransparencyLeafKind::UserDeviceStateHead,
+                    object_kind: None,
+                    object_id: opt_str(head, "userId").map(str::to_owned),
+                    organization_id: None,
+                    lineage_hash: state_hash.to_owned(),
+                });
                 out.required_scopes.push(TransparencyLogScope::Global);
             }
         }
@@ -154,7 +189,13 @@ fn extract_principal_or_org_route(
                 if opt_str(head, "principalType") == Some("organization") {
                     push_principal_policy_leaf(out, req_str(head, "principalId")?, head, envelope)?;
                 } else {
-                    out.push_lineage_hash(req_str(head, "stateHash")?.to_owned());
+                    out.push_compact(CompactLeafObligation {
+                        leaf_kind: TransparencyLeafKind::PrincipalPolicyHead,
+                        object_kind: None,
+                        object_id: opt_str(head, "principalId").map(str::to_owned),
+                        organization_id: None,
+                        lineage_hash: req_str(head, "stateHash")?.to_owned(),
+                    });
                 }
             } else {
                 extract_policy_states(out, resp_body, envelope)?;
@@ -164,7 +205,20 @@ fn extract_principal_or_org_route(
             extract_policy_states(out, resp_body, envelope)?;
         }
         TransparencyRouteKind::PrincipalMemberEnvelopes => {
-            out.push_lineage_hash(req_str(resp_body, "stateHash")?.to_owned());
+            let ptype = path_segment(path_and_query, 1);
+            let pid = path_segment(path_and_query, 2).map(str::to_owned);
+            let org_id = if ptype == Some("organization") {
+                pid.clone()
+            } else {
+                None
+            };
+            out.push_compact(CompactLeafObligation {
+                leaf_kind: TransparencyLeafKind::PrincipalPolicyHead,
+                object_kind: None,
+                object_id: pid,
+                organization_id: org_id,
+                lineage_hash: req_str(resp_body, "stateHash")?.to_owned(),
+            });
         }
         TransparencyRouteKind::OrgPolicyHistory => {
             let org_id = req_str(resp_body, "organizationId")?;
@@ -180,7 +234,7 @@ fn extract_principal_or_org_route(
                     if let Some(head) = pol.get("head") {
                         push_principal_policy_leaf(out, org_id, head, envelope)?;
                     }
-                    push_container_mutation_hashes(out, pol);
+                    push_container_mutation_hashes(out, org_id, pol);
                 }
             }
         }
@@ -194,14 +248,14 @@ fn extract_principal_or_org_route(
                 if let Some(head) = pol.get("head") {
                     push_principal_policy_leaf(out, org_id, head, envelope)?;
                 }
-                push_container_mutation_hashes(out, pol);
+                push_container_mutation_hashes(out, org_id, pol);
             }
             if let Some(cur) = resp_body
                 .get("group")
                 .and_then(|g| g.get("currentState"))
                 .filter(|v| v.is_object())
             {
-                out.push_lineage_hash(req_str(cur, "stateHash")?.to_owned());
+                push_principal_policy_leaf(out, org_id, cur, envelope)?;
             }
         }
         TransparencyRouteKind::OrgGroupDelete => {
@@ -213,7 +267,7 @@ fn extract_principal_or_org_route(
                 if let Some(head) = pol.get("head") {
                     push_principal_policy_leaf(out, org_id, head, envelope)?;
                 }
-                push_container_mutation_hashes(out, pol);
+                push_container_mutation_hashes(out, org_id, pol);
             }
         }
         _ => {}

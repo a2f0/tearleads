@@ -29,7 +29,6 @@ pub(crate) mod sync_state;
 pub(crate) mod sync_step_lanes;
 pub(crate) mod sync_step_setup;
 pub(crate) mod sync_stored_device;
-pub(crate) mod sync_transparency;
 pub(crate) mod sync_workflow_codec;
 #[cfg(test)]
 pub(crate) mod tests_download_history;
@@ -51,8 +50,6 @@ pub(crate) mod tests_owed_reads;
 pub(crate) mod tests_proto_sync_remote;
 #[cfg(test)]
 pub(crate) mod tests_proto_sync_unwrap;
-#[cfg(test)]
-pub(crate) mod tests_proto_transparency;
 #[cfg(test)]
 pub(crate) mod tests_sync;
 #[cfg(test)]

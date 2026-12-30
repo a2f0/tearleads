@@ -96,7 +96,7 @@ where
             &target_hash,
             pull_cursor.as_deref(),
         );
-        let response = pull_document_page(sync_client, &frontier)?;
+        let response = pull_document_page(storage, sync_client, &frontier)?;
         if response.commit_lsn_tracked && response.commit_lsn.is_some() {
             last_commit_lsn.clone_from(&response.commit_lsn);
         }

@@ -1,7 +1,7 @@
 //! Resumable overflow `/proofs/inclusion` and concurrent-pin `/proofs/consistency`
 //! bridge reconciliation state machine backing [`super::wire`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -19,12 +19,12 @@ use super::incidents::{ViolationEvidenceAuth, record_security_violation};
 use super::route::{build_consistency_proof_path, build_inclusion_proof_path};
 use super::types::{
     CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
-    TransparencyEnforcementOutcome,
+    TransparencyEnforcementOutcome, VerifiedTransparencyEnforcement,
 };
 use super::wire::{TransparencyInFlight, WireVerifyMeta, WireVerifyStep};
 use super::wire_verify::{
-    accept_historical_consistent_prefix, apply_reconciled_proofs, build_followup_get,
-    read_str_array, verify_overflow_inclusion_json,
+    accept_dominated_logs_and_prune, apply_reconciled_proofs, build_followup_get,
+    merge_verified_enforcement, read_str_array, verify_overflow_inclusion_json,
 };
 use crate::sync::SyncError;
 use crate::sync::error::{classify_http_error, parse_json_response_body};
@@ -58,6 +58,7 @@ pub(super) struct ReconcileContext {
     pub(super) inline_leaves: Vec<TransparencyLeaf>,
     pub(super) required_log_ids: Vec<String>,
     pub(super) overflow_coords: BTreeMap<String, TransparencyProofCoords>,
+    pub(super) dominated_verified: Option<VerifiedTransparencyEnforcement>,
     pub(super) concurrency_retries: u8,
 }
 
@@ -68,7 +69,7 @@ struct BridgeFollowupState {
     reconciled_seen: BTreeMap<String, Vec<String>>,
     reconciled_wit: BTreeMap<String, Vec<String>>,
     fresh_captured: CapturedTransparencyPins,
-    all_dominated: bool,
+    dominated_log_ids: BTreeSet<String>,
 }
 
 #[derive(Debug)]
@@ -159,8 +160,21 @@ impl TransparencyFollowupMachine {
                         machine: Box::new(self),
                     });
                 }
-                if br.all_dominated {
-                    return accept_historical_consistent_prefix(storage, self.state);
+                if !br.dominated_log_ids.is_empty()
+                    && accept_dominated_logs_and_prune(
+                        storage,
+                        &mut self.state,
+                        &br.dominated_log_ids,
+                    )?
+                {
+                    let verified = self.state.dominated_verified.take().ok_or_else(|| {
+                        SyncError::protocol("missing verified dominated transparency enforcement")
+                    })?;
+                    return Ok(WireVerifyStep::Complete {
+                        verified,
+                        obligation: self.state.obligation,
+                        overflow_coords: self.state.overflow_coords,
+                    });
                 }
                 apply_reconciled_proofs(
                     &mut self.state.envelope,
@@ -182,7 +196,10 @@ pub(super) fn commit_or_start_reconcile(
     let req_log_refs: Vec<&str> = state.required_log_ids.iter().map(String::as_str).collect();
     let ctx = build_ctx(&state, &req_log_refs);
     match enforce_transparency_proof_dyn(storage, &ctx, &mut |_, _| Ok(())) {
-        Ok(TransparencyEnforcementOutcome::Committed { verified, .. }) => {
+        Ok(TransparencyEnforcementOutcome::Committed { mut verified, .. }) => {
+            if let Some(prev) = state.dominated_verified.take() {
+                merge_verified_enforcement(&mut verified, prev);
+            }
             Ok(WireVerifyStep::Complete {
                 verified,
                 obligation: state.obligation,
@@ -198,7 +215,7 @@ pub(super) fn commit_or_start_reconcile(
             let fresh_captured =
                 capture_all_manifest_transparency_pins_dyn(storage, &state.manifest)
                     .map_err(TransparencyEnforcementError::into_sync_error)?;
-            let (mut bridges, all_dominated) =
+            let (mut bridges, dominated_log_ids) =
                 plan_bridge_queries(storage, &moved_log_ids, &state.envelope)?;
             if let Some(first) = bridges.pop() {
                 let req = build_followup_get(&state.meta, &bridge_path(&first));
@@ -212,13 +229,22 @@ pub(super) fn commit_or_start_reconcile(
                             reconciled_seen: BTreeMap::new(),
                             reconciled_wit: BTreeMap::new(),
                             fresh_captured,
-                            all_dominated,
+                            dominated_log_ids,
                         })),
                     }),
                 });
             }
-            if all_dominated {
-                return accept_historical_consistent_prefix(storage, state);
+            if !dominated_log_ids.is_empty()
+                && accept_dominated_logs_and_prune(storage, &mut state, &dominated_log_ids)?
+            {
+                let verified = state.dominated_verified.take().ok_or_else(|| {
+                    SyncError::protocol("missing verified dominated transparency enforcement")
+                })?;
+                return Ok(WireVerifyStep::Complete {
+                    verified,
+                    obligation: state.obligation,
+                    overflow_coords: state.overflow_coords,
+                });
             }
             state.in_flight.captured = fresh_captured;
             state.concurrency_retries = state.concurrency_retries.saturating_add(1);
@@ -258,37 +284,35 @@ fn plan_bridge_queries(
     storage: &mut dyn StoragePort,
     moved_log_ids: &[String],
     envelope: &TransparencyProofEnvelope,
-) -> Result<(Vec<PendingBridgeItem>, bool), SyncError> {
+) -> Result<(Vec<PendingBridgeItem>, BTreeSet<String>), SyncError> {
     let mut bridges = Vec::new();
-    let mut all_dominated = !moved_log_ids.is_empty();
+    let mut dominated = BTreeSet::new();
     for log_id in moved_log_ids {
         let Some(bundle) = envelope.logs.iter().find(|b| b.log_id == *log_id) else {
-            all_dominated = false;
             continue;
         };
         let Some(pin) = get_transparency_log_pin(storage, log_id)? else {
-            all_dominated = false;
             continue;
         };
         let pin_seen = to_note(&pin.latest_seen_checkpoint.unsigned)?;
         let resp_seen = to_note(&bundle.current_checkpoint.unsigned)?;
-        if !note_dominated_by(&resp_seen, &pin_seen) {
-            all_dominated = false;
-        }
+        let seen_dom = note_dominated_by(&resp_seen, &pin_seen);
         push_bridge_item(&mut bridges, log_id, true, pin_seen, resp_seen);
 
-        if let Some(pin_wit_cp) = &pin.latest_witnessed_checkpoint {
+        let wit_dom = if let Some(pin_wit_cp) = &pin.latest_witnessed_checkpoint {
             let pin_wit = to_note(&pin_wit_cp.unsigned)?;
             let resp_wit = to_note(&bundle.witnessed_checkpoint.unsigned)?;
-            if !note_dominated_by(&resp_wit, &pin_wit) {
-                all_dominated = false;
-            }
+            let dom = note_dominated_by(&resp_wit, &pin_wit);
             push_bridge_item(&mut bridges, log_id, false, pin_wit, resp_wit);
+            dom
         } else {
-            all_dominated = false;
+            false
+        };
+        if seen_dom && wit_dom {
+            let _ = dominated.insert(log_id.clone());
         }
     }
-    Ok((bridges, all_dominated))
+    Ok((bridges, dominated))
 }
 
 fn to_note(

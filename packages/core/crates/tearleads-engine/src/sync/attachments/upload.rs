@@ -314,6 +314,7 @@ where
             None
         };
         match bind_with_document_version_retries(
+            storage,
             client,
             &plan.blob_id,
             &prepared_bind,

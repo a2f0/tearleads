@@ -211,7 +211,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let proof = fetch_document_purge_proof(client, document_id, verified_head)?;
+    let proof = fetch_document_purge_proof(storage, client, document_id, verified_head)?;
     let mut claim =
         PurgeClaim::read(storage, proof, document_id).map_err(refused_as_contradiction)?;
     if claim.organization_id != organization_id {

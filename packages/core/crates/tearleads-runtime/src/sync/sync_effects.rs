@@ -24,7 +24,7 @@ use crate::remote::remote_tape::{RecordedHttpStep, RemoteWorkflowOpState};
 use crate::sync::intents::sync_intent_roots::ReplayWorkItem;
 use crate::sync::recovery::sync_root_membership::ParentLanePageState;
 pub(crate) use crate::sync::step_http_port::{StepHttpPort, TapePhase};
-use crate::sync::sync_transparency::TransparencyFollowupOpState;
+use crate::transparency::sync_transparency::TransparencyFollowupOpState;
 
 /// One admitted container document lane inside a batched document-lane page request.
 #[derive(Debug)]

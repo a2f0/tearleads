@@ -104,10 +104,9 @@ async function loadLogAndEntries(
       ? []
       : await db
           .select({
+            canonicalLeafJson: transparencyLogEntries.canonicalLeafJson,
             leafHash: transparencyLogEntries.leafHash,
             leafIndex: transparencyLogEntries.leafIndex,
-            lineageHash: transparencyLogEntries.lineageHash,
-            prevHash: transparencyLogEntries.prevHash,
           })
           .from(transparencyLogEntries)
           .where(
@@ -173,10 +172,9 @@ export function resolveTransparencySigningKey(
 }
 
 interface ResolvedLeafEntry {
+  readonly canonicalLeafJson: string;
   readonly leafHash: string;
   readonly leafIndex: number;
-  readonly lineageHash: string;
-  readonly prevHash: string | null;
 }
 
 function resolveInputSigningKey(
@@ -377,10 +375,9 @@ function assembleProofBundle(input: {
           currentSize,
           tiles,
         ),
+        canonicalLeafJson: entry.canonicalLeafJson,
         leafHash: entry.leafHash,
         leafIndex: entry.leafIndex,
-        lineageHash: entry.lineageHash,
-        prevHash: entry.prevHash,
       }));
     return {
       clientConsistencyProof,

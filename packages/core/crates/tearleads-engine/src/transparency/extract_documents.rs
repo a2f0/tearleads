@@ -3,17 +3,20 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
-    PurgeProofLeaf, TransparencyAttachmentEventType, TransparencyLeaf,
-    TransparencyManifestObjectKind, TransparencyProofEnvelope,
+    AttachmentBindingEventLeaf, PurgeProofLeaf, TransparencyAttachmentEventType, TransparencyLeaf,
+    TransparencyLeafKind, TransparencyManifestObjectKind, TransparencyProofEnvelope,
+    compute_attachment_slot_id_hash,
 };
 
 use super::extract::{
-    AttachmentLeafInput, ExtractedObligation, compute_access_event_hash_from_value, opt_str,
-    push_attachment_leaf, push_dek_bundle_leaf, push_manifest_bundle_leaf,
-    push_policy_evidence_leaves, req_str, req_u64, shape_refusal,
+    CompactLeafObligation, ExtractedObligation, compute_access_event_hash_from_value,
+    compute_signed_bundle_hash, opt_str, proof_refusal, push_dek_bundle_leaf,
+    push_manifest_bundle_leaf, push_policy_evidence_leaves, req_str, req_u64, shape_refusal,
 };
 use super::extract_containers::push_batch_bundles_and_policies;
+use super::route::path_segment;
 use crate::sync::SyncError;
 
 pub(super) fn extract_document_writer_projections(
@@ -38,11 +41,31 @@ pub(super) fn extract_document_writer_projections(
 
 pub(super) fn extract_document_create_link(
     out: &mut ExtractedObligation,
+    path_and_query: &str,
     req_body: Option<&Value>,
     resp_body: &Value,
     envelope: Option<&TransparencyProofEnvelope>,
 ) -> Result<(), SyncError> {
-    out.push_lineage_hash(req_str(resp_body, "manifestHash")?.to_owned());
+    let doc_id = opt_str(resp_body, "id")
+        .or_else(|| path_segment(path_and_query, 1))
+        .map(str::to_owned);
+    let org_id = req_body
+        .and_then(|r| r.get("event"))
+        .and_then(|e| opt_str(e, "organizationId"))
+        .or_else(|| {
+            req_body
+                .and_then(|r| r.get("contentKeyBundle"))
+                .and_then(|c| c.get("signedBundle"))
+                .and_then(|sb| opt_str(sb, "organizationId"))
+        })
+        .map(str::to_owned);
+    out.push_compact(CompactLeafObligation {
+        leaf_kind: TransparencyLeafKind::AccessManifestHead,
+        object_kind: Some(TransparencyManifestObjectKind::Document),
+        object_id: doc_id,
+        organization_id: org_id,
+        lineage_hash: req_str(resp_body, "manifestHash")?.to_owned(),
+    });
     if let Some(sb) = req_body
         .and_then(|r| r.get("contentKeyBundle"))
         .and_then(|c| c.get("signedBundle"))
@@ -50,6 +73,37 @@ pub(super) fn extract_document_create_link(
         let _ = push_dek_bundle_leaf(out, sb, None, envelope)?;
     }
     push_req_rekey_hashes(out, req_body);
+    Ok(())
+}
+
+fn push_dek_bundle_array(
+    out: &mut ExtractedObligation,
+    bundles: &[&Value],
+    envelope: Option<&TransparencyProofEnvelope>,
+) -> Result<(), SyncError> {
+    let mut hashes_by_doc_epoch: BTreeMap<(String, u64), String> = BTreeMap::new();
+    for bundle in bundles {
+        if let Some(sb) = bundle.get("signedBundle") {
+            let doc_id = req_str(sb, "documentId")?.to_owned();
+            let ep = req_u64(sb, "contentKeyEpoch")?;
+            let bh = compute_signed_bundle_hash(sb)?;
+            let _ = hashes_by_doc_epoch.insert((doc_id, ep), bh);
+        }
+    }
+    for bundle in bundles {
+        if let Some(sb) = bundle.get("signedBundle") {
+            let doc_id = req_str(sb, "documentId")?;
+            let ep = req_u64(sb, "contentKeyEpoch")?;
+            let explicit_prev = opt_str(bundle, "previousBundleHash").or_else(|| {
+                ep.checked_sub(1).and_then(|prev_ep| {
+                    hashes_by_doc_epoch
+                        .get(&(doc_id.to_owned(), prev_ep))
+                        .map(String::as_str)
+                })
+            });
+            let _ = push_dek_bundle_leaf(out, sb, explicit_prev, envelope)?;
+        }
+    }
     Ok(())
 }
 
@@ -67,11 +121,8 @@ pub(super) fn extract_document_sync(
     }
     push_req_rekey_hashes(out, req_body);
     if let Some(bundles) = resp_body.get("contentKeyBundles").and_then(Value::as_array) {
-        for bundle in bundles {
-            if let Some(sb) = bundle.get("signedBundle") {
-                let _ = push_dek_bundle_leaf(out, sb, None, envelope)?;
-            }
-        }
+        let refs: Vec<&Value> = bundles.iter().collect();
+        push_dek_bundle_array(out, &refs, envelope)?;
     }
     Ok(())
 }
@@ -82,18 +133,18 @@ pub(super) fn extract_document_pulls(
     envelope: Option<&TransparencyProofEnvelope>,
 ) -> Result<(), SyncError> {
     if let Some(results) = resp_body.get("results").and_then(Value::as_array) {
+        let mut refs = Vec::new();
         for item in results {
             if let Some(bundles) = item
                 .get("sync")
                 .and_then(|s| s.get("contentKeyBundles"))
                 .and_then(Value::as_array)
             {
-                for bundle in bundles {
-                    if let Some(sb) = bundle.get("signedBundle") {
-                        let _ = push_dek_bundle_leaf(out, sb, None, envelope)?;
-                    }
-                }
+                refs.extend(bundles.iter());
             }
+        }
+        if !refs.is_empty() {
+            push_dek_bundle_array(out, &refs, envelope)?;
         }
     }
     Ok(())
@@ -120,7 +171,13 @@ pub(super) fn extract_document_dek_log(
         let bh = push_dek_bundle_leaf(out, sb, prev, envelope)?;
         let _ = bundle_hashes_by_epoch.insert(epoch_num, bh);
         if let Some(mh) = opt_str(sb, "linkSetManifestHash") {
-            out.push_lineage_hash(mh.to_owned());
+            out.push_compact(CompactLeafObligation {
+                leaf_kind: TransparencyLeafKind::AccessManifestHead,
+                object_kind: Some(TransparencyManifestObjectKind::Document),
+                object_id: opt_str(sb, "documentId").map(str::to_owned),
+                organization_id: opt_str(sb, "organizationId").map(str::to_owned),
+                lineage_hash: mh.to_owned(),
+            });
         }
     }
     Ok(())
@@ -290,6 +347,70 @@ pub(super) fn extract_attachment_list(
     Ok(())
 }
 
+struct AttachmentLeafInput<'a> {
+    organization_id: &'a str,
+    document_id: &'a str,
+    slot_id: &'a str,
+    blob_id: &'a str,
+    binding_id: &'a str,
+    previous_binding_id: Option<&'a str>,
+    event_type: TransparencyAttachmentEventType,
+    event_hash: &'a str,
+    document_manifest_hash: &'a str,
+}
+
+fn push_attachment_leaf(
+    out: &mut ExtractedObligation,
+    input: &AttachmentLeafInput<'_>,
+    envelope: Option<&TransparencyProofEnvelope>,
+) -> Result<(), SyncError> {
+    let slot_id_hash =
+        compute_attachment_slot_id_hash(input.organization_id, input.document_id, input.slot_id)
+            .map_err(proof_refusal)?;
+    let Some(env) = envelope else {
+        out.requires_envelope = true;
+        return Err(proof_refusal(KeyingRefusal::verification(
+            KeyingVerificationCode::MissingDependency,
+            "server omitted transparencyProof for attachment event",
+        )));
+    };
+    let prev_hash = match env
+        .verified_prev_hash_for_commitment(
+            TransparencyLeafKind::AttachmentBindingEvent,
+            input.event_hash,
+        )
+        .map_err(proof_refusal)?
+    {
+        Some(prev) => prev,
+        None if input.previous_binding_id.is_none()
+            && input.event_type == TransparencyAttachmentEventType::Bind =>
+        {
+            None
+        }
+        None => {
+            return Err(proof_refusal(KeyingRefusal::verification(
+                KeyingVerificationCode::MissingDependency,
+                "transparencyProof missing verified canonicalLeafJson for attachment event",
+            )));
+        }
+    };
+    let _ = out.push_leaf(TransparencyLeaf::AttachmentBindingEvent(
+        AttachmentBindingEventLeaf {
+            organization_id: input.organization_id.to_owned(),
+            document_id: input.document_id.to_owned(),
+            slot_id_hash,
+            blob_id: input.blob_id.to_owned(),
+            binding_id: input.binding_id.to_owned(),
+            previous_binding_id: input.previous_binding_id.map(str::to_owned),
+            event_type: input.event_type,
+            prev_hash,
+            event_hash: input.event_hash.to_owned(),
+            document_manifest_hash: input.document_manifest_hash.to_owned(),
+        },
+    ))?;
+    Ok(())
+}
+
 fn push_req_rekey_hashes(out: &mut ExtractedObligation, req_body: Option<&Value>) {
     if let Some(rekeys) = req_body
         .and_then(|r| r.get("containerRekeys"))
@@ -297,7 +418,18 @@ fn push_req_rekey_hashes(out: &mut ExtractedObligation, req_body: Option<&Value>
     {
         for rekey in rekeys {
             if let Some(mh) = opt_str(rekey, "expectedManifestHash") {
-                out.push_lineage_hash(mh.to_owned());
+                let ev = rekey.get("event");
+                out.push_compact(CompactLeafObligation {
+                    leaf_kind: TransparencyLeafKind::AccessManifestHead,
+                    object_kind: Some(TransparencyManifestObjectKind::Container),
+                    object_id: opt_str(rekey, "containerId")
+                        .or_else(|| ev.and_then(|e| opt_str(e, "containerId")))
+                        .map(str::to_owned),
+                    organization_id: ev
+                        .and_then(|e| opt_str(e, "organizationId"))
+                        .map(str::to_owned),
+                    lineage_hash: mh.to_owned(),
+                });
             }
         }
     }

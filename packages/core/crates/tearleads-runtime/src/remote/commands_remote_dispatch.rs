@@ -63,6 +63,9 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
     if let Some(s) = session_snapshot {
         sync_client.set_session(s.clone())?;
     }
+    if let Some(exec) = executor.as_deref() {
+        sync_client.merge_transparency_coords(exec.verified_transparency_coords());
+    }
     match input.spec {
         RemoteTapeSpec::ContainerMutation(s) => {
             let refused = &input.refused;

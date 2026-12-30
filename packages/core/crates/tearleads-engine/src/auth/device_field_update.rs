@@ -157,7 +157,7 @@ where
                 signed_at: now_iso,
             },
         )?;
-        match commit_device_state_bundle(client, &authored) {
+        match commit_device_state_bundle(storage, client, &authored) {
             Ok(()) => {
                 persist_chain_head_and_enrollment(
                     storage,

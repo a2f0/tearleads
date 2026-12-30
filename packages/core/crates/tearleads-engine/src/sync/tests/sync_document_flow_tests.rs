@@ -402,23 +402,23 @@ fn query_document_pulls_and_pull_document_page_handle_sync_deferred_and_failures
         processed_through_update_id: None,
         pull_cursor: None,
     };
+    let empty_sync = |id: &str, lsn: &str, mode: &str| {
+        json!({
+            "documentId": id,
+            "acceptedOutgoingUpdateIds": [],
+            "commitLsn": lsn,
+            "commitLsnMode": mode,
+            "contentKeyBundles": [],
+            "pullPage": {
+                "hasMore": false, "nextCursor": Value::Null,
+                "throughUpdateCount": 0, "throughUpdateId": Value::Null,
+            },
+            "updates": [],
+        })
+    };
     let batch_resp = json!({
         "results": [
-            {
-                "documentId": "doc-sync-1",
-                "sync": {
-                    "documentId": "doc-sync-1",
-                    "acceptedOutgoingUpdateIds": [],
-                    "commitLsn": "0/1",
-                    "commitLsnMode": "tracked",
-                    "contentKeyBundles": [],
-                    "pullPage": {
-                        "hasMore": false, "nextCursor": Value::Null,
-                        "throughUpdateCount": 0, "throughUpdateId": Value::Null,
-                    },
-                    "updates": [],
-                },
-            },
+            { "documentId": "doc-sync-1", "sync": empty_sync("doc-sync-1", "0/1", "tracked") },
             { "documentId": "doc-defer-2", "deferred": true },
             {
                 "documentId": "doc-gone-3",
@@ -429,25 +429,15 @@ fn query_document_pulls_and_pull_document_page_handle_sync_deferred_and_failures
             },
         ],
     });
-    let single_resp = json!({
-        "documentId": "doc-single-4",
-        "acceptedOutgoingUpdateIds": [],
-        "commitLsn": "0/0",
-        "commitLsnMode": "untracked",
-        "contentKeyBundles": [],
-        "pullPage": {
-            "hasMore": false, "nextCursor": Value::Null,
-            "throughUpdateCount": 0, "throughUpdateId": Value::Null,
-        },
-        "updates": [],
-    });
+    let single_resp = empty_sync("doc-single-4", "0/0", "untracked");
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &batch_resp),
         json_resp(200, &single_resp),
     ]);
+    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let mut client = authed_client(&mut http, &clock);
-
     let batch = query_document_pulls(
+        &mut db,
         &mut client,
         &[
             make_frontier("doc-sync-1"),
@@ -473,7 +463,7 @@ fn query_document_pulls_and_pull_document_page_handle_sync_deferred_and_failures
         } if document_id == "doc-gone-3" && code.as_deref() == Some("document_not_found")
     ));
 
-    let single = pull_document_page(&mut client, &make_frontier("doc-single-4")).unwrap();
+    let single = pull_document_page(&mut db, &mut client, &make_frontier("doc-single-4")).unwrap();
     assert_eq!(single.document_id, "doc-single-4");
     assert!(!single.commit_lsn_tracked);
 

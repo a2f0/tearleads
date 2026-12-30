@@ -10,10 +10,9 @@ use tearleads_core::keying::document::document_content_key_bundle_hash;
 use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
 use tearleads_core::transparency::{
-    AccessManifestHeadLeaf, AttachmentBindingEventLeaf, DocumentContentKeyBundleLeaf,
-    PrincipalPolicyHeadLeaf, RootIdentityPopLeaf, TransparencyAttachmentEventType,
-    TransparencyLeaf, TransparencyManifestObjectKind, TransparencyProofEnvelope,
-    UnsignedRootIdentityPop, UserDeviceStateHeadLeaf, compute_attachment_slot_id_hash,
+    AccessManifestHeadLeaf, DocumentContentKeyBundleLeaf, PrincipalPolicyHeadLeaf,
+    RootIdentityPopLeaf, TransparencyLeaf, TransparencyLeafKind, TransparencyManifestObjectKind,
+    TransparencyProofEnvelope, UnsignedRootIdentityPop, UserDeviceStateHeadLeaf,
 };
 
 use super::extract_containers::{
@@ -26,6 +25,7 @@ use super::extract_documents::{
     extract_document_purge, extract_document_sync, extract_document_writer_projections,
 };
 use super::route::{TransparencyRouteKind, path_segment};
+pub(super) use super::types::CompactLeafObligation;
 use super::types::TransparencyLogScope;
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
@@ -34,9 +34,9 @@ use crate::sync::{SyncError, artifact_from_json, hex_lower};
 pub struct ExtractedObligation {
     /// Canonical `v1` leaves whose RFC 6962 `leaf_hash` MUST verify via Merkle inclusion.
     pub required_leaves: Vec<TransparencyLeaf>,
-    /// Commitment digests (`stateHash` / `accessManifestHash`) from compact
-    /// summary endpoints that MUST match a Merkle-inclusion-verified entry's `lineageHash`.
-    pub required_lineage_hashes: Vec<String>,
+    /// Compact-endpoint obligations resolved against preimage-verified `canonicalLeafJson`
+    /// inclusion entries before Merkle verification.
+    pub compact_obligations: Vec<CompactLeafObligation>,
     /// Additional pinned scopes whose log bundle MUST appear in `transparencyProof`.
     pub required_scopes: Vec<TransparencyLogScope>,
     /// True when the response carries domain artifacts that forbid omitting `transparencyProof`.
@@ -54,7 +54,7 @@ impl ExtractedObligation {
     pub fn is_empty(&self) -> bool {
         !self.requires_envelope
             && self.required_leaves.is_empty()
-            && self.required_lineage_hashes.is_empty()
+            && self.compact_obligations.is_empty()
             && self.required_scopes.is_empty()
     }
 
@@ -68,10 +68,10 @@ impl ExtractedObligation {
         Ok(hex)
     }
 
-    pub(super) fn push_lineage_hash(&mut self, hash: String) {
+    pub(super) fn push_compact(&mut self, obl: CompactLeafObligation) {
         self.requires_envelope = true;
-        if !self.required_lineage_hashes.contains(&hash) {
-            self.required_lineage_hashes.push(hash);
+        if !self.compact_obligations.contains(&obl) {
+            self.compact_obligations.push(obl);
         }
     }
 
@@ -86,18 +86,6 @@ impl ExtractedObligation {
                 .push((document_id, ep, leaf_hash));
         }
     }
-}
-
-pub(super) struct AttachmentLeafInput<'a> {
-    pub(super) organization_id: &'a str,
-    pub(super) document_id: &'a str,
-    pub(super) slot_id: &'a str,
-    pub(super) blob_id: &'a str,
-    pub(super) binding_id: &'a str,
-    pub(super) previous_binding_id: Option<&'a str>,
-    pub(super) event_type: TransparencyAttachmentEventType,
-    pub(super) event_hash: &'a str,
-    pub(super) document_manifest_hash: &'a str,
 }
 
 pub(super) fn proof_refusal(refusal: KeyingRefusal) -> SyncError {
@@ -150,6 +138,7 @@ pub(super) fn compute_access_event_hash_from_value(event: &Value) -> Result<Stri
 }
 
 pub(super) fn resolve_prev_hash(
+    expected_kind: TransparencyLeafKind,
     explicit: Option<&str>,
     is_initial: bool,
     lineage_hash: &str,
@@ -167,12 +156,14 @@ pub(super) fn resolve_prev_hash(
             "server omitted transparencyProof required to resolve prevHash",
         )));
     };
-    match env.prev_hash_hint_for_lineage(lineage_hash) {
-        Some(Some(prev)) => Ok(Some(prev.to_owned())),
-        Some(None) => Ok(None),
+    match env
+        .verified_prev_hash_for_commitment(expected_kind, lineage_hash)
+        .map_err(proof_refusal)?
+    {
+        Some(prev) => Ok(prev),
         None => Err(proof_refusal(KeyingRefusal::verification(
             KeyingVerificationCode::MissingDependency,
-            "transparencyProof inclusion missing prevHash hint for successor leaf",
+            "transparencyProof inclusion missing verified canonicalLeafJson for successor prevHash",
         ))),
     }
 }
@@ -238,6 +229,7 @@ pub(super) fn push_principal_policy_leaf(
     let key_epoch = req_u64(head_or_state, "keyEpoch")?;
     let key_fingerprint = req_str(head_or_state, "keyFingerprint")?.to_owned();
     let prev_hash = resolve_prev_hash(
+        TransparencyLeafKind::PrincipalPolicyHead,
         opt_str(head_or_state, "prevStateHash"),
         policy_version == 1,
         &state_hash,
@@ -339,6 +331,7 @@ pub(super) fn push_dek_bundle_leaf(
     let content_key_commitment = req_str(signed_bundle, "contentKeyCommitment")?.to_owned();
     let bundle_hash = compute_signed_bundle_hash(signed_bundle)?;
     let prev_hash = resolve_prev_hash(
+        TransparencyLeafKind::DocumentContentKeyBundle,
         explicit_prev_hash,
         content_key_epoch == 1,
         &bundle_hash,
@@ -357,52 +350,6 @@ pub(super) fn push_dek_bundle_leaf(
     ))?;
     out.push_dek_attribution(document_id, content_key_epoch, leaf_hash);
     Ok(bundle_hash)
-}
-
-pub(super) fn push_attachment_leaf(
-    out: &mut ExtractedObligation,
-    input: &AttachmentLeafInput<'_>,
-    envelope: Option<&TransparencyProofEnvelope>,
-) -> Result<(), SyncError> {
-    let slot_id_hash =
-        compute_attachment_slot_id_hash(input.organization_id, input.document_id, input.slot_id)
-            .map_err(proof_refusal)?;
-    let Some(env) = envelope else {
-        out.requires_envelope = true;
-        return Err(proof_refusal(KeyingRefusal::verification(
-            KeyingVerificationCode::MissingDependency,
-            "server omitted transparencyProof for attachment event",
-        )));
-    };
-    let prev_hash = match env.prev_hash_hint_for_lineage(input.event_hash) {
-        Some(prev) => prev.map(str::to_owned),
-        None if input.previous_binding_id.is_none()
-            && input.event_type == TransparencyAttachmentEventType::Bind =>
-        {
-            None
-        }
-        None => {
-            return Err(proof_refusal(KeyingRefusal::verification(
-                KeyingVerificationCode::MissingDependency,
-                "transparencyProof missing prevHash hint for attachment event",
-            )));
-        }
-    };
-    let _ = out.push_leaf(TransparencyLeaf::AttachmentBindingEvent(
-        AttachmentBindingEventLeaf {
-            organization_id: input.organization_id.to_owned(),
-            document_id: input.document_id.to_owned(),
-            slot_id_hash,
-            blob_id: input.blob_id.to_owned(),
-            binding_id: input.binding_id.to_owned(),
-            previous_binding_id: input.previous_binding_id.map(str::to_owned),
-            event_type: input.event_type,
-            prev_hash,
-            event_hash: input.event_hash.to_owned(),
-            document_manifest_hash: input.document_manifest_hash.to_owned(),
-        },
-    ))?;
-    Ok(())
 }
 
 /// Extracts all required transparency leaves and compact lineage commitments
@@ -463,10 +410,10 @@ pub fn extract_transparency_obligation(
             extract_container_delete(&mut out, req_body, resp_body)?;
         }
         TransparencyRouteKind::ContainerKekLog => {
-            extract_container_kek_log(&mut out, resp_body);
+            extract_container_kek_log(&mut out, path_and_query, resp_body);
         }
         TransparencyRouteKind::DocumentCreate | TransparencyRouteKind::DocumentLinkSetMutation => {
-            extract_document_create_link(&mut out, req_body, resp_body, envelope)?;
+            extract_document_create_link(&mut out, path_and_query, req_body, resp_body, envelope)?;
         }
         TransparencyRouteKind::DocumentSync => {
             extract_document_sync(&mut out, req_body, resp_body, envelope)?;

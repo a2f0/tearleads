@@ -39,6 +39,7 @@ import {
   syncDocument,
 } from "../../services/documents/documentMutations";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { attachDocumentSyncTransparencyProof } from "../../services/transparency/documentProofAttachment";
 import { resolveContainerManifestTransparencyProof } from "../../services/transparency/objectProofAttachment";
 import { TransparencyProofServiceError } from "../../services/transparency/proofAttachment";
 import { isCanonicalLowercaseUuid } from "../../utils/postgresSql";
@@ -357,9 +358,12 @@ async function respondWithDocumentSync(
     );
 
     return c.json<DocumentSyncResponse>(
-      transparencyProof === undefined
-        ? response
-        : { ...response, transparencyProof },
+      await attachDocumentSyncTransparencyProof(
+        input.runtime,
+        documentId,
+        response,
+        transparencyProof,
+      ),
     );
   } catch (error) {
     return respondToDocumentSyncError(c, error);

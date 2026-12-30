@@ -1,7 +1,7 @@
 //! Domain types and structured error taxonomy for engine-level transparency
 //! proof enforcement and atomic dual-pin CAS commitment.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
 use tearleads_client::repos::RepoError;
@@ -10,8 +10,8 @@ use tearleads_client::repos::transparency_pins::{ExpectedTransparencyPin, Transp
 use tearleads_core::keying::KeyingRefusal;
 use tearleads_core::transparency::{
     ExpectedLogPinAnchor, KnownLogCheckpoint, TransparencyFreshnessStatus, TransparencyLeaf,
-    TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
-    VerifiedLeafInclusion,
+    TransparencyLeafKind, TransparencyManifestObjectKind, TransparencyProofEnvelope,
+    TransparencyTrustManifest, TransparencyVerificationPolicy, VerifiedLeafInclusion,
 };
 use thiserror::Error;
 
@@ -272,6 +272,71 @@ pub(crate) fn with_storage_dyn<S: StoragePort + ?Sized, R>(
     f(&mut StorageRef(storage))
 }
 
+/// Compact-endpoint proof obligation that MUST match a preimage-verified
+/// `canonicalLeafJson` inclusion leaf (checked for RFC 6962 `leafHash` binding,
+/// `leafKind`, object identity, organization scope, commitment hash, and
+/// authoritative log).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactLeafObligation {
+    /// Expected `v1` leaf kind.
+    pub leaf_kind: TransparencyLeafKind,
+    /// Expected manifest/purge object kind (`Container` or `Document`), if applicable.
+    pub object_kind: Option<TransparencyManifestObjectKind>,
+    /// Expected object/principal/user identifier, if known from request/response/path.
+    pub object_id: Option<String>,
+    /// Expected owning organization identifier, if known.
+    pub organization_id: Option<String>,
+    /// Expected 64-hex commitment digest (`stateHash` / `manifestHash`).
+    pub lineage_hash: String,
+}
+
+impl CompactLeafObligation {
+    /// Returns `true` when `leaf` satisfies every bound constraint of this obligation.
+    #[must_use]
+    pub fn matches_leaf(&self, leaf: &TransparencyLeaf) -> bool {
+        if leaf.kind() != self.leaf_kind || leaf.commitment_hash() != self.lineage_hash {
+            return false;
+        }
+        if let Some(org_id) = &self.organization_id
+            && leaf.organization_id() != Some(org_id.as_str())
+        {
+            return false;
+        }
+        match leaf {
+            TransparencyLeaf::RootIdentityPop(l) => {
+                self.object_id.as_deref().is_none_or(|id| id == l.user_id)
+            }
+            TransparencyLeaf::UserDeviceStateHead(l) => {
+                self.object_id.as_deref().is_none_or(|id| id == l.user_id)
+            }
+            TransparencyLeaf::PrincipalPolicyHead(l) => self
+                .object_id
+                .as_deref()
+                .is_none_or(|id| id == l.principal_id),
+            TransparencyLeaf::AccessManifestHead(l) => {
+                self.object_kind.is_none_or(|k| k == l.object_kind)
+                    && self.object_id.as_deref().is_none_or(|id| id == l.object_id)
+            }
+            TransparencyLeaf::DocumentContentKeyBundle(l) => self
+                .object_id
+                .as_deref()
+                .is_none_or(|id| id == l.document_id),
+            TransparencyLeaf::AttachmentBindingEvent(l) => self
+                .object_id
+                .as_deref()
+                .is_none_or(|id| id == l.document_id),
+            TransparencyLeaf::PurgeProof(l) => {
+                self.object_kind.is_none_or(|k| k == l.object_kind)
+                    && self.object_id.as_deref().is_none_or(|id| id == l.object_id)
+            }
+            TransparencyLeaf::DocumentContentHead(l) => self
+                .object_id
+                .as_deref()
+                .is_none_or(|id| id == l.document_id),
+        }
+    }
+}
+
 const MAX_COORD_CACHE_ENTRIES: usize = 512;
 
 /// Bounded in-memory cache mapping verified `(document_id, content_key_epoch)`
@@ -280,9 +345,23 @@ const MAX_COORD_CACHE_ENTRIES: usize = 512;
 #[derive(Debug, Default, Clone)]
 pub struct VerifiedTransparencyCoordsCache {
     by_doc_epoch: BTreeMap<(String, u32), TransparencyProofCoords>,
+    insertion_order: VecDeque<(String, u32)>,
 }
 
 impl VerifiedTransparencyCoordsCache {
+    fn insert_coord(&mut self, key: (String, u32), coords: TransparencyProofCoords) {
+        if !self.by_doc_epoch.contains_key(&key) {
+            while self.by_doc_epoch.len() >= MAX_COORD_CACHE_ENTRIES {
+                let Some(oldest) = self.insertion_order.pop_front() else {
+                    break;
+                };
+                let _ = self.by_doc_epoch.remove(&oldest);
+            }
+            self.insertion_order.push_back(key.clone());
+        }
+        let _ = self.by_doc_epoch.insert(key, coords);
+    }
+
     /// Records verified DEK inclusion coordinates from an enforced response.
     pub fn record_from_verified(
         &mut self,
@@ -305,10 +384,7 @@ impl VerifiedTransparencyCoordsCache {
                 })
                 .or_else(|| overflow_coords.get(leaf_hash).cloned());
             if let Some(coords) = coords {
-                if self.by_doc_epoch.len() >= MAX_COORD_CACHE_ENTRIES {
-                    let _ = self.by_doc_epoch.pop_first();
-                }
-                let _ = self.by_doc_epoch.insert((doc_id.clone(), *epoch), coords);
+                self.insert_coord((doc_id.clone(), *epoch), coords);
             }
         }
     }
@@ -328,13 +404,10 @@ impl VerifiedTransparencyCoordsCache {
 
     /// Merges newly verified coordinates from `other` into `self`.
     pub fn merge_from(&mut self, other: &Self) {
-        for (key, coords) in &other.by_doc_epoch {
-            if self.by_doc_epoch.len() >= MAX_COORD_CACHE_ENTRIES
-                && !self.by_doc_epoch.contains_key(key)
-            {
-                let _ = self.by_doc_epoch.pop_first();
+        for key in &other.insertion_order {
+            if let Some(coords) = other.by_doc_epoch.get(key) {
+                self.insert_coord(key.clone(), coords.clone());
             }
-            let _ = self.by_doc_epoch.insert(key.clone(), coords.clone());
         }
     }
 }

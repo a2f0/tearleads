@@ -3612,6 +3612,8 @@ export type components = {
             linkSetManifestHash: string;
             /** @description Write-once predecessor DEK bridge for epoch >= 2, or null at epoch 1. */
             predecessorBridge: components["schemas"]["DocumentContentKeyPredecessorBridgeWireRecord"] | null;
+            /** @description Optional 64-character lowercase hex bundleHash of contentKeyEpoch - 1 (or null at epoch 1) supplied when a batch exceeds the inline transparencyProof inclusion cap so clients can compute overflow DEK leaf hashes for /proofs/inclusion verification. */
+            previousBundleHash?: string | null;
             /** @description Sealed predecessor DEK keyring for epoch >= 2 on writer projections, or null at epoch 1 and on historical sync-page bundles. */
             sealedKeyring: components["schemas"]["DocumentContentKeyKeyringWireRecord"] | null;
             /** @description Write-once ML-DSA-87 writer-signed commitment that opened this content-key epoch. */
@@ -6780,14 +6782,12 @@ export type components = {
         TransparencyInclusionProofEntry: {
             /** @description Ordered 64-character lowercase hex RFC 6962 sibling hashes from leaf to root. */
             auditPath: string[];
+            /** @description Optional canonical UTF-8 JSON preimage of the logged `v1` transparency leaf payload; clients hash `{"domain":"tearleads.keying.transparency-leaf","payload":<canonicalLeafJson>}` under RFC 6962 (`0x00 || frame`) and verify equality with `leafHash` before reading any field. */
+            canonicalLeafJson?: string;
             /** @description 64-character lowercase hex RFC 6962 leaf digest. */
             leafHash: string;
             /** @description Zero-based dense leaf index in the transparency log. */
             leafIndex: number;
-            /** @description Optional 64-character lowercase hex lineage digest for this leaf (e.g. bundleHash for DEK bundles, eventHash for attachment bindings) so cold clients can match prevHash hints without extra round-trips. */
-            lineageHash?: string;
-            /** @description Optional 64-character lowercase hex predecessor lineage digest committed in this leaf, or null on an initial leaf. */
-            prevHash?: string | null;
         } & {
             [key: string]: unknown;
         };

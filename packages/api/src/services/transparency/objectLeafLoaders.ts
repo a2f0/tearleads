@@ -145,6 +145,58 @@ export async function loadDocumentContentKeyBundleLeaves(
   return leaves;
 }
 
+/**
+ * Loads `previousBundleHash` (epoch `E - 1`'s `bundleHash`, or `null` at epoch 1)
+ * keyed by `dekRefKey(ref)` so oversized pull batches can supply predecessor
+ * digests for overflow DEK bundles verified via `/proofs/inclusion`.
+ */
+export async function loadDocumentContentKeyPreviousHashes(
+  db: ApiDatabase,
+  refs: readonly DocumentContentKeyEpochRef[],
+): Promise<ReadonlyMap<string, string | null>> {
+  const uniqueRefs = [
+    ...new Map(refs.map((ref) => [dekRefKey(ref), ref])).values(),
+  ];
+  const prevRefs = uniqueRefs.filter((ref) => ref.contentKeyEpoch > 1);
+  const result = new Map<string, string | null>();
+  for (const ref of uniqueRefs) {
+    if (ref.contentKeyEpoch === 1) result.set(dekRefKey(ref), null);
+  }
+  if (prevRefs.length === 0) return result;
+  const documentIds = uniqueOrderedStrings(
+    prevRefs.map((ref) => ref.documentId),
+  );
+  const prevEpochs = [
+    ...new Set(prevRefs.map((ref) => ref.contentKeyEpoch - 1)),
+  ];
+  const rows = await db
+    .select({
+      bundleHash: documentContentKeyEpochs.bundleHash,
+      contentKeyEpoch: documentContentKeyEpochs.contentKeyEpoch,
+      documentId: documentContentKeyEpochs.documentId,
+    })
+    .from(documentContentKeyEpochs)
+    .where(
+      and(
+        inArray(documentContentKeyEpochs.documentId, documentIds),
+        inArray(documentContentKeyEpochs.contentKeyEpoch, prevEpochs),
+      ),
+    );
+  const priorHashByKey = new Map(
+    rows.map((row) => [dekRefKey(row), row.bundleHash]),
+  );
+  for (const ref of prevRefs) {
+    const prevHash = priorHashByKey.get(
+      dekRefKey({
+        contentKeyEpoch: ref.contentKeyEpoch - 1,
+        documentId: ref.documentId,
+      }),
+    );
+    if (prevHash !== undefined) result.set(dekRefKey(ref), prevHash);
+  }
+  return result;
+}
+
 export async function loadRegistrationUserLeaves(
   db: ApiDatabase,
   userId: string,

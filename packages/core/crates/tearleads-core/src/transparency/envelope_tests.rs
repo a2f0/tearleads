@@ -139,8 +139,7 @@ impl TestLogFixture {
             leaf_hash: encode_lower_hex(&self.leaf_hashes[leaf_index]),
             leaf_index: u64::try_from(leaf_index).unwrap(),
             audit_path: path.iter().map(|d| encode_lower_hex(d)).collect(),
-            lineage_hash: None,
-            prev_hash: None,
+            canonical_leaf_json: None,
         }
     }
 

@@ -101,6 +101,32 @@ impl WasmSyncRuntime {
         }
     }
 
+    /// Drops an in-flight remote workflow and evicts its captured
+    /// `transparency_in_flight` entries so parsed request bodies do not leak.
+    pub(crate) fn drop_remote_workflow(&mut self, workflow_id: u64) -> bool {
+        let dropped = self.driver.drop_remote_workflow_ids(workflow_id);
+        for req_id in &dropped {
+            let _ = self.transparency_in_flight.remove(req_id);
+        }
+        !dropped.is_empty()
+    }
+
+    /// Drops an in-flight remote workflow, strips unsent `SendHttp` effects,
+    /// and evicts its captured `transparency_in_flight` entries.
+    pub(crate) fn drop_remote_workflow_removing_effects(
+        &mut self,
+        workflow_id: u64,
+        effects: &mut Vec<HostEffect>,
+    ) -> bool {
+        let dropped = self
+            .driver
+            .drop_remote_workflow_removing_effects_ids(workflow_id, effects);
+        for req_id in &dropped {
+            let _ = self.transparency_in_flight.remove(req_id);
+        }
+        !dropped.is_empty()
+    }
+
     /// Attaches `X-Tearleads-Known-Checkpoints` onto transparency-wired
     /// outbound requests before emitting [`HostEffect::SendHttp`].
     pub(crate) fn emit_send_http<H: EngineHostCallbacks>(
@@ -175,11 +201,20 @@ impl WasmSyncRuntime {
         let Ok(resp) = response else {
             return InboundTransparencyOutcome::Deliver { op, response };
         };
-        if !(200..300).contains(&resp.status) || resp.body.is_empty() {
+        if !(200..300).contains(&resp.status) {
             return InboundTransparencyOutcome::Deliver {
                 op,
                 response: Ok(resp),
             };
+        }
+        if resp.body.is_empty() {
+            let refusal =
+                SyncError::TransparencyProofRefused(Box::new(KeyingRefusal::verification(
+                    KeyingVerificationCode::MissingDependency,
+                    "empty 2xx response on transparency-enforced route omitted transparencyProof",
+                )));
+            let wf = self.fail_http_op_with_transparency_error(host, op, refusal, effects);
+            return InboundTransparencyOutcome::Failed(wf);
         }
         let parsed: Value = match serde_json::from_slice(&resp.body) {
             Ok(v) => v,
@@ -394,9 +429,7 @@ impl WasmSyncRuntime {
                 effects,
             )),
             RemoteWorkflowOpState::PolicyHistorySlot(st) => {
-                let _ = self
-                    .driver
-                    .drop_remote_workflow_removing_effects(st.workflow_id, effects);
+                let _ = self.drop_remote_workflow_removing_effects(st.workflow_id, effects);
                 self.parallel_policy_reads
                     .remove(&st.workflow_id)
                     .map(|p| p.names.finished(Some(st.workflow_id), Err(err), effects))

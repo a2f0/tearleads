@@ -371,6 +371,14 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         body: Option<&Value>,
         authenticated: bool,
     ) -> Result<Value, SyncError> {
+        if self.transparency_manifest.is_some()
+            && crate::transparency::classify_transparency_route(method, path_and_query).is_some()
+        {
+            return Err(SyncError::Protocol(format!(
+                "unverified HTTP helper called for transparency-enforced route ({method:?} {})",
+                crate::transparency::extract_pathname(path_and_query),
+            )));
+        }
         let encoded_body = match body {
             Some(val) => serde_json::to_vec(val).map_err(|err| {
                 SyncError::Protocol(format!("failed to encode request JSON: {err}"))

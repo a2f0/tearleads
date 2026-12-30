@@ -110,7 +110,7 @@ where
                 now_iso,
             )?;
         }
-        match commit_device_state_bundle(client, &authored) {
+        match commit_device_state_bundle(storage, client, &authored) {
             Ok(()) => {
                 let scrubbed = persist_chain_head_and_enrollment(
                     storage,
@@ -222,7 +222,7 @@ where
             i64::from(authored.key_epoch),
             now_iso,
         )?;
-        match commit_device_state_bundle(client, &authored) {
+        match commit_device_state_bundle(storage, client, &authored) {
             Ok(()) => {
                 let _ = persist_chain_head_and_enrollment(
                     storage,

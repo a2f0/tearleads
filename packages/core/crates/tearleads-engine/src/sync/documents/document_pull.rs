@@ -88,7 +88,12 @@ pub fn read_sendable_processed_cursor<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid request, HTTP failure, or malformed batch.
-pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub fn query_document_pulls<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     items: &[DocumentPullFrontier],
 ) -> Result<Vec<DocumentPullBatchResult>, SyncError> {
@@ -118,7 +123,8 @@ pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         req_items.push(Value::Object(obj));
     }
 
-    let resp = client.post_json(
+    let resp = client.post_json_verified(
+        storage,
         "/documents/pulls/query",
         Some(&crate::json_obj! { "items": req_items }),
         true,
@@ -181,7 +187,8 @@ pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid path/frontier, HTTP error, or invalid response.
-pub fn pull_document_page<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub fn pull_document_page<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     frontier: &DocumentPullFrontier,
 ) -> Result<DocumentSyncResponseWire, SyncError> {
@@ -190,7 +197,7 @@ pub fn pull_document_page<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     frontier.write_fields_into(&mut body)?;
     body.insert("outgoingUpdates".to_owned(), Value::Array(Vec::new()));
     let path = format!("/documents/{}/sync", frontier.document_id);
-    let resp = client.post_json(&path, Some(&Value::Object(body)), true)?;
+    let resp = client.post_json_verified(storage, &path, Some(&Value::Object(body)), true)?;
     parse_document_sync_response(&resp, &frontier.document_id, frontier.content_key_epoch)
 }
 

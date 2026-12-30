@@ -148,7 +148,7 @@ where
     F: FnMut(&str) -> Result<DocumentWriteAuthorizationEvidence, SyncError>,
 {
     let mut input = input;
-    let bindings = list_document_attachments(client, input.document_id)?;
+    let bindings = list_document_attachments(storage, client, input.document_id)?;
     let mut results = Vec::new();
     for slot in input.slots {
         let Some(binding) = bindings.iter().find(|b| b.slot_id == slot.slot_id) else {

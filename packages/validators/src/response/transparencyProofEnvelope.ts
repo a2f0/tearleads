@@ -6,6 +6,7 @@ import {
 import { MAX_TRANSPARENCY_ENVELOPE_LOGS } from "../request/transparencyKnownCheckpoints";
 import {
   arraySchema,
+  boundedNonEmptyStringSchema,
   loosePlainObject,
   safeNonNegativeIntegerSchema,
   sha256HexStringSchema,
@@ -22,10 +23,9 @@ const MAX_TRANSPARENCY_ENVELOPE_INCLUSIONS = 1_024;
 
 export const TransparencyInclusionProofEntrySchema = loosePlainObject({
   auditPath: arraySchema(sha256HexStringSchema, MAX_TRANSPARENCY_PROOF_NODES),
+  canonicalLeafJson: boundedNonEmptyStringSchema(4_096).optional(),
   leafHash: sha256HexStringSchema,
   leafIndex: safeNonNegativeIntegerSchema,
-  lineageHash: sha256HexStringSchema.optional(),
-  prevHash: sha256HexStringSchema.nullable().optional(),
 });
 
 export type TransparencyInclusionProofEntry = z.infer<

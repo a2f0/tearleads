@@ -41,7 +41,10 @@ import {
 } from "../../../test/helpers/transparencyProofFixtures";
 import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
-import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
+import {
+  computeTransparencyLeafHashFromCanonicalJson,
+  prepareCanonicalTransparencyLeaf,
+} from "../../workflows/transparency/leafValidate";
 import { provisionTestTransparencyLog } from "../../workflows/transparency/sequencerWitness.testFixtures";
 
 type PinnedCheckpoint = { readonly root: string; readonly size: number };
@@ -243,7 +246,7 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
     await verifyAndAdvancePin(pullBatch.transparencyProof, 2);
 
     // 6. GET /documents/:documentId/dek-log (proves both epochs + their opening manifests,
-    //    and attaches cold-client lineageHash/prevHash hints on each inclusion entry).
+    //    and attaches cryptographically verifiable canonicalLeafJson preimages).
     const dekLogRes = await app.request(`/documents/${doc1.id}/dek-log`, {
       headers: pinnedHeaders(false),
       method: "GET",
@@ -259,12 +262,22 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
     const epoch2BundleHash = await computeDocumentContentKeyBundleHash(
       dekLog.epochs[1].signedBundle,
     );
+    const parsedDekLeaves = await Promise.all(
+      dekLogBundle.inclusions.map(async (entry) => {
+        expect(typeof entry.canonicalLeafJson).toBe("string");
+        const raw = entry.canonicalLeafJson ?? "";
+        expect(await computeTransparencyLeafHashFromCanonicalJson(raw)).toBe(
+          entry.leafHash,
+        );
+        return JSON.parse(raw) as Record<string, unknown>;
+      }),
+    );
     expect(
-      dekLogBundle.inclusions.find((i) => i.lineageHash === epoch1BundleHash)
+      parsedDekLeaves.find((leaf) => leaf.bundleHash === epoch1BundleHash)
         ?.prevHash,
     ).toBeNull();
     expect(
-      dekLogBundle.inclusions.find((i) => i.lineageHash === epoch2BundleHash)
+      parsedDekLeaves.find((leaf) => leaf.bundleHash === epoch2BundleHash)
         ?.prevHash,
     ).toBe(epoch1BundleHash);
 
@@ -287,7 +300,13 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
       1,
     );
     expect(
-      carriedBundle.inclusions.some((i) => i.lineageHash === epoch2BundleHash),
+      carriedBundle.inclusions.some((i) => {
+        const parsed = JSON.parse(i.canonicalLeafJson ?? "{}") as Record<
+          string,
+          unknown
+        >;
+        return parsed.bundleHash === epoch2BundleHash;
+      }),
     ).toBe(true);
 
     // 7. POST /documents/pulls/query per-item 409 isolation: drop doc2's DEK

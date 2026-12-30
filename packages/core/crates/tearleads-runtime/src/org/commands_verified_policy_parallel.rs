@@ -249,9 +249,7 @@ impl WasmSyncRuntime {
                 reset_siblings,
             }) => {
                 if reset_siblings {
-                    let _ = self
-                        .driver
-                        .drop_remote_workflow_removing_effects(workflow_id, effects);
+                    let _ = self.drop_remote_workflow_removing_effects(workflow_id, effects);
                 }
                 if progressed {
                     push_invalidation_effect(effects, &[ORG_POLICY_HISTORY_PROGRESS_KEY]);
@@ -276,9 +274,8 @@ impl WasmSyncRuntime {
                             );
                         }
                         Err(err) => {
-                            let _ = self
-                                .driver
-                                .drop_remote_workflow_removing_effects(workflow_id, effects);
+                            let _ =
+                                self.drop_remote_workflow_removing_effects(workflow_id, effects);
                             return Some(wf.names.finished(Some(workflow_id), Err(err), effects));
                         }
                     }
@@ -290,9 +287,7 @@ impl WasmSyncRuntime {
                 if progressed {
                     push_invalidation_effect(effects, &[ORG_POLICY_HISTORY_PROGRESS_KEY]);
                 }
-                let _ = self
-                    .driver
-                    .drop_remote_workflow_removing_effects(workflow_id, effects);
+                let _ = self.drop_remote_workflow_removing_effects(workflow_id, effects);
                 Some(
                     wf.names
                         .finished(Some(workflow_id), Ok((page, Vec::new())), effects),
@@ -301,9 +296,7 @@ impl WasmSyncRuntime {
             Err(err) => {
                 let mut storage = HostStoragePort::new(host);
                 record_policy_read_incident(&mut storage, &api_origin, &wf.now_iso, &err);
-                let _ = self
-                    .driver
-                    .drop_remote_workflow_removing_effects(workflow_id, effects);
+                let _ = self.drop_remote_workflow_removing_effects(workflow_id, effects);
                 Some(wf.names.finished(Some(workflow_id), Err(err), effects))
             }
         }
@@ -319,9 +312,7 @@ impl WasmSyncRuntime {
         workflow_id: u64,
         effects: &mut Vec<HostEffect>,
     ) -> bool {
-        let _ = self
-            .driver
-            .drop_remote_workflow_removing_effects(workflow_id, effects);
+        let _ = self.drop_remote_workflow_removing_effects(workflow_id, effects);
         self.parallel_policy_reads.remove(&workflow_id).is_some()
     }
 

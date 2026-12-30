@@ -208,7 +208,7 @@ where
         if let Some(pending) = pending_to_save.take() {
             let _ = save_user_device_enrollment(storage, &pending, allow_recovery_replacement)?;
         }
-        match commit_device_state_bundle(client, &authored) {
+        match commit_device_state_bundle(storage, client, &authored) {
             Ok(()) => {
                 return finalize_committed_enrollment(
                     storage,

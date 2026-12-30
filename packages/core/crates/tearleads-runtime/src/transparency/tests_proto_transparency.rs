@@ -150,8 +150,7 @@ impl ProtoLogFixture {
                 leaf_hash: encode_lower_hex(&self.leaf_hashes[idx]),
                 leaf_index: u64::try_from(idx).unwrap(),
                 audit_path: path.iter().map(|d| encode_lower_hex(d)).collect(),
-                lineage_hash: None,
-                prev_hash: None,
+                canonical_leaf_json: None,
             }],
         }
     }
@@ -529,5 +528,28 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
     assert!(get_trusted_user_identity_pin(&mut storage, API_ORIGIN, "u3")?.is_some());
     let pin = get_transparency_log_pin(&mut storage, LOG_ID)?.unwrap();
     assert_eq!(pin.latest_seen_checkpoint.unsigned.tree_size, 3);
+    Ok(())
+}
+
+#[test]
+fn proto_empty_2xx_response_on_wired_route_fails_closed() -> TestRes<()> {
+    let (mut h, _fx, _now_ms, _now_unix, now_iso) =
+        init_proto_harness_with_log([0x81; 32], [0x82; 32])?;
+    let (_bob_raw, _bob_leaf, bob_fp) = build_verified_user_identity("bob", 0x83, &now_iso);
+    let (req1, _) = start_import_user(&mut h, "bob", &bob_fp)?;
+    let resp: SyncDeliverHttpResponseResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
+        &SyncDeliverHttpResponseRequest {
+            request_id: req1,
+            status: 200,
+            headers: Vec::new(),
+            body: Vec::new(),
+        },
+    )?;
+    let wf = remote_workflow_result(&resp)?;
+    assert!(!wf.ok);
+    assert_eq!(wf.error_code.as_deref(), Some("transparency_proof_refused"));
+    let mut storage = HostStoragePort::new(&h.host);
+    assert!(get_trusted_user_identity_pin(&mut storage, API_ORIGIN, "bob")?.is_none());
     Ok(())
 }

@@ -267,6 +267,34 @@ fn build_org_and_groups_fixture(
     (g1, mem1, org1)
 }
 
+fn swapped_org_ciphertext(
+    rng: &mut TestRng,
+    alice: &TestIdentityKeys,
+    first: crate::admin::policy_types::PrincipalHeadRef,
+    second: crate::admin::policy_types::PrincipalHeadRef,
+) -> String {
+    let swapped = build_initial_organization_policy(
+        rng,
+        &alice.signer(),
+        &InitialOrgPolicyInput {
+            organization_id: ORG_ID,
+            admin_group_id: GROUP_ID,
+            member_group_id: MEMBER_GRP,
+            group_heads: &[first, second],
+            founder_projection: &alice.projection("admin"),
+            founder_target: &alice.target(1),
+            signed_at: SIGNED_AT,
+        },
+    )
+    .unwrap();
+    format!(
+        "{} ",
+        swapped.request_json["encryptedPayload"]["ciphertext"]
+            .as_str()
+            .unwrap()
+    )
+}
+
 #[test]
 fn org_policy_history_payload_verification_rejects_tampered_ciphertext_and_window_violations() {
     let dir = TempTestDir::new("admin-ph-org-tamper");
@@ -297,9 +325,7 @@ fn org_policy_history_payload_verification_rejects_tampered_ciphertext_and_windo
             "organization": { "head": org1.head.to_json(), "grant": "grant-org" },
             "organizationPayloads": [{
                 "reference": org1.head.to_json(),
-                "payload": {
-                    "ciphertext": org1.request_json["encryptedPayload"]["ciphertext"],
-                },
+                "payload": { "ciphertext": org1.request_json["encryptedPayload"]["ciphertext"] },
             }],
             "groups": [{ "head": g1.head.to_json(), "grant": "grant-grp" }],
         },
@@ -331,9 +357,14 @@ fn org_policy_history_payload_verification_rejects_tampered_ciphertext_and_windo
         },
     )
     .unwrap();
-    let page =
-        fetch_organization_policy_history_page(&mut client, ORG_ID, &org1.head.state_hash, Some(2))
-            .unwrap();
+    let page = fetch_organization_policy_history_page(
+        &mut db,
+        &mut client,
+        ORG_ID,
+        &org1.head.state_hash,
+        Some(2),
+    )
+    .unwrap();
     let verified =
         verify_organization_directory_payload(&mut db, &page.organization_payloads[0], None, None)
             .unwrap();
@@ -341,26 +372,7 @@ fn org_policy_history_payload_verification_rejects_tampered_ciphertext_and_windo
 
     // 2. Server-substituted descriptor ciphertext fails cryptographic binding with HashMismatch.
     let mut tampered = page.organization_payloads[0].clone();
-    let swapped = build_initial_organization_policy(
-        &mut rng,
-        &alice.signer(),
-        &InitialOrgPolicyInput {
-            organization_id: ORG_ID,
-            admin_group_id: GROUP_ID,
-            member_group_id: MEMBER_GRP,
-            group_heads: &[mem1.head, g1.head],
-            founder_projection: &alice.projection("admin"),
-            founder_target: &alice.target(1),
-            signed_at: SIGNED_AT,
-        },
-    )
-    .unwrap();
-    tampered.ciphertext = format!(
-        "{} ",
-        swapped.request_json["encryptedPayload"]["ciphertext"]
-            .as_str()
-            .unwrap()
-    );
+    tampered.ciphertext = swapped_org_ciphertext(&mut rng, &alice, mem1.head, g1.head);
     let tamper_err =
         verify_organization_directory_payload(&mut db, &tampered, None, None).unwrap_err();
     assert!(matches!(
@@ -370,8 +382,13 @@ fn org_policy_history_payload_verification_rejects_tampered_ciphertext_and_windo
     ));
 
     // 3. Payload reference version >= beforeVersion is refused.
-    assert!(matches!(
-        fetch_organization_policy_history_page(&mut client, ORG_ID, &org1.head.state_hash, Some(2)),
-        Err(SyncError::Protocol(_))
-    ));
+    let err = fetch_organization_policy_history_page(
+        &mut db,
+        &mut client,
+        ORG_ID,
+        &org1.head.state_hash,
+        Some(2),
+    )
+    .unwrap_err();
+    assert!(matches!(err, SyncError::Protocol(_)));
 }

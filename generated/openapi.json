@@ -4331,6 +4331,20 @@
             ],
             "description": "Write-once predecessor DEK bridge for epoch >= 2, or null at epoch 1."
           },
+          "previousBundleHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional 64-character lowercase hex bundleHash of contentKeyEpoch - 1 (or null at epoch 1) supplied when a batch exceeds the inline transparencyProof inclusion cap so clients can compute overflow DEK leaf hashes for /proofs/inclusion verification."
+          },
           "sealedKeyring": {
             "anyOf": [
               {
@@ -16673,6 +16687,12 @@
             "maxItems": 64,
             "description": "Ordered 64-character lowercase hex RFC 6962 sibling hashes from leaf to root."
           },
+          "canonicalLeafJson": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string",
+            "description": "Optional canonical UTF-8 JSON preimage of the logged `v1` transparency leaf payload; clients hash `{\"domain\":\"tearleads.keying.transparency-leaf\",\"payload\":<canonicalLeafJson>}` under RFC 6962 (`0x00 || frame`) and verify equality with `leafHash` before reading any field."
+          },
           "leafHash": {
             "maxLength": 64,
             "minLength": 64,
@@ -16685,27 +16705,6 @@
             "minimum": 0,
             "type": "integer",
             "description": "Zero-based dense leaf index in the transparency log."
-          },
-          "lineageHash": {
-            "maxLength": 64,
-            "minLength": 64,
-            "pattern": "^[0-9a-f]+$",
-            "type": "string",
-            "description": "Optional 64-character lowercase hex lineage digest for this leaf (e.g. bundleHash for DEK bundles, eventHash for attachment bindings) so cold clients can match prevHash hints without extra round-trips."
-          },
-          "prevHash": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 64,
-                "pattern": "^[0-9a-f]+$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Optional 64-character lowercase hex predecessor lineage digest committed in this leaf, or null on an initial leaf."
           }
         },
         "required": [

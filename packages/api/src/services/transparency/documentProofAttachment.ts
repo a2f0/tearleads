@@ -3,6 +3,7 @@ import {
   DOCUMENT_SYNC_ERROR_CODES,
   type DocumentPullBatchResultItem,
   type DocumentPurgeProofResponse,
+  type DocumentSyncResponse,
   type ProjectionPolicyEvidenceResponse,
   type QueryDocumentPullsResponse,
   type TransparencyProofEnvelope,
@@ -15,6 +16,7 @@ import {
   type DocumentContentKeyEpochRef,
   dekRefKey,
   loadDocumentContentKeyBundleLeaves,
+  loadDocumentContentKeyPreviousHashes,
   resolveCommittedLeafHashesOrThrow,
   uniqueOrderedStrings,
 } from "./objectLeafLoaders";
@@ -222,6 +224,42 @@ async function resolveCommittedPullDekKeys(
   );
 }
 
+async function attachOverflowPreviousBundleHashes(
+  runtime: ApiServiceRuntime,
+  currentResults: readonly DocumentPullBatchResultItem[],
+  allDekRefs: readonly DocumentContentKeyEpochRef[],
+): Promise<DocumentPullBatchResultItem[]> {
+  if (allDekRefs.length <= MAX_ENVELOPE_REQUIRED_LEAVES) {
+    return [...currentResults];
+  }
+  const prevHashes = await loadDocumentContentKeyPreviousHashes(
+    runtime.db,
+    allDekRefs.slice(MAX_ENVELOPE_REQUIRED_LEAVES),
+  );
+  return currentResults.map((item) => {
+    if (!("sync" in item) || item.sync.contentKeyBundles.length === 0) {
+      return item;
+    }
+    return {
+      ...item,
+      sync: {
+        ...item.sync,
+        contentKeyBundles: item.sync.contentKeyBundles.map((bundle) => {
+          const prev = prevHashes.get(
+            dekRefKey({
+              contentKeyEpoch: bundle.contentKeyEpoch,
+              documentId: item.documentId,
+            }),
+          );
+          return prev === undefined
+            ? bundle
+            : { ...bundle, previousBundleHash: prev };
+        }),
+      },
+    };
+  });
+}
+
 /**
  * Attaches a priority-budgeted transparency proof to `POST /documents/pulls/query`
  * with per-item `409` quarantine/race isolation: healthy batches resolve in one
@@ -260,9 +298,14 @@ export async function resolveDocumentPullBatchWithIsolation(
         dekLeaves,
         { knownCheckpoints: input.knownCheckpoints },
       );
+      const finalResults = await attachOverflowPreviousBundleHashes(
+        runtime,
+        currentResults,
+        allDekRefs,
+      );
       return transparencyProof === undefined
-        ? { results: currentResults }
-        : { results: currentResults, transparencyProof };
+        ? { results: finalResults }
+        : { results: finalResults, transparencyProof };
     } catch (error) {
       if (
         attempt > 0 ||
@@ -321,4 +364,41 @@ export async function resolveDocumentPullBatchWithIsolation(
     "Required transparency leaf is not committed in the signed log frontier",
     409,
   );
+}
+
+/**
+ * Populates `previousBundleHash` on historical `contentKeyBundles` when a
+ * single-document `POST /documents/{documentId}/sync` response's proof
+ * envelope reached the 1,024 inline inclusion cap.
+ */
+export async function attachDocumentSyncTransparencyProof(
+  runtime: ApiServiceRuntime,
+  documentId: string,
+  response: DocumentSyncResponse,
+  transparencyProof: TransparencyProofEnvelope | undefined,
+): Promise<DocumentSyncResponse> {
+  if (transparencyProof === undefined) return response;
+  const bundles = response.contentKeyBundles;
+  const overflowed =
+    bundles.length > 0 &&
+    transparencyProof.logs.some(
+      (b) => b.inclusions.length >= MAX_ENVELOPE_REQUIRED_LEAVES,
+    );
+  if (!overflowed) return { ...response, transparencyProof };
+  const prevHashes = await loadDocumentContentKeyPreviousHashes(
+    runtime.db,
+    bundles.map((b) => ({ contentKeyEpoch: b.contentKeyEpoch, documentId })),
+  );
+  return {
+    ...response,
+    contentKeyBundles: bundles.map((bundle) => {
+      const prev = prevHashes.get(
+        dekRefKey({ contentKeyEpoch: bundle.contentKeyEpoch, documentId }),
+      );
+      return prev === undefined
+        ? bundle
+        : { ...bundle, previousBundleHash: prev };
+    }),
+    transparencyProof,
+  };
 }

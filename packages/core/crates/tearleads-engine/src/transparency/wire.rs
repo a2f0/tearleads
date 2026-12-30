@@ -9,11 +9,10 @@ use tearleads_client::ports::{HttpHeader, HttpRequest, StoragePort};
 use tearleads_client::repos::document_attribution::TransparencyProofCoords;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
-    Checkpoint, Digest, InclusionProof, MAX_ENVELOPE_INCLUSIONS, MAX_INCLUSION_PATH_LEN, Refusal,
-    RefusalCode, TransparencyLeaf, TransparencyProofEnvelope, TransparencyTrustManifest,
-    TransparencyVerificationPolicy, VerifiedTransparencyProofEnvelope, digest_from_hex,
-    encode_known_checkpoints_json, parse_transparency_proof_envelope, rfc6962_verify_inclusion,
-    verify_transparency_proof_envelope_detailed,
+    Digest, MAX_ENVELOPE_INCLUSIONS, Refusal, RefusalCode, TransparencyLeaf,
+    TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
+    VerifiedTransparencyProofEnvelope, digest_from_hex, encode_known_checkpoints_json,
+    parse_transparency_proof_envelope, verify_transparency_proof_envelope_detailed,
 };
 
 use super::enforce::{capture_all_manifest_transparency_pins_dyn, enforce_transparency_proof_dyn};
@@ -174,10 +173,11 @@ pub fn start_transparency_response_verify_dyn(
         )));
     };
 
+    let mut all_required_leaves = obligation.required_leaves.clone();
+    resolve_compact_obligations(&manifest, &envelope, &obligation, &mut all_required_leaves)?;
     let required_log_ids = collect_required_log_ids(&manifest, &obligation, &envelope);
     let (inline_leaves, overflow_leaves) =
-        partition_inline_and_overflow(&manifest, &envelope, &obligation.required_leaves)?;
-    verify_compact_lineage_inclusions(&manifest, &envelope, &obligation)?;
+        partition_inline_and_overflow(&manifest, &envelope, &all_required_leaves)?;
 
     let state = ReconcileContext {
         manifest,
@@ -188,6 +188,7 @@ pub fn start_transparency_response_verify_dyn(
         inline_leaves,
         required_log_ids,
         overflow_coords: BTreeMap::new(),
+        dominated_verified: None,
         concurrency_retries: 0,
     };
 
@@ -268,51 +269,61 @@ fn partition_inline_and_overflow(
     Ok((inline, overflow))
 }
 
-fn verify_compact_lineage_inclusions(
+fn resolve_compact_obligations(
     manifest: &TransparencyTrustManifest,
     envelope: &TransparencyProofEnvelope,
     obligation: &ExtractedObligation,
+    all_required_leaves: &mut Vec<TransparencyLeaf>,
 ) -> Result<(), SyncError> {
-    for lineage_hash in &obligation.required_lineage_hashes {
-        let matched = envelope.logs.iter().find_map(|bundle| {
-            bundle
-                .inclusions
-                .iter()
-                .find(|inc| inc.lineage_hash.as_deref() == Some(lineage_hash.as_str()))
-                .map(|inc| (bundle, inc))
-        });
-        let Some((bundle, inc)) = matched else {
-            let any_overflow = envelope
-                .logs
-                .iter()
-                .any(|b| b.inclusions.len() == MAX_ENVELOPE_INCLUSIONS);
-            if any_overflow {
+    let mut verified_inclusions: Vec<(&str, String, TransparencyLeaf)> = Vec::new();
+    for bundle in &envelope.logs {
+        for inc in &bundle.inclusions {
+            if let Some(leaf) = inc
+                .verified_leaf()
+                .map_err(|r| SyncError::TransparencyProofRefused(Box::new(r)))?
+            {
+                verified_inclusions.push((bundle.log_id.as_str(), inc.leaf_hash.clone(), leaf));
+            }
+        }
+    }
+    if obligation.compact_obligations.is_empty() {
+        return Ok(());
+    }
+    let mut existing_hashes: BTreeSet<String> = all_required_leaves
+        .iter()
+        .filter_map(|l| l.leaf_hash().ok().map(|d| hex_lower(&d)))
+        .collect();
+    for obl in &obligation.compact_obligations {
+        let mut matched: Option<(String, TransparencyLeaf)> = None;
+        for (bundle_log_id, leaf_hash, leaf) in &verified_inclusions {
+            if !obl.matches_leaf(leaf) {
                 continue;
             }
+            let auth_log = manifest
+                .authoritative_log_for_leaf(leaf)
+                .map_err(|r| SyncError::TransparencyProofRefused(Box::new(r)))?;
+            if auth_log.log_id != *bundle_log_id {
+                return Err(SyncError::TransparencyProofRefused(Box::new(
+                    KeyingRefusal::verification(
+                        KeyingVerificationCode::ObjectMismatch,
+                        "compact transparency leaf appeared under non-authoritative log bundle",
+                    ),
+                )));
+            }
+            matched = Some((leaf_hash.clone(), leaf.clone()));
+            break;
+        }
+        let Some((leaf_hash, leaf)) = matched else {
             return Err(SyncError::TransparencyProofRefused(Box::new(
                 KeyingRefusal::verification(
                     KeyingVerificationCode::MissingDependency,
-                    "transparencyProof missing inclusion entry for required lineage hash",
+                    "transparencyProof missing verified canonical leaf for required compact obligation",
                 ),
             )));
         };
-        let _ = manifest
-            .resolve_trusted_log(&bundle.log_id)
-            .map_err(|r| SyncError::TransparencyProofRefused(Box::new(r)))?;
-        let leaf = parse_digest_or_refuse(&inc.leaf_hash, "leafHash")?;
-        let root = parse_digest_or_refuse(&bundle.current_checkpoint.unsigned.log_root, "logRoot")?;
-        let path = parse_path_digests(&inc.audit_path, MAX_INCLUSION_PATH_LEN, "auditPath")?;
-        let cp = Checkpoint {
-            log_id: &bundle.log_id,
-            tree_size: bundle.current_checkpoint.unsigned.tree_size,
-            root_hash: root,
-        };
-        let proof = InclusionProof {
-            tree_size: bundle.current_checkpoint.unsigned.tree_size,
-            leaf_index: inc.leaf_index,
-            audit_path: &path,
-        };
-        rfc6962_verify_inclusion(&leaf, &cp, &proof).map_err(merkle_refusal_to_sync_error)?;
+        if existing_hashes.insert(leaf_hash) {
+            all_required_leaves.push(leaf);
+        }
     }
     Ok(())
 }

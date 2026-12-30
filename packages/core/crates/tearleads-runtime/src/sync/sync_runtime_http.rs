@@ -11,7 +11,7 @@ use crate::sync::sync_background::DroppedHttpPump;
 use crate::sync::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync::sync_effects::PendingHttpOp;
 use crate::sync::sync_runtime::WasmSyncRuntime;
-use crate::sync::sync_transparency::InboundTransparencyOutcome;
+use crate::transparency::sync_transparency::InboundTransparencyOutcome;
 
 impl WasmSyncRuntime {
     pub(crate) fn deliver_http<H: EngineHostCallbacks>(

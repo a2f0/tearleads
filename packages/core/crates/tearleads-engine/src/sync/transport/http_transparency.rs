@@ -6,6 +6,7 @@ use serde_json::Value;
 use tearleads_client::ports::{
     ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, StoragePort,
 };
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::TransparencyTrustManifest;
 
 use super::SyncHttpClient;
@@ -78,6 +79,11 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
         &self.transparency_coords
     }
 
+    /// Merges pre-verified DEK coordinates (e.g. from `WasmSyncRuntime`) into this client's cache.
+    pub fn merge_transparency_coords(&mut self, other: &VerifiedTransparencyCoordsCache) {
+        self.transparency_coords.merge_from(other);
+    }
+
     /// Sends one step-machine [`HttpRequest`], attaching
     /// `X-Tearleads-Known-Checkpoints` and enforcing inbound `transparencyProof`
     /// (including overflow `/proofs/inclusion` and concurrent-pin
@@ -108,8 +114,15 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
         };
         if let Some(flight) = in_flight
             && (200..300).contains(&resp.status)
-            && !resp.body.is_empty()
         {
+            if resp.body.is_empty() {
+                return Err(SyncError::TransparencyProofRefused(Box::new(
+                    KeyingRefusal::verification(
+                        KeyingVerificationCode::MissingDependency,
+                        "empty 2xx response on transparency-enforced route omitted transparencyProof",
+                    ),
+                )));
+            }
             let parsed = parse_json_response_body(&resp)?;
             let now_ms = self.answered_at_ms();
             let iso = if now_iso.is_empty() {
@@ -281,6 +294,14 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
             return Err(classify_http_error(&resp));
         }
         if resp.body.is_empty() {
+            if in_flight.is_some() {
+                return Err(SyncError::TransparencyProofRefused(Box::new(
+                    KeyingRefusal::verification(
+                        KeyingVerificationCode::MissingDependency,
+                        "empty 2xx response on transparency-enforced route omitted transparencyProof",
+                    ),
+                )));
+            }
             return Ok(Value::Null);
         }
         let parsed = parse_json_response_body(&resp)?;

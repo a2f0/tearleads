@@ -288,7 +288,7 @@ impl WasmSyncRuntime {
     /// earned under the replaced token.
     pub(crate) fn on_session_token_replaced(&mut self) {
         if let Some(workflow_id) = self.session_renewal.in_flight_workflow_id() {
-            self.driver.drop_remote_workflow(workflow_id);
+            self.drop_remote_workflow(workflow_id);
         }
         self.sensitive_workflow_results.clear_handover();
         self.session_renewal

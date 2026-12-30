@@ -3,7 +3,7 @@
 //! (`AttachmentRemovedSlotDetach.tla`).
 
 use serde_json::{Map, Value};
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::subsystems::documents::{
     RemovedSlotDetachEvent, RemovedSlotDetachState, RemovedSlotSightingWrite,
     transition_removed_slot_detach,
@@ -43,7 +43,8 @@ pub struct DetachReconcileReport {
 /// Returns [`SyncError`] on HTTP failure (other than `409 attachment_document_changed`
 /// or retryable `409 attachment_access_state_stale`) or signing error.
 #[allow(clippy::too_many_arguments)]
-pub fn reconcile_removed_attachment_slots<H, K, R, FAccess>(
+pub fn reconcile_removed_attachment_slots<S, H, K, R, FAccess>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     document_id: &str,
@@ -56,12 +57,13 @@ pub fn reconcile_removed_attachment_slots<H, K, R, FAccess>(
     mut refresh_access: FAccess,
 ) -> Result<DetachReconcileReport, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
     FAccess: FnMut(&mut SyncHttpClient<'_, H, K>) -> Result<AttachmentAccessMaterial, SyncError>,
 {
-    let active_bindings = list_document_attachments(client, document_id)?;
+    let active_bindings = list_document_attachments(storage, client, document_id)?;
     let active_by_slot = tearleads_core::canonical::StringMap::from_pairs(
         active_bindings.iter().map(|b| (b.slot_id.clone(), b)),
     );
@@ -95,6 +97,7 @@ where
             continue;
         }
         match try_detach_one_binding(
+            storage,
             client,
             rng,
             document_id,
@@ -139,7 +142,8 @@ enum SingleDetachResult {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn try_detach_one_binding<H, K, R, FAccess>(
+fn try_detach_one_binding<S, H, K, R, FAccess>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     document_id: &str,
@@ -154,6 +158,7 @@ fn try_detach_one_binding<H, K, R, FAccess>(
     refresh_access: &mut FAccess,
 ) -> Result<SingleDetachResult, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
@@ -200,6 +205,7 @@ where
             );
         }
         match post_blob_attachment_detach(
+            storage,
             client,
             &binding.blob_id,
             &binding.binding_id,

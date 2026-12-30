@@ -312,7 +312,7 @@ where
             now_iso,
         )?;
     }
-    match commit_device_state_bundle(client, &authored) {
+    match commit_device_state_bundle(storage, client, &authored) {
         Ok(()) => Ok(Some(EnrolledRecoveryState {
             device_keys,
             key_epoch_secrets: next_secrets,

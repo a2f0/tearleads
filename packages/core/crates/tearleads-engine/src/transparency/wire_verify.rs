@@ -2,7 +2,7 @@
 //! consistent-prefix acceptance, and follow-up HTTP request construction
 //! backing [`super::wire_followup`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest, StoragePort};
@@ -17,24 +17,75 @@ use tearleads_core::transparency::{
 
 use super::types::VerifiedTransparencyEnforcement;
 use super::wire::{
-    WireVerifyMeta, WireVerifyStep, merkle_refusal_to_sync_error, parse_digest_or_refuse,
-    parse_path_digests,
+    WireVerifyMeta, merkle_refusal_to_sync_error, parse_digest_or_refuse, parse_path_digests,
 };
 use super::wire_followup::{PendingOverflowItem, ReconcileContext};
 use crate::sync::SyncError;
 
-pub(super) fn accept_historical_consistent_prefix(
+/// Merges previously verified dominated-log enforcement output into `dst`.
+pub(super) fn merge_verified_enforcement(
+    dst: &mut VerifiedTransparencyEnforcement,
+    extra: VerifiedTransparencyEnforcement,
+) {
+    dst.pins.extend(extra.pins);
+    dst.freshness.extend(extra.freshness);
+    for log_id in extra.degraded_log_ids {
+        if !dst.degraded_log_ids.contains(&log_id) {
+            dst.degraded_log_ids.push(log_id);
+        }
+    }
+    dst.verified_leaves.extend(extra.verified_leaves);
+}
+
+/// Verifies every dominated log in `dominated_log_ids` as an honest historical
+/// prefix of its durable pin (checking proofs and witness freshness), records
+/// its verified enforcement output into `state.dominated_verified`, and prunes
+/// those logs/leaves from `state` so remaining advancing logs can commit
+/// without triggering false `Rollback` incidents on dominated logs.
+///
+/// Returns `Ok(true)` when no advancing logs remain in `state.envelope.logs`.
+pub(super) fn accept_dominated_logs_and_prune(
     storage: &mut dyn StoragePort,
-    state: ReconcileContext,
-) -> Result<WireVerifyStep, SyncError> {
-    let req_refs: Vec<&str> = state.required_log_ids.iter().map(String::as_str).collect();
+    state: &mut ReconcileContext,
+    dominated_log_ids: &BTreeSet<String>,
+) -> Result<bool, SyncError> {
+    let dom_envelope = TransparencyProofEnvelope {
+        logs: state
+            .envelope
+            .logs
+            .iter()
+            .filter(|b| dominated_log_ids.contains(&b.log_id))
+            .cloned()
+            .collect(),
+    };
+    let mut dom_leaves = Vec::new();
+    let mut rem_leaves = Vec::new();
+    for leaf in std::mem::take(&mut state.inline_leaves) {
+        let log = state
+            .manifest
+            .authoritative_log_for_leaf(&leaf)
+            .map_err(|r| SyncError::TransparencyProofRefused(Box::new(r)))?;
+        if dominated_log_ids.contains(&log.log_id) {
+            dom_leaves.push(leaf);
+        } else {
+            rem_leaves.push(leaf);
+        }
+    }
+    state.inline_leaves = rem_leaves;
+
+    let dom_req_logs: Vec<&str> = state
+        .required_log_ids
+        .iter()
+        .filter(|id| dominated_log_ids.contains(*id))
+        .map(String::as_str)
+        .collect();
     let expected_anchors = state.in_flight.captured.expected_anchors_map();
     let verified_env = verify_transparency_proof_envelope_detailed(
         &state.manifest,
         &expected_anchors,
-        &state.envelope,
-        &state.inline_leaves,
-        &req_refs,
+        &dom_envelope,
+        &dom_leaves,
+        &dom_req_logs,
         TransparencyVerificationPolicy::default(),
         state.meta.now_unix_seconds,
     )
@@ -65,16 +116,26 @@ pub(super) fn accept_historical_consistent_prefix(
         let _ = freshness_by_log.insert(log_id.clone(), freshness);
         let _ = pins.insert(log_id.clone(), pin);
     }
-    Ok(WireVerifyStep::Complete {
-        verified: VerifiedTransparencyEnforcement {
-            pins,
-            freshness: freshness_by_log,
-            degraded_log_ids,
-            verified_leaves: verified_env.verified_leaves,
-        },
-        obligation: state.obligation,
-        overflow_coords: state.overflow_coords,
-    })
+    let batch = VerifiedTransparencyEnforcement {
+        pins,
+        freshness: freshness_by_log,
+        degraded_log_ids,
+        verified_leaves: verified_env.verified_leaves,
+    };
+    if let Some(existing) = state.dominated_verified.as_mut() {
+        merge_verified_enforcement(existing, batch);
+    } else {
+        state.dominated_verified = Some(batch);
+    }
+
+    state
+        .envelope
+        .logs
+        .retain(|b| !dominated_log_ids.contains(&b.log_id));
+    state
+        .required_log_ids
+        .retain(|id| !dominated_log_ids.contains(id));
+    Ok(state.envelope.logs.is_empty())
 }
 
 pub(super) fn read_str_array(

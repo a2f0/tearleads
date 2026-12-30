@@ -115,13 +115,15 @@ pub struct OrganizationGroupHeadDiff {
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid query/path params, HTTP error, or wire-shape failure.
-pub fn fetch_organization_policy_history_page<H, K>(
+pub fn fetch_organization_policy_history_page<S, H, K>(
+    storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     organization_id: &str,
     state_hash: &str,
     before_version: Option<u64>,
 ) -> Result<OrganizationPolicyHistoryPage, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
@@ -139,7 +141,7 @@ where
         ));
     }
     let path = organization_policy_history_path(organization_id, state_hash, before_version, None);
-    let resp = client.get_json(&path, true)?;
+    let resp = client.get_json_verified(storage, &path, true)?;
     parse_organization_policy_history_page(&resp, organization_id, state_hash, before_version, None)
 }
 

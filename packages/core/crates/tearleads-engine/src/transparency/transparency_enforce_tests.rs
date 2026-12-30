@@ -45,6 +45,7 @@ pub(crate) struct EngineLogFixture {
     witness_id: &'static str,
     witness_seed: [u8; 32],
     leaf_hashes: Vec<Digest>,
+    leaf_jsons: Vec<String>,
 }
 
 impl EngineLogFixture {
@@ -74,12 +75,15 @@ impl EngineLogFixture {
             witness_id,
             witness_seed,
             leaf_hashes: Vec::new(),
+            leaf_jsons: Vec::new(),
         }
     }
 
     pub(crate) fn append(&mut self, leaf: &TransparencyLeaf) -> usize {
         let frame = leaf.canonical_frame_bytes().unwrap();
+        let payload_json = tearleads_core::keying::canonical_text(leaf.draft()).unwrap();
         self.leaf_hashes.push(rfc6962_leaf_hash(&frame));
+        self.leaf_jsons.push(payload_json);
         self.leaf_hashes.len() - 1
     }
 
@@ -148,8 +152,7 @@ impl EngineLogFixture {
                     leaf_hash: encode_lower_hex(&self.leaf_hashes[idx]),
                     leaf_index: u64::try_from(idx).unwrap(),
                     audit_path: path.iter().map(|d| encode_lower_hex(d)).collect(),
-                    lineage_hash: None,
-                    prev_hash: None,
+                    canonical_leaf_json: Some(self.leaf_jsons[idx].clone()),
                 }
             })
             .collect();
@@ -211,13 +214,8 @@ pub(crate) fn envelope_to_json(env: &TransparencyProofEnvelope) -> serde_json::V
                         "leafIndex": inc.leaf_index,
                         "auditPath": inc.audit_path,
                     });
-                    if let Some(ref lh) = inc.lineage_hash {
-                        obj["lineageHash"] = serde_json::Value::String(lh.clone());
-                    }
-                    if let Some(ref ph) = inc.prev_hash {
-                        obj["prevHash"] = ph.as_ref().map_or(serde_json::Value::Null, |s| {
-                            serde_json::Value::String(s.clone())
-                        });
+                    if let Some(ref raw) = inc.canonical_leaf_json {
+                        obj["canonicalLeafJson"] = serde_json::Value::String(raw.clone());
                     }
                     obj
                 })
