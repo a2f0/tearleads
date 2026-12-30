@@ -163,10 +163,8 @@ test("a first launch's folder folds into the one that the account has", async ()
 
   // The copy stays until the folder's name is read, which proves its role.
   const nodeIds = () => tree.getSnapshot().nodes.map((node) => node.id);
-  await until(async () => {
-    await second.idle();
-    return nodeIds().includes(accountFolder.id);
-  }, "the second install to list the account's folder");
+  await second.holdFolder(accountFolder.id);
+  expect(nodeIds()).toContain(copy.id);
   await until(async () => {
     await second.idle();
     await tree.ensureSystemContainer(CURRENT_SLOT, "Contacts", {

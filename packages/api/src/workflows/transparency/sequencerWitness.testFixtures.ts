@@ -102,12 +102,15 @@ export interface ProvisionedTestTransparencyLog {
 export async function provisionTestTransparencyLog(
   options: {
     readonly c2spFillByte?: number | null | undefined;
+    readonly logId?: string | undefined;
     readonly mlDsaFillByte?: number | undefined;
     readonly prefix?: string | undefined;
     readonly status?: TransparencyLogStatus | undefined;
   } = {},
 ): Promise<ProvisionedTestTransparencyLog> {
-  const logId = `transparency.tearleads.com/v1/test/${options.prefix ?? "log"}-${crypto.randomUUID()}`;
+  const logId =
+    options.logId ??
+    `transparency.tearleads.com/v1/test/${options.prefix ?? "log"}-${crypto.randomUUID()}`;
   const mlDsa87Seed = new Uint8Array(32).fill(options.mlDsaFillByte ?? 0x41);
   const mlDsa = generateSigningKeyPair(mlDsa87Seed);
   const logKeyFingerprint = await toFingerprint(mlDsa.signingPublicKey);

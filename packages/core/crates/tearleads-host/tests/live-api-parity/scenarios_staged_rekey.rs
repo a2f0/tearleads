@@ -109,7 +109,7 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
                 bob.engine.held_citations_mut(),
                 &target_id,
                 false,
-                NOW_ISO,
+                &NOW_ISO,
             )
             .expect("Bob verifies target before staged rekey")
     };
@@ -121,7 +121,7 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
             .engine
             .http_client(&mut alice.http, &alice.clock)
             .unwrap();
-        let ctx = alice.executor.mutation_context(NOW_ISO);
+        let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
         let out = rekey_container(
             alice.store.db_mut(),
@@ -166,7 +166,7 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
                 bob.engine.held_citations_mut(),
                 &target_id,
                 true,
-                NOW_ISO,
+                &NOW_ISO,
             )
             .expect("Bob verifies rotated target + KEK log")
     };

@@ -442,16 +442,7 @@ impl WasmSyncRuntime {
         Some(result)
     }
 
-    pub(crate) fn finish_shared_org_rotation_result_pub(
-        &mut self,
-        result: &Value,
-        now_ms: u64,
-        effects: &mut Vec<HostEffect>,
-    ) {
-        self.finish_shared_org_rotation_result(result, now_ms, effects);
-    }
-
-    fn finish_shared_org_rotation_result(
+    pub(crate) fn finish_shared_org_rotation_result(
         &mut self,
         result: &Value,
         now_ms: u64,

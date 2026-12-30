@@ -68,10 +68,34 @@ struct CliOut {
     stderr: String,
 }
 
+fn load_live_transparency_manifest_json() -> String {
+    let file = std::env::var("TEARLEADS_LIVE_API_PROVISION_FILE").expect(
+        "TEARLEADS_LIVE_API_PROVISION_FILE must be set; run via `bun run test:rust-live-api`",
+    );
+    let raw = fs::read_to_string(&file).expect("read provision file");
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("parse provision json");
+    parsed
+        .get("transparencyTrustManifestJson")
+        .and_then(serde_json::Value::as_str)
+        .expect("transparencyTrustManifestJson in provision.json")
+        .to_owned()
+}
+
 fn run_bin(args: &[&str], stdin_data: Option<&str>, data_dir: &Path) -> CliOut {
+    let manifest_json = load_live_transparency_manifest_json();
+    run_bin_with_manifest(args, stdin_data, data_dir, &manifest_json)
+}
+
+fn run_bin_with_manifest(
+    args: &[&str],
+    stdin_data: Option<&str>,
+    data_dir: &Path,
+    manifest_json: &str,
+) -> CliOut {
     let mut cmd = Command::new(BIN);
     cmd.args(args)
         .env("TEARLEADS_DATA_DIR", data_dir)
+        .env("TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON", manifest_json)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if stdin_data.is_some() {
@@ -416,4 +440,52 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
     let inspect_refusals = run_bin(&["restore", &refusals_arg, "--inspect"], None, &data_dir);
     assert_ok(&inspect_refusals, "restore --inspect (refusals)");
     assert!(inspect_refusals.stdout.contains("version     19"));
+
+    // 7. Fail-closed transparency manifest negative controls against live API:
+    //    (a) malformed manifest JSON fails immediately;
+    //    (b) valid-syntax manifest pinning a mismatched logId refuses the live server's proofs.
+    let bad_manifest_out = run_bin_with_manifest(
+        &["ls", "--ephemeral", "--key-stdin", "--api-url", &origin],
+        Some(&phrase_input),
+        &data_dir,
+        r#"{"version":999}"#,
+    );
+    assert_ne!(
+        bad_manifest_out.code, 0,
+        "invalid TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON must fail closed"
+    );
+    assert!(
+        bad_manifest_out
+            .stderr
+            .contains("TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON"),
+        "expected manifest env error, got stderr:\n{}",
+        bad_manifest_out.stderr
+    );
+
+    let mut wrong_log_manifest: serde_json::Value =
+        serde_json::from_str(&load_live_transparency_manifest_json()).expect("manifest json");
+    if let Some(global_log) = wrong_log_manifest
+        .get_mut("globalLog")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        global_log.insert(
+            "logId".to_owned(),
+            serde_json::Value::String("transparency.tearleads.com/v1/local/wrong".to_owned()),
+        );
+    }
+    let wrong_log_out = run_bin_with_manifest(
+        &["ls", "--ephemeral", "--key-stdin", "--api-url", &origin],
+        Some(&phrase_input),
+        &data_dir,
+        &wrong_log_manifest.to_string(),
+    );
+    assert_ne!(
+        wrong_log_out.code, 0,
+        "mismatched logId in TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON must refuse live proofs"
+    );
+    assert!(
+        wrong_log_out.stderr.contains("transparency proof refused"),
+        "expected transparency proof refusal, got stderr:\n{}",
+        wrong_log_out.stderr
+    );
 }

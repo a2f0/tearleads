@@ -94,7 +94,11 @@ with output-buffer parameters; `tearleads_native_abi_version`,
        slice, and `(out_ptr, out_len)`) runs one bounded, cancellable headless
        sync pass (`mode: "cold_start"` on an idle handle or `mode: "drain"` on
        an active handle) and returns a UTF-8 JSON summary (including any
-       renewed auth token). External `proto_call` invocations on `handle` are
+       renewed auth token). `cold_start` accepts an optional
+       `transparencyTrustManifestJson` string forwarded to `SyncInit`: absent,
+       `null`, or `""` disables proof enforcement, any non-string or invalid
+       manifest fails the run, and `drain` ignores the field (reusing the
+       active session). External `proto_call` invocations on `handle` are
        rejected while `cold_start` owns the handle, and `cold_start` drops only
        the in-memory sync runtime on exit without running logout-only
        persistent storage cleanup.

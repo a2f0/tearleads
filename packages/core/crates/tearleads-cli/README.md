@@ -97,6 +97,12 @@ The CLI uses:
 - **OS keychain services:** `com.tearleads.cli.recovery-key` and
   `com.tearleads.cli.identities` (macOS `Security.framework` / Linux pure-Rust
   D-Bus Secret Service).
+- **Optional transparency enforcement:**
+  `TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON` accepts a canonical versioned
+  transparency trust manifest JSON object (`version`, `tier`, `globalLog`,
+  `orgShards`) enforced fail-closed across online sync and admin requests;
+  leaving it unset or empty disables proof enforcement, while non-UTF-8 or
+  malformed values fail closed.
 
 ## Packaging and release
 

@@ -40,7 +40,7 @@ impl LiveClient {
                 self.engine.held_citations_mut(),
                 container_id,
                 false,
-                NOW_ISO,
+                &NOW_ISO,
             )
             .expect("verify container projection")
     }
@@ -53,7 +53,7 @@ impl LiveClient {
             .engine
             .http_client(&mut self.http, &self.clock)
             .unwrap();
-        let ctx = self.executor.mutation_context(NOW_ISO);
+        let ctx = self.executor.mutation_context(&NOW_ISO);
         let mut known = self.executor.known_container_keks().clone();
         let res = create_container(
             self.store.db_mut(),
@@ -83,7 +83,7 @@ impl LiveClient {
     ) {
         let target = self
             .executor
-            .mutation_context(NOW_ISO)
+            .mutation_context(&NOW_ISO)
             .user_targets
             .get(target_user_id)
             .cloned()
@@ -92,7 +92,7 @@ impl LiveClient {
             .engine
             .http_client(&mut self.http, &self.clock)
             .unwrap();
-        let ctx = self.executor.mutation_context(NOW_ISO);
+        let ctx = self.executor.mutation_context(&NOW_ISO);
         let mut known = self.executor.known_container_keks().clone();
         let _ = share_container(
             self.store.db_mut(),
@@ -139,7 +139,7 @@ impl LiveClient {
                     &local_id,
                     container_id,
                     Some(&doc),
-                    NOW_ISO,
+                    &NOW_ISO,
                 )
                 .expect("create_document")
         };
@@ -354,7 +354,7 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
                 &local_id_alice,
                 &doc_id,
                 &expected,
-                NOW_ISO,
+                &NOW_ISO,
             )
             .expect("Alice POST /documents/{id}/purge");
         let DocumentPurgeOutcome::Purged(committed) = outcome else {
@@ -374,7 +374,7 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
                 &provision.alice.organization_id,
                 &folder_proj_bob.projection,
                 None,
-                NOW_ISO,
+                &NOW_ISO,
             )
             .expect("Bob GET /documents/{id}/purge & verify")
     };
@@ -419,7 +419,7 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
         APP_KIND,
         &local_id_bob,
         &doc_id,
-        NOW_ISO,
+        &NOW_ISO,
     );
     assert!(refused.is_err());
 }

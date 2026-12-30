@@ -24,8 +24,11 @@ of this is in the [security
 boundaries](../security-guarantees/boundaries.md#deleting-a-folder-takes-an-admins-signature).
 
 What this design does not improve: a server can also withhold the new state of a
-group from a device, and that has the same effect. Only
-[transparency](https://github.com/a2f0/tearleads/issues/3771) would show it.
+group from a device, and that has the same effect.
+[Transparency witnessing](./transparency-adr.md)
+([#3771](https://github.com/a2f0/tearleads/issues/3771)) detects forked or
+rolled-back views within its freshness bound once a tier trust manifest is
+active, while pure withholding remains an availability failure.
 The gain is that the server needs an admin's signature, that old grants go away,
 and that folders and documents are deleted by the same kind of event.
 

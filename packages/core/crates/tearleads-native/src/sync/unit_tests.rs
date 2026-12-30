@@ -9,6 +9,7 @@ use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::{RpcResponse, rpc_response};
 
+use super::background::{BackgroundSyncRequest, parse_request};
 use super::events::{
     HttpMetricOutcome, MAX_QUEUED_EVENTS, NativePushEvent, PushEventQueue,
     encode_poll_response_json,
@@ -304,4 +305,78 @@ fn push_for_epoch_ignores_stale_epoch_after_reopen() {
         &events[0],
         NativePushEvent::SyncTrace { message } if message == "live-worker"
     ));
+}
+
+#[test]
+fn parse_request_parses_optional_transparency_trust_manifest_json() {
+    let manifest = r#"{"version":1,"tier":"local"}"#;
+    let with_manifest = serde_json::json!({
+        "mode": "cold_start",
+        "apiOrigin": "http://127.0.0.1:4321",
+        "userId": "user-1",
+        "deviceId": "dev-1",
+        "authToken": "tok-1",
+        "transparencyTrustManifestJson": manifest,
+    });
+    let BackgroundSyncRequest::ColdStart(params) =
+        parse_request(&serde_json::to_vec(&with_manifest).unwrap()).unwrap()
+    else {
+        panic!("expected ColdStart");
+    };
+    assert_eq!(
+        params.transparency_trust_manifest_json.as_deref(),
+        Some(manifest)
+    );
+
+    let without_manifest = serde_json::json!({
+        "mode": "cold_start",
+        "apiOrigin": "http://127.0.0.1:4321",
+        "userId": "user-1",
+        "deviceId": "dev-1",
+        "authToken": "tok-1",
+        "transparencyTrustManifestJson": "",
+    });
+    let BackgroundSyncRequest::ColdStart(empty_params) =
+        parse_request(&serde_json::to_vec(&without_manifest).unwrap()).unwrap()
+    else {
+        panic!("expected ColdStart");
+    };
+    assert!(empty_params.transparency_trust_manifest_json.is_none());
+
+    let null_manifest = serde_json::json!({
+        "mode": "cold_start",
+        "apiOrigin": "http://127.0.0.1:4321",
+        "userId": "user-1",
+        "deviceId": "dev-1",
+        "authToken": "tok-1",
+        "transparencyTrustManifestJson": serde_json::Value::Null,
+    });
+    let BackgroundSyncRequest::ColdStart(null_params) =
+        parse_request(&serde_json::to_vec(&null_manifest).unwrap()).unwrap()
+    else {
+        panic!("expected ColdStart");
+    };
+    assert!(null_params.transparency_trust_manifest_json.is_none());
+
+    for invalid_value in [
+        serde_json::json!({ "version": 1, "tier": "local" }),
+        serde_json::json!(123),
+        serde_json::json!(true),
+    ] {
+        let bad = serde_json::json!({
+            "mode": "cold_start",
+            "apiOrigin": "http://127.0.0.1:4321",
+            "userId": "user-1",
+            "deviceId": "dev-1",
+            "authToken": "tok-1",
+            "transparencyTrustManifestJson": invalid_value,
+        });
+        let err = parse_request(&serde_json::to_vec(&bad).unwrap())
+            .err()
+            .expect("non-string transparencyTrustManifestJson must fail closed");
+        assert!(
+            err.contains("transparencyTrustManifestJson"),
+            "unexpected error: {err}"
+        );
+    }
 }

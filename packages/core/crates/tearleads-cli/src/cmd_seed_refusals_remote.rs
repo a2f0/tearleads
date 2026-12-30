@@ -2,7 +2,6 @@
 //! derived read-only collaborator share) for `tearleads seed-sync-refusals`.
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::deterministic::{
@@ -267,8 +266,13 @@ where
     let admin_clock = NativeClock;
     let raw_admin_http = http_factory.create(api_origin)?;
     let mut admin_http = TracingHttpPort::new(raw_admin_http, api_origin, tracer.clone());
-    let mut admin_client = AdminHttpClient::new(api_origin, &mut admin_http, &admin_clock)?;
-    admin_client.set_session(collab_auth.session.clone())?;
+    let mut admin_client = crate::cmd_seed::new_seed_admin_client(
+        api_origin,
+        &mut admin_http,
+        &admin_clock,
+        &collab_auth.session,
+        tracer,
+    )?;
     let prepared_roster = prepare_roster_state(
         collab_store,
         collab_client,

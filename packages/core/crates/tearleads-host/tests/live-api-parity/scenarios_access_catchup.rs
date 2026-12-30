@@ -226,7 +226,7 @@ pub fn run_catchup_access_propagation_below_root_scenario(provision: &ProvisionD
             .engine
             .http_client(&mut alice.http, &alice.clock)
             .unwrap();
-        let ctx = alice.executor.mutation_context(NOW_ISO);
+        let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
         let _ = revoke_container(
             alice.store.db_mut(),
