@@ -20,21 +20,11 @@ const rustRefValueParamPattern = new RegExp(
   "g",
 );
 
-const rustItemKeywords = new Set([
-  "const",
-  "enum",
-  "extern",
-  "fn",
-  "impl",
-  "macro_rules",
-  "mod",
-  "static",
-  "struct",
-  "trait",
-  "type",
-  "union",
-  "use",
-]);
+const rustItemKeywords = new Set(
+  "const enum extern fn impl macro_rules mod static struct trait type union use".split(
+    " ",
+  ),
+);
 
 const rustItemQualifiers = new Set(["async", "const", "default", "unsafe"]);
 
@@ -439,4 +429,67 @@ export function countRustNonWireValueParams(source: string): number {
     stepNonWireScan(source, state);
   }
   return state.count;
+}
+
+function readExternalModDeclStem(source: string, start: number): string | null {
+  let i = skipLeadingAttributes(source, start);
+  const first = readIdent(source, i);
+  if (!first) return null;
+  if (first.name === "pub") {
+    i = skipWhitespaceAndComments(source, first.end);
+    if (source[i] === "(") {
+      i = skipToClosingDelimiter(source, i + 1, "(", ")");
+    }
+    i = skipWhitespaceAndComments(source, i);
+  }
+  const modKw = first.name === "pub" ? readIdent(source, i) : first;
+  if (modKw?.name !== "mod") return null;
+  const modName = readIdent(
+    source,
+    skipWhitespaceAndComments(source, modKw.end),
+  );
+  if (!modName) return null;
+  const after = skipWhitespaceAndComments(source, modName.end);
+  if (source[after] !== ";") return null;
+  return modName.name.startsWith("r#") ? modName.name.slice(2) : modName.name;
+}
+
+function readCfgTestModAt(
+  modSource: string,
+  hashIndex: number,
+): { readonly stem: string | null; readonly end: number } | null {
+  if (modSource[hashIndex] !== "#" || modSource[hashIndex + 1] !== "[") {
+    return null;
+  }
+  const attr = readRustAttributeBody(modSource, hashIndex + 1);
+  if (!attr) return null;
+  const stem = isCfgTestAttribute(attr.body)
+    ? readExternalModDeclStem(modSource, attr.end)
+    : null;
+  return { stem, end: attr.end };
+}
+
+/**
+ * Returns module stems declared with an external `#[cfg(test)] [pub(...)] mod <name>;`
+ * statement at top level in a parent `mod.rs` file.
+ */
+export function cfgTestModuleStems(modSource: string): ReadonlySet<string> {
+  const stems = new Set<string>();
+  for (let i = 0; i < modSource.length; ) {
+    const skipped = skipRustTriviaOrLiteral(modSource, i);
+    if (skipped >= 0) {
+      i = skipped;
+    } else if (modSource[i] === "{") {
+      i = skipToClosingDelimiter(modSource, i + 1, "{", "}");
+    } else {
+      const modAttr = readCfgTestModAt(modSource, i);
+      if (modAttr) {
+        if (modAttr.stem) stems.add(modAttr.stem);
+        i = modAttr.end;
+      } else {
+        i += 1;
+      }
+    }
+  }
+  return stems;
 }

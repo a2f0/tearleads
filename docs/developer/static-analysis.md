@@ -182,8 +182,9 @@ under
 [`packages/core/crates/tearleads-engine/src/sync`](../../packages/core/crates/tearleads-engine/src/sync/)
 and
 [`packages/core/crates/tearleads-engine/src/admin`](../../packages/core/crates/tearleads-engine/src/admin/)
-(outside explicit wire, HTTP, JSON-parse, and WebSocket-codec boundary modules
-defined in
+(outside filename-matched test/fixture files, `#[cfg(test)] mod <name>;`-gated
+modules, and explicit wire, HTTP, JSON-parse, and WebSocket-codec boundary
+modules defined in
 [`scripts/checks/rustValueParamScan.ts`](../../scripts/checks/rustValueParamScan.ts))
 likewise ratchet downward to exact counts via `rustNonWireValueParams`.
 File-size allowances are exact: lower a shrunk file's allowance in the same

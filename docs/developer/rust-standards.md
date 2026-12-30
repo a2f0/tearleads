@@ -337,7 +337,10 @@ especially `tearleads-engine` and `tearleads-runtime`:
     (outside explicit wire, HTTP, JSON-parse, and WebSocket-codec boundary
     modules) are ratcheted downward in
     [`sourceShapeBaseline.json`](../../scripts/checks/sourceShapeBaseline.json)
-    (`rustNonWireValueParams`) via `bun run lint:source-shape`.
+    (`rustNonWireValueParams`) via `bun run lint:source-shape`. That scanner
+    counts `fn` parameter lists only, not struct fields, so moving an
+    unverified `&Value` parameter into a context-struct field does not count
+    as trust-boundary progress and must be rejected in review.
   - Prefer concrete, non-generic newtypes for identifiers and hashes
     (`DocumentId`, `OrganizationId`, `ManifestHash`) over raw `&str` when
     multiple IDs travel together.

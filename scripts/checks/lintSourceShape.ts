@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { checkArguments, requireGitRoot } from "../lib/checkRoot";
 import { countRustTooManyArguments } from "./rustSourceScan";
 import {
+  cfgTestModuleStems,
   countRustNonWireValueParams,
   isRustNonWireValueCheckedFile,
 } from "./rustValueParamScan";
@@ -212,11 +213,43 @@ function shouldCheckFileSize(filePath: string): boolean {
   return !isExcluded(filePath);
 }
 
+const engineModRootPattern =
+  /^packages\/core\/crates\/tearleads-engine\/src\/(?:sync|admin)(?:\/|$)/;
+const cfgTestStemsCache = new Map<string, ReadonlySet<string>>();
+
+function cfgTestStemsInDir(dir: string): ReadonlySet<string> {
+  const cached = cfgTestStemsCache.get(dir);
+  if (cached) return cached;
+  const modBuffer = snapshot.read(`${dir}/mod.rs`);
+  const stems = modBuffer
+    ? cfgTestModuleStems(modBuffer.toString("utf8"))
+    : new Set<string>();
+  cfgTestStemsCache.set(dir, stems);
+  return stems;
+}
+
+function isCfgTestModuleFile(filePath: string): boolean {
+  let cursor = filePath;
+  while (engineModRootPattern.test(cursor)) {
+    const slash = cursor.lastIndexOf("/");
+    if (slash < 0) break;
+    const dir = cursor.slice(0, slash);
+    const base = cursor.slice(slash + 1);
+    const stem = base.endsWith(".rs") ? base.slice(0, -3) : base;
+    if (stem !== "mod" && cfgTestStemsInDir(dir).has(stem)) {
+      return true;
+    }
+    cursor = dir;
+  }
+  return false;
+}
+
 function shouldCheckRustNonWireValueParams(filePath: string): boolean {
   return (
     shouldScan(filePath) &&
     !isRustTestFile(filePath) &&
-    isRustNonWireValueCheckedFile(filePath)
+    isRustNonWireValueCheckedFile(filePath) &&
+    !isCfgTestModuleFile(filePath)
   );
 }
 
@@ -481,13 +514,15 @@ function findRustNonWireValueParamViolations(
   return violation ? [violation] : [];
 }
 
+const scannedBaselines = [
+  [suppressionBaseline, "suppression"],
+  [approvedStarExports, "approved star exports"],
+  [rustNonWireValueParamBaseline, "rustNonWireValueParams"],
+] as const;
+
 function missingBaselineViolationsFor(filePath: string): Violation[] {
   const missing: Violation[] = [];
-  for (const [baseline, label] of [
-    [suppressionBaseline, "suppression"],
-    [approvedStarExports, "approved star exports"],
-    [rustNonWireValueParamBaseline, "rustNonWireValueParams"],
-  ] as const) {
+  for (const [baseline, label] of scannedBaselines) {
     if (filePath in baseline) {
       missing.push({
         detail: `${label} baseline refers to a missing file; remove it`,
@@ -502,11 +537,7 @@ function untrackedBaselineViolations(
   scannedFiles: ReadonlySet<string>,
 ): Violation[] {
   const untracked: Violation[] = [];
-  for (const [baseline, label] of [
-    [suppressionBaseline, "suppression"],
-    [approvedStarExports, "approved star exports"],
-    [rustNonWireValueParamBaseline, "rustNonWireValueParams"],
-  ] as const) {
+  for (const [baseline, label] of scannedBaselines) {
     for (const filePath of Object.keys(baseline)) {
       if (!scannedFiles.has(filePath)) {
         untracked.push({
@@ -639,13 +670,13 @@ violations.push(
 
 if (violations.length > 0) {
   console.error(
-    "error source-shape: source-shape budgets, directory file counts, suppressions, or barrel facades exceeded the approved baseline.",
+    "error source-shape: source-shape budgets, directory file counts, suppressions, non-wire Rust &Value parameters, or barrel facades exceeded the approved baseline.",
   );
   for (const violation of violations) {
     console.error(`  ${violation.filePath}: ${violation.detail}`);
   }
   console.error(
-    "Remove the new suppression/barrel, split files or move files into feature subfolders, or update the baseline intentionally with reviewer context.",
+    "Remove the new suppression/barrel, replace non-wire &Value parameters with a Verified* wrapper or typed struct (or move parsing into a wire boundary module), split files or move files into feature subfolders, or update the baseline intentionally with reviewer context.",
   );
   process.exit(1);
 }
