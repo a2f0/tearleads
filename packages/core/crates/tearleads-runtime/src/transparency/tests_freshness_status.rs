@@ -711,9 +711,11 @@ fn background_enrollment_workflow_expiry_updates_sync_status_via_deliver_workflo
     let now_unix = now_ms / 1_000;
     let now_iso = format_epoch_ms_iso(now_ms);
 
-    // Seed a fresh pin first so we prove the background workflow expiry transitions
-    // from Verified -> Expired even when deliver_workflow returns None.
-    let (s_fresh, _, _, _) =
+    // Seed a fresh pin at treeSize=1 first, then replay an expired (>24h) bundle at the
+    // SAME treeSize=1 so SQLite retains the fresher cosignature. Only `deliver_remote_workflow`'s
+    // `note_expired_workflow_result` hook can transition status from Verified -> Expired when
+    // the background `enrollment_retry` branch returns `None`.
+    let (s_fresh, mut body_bg1, fp_bg1, idx_bg1) =
         deliver_peer_identity(&mut h, &mut log, "u-bg-1", 0x47, 0, now_unix - 30, &now_iso)?;
     assert_eq!(
         s_fresh.transparency_freshness_status,
@@ -723,11 +725,9 @@ fn background_enrollment_workflow_expiry_updates_sync_status_via_deliver_workflo
     // Start a real remote workflow and route its completion through the background
     // `enrollment_retry` branch of `deliver_workflow` (which discards the result and
     // returns `None` to `sync_runtime_http`).
-    let (mut body, leaf, fp) = build_verified_user_identity("u-bg-2", 0x48, &now_iso);
-    let idx = log.append(&leaf);
-    body["transparencyProof"] =
-        bundle_envelope_json(&log.bundle(idx + 1, 1, &now_iso, now_unix - 90_000, idx));
-    let (req_id, _) = start_import_user(&mut h, "u-bg-2", &fp)?;
+    body_bg1["transparencyProof"] =
+        bundle_envelope_json(&log.bundle(1, 1, &now_iso, now_unix - 90_000, idx_bg1));
+    let (req_id, _) = start_import_user(&mut h, "u-bg-1", &fp_bg1)?;
     {
         let rt = h.state.sync.as_mut().unwrap();
         let wf_id = *rt
@@ -753,7 +753,7 @@ fn background_enrollment_workflow_expiry_updates_sync_status_via_deliver_workflo
         rt.enrollment_retry
             .apply(EnrollmentRetryEvent::Started { workflow_id: wf_id });
     }
-    let delivered = deliver_json(&mut h, req_id, &body)?;
+    let delivered = deliver_json(&mut h, req_id, &body_bg1)?;
     let status = delivered.status.ok_or("missing bg status")?;
     assert!(
         status.last_workflow_result.is_none(),
