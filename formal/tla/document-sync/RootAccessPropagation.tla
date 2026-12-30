@@ -14,8 +14,6 @@ EXTENDS Naturals, FiniteSets
  * - Atomic `source_container_id` updates when remote discovery reports a
  *   server-side reparent during a pending local container move.
  * - Paused-organization deferral and mandatory root-crawl request on resume.
- * - `Roster Profiles` document-lane watermark reset (owed listing) upon
- *   promotion from non-admin to admin.
  *)
 
 CONSTANTS MaxPolicyChanges,
@@ -27,11 +25,10 @@ CONSTANTS MaxPolicyChanges,
     PreserveUnlinksOnReplace,
     UpdateMoveSourceOnRemoteMove,
     DeferPausedOrg,
-    CrawlOnOrgResume,
-    ResetRosterOnAdminPromotion
+    CrawlOnOrgResume
 
 Roots == {"r1", "r2", "r3"}
-Containers == {"r1", "r2", "r3", "sub", "roster"}
+Containers == {"r1", "r2", "r3", "sub"}
 DocTargets == {"sub", "r2", "trash"}
 Levels == {1, 2, 3}
 SweepPhases == {"idle", "page1", "completed", "failed"}
@@ -41,7 +38,6 @@ VARIABLES srvLevel,
     locLevel,
     locRootMember,
     locDocLevel,
-    rosterOwed,
     movePending,
     moveSource,
     locSubParent,
@@ -66,7 +62,7 @@ VARIABLES srvLevel,
     failCount
 
 srvVars == <<srvLevel, srvSubParent>>
-locVars == <<locLevel, locRootMember, locDocLevel, rosterOwed>>
+locVars == <<locLevel, locRootMember, locDocLevel>>
 moveVars == <<movePending, moveSource, locSubParent, deltaSubPending, moveCancelled>>
 docVars == <<docIntentActive, docReplace, docSource, docLocalLinks, docLinkSet, docUnlinkSet, docKeepSet>>
 orgVars == <<orgPaused, pausedSnapshot, pausedDocSnapshot>>
@@ -110,8 +106,7 @@ DeriveNextContainerLevels(obs) ==
         IF c = "r1" THEN nextR1
         ELSE IF c = "r2" THEN nextR2
         ELSE IF c = "r3" THEN nextR3
-        ELSE IF c = "sub" THEN parentLvl
-        ELSE nextR1]
+        ELSE parentLvl]
 
 Init ==
     /\ srvLevel = [r \in Roots |-> IF r = "r3" THEN 1 ELSE 2]
@@ -119,7 +114,6 @@ Init ==
     /\ locLevel = [c \in Containers |-> IF c = "r3" THEN 1 ELSE 2]
     /\ locRootMember = [r \in Roots |-> TRUE]
     /\ locDocLevel = 2
-    /\ rosterOwed = FALSE
     /\ movePending = FALSE
     /\ moveSource = "r1"
     /\ locSubParent = "r1"
@@ -144,7 +138,7 @@ Init ==
     /\ failCount = 0
 
 \* Server-side principal-policy grant change on r1 or r2 without republishing
-\* descendant `sub`, `roster`, or linked `doc`.
+\* descendant `sub` or linked `doc`.
 PolicyChange(r, lvl) ==
     /\ policyChanges < MaxPolicyChanges
     /\ r \in {"r1", "r2"}
@@ -199,7 +193,7 @@ ApplyDeltaSub ==
            IN /\ locLevel' = nextLoc
               /\ locDocLevel' = IF links = {} THEN locDocLevel
                                 ELSE MaxOverContainers(links, nextLoc)
-    /\ UNCHANGED <<srvVars, locRootMember, rosterOwed, movePending, moveCancelled,
+    /\ UNCHANGED <<srvVars, locRootMember, movePending, moveCancelled,
                    docVars, orgVars, sweepVars, budgetVars>>
 
 \* Local user cancels the pending container move after any remote delta applied.
@@ -337,13 +331,9 @@ ReconcileSweep ==
                links == DerivedDocLinks
                nextDoc == IF links = {} THEN locDocLevel
                           ELSE MaxOverContainers(links, nextLoc)
-               promotedRoster == locLevel["roster"] < 3 /\ nextLoc["roster"] = 3
            IN /\ locRootMember' = [r \in Roots |-> r \in DOMAIN sweepObs]
               /\ locLevel' = nextLoc
               /\ locDocLevel' = nextDoc
-              /\ rosterOwed' = IF promotedRoster /\ ResetRosterOnAdminPromotion
-                               THEN TRUE
-                               ELSE rosterOwed
     /\ UNCHANGED <<srvVars, moveVars, docVars, orgVars, crawlRequested, budgetVars>>
 
 Stutter == UNCHANGED vars
@@ -382,7 +372,6 @@ TypeOK ==
     /\ locLevel \in [Containers -> Levels]
     /\ locRootMember \in [Roots -> BOOLEAN]
     /\ locDocLevel \in Levels
-    /\ rosterOwed \in BOOLEAN
     /\ movePending \in BOOLEAN
     /\ moveSource \in Roots
     /\ locSubParent \in Roots
@@ -411,10 +400,6 @@ PausedOrgUnmodified ==
 CancelledMoveRestoresServerParent ==
     moveCancelled => locSubParent = srvSubParent
 
-\* Safety: promoting `Roster Profiles` to admin always owes a document-lane listing.
-RosterAdminOwesListing ==
-    locLevel["roster"] = 3 => rosterOwed
-
 \* Safety: once quiescent (unpaused, no crawl/delta pending, sweep idle),
 \* local container and document effective access match server-accepted truth.
 QuiescentAccessMatchesServer ==
@@ -423,7 +408,6 @@ QuiescentAccessMatchesServer ==
         /\ locLevel["r2"] = srvLevel["r2"]
         /\ locLevel["r3"] = srvLevel["r3"]
         /\ locLevel["sub"] = srvLevel[srvSubParent]
-        /\ locLevel["roster"] = srvLevel["r1"]
         /\ locDocLevel = srvLevel[srvSubParent]
 
 \* Liveness: once policy changes and pauses stop, local container and document
@@ -434,7 +418,6 @@ Converges ==
             /\ locLevel["r1"] = srvLevel["r1"]
             /\ locLevel["r2"] = srvLevel["r2"]
             /\ locLevel["sub"] = srvLevel[srvSubParent]
-            /\ locLevel["roster"] = srvLevel["r1"]
             /\ locDocLevel = srvLevel[srvSubParent]
     )
 

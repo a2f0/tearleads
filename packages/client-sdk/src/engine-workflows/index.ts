@@ -289,6 +289,12 @@ export {
   runEngineShareContainerWithUser,
 } from "./org/engineContainerShareWorkflow";
 export {
+  extractEngineOrgDirectoryDisplayNames,
+  formatCompactDisplayId,
+  formatShortDisplayId,
+  resolveEngineDisplayIdentities,
+} from "./org/engineDisplayIdentities";
+export {
   buildVerifiedDocumentInfoRemoteDetails,
   type EngineDocumentAccess,
   type EngineDocumentAccessDetails,

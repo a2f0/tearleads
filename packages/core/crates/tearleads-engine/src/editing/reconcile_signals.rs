@@ -7,7 +7,6 @@ use tearleads_client::subsystems::containers::{
     transition_connect_attempt_wait,
 };
 use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
-use tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot;
 
 use super::local_projection_queries::ProjectionContainerNode;
 
@@ -245,16 +244,6 @@ pub fn is_reconcilable_container_node(
     home_organization_id: Option<&str>,
 ) -> bool {
     if !is_remote_backed_container_node(node) {
-        return false;
-    }
-    if let Some(ref slot) = node.system_slot
-        && !node.organization_id.is_empty()
-        && derive_organization_roster_profile_container_system_slot(&node.organization_id)
-            .ok()
-            .as_deref()
-            == Some(slot.as_str())
-        && node.effective_access_level != "admin"
-    {
         return false;
     }
     if node.system_slot.is_none() {

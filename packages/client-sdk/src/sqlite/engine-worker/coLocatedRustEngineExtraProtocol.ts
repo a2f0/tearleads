@@ -21,6 +21,8 @@ import type {
   EngineOrgReadModelResult,
   EngineOrgSyncPausesResult,
   EngineRecordSecurityIncidentInput,
+  EngineResolveDisplayIdentitiesInput,
+  EngineResolveDisplayIdentitiesResult,
   EngineSecurityIncidentSummary,
   EngineSliceId,
   EngineSliceParamsMap,
@@ -93,6 +95,11 @@ export type CoLocatedRustEngineExtraRequest =
       readonly method: "getOrgReadModel";
       readonly organizationId: string;
       readonly requesterUserId?: string;
+    }
+  | {
+      readonly id: number;
+      readonly method: "resolveDisplayIdentities";
+      readonly input: EngineResolveDisplayIdentitiesInput;
     }
   | {
       readonly id: number;
@@ -190,6 +197,10 @@ export type CoLocatedRustEngineExtraResultPayload =
   | {
       readonly kind: "orgReadModel";
       readonly readModel: EngineOrgReadModelResult;
+    }
+  | {
+      readonly kind: "displayIdentities";
+      readonly identities: EngineResolveDisplayIdentitiesResult;
     }
   | {
       readonly kind: "localPolicyHistoryPage";

@@ -38,12 +38,12 @@ export interface RosterProfileHydrationInput {
 
 /**
  * Pulls, one at a time, any roster profiles this device still holds no row
- * for. Admin devices discover and pull roster profiles in the background via
- * the Roster Profiles container, so this fallback only runs if Org Manager
- * opens before background sync has persisted every profile. Rows persist, so
- * a later load only hydrates what is still missing. Each pulled profile
- * reaches the caller through `documents.subscribe`. A profile that fails to
- * pull is logged and skipped, and later loads try it after the others
+ * for. Member devices discover and pull roster profiles in the background via
+ * the Roster Profiles independent root, so this fallback only runs if Org
+ * Manager opens before background sync has persisted every profile. Rows
+ * persist, so a later load only hydrates what is still missing. Each pulled
+ * profile reaches the caller through `documents.subscribe`. A profile that
+ * fails to pull is logged and skipped, and later loads try it after the others
  * (`rosterProfilePullLedger`). A profile still refused behind another tab's
  * transaction ends the pass and keeps its place, and the pass resumes there
  * after a pause.
@@ -122,9 +122,11 @@ async function pullRosterProfile(
 
 /** Runs one load's `RosterProfileHydration` machine and its pulls. */
 export function startRosterProfileHydration(
-  input: RosterProfileHydrationInput & { readonly isOrgAdmin: boolean },
+  input: RosterProfileHydrationInput & {
+    readonly enabled?: boolean | undefined;
+  },
 ) {
-  let state = initialRosterProfileHydration(input.isOrgAdmin);
+  let state = initialRosterProfileHydration(input.enabled ?? true);
   const abort = new AbortController();
   let busyPause: ReturnType<typeof setTimeout> | undefined;
   const pull = async (bindings: ReadonlyArray<RosterProfileBinding>) => {

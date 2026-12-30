@@ -93,7 +93,6 @@ function retainMatchingDisplayNames(
 function startLocalProfileDisplayNameLoad(
   input: Omit<RosterProfileHydrationInput, "organizationId"> & {
     readonly directory: OrganizationDirectory;
-    readonly isOrgAdmin: boolean;
     readonly scope: ProfileDisplayNameScope;
     readonly setState: Dispatch<SetStateAction<ProfileDisplayNameState | null>>;
   },
@@ -112,7 +111,6 @@ function startLocalProfileDisplayNameLoad(
   const hydration = startRosterProfileHydration({
     engineClient: input.engineClient,
     findRosterProfileContainer: input.findRosterProfileContainer,
-    isOrgAdmin: input.isOrgAdmin,
     organizationId: input.scope.organizationId,
     subscribeToContainers: input.subscribeToContainers,
     tearleads: input.tearleads,
@@ -292,8 +290,6 @@ export function useOrgManagerProfileDisplayNames(
   const domainScope = scope?.domainScope;
   const organizationId = scope?.organizationId;
   const userId = scope?.userId;
-  // A promotion or demotion changes who may pull, without changing the roster.
-  const isOrgAdmin = directory?.currentUser.isOrgAdmin === true;
 
   useEffect(() => {
     const activeDirectory = directoryRef.current;
@@ -309,7 +305,6 @@ export function useOrgManagerProfileDisplayNames(
       directory: activeDirectory,
       engineClient,
       findRosterProfileContainer,
-      isOrgAdmin,
       scope: activeScope,
       setState,
       subscribeToContainers,
@@ -320,7 +315,6 @@ export function useOrgManagerProfileDisplayNames(
     domainScope,
     engineClient,
     findRosterProfileContainer,
-    isOrgAdmin,
     organizationId,
     subscribeToContainers,
     tearleads,

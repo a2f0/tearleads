@@ -15,7 +15,9 @@ use crate::documents::commands_documents::read_document_core;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::queries::commands_queries::{sql_raw_str, sql_str, sql_u64};
 use crate::read_transaction::ReadTransaction;
-use crate::sync::recovery::sync_root_refresh_runtime::is_group_names_slot;
+use crate::sync::recovery::sync_root_refresh_runtime::{
+    is_group_names_slot, is_reserved_org_root_slot,
+};
 
 /// What names an organization of which this device may hold no folder.
 const KNOWN_SQL: &str = r#"SELECT organization_id, profile_document_id, updated_at
@@ -76,10 +78,16 @@ impl KnownOrganization {
         let holds_names = |slot: Option<&String>| {
             slot.is_some_and(|slot| is_group_names_slot(&organization_id, slot))
         };
-        // The folder of group names is a root as well, and a member who cannot read it
-        // never proves its role.
+        let is_reserved_root = |slot: Option<&String>| {
+            slot.is_some_and(|slot| is_reserved_org_root_slot(&organization_id, slot))
+        };
+        // Reserved independent roots (Organization Metadata and Roster Profiles)
+        // are roots as well; neither is the organization's data root even before
+        // their role claim is proved.
         let root = self.folders.iter().find(|it| {
-            it.parent_id.is_none() && it.system_slot.is_none() && !holds_names(claims.get(&it.id))
+            it.parent_id.is_none()
+                && it.system_slot.is_none()
+                && !is_reserved_root(claims.get(&it.id))
         });
         // Anybody can claim the role for a folder of their own, so a claim gives no name.
         // Only a root container (`parent_id.is_none()`) may serve as the metadata folder.

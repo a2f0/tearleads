@@ -5,6 +5,7 @@
 mod tests_org_view;
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::org_ops::{
     OrganizationDataUsageSnapshot, save_org_data_usage_snapshot,
 };
@@ -13,9 +14,11 @@ use tearleads_client::repos::org_read_model::{
     OrgContainerGrantSubject, OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupRow,
     OrgReadModelMode, OrgReadModelStateRow, apply_org_read_model_response,
 };
+use tearleads_client::repos::own_device_labels::{OwnDeviceLabelRecord, replace_own_device_labels};
 use tearleads_proto::engine::v1::{
     GetOrgReadModelRequest, GetOrgReadModelResponse, OrgDeviceDocumentUsageCategory,
-    RemoteRootAdminRequest, RemoteRootAdminResponse, RemoteWorkflowKind, RootAdminOperation,
+    RemoteRootAdminRequest, RemoteRootAdminResponse, RemoteWorkflowKind,
+    ResolveDisplayIdentitiesRequest, ResolveDisplayIdentitiesResponse, RootAdminOperation,
     SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse, SyncHttpHeader,
     SyncHttpMethod, host_effect, sync_workflow_result,
 };
@@ -281,5 +284,99 @@ fn the_read_model_sends_what_is_stored_of_members_groups_and_grants() -> TestRes
         grant.metadata_document_id.as_deref(),
         Some("folder-metadata")
     );
+    Ok(())
+}
+
+#[test]
+fn org_service_resolves_display_identities_and_read_model_display_names() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    let mut rm = stored_read_model();
+    if let Some(users) = rm.directory_users.as_mut()
+        && let Some(first) = users.first_mut()
+    {
+        first.profile_document_id = Some("doc-alice-profile".to_owned());
+    }
+    let applied = apply_org_read_model_response(&mut HostStoragePort::new(&h.host), &rm)?;
+    assert_eq!(applied, ApplyOrgReadModelOutcome::Applied);
+
+    {
+        let mut storage = HostStoragePort::new(&h.host);
+        storage.exec(&SqlQuery {
+            sql: r#"INSERT INTO "document_projection" (
+                 local_id, document_id, container_id, organization_id, document_kind,
+                 title, updated_at
+               ) VALUES (?1, ?2, 'ctr-roster', ?3, 'contact', ?4, ?5)"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text("org-profile:org-stored:alice".to_owned()),
+                SqlValue::Text("doc-alice-profile".to_owned()),
+                SqlValue::Text("org-stored".to_owned()),
+                SqlValue::Text("Alice Lovelace".to_owned()),
+                SqlValue::Text("2026-04-03T00:00:00.000Z".to_owned()),
+            ],
+        })?;
+        replace_own_device_labels(
+            &mut storage,
+            "https://api.tearleads.test",
+            "bob",
+            &[OwnDeviceLabelRecord {
+                identity_trust_domain: "https://api.tearleads.test".to_owned(),
+                user_id: "bob".to_owned(),
+                device_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+                label: Some("Work Laptop".to_owned()),
+                descriptor_json: None,
+                updated_at: "2026-04-03T00:00:00.000Z".to_owned(),
+            }],
+        )?;
+    }
+
+    let read_model_resp: GetOrgReadModelResponse = h.call(
+        "tearleads.engine.v1.EngineOrgService/GetOrgReadModel",
+        &GetOrgReadModelRequest {
+            organization_id: "org-stored".to_owned(),
+            requester_user_id: Some("bob".to_owned()),
+        },
+    )?;
+    let user = read_model_resp
+        .read_model
+        .ok_or("no read model")?
+        .directory_users
+        .into_iter()
+        .next()
+        .ok_or("no directory user")?;
+    assert_eq!(user.display_name.as_deref(), Some("Alice Lovelace"));
+
+    let resolved: ResolveDisplayIdentitiesResponse = h.call(
+        "tearleads.engine.v1.EngineOrgService/ResolveDisplayIdentities",
+        &ResolveDisplayIdentitiesRequest {
+            organization_id: Some("org-stored".to_owned()),
+            identity_trust_domain: Some("https://api.tearleads.test".to_owned()),
+            requester_user_id: Some("bob".to_owned()),
+            user_ids: vec!["alice".to_owned(), "bob".to_owned()],
+            device_ids: vec![
+                format!(
+                    "device:11111111-1111-4111-8111-111111111111:{}",
+                    "a".repeat(64)
+                ),
+                "root".to_owned(),
+            ],
+        },
+    )?;
+    assert_eq!(resolved.users.len(), 2);
+    assert_eq!(
+        resolved.users[0].display_name.as_deref(),
+        Some("Alice Lovelace")
+    );
+    assert_eq!(resolved.users[0].fallback_label, "Alice Lovelace");
+    assert!(!resolved.users[0].is_self);
+    assert_eq!(resolved.users[1].fallback_label, "You");
+    assert!(resolved.users[1].is_self);
+
+    assert_eq!(resolved.devices.len(), 2);
+    assert_eq!(
+        resolved.devices[0].device_label.as_deref(),
+        Some("Work Laptop")
+    );
+    assert_eq!(resolved.devices[1].fallback_label, "Root key");
     Ok(())
 }

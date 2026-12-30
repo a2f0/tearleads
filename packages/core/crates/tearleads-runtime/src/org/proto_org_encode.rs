@@ -182,6 +182,7 @@ pub(crate) fn encode_security_incident_proto(
 
 fn encode_org_directory_user_proto(
     u: tearleads_client::repos::org_read_model::OrgDirectoryUserRow,
+    display_name: Option<String>,
 ) -> OrgDirectoryUserSummary {
     OrgDirectoryUserSummary {
         user_id: u.user_id,
@@ -197,6 +198,7 @@ fn encode_org_directory_user_proto(
         disabled_by_user_id: u.disabled_by_user_id,
         leave_request: u.leave_request,
         two_factor_required: u.two_factor_required,
+        display_name,
     }
 }
 
@@ -250,9 +252,13 @@ pub(crate) fn encode_org_read_model_proto(mut rm: OrgReadModelCore) -> OrgReadMo
         organization_member_count: Some(s.organization_member_count),
         updated_at: s.updated_at,
     });
+    let mut directory_display_names = std::mem::take(&mut rm.directory_display_names);
     let directory_users = std::mem::take(&mut rm.directory_users)
         .into_iter()
-        .map(encode_org_directory_user_proto)
+        .map(|u| {
+            let display_name = directory_display_names.remove(&u.user_id);
+            encode_org_directory_user_proto(u, display_name)
+        })
         .collect();
     let groups = std::mem::take(&mut rm.groups)
         .into_iter()
@@ -397,4 +403,18 @@ pub(crate) fn encode_unreadable_reason_proto(reason: UnreadableJournalReason) ->
         }
         UnreadableJournalReason::Format => UnreadablePolicyJournalReason::Format.into(),
     }
+}
+
+pub(crate) fn map_policy_journal_err(err: &tearleads_engine::sync::SyncError) -> EngineProtoError {
+    use tearleads_engine::sync::SyncError;
+    if err.is_storage_full() {
+        return EngineProtoError::from_cmd_err(("storage_full", err.to_string()));
+    }
+    let tag = match err {
+        SyncError::Repo(_) | SyncError::Port(_) | SyncError::Blob(_) | SyncError::Crdt(_) => {
+            "repo_error"
+        }
+        _ => "policy_journal_error",
+    };
+    EngineProtoError::from_cmd_err((tag, err.to_string()))
 }

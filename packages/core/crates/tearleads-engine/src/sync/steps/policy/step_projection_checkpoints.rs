@@ -253,7 +253,6 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
         &author.signer_user_id,
         group_policies,
         None,
-        None,
         now_iso,
     )
 }

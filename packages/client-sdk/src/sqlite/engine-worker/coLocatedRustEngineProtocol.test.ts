@@ -316,6 +316,11 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         organizationId: "org-1",
         requesterUserId: "u1",
       },
+      {
+        id: 1111,
+        input: { organizationId: "org-1", userIds: ["u1"], deviceIds: ["d1"] },
+        method: "resolveDisplayIdentities",
+      },
       { id: 112, method: "listOrgSyncPauses" },
       {
         id: 113,

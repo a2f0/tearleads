@@ -1,5 +1,7 @@
 import type {
   EngineDeviceEnrollmentSummary,
+  EngineDisplayDeviceIdentity,
+  EngineDisplayUserIdentity,
   EngineListLocalIntentsOptions,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
@@ -9,6 +11,8 @@ import type {
   EngineOrgStateSummary,
   EngineOrgSyncPausesResult,
   EngineRecordSecurityIncidentInput,
+  EngineResolveDisplayIdentitiesInput,
+  EngineResolveDisplayIdentitiesResult,
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
 import {
@@ -29,6 +33,11 @@ import type {
   EngineSetIdentityAccountBindingInput,
 } from "./engineQueryTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+import type {
+  DisplayDeviceIdentity,
+  DisplayUserIdentity,
+  ResolveDisplayIdentitiesResponse,
+} from "./generated/tearleads/engine/v1/org_display_identities_pb";
 import {
   type DeviceEnrollmentSummary,
   type GetOrganizationRootResponse,
@@ -151,6 +160,7 @@ function mapOrgDirectoryUser(
     createdAt: u.createdAt,
     disabledAt: u.disabledAt ?? null,
     disabledByUserId: u.disabledByUserId ?? null,
+    displayName: u.displayName ?? null,
     encapsulationKeyFingerprint: u.encapsulationKeyFingerprint ?? null,
     isPersonalOrganizationOwner: u.isPersonalOrganizationOwner,
     joinedAt: u.joinedAt ?? null,
@@ -161,6 +171,55 @@ function mapOrgDirectoryUser(
     twoFactorRequired: u.twoFactorRequired,
     updatedAt: u.updatedAt,
     userId: u.userId,
+  };
+}
+
+export function buildResolveDisplayIdentitiesRequest(
+  input: EngineResolveDisplayIdentitiesInput,
+) {
+  return {
+    deviceIds: [...(input.deviceIds ?? [])],
+    ...(input.identityTrustDomain
+      ? { identityTrustDomain: input.identityTrustDomain }
+      : {}),
+    ...(input.organizationId ? { organizationId: input.organizationId } : {}),
+    ...(input.requesterUserId
+      ? { requesterUserId: input.requesterUserId }
+      : {}),
+    userIds: [...(input.userIds ?? [])],
+  };
+}
+
+function mapDisplayUserIdentity(
+  u: DisplayUserIdentity,
+): EngineDisplayUserIdentity {
+  return {
+    displayName: u.displayName ?? null,
+    fallbackLabel: u.fallbackLabel,
+    isSelf: u.isSelf,
+    profileDocumentId: u.profileDocumentId ?? null,
+    rosterStatus: u.rosterStatus ?? null,
+    userId: u.userId,
+  };
+}
+
+function mapDisplayDeviceIdentity(
+  d: DisplayDeviceIdentity,
+): EngineDisplayDeviceIdentity {
+  return {
+    deviceId: d.deviceId,
+    deviceLabel: d.deviceLabel ?? null,
+    fallbackLabel: d.fallbackLabel,
+    isCurrentDevice: d.isCurrentDevice,
+  };
+}
+
+export function mapResolveDisplayIdentitiesResponse(
+  res: ResolveDisplayIdentitiesResponse,
+): EngineResolveDisplayIdentitiesResult {
+  return {
+    devices: res.devices.map(mapDisplayDeviceIdentity),
+    users: res.users.map(mapDisplayUserIdentity),
   };
 }
 

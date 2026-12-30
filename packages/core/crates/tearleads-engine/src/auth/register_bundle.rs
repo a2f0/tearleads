@@ -116,6 +116,46 @@ struct RosterBundleSection {
     profile_doc: BuiltSeededDocument,
 }
 
+fn build_reserved_root_plan_and_meta<C, R>(
+    crypto: &C,
+    rng: &mut R,
+    ctx: &RegistrationAuthorContext<'_>,
+    container_id: &str,
+    slot_and_name: (&str, &str),
+    policies: (&BuiltPrincipalPolicy, &BuiltPrincipalPolicy),
+    commit_ts_secs: i64,
+) -> Result<(String, BuiltContainerPlan, BuiltSeededDocument), SyncError>
+where
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let (slot_namespace, display_name) = slot_and_name;
+    let (admin_policy, member_policy) = policies;
+    let slot = derive_organization_system_slot(slot_namespace, ctx.organization_id)?;
+    let container = build_root_container_plan(
+        rng,
+        ctx,
+        container_id,
+        container_id,
+        Some(&slot),
+        admin_policy,
+        Some(member_policy),
+    )?;
+    let (meta_upd, meta_vv) =
+        build_container_metadata_loro_update(rng, display_name, None, commit_ts_secs)?;
+    let meta_doc = build_provisioned_document(
+        crypto,
+        rng,
+        ctx,
+        container_id,
+        &container,
+        &[&container],
+        &meta_upd,
+        meta_vv,
+    )?;
+    Ok((slot, container, meta_doc))
+}
+
 fn build_org_meta_section<C, R>(
     crypto: &C,
     rng: &mut R,
@@ -129,28 +169,14 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (admin_policy, member_policy) = policies;
-    let slot = derive_organization_system_slot(ORG_METADATA_SLOT_NAMESPACE, ctx.organization_id)?;
-    let container = build_root_container_plan(
-        rng,
-        ctx,
-        org_metadata_container_id,
-        org_metadata_container_id,
-        Some(&slot),
-        admin_policy,
-        Some(member_policy),
-    )?;
-    let (meta_upd, meta_vv) =
-        build_container_metadata_loro_update(rng, "Organization Metadata", None, commit_ts_secs)?;
-    let meta_doc = build_provisioned_document(
+    let (slot, container, meta_doc) = build_reserved_root_plan_and_meta(
         crypto,
         rng,
         ctx,
         org_metadata_container_id,
-        &container,
-        &[&container],
-        &meta_upd,
-        meta_vv,
+        (ORG_METADATA_SLOT_NAMESPACE, "Organization Metadata"),
+        policies,
+        commit_ts_secs,
     )?;
     let profile_local_id = format!("org-profile:{}", ctx.organization_id);
     let profile_doc = build_org_profile_doc(
@@ -175,8 +201,8 @@ fn build_roster_section<C, R>(
     crypto: &C,
     rng: &mut R,
     ctx: &RegistrationAuthorContext<'_>,
-    root_container: &BuiltContainerPlan,
-    admin_policy: &BuiltPrincipalPolicy,
+    roster_container_id: &str,
+    policies: (&BuiltPrincipalPolicy, &BuiltPrincipalPolicy),
     roster_profile_nickname: Option<&str>,
     commit_ts_secs: i64,
 ) -> Result<RosterBundleSection, SyncError>
@@ -184,42 +210,28 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let slot =
-        derive_organization_system_slot(ORG_ROSTER_PROFILES_SLOT_NAMESPACE, ctx.organization_id)?;
-    let container_id = random_uuid_v4(rng)?;
-    let container = build_child_system_container_plan(
-        rng,
-        ctx,
-        &container_id,
-        &slot,
-        root_container,
-        admin_policy,
-    )?;
-    let (meta_upd, meta_vv) =
-        build_container_metadata_loro_update(rng, "Roster Profiles", None, commit_ts_secs)?;
-    let meta_doc = build_provisioned_document(
+    let (slot, container, meta_doc) = build_reserved_root_plan_and_meta(
         crypto,
         rng,
         ctx,
-        &container_id,
-        &container,
-        &[root_container, &container],
-        &meta_upd,
-        meta_vv,
+        roster_container_id,
+        (ORG_ROSTER_PROFILES_SLOT_NAMESPACE, "Roster Profiles"),
+        policies,
+        commit_ts_secs,
     )?;
     let profile_local_id = format!("org-profile:{}:{}", ctx.organization_id, ctx.user_id);
     let profile_doc = build_roster_profile_doc(
         crypto,
         rng,
         ctx,
-        (root_container, &container),
+        &container,
         &profile_local_id,
         roster_profile_nickname,
         commit_ts_secs,
     )?;
     Ok(RosterBundleSection {
         slot,
-        container_id,
+        container_id: roster_container_id.to_owned(),
         container,
         meta_doc,
         profile_local_id,
@@ -285,8 +297,19 @@ where
     R: RngPort + ?Sized,
 {
     checkpoints.check_user(ctx.user_id, ctx.user_device_state_hash)?;
-    let (admin_policy, member_policy, org_policy) =
-        build_founding_principal_policies(rng, ctx, root_container_id, org_metadata_container_id)?;
+    let mut roster_container_id = random_uuid_v4(rng)?;
+    while roster_container_id == root_container_id
+        || roster_container_id == org_metadata_container_id
+    {
+        roster_container_id = random_uuid_v4(rng)?;
+    }
+    let (admin_policy, member_policy, org_policy) = build_founding_principal_policies(
+        rng,
+        ctx,
+        root_container_id,
+        org_metadata_container_id,
+        &roster_container_id,
+    )?;
 
     let root_container = build_root_container_plan(
         rng,
@@ -323,8 +346,8 @@ where
         crypto,
         rng,
         ctx,
-        &root_container,
-        &admin_policy,
+        &roster_container_id,
+        (&admin_policy, &member_policy),
         roster_profile_nickname,
         commit_ts_secs,
     )?;
@@ -392,12 +415,11 @@ fn build_roster_profile_doc<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     ctx: &RegistrationAuthorContext<'_>,
-    containers: (&BuiltContainerPlan, &BuiltContainerPlan),
+    roster_container: &BuiltContainerPlan,
     local_id: &str,
     nickname: Option<&str>,
     commit_ts_secs: i64,
 ) -> Result<BuiltSeededDocument, SyncError> {
-    let (root_container, roster_container) = containers;
     let doc_id = derive_stable_document_id(local_id);
     let mut fields = tearleads_core::canonical::StringMap::new();
     let _ = fields.insert(
@@ -417,7 +439,7 @@ fn build_roster_profile_doc<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
         ctx,
         &doc_id,
         roster_container,
-        &[root_container, roster_container],
+        &[roster_container],
         &upd,
         vv,
     )

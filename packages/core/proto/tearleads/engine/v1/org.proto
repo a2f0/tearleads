@@ -3,6 +3,7 @@ syntax = "proto3";
 package tearleads.engine.v1;
 
 import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/org_display_identities.proto";
 import "tearleads/engine/v1/org_policy_history.proto";
 
 // Stateful local organization read-model, identity pin binding, sync-pause,
@@ -15,6 +16,7 @@ service EngineOrgService {
   rpc GetOrganizationRoot(GetOrganizationRootRequest) returns (GetOrganizationRootResponse);
   rpc ListLocalOrganizations(ListLocalOrganizationsRequest) returns (ListLocalOrganizationsResponse);
   rpc GetOrgReadModel(GetOrgReadModelRequest) returns (GetOrgReadModelResponse);
+  rpc ResolveDisplayIdentities(ResolveDisplayIdentitiesRequest) returns (ResolveDisplayIdentitiesResponse);
   rpc GetLocalPolicyHistoryPage(GetLocalPolicyHistoryPageRequest) returns (GetLocalPolicyHistoryPageResponse);
   rpc ListOrgSyncPauses(ListOrgSyncPausesRequest) returns (ListOrgSyncPausesResponse);
   rpc SetOrgSyncPause(SetOrgSyncPauseRequest) returns (SetOrgSyncPauseResponse);
@@ -163,6 +165,8 @@ message OrgDirectoryUserSummary {
   optional string leave_request = 12;
   bool two_factor_required = 13;
   string created_at = 14;
+  // Resolved display name from this device's local roster profile projection, if available.
+  optional string display_name = 15;
 }
 
 message OrgGroupSummary {

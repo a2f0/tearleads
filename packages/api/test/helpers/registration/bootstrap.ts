@@ -19,7 +19,10 @@ import {
   createChildContainerArtifacts,
 } from "./childContainer";
 import { createRootMetadataDocumentRequest } from "./metadataDocument";
-import { createRegistrationMetadataRoot } from "./metadataRoot";
+import {
+  createRegistrationMetadataRoot,
+  createRegistrationRosterProfileRoot,
+} from "./metadataRoot";
 import { createRootContainerArtifacts } from "./rootContainer";
 import { rootContainerProjectionFromArtifacts } from "./rootProjection";
 import { createSignerDeviceId } from "./signing";
@@ -40,6 +43,7 @@ interface RegistrationBootstrapInput {
   organizationId: string;
   organizationMetadataContainerId?: string | undefined;
   organizationProfileDocumentId?: string | undefined;
+  rosterProfileContainerId?: string | undefined;
   rosterProfileDocumentId?: string | undefined;
   rootContainerId: string;
   signingPrivateKey: Uint8Array;
@@ -145,16 +149,34 @@ export async function createRegistrationBootstrap(
       })
     : undefined;
   const roster = input.rosterProfileDocumentId
-    ? await provisionChildWithMetadata(
-        await deriveRosterProfileContainerSystemSlot(input.organizationId),
-      )
+    ? await (async () => {
+        const root = await createRegistrationRosterProfileRoot({
+          ...input,
+          signerDeviceId,
+          signerKeyFingerprint,
+          signingPrivateKey: signerPrivateKey,
+        });
+        const metadataDocument = await createRootMetadataDocumentRequest({
+          ...documentAuthor,
+          containerKey: root.containerKey,
+          containerProjection: root.projection,
+          rootMetadataDocumentId: root.metadataDocumentId,
+        });
+        return {
+          root,
+          metadataDocument,
+          systemSlot: await deriveRosterProfileContainerSystemSlot(
+            input.organizationId,
+          ),
+        };
+      })()
     : undefined;
   const initialRosterProfileContainer = roster
     ? await createProvisionedMetadataContainerFixture({
         ...documentAuthor,
-        container: roster.child.request,
-        containerProjection: roster.projection,
-        documentId: roster.child.metadataDocumentId,
+        container: roster.root.request,
+        containerProjection: roster.root.projection,
+        documentId: roster.root.metadataDocumentId,
         fixtureLabel: "roster-profile-container-metadata",
         initialName: "Roster Profiles",
         metadataDocument: roster.metadataDocument,
@@ -165,15 +187,15 @@ export async function createRegistrationBootstrap(
     input.rosterProfileDocumentId && roster
       ? await createRootMetadataDocumentRequest({
           ...documentAuthor,
-          containerKey: roster.child.containerKey,
-          containerProjection: roster.projection,
+          containerKey: roster.root.containerKey,
+          containerProjection: roster.root.projection,
           rootMetadataDocumentId: input.rosterProfileDocumentId,
         })
       : undefined;
   const initialRosterProfileDocument =
     await createOptionalProvisionedDocumentFixture({
       ...documentAuthor,
-      containerProjection: roster?.projection,
+      containerProjection: roster?.root.projection,
       document: rosterProfileDocument,
       documentId: input.rosterProfileDocumentId,
       fixtureLabel: "roster-profile",

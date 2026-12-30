@@ -501,7 +501,6 @@ export {
   deriveOrganizationRosterProfileContainerSystemSlot,
   deriveOrganizationSystemSlot,
   deriveOrganizationTrashSystemSlot,
-  listsContainerHeldDocuments,
   organizationRosterProfileContainerSystemSlot,
 } from "./organization/organizationSystemSlot";
 export { compareCanonicalStrings } from "./primitives/canonicalOrdering";

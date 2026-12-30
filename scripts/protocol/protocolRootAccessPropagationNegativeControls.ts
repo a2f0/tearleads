@@ -64,11 +64,4 @@ export const ROOT_ACCESS_PROPAGATION_NEGATIVE_CONTROLS: readonly NegativeControl
       "Converges",
       "Resuming a paused organization without requesting a root crawl leaves deferred policy access changes unapplied (#3898).",
     ),
-    rootAccessControl(
-      "root-access-skips-roster-admin-owe",
-      "ResetRosterOnAdminPromotion",
-      "invariant",
-      "RosterAdminOwesListing",
-      "Promoting Roster Profiles to admin without resetting its watermark and owing a document-lane listing leaves previously withheld roster profiles unlisted (#3898).",
-    ),
   ];

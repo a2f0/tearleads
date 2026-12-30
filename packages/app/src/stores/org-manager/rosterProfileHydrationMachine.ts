@@ -11,8 +11,9 @@ type Bindings = ReadonlyArray<RosterProfileBinding>;
 /**
  * One roster load's pull of the profiles this device holds no row for.
  *
- * Only an admin can read the Roster Profiles container, so a member's load is
- * `disabled`. A load pulls at most once: a new member changes the binding key,
+ * Every organization member can read the Roster Profiles independent root, so
+ * hydration starts `idle` whenever enabled (`disabled` only when explicitly
+ * opted out). A load pulls at most once: a new member changes the binding key,
  * which starts a new load. A device that has not listed the container yet
  * waits for its container listing to change, then pulls. A listing change
  * during a pass is remembered, so a pass that found no container retries at
@@ -53,9 +54,9 @@ export type RosterProfileHydrationEvent =
   | { readonly type: "busyPauseEnded" };
 
 export function initialRosterProfileHydration(
-  isOrgAdmin: boolean,
+  enabled = true,
 ): RosterProfileHydration {
-  return isOrgAdmin ? { status: "idle" } : { status: "disabled" };
+  return enabled ? { status: "idle" } : { status: "disabled" };
 }
 
 function encodeHydrationState(state: RosterProfileHydration): {

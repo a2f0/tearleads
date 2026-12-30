@@ -172,6 +172,7 @@ export function makeOrgReadModelUserFixture(
     createdAt: "2026-01-01T00:00:00Z",
     disabledAt: null,
     disabledByUserId: null,
+    displayName: null,
     encapsulationKeyFingerprint: "enc-fp-1",
     isPersonalOrganizationOwner: true,
     joinedAt: "2026-01-01T00:00:00Z",

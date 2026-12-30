@@ -6,7 +6,6 @@ import {
   containerDocumentSyncTombstones,
   containerMetadataDocuments,
   documents,
-  organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
 import type { SyncWatermark } from "@tearleads/validators/response";
 import { and, asc, eq, sql } from "drizzle-orm";
@@ -16,7 +15,6 @@ import { syncTimestampExpression } from "./syncTimestamp";
 
 export interface ContainerDocumentDiscoveryQueryInput {
   readonly containerId: string;
-  readonly includeRosterProfileDocuments: boolean;
   readonly limit: number;
   readonly runtime: ApiServiceRuntime;
   readonly watermark: SyncWatermark | null;
@@ -79,30 +77,15 @@ export function currentContainerDocumentsQuery(
     input.watermark,
   );
   // Container metadata documents sync through the container tree itself and
-  // are always excluded. Roster profile documents carry member PII: they are
-  // served only when a caller with container `admin` access lists the
-  // organization's Roster Profiles container itself, and withheld from
-  // `read`/`write` callers and from every other container. The organization
-  // profile document lives in the Members-granted metadata container and is
-  // served there through the same container access gate.
-  const filteredQuery = input.includeRosterProfileDocuments
-    ? baseQuery.where(sql`
-        ${accessManifestHeads.objectKind} = ${"document"}
-        and ${containerMetadataDocuments.documentId} is null
-        ${watermarkSql}
-      `)
-    : baseQuery
-        .leftJoin(
-          organizationRosterEntries,
-          eq(organizationRosterEntries.profileDocumentId, documents.id),
-        )
-        .where(sql`
-          ${accessManifestHeads.objectKind} = ${"document"}
-          and ${containerMetadataDocuments.documentId} is null
-          and ${organizationRosterEntries.profileDocumentId} is null
-          ${watermarkSql}
-        `);
-  return filteredQuery
+  // are always excluded. Both organization profiles (`Organization Metadata`)
+  // and bound roster profiles (`Roster Profiles`) live in Members-granted
+  // independent roots and are served through the standard container access gate.
+  return baseQuery
+    .where(sql`
+      ${accessManifestHeads.objectKind} = ${"document"}
+      and ${containerMetadataDocuments.documentId} is null
+      ${watermarkSql}
+    `)
     .orderBy(asc(documents.discoveryOrder), asc(documents.id))
     .limit(input.limit + 1);
 }
@@ -138,25 +121,11 @@ export function documentTombstonesQuery(
         and link.container_id = ${containerDocumentSyncTombstones.containerId}
     )
   `;
-  const filteredQuery = input.includeRosterProfileDocuments
-    ? baseQuery.where(sql`
-        ${activeDocumentExclusionSql}
-        ${watermarkSql}
-      `)
-    : baseQuery
-        .leftJoin(
-          organizationRosterEntries,
-          eq(
-            organizationRosterEntries.profileDocumentId,
-            containerDocumentSyncTombstones.documentId,
-          ),
-        )
-        .where(sql`
-          ${activeDocumentExclusionSql}
-          and ${organizationRosterEntries.profileDocumentId} is null
-          ${watermarkSql}
-        `);
-  return filteredQuery
+  return baseQuery
+    .where(sql`
+      ${activeDocumentExclusionSql}
+      ${watermarkSql}
+    `)
     .orderBy(
       asc(containerDocumentSyncTombstones.discoveryOrder),
       asc(containerDocumentSyncTombstones.documentId),

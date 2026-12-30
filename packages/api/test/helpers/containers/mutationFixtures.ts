@@ -86,13 +86,6 @@ export async function postContainerRekey(
   );
 }
 
-export async function rekeyContainer(
-  input: Parameters<typeof postContainerRekey>[0],
-): Promise<StoredContainerMutation> {
-  const { response } = await postContainerRekey(input);
-  return expectMutationSuccess(response);
-}
-
 export interface MoveContainerInput {
   readonly destinationAncestors: readonly AccessManifestBundleWire[];
   readonly destinationParent: StoredContainerMutation;

@@ -12,8 +12,8 @@ use tearleads_engine::sync::containers::{ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMB
 use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::host_bridge::HostStoragePort;
 use crate::sync::recovery::tests_root_membership::{
-    T0, T1, assert_roster_doc_crawl_drains, root_upgrade_batch_response, seed_roster_hierarchy,
-    seed_synced_ctr, seed_synced_doc, step_until_parent_lanes_request,
+    T0, T1, root_upgrade_batch_response, seed_roster_hierarchy, seed_synced_ctr, seed_synced_doc,
+    step_until_parent_lanes_request,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -227,7 +227,7 @@ fn wasm_paused_org_recovers_on_resume_and_direct_child_reconciles_after_parent_d
     assert_eq!(ctr_lvl(&host, "org-root"), "read");
 
     // 2. Unpause alone MUST request a root crawl -> warm paired sweep upgrades
-    //    `org-root = admin`, raises `sub-direct`, and promotes `roster-ctr`.
+    //    `org-root = admin`, raising `sub-direct` and `sub-g`.
     let _ = call_ok(
         &host,
         &mut state,
@@ -235,7 +235,7 @@ fn wasm_paused_org_recovers_on_resume_and_direct_child_reconciles_after_parent_d
         &json!({ "organizationId": "org-1", "paused": false }),
     );
     let (req2, _, body2) = step_until_parent_lanes_request(&host, &mut state);
-    let done2 = deliver_json(
+    let mut done2 = deliver_json(
         &host,
         &mut state,
         req2,
@@ -249,15 +249,14 @@ fn wasm_paused_org_recovers_on_resume_and_direct_child_reconciles_after_parent_d
         ),
     );
     assert_eq!(ctr_lvl(&host, "sub-direct"), "admin");
-    assert!(
-        get_container_sync_watermark(
-            &mut HostStoragePort::new(&host),
-            &ContainerSyncLane::Documents("roster-ctr".to_owned())
-        )
-        .unwrap()
-        .is_none()
-    );
-    assert_roster_doc_crawl_drains(&host, &mut state, done2);
+    assert_eq!(ctr_lvl(&host, "sub-g"), "admin");
+    while done2["effects"]
+        .as_array()
+        .is_some_and(|arr| arr.iter().any(|e| e["type"] == "sendHttp"))
+    {
+        let (rid, _, _, _) = first_http(&done2);
+        done2 = deliver_json(&host, &mut state, rid, 200, &json!({ "results": [] }));
+    }
 
     // 3. Parent downgrades back to `read` -> paired sweep reconciles `sub-direct` back to `write`.
     let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
@@ -280,7 +279,7 @@ fn wasm_paused_org_recovers_on_resume_and_direct_child_reconciles_after_parent_d
 }
 
 #[test]
-fn wasm_partial_multipage_failure_evicts_citations_and_drains_roster_revalidation() {
+fn wasm_partial_multipage_failure_evicts_citations_and_invalidates_contacts() {
     let (host, mut state) = setup_sync(true);
     seed_roster_hierarchy(&host, &mut state);
     let _ = state
@@ -320,7 +319,7 @@ fn wasm_partial_multipage_failure_evicts_citations_and_drains_roster_revalidatio
             .is_empty()
     );
     assert!(has_slice(&after_fail, "contacts"));
-    assert_roster_doc_crawl_drains(&host, &mut state, after_fail);
+    assert_eq!(ctr_lvl(&host, "sub-g"), "admin");
 }
 
 fn delta_with_child_and_fallback_resp(body: &Value, new_id: &str) -> Value {

@@ -11,7 +11,6 @@ import {
   fetchAccessiblePendingDeletionsPage,
   injectContainerGrantProjection,
   seedDetachedBlobForDocument,
-  setupForeignRosterProfileFixture,
   setupSharedPendingDeletionOrgFixture,
 } from "../../../test/helpers/blobs/accessiblePendingDeletionFixtures";
 import { removeMemberGroupUser } from "../../../test/helpers/organizationMember";
@@ -167,40 +166,6 @@ test("multiple former bindings, rebinding, projection tampering and foreign rost
         eq(accessManifestContainerGrantProjection.subjectId, f.alice.userId),
       ),
     );
-
-  const { bobProfileDoc, rosterContainer } =
-    await setupForeignRosterProfileFixture(f);
-  const bobProfileBlob = await seedDetachedBlobForDocument({
-    documentId: bobProfileDoc.documentId,
-    organizationId: f.organizationId,
-  });
-  await injectContainerGrantProjection({
-    accessLevel: "admin",
-    containerId: rosterContainer.containerId,
-    userId: f.alice.userId,
-  });
-
-  const aliceWithRootRead = await fetchAccessiblePendingDeletionsPage(
-    f.organizationId,
-    f.alice,
-  );
-  expect(aliceWithRootRead.blobs.map((b) => b.blobId)).not.toContain(
-    bobProfileBlob.blobId,
-  );
-  const bobWithRootRead = await fetchAccessiblePendingDeletionsPage(
-    f.organizationId,
-    f.bob,
-  );
-  expect(bobWithRootRead.blobs.map((b) => b.blobId)).toContain(
-    bobProfileBlob.blobId,
-  );
-  const ownerAccessible = await fetchAccessiblePendingDeletionsPage(
-    f.organizationId,
-    f.owner,
-  );
-  expect(ownerAccessible.blobs.map((b) => b.blobId)).toContain(
-    bobProfileBlob.blobId,
-  );
 });
 
 test("pagination skips rejected candidates and resumes cleanly across a scan-cap boundary", async () => {

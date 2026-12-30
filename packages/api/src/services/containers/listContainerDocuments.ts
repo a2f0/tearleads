@@ -1,6 +1,5 @@
 import { accessManifestDocumentLinkProjection } from "@tearleads/api-shared/schema";
 import type { ContainerAccessLevel } from "@tearleads/crypto";
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import type {
   ContainerDocumentHead,
   ContainerDocumentSummary,
@@ -324,34 +323,14 @@ async function readContainerDocumentPage(
     userId,
     context,
   );
-  const containerState = containerAccess.verifiedPath.at(-1)?.state;
-  // Container `admin` access (held by Admins group members and any explicit
-  // root-level admin grant) is the authoritative listing gate, matching the
-  // client SDK's `effectiveAccessLevel === "admin"` listing-coverage predicate.
-  const includeRosterProfileDocuments =
-    containerState !== undefined &&
-    containerState.containerId === containerId &&
-    containerState.systemSlot ===
-      organizationRosterProfileContainerSystemSlot(
-        containerState.organizationId,
-      ) &&
-    containerAccess.accessLevel === "admin";
-  // Bind the cursor scope to whether bound roster profiles are included so a
-  // watermark saved before this change or before promotion to `admin` replays
-  // from the start instead of skipping previously withheld roster profiles.
   const cursor = discoveryCursor(
     options.discoveryKey ?? (await readDiscoveryKey(runtime)),
-    [
-      userId,
-      includeRosterProfileDocuments ? "documents:roster-admin" : "documents",
-      containerId,
-    ],
+    [userId, "documents", containerId],
     requestedWatermark,
   );
   const watermark = cursor.position;
   const query = {
     containerId,
-    includeRosterProfileDocuments,
     limit,
     runtime,
     watermark,

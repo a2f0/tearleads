@@ -369,17 +369,14 @@ pub(super) fn build_primed_bootstrap_projections(
         &[&bundle.org_meta_doc, &bundle.org_profile_doc],
     )?;
 
-    let (roster_bundle, roster_kek) = build_container_bundle_and_kek(
-        organization_id,
-        &bundle.roster_container,
-        Some(&bundle.root_container.container_key_epoch_id),
-    )?;
+    let (roster_bundle, roster_kek) =
+        build_container_bundle_and_kek(organization_id, &bundle.roster_container, None)?;
     prime_container_with_docs(
         &mut out,
         organization_id,
         &bundle.roster_container,
-        &[root_bundle.clone(), roster_bundle],
-        &[root_kek.clone(), roster_kek],
+        &[roster_bundle],
+        &[roster_kek],
         &[&bundle.roster_meta_doc, &bundle.roster_profile_doc],
     )?;
 

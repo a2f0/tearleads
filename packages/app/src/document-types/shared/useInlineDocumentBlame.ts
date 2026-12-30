@@ -1,3 +1,4 @@
+import { resolveEngineDisplayIdentities } from "@tearleads/client-sdk/engine-workflows";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
 import {
   createElement,
@@ -7,9 +8,11 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
 } from "react";
 import { UsersIcon } from "../../components/icons/themedIcons";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
+import { useOptionalTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { DocumentHistoryViewContext } from "../../stores/document-history/historicalDocumentView";
 import {
   DocumentContext,
@@ -29,9 +32,73 @@ import {
 export interface InlineDocumentBlameController {
   readonly close: () => void;
   readonly currentAuthorId: string | null;
+  readonly displayNames: ReadonlyMap<string, string>;
   readonly isOpen: boolean;
   readonly state: InlineBlameState;
   readonly toggle: () => void;
+}
+
+const EMPTY_DISPLAY_NAMES: ReadonlyMap<string, string> = new Map();
+
+function collectBlameWriterUserIds(state: InlineBlameState): string[] {
+  const report =
+    state.status === "ready" || state.status === "loading"
+      ? state.report
+      : null;
+  if (!report) return [];
+  const ids = new Set<string>();
+  for (const c of report.contributors) {
+    if (c.writerUserId) ids.add(c.writerUserId);
+  }
+  for (const f of report.fieldBlame) {
+    if (f.writerUserId) ids.add(f.writerUserId);
+  }
+  for (const w of report.textBlame?.writers ?? []) {
+    if (w.writerUserId) ids.add(w.writerUserId);
+  }
+  return [...ids];
+}
+
+function useResolveBlameDisplayNames(input: {
+  readonly currentAuthorId: string | null;
+  readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
+  readonly organizationId: string | null;
+  readonly state: InlineBlameState;
+}): ReadonlyMap<string, string> {
+  const { currentAuthorId, engineClient, organizationId, state } = input;
+  const [names, setNames] =
+    useState<ReadonlyMap<string, string>>(EMPTY_DISPLAY_NAMES);
+  const userIds = useMemo(() => collectBlameWriterUserIds(state), [state]);
+  const userIdsKey = userIds.join("\0");
+
+  useEffect(() => {
+    if (!engineClient || !organizationId || userIds.length === 0) {
+      setNames(EMPTY_DISPLAY_NAMES);
+      return;
+    }
+    let cancelled = false;
+    void resolveEngineDisplayIdentities(engineClient, {
+      organizationId,
+      requesterUserId: currentAuthorId,
+      userIds,
+    })
+      .then((resolved) => {
+        if (cancelled) return;
+        const map = new Map<string, string>();
+        for (const user of resolved.users) {
+          if (user.displayName) map.set(user.userId, user.displayName);
+        }
+        setNames(map.size > 0 ? map : EMPTY_DISPLAY_NAMES);
+      })
+      .catch(() => {
+        if (!cancelled) setNames(EMPTY_DISPLAY_NAMES);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentAuthorId, engineClient, organizationId, userIds, userIdsKey]);
+
+  return names;
 }
 
 function useFetchInlineBlame(
@@ -167,5 +234,14 @@ export function useInlineDocumentBlame(params: {
   );
   useWindowTitleBarAction(action);
 
-  return { close, currentAuthorId, isOpen, state, toggle };
+  const runtime = useOptionalTearleadsRuntime();
+  const organizationId = runtime?.auth.organizationId ?? null;
+  const displayNames = useResolveBlameDisplayNames({
+    currentAuthorId,
+    engineClient,
+    organizationId,
+    state,
+  });
+
+  return { close, currentAuthorId, displayNames, isOpen, state, toggle };
 }

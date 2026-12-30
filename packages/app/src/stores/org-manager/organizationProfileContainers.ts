@@ -25,13 +25,11 @@ interface OrganizationProfileContainersInput {
 /**
  * The two system containers the org-manager profile editors write into.
  *
- * They are deliberately distinct: the roster-profile container holds per-user
- * profiles and stays Admins-scoped, while the organization-metadata container
- * is an independent root holding encrypted metadata and is granted read
- * to the reserved Members group. Provisioning creates the organization_profile
- * document in the metadata container and local name resolution looks for it
- * there, so binding that document anywhere else hides the organization name
- * from members and from a device that re-hydrates an identity.
+ * Both are independent organization roots (`parentId === null`) granted
+ * `Admins: admin` and `Members: read`: `Organization Metadata` holds the
+ * encrypted `organization_profile` document, and `Roster Profiles` holds the
+ * encrypted per-member contact profiles so every organization member can
+ * resolve peer display names locally without admin privileges.
  */
 export function useOrganizationProfileContainers(
   input: OrganizationProfileContainersInput,
@@ -82,7 +80,7 @@ export function useOrganizationProfileContainers(
       ensureSystemContainer(
         deriveOrganizationRosterProfileContainerSystemSlot,
         ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME,
-        false,
+        true,
       ),
     [ensureSystemContainer],
   );
@@ -101,7 +99,7 @@ export function useOrganizationProfileContainers(
     }
     return findOrganizationSystemContainer({
       containerStore: containerContentsStore,
-      independentRoot: false,
+      independentRoot: true,
       organizationId: operationScope.organizationId,
       systemSlot,
     });

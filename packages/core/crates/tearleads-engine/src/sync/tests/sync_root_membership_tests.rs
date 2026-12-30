@@ -10,11 +10,9 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, get_container_sync_watermark,
-    get_document_lane_revalidation, list_owed_document_lane_containers,
-    save_container_sync_watermark,
+    list_owed_document_lane_containers, save_container_sync_watermark,
 };
 use tearleads_core::canonical::StringSet;
-use tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot;
 
 use super::sync_coordinator_tests::RecordingExecutor;
 use super::sync_realtime_tests::MockWs;
@@ -352,25 +350,11 @@ fn paginated_ids_only_and_failure_abort_never_reconcile_partial_state() {
 }
 
 pub(crate) fn seed_org_root_and_roster(db: &mut tearleads_sqlite::NativeSqliteConnection) {
-    let roster_slot = derive_organization_roster_profile_container_system_slot("org-1").unwrap();
     seed_ctr(db, "org-root", None, "read", true, None);
-    seed_ctr(
-        db,
-        "roster-ctr",
-        Some("org-root"),
-        "read",
-        false,
-        Some(roster_slot),
-    );
-    save_wm(
-        db,
-        &ContainerSyncLane::Documents("roster-ctr".to_owned()),
-        "d0",
-        T0,
-    );
+    seed_ctr(db, "sub-child", Some("org-root"), "read", false, None);
 }
 
-fn run_roster_engine_step_case(
+fn run_root_access_engine_step_case(
     name: &str,
     key_byte: u8,
     root_responses: Vec<tearleads_client::ports::HttpResponse>,
@@ -396,15 +380,8 @@ fn run_roster_engine_step_case(
         .bundles
         .insert("b".repeat(64), json!({ "manifestHash": "b".repeat(64) }));
 
-    let roster_docs = json!({
-        "results": [{
-            "laneId": "docs:roster-ctr",
-            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null }
-        }]
-    });
     let mut scripted = vec![json_resp(200, &json!({ "ticket": "ws-1" }))];
     scripted.extend(root_responses);
-    scripted.push(json_resp(200, &roster_docs));
     let mut http = ScriptedHttp::new(scripted);
     engine.request_container_crawl(None);
     let mut deps = SyncEngineDeps {
@@ -419,40 +396,14 @@ fn run_roster_engine_step_case(
     let r1 = engine.step(&mut deps, &mut exec, T1).unwrap();
     assert_eq!(r1.lane_succeeded, Some(expected_step1_ok));
     assert_eq!(engine.held_citations().bundles.len(), 0);
-    assert!(
-        get_container_sync_watermark(
-            deps.storage,
-            &ContainerSyncLane::Documents("roster-ctr".to_owned())
-        )
-        .unwrap()
-        .is_none()
-    );
-    assert!(
-        get_document_lane_revalidation(deps.storage, "roster-ctr")
-            .unwrap()
-            .is_some()
-    );
-
-    let mut saw_roster = false;
-    for _ in 0..3 {
-        let step = engine.step(&mut deps, &mut exec, T2).unwrap();
-        assert_eq!(step.lane_succeeded, Some(true));
-        if step.executed_lane_key.as_deref() == Some("struct:docs:roster-ctr") {
-            saw_roster = true;
-            assert!(
-                req_json(http.seen.last().unwrap())["lanes"][0]["watermark"].is_null(),
-                "expected unwatermarked roster document-lane crawl"
-            );
-            break;
-        }
-    }
-    assert!(saw_roster, "expected struct:docs:roster-ctr to execute");
+    assert_ctr_lvl(deps.storage, "org-root", "admin");
+    assert_ctr_lvl(deps.storage, "sub-child", "admin");
 }
 
 #[test]
-fn sync_engine_evicts_citations_and_enqueues_roster_crawl() {
+fn sync_engine_evicts_citations_and_propagates_root_access() {
     let root_promote = paired_resp(&[ids_item("org-root", "admin")], false, &Value::Null);
-    run_roster_engine_step_case(
+    run_root_access_engine_step_case(
         "root-membership-engine",
         0x54,
         vec![json_resp(200, &root_promote)],
@@ -460,9 +411,8 @@ fn sync_engine_evicts_citations_and_enqueues_roster_crawl() {
     );
 
     // Partial-failure path (`coordinator_exec.rs` error branch): Round 1 commits
-    // `org-root = admin` + `roster-ctr` promotion while triggering fallback, then
-    // Round 2 fallback returns HTTP 500 -> citations MUST still evict and owed
-    // `docs:org-root` + `docs:roster-ctr` MUST still be enqueued and drained.
+    // `org-root = admin` + `sub-child = admin` while triggering fallback, then
+    // Round 2 fallback returns HTTP 500 -> citations MUST still evict.
     let partial_round1 = json!({
         "results": [
             {
@@ -481,19 +431,12 @@ fn sync_engine_evicts_citations_and_enqueues_roster_crawl() {
             }
         ]
     });
-    let org_root_docs = json!({
-        "results": [{
-            "laneId": "docs:org-root",
-            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null }
-        }]
-    });
-    run_roster_engine_step_case(
+    run_root_access_engine_step_case(
         "root-membership-engine-partial-fail",
         0x5d,
         vec![
             json_resp(200, &partial_round1),
             json_resp(500, &json!({ "error": "fallback_outage" })),
-            json_resp(200, &org_root_docs),
         ],
         false,
     );

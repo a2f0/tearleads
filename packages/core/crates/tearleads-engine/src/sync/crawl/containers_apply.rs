@@ -103,7 +103,6 @@ pub(in crate::sync) struct ParentLanePageBuffer {
     observed_roots: Vec<ContainerParentIdItemWire>,
     access_changed: bool,
     updated_docs: usize,
-    roster_promoted: Vec<String>,
 }
 
 impl ParentLanePageBuffer {
@@ -122,11 +121,6 @@ impl ParentLanePageBuffer {
         outcome.updated_document_count = outcome
             .updated_document_count
             .saturating_add(self.updated_docs);
-        for cid in self.roster_promoted {
-            if !outcome.roster_profile_admin_promoted_ids.contains(&cid) {
-                outcome.roster_profile_admin_promoted_ids.push(cid);
-            }
-        }
     }
 
     fn observe_root(&mut self, listed: &ContainerSummaryWire) {
@@ -316,15 +310,12 @@ fn propagate_changed_containers_in_tx<S: StoragePort + ?Sized>(
         tx,
         &changed_refs,
         opts.paused_org_ids,
-        opts.revalidation_revision,
         opts.now_iso,
     )?;
     if prop.any_changed() {
         buf.access_changed = true;
     }
     buf.updated_docs = buf.updated_docs.saturating_add(prop.updated_document_count);
-    buf.roster_promoted
-        .extend(prop.roster_profile_admin_promoted_ids);
     Ok(())
 }
 

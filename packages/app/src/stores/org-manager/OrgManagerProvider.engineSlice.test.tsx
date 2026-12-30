@@ -59,6 +59,7 @@ test("OrgManagerProvider consumes live Rust org-manager slice with push invalida
                 createdAt: "2026-01-01T00:00:00Z",
                 disabledAt: null,
                 disabledByUserId: null,
+                displayName: null,
                 encapsulationKeyFingerprint: null,
                 isPersonalOrganizationOwner: i === 0,
                 joinedAt: "2026-01-01T00:00:00Z",

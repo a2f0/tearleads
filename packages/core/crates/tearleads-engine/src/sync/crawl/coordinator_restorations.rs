@@ -170,9 +170,6 @@ impl SyncEngine {
         for cid in &outcome.hydrated_container_ids {
             self.request_document_lane_crawl(cid.clone());
         }
-        for cid in &outcome.roster_profile_admin_promoted_ids {
-            self.request_document_lane_crawl(cid.clone());
-        }
         for (cid, doc_id) in &outcome.metadata_sync_container_ids {
             self.request_metadata_document_sync(cid.clone(), doc_id.clone());
         }
