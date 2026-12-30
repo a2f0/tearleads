@@ -66,11 +66,26 @@ function runCredentialsAndReplacementSuite(
   fx: ReturnType<typeof buildCredentialKeys>,
 ): void {
   engine.migrateSchema();
-  engine.syncInit({
+  expect(() =>
+    engine.syncInit({
+      apiOrigin: "https://api.example",
+      deviceId: "dev-unwrap",
+      loroLifetime: { policy: "countVisibleDeaths" },
+      userId: "alice",
+    }),
+  ).toThrow(TearleadsCoreError);
+  const init = engine.syncInit({
     apiOrigin: "https://api.example",
     deviceId: "dev-unwrap",
+    loroLifetime: {
+      confirmedVisibleLifetimes: ["life-prior-visible"],
+      lifetimeId: "life-unwrap-1",
+      policy: "countVisibleDeaths",
+    },
     userId: "alice",
   });
+  expect(init.lifecycle).toBe("active");
+  expect(init.retainedLoroVisibleLifetimes).toEqual([]);
   engine.syncSetSession({
     issuedAtMs: 1_775_044_800_000,
     token: "tok-unwrap",

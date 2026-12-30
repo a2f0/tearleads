@@ -16,6 +16,7 @@ import {
 import {
   type CoLocatedRustDedicatedWorker,
   type CoLocatedRustWorkerRequest,
+  type CoLocatedRustWorkerResponse,
   type CoLocatedRustWorkerResultPayload,
   describeBrokenWorker,
   isCoLocatedRustWorkerResponse,
@@ -62,6 +63,7 @@ type WorkerClientState =
 interface PendingWorkerRequest {
   readonly resolve: (payload: CoLocatedRustWorkerResultPayload) => void;
   readonly reject: (error: Error) => void;
+  readonly onTrapped?: ((error: string) => void) | undefined;
   readonly timeoutId: ReturnType<typeof setTimeout>;
 }
 
@@ -159,26 +161,12 @@ export class CoLocatedRustWorkerClient {
       if (!isCoLocatedRustWorkerResponse(event.data)) {
         return;
       }
-      const pending = this.pending.get(event.data.id);
-      if (!pending) {
-        // Nobody waits for this answer any more (the call timed out).
-        wipeRawProtoResponse(event.data);
-        return;
-      }
-      clearTimeout(pending.timeoutId);
-      this.pending.delete(event.data.id);
-      if (event.data.ok) {
-        pending.resolve(event.data.payload);
-      } else {
-        pending.reject(new Error(event.data.error));
-      }
+      this.handleWorkerResponse(event.data);
     };
 
     const errorListener = (event: Event) => {
       if (
-        (this.state.status !== "opening" &&
-          this.state.status !== "ready" &&
-          this.state.status !== "deleting") ||
+        !this.isActiveForFailure(this.state) ||
         this.state.generation !== generation
       ) {
         return;
@@ -188,7 +176,7 @@ export class CoLocatedRustWorkerClient {
 
     const commands = createCoLocatedRustWorkerCommandRunner({
       runtimePeerSeed: this.sanitizedOpenOptions.runtimePeerSeed,
-      send: (request, isBulk) => {
+      send: (request, isBulk, onTrapped) => {
         if (
           (this.state.status !== "opening" && this.state.status !== "ready") ||
           this.state.generation !== generation
@@ -205,6 +193,7 @@ export class CoLocatedRustWorkerClient {
           isBulk
             ? bulkRustCommandTimeoutMs(this.commandTimeoutMs)
             : this.commandTimeoutMs,
+          onTrapped,
         );
       },
     });
@@ -224,13 +213,14 @@ export class CoLocatedRustWorkerClient {
 
   runCommand(
     command: CoLocatedRustEngineCommand,
+    onTrapped?: (error: string) => void,
   ): Promise<CoLocatedRustEngineResultPayload> {
     if (this.state.status !== "ready") {
       return Promise.reject(
         new EngineLostError("Co-located Rust engine worker is not ready."),
       );
     }
-    return this.state.commands.run(command);
+    return this.state.commands.run(command, onTrapped);
   }
 
   async deleteDatabase(): Promise<void> {
@@ -306,7 +296,59 @@ export class CoLocatedRustWorkerClient {
     }
   }
 
+  private isActiveForFailure(
+    state: WorkerClientState,
+  ): state is Extract<
+    WorkerClientState,
+    { readonly status: "opening" | "ready" | "deleting" }
+  > {
+    return (
+      state.status === "opening" ||
+      state.status === "ready" ||
+      state.status === "deleting"
+    );
+  }
+
+  private isActiveForTrap(state: WorkerClientState): boolean {
+    // Do not abort a pending `deleteDatabase()` on a trap from earlier queued
+    // work: the worker intentionally supports deleting after a trap, whereas
+    // terminating mid-delete rejects the delete and schedules a vault reopen.
+    return state.status === "opening" || state.status === "ready";
+  }
+
+  private handleWorkerResponse(response: CoLocatedRustWorkerResponse): void {
+    const pending = this.pending.get(response.id);
+    if (pending) {
+      clearTimeout(pending.timeoutId);
+      this.pending.delete(response.id);
+      if (response.ok) {
+        pending.resolve(response.payload);
+      } else {
+        if (response.trapped === true) {
+          pending.onTrapped?.(response.error);
+        }
+        pending.reject(new Error(response.error));
+      }
+    } else {
+      // Nobody waits for this answer any more (the call timed out).
+      wipeRawProtoResponse(response);
+    }
+    if (
+      !response.ok &&
+      response.trapped === true &&
+      this.isActiveForTrap(this.state)
+    ) {
+      this.onFailure(response.error);
+    }
+  }
+
   private handlePushEvent(event: CoLocatedRustEnginePushEvent): void {
+    if (event.event === "engineTrapped") {
+      if (this.isActiveForTrap(this.state)) {
+        this.onFailure(event.message);
+      }
+      return;
+    }
     try {
       if (event.event === "httpMetric") {
         this.pushHandlers.onHttpMetric?.(event.metric);
@@ -380,6 +422,7 @@ export class CoLocatedRustWorkerClient {
     worker: CoLocatedRustDedicatedWorker,
     request: CoLocatedRustWorkerRequest,
     timeoutMs = this.commandTimeoutMs,
+    onTrapped?: (error: string) => void,
   ): Promise<CoLocatedRustWorkerResultPayload> {
     return new Promise<CoLocatedRustWorkerResultPayload>((resolve, reject) => {
       const timeoutId = setTimeout(() => {
@@ -389,7 +432,7 @@ export class CoLocatedRustWorkerClient {
         );
       }, timeoutMs);
 
-      this.pending.set(request.id, { reject, resolve, timeoutId });
+      this.pending.set(request.id, { onTrapped, reject, resolve, timeoutId });
       const frame = request.method === "rawProto" ? request.bytes : undefined;
       try {
         const transfer = transferableBuffer(

@@ -390,6 +390,7 @@ fn call_sync_init(h: &mut ProtoHarness, user_id: &str, device_id: &str) -> TestR
             user_id: user_id.to_owned(),
             device_id: device_id.to_owned(),
             transparency_trust_manifest_json: None,
+            loro_lifetime: None,
         },
     )?;
     Ok(())

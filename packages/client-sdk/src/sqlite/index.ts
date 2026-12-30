@@ -84,6 +84,10 @@ export {
   transitionEngineWorkerLeader,
 } from "./engine-worker/engineWorkerLeaderMachine";
 export {
+  clearLoroLifetimeMarkers,
+  type RemoteEngineLoroLifetimeOptions,
+} from "./engine-worker/loro-lifetime/loroHostLifetime";
+export {
   type DeleteOpfsSahPoolBlobStoreOptions,
   deleteOpfsSahPoolBlobStore,
   deriveOpfsBlobScopeDirName,

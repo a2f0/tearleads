@@ -59,3 +59,4 @@ pub use proto_dispatch::{
     dispatch_engine_proto_with_static_host,
 };
 pub use session_state::WasmEngineState;
+pub use sync::recovery::sync_loro_lifetime::clear_own_loro_windows_on_clean_close;

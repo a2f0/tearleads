@@ -275,6 +275,7 @@ impl AppDevice {
                 user_id: self.user.user_id.clone(),
                 device_id,
                 transparency_trust_manifest_json: None,
+                loro_lifetime: None,
             },
         )?;
         let session = self.session.clone();

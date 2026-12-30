@@ -10,6 +10,7 @@ import {
   createEngineWaitNotice,
   type EngineWaitReason,
 } from "./engineWaitNotice";
+import { clearLoroLifetimeMarkers } from "./loro-lifetime/loroHostLifetime";
 import {
   type CoLocatedIfAvailableLockManager,
   resolveOptionalIfAvailableLocks,
@@ -153,5 +154,6 @@ export async function deleteBrowserRustEngineDatabase(
       );
     }
     await runUnopenedDeleteWorker(options);
+    clearLoroLifetimeMarkers(options.dbName);
   });
 }

@@ -6,6 +6,7 @@ import type {
 } from "./engineProtoClients";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import {
+  attachRetainedLoroVisibleLifetimes,
   buildClearRemoteSyncStateRequest,
   buildSyncDeliverHttpErrorRequest,
   buildSyncDeliverHttpResponseRequest,
@@ -74,9 +75,11 @@ function createSyncSessionMethods(
 ): Pick<AllSyncMethods, SyncSessionMethodKey> {
   return {
     syncInit(config) {
-      return requireProtoSyncStatus(
-        clients.sync.syncInit(buildSyncInitRequest(config)).status,
-        "SyncInit",
+      const res = clients.sync.syncInit(buildSyncInitRequest(config));
+      return attachRetainedLoroVisibleLifetimes(
+        requireProtoSyncStatus(res.status, "SyncInit"),
+        config,
+        res.retainedLoroVisibleLifetimes,
       );
     },
     syncInstallCredentials(credentials) {
@@ -241,7 +244,11 @@ function createAsyncSyncSessionMethods(
   return {
     async syncInit(config) {
       const res = await clients.sync.syncInit(buildSyncInitRequest(config));
-      return requireProtoSyncStatus(res.status, "SyncInit");
+      return attachRetainedLoroVisibleLifetimes(
+        requireProtoSyncStatus(res.status, "SyncInit"),
+        config,
+        res.retainedLoroVisibleLifetimes,
+      );
     },
     async syncInstallCredentials(credentials) {
       const { request, secrets } = buildSyncInstallCredentialsRequest(

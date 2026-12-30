@@ -244,6 +244,7 @@ mod tests {
                 user_id: "u1".to_owned(),
                 device_id: "d1".to_owned(),
                 transparency_trust_manifest_json: None,
+                loro_lifetime: None,
             }
             .encode_to_vec(),
         };

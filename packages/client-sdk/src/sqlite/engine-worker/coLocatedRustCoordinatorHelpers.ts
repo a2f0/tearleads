@@ -412,6 +412,20 @@ export interface CoordinatorEffectDriver {
   readonly watchWorkerLoad: (epoch: number) => void;
 }
 
+export function createCoordinatorDeleteController(
+  input: Omit<LeaderDeleteDriver, "getLeaderEpoch"> & {
+    readonly getState: () => EngineWorkerLeaderState;
+  },
+): CoLocatedRustLeaderDeleteController {
+  return new CoLocatedRustLeaderDeleteController({
+    ...input,
+    getLeaderEpoch: () => {
+      const st = input.getState();
+      return st.status === "leader" ? st.epoch : null;
+    },
+  });
+}
+
 /** Dispatches a single pure state-machine effect on the coordinator host. */
 export function executeCoordinatorEffect(
   effect: EngineWorkerLeaderEffect,

@@ -135,20 +135,22 @@ its host can distinguish:
   with no interactive hidden-exit distinction, so CLI runs open no read windows
   regardless of the store lock.
 - `LoroWindowPolicy::IsolateOnly` (the default for persistent hosts without
-  hidden-exit attribution): opens read windows with `counts = false`, so an
-  unexpected process death isolates the page's updates into
-  `document_loro_isolation` and pulls one update per page (`maxPageUpdates: 1`,
-  up to 4,096 single-update pages per sync) without charging `loro_runtime`
-  attempts when a user hides or closes the app (`HiddenKill`).
-- `LoroWindowPolicy::CountVisibleDeaths`: for hosts that supply ended-hidden
-  and ended-failed lifetime markers (`note_ended_hidden_lifetime`,
-  `note_ended_failed_lifetime`) and clean-exit attribution. Under this policy,
-  an ended lifetime's read window that held one update, met no runtime failure
-  (`LoroLifetimeStatus::Failed`), and was its lifetime's only open window
-  counts one `loro_runtime` attempt toward that update, voiding a killing
-  payload after three deaths; a window from a hidden lifetime is discarded
-  without counting or isolating; and a window from a failed lifetime or holding
-  multiple updates isolates its updates instead of counting.
+  positive visibility-marker attribution): opens read windows with
+  `counts = false` and never charges foreign rows on claim (even if a prior
+  `CountVisibleDeaths` session left `counts = true`), so an unexpected process
+  death isolates the page's updates into `document_loro_isolation` and pulls
+  one update per page (`maxPageUpdates: 1`, up to 4,096 single-update pages per
+  sync) without charging `loro_runtime` attempts when a user hides or closes
+  the app (`HiddenKill`).
+- `LoroWindowPolicy::CountVisibleDeaths`: for hosts that supply positive
+  visibility markers (`confirmed_visible_lifetimes`) reconciled atomically on
+  `SyncInit`. Under this policy, any foreign window whose lifetime lacks a
+  positive visibility marker is discarded without counting or isolating; a
+  confirmed visible read window that held one update and was its lifetime's
+  only open window counts one `loro_runtime` attempt toward that update,
+  voiding a killing payload after three deaths; and a window holding multiple
+  updates or opened beside another window isolates its updates instead of
+  counting.
 
 Documents sync in parallel, so a window counts only while it is its lifetime's
 only open one: opening a second stops every open window of that lifetime
@@ -165,10 +167,39 @@ never clobbers a concurrent `read` window, and closes even on error
 outlives clears the `loro_runtime` attempts of accepted updates on save
 (`delete_accepted_voids`): the process read them and lived, so deaths months
 apart never add up to a void. A window whose page failed clears none. A final
-void stands. Browser and native shells currently run under the default
-`LoroWindowPolicy::IsolateOnly`; enabling `CountVisibleDeaths` on a host
-requires wiring clean-exit and hidden-lifetime markers so a user-ended process
-never spends an update's attempts.
+void stands. Persistent browser (`CoLocatedRustEngineCoordinator`), Electrobun
+(`electrobunNativeEngineClient.ts`), and Capacitor
+(`capacitorNativeEngineClient.ts`) shells attach positive host visibility
+markers (`createLoroHostLifetimeTracker` in
+[`loroHostLifetime.ts`](../../packages/client-sdk/src/sqlite/engine-worker/loro-lifetime/loroHostLifetime.ts))
+via `SyncInitRequest.loro_lifetime` (`SyncLoroLifetimeConfig`), enabling
+`LoroWindowPolicy::CountVisibleDeaths` whenever synchronous `localStorage` and
+page visibility (`visibilitychange` / `pagehide`) are available and failing
+closed to `LoroWindowPolicy::IsolateOnly` otherwise (while CLI runs stay
+`LoroWindowPolicy::Disabled`). Markers are written only once sync initializes
+and only while visible, removed on hide, `pagehide`, or clean exit, and cleared
+on database delete; because marker absence always means "do not count", quota
+or storage failures fail closed rather than charging a hidden death (a browser
+process killed immediately after hiding before `localStorage` flushes the
+removal to disk could leave a stale marker and count that single lifetime, which
+still requires three separate lifetime deaths before voiding). When a browser
+worker catches `EngineWasmTrappedError`, command errors return `trapped: true`
+on the response (preserving the trap error for the failing caller while
+atomically marking the worker crashed before tearing down other pending calls),
+and background sync-callback traps post an `engineTrapped` push event so the
+coordinator detaches visibility listeners without removing the positive marker
+before teardown or reload. On `SyncInit`,
+[`sync_loro_lifetime.rs`](../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_loro_lifetime.rs)
+atomically discards `document_loro_windows` rows for any foreign lifetime not
+present in `confirmed_visible_lifetimes` and returns
+`retained_loro_visible_lifetimes` for confirmed rows that still await claiming.
+On native handles, `release-native` builds inherit `panic = "abort"` (so a
+panic terminates immediately, leaving SQLite rows and the positive visibility
+marker intact), while `tearleads_native_engine_close`
+([`engine_abi.rs`](../../packages/core/crates/tearleads-native/src/engine_abi.rs))
+clears the handle's own open windows on a clean close and skips clearing when
+poisoned by an unwind in unwinding builds (where `remoteEngineTransport.ts`
+also detaches the visibility marker on poisoned-lock errors).
 
 Four residuals remain. Under `CountVisibleDeaths`, an honest update that fails
 the runtime, or ends the process while the app is visible, in three separate
@@ -183,11 +214,10 @@ claim counts at most one attempt per update, so tabs that die together in one
 browser process count one. While an update is unsettled, the device applies
 nothing served after it on that document and cannot bind attachments to it (for
 up to three visible process lifetimes under `CountVisibleDeaths`, or without a
-lifetime bound under the current default `IsolateOnly` until the host enables
-`CountVisibleDeaths` or the decoder/data changes); its own writes still push
-and settle. The live apply after a page's save opens no window, so a payload
-that kills the process there records no attempt. Founding views do not open
-read windows in the Rust engine.
+lifetime bound on hosts that fail closed to `IsolateOnly` until the decoder or
+data changes); its own writes still push and settle. The live apply after a
+page's save opens no window, so a payload that kills the process there records
+no attempt. Founding views do not open read windows in the Rust engine.
 
 ## Peer Ownership
 

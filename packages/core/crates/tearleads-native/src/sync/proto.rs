@@ -23,6 +23,8 @@ const PULL_BATCH_PATH: &str = "/documents/pulls/query";
 pub(crate) enum SyncStatusResponseShape {
     /// Response has `SyncStatus status = 1` as its sole field.
     Field1Status,
+    /// `EngineSyncService/SyncInit` (`SyncStatus status = 1; repeated string retained_loro_visible_lifetimes = 2;`).
+    SyncInit,
     /// `EngineContainerService/DeleteContainer` (`oneof outcome { ...; SyncStatus remote_sync_status = 2; }`).
     DeleteContainerOutcome,
     /// `EngineContainerService/PurgeContainer`.
@@ -40,8 +42,8 @@ pub(crate) enum SyncStatusResponseShape {
 #[must_use]
 pub(crate) fn classify_method_sync_shape(method: &str) -> SyncStatusResponseShape {
     match method {
-        "tearleads.engine.v1.EngineSyncService/SyncInit"
-        | "tearleads.engine.v1.EngineSyncService/SyncSetSession"
+        "tearleads.engine.v1.EngineSyncService/SyncInit" => SyncStatusResponseShape::SyncInit,
+        "tearleads.engine.v1.EngineSyncService/SyncSetSession"
         | "tearleads.engine.v1.EngineSyncService/SyncInstallCredentials"
         | "tearleads.engine.v1.EngineSyncService/SyncRequestCrawl"
         | "tearleads.engine.v1.EngineSyncService/SyncRefreshRootLane"
@@ -164,6 +166,16 @@ pub(crate) fn decode_rpc_payload<M: tearleads_proto::Message + Default>(
     }
 }
 
+macro_rules! strip_field1_status {
+    ($payload:expr, $resp_ty:ty) => {{
+        let mut msg = <$resp_ty>::decode($payload.as_slice()).ok()?;
+        let status = msg.status.as_mut()?;
+        let original = status.clone();
+        status.effects.clear();
+        (original, msg.encode_to_vec())
+    }};
+}
+
 macro_rules! strip_outcome_status {
     ($payload:expr, $resp_ty:ty, $variant:path) => {{
         let mut msg = <$resp_ty>::decode($payload.as_slice()).ok()?;
@@ -195,11 +207,10 @@ pub(crate) fn extract_and_strip_sync_status(
 
     let (original, stripped_payload) = match shape {
         SyncStatusResponseShape::Field1Status => {
-            let mut msg = pb::SyncStepResponse::decode(payload.as_slice()).ok()?;
-            let status = msg.status.as_mut()?;
-            let original = status.clone();
-            status.effects.clear();
-            (original, msg.encode_to_vec())
+            strip_field1_status!(payload, pb::SyncStepResponse)
+        }
+        SyncStatusResponseShape::SyncInit => {
+            strip_field1_status!(payload, pb::SyncInitResponse)
         }
         SyncStatusResponseShape::DeleteContainerOutcome => strip_outcome_status!(
             payload,

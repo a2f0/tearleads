@@ -12,7 +12,10 @@ import {
   type RemoteEngineOpenOptions,
   remoteEngineOpenParams,
 } from "@tearleads/client-sdk";
-import { deleteBrowserRustEngineDatabase } from "@tearleads/client-sdk/sqlite";
+import {
+  clearLoroLifetimeMarkers,
+  deleteBrowserRustEngineDatabase,
+} from "@tearleads/client-sdk/sqlite";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import type {
   CreateEngineClientOptions,
@@ -253,6 +256,10 @@ export async function createCapacitorNativeEngineClient(
     {
       closeChannelOnClose: true,
       deleteDatabase: () => runCapacitorEngineDelete(plugin, connectionId),
+      loroLifetime: {
+        dbName: options.dbName,
+        persistence: options.persistence,
+      },
       nativeSyncTransport: nativeSync.transport,
       runtimePeerSeed: options.runtimePeerSeed,
     },
@@ -272,6 +279,7 @@ export async function deleteCapacitorNativeEngineDatabase(
 ): Promise<void> {
   if (options.persistence === "memory") return;
   await runCapacitorEngineDelete(plugin, crypto.randomUUID(), options.dbName);
+  clearLoroLifetimeMarkers(options.dbName);
 }
 
 /**

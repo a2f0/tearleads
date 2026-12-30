@@ -6,6 +6,11 @@ import {
   DEFAULT_RUST_OPEN_TIMEOUT_MS,
 } from "./coLocatedRustCoordinatorTypes";
 import type { CoLocatedRustDedicatedWorker } from "./coLocatedRustWorkerProtocol";
+import { createMemoryStorage } from "./loro-lifetime/loroHostLifetimeIntegration.testUtils";
+import {
+  loroMarkerScopeTag,
+  VISIBLE_MARKER_PREFIX,
+} from "./loro-lifetime/loroHostLifetimeStorage";
 import { askShortLivedRustEngineWorker } from "./shortLivedRustEngineWorker";
 
 interface StubWorkerHooks {
@@ -128,26 +133,44 @@ describe("short-lived Rust engine worker", () => {
       },
     });
 
-    const locks = new TestLockManager();
-    await deleteBrowserRustEngineDatabase({
-      dbName: "unopened-delete-test",
-      locks,
-      persistence: "opfs-sahpool",
-      scopeKey: "unopened-scope",
-      workerConstructor: DeleteWorker,
-    });
-    expect(terminatedCount).toBe(1);
+    const storage = createMemoryStorage();
+    const { entries } = storage;
+    const origStorage = Reflect.get(globalThis, "localStorage");
+    Reflect.set(globalThis, "localStorage", storage);
+    try {
+      const targetKey = `${VISIBLE_MARKER_PREFIX}${loroMarkerScopeTag("unopened-delete-test")}:life-1`;
+      const otherKey = `${VISIBLE_MARKER_PREFIX}${loroMarkerScopeTag("other-db-keep")}:life-2`;
+      entries.set(targetKey, "1");
+      entries.set(otherKey, "1");
 
-    shouldError = true;
-    await expect(
-      deleteBrowserRustEngineDatabase({
+      const locks = new TestLockManager();
+      await deleteBrowserRustEngineDatabase({
         dbName: "unopened-delete-test",
         locks,
         persistence: "opfs-sahpool",
         scopeKey: "unopened-scope",
         workerConstructor: DeleteWorker,
-      }),
-    ).rejects.toThrow("worker crashed");
-    expect(terminatedCount).toBe(2);
+      });
+      expect(terminatedCount).toBe(1);
+      expect(entries.has(targetKey)).toBe(false);
+      expect(entries.has(otherKey)).toBe(true);
+
+      entries.set(targetKey, "1");
+      shouldError = true;
+      await expect(
+        deleteBrowserRustEngineDatabase({
+          dbName: "unopened-delete-test",
+          locks,
+          persistence: "opfs-sahpool",
+          scopeKey: "unopened-scope",
+          workerConstructor: DeleteWorker,
+        }),
+      ).rejects.toThrow("worker crashed");
+      expect(terminatedCount).toBe(2);
+      expect(entries.has(targetKey)).toBe(true);
+      expect(entries.has(otherKey)).toBe(true);
+    } finally {
+      Reflect.set(globalThis, "localStorage", origStorage);
+    }
   });
 });
