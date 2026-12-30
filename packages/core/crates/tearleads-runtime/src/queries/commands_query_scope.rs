@@ -2,16 +2,11 @@
 //! for `searchDocuments`, `queryCalendar`, `listCalendarSources`, and document
 //! summary queries in `tearleads-engine-wasm`.
 
-#[cfg(test)]
-use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{ContainerRecord, get_container, list_all_containers};
 use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
-
-#[cfg(test)]
-use crate::commands::{opt_bool, opt_str};
 
 #[inline(never)]
 pub(crate) fn sql_str(row: &SqlRow, key: &str) -> Option<String> {
@@ -108,52 +103,6 @@ pub(crate) fn count_unhydrated_documents<S: StoragePort + ?Sized>(
     Ok(total)
 }
 
-#[cfg(test)]
-pub(crate) fn parse_opt_str_list(
-    params: &Value,
-    field: &str,
-) -> Result<Option<Vec<String>>, (&'static str, String)> {
-    let Some(raw) = params.get(field) else {
-        return Ok(None);
-    };
-    if raw.is_null() {
-        return Ok(None);
-    }
-    let Some(arr) = raw.as_array() else {
-        return Err((
-            "invalid_params",
-            format!("optional field '{field}' must be an array of strings"),
-        ));
-    };
-    let mut out = Vec::with_capacity(arr.len());
-    for entry in arr {
-        let Some(s) = entry.as_str().filter(|v| !v.is_empty()) else {
-            return Err((
-                "invalid_params",
-                format!("every entry in '{field}' must be a non-empty string"),
-            ));
-        };
-        out.push(s.to_owned());
-    }
-    Ok(Some(out))
-}
-
-#[cfg(test)]
-pub(crate) fn opt_offset(params: &Value) -> Result<usize, (&'static str, String)> {
-    match params.get("offset") {
-        None | Some(Value::Null) => Ok(0),
-        Some(raw) => raw
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok())
-            .ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "optional field 'offset' must be a non-negative integer".to_owned(),
-                )
-            }),
-    }
-}
-
 /// Shared visibility scope filter for `searchDocuments`, `queryCalendar`, and
 /// `listCalendarSources`.
 pub(crate) struct ScopeFilter {
@@ -175,77 +124,6 @@ pub(crate) struct ParsedScopeParams<'a> {
     pub(crate) trash_ids_list: Option<Vec<String>>,
     pub(crate) org_id: Option<&'a str>,
     pub(crate) visible_slots: Option<Vec<String>>,
-}
-
-#[cfg(test)]
-fn opt_scope_bool(
-    scope_obj: Option<&Value>,
-    params: &Value,
-    field: &str,
-    default: bool,
-) -> Result<bool, (&'static str, String)> {
-    match scope_obj.and_then(|s| s.get(field)) {
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(Value::Null) | None => opt_bool(params, field, default),
-        Some(_) => Err(("invalid_params", format!("scope.{field} must be a boolean"))),
-    }
-}
-
-#[inline(never)]
-#[cfg(test)]
-pub(crate) fn parse_scope_params(
-    params: &Value,
-) -> Result<ParsedScopeParams<'_>, (&'static str, String)> {
-    let scope_obj = match params.get("scope") {
-        None | Some(Value::Null) => None,
-        Some(v) if v.is_object() => Some(v),
-        Some(v) if v.is_string() => None,
-        Some(_) => {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "optional field 'scope' must be a string or JSON object",
-            ));
-        }
-    };
-    let scope_kind = match scope_obj {
-        Some(s) => opt_str(s, "kind")?,
-        None => opt_str(params, "scope")?,
-    };
-    let folder_cid = match scope_obj {
-        Some(s) => match opt_str(s, "containerId")? {
-            Some(v) => Some(v),
-            None => opt_str(params, "containerId")?,
-        },
-        None => opt_str(params, "containerId")?,
-    };
-    let include_subfolders = opt_scope_bool(scope_obj, params, "includeSubfolders", true)?;
-    let include_trash = opt_scope_bool(scope_obj, params, "includeTrash", false)?;
-    let trash_ids_list = match scope_obj {
-        Some(s) => match parse_opt_str_list(s, "trashContainerIds")? {
-            Some(v) => Some(v),
-            None => parse_opt_str_list(params, "trashContainerIds")?,
-        },
-        None => parse_opt_str_list(params, "trashContainerIds")?,
-    };
-    let org_id = match scope_obj {
-        Some(s) => match opt_str(s, "organizationId")? {
-            Some(v) => Some(v),
-            None => {
-                opt_str(params, "organizationId")?.or(opt_str(params, "currentOrganizationId")?)
-            }
-        },
-        None => opt_str(params, "organizationId")?.or(opt_str(params, "currentOrganizationId")?),
-    };
-    let visible_slots = parse_opt_str_list(params, "visibleSystemSlots")?;
-    Ok(ParsedScopeParams {
-        scope_kind,
-        folder_cid,
-        include_subfolders,
-        include_trash,
-        trash_ids_list,
-        org_id,
-        visible_slots,
-    })
 }
 
 impl ScopeFilter {

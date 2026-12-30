@@ -8,8 +8,6 @@ use loro::LoroDoc;
 use serde_json::{Map, Value, json};
 use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
-#[cfg(test)]
-use tearleads_client::repos::documents::list_document_projections_in_container;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
 };
@@ -478,18 +476,4 @@ pub(crate) fn read_document_core<H: EngineHostCallbacks>(
         attachments: tearleads_engine::crdt::document_shape::list_document_attachments(doc),
         version_vector: tearleads_engine::crdt::encode_version_vector(doc),
     })
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let container_id = req_str(params, "containerId")?;
-    let mut storage = HostStoragePort::new(host);
-    let docs = list_document_projections_in_container(&mut storage, container_id)
-        .map_err(crate::cmd_errors::repo_err)?;
-    let items =
-        crate::queries::commands_queries::encode_rich_document_summaries(&mut storage, &docs)?;
-    Ok(json!({ "documents": items }))
 }

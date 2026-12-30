@@ -16,7 +16,7 @@ use tearleads_client::repos::incidents::{
     SecurityIncidentRecord, SecurityIncidentWrite, append_security_incident,
 };
 #[cfg(test)]
-use tearleads_client::repos::intents::{LocalIntentHold, list_local_sync_notices};
+use tearleads_client::repos::intents::list_local_sync_notices;
 use tearleads_client::repos::intents::{
     LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, list_all_local_intents,
     list_local_intents_by_lane_status_bounded,
@@ -177,38 +177,6 @@ pub(crate) fn list_local_intents_core<H: EngineHostCallbacks>(
             "specify both 'lane' and 'status', or neither",
         )),
     }
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_list_local_intents<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let rows = list_local_intents_core(
-        host,
-        opt_str(params, "lane")?,
-        opt_str(params, "status")?,
-        opt_limit(params, "limit", 200, 1000)?,
-    )?;
-    let items: Vec<Value> = rows
-        .into_iter()
-        .map(|r| {
-            let (hold_kind, hold_since) = match r.hold {
-                LocalIntentHold::None => (None, None),
-                LocalIntentHold::Held { kind, since } => (Some(kind), Some(since)),
-            };
-            json!({
-                "id": r.id, "lane": r.lane.as_str(), "intentType": r.intent_type,
-                "subjectId": r.subject_id, "localId": r.local_id,
-                "targetContainerId": r.target_container_id,
-                "sourceContainerId": r.source_container_id,
-                "syncStatus": r.sync_status.as_str(), "holdKind": hold_kind,
-                "holdSince": hold_since, "failureCode": r.failure_code,
-                "lastError": r.last_error, "createdAt": r.created_at, "updatedAt": r.updated_at,
-            })
-        })
-        .collect();
-    Ok(json!({ "intents": items }))
 }
 
 #[cfg(test)]

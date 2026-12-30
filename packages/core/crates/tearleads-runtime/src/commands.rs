@@ -5,8 +5,6 @@ use serde_json::{Value, json};
 #[cfg(test)]
 use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 use tearleads_client::schema::{ensure_full_database_schema, run_local_repairs};
-#[cfg(test)]
-use tearleads_engine::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 
 pub(crate) use crate::commands_params::req_str;
 #[cfg(test)]
@@ -15,60 +13,31 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 #[cfg(test)]
 use crate::{
-    backup::commands_backup::{
-        cmd_delete_blob, cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup,
-        cmd_write_blob,
-    },
-    backup::commands_backup_stream::{
-        cmd_abort_backup_session, cmd_append_backup_restore_chunk, cmd_begin_backup_export,
-        cmd_begin_backup_restore, cmd_finish_backup_export, cmd_finish_backup_restore,
-        cmd_read_backup_export_chunk,
-    },
-    blobs::commands_blob_info::cmd_list_blob_info,
-    blobs::commands_thumbnails::{
-        cmd_clear_blob_thumbnails, cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail,
-        cmd_list_blobs_needing_thumbnails, cmd_record_blob_thumbnail,
-    },
+    backup::commands_backup::{cmd_read_blob, cmd_write_blob},
     commands_bootstrap::{
-        cmd_bootstrap_local_root_container, cmd_get_bound_user_id,
-        cmd_get_database_characteristics, cmd_set_identity_account_binding,
+        cmd_bootstrap_local_root_container, cmd_get_bound_user_id, cmd_set_identity_account_binding,
     },
-    commands_slices::{cmd_get_slice_snapshot, cmd_list_slice_revisions, dirty_slices_for_command},
+    commands_slices::{cmd_list_slice_revisions, dirty_slices_for_command},
     containers::commands_container_mutations::dispatch_mutation_or_seed_method,
     containers::commands_containers::{
         cmd_get_container, cmd_list_containers, cmd_upsert_container,
     },
     containers::commands_held_places::cmd_confirm_held_place,
-    documents::commands_doc_lifecycle::{
-        cmd_delete_document, cmd_list_document_container_links, cmd_list_document_history,
-    },
-    documents::commands_documents::{cmd_list_documents, cmd_read_document, cmd_save_document},
-    documents::commands_projection::{
-        cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
-        cmd_list_recovery_folders, cmd_set_container_primary_document,
-    },
+    documents::commands_doc_lifecycle::{cmd_delete_document, cmd_list_document_history},
+    documents::commands_documents::{cmd_read_document, cmd_save_document},
+    documents::commands_projection::cmd_set_container_primary_document,
     documents::commands_sessions::{
-        cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
-        cmd_open_document_session, cmd_run_index_backfill_batch,
+        cmd_apply_document_session_edit, cmd_close_document_session, cmd_open_document_session,
     },
     org::commands_org::{
-        cmd_get_device_enrollment, cmd_list_local_intents, cmd_list_local_sync_notices,
-        cmd_list_org_sync_pauses, cmd_list_security_incidents, cmd_record_security_incident,
-        cmd_set_org_sync_pause,
+        cmd_get_device_enrollment, cmd_list_local_sync_notices, cmd_list_org_sync_pauses,
+        cmd_list_security_incidents, cmd_record_security_incident, cmd_set_org_sync_pause,
     },
-    org::commands_org_read_model::cmd_get_org_read_model,
     org::commands_remote_org_local::{
         cmd_abandon_policy_journal, cmd_discard_unreadable_policy_journal,
         cmd_get_policy_journal_status, cmd_measure_org_device_data_usage,
     },
-    queries::commands_calendar_queries::{cmd_list_calendar_sources, cmd_query_calendar},
-    queries::commands_contacts::{cmd_list_contact_identity_candidates, cmd_list_contacts},
-    queries::commands_pending_writes::json::{
-        cmd_dismiss_local_sync_notice, cmd_list_pending_writes,
-    },
-    queries::commands_queries::{
-        cmd_list_all_documents, cmd_load_document_summary, cmd_search_documents,
-    },
+    queries::commands_pending_writes::json::cmd_list_pending_writes,
     remote::commands_remote::{
         cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
     },
@@ -144,12 +113,6 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Option<Result<Value, (&'static str, String)>> {
     let outcome = match method {
-        "version" => Ok(json!({
-            "version": tearleads_core::CORE_VERSION,
-            "schemaVersion": LOCAL_SCHEMA_LATEST_VERSION,
-            "tableCount": all_tables().len(),
-            "registeredKinds": ALL_REGISTERED_DOCUMENT_KINDS,
-        })),
         "installBlobKey" => cmd_install_blob_key(state, params),
         "clearSession" => Ok(cmd_clear_session(host, state)),
         "migrateSchema" => {
@@ -162,48 +125,21 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
                 }))
             }
         }
-        "getDatabaseCharacteristics" => cmd_get_database_characteristics(host),
-        "getBlobThumbnail" => cmd_get_blob_thumbnail(host, params),
-        "recordBlobThumbnail" => cmd_record_blob_thumbnail(host, params),
-        "deleteBlobThumbnail" => cmd_delete_blob_thumbnail(host, params),
-        "clearBlobThumbnails" => cmd_clear_blob_thumbnails(host),
-        "listBlobsNeedingThumbnails" => cmd_list_blobs_needing_thumbnails(host, params),
-        "listBlobInfo" => cmd_list_blob_info(host, params),
         "listSliceRevisions" => Ok(cmd_list_slice_revisions(state)),
         "writeBlob" => cmd_write_blob(host, state, params),
         "readBlob" => cmd_read_blob(host, state, params),
-        "deleteBlob" => cmd_delete_blob(host, state, params),
-        "exportBackup" => cmd_export_backup(host, state, params),
-        "inspectBackup" => cmd_inspect_backup(params),
-        "restoreBackup" => cmd_restore_backup(host, state, params),
-        "beginBackupExport" => cmd_begin_backup_export(host, state, params),
-        "readBackupExportChunk" => cmd_read_backup_export_chunk(host, state, params),
-        "finishBackupExport" => cmd_finish_backup_export(host, state, params),
-        "beginBackupRestore" => cmd_begin_backup_restore(host, state, params),
-        "appendBackupRestoreChunk" => cmd_append_backup_restore_chunk(host, state, params),
-        "finishBackupRestore" => cmd_finish_backup_restore(host, state, params),
-        "abortBackupSession" => cmd_abort_backup_session(host, state, params),
         "bootstrapLocalRootContainer" => cmd_bootstrap_local_root_container(host, params),
         "getContainer" => cmd_get_container(host, state, params),
         "listContainers" => cmd_list_containers(host, state, params),
         "upsertContainer" => cmd_upsert_container(host, params),
         "setContainerPrimaryDocument" => cmd_set_container_primary_document(host, state, params),
-        "listRecoveryFolders" => cmd_list_recovery_folders(host, params),
-        "discardRecoveryFolder" => cmd_discard_recovery_folder(host, params),
         "saveDocument" => cmd_save_document(host, state, params),
         "readDocument" => cmd_read_document(host, params),
         "deleteDocument" => cmd_delete_document(host, state, params),
-        "listDocuments" => cmd_list_documents(host, params),
-        "listDocumentContainerLinks" => cmd_list_document_container_links(host, params),
         "listDocumentHistory" => cmd_list_document_history(host, params),
-        "runIndexBackfillBatch" => cmd_run_index_backfill_batch(host, state, params),
-        "inspectDocumentBlame" => cmd_inspect_document_blame(host, state, params),
         "openDocumentSession" => cmd_open_document_session(host, state, params),
         "applyDocumentSessionEdit" => cmd_apply_document_session_edit(host, state, params),
         "closeDocumentSession" => cmd_close_document_session(host, state, params),
-        "searchDocuments" => cmd_search_documents(host, state, params),
-        "inspectDocumentHistory" => cmd_inspect_document_history(host, state, params),
-        "listPendingDownloads" => cmd_list_pending_downloads(host),
         "listDownloadHistory" => Ok(cmd_list_download_history(state)),
         "clearDownloadHistory" => Ok(cmd_clear_download_history(state)),
         "listOrgSyncPauses" => cmd_list_org_sync_pauses(host),
@@ -229,20 +165,11 @@ fn dispatch_host_param_method<H: EngineHostCallbacks>(
     let handler: HostParamHandler<H> = match method {
         "getBoundUserId" => cmd_get_bound_user_id,
         "setIdentityAccountBinding" => cmd_set_identity_account_binding,
-        "listAllDocuments" => cmd_list_all_documents,
-        "loadDocumentSummary" => cmd_load_document_summary,
-        "queryCalendar" => cmd_query_calendar,
-        "listCalendarSources" => cmd_list_calendar_sources,
-        "listContacts" => cmd_list_contacts,
-        "listContactIdentityCandidates" => cmd_list_contact_identity_candidates,
         "listPendingWrites" => cmd_list_pending_writes,
-        "dismissLocalSyncNotice" => cmd_dismiss_local_sync_notice,
-        "getOrgReadModel" => cmd_get_org_read_model,
         "measureOrgDeviceDataUsage" => cmd_measure_org_device_data_usage,
         "getPolicyJournalStatus" => cmd_get_policy_journal_status,
         "abandonPolicyJournal" => cmd_abandon_policy_journal,
         "discardUnreadablePolicyJournal" => cmd_discard_unreadable_policy_journal,
-        "listLocalIntents" => cmd_list_local_intents,
         "listSecurityIncidents" => cmd_list_security_incidents,
         "recordSecurityIncident" => cmd_record_security_incident,
         "getDeviceEnrollment" => cmd_get_device_enrollment,
@@ -263,7 +190,6 @@ fn dispatch_method<H: EngineHostCallbacks>(
     }
     match method {
         "clearRemoteSyncState" => cmd_clear_remote_sync_state(host, state, params),
-        "getSliceSnapshot" => cmd_get_slice_snapshot(host, state, params),
         other => dispatch_sync_or_remote_method(host, state, other, params),
     }
 }
@@ -341,11 +267,6 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
             .get("localId")
             .and_then(Value::as_str)
             .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
-        "restoreBackup" | "finishBackupRestore" => {
-            let had_open = !state.editing_sessions.is_empty();
-            state.note_restore(host);
-            had_open
-        }
         "clearRemoteSyncState" | "seedLocalContinuity" | "seedLocalSyncRefusals" => {
             let had_open = !state.editing_sessions.is_empty();
             state.editing_sessions.clear();
@@ -355,7 +276,6 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
         | "purgeContainer"
         | "emptyTrash"
         | "purgeDocument"
-        | "discardRecoveryFolder"
         | "syncStep"
         | "syncDeliverHttpResponse"
         | "syncOnWsFrame"

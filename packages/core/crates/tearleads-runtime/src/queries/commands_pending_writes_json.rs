@@ -1,10 +1,10 @@
 //! The write queue as JSON, for the tests that call commands by name.
 
 use serde_json::{Value, json};
-use tearleads_client::repos::intents::{LocalIntentHold, delete_local_sync_notice};
+use tearleads_client::repos::intents::LocalIntentHold;
 
-use crate::commands::{opt_limit, req_str};
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::commands::opt_limit;
+use crate::host_bridge::EngineHostCallbacks;
 use crate::queries::commands_pending_writes::list_pending_writes_core;
 
 /// Lists identity-wide pending local writes: queued Loro document updates,
@@ -96,15 +96,4 @@ pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
         ),
         "heldPlaces": crate::containers::commands_held_places::held_places_json(res.held_places),
     }))
-}
-
-/// Deletes/dismisses a local sync notice by id.
-pub(crate) fn cmd_dismiss_local_sync_notice<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let id = req_str(params, "id")?;
-    let dismissed = delete_local_sync_notice(&mut HostStoragePort::new(host), id)
-        .map_err(crate::cmd_errors::repo_err)?;
-    Ok(json!({ "id": id, "dismissed": dismissed }))
 }
