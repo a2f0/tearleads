@@ -263,7 +263,7 @@ restate the table locally with `unsafe_code = "deny"`:
   [tearleads_native.h](../../packages/core/include/tearleads_native.h) by
   [generateNativeAbi.ts](../../packages/core/scripts/generateNativeAbi.ts)
   (enforced in CI via `lint:native-abi:fresh`). See
-  [Rust core architecture](rust-architecture.md) for the full 16-crate map.
+  [Rust core architecture](rust-architecture.md) for the workspace crate map.
 - **Schema governance & OSS isolation**: `buf lint` enforces Protobuf style;
   [checkProtoGenerated.sh](../../packages/core/scripts/checkProtoGenerated.sh)
   and

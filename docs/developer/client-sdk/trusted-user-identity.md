@@ -317,8 +317,8 @@ JSON.stringify([
 ```
 
 Public keys use canonical base64. JSON tuple order is fixed. The token carries
-the canonical API base URL with its base path; the engine hashes and compares
-under its origin ([open: `createLink`](../audits/sign-in-workflows.md#proposed-order)).
+the canonical API base URL with its base path; both the engine and
+`userIdentities.createLink` hash and compare under its canonical origin.
 The web destination is only a launch location: verification uses the configured
 API and never switches servers. Algorithm changes require a new link format.
 

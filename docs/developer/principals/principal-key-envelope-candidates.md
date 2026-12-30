@@ -3,8 +3,7 @@
 [Paged principal recovery](./principal-history-recovery.md) stores the current
 encrypted [member envelopes](../../glossary/keys.md#member-envelope) with the
 policy. This page records the retired local candidate-lookup design whose
-uncalled Rust helpers were removed (see [functions that nothing
-calls](../audits/engine-uncalled-functions.md#settled-and-removed)).
+uncalled Rust helpers were removed.
 
 ## Current engine behavior
 

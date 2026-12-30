@@ -34,7 +34,6 @@ starts without any.
 
 The legacy `principal_key_envelope_archive` table is retained in the schema for
 database compatibility and cleared on Rebuild Sync State / organization recovery,
-but its write and lookup helpers were removed; `principal_history_stages` is
-only written when an explicit `stage_id` is passed (current production callers
-pass `None`). See [functions that nothing
-calls](../audits/engine-uncalled-functions.md#settled-and-removed).
+but its unused write and lookup helpers were removed; `principal_history_stages`
+is only written when an explicit `stage_id` is passed (current production callers
+pass `None`).
