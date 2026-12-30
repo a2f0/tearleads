@@ -21,7 +21,7 @@ fn sorted_unique_lines<'a>(lines: &[&'a str]) -> Vec<(&'a str, usize)> {
         .enumerate()
         .map(|(idx, &line)| (line, idx))
         .collect();
-    pairs.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    tearleads_core::canonical::sort_stable_by(&mut pairs, |a, b| a.0.cmp(b.0));
     let mut unique = Vec::with_capacity(pairs.len());
     let mut i = 0;
     while i < pairs.len() {

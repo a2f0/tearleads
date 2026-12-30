@@ -5,17 +5,18 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
-use tearleads_core::keying::device::state::UserDeviceState;
-use tearleads_core::keying::document::document_content_key_bundle_hash;
 use tearleads_core::keying::enums::ManagedPrincipalKind;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, DocumentContentKeyBundleLeaf, PrincipalPolicyHeadLeaf,
     RootIdentityPopLeaf, TransparencyLeaf, TransparencyLeafKind, TransparencyManifestObjectKind,
     UnsignedRootIdentityPop, UserDeviceStateHeadLeaf, VerifiedEnvelopeLeafIndex,
 };
 
+pub(super) use super::extract_containers::{
+    compute_access_event_hash_from_value, compute_signed_bundle_hash,
+    compute_user_device_state_hash_from_value,
+};
 use super::extract_containers::{
     extract_container_create_with_metadata, extract_container_delete, extract_container_kek_log,
     extract_container_mutation, extract_container_writer_projections,
@@ -28,7 +29,7 @@ use super::extract_documents::{
 use super::route::{TransparencyRouteKind, path_segment};
 pub(super) use super::types::CompactLeafObligation;
 use super::types::TransparencyLogScope;
-use crate::sync::{SyncError, artifact_from_json, hex_lower};
+use crate::sync::{SyncError, hex_lower};
 
 /// Extracted transparency proof obligations for one HTTP response.
 #[derive(Debug, Default)]
@@ -59,6 +60,7 @@ impl ExtractedObligation {
             && self.required_scopes.is_empty()
     }
 
+    #[inline(never)]
     pub(super) fn push_leaf(&mut self, leaf: TransparencyLeaf) -> Result<String, SyncError> {
         let digest = leaf.leaf_hash().map_err(proof_refusal)?;
         let hex = hex_lower(&digest);
@@ -69,6 +71,7 @@ impl ExtractedObligation {
         Ok(hex)
     }
 
+    #[inline(never)]
     pub(super) fn push_compact(&mut self, obl: CompactLeafObligation) {
         self.requires_envelope = true;
         if !self.compact_obligations.contains(&obl) {
@@ -76,6 +79,7 @@ impl ExtractedObligation {
         }
     }
 
+    #[inline(never)]
     pub(super) fn push_dek_attribution(
         &mut self,
         document_id: String,
@@ -89,10 +93,12 @@ impl ExtractedObligation {
     }
 }
 
+#[inline(never)]
 pub(super) fn proof_refusal(refusal: KeyingRefusal) -> SyncError {
     SyncError::TransparencyProofRefused(Box::new(refusal))
 }
 
+#[inline(never)]
 pub(super) fn shape_refusal(msg: &str) -> SyncError {
     proof_refusal(KeyingRefusal::verification(
         KeyingVerificationCode::InvalidShape,
@@ -100,57 +106,34 @@ pub(super) fn shape_refusal(msg: &str) -> SyncError {
     ))
 }
 
+#[inline(never)]
+fn missing_field_refusal(kind: &str, key: &str) -> SyncError {
+    shape_refusal(&format!("transparency leaf missing {kind} '{key}'"))
+}
+
+#[inline(never)]
 pub(super) fn req_str<'a>(obj: &'a Value, key: &str) -> Result<&'a str, SyncError> {
     obj.get(key)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| shape_refusal(&format!("transparency leaf missing string '{key}'")))
+        .ok_or_else(|| missing_field_refusal("string", key))
 }
 
+#[inline(never)]
 pub(super) fn opt_str<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
     obj.get(key)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
 }
 
+#[inline(never)]
 pub(super) fn req_u64(obj: &Value, key: &str) -> Result<u64, SyncError> {
     obj.get(key)
         .and_then(Value::as_u64)
-        .ok_or_else(|| shape_refusal(&format!("transparency leaf missing u64 '{key}'")))
+        .ok_or_else(|| missing_field_refusal("u64", key))
 }
 
-pub(super) fn compute_signed_bundle_hash(signed_bundle: &Value) -> Result<String, SyncError> {
-    let art = artifact_from_json(signed_bundle)?;
-    let digest = read_artifact(Some(&art), "signedBundle", document_content_key_bundle_hash)
-        .map_err(|err| shape_refusal(&err.to_string()))?
-        .map_err(proof_refusal)?;
-    Ok(hex_lower(&digest))
-}
-
-pub(super) fn compute_user_device_state_hash_from_value(
-    state: &Value,
-) -> Result<String, SyncError> {
-    let art = artifact_from_json(state)?;
-    let digest = read_artifact(Some(&art), "userDeviceState", |val| {
-        let (normalized, _) = UserDeviceState::normalize_signed(val)?;
-        normalized.hash()
-    })
-    .map_err(|err| shape_refusal(&err.to_string()))?
-    .map_err(proof_refusal)?;
-    Ok(hex_lower(&digest))
-}
-
-pub(super) fn compute_access_event_hash_from_value(event: &Value) -> Result<String, SyncError> {
-    let art = artifact_from_json(event)?;
-    let digest = read_artifact(Some(&art), "accessEvent", |val| {
-        let ev = AccessEvent::normalize(val)?;
-        access_event_hash(&ev)
-    })
-    .map_err(|err| shape_refusal(&err.to_string()))?
-    .map_err(proof_refusal)?;
-    Ok(hex_lower(&digest))
-}
-
+#[inline(never)]
 pub(super) fn resolve_prev_hash(
     expected_kind: TransparencyLeafKind,
     explicit: Option<&str>,
@@ -179,6 +162,7 @@ pub(super) fn resolve_prev_hash(
     }
 }
 
+#[inline(never)]
 pub(super) fn push_root_identity_pop_leaf(
     out: &mut ExtractedObligation,
     pop: &Value,
@@ -202,6 +186,7 @@ pub(super) fn push_root_identity_pop_leaf(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn push_device_state_leaf_from_state(
     out: &mut ExtractedObligation,
     state: &Value,
@@ -232,6 +217,7 @@ pub(super) fn push_principal_policy_leaf(
     push_principal_policy_leaf_with_prev(out, org_id, head_or_state, None, leaf_index)
 }
 
+#[inline(never)]
 pub(super) fn push_principal_policy_leaf_with_prev(
     out: &mut ExtractedObligation,
     org_id: &str,
@@ -271,6 +257,7 @@ pub(super) fn push_principal_policy_leaf_with_prev(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn push_policy_evidence_leaves(
     out: &mut ExtractedObligation,
     org_id: &str,
@@ -322,6 +309,7 @@ pub(super) fn push_policy_evidence_leaves(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn push_manifest_bundle_leaf(
     out: &mut ExtractedObligation,
     bundle: &Value,
@@ -368,6 +356,7 @@ pub(super) fn push_manifest_bundle_leaf(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn push_dek_bundle_leaf(
     out: &mut ExtractedObligation,
     signed_bundle: &Value,

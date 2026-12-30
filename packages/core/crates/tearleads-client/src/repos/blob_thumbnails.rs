@@ -4,9 +4,8 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{
-    RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, req_i64, req_text,
-};
+use super::row_reader::RowReader;
+use super::{RepoError, exec_sql, opt_i64_bind, opt_text_bind, req_i64, req_text};
 
 const TABLE: &str = "blob_thumbnails";
 
@@ -238,14 +237,26 @@ pub fn get_blob_thumbnail<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
-    Ok(Some(BlobThumbnailRecord {
-        storage_key: req_text(row, TABLE, "storage_key")?,
-        status: BlobThumbnailStatus::parse(&req_text(row, TABLE, "status")?)?,
-        mime_type: opt_text(row, TABLE, "mime_type")?,
-        renderer_version: req_u32(row, "renderer_version")?,
-        attempt_count: req_u32(row, "attempt_count")?,
-        next_retry_at_ms: opt_i64(row, TABLE, "next_retry_at_ms")?,
-    }))
+    let mut r = RowReader::new(row, TABLE);
+    let storage_key = r.req_text("storage_key");
+    let status_text = r.req_text("status");
+    let status = r.take_or(
+        || BlobThumbnailStatus::parse(&status_text),
+        BlobThumbnailStatus::Ready,
+    );
+    let mime_type = r.opt_text("mime_type");
+    let renderer_version = r.take_or(|| req_u32(row, "renderer_version"), 0);
+    let attempt_count = r.take_or(|| req_u32(row, "attempt_count"), 0);
+    let next_retry_at_ms = r.opt_i64("next_retry_at_ms");
+    r.finish(BlobThumbnailRecord {
+        storage_key,
+        status,
+        mime_type,
+        renderer_version,
+        attempt_count,
+        next_retry_at_ms,
+    })
+    .map(Some)
 }
 
 /// Marks a `ready` row non-ready (`retryable`, immediately due) before its

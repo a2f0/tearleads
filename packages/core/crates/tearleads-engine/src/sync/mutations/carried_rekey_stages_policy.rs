@@ -160,12 +160,9 @@ pub fn collect_missing_carried_entries(
     (entries.len() == missing_set.len()).then_some(entries)
 }
 
-/// Extracts deduplicated cited group `principalHeads` and `userIds` from
-/// staged container mutation requests so outer refresh loops can refresh
-/// advanced policies or user key epochs when container heads did not move.
-#[must_use]
-pub fn extract_stage_stale_citations<'a>(
-    requests: impl IntoIterator<Item = &'a Value>,
+#[inline(never)]
+fn extract_stage_stale_citations_dyn(
+    requests: &mut dyn Iterator<Item = &Value>,
 ) -> (Vec<Value>, Vec<String>) {
     let mut seen_groups = StringSet::new();
     let mut seen_users = StringSet::new();
@@ -205,15 +202,21 @@ pub fn extract_stage_stale_citations<'a>(
     (principal_heads, user_ids)
 }
 
-/// Returns `true` if at least one container in `stale_ids` has a refreshed leaf
-/// `manifestHash` different from the `previousManifestHash` it was signed
-/// against (or lacks manifest state metadata). Returns `false` when every stale
-/// container's own manifest head is unchanged, meaning staleness came from an
-/// advanced cited group policy or user key epoch.
+/// Extracts deduplicated cited group `principalHeads` and `userIds` from
+/// staged container mutation requests so outer refresh loops can refresh
+/// advanced policies or user key epochs when container heads did not move.
 #[must_use]
-pub fn any_stale_manifest_head_changed<'a>(
+pub fn extract_stage_stale_citations<'a>(
+    requests: impl IntoIterator<Item = &'a Value>,
+) -> (Vec<Value>, Vec<String>) {
+    let mut iter = requests.into_iter();
+    extract_stage_stale_citations_dyn(&mut iter)
+}
+
+#[inline(never)]
+fn any_stale_manifest_head_changed_dyn<'a>(
     stale_ids: &[String],
-    prev_request: impl Fn(&str) -> Option<&'a Value>,
+    prev_request: &dyn Fn(&str) -> Option<&'a Value>,
     refreshed: &BTreeMap<String, Value>,
 ) -> bool {
     for cid in stale_ids {
@@ -233,6 +236,20 @@ pub fn any_stale_manifest_head_changed<'a>(
         }
     }
     false
+}
+
+/// Returns `true` if at least one container in `stale_ids` has a refreshed leaf
+/// `manifestHash` different from the `previousManifestHash` it was signed
+/// against (or lacks manifest state metadata). Returns `false` when every stale
+/// container's own manifest head is unchanged, meaning staleness came from an
+/// advanced cited group policy or user key epoch.
+#[must_use]
+pub fn any_stale_manifest_head_changed<'a>(
+    stale_ids: &[String],
+    prev_request: impl Fn(&str) -> Option<&'a Value>,
+    refreshed: &BTreeMap<String, Value>,
+) -> bool {
+    any_stale_manifest_head_changed_dyn(stale_ids, &prev_request, refreshed)
 }
 
 /// Builds a retryable `409 carried_rekey_stage_stale` conflict error carrying

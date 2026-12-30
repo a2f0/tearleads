@@ -105,20 +105,24 @@ fn parse_leaf_value(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf>
     Ok(leaf)
 }
 
+#[inline(never)]
+fn unsupported_enum_error(label: &str, key: &str) -> KeyingRefusal {
+    KeyingRefusal::verification(
+        KeyingVerificationCode::InvalidDomain,
+        format!("{label}.{key} is unsupported"),
+    )
+}
+
 fn read_enum<T>(
     record: &CanonicalObject<'_>,
     key: &str,
     label: &str,
     parse: fn(&str) -> Option<T>,
 ) -> KeyingResult<T> {
-    parse(read_str_field(record, key)).ok_or_else(|| {
-        KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidDomain,
-            format!("{label}.{key} is unsupported"),
-        )
-    })
+    parse(read_str_field(record, key)).ok_or_else(|| unsupported_enum_error(label, key))
 }
 
+#[inline(never)]
 fn begin_leaf<'a>(
     value: &'a CanonicalJson<'a>,
     extra_keys: &[&str],
@@ -132,6 +136,7 @@ fn begin_leaf<'a>(
     Ok(record)
 }
 
+#[inline(never)]
 fn parse_root_identity_pop(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
     let label = "root_identity_pop transparency leaf";
     let r = begin_leaf(
@@ -160,6 +165,7 @@ fn parse_root_identity_pop(value: &CanonicalJson<'_>) -> KeyingResult<Transparen
     }))
 }
 
+#[inline(never)]
 fn parse_user_device_state_head(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
     let label = "user_device_state_head transparency leaf";
     let r = begin_leaf(
@@ -185,6 +191,7 @@ fn parse_user_device_state_head(value: &CanonicalJson<'_>) -> KeyingResult<Trans
     ))
 }
 
+#[inline(never)]
 fn parse_principal_policy_head(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
     let label = "principal_policy_head transparency leaf";
     let r = begin_leaf(
@@ -214,6 +221,7 @@ fn parse_principal_policy_head(value: &CanonicalJson<'_>) -> KeyingResult<Transp
     ))
 }
 
+#[inline(never)]
 fn parse_access_manifest_head(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
     let label = "access_manifest_head transparency leaf";
     let r = begin_leaf(
@@ -244,6 +252,7 @@ fn parse_access_manifest_head(value: &CanonicalJson<'_>) -> KeyingResult<Transpa
     ))
 }
 
+#[inline(never)]
 fn parse_document_content_key_bundle(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
     let label = "document_content_key_bundle transparency leaf";
     let r = begin_leaf(
@@ -271,6 +280,7 @@ fn parse_document_content_key_bundle(value: &CanonicalJson<'_>) -> KeyingResult<
     ))
 }
 
+#[inline(never)]
 fn parse_attachment_binding_event(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
     let label = "attachment_binding_event transparency leaf";
     let r = begin_leaf(
@@ -310,6 +320,7 @@ fn parse_attachment_binding_event(value: &CanonicalJson<'_>) -> KeyingResult<Tra
     ))
 }
 
+#[inline(never)]
 fn parse_purge_proof(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
     let label = "purge_proof transparency leaf";
     let r = begin_leaf(
@@ -338,6 +349,7 @@ fn parse_purge_proof(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf
     }))
 }
 
+#[inline(never)]
 fn parse_document_content_head(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
     let label = "document_content_head transparency leaf";
     let r = begin_leaf(

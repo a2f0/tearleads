@@ -15,7 +15,9 @@ pub use super::envelope_consistency::{
     verify_bridge_consistency, verify_checkpoint_pair_consistency,
 };
 use super::envelope_parse::{LogProofBundle, TransparencyProofEnvelope};
-use super::envelope_routing::{check_duplicate_bundle_equivocation, collect_envelope_routing};
+use super::envelope_routing::{
+    check_duplicate_bundle_equivocation, collect_envelope_routing, dup_notes_for,
+};
 pub use super::envelope_types::{
     CheckpointSlot, ConflictingCheckpointRef, ExpectedLogPinAnchor, TransparencyPinAnchor,
     TransparencyProofError, TransparencyProofFailureKind, TransparencyVerificationPolicy,
@@ -31,6 +33,7 @@ use super::manifest::{TransparencyTrustManifest, TrustedTransparencyLog};
 use super::verify::rfc6962_verify_inclusion;
 use super::witness::verify_witness_quorum;
 use super::{Checkpoint, Digest, InclusionProof, MAX_CONSISTENCY_PROOF_LEN};
+use crate::canonical::StringMap;
 use crate::encode_lower_hex;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
 
@@ -38,7 +41,7 @@ fn verify_required_inclusions(
     trusted_log: &TrustedTransparencyLog,
     current_note: &C2spCheckpointNote,
     witnessed_note: &C2spCheckpointNote,
-    inclusions: &BTreeMap<&str, (u64, Vec<Digest>)>,
+    inclusions: &StringMap<(u64, Vec<Digest>)>,
     required_leaves: &[&TransparencyLeaf],
     require_witnessed_inclusion: bool,
 ) -> KeyingResult<Vec<VerifiedLeafInclusion>> {
@@ -361,29 +364,25 @@ pub fn verify_transparency_proof_envelope_detailed(
     now_unix_seconds: u64,
 ) -> Result<VerifiedTransparencyProofEnvelope, TransparencyProofError> {
     let routing = collect_envelope_routing(manifest, envelope, required_leaves, required_log_ids)?;
-    let leaves_by_log = routing.leaves_by_log;
-    let mut first_other = routing.first_routing_error;
+    let mut first_other = routing.first_routing_error.clone();
 
     // Evaluate every trusted bundle before returning so routing/pin errors in
     // one bundle never hide a proven security violation in another.
     let mut verified_bundles = BTreeMap::new();
     let mut leaf_results: Vec<Option<VerifiedLeafInclusion>> = vec![None; required_leaves.len()];
     let mut first_violation: Option<TransparencyProofError> = None;
-    let mut dup_seen_notes: BTreeMap<&str, Vec<(ConflictingCheckpointRef, C2spCheckpointNote)>> =
-        BTreeMap::new();
+    let mut dup_seen_notes: Vec<(&str, Vec<(ConflictingCheckpointRef, C2spCheckpointNote)>)> =
+        Vec::new();
 
-    for (bundle_idx, log_id, bundle) in routing.bundles {
+    for &(bundle_idx, log_id, bundle) in &routing.bundles {
         let trusted_log = manifest
             .resolve_trusted_log(log_id)
             .map_err(|err| TransparencyProofError::from_refusal(Some(log_id.to_owned()), err))?;
         if routing.duplicate_logs.contains(log_id)
             && first_violation.is_none()
-            && let Err(violation) = check_duplicate_bundle_equivocation(
-                trusted_log,
-                bundle,
-                dup_seen_notes.entry(log_id).or_default(),
-                bundle_idx,
-            )
+            && let Some(notes) = dup_notes_for(&mut dup_seen_notes, log_id)
+            && let Err(violation) =
+                check_duplicate_bundle_equivocation(trusted_log, bundle, notes, bundle_idx)
         {
             first_violation = Some(violation);
         }
@@ -411,7 +410,7 @@ pub fn verify_transparency_proof_envelope_detailed(
             }
             continue;
         };
-        let indexed_leaves = leaves_by_log.get(log_id).map_or(&[][..], Vec::as_slice);
+        let indexed_leaves = routing.leaves_for(log_id);
         let leaf_refs: Vec<&TransparencyLeaf> =
             indexed_leaves.iter().map(|(_, leaf)| *leaf).collect();
 

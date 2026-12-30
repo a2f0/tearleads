@@ -3,7 +3,7 @@
 //! trait so native CLI (`auth::register`) and browser/WASM hosts can plug in
 //! member registration cleanly.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::identity_pins::{IdentityPinProvenance, VerifiedUserIdentity};
@@ -230,13 +230,13 @@ pub struct RosterProvisioningContext<'a> {
     /// Current verified reserved Members group policy snapshot.
     pub member_group_policy: CurrentPrincipalPolicySnapshot,
     /// Existing custom group policy snapshots indexed by group display name.
-    pub existing_custom_groups: BTreeMap<String, CurrentPrincipalPolicySnapshot>,
+    pub existing_custom_groups: StringMap<CurrentPrincipalPolicySnapshot>,
     /// Existing active directory users.
     pub directory_users: Vec<OrgDirectoryUserRow>,
     /// Existing group membership rows.
     pub group_members: Vec<OrgGroupMemberRow>,
     /// Existing member encryption targets indexed by `user_id` (used when updating policies).
-    pub known_member_targets: BTreeMap<String, MemberEncryptionTarget>,
+    pub known_member_targets: StringMap<MemberEncryptionTarget>,
     /// Roster Profiles system container, which holds each member's name.
     pub roster_profile_container_id: &'a str,
     /// Optional container KEK material (`group-metadata-v1`) required to encrypt
@@ -277,9 +277,9 @@ pub struct RosterSeedReport {
     /// Number of roster profile documents bound via `PUT /organizations/{id}/roster/{uid}`.
     pub roster_profiles_bound: usize,
     /// Resolved `contact_id -> RegisteredSeedMember`.
-    pub registered_members: BTreeMap<String, RegisteredSeedMember>,
+    pub registered_members: StringMap<RegisteredSeedMember>,
     /// Resolved `group_name -> GroupPrincipalPolicyRef` ready for [`grant_folder_groups`].
-    pub group_policies_by_name: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    pub group_policies_by_name: StringMap<GroupPrincipalPolicyRef>,
 }
 
 /// Provisions derived member accounts, admits them onto the organization roster

@@ -218,6 +218,10 @@
   outline-offset: -3px;
 }
 
+.structured-document-slot-preview-button > * {
+  pointer-events: none;
+}
+
 .structured-document-slot-preview-image {
   display: block;
   width: 100%;

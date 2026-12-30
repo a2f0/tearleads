@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest, StoragePort};
+use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest, StoragePort, StorageRef};
 use tearleads_client::repos::document_attribution::TransparencyProofCoords;
 use tearleads_client::repos::transparency_pins::{
     ExpectedTransparencyPin, TransparencyLogPin, TransparencyLogPinAdvance,
@@ -19,7 +19,7 @@ use tearleads_core::transparency::{
     rfc6962_verify_inclusion, verify_transparency_proof_envelope_detailed,
 };
 
-use super::types::{StorageRef, VerifiedTransparencyEnforcement, with_storage_dyn};
+use super::types::{VerifiedTransparencyEnforcement, with_storage_dyn};
 use super::wire::{
     WireVerifyMeta, merkle_refusal_to_sync_error, parse_digest_or_refuse, parse_path_digests,
 };

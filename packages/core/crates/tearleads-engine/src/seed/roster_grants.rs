@@ -1,7 +1,6 @@
 //! Custom group creation/membership updates and idempotent folder group grants.
 
-use std::collections::BTreeMap;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -293,7 +292,7 @@ pub(super) fn extract_member_envelopes(
 
 pub(super) fn collect_projection_targets(
     projection: &[PrincipalProjectionEntry],
-    known_targets: &BTreeMap<String, MemberEncryptionTarget>,
+    known_targets: &StringMap<MemberEncryptionTarget>,
     owner_target: &MemberEncryptionTarget,
 ) -> Result<Vec<MemberEncryptionTarget>, SeedError> {
     let mut out = Vec::with_capacity(projection.len());

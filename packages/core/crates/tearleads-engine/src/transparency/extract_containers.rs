@@ -1,21 +1,62 @@
 //! Container route leaf extractors backing [`super::extract`].
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
+use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
+use tearleads_core::keying::device::state::UserDeviceState;
+use tearleads_core::keying::document::document_content_key_bundle_hash;
+use tearleads_core::keying::{JsValue, KeyingResult, read_artifact};
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, PurgeProofLeaf, TransparencyLeaf, TransparencyLeafKind,
     TransparencyManifestObjectKind, VerifiedEnvelopeLeafIndex,
 };
 
 use super::extract::{
-    CompactLeafObligation, ExtractedObligation, compute_access_event_hash_from_value, opt_str,
-    push_dek_bundle_leaf, push_manifest_bundle_leaf, push_policy_evidence_leaves, req_str, req_u64,
-    resolve_prev_hash, shape_refusal,
+    CompactLeafObligation, ExtractedObligation, opt_str, proof_refusal, push_dek_bundle_leaf,
+    push_manifest_bundle_leaf, push_policy_evidence_leaves, req_str, req_u64, resolve_prev_hash,
+    shape_refusal,
 };
 use super::route::path_segment;
-use crate::sync::SyncError;
+use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
+#[inline(never)]
+fn hash_artifact_value(
+    value: &Value,
+    field: &str,
+    compute: fn(JsValue<'_>) -> KeyingResult<[u8; 32]>,
+) -> Result<String, SyncError> {
+    let art = artifact_from_json(value)?;
+    let digest = read_artifact(Some(&art), field, compute)
+        .map_err(|err| shape_refusal(&err.to_string()))?
+        .map_err(proof_refusal)?;
+    Ok(hex_lower(&digest))
+}
+
+pub(super) fn compute_signed_bundle_hash(signed_bundle: &Value) -> Result<String, SyncError> {
+    hash_artifact_value(
+        signed_bundle,
+        "signedBundle",
+        document_content_key_bundle_hash,
+    )
+}
+
+pub(super) fn compute_user_device_state_hash_from_value(
+    state: &Value,
+) -> Result<String, SyncError> {
+    hash_artifact_value(state, "userDeviceState", |val| {
+        let (normalized, _) = UserDeviceState::normalize_signed(val)?;
+        normalized.hash()
+    })
+}
+
+pub(super) fn compute_access_event_hash_from_value(event: &Value) -> Result<String, SyncError> {
+    hash_artifact_value(event, "accessEvent", |val| {
+        let ev = AccessEvent::normalize(val)?;
+        access_event_hash(&ev)
+    })
+}
+
+#[inline(never)]
 pub(super) fn push_batch_bundles_and_policies(
     out: &mut ExtractedObligation,
     resp_body: &Value,
@@ -37,6 +78,7 @@ pub(super) fn push_batch_bundles_and_policies(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_container_writer_projections(
     out: &mut ExtractedObligation,
     resp_body: &Value,
@@ -91,6 +133,7 @@ fn push_container_deletion_purge_leaf(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_container_create_with_metadata(
     out: &mut ExtractedObligation,
     req_body: Option<&Value>,
@@ -136,11 +179,12 @@ pub(super) fn extract_container_create_with_metadata(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn collect_req_prev_manifest_hashes(
     req_body: Option<&Value>,
     array_field: &str,
-) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
+) -> StringMap<String> {
+    let mut map = StringMap::new();
     let Some(items) = req_body
         .and_then(|r| r.get(array_field))
         .and_then(Value::as_array)
@@ -158,14 +202,16 @@ pub(super) fn collect_req_prev_manifest_hashes(
             if let Some(cid) = opt_str(item, "containerId")
                 .or_else(|| item.get("event").and_then(|e| opt_str(e, "containerId")))
                 .or_else(|| item.get("event").and_then(|e| opt_str(e, "objectId")))
+                && !map.contains_key(cid)
             {
-                let _ = map.entry(cid.to_owned()).or_insert_with(|| prev.to_owned());
+                let _ = map.insert(cid.to_owned(), prev.to_owned());
             }
         }
     }
     map
 }
 
+#[inline(never)]
 pub(super) fn push_container_manifest_head(
     out: &mut ExtractedObligation,
     container_resp: &Value,
@@ -205,6 +251,7 @@ pub(super) fn push_container_manifest_head(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_container_mutation(
     out: &mut ExtractedObligation,
     req_body: Option<&Value>,
@@ -233,6 +280,7 @@ pub(super) fn extract_container_mutation(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_container_delete(
     out: &mut ExtractedObligation,
     req_body: Option<&Value>,
@@ -256,6 +304,7 @@ pub(super) fn extract_container_delete(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_container_kek_log(
     out: &mut ExtractedObligation,
     path_and_query: &str,

@@ -15,7 +15,8 @@ pub use super::principal_policy_checkpoints::{
     list_principal_policy_checkpoints, pin_principal_policy_owner,
 };
 use super::restored_checkpoints::{ShownAt, VerifiedState, compare_with_restored_checkpoints};
-use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
+use super::row_reader::RowReader;
+use super::{RepoError, exec_sql, run_in_savepoint};
 
 /// Monotonic anti-rollback pin in `access_manifest_checkpoints`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,14 +63,16 @@ pub fn get_access_manifest_checkpoint<S: StoragePort + ?Sized>(
 }
 
 fn decode_access_manifest_checkpoint(row: &SqlRow) -> Result<AccessManifestCheckpoint, RepoError> {
-    Ok(AccessManifestCheckpoint {
-        object_kind: req_text(row, "access_manifest_checkpoints", "object_kind")?,
-        organization_id: req_text(row, "access_manifest_checkpoints", "organization_id")?,
-        object_id: req_text(row, "access_manifest_checkpoints", "object_id")?,
-        epoch: req_i64(row, "access_manifest_checkpoints", "epoch")?,
-        manifest_hash: req_text(row, "access_manifest_checkpoints", "manifest_hash")?,
-        updated_at: req_text(row, "access_manifest_checkpoints", "updated_at")?,
-    })
+    let mut r = RowReader::new(row, "access_manifest_checkpoints");
+    let cp = AccessManifestCheckpoint {
+        object_kind: r.req_text("object_kind"),
+        organization_id: r.req_text("organization_id"),
+        object_id: r.req_text("object_id"),
+        epoch: r.req_i64("epoch"),
+        manifest_hash: r.req_text("manifest_hash"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(cp)
 }
 
 /// Lists the checkpoints of one object under every organization, the first one
@@ -287,17 +290,15 @@ pub fn get_document_purge_checkpoint<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
-    Ok(Some(DocumentPurgeCheckpoint {
-        document_id: req_text(row, "document_purge_checkpoints", "document_id")?,
-        organization_id: req_text(row, "document_purge_checkpoints", "organization_id")?,
-        document_manifest_hash: req_text(
-            row,
-            "document_purge_checkpoints",
-            "document_manifest_hash",
-        )?,
-        purge_event_hash: req_text(row, "document_purge_checkpoints", "purge_event_hash")?,
-        updated_at: req_text(row, "document_purge_checkpoints", "updated_at")?,
-    }))
+    let mut r = RowReader::new(row, "document_purge_checkpoints");
+    let cp = DocumentPurgeCheckpoint {
+        document_id: r.req_text("document_id"),
+        organization_id: r.req_text("organization_id"),
+        document_manifest_hash: r.req_text("document_manifest_hash"),
+        purge_event_hash: r.req_text("purge_event_hash"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(cp).map(Some)
 }
 
 /// Records a terminal `document_purge_checkpoints` pin. Identical repeats are

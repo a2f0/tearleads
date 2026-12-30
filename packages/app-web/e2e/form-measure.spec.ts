@@ -150,6 +150,7 @@ test("passport preview stays card-sized and drops its frame after upload", async
     name: "Open Passport Image",
   });
   await expect(openImage.locator("img")).toBeVisible();
+  await expect(openImage.locator("img")).toHaveCSS("pointer-events", "none");
   await expect(openImage).toHaveCSS("border-top-width", "0px");
   await openImage.hover();
   await expect(openImage).toHaveCSS("border-top-width", "0px");

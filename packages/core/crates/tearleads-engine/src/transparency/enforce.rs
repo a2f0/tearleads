@@ -158,23 +158,27 @@ pub fn capture_all_manifest_transparency_pins<S: StoragePort + ?Sized>(
     })
 }
 
+struct SavepointRollbackAbort {
+    log_id: String,
+    refusal: KeyingRefusal,
+    rollback_error: String,
+}
+
+struct SavepointFreshnessExpired {
+    log_id: String,
+    effective_lag_seconds: u64,
+    quorum_age_seconds: u64,
+    unwitnessed_age_seconds: Option<u64>,
+}
+
 enum SavepointOutcome {
-    Committed(VerifiedTransparencyEnforcement),
+    Committed(Box<VerifiedTransparencyEnforcement>),
     Concurrent(Vec<String>),
     SecurityViolation(String, KeyingRefusal),
-    SecurityViolationRollbackAborted {
-        log_id: String,
-        refusal: KeyingRefusal,
-        rollback_error: String,
-    },
-    FreshnessExpired {
-        log_id: String,
-        effective_lag_seconds: u64,
-        quorum_age_seconds: u64,
-        unwitnessed_age_seconds: Option<u64>,
-    },
+    SecurityViolationRollbackAborted(Box<SavepointRollbackAbort>),
+    FreshnessExpired(Box<SavepointFreshnessExpired>),
     Refused(KeyingRefusal),
-    CommitFailed(SyncError),
+    CommitFailed(Box<SyncError>),
 }
 
 enum SingleLogAdvance {
@@ -225,11 +229,14 @@ fn advance_single_log_pin(
 }
 
 #[inline(never)]
-fn run_savepoint_atomically<S: StoragePort + ?Sized>(
-    storage: &mut S,
+fn run_savepoint_atomically(
+    storage: &mut dyn StoragePort,
     ctx: &TransparencyEnforcementContext<'_>,
     verified_env: &VerifiedTransparencyProofEnvelope,
-    on_verified: &mut dyn FnMut(&mut S, &VerifiedTransparencyEnforcement) -> Result<(), SyncError>,
+    on_verified: &mut dyn FnMut(
+        &mut dyn StoragePort,
+        &VerifiedTransparencyEnforcement,
+    ) -> Result<(), SyncError>,
 ) -> Result<SavepointOutcome, RepoError> {
     let mut carry: Option<SavepointOutcome> = None;
 
@@ -248,7 +255,7 @@ fn run_savepoint_atomically<S: StoragePort + ?Sized>(
                 )));
                 return Err(RepoError::invalid_input("uncaptured log rollback"));
             };
-            match with_storage_dyn(tx, |s| advance_single_log_pin(s, ctx, expected, bundle))? {
+            match advance_single_log_pin(tx, ctx, expected, bundle)? {
                 SingleLogAdvance::Advanced(pin, freshness) => {
                     if !ctx.policy.allow_expired_freshness
                         && !freshness.allows_online_reads()
@@ -259,12 +266,14 @@ fn run_savepoint_atomically<S: StoragePort + ?Sized>(
                             unwitnessed_age_seconds,
                         } = freshness
                     {
-                        expired_freshness = Some(SavepointOutcome::FreshnessExpired {
-                            log_id: log_id.clone(),
-                            effective_lag_seconds,
-                            quorum_age_seconds,
-                            unwitnessed_age_seconds,
-                        });
+                        expired_freshness = Some(SavepointOutcome::FreshnessExpired(Box::new(
+                            SavepointFreshnessExpired {
+                                log_id: log_id.clone(),
+                                effective_lag_seconds,
+                                quorum_age_seconds,
+                                unwitnessed_age_seconds,
+                            },
+                        )));
                     }
                     if matches!(freshness, TransparencyFreshnessStatus::Degraded { .. }) {
                         degraded_log_ids.push(log_id.clone());
@@ -303,9 +312,9 @@ fn run_savepoint_atomically<S: StoragePort + ?Sized>(
             verified_leaves: verified_env.verified_leaves.clone(),
         };
         match on_verified(tx, &verified) {
-            Ok(()) => Ok(SavepointOutcome::Committed(verified)),
+            Ok(()) => Ok(SavepointOutcome::Committed(Box::new(verified))),
             Err(err) => {
-                carry = Some(SavepointOutcome::CommitFailed(err));
+                carry = Some(SavepointOutcome::CommitFailed(Box::new(err)));
                 Err(RepoError::invalid_input("caller commit rollback"))
             }
         }
@@ -315,11 +324,13 @@ fn run_savepoint_atomically<S: StoragePort + ?Sized>(
         Ok(outcome) => Ok(outcome),
         Err(repo_err) if repo_err.aborts_outer_transaction() => match carry {
             Some(SavepointOutcome::SecurityViolation(log_id, refusal)) => {
-                Ok(SavepointOutcome::SecurityViolationRollbackAborted {
-                    log_id,
-                    refusal,
-                    rollback_error: repo_err.to_string(),
-                })
+                Ok(SavepointOutcome::SecurityViolationRollbackAborted(
+                    Box::new(SavepointRollbackAbort {
+                        log_id,
+                        refusal,
+                        rollback_error: repo_err.to_string(),
+                    }),
+                ))
             }
             _ => Err(repo_err),
         },
@@ -343,18 +354,6 @@ pub(super) fn enforce_transparency_proof_dyn(
         &mut dyn StoragePort,
         &VerifiedTransparencyEnforcement,
     ) -> Result<(), SyncError>,
-) -> Result<TransparencyEnforcementOutcome<()>, TransparencyEnforcementError> {
-    let mut wrapped = super::types::StorageRef(storage);
-    enforce_transparency_proof_with_commit_erased(&mut wrapped, ctx, &mut |tx, verified| {
-        on_verified(tx, verified)
-    })
-}
-
-#[inline(never)]
-fn enforce_transparency_proof_with_commit_erased<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    ctx: &TransparencyEnforcementContext<'_>,
-    on_verified: &mut dyn FnMut(&mut S, &VerifiedTransparencyEnforcement) -> Result<(), SyncError>,
 ) -> Result<TransparencyEnforcementOutcome<()>, TransparencyEnforcementError> {
     ctx.manifest.validate()?;
     let crypto_policy = TransparencyVerificationPolicy {
@@ -404,7 +403,7 @@ fn enforce_transparency_proof_with_commit_erased<S: StoragePort + ?Sized>(
 
     match run_savepoint_atomically(storage, ctx, &verified_env, on_verified)? {
         SavepointOutcome::Committed(verified) => Ok(TransparencyEnforcementOutcome::Committed {
-            verified,
+            verified: *verified,
             value: (),
         }),
         SavepointOutcome::Concurrent(moved_log_ids) => {
@@ -417,29 +416,26 @@ fn enforce_transparency_proof_with_commit_erased<S: StoragePort + ?Sized>(
             refusal,
             ViolationEvidenceAuth::both_authenticated(),
         )),
-        SavepointOutcome::SecurityViolationRollbackAborted {
-            log_id,
-            refusal,
-            rollback_error,
-        } => Err(security_violation_without_write(
-            ctx,
-            &log_id,
-            refusal,
-            rollback_error,
-        )),
-        SavepointOutcome::FreshnessExpired {
-            log_id,
-            effective_lag_seconds,
-            quorum_age_seconds,
-            unwitnessed_age_seconds,
-        } => Err(TransparencyEnforcementError::FreshnessExpired {
-            log_id,
-            effective_lag_seconds,
-            quorum_age_seconds,
-            unwitnessed_age_seconds,
-        }),
+        SavepointOutcome::SecurityViolationRollbackAborted(abort) => {
+            Err(security_violation_without_write(
+                ctx,
+                &abort.log_id,
+                abort.refusal,
+                abort.rollback_error,
+            ))
+        }
+        SavepointOutcome::FreshnessExpired(expired) => {
+            Err(TransparencyEnforcementError::FreshnessExpired {
+                log_id: expired.log_id,
+                effective_lag_seconds: expired.effective_lag_seconds,
+                quorum_age_seconds: expired.quorum_age_seconds,
+                unwitnessed_age_seconds: expired.unwitnessed_age_seconds,
+            })
+        }
         SavepointOutcome::Refused(refusal) => Err(TransparencyEnforcementError::Refused(refusal)),
-        SavepointOutcome::CommitFailed(err) => Err(TransparencyEnforcementError::CommitFailed(err)),
+        SavepointOutcome::CommitFailed(err) => {
+            Err(TransparencyEnforcementError::CommitFailed(*err))
+        }
     }
 }
 
@@ -457,17 +453,19 @@ pub(crate) fn enforce_transparency_proof_with_commit<S, T, F>(
 ) -> Result<TransparencyEnforcementOutcome<T>, TransparencyEnforcementError>
 where
     S: StoragePort + ?Sized,
-    F: FnOnce(&mut S, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
+    F: FnOnce(&mut dyn StoragePort, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
 {
     let (mut output, mut callback) = (None, Some(on_verified));
-    let mut erased = |tx: &mut S, verified: &VerifiedTransparencyEnforcement| {
+    let mut erased = |tx: &mut dyn StoragePort, verified: &VerifiedTransparencyEnforcement| {
         let f = callback
             .take()
             .ok_or_else(|| SyncError::protocol("transparency commit callback invoked twice"))?;
         output = Some(f(tx, verified)?);
         Ok(())
     };
-    match enforce_transparency_proof_with_commit_erased(storage, ctx, &mut erased)? {
+    match with_storage_dyn(storage, |s| {
+        enforce_transparency_proof_dyn(s, ctx, &mut erased)
+    })? {
         TransparencyEnforcementOutcome::Committed { verified, .. } => {
             let value = output.ok_or_else(|| {
                 TransparencyEnforcementError::CommitFailed(SyncError::protocol(
