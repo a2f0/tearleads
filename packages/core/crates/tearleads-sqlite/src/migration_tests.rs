@@ -497,3 +497,61 @@ fn step_28_adds_create_target_container_ids_and_round_trips_targets() {
         }
     );
 }
+
+#[test]
+fn v39_drops_dormant_metadata_sweep_requests_and_keeps_dormant_metadata() {
+    use tearleads_client::schema::ensure_all_client_tables;
+
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    ensure_all_client_tables(&mut conn, 1000).unwrap();
+    exec_plain(
+        &mut conn,
+        r#"DELETE FROM "local_schema_migrations" WHERE version >= 39"#,
+    );
+    exec_plain(
+        &mut conn,
+        r#"CREATE TABLE "dormant_metadata_sweep_requests" (
+            "organization_id" TEXT NOT NULL,
+            "requester_user_id" TEXT NOT NULL,
+            "generation" INTEGER NOT NULL DEFAULT 1,
+            "attempt_count" INTEGER NOT NULL DEFAULT 0,
+            "last_attempted_at" TEXT,
+            "requested_at" TEXT NOT NULL,
+            PRIMARY KEY ("organization_id", "requester_user_id")
+        )"#,
+    );
+    exec_plain(
+        &mut conn,
+        r#"INSERT INTO "dormant_metadata_sweep_requests"
+           ("organization_id", "requester_user_id", "generation", "attempt_count", "last_attempted_at", "requested_at")
+           VALUES ('org-1', 'user-1', 2, 1, '2026-04-12T00:01:00.000Z', '2026-04-12T00:00:00.000Z')"#,
+    );
+    exec_plain(
+        &mut conn,
+        r#"INSERT INTO "dormant_container_metadata" ("container_id", "organization_id", "retained_at")
+           VALUES ('ctr-1', 'org-1', '2026-04-12T00:00:00.000Z')"#,
+    );
+
+    let state = migrate_local_schema(&mut conn, 2000).unwrap();
+    assert_eq!(
+        state,
+        LocalSchemaState::Behind {
+            version: 38,
+            pending_versions: (39..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
+        }
+    );
+    let dropped = conn
+        .exec(&SqlQuery {
+            sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'dormant_metadata_sweep_requests'".to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(dropped.rows.len(), 0);
+    let kept = conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT container_id FROM "dormant_container_metadata""#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(kept.rows.len(), 1);
+}
