@@ -101,7 +101,7 @@ function transitionEngineInvalidation(
   if (state.status === "resolving") {
     return { ...state, notified: true };
   }
-  if (state.status === "awaiting") {
+  if (state.status === "awaiting" || state.status === "awaitingContainer") {
     return { status: "rediscovered" };
   }
   return state;
@@ -156,7 +156,6 @@ function settleProfileBindingResult(
     readonly observe: (event: ProfileDocumentDiscoveryEvent) => void;
     readonly request: ProfileBindingRequest;
     readonly retry: ReturnType<typeof createBoundedRetrySchedule>;
-    readonly setAwaitingContainer: () => void;
     readonly unavailable: () => void;
   },
 ): void {
@@ -171,6 +170,13 @@ function settleProfileBindingResult(
     ctx.unavailable();
     return;
   }
+  if (result.status === "retry" && ctx.request.retryContainer) {
+    ctx.observe({ type: "containerMissing" });
+    if (ctx.getDiscoveryStatus() !== "awaitingContainer") return;
+    if (!ctx.retry.exhausted) ctx.retry.scheduleNext();
+    else ctx.unavailable();
+    return;
+  }
   ctx.observe({ type: "settled" });
   if (result.status === "ready") {
     ctx.dispatch({
@@ -178,12 +184,6 @@ function settleProfileBindingResult(
       request: ctx.request,
       value: result.value,
     });
-    return;
-  }
-  if (result.status === "retry" && ctx.request.retryContainer) {
-    ctx.setAwaitingContainer();
-    if (!ctx.retry.exhausted) ctx.retry.scheduleNext();
-    else ctx.unavailable();
     return;
   }
   ctx.unavailable();
@@ -208,9 +208,9 @@ function startBindingResolution(
   };
   const retry = createBoundedRetrySchedule(attempt);
   let discovery: ProfileDocumentDiscoveryState = { status: "idle" };
-  let awaitingContainer = false;
   let nudgedSync = false;
   const restart = () => {
+    retry.cancel();
     dispatch({ type: "started", request });
     attempt();
   };
@@ -218,29 +218,22 @@ function startBindingResolution(
     discovery = transitionProfileDocumentDiscovery(discovery, event);
     if (discovery.status === "rediscovered" && stillCurrent()) restart();
   };
-  const retryOnContainerListed = () => {
-    if (!stillCurrent() || !awaitingContainer) return;
-    awaitingContainer = false;
-    retry.cancel();
-    restart();
-  };
   const handleEngineInvalidation = () => {
     if (!stillCurrent()) return;
-    if (awaitingContainer) {
-      retryOnContainerListed();
-      return;
-    }
     const prevStatus = discovery.status;
     const next = transitionEngineInvalidation(discovery);
     discovery = next;
-    if (prevStatus === "awaiting" && next.status === "rediscovered") {
+    if (
+      (prevStatus === "awaiting" || prevStatus === "awaitingContainer") &&
+      next.status === "rediscovered"
+    ) {
       restart();
     }
   };
   const unsubscribe = subscribeProfileBindingDiscovery(
     request,
     handleEngineInvalidation,
-    retryOnContainerListed,
+    () => observe({ type: "containersChanged" }),
     observe,
   );
   const nudgeSyncOnce = () => {
@@ -250,7 +243,6 @@ function startBindingResolution(
     }
   };
   async function resolve() {
-    awaitingContainer = false;
     observe({ type: "resolving", documentId: request.documentId });
     const result = await resolveBinding(
       request,
@@ -265,9 +257,6 @@ function startBindingResolution(
         observe,
         request,
         retry,
-        setAwaitingContainer: () => {
-          awaitingContainer = true;
-        },
         unavailable,
       });
     }

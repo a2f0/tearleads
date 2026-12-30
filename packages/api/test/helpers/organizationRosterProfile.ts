@@ -4,7 +4,7 @@ import {
   organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
 import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
 import { routeApp } from "../../src/routeApp";
 import { addMemberGroupUser } from "./organizationMember";
@@ -38,7 +38,6 @@ export async function createOrganizationWithMember() {
 
 /** Inserts the organization's independent Roster Profiles root container. */
 export async function insertRosterProfileContainer(input: {
-  readonly actor?: TestUser;
   readonly organizationId: string;
 }): Promise<string> {
   const containerId = crypto.randomUUID();
