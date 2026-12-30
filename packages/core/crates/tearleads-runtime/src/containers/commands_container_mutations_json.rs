@@ -2,11 +2,9 @@
 //! container mutation cores in `commands_container_mutations.rs`.
 
 use serde_json::{Value, json};
-use tearleads_engine::editing::{
-    CreateChildContainerInput, EnsureSystemContainerAction, EnsureSystemContainerInput,
-};
+use tearleads_engine::editing::CreateChildContainerInput;
 
-use super::{create_child_container_core, ensure_system_container_core, move_container_core};
+use super::{create_child_container_core, move_container_core};
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::containers::commands_container_delete_purge::{
     DeleteContainerOutcome, PurgeContainerOutcome, delete_container_core,
@@ -20,7 +18,7 @@ use crate::session_state::WasmEngineState;
 
 /// Dispatches device-first container/document mutation commands,
 /// returning `None` for methods owned by other dispatchers.
-pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
+pub(crate) fn dispatch_mutation_method<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     method: &str,
@@ -28,7 +26,6 @@ pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
 ) -> Option<Result<Value, (&'static str, String)>> {
     match method {
         "createChildContainer" => Some(cmd_create_child_container(host, state, params)),
-        "ensureSystemContainer" => Some(cmd_ensure_system_container(host, state, params)),
         "moveContainer" => Some(
             req_str(params, "containerId")
                 .and_then(|cid| {
@@ -78,50 +75,6 @@ fn cmd_create_child_container<H: EngineHostCallbacks>(
     Ok(json!({
         "container": encode_projection_container_node(&res.container),
         "intentEnqueued": res.intent_enqueued,
-    }))
-}
-
-fn cmd_ensure_system_container<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let organization_id = match params.get("organizationId") {
-        None | Some(Value::Null) => "",
-        Some(Value::String(s)) => s.as_str(),
-        Some(_) => {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "field 'organizationId' must be a string",
-            ));
-        }
-    };
-    let now_iso = format_epoch_ms_iso(host.now_ms());
-    let res = ensure_system_container_core(
-        host,
-        state,
-        &EnsureSystemContainerInput {
-            parent_id: req_str(params, "parentId")?,
-            organization_id,
-            system_slot: req_str(params, "systemSlot")?,
-            local_copy_id: opt_str(params, "localCopyId")?,
-            name: req_str(params, "name")?,
-            icon: opt_str(params, "icon")?,
-            defer_remote_sync: opt_bool(params, "deferRemoteSync", false)?,
-            promote_local_only: opt_bool(params, "promoteLocalOnly", false)?,
-            await_parent_listing: opt_bool(params, "awaitParentListing", false)?,
-            runtime_seed: req_str(params, "runtimePeerSeed")?,
-            user_id: opt_str(params, "userId")?,
-            now_iso: &now_iso,
-        },
-    )?;
-    Ok(json!({
-        "container": encode_projection_container_node(&res.container),
-        "created": res.action == EnsureSystemContainerAction::Created,
-        "promoted": res.action == EnsureSystemContainerAction::Promoted,
-        "intentEnqueued": res.intent_enqueued,
-        "metadataUpdated": res.metadata_updated,
-        "documentsMoved": res.documents_moved,
     }))
 }
 

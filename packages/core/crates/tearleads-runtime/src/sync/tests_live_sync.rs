@@ -377,13 +377,8 @@ fn live_document_sync_pushes_pulls_and_emits_exact_invalidate_slices() {
     assert!(step3["pendingHttpRequestId"].is_null());
     assert_expected_doc_sync_slices(&step3);
 
-    let read = call_ok(
-        &host,
-        &mut state,
-        "readDocument",
-        &json!({ "appKind": "documents", "localId": "local-doc-1" }),
-    );
-    let body_text = read["text"].as_str().unwrap_or("");
+    let read = crate::test_host::read_document_proto(&host, &mut state, "local-doc-1").unwrap();
+    let body_text = read.text.as_str();
     assert!(
         body_text.contains("Remote peer note") && body_text.contains("Committed edit"),
         "expected both local committed edit and pulled remote peer note, got {body_text:?}"

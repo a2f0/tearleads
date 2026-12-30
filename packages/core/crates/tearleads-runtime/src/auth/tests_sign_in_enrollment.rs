@@ -401,12 +401,15 @@ fn a_sign_in_as_the_device_keeps_the_trust_that_the_root_key_got() {
     let _ = world.sign_in(Some((CHANGE, Fault::Lost)));
     let done = world.sign_in(Some(("/auth/verify", Fault::Trusts)));
     assert_eq!(done.result["ok"], true, "{}", done.result);
-    let request = json!({
-        "workflowId": done.result["requestId"],
-        "claimToken": world.offer()["claimToken"],
-    });
-    let claimed = world.call("takeRemoteWorkflowResult", &request);
-    assert_eq!(claimed["data"]["twoFactorDeviceToken"], "trust-1");
+    let workflow_id = done.result["requestId"].as_u64().unwrap();
+    let offer = world.offer();
+    let claimed_data = crate::test_host::take_remote_data_proto(
+        &world.laptop.host,
+        &mut world.laptop.state,
+        workflow_id,
+        offer["claimToken"].as_str().unwrap(),
+    );
+    assert_eq!(claimed_data["twoFactorDeviceToken"], "trust-1");
     assert_eq!(world.trusted, 1);
 }
 

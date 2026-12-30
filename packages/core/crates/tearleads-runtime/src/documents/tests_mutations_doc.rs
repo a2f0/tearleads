@@ -63,22 +63,19 @@ fn empty_trash_refuses_non_trash_and_purges_org_trash_tree() {
 
     // Create canonical org-scoped Trash folder + nested subfolder + doc inside it.
     let trash_slot = derive_organization_trash_system_slot(ORG_ID);
-    let trash_id = call_ok(
-        &host,
-        &mut state,
-        "ensureSystemContainer",
-        &json!({
-            "parentId": ROOT_ID,
-            "organizationId": ORG_ID,
-            "systemSlot": trash_slot,
-            "name": "Trash",
-            "deferRemoteSync": true,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    )["container"]["id"]
-        .as_str()
+    let trash_req = crate::test_host::ensure_system_container_req(
+        ROOT_ID,
+        ORG_ID,
+        &trash_slot,
+        "Trash",
+        RUNTIME_SEED,
+        true,
+    );
+    let trash_id = crate::test_host::ensure_system_container_proto(&host, &mut state, &trash_req)
         .unwrap()
-        .to_owned();
+        .container
+        .unwrap()
+        .id;
     let trashed_child = create_deferred_child(&host, &mut state, &trash_id, "OldStuff");
     let _ = call_ok(
         &host,
@@ -149,12 +146,7 @@ fn seed_two_revision_doc(
             }
         }),
     );
-    let _ = call_ok(
-        host,
-        state,
-        "closeDocumentSession",
-        &json!({ "localId": "doc-rr" }),
-    );
+    let _ = crate::test_host::close_session_proto(host, state, "doc-rr", false);
 }
 
 #[test]
@@ -215,18 +207,15 @@ fn restore_document_content_preserves_history_and_blocks_dirty_session() {
     assert!(restored.changed);
     assert!(restored.queued_update_id.is_some());
 
-    let read = call_ok(
-        &host,
-        &mut state,
-        "readDocument",
-        &json!({ "localId": "doc-rr" }),
+    let read = crate::test_host::read_document_proto(&host, &mut state, "doc-rr").unwrap();
+    assert_eq!(read.text, "V1 notes");
+    assert_eq!(read.rows.len(), 1);
+    assert_eq!(
+        read.rows[0].fields.get("title").map(String::as_str),
+        Some("Buy milk")
     );
-    assert_eq!(read["text"], "V1 notes");
-    let rows = read["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["fields"]["title"], "Buy milk");
     assert_ne!(
-        rows[0]["id"].as_str().unwrap(),
+        read.rows[0].id.as_str(),
         "row-orig-1",
         "re-added restored rows must receive a fresh UUID"
     );

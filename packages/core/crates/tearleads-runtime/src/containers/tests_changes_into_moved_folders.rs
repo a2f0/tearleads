@@ -61,13 +61,23 @@ impl Device {
     }
 
     /// The reasons that Outgoing shows at folder changes and note moves.
-    fn reasons_of_changes(&mut self) -> Vec<(String, Value)> {
-        let pending = self.call("listPendingWrites", &json!({}));
-        let entries = pending["localIntents"].as_array().unwrap().iter();
-        entries
-            .map(|entry| {
-                let subject = entry["subjectId"].as_str().unwrap().to_owned();
-                (subject, entry["failureCode"].clone())
+    fn reasons_of_changes(&mut self) -> Vec<(String, Option<String>)> {
+        let pending = list_pending_writes_proto(&self.host, &mut self.state, None);
+        pending
+            .items
+            .iter()
+            .flat_map(|item| {
+                let kind = item.object_kind();
+                let subject = item.remote_id.as_deref().unwrap_or(&item.local_id);
+                item.operations
+                    .iter()
+                    .filter(move |op| {
+                        op.kind() == PendingWriteOperationKind::Move
+                            || (kind
+                                == tearleads_proto::engine::v1::PendingWriteObjectKind::Container
+                                && op.kind() == PendingWriteOperationKind::Create)
+                    })
+                    .map(move |op| (subject.to_owned(), op.refusal_code.clone()))
             })
             .collect()
     }
@@ -141,7 +151,7 @@ fn all_behind_a_refused_folder_move_waits_until_it_is_cancelled() {
         } else {
             "folder_move_refused"
         };
-        assert_eq!(reason, expected, "{subject}");
+        assert_eq!(reason.as_deref(), Some(expected), "{subject}");
     }
 
     // An entry that the server has denied does not wait for the folder.
@@ -151,14 +161,14 @@ fn all_behind_a_refused_folder_move_waits_until_it_is_cancelled() {
         exec_sql(&device.host, sql, values.to_vec());
     };
     set_status(&device, "denied");
-    let denied = (DOC_ID.to_owned(), Value::Null);
+    let denied = (DOC_ID.to_owned(), None);
     let shown = device.reasons_of_changes();
     assert!(shown.contains(&denied), "{shown:?}");
     set_status(&device, "pending");
 
     device.cancel_move_of(OUTER);
     for (subject, reason) in device.reasons_of_changes() {
-        assert_eq!(reason, Value::Null, "{subject}");
+        assert_eq!(reason, None, "{subject}");
     }
     let expected = [
         (OUTER, ROOT_ID),
@@ -195,12 +205,16 @@ fn assert_writes_behind_org_wait(
         ("queuedUpdates", NEW_NOTE),
         ("pendingAttachments", NOTE),
     ] {
-        assert_eq!(device.reason(list, note), expected, "{list}: {note}");
+        assert_eq!(
+            device.reason(list, note).as_deref(),
+            Some(expected),
+            "{list}: {note}"
+        );
     }
     let reasons = device.reasons_of_changes();
     assert_eq!(reasons.len(), 2, "{reasons:?}");
     for subject in [CTR_ID, new.as_str()] {
-        let waiting = (subject.to_owned(), json!(expected));
+        let waiting = (subject.to_owned(), Some(expected.to_owned()));
         assert!(reasons.contains(&waiting), "{reasons:?}");
     }
 }
@@ -236,10 +250,16 @@ fn a_refused_ancestor_move_outranks_a_lower_two_factor_move_until_cancelled() {
     device.move_folder_to(OUTER, ARCHIVE);
     device.edit("private");
     assert_eq!(device.sync(), ["move", "read"]);
-    assert_eq!(device.reason("queuedUpdates", NOTE), "folder_move_refused");
+    assert_eq!(
+        device.reason("queuedUpdates", NOTE).as_deref(),
+        Some("folder_move_refused")
+    );
 
     device.cancel_move_of(OUTER);
-    assert_eq!(device.reason("queuedUpdates", NOTE), "two_factor_required");
+    assert_eq!(
+        device.reason("queuedUpdates", NOTE).as_deref(),
+        Some("two_factor_required")
+    );
 }
 
 #[test]
@@ -288,11 +308,13 @@ fn a_note_gets_a_second_folder_while_the_first_one_waits() {
     let (lane, subject, _) = device.next_change().unwrap();
     assert_eq!(lane, LocalIntentLane::DocumentPlacement);
     assert_eq!(subject, DOC_ID);
-    let reasons = device.reasons_of_changes();
-    assert!(
-        reasons.contains(&(DOC_ID.to_owned(), Value::Null)),
-        "{reasons:?}"
-    );
+    let pending = list_pending_writes_proto(&device.host, &mut device.state, None);
+    let note_link = pending
+        .items
+        .iter()
+        .find(|item| item.remote_id.as_deref() == Some(DOC_ID))
+        .expect("document.link pending item");
+    assert_eq!(note_link.primary_refusal_code, None, "{pending:?}");
 }
 
 #[test]
@@ -302,8 +324,12 @@ fn a_file_removed_before_a_move_is_asked_for_again_once_the_move_is_settled() {
     let key = json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-removed" });
     let _ = device.call("installBlobKey", &key);
     device.remove_a_file();
-    let files = json!({ "localId": NOTE, "documentId": DOC_ID });
-    let _ = device.call("syncRequestAttachmentSync", &files);
+    let _ = crate::test_host::sync_request_attachment_proto(
+        &device.host,
+        &mut device.state,
+        NOTE,
+        DOC_ID,
+    );
 
     // The folder is moved while the server is asked what files it has.
     let mut step = device.call("syncStep", &json!({}));
@@ -340,13 +366,17 @@ fn a_failure_of_the_note_itself_is_shown_before_the_refused_folder() {
     let _ = device.sync();
     let lists = ["queuedUpdates", "pendingAttachments"];
     for list in lists {
-        assert_eq!(device.reason(list, NOTE), "folder_move_refused", "{list}");
+        assert_eq!(
+            device.reason(list, NOTE).as_deref(),
+            Some("folder_move_refused"),
+            "{list}"
+        );
     }
 
     let sql = r#"UPDATE "documents" SET sync_failure_message = 'broken' WHERE local_id = ?1"#;
     exec_sql(&device.host, sql, vec![SqlValue::Text(NOTE.to_owned())]);
     for list in lists {
-        assert_eq!(device.reason(list, NOTE), Value::Null, "{list}");
+        assert_eq!(device.reason(list, NOTE), None, "{list}");
     }
 
     // Also when only the attachment waits, with no queued history update.
@@ -356,7 +386,7 @@ fn a_failure_of_the_note_itself_is_shown_before_the_refused_folder() {
         drop_updates,
         vec![SqlValue::Text(NOTE.to_owned())],
     );
-    assert_eq!(device.reason("pendingAttachments", NOTE), Value::Null);
+    assert_eq!(device.reason("pendingAttachments", NOTE), None);
 }
 
 #[test]
@@ -379,8 +409,8 @@ fn a_refused_folder_move_is_the_named_reason_until_the_last_one_is_taken_back() 
     for cancelled in [CTR_ID, OUTER] {
         for (list, note) in waiting {
             assert_eq!(
-                device.reason(list, note),
-                "folder_move_refused",
+                device.reason(list, note).as_deref(),
+                Some("folder_move_refused"),
                 "{list}: {note}"
             );
         }
@@ -388,7 +418,7 @@ fn a_refused_folder_move_is_the_named_reason_until_the_last_one_is_taken_back() 
     }
     // Gone with the move, before anything is sent.
     for (list, note) in waiting {
-        assert_eq!(device.reason(list, note), Value::Null, "{list}: {note}");
+        assert_eq!(device.reason(list, note), None, "{list}: {note}");
     }
 }
 

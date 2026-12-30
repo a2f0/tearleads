@@ -69,7 +69,7 @@ impl Device {
     }
 
     fn change_card(&mut self, text: &str) {
-        let _ = self.call("closeDocumentSession", json!({ "localId": CARD }));
+        let _ = crate::test_host::close_session_proto(&self.host, &mut self.state, CARD, false);
         let _ = self.call("openDocumentSession", json!({ "localId": CARD }));
         let _ = self.call(
             "applyDocumentSessionEdit",
@@ -121,17 +121,18 @@ impl Device {
 
     /// One of the app's own folders, which has the same id in every database.
     fn set_up_contacts(&mut self, icon: &Value) {
-        let _ = self.call(
-            "ensureSystemContainer",
-            json!({
-                "parentId": ROOT_ID,
-                "organizationId": ORG_ID,
-                "systemSlot": "contacts",
-                "name": "Contacts",
-                "icon": icon,
-                "deferRemoteSync": true,
-            }),
+        let mut req = crate::test_host::ensure_system_container_req(
+            ROOT_ID,
+            ORG_ID,
+            "contacts",
+            "Contacts",
+            RUNTIME_SEED,
+            true,
         );
+        req.icon = icon.as_str().map(str::to_owned);
+        req.user_id = Some(USER_ID.to_owned());
+        let _ = crate::test_host::ensure_system_container_proto(&self.host, &mut self.state, &req)
+            .unwrap();
     }
 
     fn rename(&mut self, folder: &str, name: &str) {

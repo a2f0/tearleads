@@ -237,8 +237,15 @@ fn assert_held_then_confirmed(
         !has_write(server),
         "write must hold before confirm ({label})"
     );
-    let pending = call_ok(host, state, "listPendingWrites", &json!({}));
-    assert_eq!(pending["heldPlaces"][0]["heldPath"], held_path, "{pending}");
+    let pending = crate::test_host::list_pending_writes_proto(host, state, None);
+    let actual_path = pending
+        .items
+        .iter()
+        .find_map(|item| item.held_place.as_ref())
+        .expect("held place")
+        .held_path
+        .as_str();
+    assert_eq!(actual_path, held_path, "{pending:?}");
     assert!(confirm_place(
         host,
         state,
@@ -313,8 +320,15 @@ fn unfiled_local_note_saved_later_into_shared_folder_holds_until_confirmed() {
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/documents"), 0);
     let held_path = format!("{SHARED_ID}/{ROOT_ID}//");
-    let pending = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
-    assert_eq!(pending["heldPlaces"][0]["heldPath"], held_path, "{pending}");
+    let pending = crate::test_host::list_pending_writes_proto(&host, &mut state, None);
+    let actual_path = pending
+        .items
+        .iter()
+        .find_map(|item| item.held_place.as_ref())
+        .expect("held place")
+        .held_path
+        .as_str();
+    assert_eq!(actual_path, held_path, "{pending:?}");
     assert!(confirm_place(
         &host,
         &mut state,

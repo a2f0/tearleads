@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
 use tearleads_proto::engine::v1::{
     CancelContainerMoveRequest, CancelContainerMoveResponse, MoveContainerRequest,
-    MoveContainerResponse,
+    MoveContainerResponse, PendingWriteOperationKind,
 };
 
 use crate::WasmEngineState;
@@ -29,7 +29,9 @@ use crate::sync::tests_live_sync_attach::seed_pending_attachment_doc;
 use crate::sync::tests_live_sync_fixtures::{
     ContainerFixture, LiveActor, call_ok, deliver_http_json, find_http_effect,
 };
-use crate::test_host::{NativeCallbackHost, rename_container_proto};
+use crate::test_host::{
+    NativeCallbackHost, list_pending_writes_proto, read_document_proto, rename_container_proto,
+};
 use crate::tests_proto_dispatch::call_proto;
 
 #[path = "tests_changes_into_moved_folders.rs"]
@@ -217,15 +219,21 @@ impl Device {
     }
 
     fn has_unsent_edits(&mut self) -> bool {
-        let pending = self.call("listPendingWrites", &json!({}));
-        let queued = pending["queuedUpdates"].as_array().unwrap();
-        queued.iter().any(|update| update["localId"] == NOTE)
+        let mut storage = HostStoragePort::new(&self.host);
+        !tearleads_client::repos::history::list_queued_history_updates(
+            &mut storage,
+            "documents",
+            NOTE,
+        )
+        .unwrap()
+        .is_empty()
     }
 
     fn text(&mut self) -> String {
-        let read = json!({ "appKind": "documents", "localId": NOTE });
-        let read = self.call("readDocument", &read);
-        read["text"].as_str().unwrap().to_owned()
+        read_document_proto(&self.host, &mut self.state, NOTE)
+            .unwrap()
+            .text
+            .clone()
     }
 
     fn new_note_is_on_the_server(&self) -> bool {
@@ -274,11 +282,24 @@ impl Device {
     }
 
     /// Why a note's waiting text or file is not sent, as the app is told.
-    fn reason(&mut self, list: &str, local_id: &str) -> Value {
-        let pending = self.call("listPendingWrites", &json!({}));
-        let mut entries = pending[list].as_array().unwrap().iter();
-        let entry = entries.find(|entry| entry["localId"] == local_id);
-        entry.unwrap_or_else(|| panic!("{list}: {local_id}"))["syncFailureCode"].clone()
+    fn reason(&mut self, list: &str, local_id: &str) -> Option<String> {
+        let kind = match list {
+            "queuedUpdates" => PendingWriteOperationKind::Update,
+            "pendingAttachments" => PendingWriteOperationKind::Attachment,
+            other => panic!("unexpected pending list '{other}'"),
+        };
+        let pending = list_pending_writes_proto(&self.host, &mut self.state, None);
+        let item = pending
+            .items
+            .iter()
+            .find(|entry| entry.local_id == local_id)
+            .unwrap_or_else(|| panic!("{list}: {local_id}"));
+        item.operations
+            .iter()
+            .find(|op| op.kind() == kind)
+            .unwrap_or_else(|| panic!("{list}: {local_id}: {item:?}"))
+            .refusal_code
+            .clone()
     }
 
     fn cancel_move_of(&mut self, container_id: &str) {
@@ -396,8 +417,11 @@ fn notes_below_a_moved_folder_wait_until_the_move_is_settled() {
         assert!(!device.new_note_is_on_the_server(), "{refusal}");
         // A move that is still tried is no reason for the user to act.
         let expected = (refusal == 403).then_some("folder_move_refused");
-        assert_eq!(device.reason("queuedUpdates", NOTE), json!(expected));
-        assert_eq!(device.reason("queuedUpdates", NEW_NOTE), json!(expected));
+        assert_eq!(device.reason("queuedUpdates", NOTE).as_deref(), expected);
+        assert_eq!(
+            device.reason("queuedUpdates", NEW_NOTE).as_deref(),
+            expected
+        );
 
         device.cancel_move_of(CTR_ID);
         if refusal == 503 {
@@ -490,10 +514,17 @@ fn a_refused_folder_move_holds_its_notes_after_a_restart() {
     assert!(!asked.contains(&"send"), "{asked:?}");
     assert!(device.has_unsent_edits());
     // The refusal is still there to be shown, and to be cancelled.
-    let pending = device.call("listPendingWrites", &json!({}));
-    let moved = &pending["localIntents"][0];
-    assert_eq!(moved["subjectId"], CTR_ID, "{pending}");
-    assert_eq!(moved["failureCode"], "move_access_denied", "{pending}");
+    let pending = list_pending_writes_proto(&device.host, &mut device.state, None);
+    let moved = pending
+        .items
+        .iter()
+        .find(|item| item.remote_id.as_deref() == Some(CTR_ID))
+        .unwrap_or_else(|| panic!("expected CTR_ID in {pending:?}"));
+    assert_eq!(
+        moved.primary_refusal_code.as_deref(),
+        Some("move_access_denied"),
+        "{pending:?}"
+    );
 
     device.cancel_move_of(CTR_ID);
     assert!(device.sync().contains(&"send"));

@@ -39,16 +39,19 @@ pub(crate) use crate::test_host_sync::{
 pub(crate) use crate::test_host_sync::{
     bootstrap_local_root_proto, cancel_container_move_proto, clear_download_history_proto,
     clear_remote_sync_state_proto, clear_session_proto, discard_blocked_container_create_proto,
-    list_download_history_proto, list_security_incidents_proto, open_identity_proto,
-    parse_workflow_data_json, record_security_incident_proto, rename_container_proto,
-    restore_document_content_proto, set_container_icon_proto, set_identity_account_binding_proto,
+    ensure_system_container_proto, ensure_system_container_req, list_download_history_proto,
+    list_pending_writes_proto, list_security_incidents_proto, open_identity_proto,
+    parse_taken_workflow_data, parse_workflow_data_json, read_document_proto,
+    record_security_incident_proto, rename_container_proto, restore_document_content_proto,
+    set_container_icon_proto, set_identity_account_binding_proto,
 };
 pub(crate) use crate::test_host_sync::{
     remote_auth_proto, remote_container_mutation_proto, remote_org_proto,
     sync_deliver_http_error_proto, sync_init_origin_proto, sync_install_basic_author_proto,
     sync_logout_proto, sync_logout_with_revoke_proto, sync_on_timer_proto, sync_on_ws_close_proto,
-    sync_on_ws_frame_proto, sync_on_ws_open_proto, sync_request_crawl_proto, sync_set_online_proto,
-    sync_set_session_proto, sync_status_proto, take_remote_result_proto,
+    sync_on_ws_frame_proto, sync_on_ws_open_proto, sync_request_attachment_proto,
+    sync_request_crawl_proto, sync_set_online_proto, sync_set_session_proto, sync_status_proto,
+    take_remote_data_proto, take_remote_result_proto,
 };
 
 pub(crate) struct NativeCallbackHost {

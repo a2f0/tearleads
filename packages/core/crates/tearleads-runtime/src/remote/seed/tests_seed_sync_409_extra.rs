@@ -355,12 +355,8 @@ fn add_edit_readd_on_seeded_note_reconciles_on_409_without_unresolved_dependenci
             "edit": { "kind": "setText", "text": "Plan\n- Pack bag\n- Bring USB-C charger" },
         }),
     );
-    let _ = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "closeDocumentSession",
-        &json!({ "localId": note_local }),
-    );
+    let _ =
+        crate::test_host::close_session_proto(&env.host_b, &mut env.state_b, &note_local, false);
     let mut reseed_req = seed_local_continuity_req(
         ORG_ID,
         ROOT_ID,

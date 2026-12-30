@@ -7,7 +7,10 @@ use crate::auth::tests_remote_auth_ops::{
     call_ok, call_raw, deliver_json, enroll_signing_device, first_http,
 };
 use crate::session_state::WasmEngineState;
-use crate::test_host::{NativeCallbackHost, require_send_http_effect, sync_on_timer_proto};
+use crate::test_host::{
+    NativeCallbackHost, parse_taken_workflow_data, require_send_http_effect, sync_on_timer_proto,
+    take_remote_result_proto,
+};
 
 const OLD_TOKEN: &str = "old-session-token-0123456789abcdef";
 const NEW_TOKEN: &str = "new-session-token-0123456789abcdef";
@@ -100,10 +103,16 @@ impl Sync {
         self.finish_renewal_from_challenge(request_id, &url)
     }
 
-    fn claim(&mut self, workflow_id: &Value, token: &str) -> Value {
-        self.call(
-            "takeRemoteWorkflowResult",
-            &json!({ "workflowId": workflow_id, "claimToken": token }),
+    fn claim(
+        &mut self,
+        workflow_id: &Value,
+        token: &str,
+    ) -> tearleads_proto::engine::v1::TakeRemoteWorkflowResultResponse {
+        take_remote_result_proto(
+            &self.host,
+            &mut self.state,
+            workflow_id.as_u64().expect("workflowId u64"),
+            token,
         )
     }
 }
@@ -149,10 +158,10 @@ fn expired_session_is_renewed_and_handed_to_every_host_that_held_it() {
     // Two tabs share this engine; both held the replaced token.
     for _ in 0..2 {
         let claimed = sync.claim(&workflow_id, OLD_TOKEN);
-        assert_eq!(claimed["data"]["token"], NEW_TOKEN);
+        assert_eq!(parse_taken_workflow_data(&claimed)["token"], NEW_TOKEN);
     }
     let stranger = sync.claim(&workflow_id, "some-other-token-0123456789");
-    assert_eq!(stranger["found"], false);
+    assert!(!stranger.found);
 }
 
 #[test]
@@ -243,7 +252,7 @@ fn replaced_token_cannot_be_put_back_but_a_new_sign_in_can() {
 
     let other = sync.set_session("third-session-token-0123456789", &json!({}));
     assert!(other["renewedSessionWorkflowId"].is_null());
-    assert_eq!(sync.claim(&workflow_id, OLD_TOKEN)["found"], false);
+    assert!(!sync.claim(&workflow_id, OLD_TOKEN).found);
 
     // A late refusal of the earlier session says nothing about this one.
     let late = sync.expire(ticket_id);

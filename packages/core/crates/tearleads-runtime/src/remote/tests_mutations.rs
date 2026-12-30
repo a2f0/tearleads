@@ -139,68 +139,54 @@ fn create_child_container_validates_access_org_depth_and_enqueues_intent() {
     assert_eq!(ro["ok"], false);
 }
 
+fn ensure_contacts_req(
+    parent_id: &str,
+    organization_id: &str,
+    defer_remote_sync: bool,
+) -> tearleads_proto::engine::v1::EnsureSystemContainerRequest {
+    crate::test_host::ensure_system_container_req(
+        parent_id,
+        organization_id,
+        "contacts",
+        "Contacts",
+        RUNTIME_SEED,
+        defer_remote_sync,
+    )
+}
+
 #[test]
 fn ensure_system_container_converges_and_promotes_without_duplicates() {
     let (host, mut state) = setup_local_root();
 
     // Deferred local-only create (offline bootstrap before root listing confirmation).
-    let first = call_ok(
-        &host,
-        &mut state,
-        "ensureSystemContainer",
-        &json!({
-            "parentId": ROOT_ID,
-            "organizationId": ORG_ID,
-            "systemSlot": "contacts",
-            "name": "Contacts",
-            "icon": "lucide:users",
-            "deferRemoteSync": true,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
-    assert_eq!(first["created"], true);
-    assert_eq!(first["promoted"], false);
-    assert_eq!(first["intentEnqueued"], false);
-    let contacts_id = first["container"]["id"].as_str().unwrap().to_owned();
+    let mut first_req = ensure_contacts_req(ROOT_ID, ORG_ID, true);
+    first_req.icon = Some("lucide:users".to_owned());
+    let first =
+        crate::test_host::ensure_system_container_proto(&host, &mut state, &first_req).unwrap();
+    assert!(first.created);
+    assert!(!first.promoted);
+    assert!(!first.intent_enqueued);
+    let contacts_id = first.container.unwrap().id;
 
     // Idempotent repeat stays local-only when deferRemoteSync=true.
-    let second = call_ok(
-        &host,
-        &mut state,
-        "ensureSystemContainer",
-        &json!({
-            "parentId": ROOT_ID,
-            "organizationId": ORG_ID,
-            "systemSlot": "contacts",
-            "name": "Contacts",
-            "deferRemoteSync": true,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
-    assert_eq!(second["container"]["id"], contacts_id);
-    assert_eq!(second["created"], false);
-    assert_eq!(second["promoted"], false);
-    assert_eq!(second["intentEnqueued"], false);
+    let second_req = ensure_contacts_req(ROOT_ID, ORG_ID, true);
+    let second =
+        crate::test_host::ensure_system_container_proto(&host, &mut state, &second_req).unwrap();
+    assert_eq!(second.container.unwrap().id, contacts_id);
+    assert!(!second.created);
+    assert!(!second.promoted);
+    assert!(!second.intent_enqueued);
 
     // Promotion enqueues one container.create intent without creating a duplicate folder.
-    let promoted = call_ok(
-        &host,
-        &mut state,
-        "ensureSystemContainer",
-        &json!({
-            "parentId": ROOT_ID,
-            "organizationId": ORG_ID,
-            "systemSlot": "contacts",
-            "name": "Contacts",
-            "promoteLocalOnly": true,
-            "awaitParentListing": true,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
-    assert_eq!(promoted["container"]["id"], contacts_id);
-    assert_eq!(promoted["created"], false);
-    assert_eq!(promoted["promoted"], true);
-    assert_eq!(promoted["intentEnqueued"], true);
+    let mut promote_req = ensure_contacts_req(ROOT_ID, ORG_ID, false);
+    promote_req.promote_local_only = true;
+    promote_req.await_parent_listing = true;
+    let promoted =
+        crate::test_host::ensure_system_container_proto(&host, &mut state, &promote_req).unwrap();
+    assert_eq!(promoted.container.unwrap().id, contacts_id);
+    assert!(!promoted.created);
+    assert!(promoted.promoted);
+    assert!(promoted.intent_enqueued);
 
     // If a synced folder exists for the same slot, lookup prefers the synced one (#3946).
     let synced_id = "20000000-0000-4000-8000-000000000002";
@@ -218,21 +204,12 @@ fn ensure_system_container_converges_and_promotes_without_duplicates() {
             "serverCreatedAt": "2026-04-07T00:00:05.000Z"
         }),
     );
-    let preferred = call_ok(
-        &host,
-        &mut state,
-        "ensureSystemContainer",
-        &json!({
-            "parentId": ROOT_ID,
-            "organizationId": ORG_ID,
-            "systemSlot": "contacts",
-            "name": "Contacts",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
-    assert_eq!(preferred["container"]["id"], synced_id);
-    assert_eq!(preferred["created"], false);
-    assert_eq!(preferred["promoted"], false);
+    let prefer_req = ensure_contacts_req(ROOT_ID, ORG_ID, false);
+    let preferred =
+        crate::test_host::ensure_system_container_proto(&host, &mut state, &prefer_req).unwrap();
+    assert_eq!(preferred.container.unwrap().id, synced_id);
+    assert!(!preferred.created);
+    assert!(!preferred.promoted);
 }
 
 #[test]
@@ -243,37 +220,17 @@ fn ensure_system_container_allows_empty_org_on_pre_registration_local_root() {
     let root_id =
         crate::test_host::bootstrap_local_root_proto(&host, &mut state, None, Some(RUNTIME_SEED));
 
-    let created = call_ok(
-        &host,
-        &mut state,
-        "ensureSystemContainer",
-        &json!({
-            "parentId": root_id,
-            "organizationId": "",
-            "systemSlot": "contacts",
-            "name": "Contacts",
-            "deferRemoteSync": true,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
-    assert_eq!(created["created"], true);
-    assert_eq!(created["container"]["organizationId"], "");
+    let req = ensure_contacts_req(&root_id, "", true);
+    let created = crate::test_host::ensure_system_container_proto(&host, &mut state, &req).unwrap();
+    assert!(created.created);
+    let created_ctr = created.container.unwrap();
+    assert_eq!(created_ctr.organization_id, "");
 
-    // Omitting organizationId also resolves to "" and converges idempotently.
-    let repeated = call_ok(
-        &host,
-        &mut state,
-        "ensureSystemContainer",
-        &json!({
-            "parentId": root_id,
-            "systemSlot": "contacts",
-            "name": "Contacts",
-            "deferRemoteSync": true,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
-    assert_eq!(repeated["created"], false);
-    assert_eq!(repeated["container"]["id"], created["container"]["id"]);
+    // Repeating with empty organizationId converges idempotently.
+    let repeated =
+        crate::test_host::ensure_system_container_proto(&host, &mut state, &req).unwrap();
+    assert!(!repeated.created);
+    assert_eq!(repeated.container.unwrap().id, created_ctr.id);
 }
 
 pub(crate) fn create_folder_id(

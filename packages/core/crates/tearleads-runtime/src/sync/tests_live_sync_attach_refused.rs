@@ -120,12 +120,8 @@ fn a_reader_gets_new_files_while_an_own_one_waits() {
     // SQLite listing column says `"read"` or is still stale/spoofed `"write"`.
     for listing_level in ["read", "write"] {
         let (host, mut state, fixture) = read_only_refused_device(listing_level);
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "syncRequestAttachmentSync",
-            &json!({ "localId": LOCAL_ID, "documentId": DOC_ID }),
-        );
+        let _ =
+            crate::test_host::sync_request_attachment_proto(&host, &mut state, LOCAL_ID, DOC_ID);
         let (trace, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
         let steps = &trace.seen_steps;
         assert!(
@@ -180,12 +176,7 @@ fn an_attachment_only_note_clears_refusal_once_sent() {
     let (host, mut state, _actor, fixture) = refused_device();
     clear_queued_text_edits(&host);
     set_level(&host, "write");
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestAttachmentSync",
-        &json!({ "localId": LOCAL_ID, "documentId": DOC_ID }),
-    );
+    let _ = crate::test_host::sync_request_attachment_proto(&host, &mut state, LOCAL_ID, DOC_ID);
     let (trace, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
     assert!(sends_a_file(&trace), "{:?}", trace.seen_steps);
     assert_eq!(waiting_files(&host), 0);
@@ -251,12 +242,7 @@ fn a_live_cached_attachment_only_note_recovers_without_restart() {
         .unwrap()
         .prime_verified_doc_projection(DOC_ID.to_owned(), cached_read_proj.clone());
 
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestAttachmentSync",
-        &json!({ "localId": LOCAL_ID, "documentId": DOC_ID }),
-    );
+    let _ = crate::test_host::sync_request_attachment_proto(&host, &mut state, LOCAL_ID, DOC_ID);
     let (trace, _) = drive_attachment_sync_http(&host, &mut state, &write_fixture.projection);
     assert!(sends_a_file(&trace), "{:?}", trace.seen_steps);
     assert_eq!(waiting_files(&host), 0);

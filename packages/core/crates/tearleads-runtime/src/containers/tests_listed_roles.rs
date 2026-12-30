@@ -27,9 +27,7 @@ use crate::sync::intents::tests_intent_replay_extra::{
     empty_parent_pages_for_request, upsert_synced_ctr,
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{
-    call_cmd, call_ok, deliver_http_json, find_http_effect,
-};
+use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
 use crate::test_host::NativeCallbackHost;
 
 pub(crate) const NOW: &str = "2026-12-19T00:00:00.000Z";
@@ -191,19 +189,22 @@ fn no_second_system_folder_is_made_while_a_listed_one_is_unproven() {
     let held = get_container(&mut storage, FOLDER_ID).unwrap().unwrap();
     assert_eq!(held.system_slot, None);
 
-    let ensure = json!({
-        "organizationId": ORG_ID, "parentId": ROOT_ID, "systemSlot": SLOT, "name": "Contacts",
-        "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let refused = call_cmd(&host, &mut state, "ensureSystemContainer", &ensure);
-    assert_eq!(refused["ok"], false);
-    let reason = refused["message"].as_str().unwrap();
-    assert!(reason.contains("not verified yet"), "{refused}");
+    let ensure = crate::test_host::ensure_system_container_req(
+        ROOT_ID,
+        ORG_ID,
+        SLOT,
+        "Contacts",
+        RUNTIME_SEED,
+        true,
+    );
+    let refused =
+        crate::test_host::ensure_system_container_proto(&host, &mut state, &ensure).unwrap_err();
+    assert!(refused.message.contains("not verified yet"), "{refused:?}");
 
     // The signed head says that the folder is an ordinary one.
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
-    let made = call_ok(&host, &mut state, "ensureSystemContainer", &ensure);
-    assert_ne!(made["container"]["id"], FOLDER_ID);
+    let made = crate::test_host::ensure_system_container_proto(&host, &mut state, &ensure).unwrap();
+    assert_ne!(made.container.unwrap().id, FOLDER_ID);
 }
 
 /// The id of a system folder can be predicted, so a listing can use it.
@@ -213,12 +214,16 @@ fn a_listed_folder_with_a_predictable_id_is_not_taken_for_the_system_folder() {
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     let id = derive_system_container_id(ROOT_ID, SLOT);
     upsert_synced_ctr(&host, &mut state, &id, Some(ROOT_ID), "Shared", None);
-    let ensure = json!({
-        "organizationId": ORG_ID, "parentId": ROOT_ID, "systemSlot": SLOT, "name": "Contacts",
-        "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let refused = call_cmd(&host, &mut state, "ensureSystemContainer", &ensure);
-    assert_eq!(refused["ok"], false, "{refused}");
+    let ensure = crate::test_host::ensure_system_container_req(
+        ROOT_ID,
+        ORG_ID,
+        SLOT,
+        "Contacts",
+        RUNTIME_SEED,
+        true,
+    );
+    let refused = crate::test_host::ensure_system_container_proto(&host, &mut state, &ensure);
+    assert!(refused.is_err(), "{refused:?}");
     let mut storage = HostStoragePort::new(&host);
     let held = get_container(&mut storage, &id).unwrap().unwrap();
     assert_eq!(held.system_slot, None);

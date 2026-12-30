@@ -179,9 +179,8 @@ fn a_note_still_held_for_a_strangers_document_stays_in_the_trash_with_its_notice
     server.serve(&host, &mut state);
     assert_parked_foreign_doc(&host, LOCAL_ID);
     assert_eq!(shown_in(&host).as_deref(), Some(TRASH));
-    let note = json!({ "localId": LOCAL_ID });
-    let read = call_ok(&host, &mut state, "readDocument", &note);
-    assert_eq!(read["text"], TEXT, "{read}");
+    let read = crate::test_host::read_document_proto(&host, &mut state, LOCAL_ID).unwrap();
+    assert_eq!(read.text, TEXT, "{read:?}");
 
     // The user has seen the notice and empties the Trash again.
     let (deleted, kept) = empty_trash(&host, &mut state, &mut server);
@@ -307,9 +306,8 @@ fn assert_kept_with_its_notice((command, input): (&str, &Value), places: &[&str]
         places.last().copied(),
         "{command}"
     );
-    let note = json!({ "localId": LOCAL_ID });
-    let read = call_ok(&host, &mut state, "readDocument", &note);
-    assert_eq!(read["text"], TEXT, "{command}: {read}");
+    let read = crate::test_host::read_document_proto(&host, &mut state, LOCAL_ID).unwrap();
+    assert_eq!(read.text, TEXT, "{command}: {read:?}");
 }
 
 #[test]
