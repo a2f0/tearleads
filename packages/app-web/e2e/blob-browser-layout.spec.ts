@@ -169,3 +169,39 @@ test("a PDF blob previews inline at a fixed height in its detail", async ({
   expect(pages.width).toBeCloseTo(widget.width, 0);
   expect(pages.height).toBeCloseTo(widget.height - toolbar.height, 0);
 });
+
+// Clicking a row button whose visual swaps asynchronously (e.g. a file-type
+// icon replaced by a freshly drawn thumbnail between mousedown and mouseup)
+// must still fire click on the button instead of dropping it on the detached
+// mousedown target.
+test("clicking a blob row still opens its detail if the thumbnail swaps mid-press", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await attachThumbnailToNewNote(page);
+
+  await page.goto("/app/explorer/blobs");
+  const button = page
+    .getByRole("table", { name: "Blob Browser" })
+    .locator("tbody tr")
+    .filter({ hasText: "thumbnail.svg" })
+    .getByRole("button")
+    .first();
+  await expect(button).toBeVisible();
+
+  const box = await boxOf(button);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await button.locator(".mini-app-item-thumb").evaluate((thumb) => {
+    const replacement = document.createElement("span");
+    replacement.style.display = "block";
+    replacement.style.width = "100%";
+    replacement.style.height = "100%";
+    thumb.replaceChildren(replacement);
+  });
+  await page.mouse.up();
+
+  await expect(
+    page.getByRole("table", { name: "Document Links" }),
+  ).toBeVisible();
+});

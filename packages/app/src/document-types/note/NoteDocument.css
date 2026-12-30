@@ -213,6 +213,7 @@
   overflow: hidden;
   border-bottom: var(--border-width) solid var(--color-hairline);
   background: color-mix(in srgb, currentColor 5%, transparent);
+  pointer-events: none;
 }
 
 .note-document-attachment-thumb-image {
