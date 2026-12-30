@@ -38,6 +38,7 @@ import {
   MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
 } from "../util/documentSyncLimits";
 import { isUuidV4String, UUID_V4_PATTERN } from "../util/uuid";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 export const DocumentContentKeyTargetEnvelopeResponseSchema = loosePlainObject({
   containerId: nonEmptyStringSchema,
@@ -117,6 +118,7 @@ export const DocumentDekLogResponseSchema =
         DOCUMENT_DEK_LOG_PAGE_LIMIT,
       ),
       hasMore: z.boolean(),
+      transparencyProof: TransparencyProofEnvelopeSchema.optional(),
     }).superRefine(({ epochs }, context) => {
       if (epochs.filter((epoch) => epoch.sealedKeyring !== null).length > 1) {
         context.addIssue({
@@ -254,6 +256,7 @@ export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
     contentKeyBundles: arraySchema(DocumentContentKeyBundleResponseSchema),
     documentId: z.string(),
     pullPage: DocumentSyncPullPageResponseSchema,
+    transparencyProof: TransparencyProofEnvelopeSchema.optional(),
     updates: arraySchema(
       DocumentSyncUpdateResponseSchema,
       MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,

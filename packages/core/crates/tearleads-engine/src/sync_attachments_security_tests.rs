@@ -31,7 +31,7 @@ use crate::test_support::{
 };
 
 fn binding_list_entry(blob_id: &str, write_header: &Value, target_hash: &str) -> Value {
-    json!([{
+    json!({ "attachments": [{
         "bindingId": "bind-sec-1",
         "blobId": blob_id,
         "slotId": "slot-sec",
@@ -42,7 +42,7 @@ fn binding_list_entry(blob_id: &str, write_header: &Value, target_hash: &str) ->
         "blobKekTargets": { "blobKeyTargetHash": target_hash, "targets": [] },
         "writeAuthorization": { "blobKeyTargetHash": target_hash },
         "contentKeyBundle": { "contentKeyEpoch": 1, "targets": [] },
-    }])
+    }] })
 }
 
 fn make_upload_input<'a>(
@@ -421,7 +421,7 @@ fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
     let fx = AttachmentTestFixture::new(&mut rng);
     let clock = FixedClock(1_765_000_000_000);
     let doc_mh = "a".repeat(64);
-    let list_json = json!([{
+    let list_json = json!({ "attachments": [{
         "bindingId": "bind-det-err",
         "blobId": "12121212-1212-4121-8121-121212121212",
         "slotId": "slot-err",
@@ -432,7 +432,7 @@ fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
         "blobKekTargets": { "blobKeyTargetHash": "1".repeat(64), "targets": [] },
         "writeAuthorization": { "blobKeyTargetHash": "1".repeat(64) },
         "contentKeyBundle": { "contentKeyEpoch": 1, "targets": [] },
-    }]);
+    }] });
     let stale = json!({ "code": "attachment_access_state_stale", "error": "stale" });
 
     // 1. Organization change across refresh MUST fail closed with SyncError::Crypto.

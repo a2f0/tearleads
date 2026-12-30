@@ -154,7 +154,7 @@ impl AttachmentPlace<'_> {
                 .map(BlobContentKeyTargetRef::to_json)
                 .collect(),
         );
-        json!([{
+        json!({ "attachments": [{
             "bindingId": binding_id,
             "blobId": blob_id,
             "slotId": slot_id,
@@ -173,7 +173,7 @@ impl AttachmentPlace<'_> {
                 "targetHash": target_hash,
                 "targets": wrapped,
             },
-        }])
+        }] })
     }
 }
 

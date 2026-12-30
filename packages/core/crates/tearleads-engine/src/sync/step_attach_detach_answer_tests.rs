@@ -105,7 +105,9 @@ impl Device {
         let fx = AttachmentTestFixture::new(&mut self.rng);
         let mut access = fx.access(&"a".repeat(64), &"b".repeat(64));
         access.organization_id = self.organization_id.to_owned();
-        let listing = Value::Array(bound.iter().map(|slot| binding(slot)).collect());
+        let listing = json!({
+            "attachments": bound.iter().map(|slot| binding(slot)).collect::<Vec<_>>(),
+        });
         let mut held = HeldProjectionCitations::default();
         let mut deps = sec_deps(&mut self.exec, &mut self.db, None, &mut self.rng, &mut held);
         let mut step = DetachRemovedSlotsStep::new(

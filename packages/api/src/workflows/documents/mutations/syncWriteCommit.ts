@@ -205,6 +205,7 @@ export interface CommittedSyncDocumentWrites {
   readonly contentKeyBundle: Awaited<
     ReturnType<typeof resolveSyncContentKeyBundle>
   >["contentKeyBundle"];
+  readonly createdContentKeyEpoch?: number | undefined;
   readonly currentTargets: Awaited<
     ReturnType<typeof resolveCurrentDocumentKekTargets>
   >;
@@ -433,7 +434,7 @@ export async function commitSyncDocumentWrites(
     lockedContainerHeads,
     prelockAccess,
   });
-  const { contentKeyBundle, servedStaleBundle } =
+  const { contentKeyBundle, createdContentKeyEpoch, servedStaleBundle } =
     await resolveSyncContentKeyBundle({
       createdBundle:
         createdDocument &&
@@ -463,6 +464,7 @@ export async function commitSyncDocumentWrites(
     appendResult,
     containerRekeys,
     contentKeyBundle,
+    ...(createdContentKeyEpoch === undefined ? {} : { createdContentKeyEpoch }),
     currentTargets,
     servedStaleBundle,
   };

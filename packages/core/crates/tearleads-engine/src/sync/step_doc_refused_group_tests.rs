@@ -349,7 +349,7 @@ pub(super) fn run_attachment_group_pass(
         }
         if request.url.ends_with("/attachments") {
             attach_list_reads += 1;
-            return status_resp(200, &json!([]));
+            return status_resp(200, &json!({ "attachments": [] }));
         }
         status_resp(404, &json!({ "error": "not found" }))
     });

@@ -52,9 +52,15 @@ pub(super) fn parse_attachment_summary(
 pub(crate) fn parse_recoverable_document_attachments_list(
     resp: &Value,
 ) -> Result<Vec<RecoverableBlobAttachmentSummaryWire>, SyncError> {
-    let arr = resp.as_array().ok_or_else(|| {
-        SyncError::protocol("recoverable document attachments response must be array")
-    })?;
+    let arr = resp
+        .as_object()
+        .and_then(|obj| obj.get("attachments"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::protocol(
+                "recoverable document attachments response must be object with attachments array",
+            )
+        })?;
     let mut out = Vec::with_capacity(arr.len());
     for entry in arr {
         let obj = entry

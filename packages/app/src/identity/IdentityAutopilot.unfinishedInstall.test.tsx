@@ -216,6 +216,23 @@ async function clickSignIn(install: Install, name: string): Promise<void> {
   await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
 }
 
+async function runWhileOffline(
+  fn: (goOnline: () => Promise<void>) => Promise<void>,
+): Promise<void> {
+  const restore = goOffline();
+  let restored = false;
+  const goOnline = async () => {
+    if (restored) return;
+    restored = true;
+    await restore();
+  };
+  try {
+    await fn(goOnline);
+  } finally {
+    await goOnline();
+  }
+}
+
 for (const withPhrase of [false, true]) {
   test(
     `an install closed before its first downloads says why it cannot sign in ${withPhrase ? "with its phrase" : "after a restart"}, and offers a button`,
@@ -224,22 +241,23 @@ for (const withPhrase of [false, true]) {
         useFaultyApi(),
         "withholdsDocuments",
       );
-      const goOnline = goOffline();
-      const install = await reopen(closed, withPhrase);
-      const window = await openIdentityManagerForPane(install.pane);
-      await within(window).findByText(/no network connection/u, {}, TIMEOUT);
-      within(window).getByRole("button", { name: "Login" });
-      expect(install.pane.textContent).not.toContain("Signing you in");
-      const note = "Written before the sign-in";
-      // Explorer has no folder to write into after a mere restart.
-      if (withPhrase) await writeNote(install, note);
-      await goOnline();
-      await clickSignIn(install, "Login");
-      await expectOneAccount(install, closed);
-      if (withPhrase) {
-        await expectNotes(closed.created, [note]);
+      await runWhileOffline(async (goOnline) => {
+        const install = await reopen(closed, withPhrase);
+        const window = await openIdentityManagerForPane(install.pane);
+        await within(window).findByText(/no network connection/u, {}, TIMEOUT);
+        within(window).getByRole("button", { name: "Login" });
+        expect(install.pane.textContent).not.toContain("Signing you in");
+        const note = "Written before the sign-in";
+        // Explorer has no folder to write into after a mere restart.
+        if (withPhrase) await writeNote(install, note);
+        await goOnline();
+        await clickSignIn(install, "Login");
         await expectOneAccount(install, closed);
-      }
+        if (withPhrase) {
+          await expectNotes(closed.created, [note]);
+          await expectOneAccount(install, closed);
+        }
+      });
     },
     LONG,
   );
@@ -252,20 +270,21 @@ test(
       useFaultyApi(),
       "refusesDevices",
     );
-    const goOnline = goOffline();
-    const install = await reopen(closed, true);
-    await openIdentityManagerForPane(install.pane);
-    await within(install.pane).findByText(
-      /no keys for your account/u,
-      {},
-      TIMEOUT,
-    );
-    const ann = { firstName: "Ann", lastName: "Friend", nickname: "Ann" };
-    await createPaneCustomContact(install.pane, ann);
-    await waitForLifecycleSettled();
-    await goOnline();
-    await clickSignIn(install, "Add This Device");
-    await expectOneAccount(install, closed, ["Ann", "Bob"]);
+    await runWhileOffline(async (goOnline) => {
+      const install = await reopen(closed, true);
+      await openIdentityManagerForPane(install.pane);
+      await within(install.pane).findByText(
+        /no keys for your account/u,
+        {},
+        TIMEOUT,
+      );
+      const ann = { firstName: "Ann", lastName: "Friend", nickname: "Ann" };
+      await createPaneCustomContact(install.pane, ann);
+      await waitForLifecycleSettled();
+      await goOnline();
+      await clickSignIn(install, "Add This Device");
+      await expectOneAccount(install, closed, ["Ann", "Bob"]);
+    });
   },
   LONG,
 );

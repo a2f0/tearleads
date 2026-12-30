@@ -176,7 +176,7 @@ impl Device {
             let (status, answer) = match path {
                 "/containers/writer-projections/query" => (200, self.folders_asked_for(&body)),
                 "/documents/writer-projections/query" => (200, self.note.clone()),
-                path if path.ends_with("/attachments") => (200, json!([])),
+                path if path.ends_with("/attachments") => (200, json!({ "attachments": [] })),
                 path if is_change(path) => {
                     changes.push(path.to_owned());
                     assert!(changes.len() < 20, "no pause: {changes:?}");

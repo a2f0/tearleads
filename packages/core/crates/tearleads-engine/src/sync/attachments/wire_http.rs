@@ -284,8 +284,14 @@ pub(crate) fn parse_document_attachments_list(
     resp: &Value,
 ) -> Result<Vec<BlobAttachmentSummaryWire>, SyncError> {
     let arr = resp
-        .as_array()
-        .ok_or_else(|| SyncError::protocol("document attachments response must be array"))?;
+        .as_object()
+        .and_then(|obj| obj.get("attachments"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::protocol(
+                "document attachments response must be object with attachments array",
+            )
+        })?;
     let mut out = Vec::with_capacity(arr.len());
     let mut seen_slots = tearleads_core::canonical::StringSet::new();
     for entry in arr {

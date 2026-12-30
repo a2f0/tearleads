@@ -105,10 +105,10 @@ function clickOpenPaneMenuItem(name: string) {
 export async function openIdentityManagerForPane(
   pane: HTMLElement,
 ): Promise<HTMLElement> {
-  const existing = pane.querySelector<HTMLElement>(".identity-manager");
-  if (existing) {
-    const existingWindow = existing.closest<HTMLElement>(".window");
-    invariant(existingWindow, "identity manager window not found");
+  const existingWindow = pane
+    .querySelector<HTMLElement>(".window .identity-manager")
+    ?.closest<HTMLElement>(".window");
+  if (existingWindow) {
     return existingWindow;
   }
 
@@ -118,13 +118,13 @@ export async function openIdentityManagerForPane(
   await interact(() => {
     clickOpenPaneMenuItem("Identity Manager");
   });
-  const identityManager = await waitFor(() => {
-    const app = pane.querySelector<HTMLElement>(".identity-manager");
-    expect(app).toBeTruthy();
-    return app;
+  const identityManagerWindow = await waitFor(() => {
+    const win = pane
+      .querySelector<HTMLElement>(".window .identity-manager")
+      ?.closest<HTMLElement>(".window");
+    expect(win).toBeTruthy();
+    return win;
   });
-  invariant(identityManager, "identity manager not found");
-  const identityManagerWindow = identityManager.closest<HTMLElement>(".window");
   invariant(identityManagerWindow, "identity manager window not found");
   return identityManagerWindow;
 }

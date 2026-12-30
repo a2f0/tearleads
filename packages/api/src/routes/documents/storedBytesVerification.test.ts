@@ -191,7 +191,9 @@ test("a cold device verifies every hash-acknowledged write from its stored bytes
     ).toBe(servedDocument.contentKeyBundle.targetHash);
 
     const bindings = await fresh.listDocumentAttachments(created.documentId);
-    const binding = bindings?.find((entry) => entry.slotId === SLOT_ID);
+    const binding = bindings?.attachments.find(
+      (entry) => entry.slotId === SLOT_ID,
+    );
     if (!binding) throw new Error("Expected served attachment binding");
     expect(binding.blobId).toBe(staged.blobId);
     const encrypted = await fresh.getBlobBytes(staged.blobId);

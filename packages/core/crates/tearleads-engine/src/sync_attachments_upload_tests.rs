@@ -453,7 +453,7 @@ fn multipart_resume_skips_completed_parts_handles_500_404_and_abandonment() {
             404,
             &json!({ "code": "multipart_blob_stage_not_found", "error": "stage expired" }),
         ),
-        json_resp(200, &json!([])),
+        json_resp(200, &json!({ "attachments": [] })),
     ]);
     let mut client_404 = authed_client(&mut http_404, &clock);
     let rec = upload_and_bind_document_attachment(

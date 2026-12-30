@@ -30,10 +30,10 @@ export async function listServerAttachmentSlotIds(
   device: Device,
   documentId: string,
 ): Promise<string[]> {
-  const bindings = await device.sdk.documents
+  const listed = await device.sdk.documents
     .workflowRuntime()
     .apiClient.listDocumentAttachments(documentId, { refresh: true });
-  return (bindings ?? []).map(({ slotId }) => slotId);
+  return (listed?.attachments ?? []).map(({ slotId }) => slotId);
 }
 
 /** Attaches one UTF-8 file to `store` and waits until the API holds its binding. */

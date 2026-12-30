@@ -20,6 +20,7 @@ import { toStoredContentKeyBundleInput } from "./shared/records";
 
 interface ResolvedSyncContentKeyBundle {
   readonly contentKeyBundle: StoredDocumentContentKeyBundle;
+  readonly createdContentKeyEpoch?: number | undefined;
   /**
    * True when a read-only pull was served against the stored bundle even
    * though it no longer matches the current KEK targets. The response must
@@ -37,6 +38,56 @@ function isStaleSyncStateError(error: unknown): boolean {
   );
 }
 
+async function storeIncomingSyncContentKeyBundle(input: {
+  readonly bundle: NonNullable<DocumentSyncRequest["contentKeyBundle"]>;
+  readonly createdBundle?: StoredDocumentContentKeyBundle | undefined;
+  readonly documentId: string;
+  readonly executor: DatabaseTransaction;
+  readonly lockedTargets: DocumentKekTargetsRead;
+  readonly request: DocumentSyncRequest;
+  readonly userId?: string | undefined;
+}): Promise<ResolvedSyncContentKeyBundle> {
+  const actorVerification = input.userId
+    ? {
+        actorUserId: input.userId,
+        executor: input.executor,
+        ...(input.request.authorizingContainerPathRefs?.length
+          ? {
+              expectedAuthorizingManifestHashes:
+                input.request.authorizingContainerPathRefs.flatMap((path) =>
+                  path.map((ref) => ref.manifestHash),
+                ),
+            }
+          : {}),
+      }
+    : undefined;
+  const contentKeyBundle = await storeDocumentContentKeyBundleInTransaction(
+    {
+      ...toStoredContentKeyBundleInput(
+        input.documentId,
+        input.bundle,
+        actorVerification,
+      ),
+      resolvedTargets: input.lockedTargets,
+      carried: input.createdBundle
+        ? { bundle: input.createdBundle, kind: "created" }
+        : { kind: "none" },
+    },
+    input.executor,
+  );
+  await enqueueDocumentContentKeyBundleTransparencyLeaf(
+    input.executor,
+    contentKeyBundle,
+  );
+  return {
+    contentKeyBundle,
+    ...(contentKeyBundle.epochCreated
+      ? { createdContentKeyEpoch: contentKeyBundle.contentKeyEpoch }
+      : {}),
+    servedStaleBundle: false,
+  };
+}
+
 /**
  * `lockedTargets` is the transaction's post-lock target read; each check reuses
  * it when it asks for the same parent-edge strictness and resolves again
@@ -52,41 +103,15 @@ export async function resolveSyncContentKeyBundle(input: {
   readonly userId?: string | undefined;
 }): Promise<ResolvedSyncContentKeyBundle> {
   if (input.request.contentKeyBundle) {
-    const contentKeyBundle = await storeDocumentContentKeyBundleInTransaction(
-      {
-        ...toStoredContentKeyBundleInput(
-          input.documentId,
-          input.request.contentKeyBundle,
-          input.userId
-            ? {
-                actorUserId: input.userId,
-                executor: input.executor,
-                ...(input.request.authorizingContainerPathRefs?.length
-                  ? {
-                      expectedAuthorizingManifestHashes:
-                        input.request.authorizingContainerPathRefs.flatMap(
-                          (path) => path.map((ref) => ref.manifestHash),
-                        ),
-                    }
-                  : {}),
-              }
-            : undefined,
-        ),
-        resolvedTargets: input.lockedTargets,
-        carried: input.createdBundle
-          ? { bundle: input.createdBundle, kind: "created" }
-          : { kind: "none" },
-      },
-      input.executor,
-    );
-    await enqueueDocumentContentKeyBundleTransparencyLeaf(
-      input.executor,
-      contentKeyBundle,
-    );
-    return {
-      contentKeyBundle,
-      servedStaleBundle: false,
-    };
+    return storeIncomingSyncContentKeyBundle({
+      bundle: input.request.contentKeyBundle,
+      createdBundle: input.createdBundle,
+      documentId: input.documentId,
+      executor: input.executor,
+      lockedTargets: input.lockedTargets,
+      request: input.request,
+      userId: input.userId,
+    });
   }
 
   try {

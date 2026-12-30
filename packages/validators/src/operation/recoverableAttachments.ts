@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
+import { OptionalKnownTransparencyCheckpointsHeadersSchema } from "../request";
 import {
   type ListRecoverableDocumentAttachmentsResponse,
   ListRecoverableDocumentAttachmentsResponseSchema,
@@ -9,6 +10,7 @@ import {
   nonEmptyStringSchema,
   uuidStringSchema,
 } from "../schema";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { DocumentAttachmentsPathParamsSchema } from "./attachments";
 import { blobBytesOperationCommon } from "./blobBytes";
 import { BlobDownloadResponseSchema } from "./blobDownloads";
@@ -81,11 +83,12 @@ const RecoverableDocumentAttachmentPathParamsSchema = z.strictObject({
 
 export const listRecoverableDocumentAttachmentsOperation = defineJsonOperation({
   auth: "session",
-  ...operationFailures([400, 401, 403, 404, 409, 500]),
+  ...operationFailures([400, 401, 403, 404, 409, 500, 503]),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "documents.attachments.recoverable.list",
   summary: "List recoverable detached document attachments",
   description:
-    "Pages a document's detached attachment bindings whose encrypted blobs remain on the server (during the retention grace period or while referenced elsewhere), newest detachment first, optionally filtered by `slotId` and paginated with `afterBindingId` / `beforeDetachedAt` and `limit` (1-100). Returns each blob's signed binding event, signed write header, key targets, and blob content-key bundle. Requires write access through a linked container path.",
+    "Pages a document's detached attachment bindings whose encrypted blobs remain on the server (during the retention grace period or while referenced elsewhere), newest detachment first, optionally filtered by `slotId` and paginated with `afterBindingId` / `beforeDetachedAt` and `limit` (1-100). Returns each blob's signed binding event, signed write header, key targets, and blob content-key bundle. When transparency logging is active, rows lacking a committed `attachment.bind` or document manifest leaf are omitted (and reported to server failure telemetry) while scanning in 100-row chunks so healthy detached files stay recoverable without short-page truncation (returning `503` if the scan cap is exhausted before any provable row is found or if a leaf is still pending). Requires write access through a linked container path.",
   method: "GET",
   params: DocumentAttachmentsPathParamsSchema,
   path: "/documents/{documentId}/attachments/recoverable",
@@ -93,6 +96,7 @@ export const listRecoverableDocumentAttachmentsOperation = defineJsonOperation({
   responses: {
     200: ListRecoverableDocumentAttachmentsResponseSchema,
   },
+  runtimeRefinements: [...transparencyProofOperationRefinements],
 });
 
 export const getRecoverableDocumentAttachmentDownloadOperation =

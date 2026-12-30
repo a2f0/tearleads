@@ -83,7 +83,7 @@ fn sync(
         let answer = match path {
             HEAD_READ => head.clone(),
             "/containers/writer-projections/query" => signed.child_ctr_batch.clone(),
-            _ if path.ends_with("/attachments") => json!([]),
+            _ if path.ends_with("/attachments") => json!({ "attachments": [] }),
             _ if path.ends_with("/link") || path.ends_with("/unlink") => json!({ "ok": true }),
             // The move is settled, and the rest of the sync begins.
             _ => break,

@@ -319,7 +319,7 @@ fn a_file_removed_before_a_move_is_asked_for_again_once_the_move_is_settled() {
         step = deliver_http_json(&device.host, &mut device.state, id, 200, &device.note);
     };
     device.move_folder();
-    let none = json!([]);
+    let none = json!({ "attachments": [] });
     let step = deliver_http_json(&device.host, &mut device.state, asked_for_files, 200, &none);
     assert_eq!(device.sync_from(step), ["move"]);
 

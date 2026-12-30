@@ -145,21 +145,23 @@ test("ancestor rotation keeps recovery projections and document reads available 
     `/documents/${created.id}/attachments`,
   );
   expect(attachments.status).toBe(200);
-  expect(await attachments.json()).toMatchObject([
-    {
-      bindingId: attachment.binding.bindingId,
-      blobId: attachment.blobId,
-      contentKeyBundle: attachment.request.contentKeyBundle,
-      blobKekTargets: {
-        targets: [
-          {
-            containerId: child.containerId,
-            containerKeyEpochId: child.containerKek.containerKeyEpochId,
-          },
-        ],
+  expect(await attachments.json()).toMatchObject({
+    attachments: [
+      {
+        bindingId: attachment.binding.bindingId,
+        blobId: attachment.blobId,
+        contentKeyBundle: attachment.request.contentKeyBundle,
+        blobKekTargets: {
+          targets: [
+            {
+              containerId: child.containerId,
+              containerKeyEpochId: child.containerKek.containerKeyEpochId,
+            },
+          ],
+        },
       },
-    },
-  ]);
+    ],
+  });
   const read = await postSync(buildDocumentPullSyncRequest(created));
   expect(read.status).toBe(200);
   const body = await read.json();

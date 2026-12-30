@@ -82,13 +82,13 @@ fn step_attach_detach_rejects_bad_ack_and_org_change_restoring_slot_states() {
     let fx = AttachmentTestFixture::new(&mut rng);
     let mut access = fx.access(&"a".repeat(64), &"b".repeat(64));
     access.organization_id = org_1.to_owned();
-    let list_body = json!([{
+    let list_body = json!({ "attachments": [{
         "bindingId": "bind-rm", "blobId": "blob-rm", "slotId": "slot-rm",
         "documentManifestHash": "a".repeat(64), "bindingEvent": {}, "writeHeader": {},
         "blobKekTargets": { "blobKeyTargetHash": "c".repeat(64), "targets": [] },
         "writeAuthorization": { "blobKeyTargetHash": "c".repeat(64), "targets": [] },
         "contentKeyBundle": { "contentKeyEpoch": 1 },
-    }]);
+    }] });
     let mut exec =
         DefaultSyncLaneExecutor::new(actor1.author.clone(), actor1.caller_keys, "note", 77);
     exec.register_trusted_signer_key(
@@ -461,6 +461,7 @@ fn step_attach_hydrate_download_rejects_tampered_ciphertext_and_headers() {
         "writeAuthorization": { "blobKeyTargetHash": "c".repeat(64), "targets": [] },
         "contentKeyBundle": { "contentKeyEpoch": 1 },
     });
-    let dup_err = parse_document_attachments_list(&json!([dup_item, dup_item])).unwrap_err();
+    let dup_err = parse_document_attachments_list(&json!({ "attachments": [dup_item, dup_item] }))
+        .unwrap_err();
     assert!(dup_err.to_string().contains("duplicate slotId"));
 }

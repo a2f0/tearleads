@@ -147,7 +147,7 @@ pub(crate) fn drive_purge_tape(
             let answer = mock.folders.answer(host, &asked, mock.folder_instead);
             cur = deliver_http_json(host, state, req_id, 200, &answer);
         } else if method == "GET" && url.contains("/attachments") {
-            cur = deliver_http_json(host, state, req_id, 200, &json!([]));
+            cur = deliver_http_json(host, state, req_id, 200, &json!({ "attachments": [] }));
         } else if method == "POST" && url.contains("/unlink") {
             mutating_order.push(format!("UNLINK:{url}"));
             unlink_count += 1;

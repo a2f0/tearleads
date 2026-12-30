@@ -200,7 +200,10 @@ async function appendCarriedSyncAndFinalizeBind(input: {
   readonly proof: AttachmentAuthorizationProof;
   readonly signingPublicKey: Uint8Array;
   readonly tx: DatabaseTransaction;
-}): Promise<readonly string[] | null> {
+}): Promise<{
+  readonly acceptedOutgoingUpdateIds: readonly string[] | null;
+  readonly createdDocumentContentKeyEpoch?: number | undefined;
+}> {
   const { documentId, organizationId } = input.proof.documentManifest.state;
   const carriedSync = input.bindInput.request.documentSync
     ? await appendAttachmentBindDocumentSync({
@@ -223,7 +226,12 @@ async function appendCarriedSyncAndFinalizeBind(input: {
     linkedContainerIds: input.proof.documentManifest.state.linkedContainerIds,
     skipTargetsTouch: (carriedSync?.insertedUpdateIds.length ?? 0) > 0,
   });
-  return carriedSync?.acceptedOutgoingUpdateIds ?? null;
+  return {
+    acceptedOutgoingUpdateIds: carriedSync?.acceptedOutgoingUpdateIds ?? null,
+    ...(carriedSync?.createdContentKeyEpoch === undefined
+      ? {}
+      : { createdDocumentContentKeyEpoch: carriedSync.createdContentKeyEpoch }),
+  };
 }
 
 async function promoteOrVerifyBindBlob(input: {
@@ -252,6 +260,86 @@ async function promoteOrVerifyBindBlob(input: {
     });
   }
   return stagedBlob;
+}
+
+type LockedBindAuth = Awaited<
+  ReturnType<typeof verifyAndLockBindAuthorization>
+>;
+type LockedBindSlot = Awaited<ReturnType<typeof verifyAndLockBindSlot>>;
+
+async function persistBindAttachmentAndLog(
+  input: {
+    readonly activeBinding: LockedBindSlot["activeBinding"];
+    readonly bindDocumentVersion: string;
+    readonly blobId: string;
+    readonly organizationId: string;
+    readonly verifiedBinding: LockedBindSlot["verifiedBinding"];
+  },
+  tx: DatabaseTransaction,
+) {
+  await detachActiveSlotBinding({
+    activeBinding: input.activeBinding,
+    executor: tx,
+  });
+  await storeVerifiedAttachmentBindingInTransaction(input.verifiedBinding, tx, {
+    bindDocumentVersion: input.bindDocumentVersion,
+  });
+  const attachmentTransparencyLeaf =
+    await enqueueAttachmentBindTransparencyLeaf(tx, {
+      activeBinding: input.activeBinding,
+      organizationId: input.organizationId,
+      verifiedBinding: input.verifiedBinding,
+    });
+  // The blob now has an active binding again; clear any prior purge soft-delete
+  // so the GC sweep does not reclaim a blob this bind just re-referenced.
+  await reviveBlobIfDereferenced({ blobId: input.blobId, executor: tx });
+  return attachmentTransparencyLeaf;
+}
+
+async function persistBindKeysAndHeaders(
+  input: BindBlobAttachmentInput & {
+    readonly activeBinding: LockedBindSlot["activeBinding"];
+    readonly organizationId: string;
+    readonly proof: LockedBindAuth["proof"];
+    readonly signingPublicKey: LockedBindAuth["signingPublicKey"];
+    readonly stagedBlob: Awaited<ReturnType<typeof promoteOrVerifyBindBlob>>;
+    readonly verifiedBinding: LockedBindSlot["verifiedBinding"];
+  },
+  tx: DatabaseTransaction,
+) {
+  const contentKeyBundle = await storeBindingKeys(
+    input,
+    input.verifiedBinding,
+    tx,
+  );
+  const { currentTargets } = contentKeyBundle;
+  const writeHeaderHash = await verifyAndStoreStagedBlobWriteHeader({
+    blobId: input.blobId,
+    blobKekTargets: currentTargets,
+    executor: tx,
+    proof: input.proof,
+    request: input.request,
+    signingPublicKey: input.signingPublicKey,
+    stagedBlob: input.stagedBlob,
+    userId: input.userId,
+  });
+  // Intentional verification flag day: a legacy blob without a persisted
+  // signed write header cannot be re-bound because the receiving client would
+  // have no independent proof of who wrote its ciphertext.
+  const storedWriteHeader = await requireBlobWriteHeader(input.blobId, tx);
+  await registerAttachmentBlobs({
+    blobIds: [
+      input.verifiedBinding.blobId,
+      input.activeBinding?.blobId ?? null,
+    ],
+    executor: tx,
+    organizationId: input.organizationId,
+  });
+  return {
+    contentKeyBundle,
+    currentTargets,
+    writeHeaderHash: writeHeaderHash ?? storedWriteHeader.headerHash,
+  };
 }
 
 async function bindBlobAttachmentTransaction(
@@ -293,64 +381,60 @@ async function bindBlobAttachmentTransaction(
     },
     version: input.documentVersion,
   });
+  const organizationId = proof.documentManifest.state.organizationId;
   const stagedBlob = await promoteOrVerifyBindBlob({
     bindInput: input,
-    organizationId: proof.documentManifest.state.organizationId,
+    organizationId,
     tx,
   });
-  await detachActiveSlotBinding({ activeBinding, executor: tx });
-  await storeVerifiedAttachmentBindingInTransaction(verifiedBinding, tx, {
-    bindDocumentVersion: input.documentVersion.frontierJson,
-  });
-  await enqueueAttachmentBindTransparencyLeaf(tx, {
-    activeBinding,
-    organizationId: proof.documentManifest.state.organizationId,
-    verifiedBinding,
-  });
-  // The blob now has an active binding again; clear any prior purge soft-delete
-  // so the GC sweep does not reclaim a blob this bind just re-referenced.
-  await reviveBlobIfDereferenced({ blobId: input.blobId, executor: tx });
-  const contentKeyBundle = await storeBindingKeys(input, verifiedBinding, tx);
-  const { currentTargets } = contentKeyBundle;
-  const writeHeaderHash = await verifyAndStoreStagedBlobWriteHeader({
-    blobId: input.blobId,
-    blobKekTargets: currentTargets,
-    executor: tx,
-    proof,
-    request: input.request,
-    signingPublicKey,
-    stagedBlob,
-    userId: input.userId,
-  });
-  // Intentional verification flag day: a legacy blob without a persisted
-  // signed write header cannot be re-bound because the receiving client would
-  // have no independent proof of who wrote its ciphertext.
-  const storedWriteHeader = await requireBlobWriteHeader(input.blobId, tx);
-  await registerAttachmentBlobs({
-    blobIds: [verifiedBinding.blobId, activeBinding?.blobId ?? null],
-    executor: tx,
-    organizationId: proof.documentManifest.state.organizationId,
-  });
-  const acceptedOutgoingUpdateIds = await appendCarriedSyncAndFinalizeBind({
-    activeBinding,
-    bindInput: input,
-    documentId: verifiedBinding.documentId,
-    lockedContainerHeads,
-    proof,
-    signingPublicKey,
+  const attachmentTransparencyLeaf = await persistBindAttachmentAndLog(
+    {
+      activeBinding,
+      bindDocumentVersion: input.documentVersion.frontierJson,
+      blobId: input.blobId,
+      organizationId,
+      verifiedBinding,
+    },
     tx,
-  });
+  );
+  const { contentKeyBundle, currentTargets, writeHeaderHash } =
+    await persistBindKeysAndHeaders(
+      {
+        ...input,
+        activeBinding,
+        organizationId,
+        proof,
+        signingPublicKey,
+        stagedBlob,
+        verifiedBinding,
+      },
+      tx,
+    );
+  const { acceptedOutgoingUpdateIds, createdDocumentContentKeyEpoch } =
+    await appendCarriedSyncAndFinalizeBind({
+      activeBinding,
+      bindInput: input,
+      documentId: verifiedBinding.documentId,
+      lockedContainerHeads,
+      proof,
+      signingPublicKey,
+      tx,
+    });
   return {
     acceptedOutgoingUpdateIds,
+    attachmentTransparencyLeaf,
     containerPaths: currentTargets.containerPaths,
     containerRekeys,
+    ...(createdDocumentContentKeyEpoch === undefined
+      ? {}
+      : { createdDocumentContentKeyEpoch }),
     linkedContainerIds: currentTargets.targets.map((t) => t.containerId),
     response: toBindResponse({
       binding: verifiedBinding,
       blobId: input.blobId,
       contentKeyBundle,
       currentTargets,
-      writeHeaderHash: writeHeaderHash ?? storedWriteHeader.headerHash,
+      writeHeaderHash,
     }),
   };
 }
@@ -367,8 +451,10 @@ export async function runBindBlobAttachmentWorkflow(
     );
     const {
       acceptedOutgoingUpdateIds,
+      attachmentTransparencyLeaf,
       containerPaths,
       containerRekeys,
+      createdDocumentContentKeyEpoch,
       linkedContainerIds,
       response,
     } = await db.transaction((tx) =>
@@ -381,13 +467,20 @@ export async function runBindBlobAttachmentWorkflow(
         tx,
       ),
     );
-    if (acceptedOutgoingUpdateIds === null) {
-      return { containerPaths, containerRekeys, linkedContainerIds, response };
-    }
-    return {
+    const base = {
+      attachmentTransparencyLeaf,
       containerPaths,
       containerRekeys,
+      ...(createdDocumentContentKeyEpoch === undefined
+        ? {}
+        : { createdDocumentContentKeyEpoch }),
       linkedContainerIds,
+    };
+    if (acceptedOutgoingUpdateIds === null) {
+      return { ...base, response };
+    }
+    return {
+      ...base,
       response: {
         ...response,
         documentSync: {

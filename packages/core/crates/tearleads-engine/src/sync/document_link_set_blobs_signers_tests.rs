@@ -136,7 +136,7 @@ fn co_linked_public_doc(
         } else if req.url.ends_with("/containers/writer-projections/query") {
             encode_container_query_response(&[&public_plan.writer_projection])
         } else {
-            status_resp(200, &json!([]))
+            status_resp(200, &json!({ "attachments": [] }))
         }
     });
     let clock = FixedClock(2_000);
@@ -352,7 +352,7 @@ fn an_unlink_retains_existing_envelope_without_reading_unavailable_file() {
         &doc_mh,
         82,
     );
-    let home_wrapped = listed[0]["contentKeyBundle"]["targets"]
+    let home_wrapped = listed["attachments"][0]["contentKeyBundle"]["targets"]
         .as_array()
         .unwrap()
         .iter()

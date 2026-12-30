@@ -41,7 +41,7 @@ for (const mutation of mutations) {
             ({ params }) => {
               const { documentId } = params;
               reads.push(String(documentId));
-              return HttpResponse.json([current]);
+              return HttpResponse.json({ attachments: [current] });
             },
           ),
           http.post(`${apiBaseUrl}/documents/:documentId/:operation`, () => {
@@ -55,24 +55,24 @@ for (const mutation of mutations) {
           }),
         );
         const client = new ApiClient(apiBaseUrl);
-        expect(await client.listDocumentAttachments("document-1")).toEqual([
-          original,
-        ]);
-        expect(await client.listDocumentAttachments("document-2")).toEqual([
-          original,
-        ]);
+        expect(await client.listDocumentAttachments("document-1")).toEqual({
+          attachments: [original],
+        });
+        expect(await client.listDocumentAttachments("document-2")).toEqual({
+          attachments: [original],
+        });
 
         await client[mutation](
           "document-1",
           createDocumentLinkSetMutationRequest(),
         );
 
-        expect(await client.listDocumentAttachments("document-1")).toEqual([
-          updated,
-        ]);
-        expect(await client.listDocumentAttachments("document-2")).toEqual([
-          original,
-        ]);
+        expect(await client.listDocumentAttachments("document-1")).toEqual({
+          attachments: [updated],
+        });
+        expect(await client.listDocumentAttachments("document-2")).toEqual({
+          attachments: [original],
+        });
         expect(reads).toEqual(["document-1", "document-2", "document-1"]);
       },
     );
@@ -86,7 +86,7 @@ testApiClient(
     server.use(
       http.get(`${apiBaseUrl}/documents/:documentId/attachments`, () => {
         reads += 1;
-        return HttpResponse.json([]);
+        return HttpResponse.json({ attachments: [] });
       }),
     );
     const client = new ApiClient(apiBaseUrl);
@@ -116,9 +116,9 @@ testApiClient(
         if (reads === 1) {
           started.resolve();
           await release.promise;
-          return HttpResponse.json([]);
+          return HttpResponse.json({ attachments: [] });
         }
-        return HttpResponse.json([original]);
+        return HttpResponse.json({ attachments: [original] });
       }),
       http.post(`${apiBaseUrl}/documents/:documentId/link`, () =>
         HttpResponse.json(createDocumentLinkSetMutationResponse()),
@@ -134,14 +134,14 @@ testApiClient(
       );
       const afterLink = client.listDocumentAttachments("document-1");
       release.resolve();
-      expect(await afterLink).toEqual([original]);
+      expect(await afterLink).toEqual({ attachments: [original] });
     } finally {
       release.resolve();
     }
-    expect(await pending).toEqual([]);
-    expect(await client.listDocumentAttachments("document-1")).toEqual([
-      original,
-    ]);
+    expect(await pending).toEqual({ attachments: [] });
+    expect(await client.listDocumentAttachments("document-1")).toEqual({
+      attachments: [original],
+    });
     expect(reads).toBe(2);
   },
 );

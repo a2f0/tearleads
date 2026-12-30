@@ -259,7 +259,7 @@ fn delete_for_good(
         } else if url.ends_with("/delete") {
             (200, json!({ "deletedAt": "2026-04-07T00:05:01.000Z" }))
         } else if url.ends_with("/attachments") {
-            (200, json!([]))
+            (200, json!({ "attachments": [] }))
         } else {
             server.answer(&url, &body)
         };

@@ -94,7 +94,7 @@ fn relink_after_a_removal(op: DocumentLinkSetOp) {
             let is_first = state.get() == BEFORE;
             encode_document_query_response(if is_first { &first } else { &second })
         } else {
-            json_resp(200, &json!([]))
+            json_resp(200, &json!({ "attachments": [] }))
         }
     });
     assert!(result.is_ok(), "{result:?}");

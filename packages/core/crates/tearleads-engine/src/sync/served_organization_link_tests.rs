@@ -93,7 +93,7 @@ impl Link {
             exec,
             document,
             home,
-            listed: json!([]),
+            listed: json!({ "attachments": [] }),
             file: Err(404),
             downloads: 0,
             introduce: None,
@@ -135,7 +135,7 @@ impl Link {
                     Ok(bytes) => json_resp(
                         200,
                         &json!({
-                            "blobId": self.listed[0]["blobId"],
+                            "blobId": self.listed["attachments"][0]["blobId"],
                             "byteLength": bytes.len(),
                             "sha256": hex_lower(&sha256_bytes(bytes)),
                             "source": { "kind": "api" },

@@ -313,10 +313,10 @@ async function enqueueAttachmentBindingEventTransparencyLeaf(
     readonly previousBindingId: string | null;
     readonly slotId: string;
   },
-): Promise<void> {
+): Promise<CanonicalTransparencyLeaf | null> {
   const logId = resolveActiveTransparencyLogId();
   if (logId === null) {
-    return;
+    return null;
   }
   const slotIdHash = computeAttachmentSlotIdHash(
     input.organizationId,
@@ -327,24 +327,24 @@ async function enqueueAttachmentBindingEventTransparencyLeaf(
   const prevHash =
     input.activeBindingEventHash ??
     (await resolvePriorAttachmentSlotEventHash(tx, logId, objectKey));
+  const leaf: CanonicalTransparencyLeaf = {
+    bindingId: input.bindingId,
+    blobId: input.blobId,
+    documentId: input.documentId,
+    documentManifestHash: input.documentManifestHash,
+    eventHash: input.eventHash,
+    eventType: input.eventType,
+    leafKind: "attachment_binding_event",
+    organizationId: input.organizationId,
+    prevHash,
+    previousBindingId: input.previousBindingId,
+    slotIdHash,
+  };
   await enqueuePendingTransparencyLeaves(tx, {
-    leaves: [
-      {
-        bindingId: input.bindingId,
-        blobId: input.blobId,
-        documentId: input.documentId,
-        documentManifestHash: input.documentManifestHash,
-        eventHash: input.eventHash,
-        eventType: input.eventType,
-        leafKind: "attachment_binding_event",
-        organizationId: input.organizationId,
-        prevHash,
-        previousBindingId: input.previousBindingId,
-        slotIdHash,
-      },
-    ],
+    leaves: [leaf],
     logId,
   });
+  return leaf;
 }
 
 export async function enqueueAttachmentBindTransparencyLeaf(
@@ -357,8 +357,8 @@ export async function enqueueAttachmentBindTransparencyLeaf(
     readonly organizationId: string;
     readonly verifiedBinding: VerifiedAttachmentBinding;
   },
-): Promise<void> {
-  await enqueueAttachmentBindingEventTransparencyLeaf(tx, {
+): Promise<CanonicalTransparencyLeaf | null> {
+  return enqueueAttachmentBindingEventTransparencyLeaf(tx, {
     activeBindingEventHash: input.activeBinding?.attachmentEventHash ?? null,
     bindingId: input.verifiedBinding.bindingId,
     blobId: input.verifiedBinding.blobId,
@@ -379,8 +379,8 @@ export async function enqueueAttachmentDetachTransparencyLeaf(
     readonly organizationId: string;
     readonly verifiedDetach: VerifiedAttachmentDetach;
   },
-): Promise<void> {
-  await enqueueAttachmentBindingEventTransparencyLeaf(tx, {
+): Promise<CanonicalTransparencyLeaf | null> {
+  return enqueueAttachmentBindingEventTransparencyLeaf(tx, {
     activeBindingEventHash: input.activeBindingEventHash,
     bindingId: input.verifiedDetach.bindingId,
     blobId: input.verifiedDetach.blobId,

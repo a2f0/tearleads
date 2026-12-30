@@ -74,10 +74,12 @@ test("a reader binds and detaches an attachment past a false-span update it void
   if (!slot) throw reader.failure("no attachment slot");
   const documentId = world.documentRef(document).documentId;
   const bound = async () => {
-    const bindings = await reader.sdk.documents
+    const listed = await reader.sdk.documents
       .workflowRuntime()
       .apiClient.listDocumentAttachments(documentId, { refresh: true });
-    return (bindings ?? []).some(({ slotId }) => slotId === slot.slotId);
+    return (listed?.attachments ?? []).some(
+      ({ slotId }) => slotId === slot.slotId,
+    );
   };
   await until(bound, "the attachment binding");
   await reader.idle();

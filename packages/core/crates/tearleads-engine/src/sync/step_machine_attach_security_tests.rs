@@ -396,7 +396,7 @@ fn step_attach_hydrate_skips_oversized_slot_and_protects_held_intent_mismatch() 
         let sum = build_signed_attachment_summary_json(
             &fx, rng, bid, bind_id, "doc-hyd", slot_id, &doc_mh, &ctr_mh, &ck, &plan,
         );
-        (sum[0].clone(), plan, ct)
+        (sum["attachments"][0].clone(), plan, ct)
     };
     let (sum_big, plan_big, _) = make_item(&mut rng, bid_big, "bind-big", "slot-big", pt_big);
     let (sum_small, plan_small, ct_small) =
@@ -423,7 +423,10 @@ fn step_attach_hydrate_skips_oversized_slot_and_protects_held_intent_mismatch() 
     let routes: Vec<(String, HttpResponse)> = vec![
         (
             "/documents/doc-hyd/attachments".to_owned(),
-            sec_json_resp(200, &json!([sum_big, sum_small, sum_held])),
+            sec_json_resp(
+                200,
+                &json!({ "attachments": [sum_big, sum_small, sum_held] }),
+            ),
         ),
         (
             format!("/blobs/{bid_big}/download"),

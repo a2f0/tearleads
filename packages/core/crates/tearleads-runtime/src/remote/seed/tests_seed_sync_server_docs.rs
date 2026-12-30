@@ -487,6 +487,6 @@ impl SeedSyncServer {
             .get(doc_id)
             .map(|doc| doc.attachments.values().cloned().collect())
             .unwrap_or_default();
-        Value::Array(items)
+        json!({ "attachments": items })
     }
 }
