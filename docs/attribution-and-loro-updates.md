@@ -132,7 +132,9 @@ Each resolved span carries:
   peer author alongside `authorityKind: "relayed"`.
 - `authorityKind: "direct"` for verified server-committed uploads on peers
   without a verified `PeerClaim` (for example, pre-`PeerClaim` historical
-  updates or unsigned local drafts uploaded later).
+  updates, unsigned local drafts uploaded later, or a newly created local
+  folder's initial birth metadata update created before the server assigns its
+  `metadataDocumentId`).
 - `authorityKind: "local_uncommitted"` synthesized dynamically for unsynced
   edits authored under this signed-in device's own peer ID(s).
 

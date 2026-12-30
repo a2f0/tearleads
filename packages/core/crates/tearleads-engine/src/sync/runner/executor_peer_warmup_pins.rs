@@ -163,7 +163,7 @@ pub(super) fn is_skippable_best_effort_error(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::HttpStatus(http)
-            if !matches!(http.status, 401 | 408 | 429 | 502 | 503 | 504)
+            if http.status < 500 && !matches!(http.status, 401 | 408 | 429)
     ) || matches!(
         err,
         SyncError::Keying(_)

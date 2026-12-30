@@ -261,6 +261,36 @@ pub fn ensure_peer_claim_in_doc<R: RngPort + ?Sized>(
     )
 }
 
+/// Embeds a signed `PeerClaim` for `peer_id` on `doc` when the current sync
+/// step author holds ML-DSA-87 signing credentials and `peer_salt` is present.
+///
+/// # Errors
+/// Returns [`SyncError`] on RNG, signing, or Loro map insertion failure.
+#[inline(never)]
+pub(in crate::sync) fn ensure_step_peer_claim<P: crate::sync::steps::step_http::StepPorts>(
+    deps: &mut crate::sync::steps::step_http::StepRuntimeDeps<'_, P>,
+    doc: &LoroDoc,
+    peer_id: u64,
+    document_id: &str,
+    peer_salt: Option<&str>,
+) -> Result<(), SyncError> {
+    if let (Some(salt), Some(signer)) = (
+        peer_salt.filter(|s| !s.is_empty()),
+        PeerClaimSigner::from_mutation_author(deps.exec.author()),
+    ) {
+        let _ = ensure_peer_claim_in_doc(
+            doc,
+            deps.rng,
+            peer_id,
+            document_id,
+            salt,
+            &signer,
+            deps.env.now_iso,
+        )?;
+    }
+    Ok(())
+}
+
 #[inline(never)]
 pub(crate) fn ensure_peer_claim_in_doc_with_hedge(
     doc: &LoroDoc,

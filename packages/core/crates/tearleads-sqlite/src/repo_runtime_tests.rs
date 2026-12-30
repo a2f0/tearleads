@@ -251,7 +251,7 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "container_metadata_revalidations",
     "dormant_container_metadata",
     "dormant_metadata_sweep_requests",
-    // repos/device_enrollments.rs + own_device_labels.rs (3)
+    // repos/device_enrollments.rs + devices/own_device_labels.rs (3)
     "own_device_labels",
     "pending_personal_org_rotations",
     "user_device_enrollments",
@@ -365,6 +365,17 @@ fn file_references_table_in_sql(source: &str, table: &str) -> bool {
         && (source.contains("FROM \"{") || source.contains("INTO \"{"))
 }
 
+fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_rs_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            out.push(std::fs::read_to_string(&path).unwrap());
+        }
+    }
+}
+
 #[test]
 fn all_canonical_sqlite_tables_have_rust_repository_coverage() {
     let covered: BTreeSet<&str> = EXPECTED_COVERED_TABLES.iter().copied().collect();
@@ -376,16 +387,11 @@ fn all_canonical_sqlite_tables_have_rust_repository_coverage() {
     );
 
     // Also verify every canonical table but the two that the schema owns appears in a SQL
-    // `FROM`/`INTO`/`UPDATE`/`JOIN` clause inside `tearleads-client/src/repos/*.rs`.
+    // `FROM`/`INTO`/`UPDATE`/`JOIN` clause inside `tearleads-client/src/repos/**/*.rs`.
     let repos_dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tearleads-client/src/repos");
     let mut repo_files = Vec::new();
-    for entry in std::fs::read_dir(&repos_dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            repo_files.push(std::fs::read_to_string(&path).unwrap());
-        }
-    }
+    collect_rs_files(&repos_dir, &mut repo_files);
     let missing_in_sql: Vec<&str> = canonical
         .iter()
         .copied()

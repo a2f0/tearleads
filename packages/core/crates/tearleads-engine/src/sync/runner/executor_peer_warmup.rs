@@ -55,9 +55,7 @@ pub(in crate::sync) struct PeerChainWarmupStep {
     named_states: StringMap<Vec<String>>,
     /// Whom this device did not know, unless they are stored right away.
     held: Option<HeldPeople>,
-    /// When `true` (used strictly for unverified `PeerClaim` author warmups),
-    /// per-user HTTP/protocol/keying errors skip that user rather than aborting
-    /// the pull or verification pass.
+    /// When `true` (for unverified `PeerClaim` authors), skip per-user errors instead of aborting.
     best_effort: bool,
     phase: PeerWarmupPhase,
 }
@@ -87,17 +85,17 @@ impl PeerChainWarmupStep {
         Self::up_to_org(left, organization_id, candidates, attempted_users)
     }
 
-    /// Warms unverified `PeerClaim` author candidates under a dedicated cap and
-    /// best-effort policy, isolated from the `WriteHeader` signer warmup budget.
+    /// Warms unverified `PeerClaim` author candidates under a dedicated best-effort cap.
     #[must_use]
     pub(in crate::sync) fn for_claim_authors(
         organization_id: Option<&str>,
-        candidates: Vec<String>,
+        mut candidates: Vec<String>,
         attempted_claim_users: &StringSet,
         per_page_limit: usize,
     ) -> Self {
         let pass_left =
             MAX_CLAIM_AUTHOR_WARMUPS_PER_PASS.saturating_sub(attempted_claim_users.len());
+        candidates.retain(|uid| tearleads_core::keying::device::fields::is_uuid_v4(uid));
         Self::up_to_org(
             per_page_limit.min(pass_left),
             organization_id,
@@ -430,7 +428,9 @@ impl PeerChainWarmupStep {
             return HeldPeople::of(person).store_vouched(deps, &vouched);
         }
         added.map_err(|err| of_devices(&user_id, err))?;
-        let _ = attempted_users.remove(&named_key);
+        if !self.best_effort {
+            let _ = attempted_users.remove(&named_key);
+        }
         self.held.get_or_insert_default().add(person);
         Ok(())
     }

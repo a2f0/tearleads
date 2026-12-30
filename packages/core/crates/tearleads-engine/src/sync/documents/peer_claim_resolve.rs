@@ -7,8 +7,8 @@ use loro::{
 use tearleads_client::repos::document_attribution::{AttributionAuthorityKind, VerifiedPeerAuthor};
 use tearleads_core::canonical::{ArtifactSigner, StringMap, StringSet, parse_artifact_signer};
 use tearleads_core::keying::document::peer_claim::{
-    SignedDocumentPeerClaim, classify_peer_claim_authority, parse_signed_document_peer_claim,
-    verify_document_peer_claim,
+    PEER_CLAIM_METADATA_KEY_PREFIX, SignedDocumentPeerClaim, classify_peer_claim_authority,
+    parse_signed_document_peer_claim, verify_document_peer_claim,
 };
 
 use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
@@ -17,8 +17,8 @@ use crate::sync::WriterKeyMap;
 use crate::sync::documents::document_sync_wire::WriterKeyIdentity;
 
 fn claim_key(peer_str: &str) -> String {
-    let mut key = String::with_capacity(10 + peer_str.len());
-    key.push_str("peerClaim:");
+    let mut key = String::with_capacity(PEER_CLAIM_METADATA_KEY_PREFIX.len() + peer_str.len());
+    key.push_str(PEER_CLAIM_METADATA_KEY_PREFIX);
     key.push_str(peer_str);
     key
 }

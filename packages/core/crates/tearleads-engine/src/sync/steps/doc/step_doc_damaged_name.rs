@@ -110,6 +110,13 @@ fn replace_stored_history<P: StepPorts>(
             .map_err(EngineCrdtError::from)?;
         write_again(signed)?;
         if signed.oplog_vv() != signed_ops {
+            crate::sync::documents::peer_claim::ensure_step_peer_claim(
+                deps,
+                signed,
+                new_peer,
+                document_id,
+                Some(&new_salt),
+            )?;
             unsent = Zeroizing::new(export_updates_since(signed, Some(&signed_vv))?);
         }
         replaced.extend(queued);

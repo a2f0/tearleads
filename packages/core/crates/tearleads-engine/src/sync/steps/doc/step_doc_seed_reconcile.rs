@@ -401,6 +401,14 @@ impl DocumentSyncStepMachine {
         let unsent = if working.oplog_vv() == *signed_ops {
             Zeroizing::new(Vec::new())
         } else {
+            let claim_salt = new_salt.as_deref().or(row.peer_salt.as_deref());
+            crate::sync::documents::peer_claim::ensure_step_peer_claim(
+                deps,
+                &working,
+                write_peer,
+                &self.document_id,
+                claim_salt,
+            )?;
             Zeroizing::new(export_updates_since(&working, Some(signed_vv))?)
         };
         let snapshot = Zeroizing::new(export_full_history_snapshot(&working)?);
