@@ -69,6 +69,11 @@ pub struct ProvisionData {
     pub alice: ProvisionedUser,
     pub bob: ProvisionedUser,
     pub alice_member_group_id: String,
+    pub transparency_log_id: String,
+    pub transparency_trust_manifest_json: String,
+    pub transparency_test_log_signing_sk: Zeroizing<Vec<u8>>,
+    pub transparency_test_witness_id: String,
+    pub transparency_test_witness_seed: Zeroizing<[u8; 32]>,
 }
 
 fn b64_field(v: &Value, key: &str) -> Vec<u8> {
@@ -122,10 +127,21 @@ pub fn load_provision_data() -> ProvisionData {
     let raw = fs::read_to_string(&file).expect("read provision file");
     let json: Value = serde_json::from_str(&raw).expect("parse provision json");
     assert_eq!(str_field(&json, "apiOrigin"), origin);
+    let wit_seed_vec = b64_field(&json, "transparencyTestWitnessSeedB64");
+    let mut wit_seed = [0_u8; 32];
+    wit_seed.copy_from_slice(&wit_seed_vec);
     ProvisionData {
         api_origin: origin,
         alice: parse_user(json.get("alice").expect("alice")),
         bob: parse_user(json.get("bob").expect("bob")),
         alice_member_group_id: str_field(&json, "aliceMemberGroupId"),
+        transparency_log_id: str_field(&json, "transparencyLogId"),
+        transparency_trust_manifest_json: str_field(&json, "transparencyTrustManifestJson"),
+        transparency_test_log_signing_sk: Zeroizing::new(b64_field(
+            &json,
+            "transparencyTestLogSigningKeyB64",
+        )),
+        transparency_test_witness_id: str_field(&json, "transparencyTestWitnessId"),
+        transparency_test_witness_seed: Zeroizing::new(wit_seed),
     }
 }

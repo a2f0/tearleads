@@ -2,16 +2,15 @@
 
 Part of the [keying design](../keying-design.md).
 
-**Status: accepted (Gate 2 complete; Gate 3 in progress)**
+**Status: accepted (Gate 1–3 implemented; live rollout pending)**
 ([#3771](https://github.com/a2f0/tearleads/issues/3771),
 [#4643](https://github.com/a2f0/tearleads/issues/4643)). Locks Gate 1 of
-Security Part C and Phase 0 of the Rust-first attribution roadmap. The Rust
-core leaf/PoP/checkpoint primitives and full Gate 2 server transparency
-pipeline (Postgres schema tables, height-8 tile read/proof/monitor routes,
-batch sequencer, outside-lock checkpoint signer, isolated `*/2 * * * *` C2SP
-witnessing cron, `root_identity_pop` registration/readback, and business-route
-pending-leaf writers) are landed; Gate 3 client persistence and enforcement
-remain in progress (see
+Security Part C and Phase 0 of the attribution roadmap. Gate 1 core primitives,
+Gate 2 server pipeline (Postgres tables, tile/proof/monitor routes, sequencer,
+signer, `*/2 * * * *` witnessing cron, `root_identity_pop`, pending-leaf
+writers), and Gate 3 client durable pins, `.tbu` merge, fail-closed enforcement,
+`document_verified_attribution` coordinates, and witnessed live-API parity are
+landed; tier manifest/witness rollout remains deployment work (see
 [storage and scaling](./storage-and-scaling.md#storage-state)).
 
 ## Decision
@@ -82,7 +81,7 @@ adversary forging real-time cosignatures; zero harvest-now-decrypt-later
 confidentiality risk, and closed for org-scoped leaves by ML-DSA-87 under
 Option B):
 
-| Property | Target status once shipped (Option A) | Notes |
+| Property | Option A status (with active trust manifest) | Notes |
 | --- | --- | --- |
 | Global split-view detection | **Delayed (2–5 min normal; up to `24h + 5m` skew per client via bounded unwitnessed queue, assuming an honest local clock; classical witness sigs)** | External C2SP witnesses refuse forks for the same `logId` within the quorum fault bound. Because quiet logs re-cosign unchanged `treeSize`, clients persist a bounded ordered queue of unwitnessed `(treeSize, firstSeenAt)` pairs per `logId`, warning past `MAX_WITNESS_LAG` (`15m`) and failing closed past `MAX_CHECKPOINT_AGE` (`24h`), bounding forked suffixes to `24h + MAX_CLOCK_SKEW` (`5m`) assuming a correct local clock. Callers needing zero unwitnessed-suffix risk (e.g. `.tlproof` export) require inclusion directly in `witnessedCheckpoint`. |
 | Server database or backup rollback | **Closed for pinned clients; bounded by `24h + 5m` skew on cold start once newer state was witnessed** | Pinned clients reject smaller `treeSize` or conflicting roots immediately. Once witnesses cosign `n + k`, they refuse to re-cosign `n`, so cold clients can be served rolled-back `n` only until its cosignatures expire (`24h + MAX_CLOCK_SKEW`). If a server never submitted any checkpoint past `n` to witnesses, quiet-log re-cosigning keeps `n` fresh for cold clients (withholding newer state); any client seeing state `> n` queues an unwitnessed entry and fails closed after `24h`. |
@@ -472,11 +471,11 @@ explicit recovery UX.
 - **`tearleads-engine`:** atomic scope-to-`logId`, proof, quorum, dual-timer
   freshness, and dual-pin CAS enforcement before key unwrap, decryption,
   wrapping, mutation publication, or retained-cache publication.
-- **Attribution (`#4643`):** Phase 1 `document_verified_attribution` reserves
-  nullable `(transparency_log_id, transparency_tree_size, transparency_leaf_index)`
-  columns for Gate 3; Phase 2 device/`PeerClaim` attribution inherits witnessed
-  identity protection; Phase 5 `.tlproof` bundles require direct inclusion in
-  `witnessedCheckpoint`.
+- **Attribution (`#4643`):** `document_verified_attribution` persists nullable
+  `(transparency_log_id, transparency_tree_size, transparency_leaf_index)`
+  coordinates from Gate 3 verification; Phase 2 device/`PeerClaim` attribution
+  inherits witnessed identity protection; Phase 5 `.tlproof` bundles require
+  direct inclusion in `witnessedCheckpoint`.
 
 ## Upgrade Path: Option A To Option A+ And Option B
 

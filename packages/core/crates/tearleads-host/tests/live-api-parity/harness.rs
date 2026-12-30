@@ -5,6 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code, unreachable_pub)]
 
+use std::sync::LazyLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,7 @@ use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_core::canonical::{StringSet, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
+use tearleads_core::transparency::parse_transparency_trust_manifest;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::document_shape::{read_document_text, set_document_text};
 use tearleads_engine::crdt::{encode_base64, encode_version_vector, export_updates_since};
@@ -46,7 +48,7 @@ use zeroize::Zeroizing;
 pub use super::provision::{ProvisionData, ProvisionedUser, TempDir, load_provision_data};
 
 pub const APP_KIND: &str = "note";
-pub const NOW_ISO: &str = "2026-04-09T12:00:00.000Z";
+pub static NOW_ISO: LazyLock<String> = LazyLock::new(|| NativeClock.now_iso());
 
 pub struct LiveClient {
     pub _temp_dir: TempDir,
@@ -108,12 +110,16 @@ impl LiveClient {
         let clock = NativeClock;
         let mut rng = NativeRng;
 
+        let manifest =
+            parse_transparency_trust_manifest(&provision.transparency_trust_manifest_json)
+                .expect("valid transparencyTrustManifestJson in provision.json");
         let mut engine = SyncEngine::new(SyncEngineConfig {
             api_origin: provision.api_origin.clone(),
             app_kind: APP_KIND.to_owned(),
             user_id: user.user_id.clone(),
             device_id: device.device_id.clone(),
-        });
+        })
+        .with_transparency_manifest(Some(manifest.clone()));
         engine
             .load_organization_pauses(StringSet::new(), tearleads_client::ports::StringMap::new());
 
@@ -213,6 +219,7 @@ impl LiveClient {
             .clone()
             .unwrap_or_else(|| provision.bob.user_device_state_hash.clone());
         let mut executor = DefaultSyncLaneExecutor::new(author, caller_keys, APP_KIND, peer_id);
+        executor.set_transparency_manifest(Some(manifest));
         executor
             .register_synced_user_chain(&provision.alice.root_signing_pk, &alice_synced)
             .expect("Alice chain");
@@ -251,7 +258,7 @@ impl LiveClient {
             let report = with_deps!(self, |deps| {
                 let step_report = self
                     .engine
-                    .step(&mut deps, &mut self.executor, NOW_ISO)
+                    .step(&mut deps, &mut self.executor, &NOW_ISO)
                     .expect("SyncEngine::step");
                 if step_report.realtime_connect_started {
                     self.engine.on_ws_open(&mut deps).expect("on_ws_open");
@@ -348,7 +355,7 @@ impl LiveClient {
                 app_kind: APP_KIND.to_owned(),
                 local_id: local_id.to_owned(),
                 update_data: encode_base64(&bytes),
-                created_at: NOW_ISO.to_owned(),
+                created_at: NOW_ISO.clone(),
                 state: HistoryUpdateState::QueuedLocal {
                     update_id: uid.clone(),
                     rekey_count: 0,
@@ -391,7 +398,7 @@ fn pin_and_verify_user_chain(
         client,
         &user.user_id,
         IdentityPinProvenance::Observed,
-        NOW_ISO,
+        &NOW_ISO,
     )
     .expect("fetch_and_pin_user_identity via GET /auth/user-identity/{uid}");
     assert_eq!(
@@ -406,7 +413,7 @@ fn pin_and_verify_user_chain(
             root_signing_public_key: &user.root_signing_pk,
             root_recovery_public_key: &user.root_recovery_pk,
             starting_chain: None,
-            now_iso: NOW_ISO,
+            now_iso: &NOW_ISO,
         },
     )
     .expect("sync_user_device_chain via GET /auth/device-states/{uid}")

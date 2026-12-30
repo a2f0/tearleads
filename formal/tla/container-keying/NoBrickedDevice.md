@@ -188,10 +188,12 @@ the late signer still had membership at the head it cites, is accepted: that
 is the documented residual a revoked ancestor member keeps until the next
 legitimate event on the descendant. A device that accepts such a head holds a
 branch the model does not track, so it takes no further step. Detecting that
-split view requires transparency witnessing, not a refusal rule; the system
-does not yet ship live witnessing
-([#3771](https://github.com/a2f0/tearleads/issues/3771),
-[transparency architecture ADR](../../../docs/keying-design/transparency-adr.md)).
+split view requires transparency witnessing, not a refusal rule; Gate 1–3
+witnessing and fail-closed client proof enforcement are implemented and
+verified in live-API parity, while live staging/production manifest and external
+witness rollout remains tracked under
+[#3771](https://github.com/a2f0/tearleads/issues/3771)
+([transparency architecture ADR](../../../docs/keying-design/transparency-adr.md)).
 Signatures,
 hashes, the grant algebra, and the checkpoint persistence are outside the
 abstraction. The model serves a policy projection as one atomic tuple, where

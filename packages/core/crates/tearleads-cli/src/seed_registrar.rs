@@ -1,8 +1,6 @@
 //! Native [`MemberRegistrar`] plugging [`tearleads_engine::auth::register::register_user`]
 //! into `tearleads-engine`'s `seed --roster` and `seed-sync-refusals` workflows.
 
-use std::time::Duration;
-
 use tearleads_client::ports::ClockPort;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
@@ -65,12 +63,7 @@ where
     let mut rng = NativeRng;
     let raw_http = http_factory.create(api_origin)?;
     let mut http = TracingHttpPort::new(raw_http, api_origin, tracer.clone());
-    let mut client = SyncHttpClient::new(api_origin, &mut http, &clock)?;
-    let wait_tracer = tracer.clone();
-    client.set_preparation_wait_hook(move |delay_ms| {
-        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
-        std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
-    });
+    let mut client = crate::io_ctx::new_cli_sync_client(api_origin, &mut http, &clock, tracer)?;
     let auth = match tracer.span("sign in", || {
         authenticate_with_signing_key(
             &mut client,
@@ -278,12 +271,7 @@ fn register_member_account<F: HttpPortFactory, I: CliIo>(
     let mut rng = NativeRng;
     let raw_http = http_factory.create(api_origin)?;
     let mut http = TracingHttpPort::new(raw_http, api_origin, tracer.clone());
-    let mut client = SyncHttpClient::new(api_origin, &mut http, &clock)?;
-    let wait_tracer = tracer.clone();
-    client.set_preparation_wait_hook(move |delay_ms| {
-        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
-        std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
-    });
+    let mut client = crate::io_ctx::new_cli_sync_client(api_origin, &mut http, &clock, tracer)?;
 
     let now_ms = i64::try_from(clock.now_ms()).unwrap_or(i64::MAX);
     let now_iso = clock.now_iso();

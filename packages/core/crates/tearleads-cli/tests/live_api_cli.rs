@@ -68,10 +68,25 @@ struct CliOut {
     stderr: String,
 }
 
+fn load_live_transparency_manifest_json() -> String {
+    let file = std::env::var("TEARLEADS_LIVE_API_PROVISION_FILE").expect(
+        "TEARLEADS_LIVE_API_PROVISION_FILE must be set; run via `bun run test:rust-live-api`",
+    );
+    let raw = fs::read_to_string(&file).expect("read provision file");
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("parse provision json");
+    parsed
+        .get("transparencyTrustManifestJson")
+        .and_then(serde_json::Value::as_str)
+        .expect("transparencyTrustManifestJson in provision.json")
+        .to_owned()
+}
+
 fn run_bin(args: &[&str], stdin_data: Option<&str>, data_dir: &Path) -> CliOut {
+    let manifest_json = load_live_transparency_manifest_json();
     let mut cmd = Command::new(BIN);
     cmd.args(args)
         .env("TEARLEADS_DATA_DIR", data_dir)
+        .env("TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON", &manifest_json)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if stdin_data.is_some() {

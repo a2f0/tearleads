@@ -297,6 +297,44 @@ pub(crate) fn open_sync_account_store<K: KeychainBackend, F: HttpPortFactory>(
     open_account_store(env, global, cred)
 }
 
+/// Optional environment variable carrying a serialized
+/// [`tearleads_core::transparency::TransparencyTrustManifest`] JSON string to
+/// enforce online transparency proofs on CLI HTTP traffic.
+pub(crate) const TRANSPARENCY_MANIFEST_ENV_VAR: &str = "TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON";
+
+/// Parses [`TRANSPARENCY_MANIFEST_ENV_VAR`] when set and non-empty.
+pub(crate) fn load_env_transparency_manifest()
+-> Result<Option<tearleads_core::transparency::TransparencyTrustManifest>, CliError> {
+    let Ok(raw) = std::env::var(TRANSPARENCY_MANIFEST_ENV_VAR) else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    tearleads_core::transparency::parse_transparency_trust_manifest(trimmed)
+        .map(Some)
+        .map_err(|err| CliError::Runtime(format!("invalid {TRANSPARENCY_MANIFEST_ENV_VAR}: {err}")))
+}
+
+/// Creates a CLI [`SyncHttpClient`] wired with any configured transparency
+/// trust manifest and a tracing 202-preparation backoff hook.
+pub(crate) fn new_cli_sync_client<'a, H: HttpPort + ?Sized>(
+    api_origin: &str,
+    http: &'a mut H,
+    clock: &'a NativeClock,
+    tracer: &Tracer,
+) -> Result<SyncHttpClient<'a, H, NativeClock>, CliError> {
+    let mut client = SyncHttpClient::new(api_origin, http, clock)?;
+    client.set_transparency_manifest(load_env_transparency_manifest()?);
+    let wait_tracer = tracer.clone();
+    client.set_preparation_wait_hook(move |delay_ms| {
+        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
+        std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
+    });
+    Ok(client)
+}
+
 /// Runs `work` inside an authenticated ML-DSA-87 API session and always calls
 /// `POST /auth/logout` before returning (emitting a warning on stderr if server
 /// revocation fails so a lingering bearer token is never hidden silently).
@@ -324,12 +362,7 @@ where
 {
     let raw_http = env.http_factory.create(api_origin)?;
     let mut http = TracingHttpPort::new(raw_http, api_origin, tracer.clone());
-    let mut client = SyncHttpClient::new(api_origin, &mut http, &env.clock)?;
-    let wait_tracer = tracer.clone();
-    client.set_preparation_wait_hook(move |delay_ms| {
-        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
-        std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
-    });
+    let mut client = new_cli_sync_client(api_origin, &mut http, &env.clock, tracer)?;
     let auth = tracer.span("sign in", || {
         authenticate_with_signing_key(
             &mut client,

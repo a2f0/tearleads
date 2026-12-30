@@ -53,7 +53,10 @@ server stores signed user device chains in `user_device_states` and
 `transparency_log_tiles`, `user_root_identity_pops`), read/proof/monitor
 routes, pending-leaf sequencer, checkpoint signing, external C2SP witnessing,
 `root_identity_pop` registration/readback, and business-route pending-leaf
-writers; Gate 3 client persistence and enforcement remain pending.
+writers. Gate 3 adds durable client `transparency_log_pins` (with `.tbu` backup
+security-anchor merge) and fail-closed `tearleads-engine` proof verification
+across sync, auth, and admin routes (verified in witnessed live-API parity;
+staging/production tier trust-manifest and external witness rollout pending).
 
 Projection tables are caches; the verifier must be able to reject a projection
 that does not match signed manifests.
@@ -128,10 +131,13 @@ Deployment boundaries:
  workflows that bypass them are outside the protocol guarantee.
 2. Offline structural creation depends on signed local intents until the server
  accepts authoritative manifests and KEK targets.
-3. Transparency log inclusion and consistency proofs are not yet live; once
-   the accepted [transparency architecture ADR](./transparency-adr.md) ships
-   ([#3771](https://github.com/a2f0/tearleads/issues/3771)), proof verification
-   becomes mandatory and fails closed on online key-seeding reads.
+3. Gate 1–3 transparency log publication, witnessing, durable client
+   `transparency_log_pins`, and fail-closed proof verification are implemented
+   and verified in witnessed live-API parity
+   ([transparency architecture ADR](./transparency-adr.md),
+   [#3771](https://github.com/a2f0/tearleads/issues/3771)); live enforcement
+   activates in staging and production as pinned tier trust manifests and
+   external C2SP witnesses roll out.
 4. First-contact identity trust depends on identity links exchanged out of
  band, invitations, key transparency, or another external trust root.
 

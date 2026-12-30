@@ -399,6 +399,9 @@ pub(crate) fn new_seed_admin_client<'a, H: tearleads_client::ports::HttpPort + ?
     tracer: &Tracer,
 ) -> Result<AdminHttpClient<'a, H, NativeClock>, CliError> {
     let mut admin_client = AdminHttpClient::new(api_origin, admin_http, admin_clock)?;
+    admin_client
+        .as_sync_client_mut()
+        .set_transparency_manifest(crate::io_ctx::load_env_transparency_manifest()?);
     let wait_tracer = tracer.clone();
     admin_client.set_preparation_wait_hook(move |delay_ms| {
         wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));

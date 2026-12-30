@@ -148,6 +148,11 @@ pub(crate) fn parse_request(raw: &[u8]) -> Result<BackgroundSyncRequest, String>
         }
         _ => None,
     };
+    let transparency_trust_manifest_json = obj
+        .get("transparencyTrustManifestJson")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     let initial_crawl = obj
         .get("initialCrawl")
         .and_then(Value::as_bool)
@@ -164,6 +169,7 @@ pub(crate) fn parse_request(raw: &[u8]) -> Result<BackgroundSyncRequest, String>
         auth_token,
         issued_at_ms,
         credentials_proto,
+        transparency_trust_manifest_json,
         budget,
         initial_crawl,
         wait_for_realtime_ack,

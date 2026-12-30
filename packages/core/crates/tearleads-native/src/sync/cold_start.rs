@@ -44,6 +44,7 @@ pub(crate) struct ColdStartParams {
     pub(crate) auth_token: Zeroizing<String>,
     pub(crate) issued_at_ms: u64,
     pub(crate) credentials_proto: Option<Zeroizing<Vec<u8>>>,
+    pub(crate) transparency_trust_manifest_json: Option<String>,
     pub(crate) budget: Duration,
     pub(crate) initial_crawl: bool,
     pub(crate) wait_for_realtime_ack: bool,
