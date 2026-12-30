@@ -236,10 +236,10 @@
     "packages/validators/src/schemaDescriptions": 1921,
     "packages/validators/src/util": 129,
     "packages/website/src": 131,
-    "scripts/architecture": 1195,
+    "scripts/architecture": 1173,
     "scripts/checks": 351,
     "scripts/deploy/softReset": 344,
-    "scripts/dev": 458,
+    "scripts/dev": 438,
     "scripts/localstack": 108,
     "scripts/protocol": 949,
     "terraform/scripts": 311

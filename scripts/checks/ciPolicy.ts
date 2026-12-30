@@ -158,7 +158,7 @@ export function ciScopes(
       common ||
       hasWorkflowScope("terraform") ||
       paths.some((path) =>
-        /^(terraform\/|\.tflint\.hcl$|scripts\/checks\/check(Terraform|InfrastructureParity|DownloadsDeployment)\.sh$|scripts\/deploy\/|packages\/[^/]+\/scripts\/(deploy|destroy)[^/]*\.sh$|packages\/[^/]+\/wrangler[^/]*\.jsonc$)/.test(
+        /^(terraform\/|\.tflint\.hcl$|scripts\/checks\/check(Terraform|InfrastructureParity|DownloadsDeployment|StorageDeployment)\.sh$|scripts\/deploy\/|packages\/[^/]+\/scripts\/(deploy|destroy)[^/]*\.sh$|packages\/[^/]+\/wrangler[^/]*\.jsonc$)/.test(
           path,
         ),
       ),

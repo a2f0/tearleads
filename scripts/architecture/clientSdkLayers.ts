@@ -3,8 +3,8 @@ import type { SubsystemLayers } from "./subsystemTypes";
 /**
  * The client SDK subsystem layers (issue #2953), lowest first. A production
  * file may import at runtime only from a subsystem ranked below its own, so a
- * subsystem may not depend on one later in its own layer either. The layer
- * baseline is empty, so the subsystem graph is acyclic.
+ * subsystem may not depend on one later in its own layer either, keeping the
+ * subsystem graph acyclic.
  */
 export const clientSdkLayers: SubsystemLayers = [
   [

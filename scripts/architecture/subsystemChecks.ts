@@ -1,12 +1,6 @@
 import { type ArchitectureCheck, createListCheck } from "./checkFactories";
-import {
-  findSubsystemLayerViolations,
-  subsystemLayerBaselinePath,
-} from "./subsystemLayers";
-import {
-  findSubsystemSurfaceViolations,
-  subsystemSurfaceBaselinePath,
-} from "./subsystemSurfaces";
+import { findSubsystemLayerViolations } from "./subsystemLayers";
+import { findSubsystemSurfaceViolations } from "./subsystemSurfaces";
 import {
   findSubsystemCoverageViolations,
   findSubsystemDocsViolations,
@@ -34,13 +28,15 @@ export const subsystemChecks: readonly ArchitectureCheck[] = [
   createListCheck({
     findItems: findSubsystemSurfaceViolations,
     formatItem: (violation) => violation,
-    message: `Other subsystems import only the files in a subsystem's declared surface. Import through its facade, or add a deliberate contract module to the surface. Older deep imports are listed in ${subsystemSurfaceBaselinePath}, which only shrinks.`,
+    message:
+      "Other subsystems import only the files in a subsystem's declared surface. Import through its facade, or add a deliberate contract module to the surface.",
     name: "subsystem-imports-use-declared-surface",
   }),
   createListCheck({
     findItems: findSubsystemLayerViolations,
     formatItem: (violation) => violation,
-    message: `A client SDK production file imports at runtime only from subsystems ranked below its own in scripts/architecture/clientSdkLayers.ts: lower subsystem layers, or earlier in its own subsystem layer. Move the shared contract down or pass a host interface. Older back-edges are listed in ${subsystemLayerBaselinePath}, which only shrinks.`,
+    message:
+      "A client SDK production file imports at runtime only from subsystems ranked below its own in scripts/architecture/clientSdkLayers.ts: lower subsystem layers, or earlier in its own subsystem layer. Move the shared contract down or pass a host interface.",
     name: "subsystem-imports-follow-layer-order",
   }),
 ];

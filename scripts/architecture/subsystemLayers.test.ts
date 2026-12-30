@@ -30,7 +30,6 @@ const layers = [["Base"], ["Kernel", "Policy"], ["Facade"]];
 test("imports into lower subsystems or within one subsystem pass", () => {
   expect(
     findLayerViolations({
-      baseline: {},
       imports: [
         { from: "pkg/facade/index.ts", to: "pkg/policy/index.ts" },
         { from: "pkg/policy/index.ts", to: "pkg/kernel/index.ts" },
@@ -44,48 +43,22 @@ test("imports into lower subsystems or within one subsystem pass", () => {
   ).toEqual([]);
 });
 
-test("upward and same-layer-against-order imports fail unless baselined", () => {
+test("upward and same-layer-against-order imports fail", () => {
   const imports = [
     { from: "pkg/base/index.ts", to: "pkg/facade/index.ts" },
     { from: "pkg/kernel/index.ts", to: "pkg/policy/index.ts" },
+    { from: "pkg/kernel/index.ts", to: "pkg/policy/index.ts" },
   ];
 
-  expect(
-    findLayerViolations({ baseline: {}, imports, layers, registry }),
-  ).toEqual([
+  expect(findLayerViolations({ imports, layers, registry })).toEqual([
     "pkg/base/index.ts imports pkg/facade/index.ts, but Base (L0) sits below Facade (L2) in the subsystem layers",
     "pkg/kernel/index.ts imports pkg/policy/index.ts, but Kernel (L1) sits below Policy (L1) in the subsystem layers",
-  ]);
-  expect(
-    findLayerViolations({
-      baseline: {
-        "pkg/facade/index.ts": ["pkg/base/index.ts"],
-        "pkg/policy/index.ts": ["pkg/kernel/index.ts"],
-      },
-      imports,
-      layers,
-      registry,
-    }),
-  ).toEqual([]);
-});
-
-test("a baseline entry that no longer occurs fails", () => {
-  expect(
-    findLayerViolations({
-      baseline: { "pkg/policy/index.ts": ["pkg/kernel/index.ts"] },
-      imports: [{ from: "pkg/policy/index.ts", to: "pkg/kernel/index.ts" }],
-      layers,
-      registry,
-    }),
-  ).toEqual([
-    "pkg/kernel/index.ts -> pkg/policy/index.ts no longer occurs; delete it from scripts/architecture/subsystemLayerBaseline.json",
   ]);
 });
 
 test("the layers name every subsystem exactly once", () => {
   expect(
     findLayerViolations({
-      baseline: {},
       imports: [],
       layers: [["Base", "Unknown"], ["Kernel"], ["Facade", "Kernel"]],
       registry,
@@ -129,7 +102,6 @@ test("the runtime import reader skips type-only forms", async () => {
 test("the client SDK layers name every client SDK subsystem exactly once", () => {
   expect(
     findLayerViolations({
-      baseline: {},
       imports: [],
       layers: clientSdkLayers,
       registry: clientSdkSubsystems,

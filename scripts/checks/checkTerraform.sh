@@ -9,6 +9,7 @@ errors=0
 
 "$SCRIPT_DIR/checkInfrastructureParity.sh"
 bash "$SCRIPT_DIR/checkDownloadsDeployment.sh"
+bash "$SCRIPT_DIR/checkStorageDeployment.sh"
 
 check_command() {
   local cmd="$1"

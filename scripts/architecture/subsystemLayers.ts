@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import type { TypeScriptApi } from "../lib/typescriptApi";
 import { clientSdkLayers } from "./clientSdkLayers";
 import { clientSdkSubsystems } from "./clientSdkSubsystems";
@@ -8,12 +7,8 @@ import {
   readImports,
   runtimeModuleSpecifiers,
   type SubsystemImport,
-  type SubsystemImportBaseline,
 } from "./subsystemImports";
 import type { Subsystem, SubsystemLayers } from "./subsystemTypes";
-
-export const subsystemLayerBaselinePath =
-  "scripts/architecture/subsystemLayerBaseline.json";
 
 interface LayerPosition {
   readonly layer: number;
@@ -56,12 +51,11 @@ function manifestViolations(
 }
 
 /**
- * Runtime imports into a subsystem that is not ranked below the importer's
- * and are not in the baseline, baseline entries that no longer occur, and
- * layer manifest errors. `registry` is the set of rows `layers` must cover.
+ * Runtime imports into a subsystem that is not ranked below the importer's,
+ * plus layer manifest errors. `registry` is the set of rows `layers` must
+ * cover.
  */
 export function findLayerViolations(params: {
-  baseline: SubsystemImportBaseline;
   imports: readonly SubsystemImport[];
   layers: SubsystemLayers;
   registry: readonly Subsystem[];
@@ -85,20 +79,9 @@ export function findLayerViolations(params: {
       continue;
     }
     backEdges.add(edge);
-    if (!params.baseline[to]?.includes(from)) {
-      violations.push(
-        `${from} imports ${to}, but ${importer?.name} (L${importerPosition.layer}) sits below ${target?.name} (L${targetPosition.layer}) in the subsystem layers`,
-      );
-    }
-  }
-  for (const [to, importers] of Object.entries(params.baseline)) {
-    for (const from of importers) {
-      if (!backEdges.has(`${from} -> ${to}`)) {
-        violations.push(
-          `${from} -> ${to} no longer occurs; delete it from ${subsystemLayerBaselinePath}`,
-        );
-      }
-    }
+    violations.push(
+      `${from} imports ${to}, but ${importer?.name} (L${importerPosition.layer}) sits below ${target?.name} (L${targetPosition.layer}) in the subsystem layers`,
+    );
   }
   return [
     ...violations.sort(),
@@ -110,11 +93,7 @@ export async function findSubsystemLayerViolations(
   api: TypeScriptApi,
 ): Promise<string[]> {
   const files = await listSubsystemFiles(clientSdkSubsystems, () => true);
-  const baseline = JSON.parse(
-    await readFile(subsystemLayerBaselinePath, "utf8"),
-  ) as SubsystemImportBaseline;
   return findLayerViolations({
-    baseline,
     imports: await readImports(api, files, runtimeModuleSpecifiers),
     layers: clientSdkLayers,
     registry: clientSdkSubsystems,
