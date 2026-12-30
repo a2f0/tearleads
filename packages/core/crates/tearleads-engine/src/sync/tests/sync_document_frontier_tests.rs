@@ -1,11 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
-};
 use tearleads_core::canonical::StringMap;
-use tearleads_sqlite::NativeSqliteConnection;
 
 use super::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_with_writer,
@@ -15,12 +11,8 @@ use super::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for, status_resp,
 };
-use super::sync_transport_tests::json_resp;
+use super::sync_document_stale_heal_keyring_helpers::{queue_local_note_update, sync_ok_resp};
 use crate::blobs::PureRustBulkCrypto;
-use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
-use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
-};
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::document_stale_heal::push_queued_document_updates_with_heal;
@@ -157,33 +149,6 @@ fn build_frontier_refresh_fixture(
     }
 }
 
-fn queue_local_note_update(db: &mut NativeSqliteConnection, update_id: &str, now_iso: &str) {
-    let loro = create_document_with_peer_id(202).unwrap();
-    initialize_document_kind(&loro, "note").unwrap();
-    set_document_text(&loro, "Frontier refreshed").unwrap();
-    let blob = export_updates_since(&loro, None).unwrap();
-    let vv = encode_version_vector(&loro);
-    append_history_updates(
-        db,
-        &[DocumentHistoryUpdate {
-            id: "hist-refresh-1".to_owned(),
-            app_kind: "note".to_owned(),
-            local_id: "local-note-ref".to_owned(),
-            update_data: encode_base64(&blob),
-            created_at: now_iso.to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id: update_id.to_owned(),
-                partial: Some(PartialVersionRange {
-                    start_version_vector: String::new(),
-                    end_version_vector: vv,
-                }),
-                rekey_count: 0,
-            },
-        }],
-    )
-    .unwrap();
-}
-
 #[test]
 fn document_push_heal_refreshes_frontier_target_and_manifest_hashes_after_409() {
     let dir = TempTestDir::new("doc-frontier-refresh");
@@ -217,7 +182,7 @@ fn document_push_heal_refreshes_frontier_target_and_manifest_hashes_after_409() 
 
     let fx = build_frontier_refresh_fixture(&mut rng, &alice, &bob, &root, &other, &ctx);
     let update_id = "44444444-4444-4444-8444-444444444444";
-    queue_local_note_update(&mut db, update_id, ctx.now_iso);
+    queue_local_note_update(&mut db, "local-note-ref", update_id, ctx.now_iso);
 
     let mut first_sync = true;
     let did = fx.doc_plan.document_id.clone();
@@ -247,7 +212,7 @@ fn document_push_heal_refreshes_frontier_target_and_manifest_hashes_after_409() 
         processed_through_update_id: None,
         pull_cursor: None,
     };
-    let res = push_queued_document_updates_with_heal(
+    let outcome = push_queued_document_updates_with_heal(
         &mut db,
         &mut client,
         &crypto,
@@ -264,32 +229,12 @@ fn document_push_heal_refreshes_frontier_target_and_manifest_hashes_after_409() 
     )
     .unwrap();
     assert!(matches!(
-        res.outcome,
+        outcome,
         DocumentPushOutcome::Synced {
             settled_count: 1,
             ..
         }
     ));
-}
-
-fn sync_ok_resp(did: &str, update_id: &str, lsn: &str) -> tearleads_client::ports::HttpResponse {
-    json_resp(
-        200,
-        &json!({
-            "documentId": did,
-            "acceptedOutgoingUpdateIds": [update_id],
-            "commitLsn": lsn,
-            "commitLsnMode": "tracked",
-            "contentKeyBundles": [],
-            "pullPage": {
-                "hasMore": false,
-                "nextCursor": Value::Null,
-                "throughUpdateCount": 0,
-                "throughUpdateId": Value::Null,
-            },
-            "updates": [],
-        }),
-    )
 }
 
 fn handle_409_refresh_request(
@@ -386,7 +331,7 @@ fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhe
     let (stale_doc_proj, fresh_doc_proj, fresh_target_hash) =
         build_repaired_elsewhere_doc_projections(&doc_plan, &stale_mid_proj, &fresh_mid_v2);
     let update_id = "66666666-6666-4666-8666-666666666666";
-    queue_local_note_update(&mut db, update_id, ctx.now_iso);
+    queue_local_note_update(&mut db, "local-note-ref", update_id, ctx.now_iso);
 
     let server_mid = fresh_mid_v2.writer_projection;
     let did = doc_plan.document_id.clone();
@@ -412,7 +357,7 @@ fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhe
         processed_through_update_id: None,
         pull_cursor: None,
     };
-    let res = push_queued_document_updates_with_heal(
+    let outcome = push_queued_document_updates_with_heal(
         &mut db,
         &mut client,
         &crypto,
@@ -428,10 +373,8 @@ fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhe
         &mut known_keks,
     )
     .unwrap();
-    assert_eq!(res.repaired_containers, Vec::<String>::new());
-    assert!(res.healed_material.is_some());
     assert!(matches!(
-        res.outcome,
+        outcome,
         DocumentPushOutcome::Synced {
             settled_count: 1,
             ..

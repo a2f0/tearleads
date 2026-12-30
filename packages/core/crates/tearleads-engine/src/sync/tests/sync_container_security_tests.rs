@@ -14,11 +14,11 @@ use super::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for,
 };
+use super::sync_document_stale_heal_keyring_helpers::push_stale_heal_for_actor;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
-use crate::sync::document_stale_heal::plan_stale_document_content_key_heal;
 use crate::sync::document_sync_wire::WriterKeyMap;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerCreatePlan, ContainerRotationPlanInput,
@@ -34,7 +34,6 @@ use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 #[test]
 fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
-    let crypto = PureRustBulkCrypto;
     let mut key_rng = TestRng(83);
     let mut rng = SplitMixRng(0xA11C_E000_0000_0001);
     let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
@@ -42,7 +41,6 @@ fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
     let other = make_root_plan(&mut key_rng, "org-1", "ctr-other", &bob);
     let signer_keys = signer_keys_for(&[&alice, &bob]);
-    let caller_keys = alice.caller_keys();
     let known_keks = StringMap::new();
     let clock = FixedClock(8_000);
     let now = "2026-04-01T00:00:00.000Z";
@@ -97,61 +95,52 @@ fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
         },
     });
 
-    let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
-    let mut client = authed_mock_client(&mut http_noop, &clock);
-    let healed = plan_stale_document_content_key_heal(
-        &mut client,
-        &crypto,
+    let healed = push_stale_heal_for_actor(
         &mut rng,
+        &clock,
         &honest_proj,
-        &alice.author,
-        &caller_keys,
-        &known_keks,
+        &alice,
         &signer_keys,
-        &StringMap::new(),
-        now,
+        &known_keks,
+        Some(("org-1", "bob")),
     )
     .unwrap();
-    let mut bob_keks = StringMap::new();
-    bob_keks.insert(
-        other.container_key_epoch_id.clone(),
-        other.container_kek.clone(),
-    );
-    let bob_dek = unwrap_document_dek_from_targets(
-        &doc_plan.document_id,
-        2,
-        &healed.content_key_commitment,
-        healed.response_bundle["targets"].as_array(),
-        &bob_keks,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(*bob_dek, *healed.new_dek);
+    let unwrap_for = |plan: &ContainerCreatePlan| {
+        let keks = StringMap::from([(
+            plan.container_key_epoch_id.clone(),
+            plan.container_kek.clone(),
+        )]);
+        unwrap_document_dek_from_targets(
+            &doc_plan.document_id,
+            2,
+            &healed.content_key_commitment,
+            healed.response_bundle["targets"].as_array(),
+            &keks,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    assert_eq!(*unwrap_for(&other), *unwrap_for(&root));
 
     assert_forged_public_path_variants_refused(
-        &mut client,
+        &clock,
         &mut rng,
         &alice,
         &root,
         &honest_proj,
         &signer_keys,
-        now,
     );
 }
 
-fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPort>(
-    client: &mut crate::sync::http::SyncHttpClient<'_, H, FixedClock>,
+fn assert_forged_public_path_variants_refused(
+    clock: &FixedClock,
     rng: &mut SplitMixRng,
     alice: &UserActor,
     root: &ContainerCreatePlan,
     honest_proj: &Value,
     signer_keys: &WriterKeyMap,
-    now: &str,
 ) {
-    let crypto = PureRustBulkCrypto;
-    let caller_keys = alice.caller_keys();
     let empty_keks = StringMap::new();
-    let no_groups = StringMap::new();
 
     // 1. Server swaps linkedContainerPublicPaths containerKeyPublicKey (even recomputing manifestHash!).
     let mut forged = honest_proj.clone();
@@ -171,17 +160,14 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
         compute_document_content_key_target_hash(&forged["documentKekTargets"]["targets"]).unwrap()
     );
     assert!(matches!(
-        plan_stale_document_content_key_heal(
-            client,
-            &crypto,
+        push_stale_heal_for_actor(
             rng,
+            clock,
             &forged,
-            &alice.author,
-            &caller_keys,
-            &empty_keks,
+            alice,
             signer_keys,
-            &no_groups,
-            now,
+            &empty_keks,
+            Some(("org-1", "bob")),
         ),
         Err(SyncError::Keying(_) | SyncError::Crypto(_))
     ));
@@ -189,17 +175,14 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
     // 2. Untrusted signer on linkedContainerPublicPaths is refused.
     let alice_only_keys = signer_keys_for(&[alice]);
     assert!(matches!(
-        plan_stale_document_content_key_heal(
-            client,
-            &crypto,
+        push_stale_heal_for_actor(
             rng,
+            clock,
             honest_proj,
-            &alice.author,
-            &caller_keys,
-            &empty_keks,
+            alice,
             &alice_only_keys,
-            &no_groups,
-            now,
+            &empty_keks,
+            Some(("org-1", "bob")),
         ),
         Err(SyncError::Crypto(_))
     ));
@@ -215,17 +198,14 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
             "path": root.writer_projection["path"],
         }));
     assert!(matches!(
-        plan_stale_document_content_key_heal(
-            client,
-            &crypto,
+        push_stale_heal_for_actor(
             rng,
+            clock,
             &dup,
-            &alice.author,
-            &caller_keys,
-            &empty_keks,
+            alice,
             signer_keys,
-            &no_groups,
-            now,
+            &empty_keks,
+            Some(("org-1", "bob")),
         ),
         Err(SyncError::Crypto(_))
     ));
@@ -237,17 +217,14 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
         Zeroizing::new([0xFF_u8; 32]),
     );
     assert!(matches!(
-        plan_stale_document_content_key_heal(
-            client,
-            &crypto,
+        push_stale_heal_for_actor(
             rng,
+            clock,
             honest_proj,
-            &alice.author,
-            &caller_keys,
-            &bad_keks,
+            alice,
             signer_keys,
-            &no_groups,
-            now,
+            &bad_keks,
+            Some(("org-1", "bob")),
         ),
         Err(SyncError::Crypto(_))
     ));
