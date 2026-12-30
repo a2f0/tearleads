@@ -111,6 +111,12 @@ pub const MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES: usize = 64;
 /// The most states one page of a user device chain serves.
 pub const USER_DEVICE_CHAIN_PAGE_LIMIT: u32 = 64;
 
+// --- `@tearleads/validators/response` ---
+
+/// The most refused peers one `document_sync_peer_owned` or
+/// `document_sync_dependency_uncommitted` body names.
+pub const MAX_DOCUMENT_PEER_FRONTIERS: usize = 64;
+
 // --- `@tearleads/crypto` (`keying/core/artifactJson.ts`) ---
 
 /// The longest one artifact may be, in UTF-16 code units: its JSON text and

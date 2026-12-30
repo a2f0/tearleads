@@ -18,6 +18,7 @@ import type { CreatedDocumentFixture } from "./documentAcknowledgementFixture";
 import {
   createSignedDocumentSyncRequest,
   type DeclaredSpan,
+  type DocumentUpdateSignerOverride,
 } from "./documentUpdateRequests";
 import {
   accessManifestFromContainerResponse,
@@ -117,6 +118,7 @@ async function peerSyncRequest(
   fixture: SharedWriterDocument,
   user: TestUser,
   spans: readonly PeerUpdate[],
+  signer?: DocumentUpdateSignerOverride,
 ): Promise<{
   readonly request: DocumentSyncRequest;
   readonly updateIds: readonly string[];
@@ -130,6 +132,7 @@ async function peerSyncRequest(
         dependencyVersionVector,
         owner: user,
         root: fixture.root,
+        signer,
       }),
     );
   }
@@ -149,18 +152,38 @@ export async function syncPeerSpans(
   fixture: SharedWriterDocument,
   user: TestUser,
   spans: readonly PeerUpdate[],
+  signer?: DocumentUpdateSignerOverride,
+  options?: { readonly recoveryRepublish?: boolean },
 ) {
-  const { request, updateIds } = await peerSyncRequest(fixture, user, spans);
-  const response = await postDocumentSync(user, fixture.created.id, request);
+  const { request, updateIds } = await peerSyncRequest(
+    fixture,
+    user,
+    spans,
+    signer,
+  );
+  const response = await postDocumentSync(user, fixture.created.id, {
+    ...request,
+    ...(options?.recoveryRepublish === undefined
+      ? {}
+      : { recoveryRepublish: options.recoveryRepublish }),
+  });
   return { response, updateIds };
 }
 
-export async function peerOwner(
+export async function peerOwnerRecord(
   documentId: string,
   peerId: string,
-): Promise<string | null> {
+): Promise<{
+  readonly ownerDeviceId: string;
+  readonly ownerKeyFingerprint: string;
+  readonly ownerUserId: string;
+} | null> {
   const [row] = await db
-    .select({ ownerUserId: documentPeerOwners.ownerUserId })
+    .select({
+      ownerDeviceId: documentPeerOwners.ownerDeviceId,
+      ownerKeyFingerprint: documentPeerOwners.ownerKeyFingerprint,
+      ownerUserId: documentPeerOwners.ownerUserId,
+    })
     .from(documentPeerOwners)
     .where(
       and(
@@ -168,7 +191,14 @@ export async function peerOwner(
         eq(documentPeerOwners.peerId, peerId),
       ),
     );
-  return row?.ownerUserId ?? null;
+  return row ?? null;
+}
+
+export async function peerOwner(
+  documentId: string,
+  peerId: string,
+): Promise<string | null> {
+  return (await peerOwnerRecord(documentId, peerId))?.ownerUserId ?? null;
 }
 
 export async function committedUpdateIds(

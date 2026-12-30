@@ -116,13 +116,15 @@ where
             SqlValue::Text(rev2),
         ],
     })?;
+    let next_salt = random_uuid_v4(rng)?;
     tx.exec(&SqlQuery {
         sql: r#"UPDATE "documents"
-                SET "snapshot_end_version" = ?1, "updated_at" = ?2
-                WHERE "app_kind" = ?3 AND "local_id" = ?4"#
+                SET "snapshot_end_version" = ?1, "peer_salt" = ?2, "updated_at" = ?3
+                WHERE "app_kind" = ?4 AND "local_id" = ?5"#
             .to_owned(),
         bindings: vec![
             SqlValue::Text(end_vv),
+            SqlValue::Text(next_salt),
             SqlValue::Text(now_iso.to_owned()),
             SqlValue::Text(app_kind.to_owned()),
             SqlValue::Text(existing_local_id.to_owned()),
@@ -200,7 +202,8 @@ where
         }
     }
     for batch in remapped_ids.chunks(50) {
-        remap_metadata_batch(tx, batch, replacement_container_ids, now_iso)?;
+        let next_salt = random_uuid_v4(rng)?;
+        remap_metadata_batch(tx, batch, replacement_container_ids, &next_salt, now_iso)?;
     }
     Ok(merged)
 }
@@ -209,13 +212,14 @@ fn remap_metadata_batch<S: StoragePort + ?Sized>(
     tx: &mut S,
     batch: &[String],
     replacement_container_ids: &StringMap<String>,
+    peer_salt: &str,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if batch.is_empty() {
         return Ok(());
     }
     let mut case_parts = Vec::with_capacity(batch.len());
-    let mut bindings = Vec::with_capacity(batch.len() * 3 + 2);
+    let mut bindings = Vec::with_capacity(batch.len() * 3 + 3);
     for old_id in batch {
         let next_id = replacement_container_ids.get(old_id).unwrap_or(old_id);
         let match_idx = bindings.len() + 1;
@@ -239,6 +243,9 @@ fn remap_metadata_batch<S: StoragePort + ?Sized>(
         in_parts.push(format!("?{p}"));
     }
     let in_clause = in_parts.join(", ");
+    let mut doc_bindings = bindings.clone();
+    let p_salt = doc_bindings.len() + 1;
+    doc_bindings.push(SqlValue::Text(peer_salt.to_owned()));
     tx.exec(&SqlQuery {
         sql: format!(
             r#"UPDATE "documents" SET
@@ -246,10 +253,10 @@ fn remap_metadata_batch<S: StoragePort + ?Sized>(
                "content_key_bundle" = NULL, "document_id" = NULL, "document_kek_targets" = NULL,
                "document_manifest_bundle" = NULL, "last_commit_lsn" = NULL, "pull_continuation" = NULL,
                "sync_failure_code" = NULL, "sync_failure_message" = NULL, "sync_failure_attempted_at" = NULL,
-               "local_id" = {case_expr}, "recovery_document_id" = {case_expr}, "updated_at" = ?{p_now}
+               "peer_salt" = ?{p_salt}, "local_id" = {case_expr}, "recovery_document_id" = {case_expr}, "updated_at" = ?{p_now}
                WHERE "app_kind" = ?{p_kind} AND "local_id" IN ({in_clause})"#
         ),
-        bindings: bindings.clone(),
+        bindings: doc_bindings,
     })?;
     for table in ["document_history_checkpoints", "document_history_updates"] {
         tx.exec(&SqlQuery {

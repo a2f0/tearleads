@@ -3,19 +3,23 @@
 //! `peerRefusalRecovery.ts`).
 
 use loro::{ID, LoroDoc, PeerID, VersionVector};
+use tearleads_client::repos::history::DocumentHistoryUpdate;
 use zeroize::Zeroizing;
 
 use crate::crdt::{
-    carry_edits, decode_version_vector, encode_encoded_version_vector, export_updates_since,
+    carry_edits, decode_version_vector, encode_encoded_version_vector, export_updates_in_range,
+    export_updates_since, get_import_blob_metadata,
 };
 
 use super::SyncError;
 use super::document_sync_wire::DocumentPeerFrontier;
+use super::remote_reset_plans::is_recovery_outbox_row_id;
+use super::tail_settlement::extract_update_peer_ids;
 
 /// Which 409 peer refusal rule triggered recovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeerRefusalKind {
-    /// Request extended a peer owned by another user (`document_sync_peer_owned`).
+    /// Request extended a peer owned by another device (`document_sync_peer_owned`).
     PeerOwned,
     /// Request depended on an uncommitted op (`document_sync_dependency_uncommitted`).
     DependencyUncommitted,
@@ -32,7 +36,7 @@ pub struct QueuedRangeBounds {
 
 /// Planned recovery action for a `409` peer refusal (`PeerOwnership.tla`).
 pub enum PeerRefusalRecovery {
-    /// No refused peer extends past its frontier, or server regressed another user's peer.
+    /// No refused peer extends past its frontier, or server regressed another device's peer.
     NothingToCut,
     /// Server lost committed history, but the queue already starts at or below the drop.
     NothingToRelay,
@@ -371,6 +375,72 @@ fn map_to_vv(map: &[(PeerID, i32)]) -> VersionVector {
         }
     }
     vv
+}
+
+/// Partitions a recovery-refusal update blob into `(recovery_bytes, live_bytes)`
+/// using an explicit allowlist: ONLY peers carried by queued `recovery:` rows
+/// (excluding `excluded_live_peer`, e.g. `current_peer` on `Relay` or the
+/// freshly salted `new_peer` on `Rebase`) stay in a `recovery:` outbox row.
+/// Every other peer — the device's live peer, rebased `new_peer`, non-recovery
+/// queued rows, and post-purge sibling peers — goes in an ordinary `outbox:`
+/// row so no live peer is ever tagged with `recoveryRepublish`.
+///
+/// Fails closed to `(None, update_bytes.to_vec())` if no recovery row was
+/// queued or if the range cannot be cleanly separated.
+#[inline(never)]
+pub(super) fn split_recovery_and_live_peers(
+    doc: &LoroDoc,
+    update_bytes: &[u8],
+    queued: &[DocumentHistoryUpdate],
+    excluded_live_peer: PeerID,
+) -> Result<(Option<Vec<u8>>, Vec<u8>), SyncError> {
+    let mut recovery_peers: Vec<PeerID> = Vec::new();
+    for row in queued {
+        if is_recovery_outbox_row_id(&row.id) {
+            for pid in extract_update_peer_ids(&row.update_data) {
+                if let Ok(p) = pid.parse::<PeerID>()
+                    && p != excluded_live_peer
+                    && !recovery_peers.contains(&p)
+                {
+                    recovery_peers.push(p);
+                }
+            }
+        }
+    }
+    if recovery_peers.is_empty() {
+        return Ok((None, update_bytes.to_vec()));
+    }
+    let meta = get_import_blob_metadata(update_bytes)?;
+    let start_vv = decode_version_vector(Some(&meta.partial_start_version_vector))?;
+    let end_vv = decode_version_vector(Some(&meta.partial_end_version_vector))?;
+    let mut split_vv = start_vv.clone();
+    for (&peer, &end_ctr) in end_vv.iter() {
+        if recovery_peers.contains(&peer) && end_ctr > start_vv.get(&peer).copied().unwrap_or(0) {
+            split_vv.insert(peer, end_ctr);
+        }
+    }
+    let split_b64 = encode_encoded_version_vector(&split_vv);
+    let has_recovery = split_vv
+        .iter()
+        .any(|(&p, &e)| e > start_vv.get(&p).copied().unwrap_or(0));
+    let has_live = end_vv
+        .iter()
+        .any(|(&p, &e)| e > split_vv.get(&p).copied().unwrap_or(0));
+    if !has_recovery {
+        return Ok((None, update_bytes.to_vec()));
+    }
+    if !has_live {
+        return Ok((Some(update_bytes.to_vec()), Vec::new()));
+    }
+    let Some(rec) = export_updates_in_range(doc, &meta.partial_start_version_vector, &split_b64)?
+    else {
+        return Ok((None, update_bytes.to_vec()));
+    };
+    let Some(live) = export_updates_in_range(doc, &split_b64, &meta.partial_end_version_vector)?
+    else {
+        return Ok((None, update_bytes.to_vec()));
+    };
+    Ok((Some(rec), live))
 }
 
 fn encode_map_vv(map: &[(PeerID, i32)]) -> String {

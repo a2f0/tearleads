@@ -312,7 +312,7 @@ runtime lifetime must remain valid throughout recovery, and the retry stays
 bounded by the normal stale-state budget. Other conflict codes ignore repair
 heads.
 
-A sync that extends a Loro peer past its committed frontier when another user
+A sync that extends a Loro peer past its committed frontier when another device
 is that peer's [owner](../glossary/sync.md#peer-owner) is refused whole with
 `document_sync_peer_owned`. Its `peerFrontiers[]` names at most 64 refused
 peers in canonical order, each as a decimal `peerId` with the

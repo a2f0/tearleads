@@ -189,32 +189,42 @@ test("the detach route names a refused version's code for the client to pull", a
   expect(await activeBoundBlobIds(fixture.document.id)).toEqual([blobId]);
 }, 20_000);
 
-test("bind refuses uncommitted counters past another user's peer frontier", async () => {
+test("bind refuses uncommitted counters past another device's peer frontier", async () => {
   const fixture = await documentWithRoot();
-  const peerId = "555002";
-  // Another user owns `peerId` with committed frontier 0.
-  await db.insert(documentPeerOwners).values({
-    documentId: fixture.document.id,
-    ownerUserId: crypto.randomUUID(),
-    peerId,
-  });
-
-  // Forging a counter past the foreign peer's committed frontier (1 > 0) is
-  // refused with a terminal 400.
-  const refused = await stagedBind(fixture);
-  const forgedForeignPeer = encodeVersionVectorCounters({ [peerId]: 1 });
-  await expect(
-    bindForTest({
-      blobId: refused.blobId,
-      owner: fixture.owner,
-      request: {
-        ...refused.request,
-        documentVersionVector: mergeVersionVectors([
-          refused.request.documentVersionVector,
-          forgedForeignPeer,
-        ]),
-      },
-    }),
-  ).rejects.toMatchObject({ status: 400 });
+  const foreignCases = [
+    {
+      ownerDeviceId: "root",
+      ownerKeyFingerprint: "f".repeat(64),
+      ownerUserId: crypto.randomUUID(),
+      peerId: "555002",
+    },
+    {
+      ownerDeviceId: fixture.owner.device.deviceId,
+      ownerKeyFingerprint: "e".repeat(64),
+      ownerUserId: fixture.owner.userId,
+      peerId: "555003",
+    },
+  ];
+  // Both another user's peer and a sibling device's peer of the same user are
+  // refused with a terminal 400 when forging counters past their frontier.
+  for (const row of foreignCases) {
+    await db
+      .insert(documentPeerOwners)
+      .values({ documentId: fixture.document.id, ...row });
+    const refused = await stagedBind(fixture);
+    await expect(
+      bindForTest({
+        blobId: refused.blobId,
+        owner: fixture.owner,
+        request: {
+          ...refused.request,
+          documentVersionVector: mergeVersionVectors([
+            refused.request.documentVersionVector,
+            encodeVersionVectorCounters({ [row.peerId]: 1 }),
+          ]),
+        },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+  }
   expect(await activeBoundBlobIds(fixture.document.id)).toEqual([]);
 }, 20_000);

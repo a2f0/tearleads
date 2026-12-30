@@ -6,9 +6,9 @@ import { documentWrite } from "../harness/transport";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 import {
+  adoptAndSyncFreshOwnerDevice,
   connectDocumentRealtime,
   recoverAndRepublishDocument,
-  recoverPersonalOrganization,
 } from "./billingPurgeRecovery.testUtils";
 
 let world: World | null = null;
@@ -94,39 +94,18 @@ test("owner multi-device billing-purge recovery converges stale and fresh device
   // Fresh Device 2 also recovers the purged organization and adopts the exact
   // same replacement folder and document ids, publishing Bob's pre-purge op
   // and Device 2's edit with zero peer-ownership conflicts.
-  const freshRecovered = await recoverPersonalOrganization(
-    freshAlice,
+  const fresh = await adoptAndSyncFreshOwnerDevice({
+    device: freshAlice,
+    localDocId: freshDocLocalId,
     oldOrgId,
-    { expectBillingRequired: false },
-  );
-  expect(freshRecovered.organizationId).toBe(recovered.organizationId);
-  freshAlice = await world.reloadDevice(alice, freshAlice);
-  const freshTree = await freshAlice.tree();
-  await freshTree.refresh();
-  freshTree.requestSync();
-  await freshAlice.idle();
-
-  const activeFreshDocLocalId =
-    (await freshAlice.sdk.documents.findLocalIdByDocumentId(
-      recoveredDocument.documentId,
-    )) ?? freshDocLocalId;
-  const freshDocStore = freshAlice.sdk.documents.open({
-    containerId: recoveredFolder.id,
-    localId: activeFreshDocLocalId,
+    owner: alice,
+    recoveredDocumentId: recoveredDocument.documentId,
+    recoveredFolderId: recoveredFolder.id,
+    recoveredOrgId: recovered.organizationId,
+    world,
   });
-  await freshDocStore.ensureInitialized();
-  await freshDocStore.requestRemoteSyncAndWait(new AbortController().signal);
-  await freshAlice.idle();
-  await until(
-    async () =>
-      freshDocStore.getSnapshot().documentId === recoveredDocument.documentId &&
-      !(
-        await freshAlice.sdk.containerContents
-          .documentQueries()
-          .listPendingWrites()
-      ).some((item) => item.localId === activeFreshDocLocalId),
-    "fresh owner device to adopt replacement document and merge its history",
-  );
+  freshAlice = fresh.device;
+  const freshDocStore = fresh.store;
 
   const recoveredRef = world.documentRef(recoveredDocument);
   const expected = "seed\nbob-before-purge\nalice-device-2\n";

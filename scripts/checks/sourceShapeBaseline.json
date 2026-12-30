@@ -49,7 +49,7 @@
     },
     "docs/limits-hard.md": {
       "lines": 311,
-      "bytes": 51785
+      "bytes": 51595
     },
     "docs/subsystems.md": {
       "lines": 154,
@@ -64,8 +64,8 @@
       "bytes": 24668
     },
     "formal/tla/document-sync/PeerOwnership.tla": {
-      "lines": 550,
-      "bytes": 25411
+      "lines": 522,
+      "bytes": 22491
     },
     "formal/tla/document-sync/RestartProbeConvergence.tla": {
       "lines": 522,

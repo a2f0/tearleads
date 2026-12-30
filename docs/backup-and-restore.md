@@ -254,9 +254,10 @@ derives fresh container and document IDs for the replacement organization:
   purged personal organization keeps all local Loro history and trust anchors
   intact. Running `recoverPurgedOrganization` from that restored database
   derives the same deterministic replacement IDs (using the owner's enrolled
-  user-key epoch secret and the replacement organization ID) and merges the
-  restored history into the replacement organization without peer-ownership
-  conflicts.
+  user-key epoch secret and the replacement organization ID), rotates
+  `peer_salt` for post-purge edits, and republishes pre-purge history with
+  `recoveryRepublish: true` so the restored history merges into the replacement
+  organization without peer-ownership conflicts.
 - **Re-invited member restoring a pre-purge backup.** A non-owner member's
   archived pre-purge folders and documents keep their old IDs and old
   organization scope, which stay disjoint from the replacement organization's

@@ -31,6 +31,7 @@ pub use super::document_write::{
     random_uuid_v4, sign_write_header,
 };
 use super::http::SyncHttpClient;
+use super::remote_reset_plans::is_recovery_outbox_row_id;
 use super::tail_settlement::PeerRefusalKind;
 use super::{SyncError, validate_path_segment};
 
@@ -169,8 +170,9 @@ where
         return Ok(DocumentPushOutcome::NothingQueued);
     }
 
-    let (outgoing_wires, sent_meta) = encrypt_outgoing_batch(crypto, rng, req, &queued)?;
-    let body_val = build_push_body(req, &outgoing_wires)?;
+    let (outgoing_wires, sent_meta, recovery_republish) =
+        encrypt_outgoing_batch(crypto, rng, req, &queued)?;
+    let body_val = build_push_body(req, &outgoing_wires, recovery_republish)?;
     let sent_ids: Vec<String> = sent_meta.iter().map(|m| m.update_id.clone()).collect();
     mark_queued_history_updates_push_attempted(storage, req.app_kind, req.local_id, &sent_ids)?;
     let path = format!("/documents/{}/sync", req.frontier.document_id);
@@ -206,12 +208,18 @@ pub(super) fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: RngPort + ?S
     rng: &mut R,
     req: &DocumentPushRequest<'_>,
     queued: &[tearleads_client::repos::history::DocumentHistoryUpdate],
-) -> Result<(Vec<DocumentOutgoingUpdateWire>, Vec<SentUpdateMeta>), SyncError> {
+) -> Result<(Vec<DocumentOutgoingUpdateWire>, Vec<SentUpdateMeta>, bool), SyncError> {
     let mut outgoing_wires = Vec::new();
     let mut sent_meta = Vec::new();
     let mut approx_bytes = 4_096_usize;
+    let recovery_republish = queued
+        .first()
+        .is_some_and(|row| is_recovery_outbox_row_id(&row.id));
 
     for row in queued.iter().take(MAX_DOCUMENT_SYNC_OUTGOING_UPDATES) {
+        if is_recovery_outbox_row_id(&row.id) != recovery_republish {
+            break;
+        }
         let (update_id, rekey_count) = match &row.state {
             HistoryUpdateState::QueuedLocal {
                 update_id,
@@ -299,12 +307,13 @@ pub(super) fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: RngPort + ?S
             signed_at: req.now_iso.to_owned(),
         });
     }
-    Ok((outgoing_wires, sent_meta))
+    Ok((outgoing_wires, sent_meta, recovery_republish))
 }
 
 pub(super) fn build_push_body(
     req: &DocumentPushRequest<'_>,
     outgoing_wires: &[DocumentOutgoingUpdateWire],
+    recovery_republish: bool,
 ) -> Result<Value, SyncError> {
     let mut body = Map::new();
     req.frontier.write_fields_into(&mut body)?;
@@ -321,6 +330,9 @@ pub(super) fn build_push_body(
         "authorizingContainerPathRefs".to_owned(),
         req.authorizing_container_path_refs.clone(),
     );
+    if recovery_republish {
+        body.insert("recoveryRepublish".to_owned(), Value::Bool(true));
+    }
     if let Some(bundle) = req.content_key_bundle {
         body.insert("contentKeyBundle".to_owned(), bundle.clone());
     }

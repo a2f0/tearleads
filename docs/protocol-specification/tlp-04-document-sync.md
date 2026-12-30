@@ -185,11 +185,19 @@ Encrypted [Loro sync](../sync/loro-e2ee-sync-protocol.md) uses
   `expectedTargetHash`, `localVersionVector`, `supportsPullPagination: true`,
   `outgoingUpdates[]`, and optional `contentKeyBundle`, `containerRekeys[]`,
   `authorizingContainerPathRefs`, `minLsn`, `pullCursor`, `maxPageUpdates`,
-  and `processedThroughUpdateId`. `inlineRekeyCommitId` **MUST** be present
-  if and only if `containerRekeys[]` is non-empty, making the rekey and write
-  replay-safe in one transaction. Writes **MUST** supply active
-  `authorizingContainerPathRefs`; read-only pulls **MAY** omit refs and carry
-  no rekeys or bundle.
+  `processedThroughUpdateId`, and `recoveryRepublish`. `inlineRekeyCommitId`
+  **MUST** be present if and only if `containerRekeys[]` is non-empty, making
+  the rekey and write replay-safe in one transaction. Writes **MUST** supply
+  active `authorizingContainerPathRefs`; read-only pulls **MAY** omit refs and
+  carry no rekeys, bundle, or `recoveryRepublish: true`. When
+  `recoveryRepublish: true` is set (on `/sync` or on a create's `initialSync` /
+  `initialMetadataSync`), the API **MUST** verify that the caller is the
+  personal owner of a billing-purge replacement organization (before or after
+  `users.defaultOrganizationId` advances from the purged org to its
+  replacement) and refuse any other caller or organization with `403`;
+  authorized requests claim unowned pre-purge peers under
+  `owner_device_id = "user-recovery"` without overriding existing live
+  device-owned peers.
 - **`TLP-04-R09` (Server write-verification checklist):** For every accepted
   write, the API **MUST** verify:
   1. session user and key fingerprint match the write-header signer;
@@ -226,8 +234,8 @@ Encrypted [Loro sync](../sync/loro-e2ee-sync-protocol.md) uses
   deployment HMAC key; it is not an authorization capability (every page
   reauthorizes the document; tampered or key-rotated cursors reject as stale).
   Continuation requests **MUST** be read-only (no outgoing updates, rekeys,
-  bundle, or path refs), preserve key identity and `commitLsnMode`, and satisfy
-  the prior page's `commitLsn`.
+  bundle, path refs, or `recoveryRepublish: true`), preserve key identity and
+  `commitLsnMode`, and satisfy the prior page's `commitLsn`.
 - **`TLP-04-R12` (Loro isolation, history replay, & checkpoints):** Clients
   **MAY** lower `maxPageUpdates` (sending `1` when isolating an update after an
   unattributed process death; see [Loro read window](../glossary/sync.md#loro-read-window)).
@@ -251,7 +259,7 @@ missing or unknown codes **MUST** fail closed as terminal errors (`TLP-04-R13`):
 | --- | --- | --- |
 | `409 document_sync_state_stale` | Stale manifest, target, or inline rekey policy (`principalHeads[]` carries at most `16` readable heads) | Recover cited policy heads via [paged history](../principals/principal-history-pages.md) (error hints never admit checkpoints), refetch writer projection, and replan |
 | `409 document_sync_descendant_rekeys_required` | Inline container rekey would strand an owed descendant | Commit container rekeys standalone (carrying owed descendants), then retry |
-| `409 document_sync_peer_owned` | Write extends a Loro peer owned by another user (`peerFrontiers[]` names at most `64` peers in canonical order; takes precedence if both peer-owned and dependency-uncommitted apply) | Keep counters below `committedEndCounter`, rebase unsent ops past it onto a fresh peer, and resubmit |
+| `409 document_sync_peer_owned` | Write extends a Loro peer owned by another device (`peerFrontiers[]` names at most `64` peers in canonical order; takes precedence if both peer-owned and dependency-uncommitted apply) | Keep counters below `committedEndCounter`, rebase unsent ops past it onto a fresh peer, and resubmit |
 | `409 document_sync_dependency_uncommitted` | Update declares a [dependency frontier](../glossary/sync.md#dependency-frontier) past committed frontier (`peerFrontiers[]` up to `64`) | Rebase unsent ops onto a fresh peer; if `committedEndCounter` is below what the client previously saw committed on that peer, relay missing ops under their original peers without rewriting ([billing purge recovery](../sync/peer-ownership.md#billing-purge-recovery)) |
 | `409 document_sync_update_id_conflict` | Reused update id mismatches stored ciphertext/header | Run pending-update id recovery (`TLP-04-R04`) |
 | `409 document_sync_conflict` | Unrecoverable sync conflict | Report terminal conflict; **MUST NOT** retry |

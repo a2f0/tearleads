@@ -8,7 +8,6 @@
     "./billing": "./src/billing.ts",
     "./containerSystemSlot": "./src/containerSystemSlot.ts",
     "./cspSafeValidation": "./src/cspSafeValidation.ts",
-    "./documentPeerSpans": "./src/documentPeerSpans.ts",
     "./iconId": "./src/iconId.ts",
     "./isPlainObject": "./src/isPlainObject.ts",
     "./legalTerms": "./src/legalTerms.ts",

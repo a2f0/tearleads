@@ -86,7 +86,7 @@ export function documentUpdateIdConflict(): DocumentMutationError {
 }
 
 /**
- * The request extends, beyond its committed frontier, a peer another user
+ * The request extends, beyond its committed frontier, a peer another device
  * owns. Names those peers with their frontiers from before the request, so
  * the client rebases its unsent operations on them onto a fresh peer.
  */
@@ -94,7 +94,7 @@ export function documentPeerOwned(
   peerFrontiers: readonly DocumentPeerFrontier[],
 ): DocumentMutationError {
   return new DocumentMutationError(
-    "Document peer is owned by another user",
+    "Document peer is owned by another device",
     409,
     DOCUMENT_SYNC_ERROR_CODES.peerOwned,
     { peerFrontiers },

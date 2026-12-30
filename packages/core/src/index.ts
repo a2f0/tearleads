@@ -141,6 +141,7 @@ export {
   createDocumentKeyingServiceClient,
   type DocumentKeyingServiceClient,
 } from "./generated/tearleads/core/v1/keying_document_client";
+export { DocumentPeerVerdictKind } from "./generated/tearleads/core/v1/keying_document_peers_pb";
 export {
   JsValueKind,
   KeyingErrorKind,

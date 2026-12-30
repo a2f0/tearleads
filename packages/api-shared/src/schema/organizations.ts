@@ -296,5 +296,8 @@ export const organizationBilling = pgTable(
       table.provider,
       table.providerCustomerId,
     ),
+    uniqueIndex("organization_billing_replacement_org_idx")
+      .on(table.replacementOrganizationId)
+      .where(sql`${table.replacementOrganizationId} is not null`),
   ],
 );

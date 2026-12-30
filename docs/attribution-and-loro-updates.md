@@ -59,11 +59,14 @@ before committing ([peer ownership](sync/peer-ownership.md)):
   already be committed (or carried by an earlier update in the same request);
   otherwise the request rolls back with `409 document_sync_dependency_uncommitted`.
 - **Peer ownership**: the first committed update that extends an unowned peer
-  claims that peer in `document_peer_owners` for the writer's user. Any writer
-  may re-assert already-committed counters (for example during full-history
-  recovery or relay), but extending past a peer's committed frontier is
-  reserved for its [peer owner](glossary/sync.md#peer-owner)
-  (`409 document_sync_peer_owned`).
+  claims that peer in `document_peer_owners` for the writer's signing device
+  (`(owner_user_id, owner_device_id, owner_key_fingerprint)`, stripping any
+  `UserDeviceState` state hash so chain rotations preserve ownership). Any
+  writer may re-assert already-committed counters (for example during
+  full-history recovery or relay), but extending past a peer's committed
+  frontier is reserved for its [peer owner](glossary/sync.md#peer-owner)
+  (`409 document_sync_peer_owned`), refusing both other users and sibling
+  devices of the same user.
 
 Accepted updates commit atomically to `document_updates` (which assigns a
 monotonic receive `sequence` and server `createdAt`), `document_update_spans`

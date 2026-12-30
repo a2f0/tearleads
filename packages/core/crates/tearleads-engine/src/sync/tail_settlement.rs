@@ -25,6 +25,7 @@ use super::SyncError;
 pub use super::peer_rebase::{
     PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds, plan_peer_refusal_recovery,
 };
+use super::remote_reset_plans::is_recovery_outbox_row_id;
 
 /// Reconstructed document history loaded from SQLite checkpoint + tail rows.
 pub struct ReconstructedDocumentHistory {
@@ -92,6 +93,9 @@ pub(super) fn record_accepted_queued_own_peers<S: StoragePort + ?Sized>(
     }
     let mut own_peers = Vec::new();
     for row in list_queued_history_updates(tx, app_kind, local_id)? {
+        if is_recovery_outbox_row_id(&row.id) {
+            continue;
+        }
         let uid = match &row.state {
             HistoryUpdateState::QueuedLocal { update_id, .. }
             | HistoryUpdateState::Outbox { update_id, .. } => update_id,
