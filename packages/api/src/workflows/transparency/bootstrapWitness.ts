@@ -15,8 +15,8 @@ export interface BootstrapActiveTransparencyWitnessResult {
   readonly witnessedTreeSize: number;
 }
 
-const DEFAULT_BOOTSTRAP_WITNESS_MAX_ATTEMPTS = 3;
-const DEFAULT_BOOTSTRAP_WITNESS_RETRY_DELAY_MS = 1_000;
+const BOOTSTRAP_WITNESS_MAX_ATTEMPTS = 3;
+const BOOTSTRAP_WITNESS_RETRY_DELAY_MS = 1_000;
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -45,42 +45,18 @@ async function readWitnessedCheckpointState(
     : null;
 }
 
-function parseBootstrapRetryOptions(input: {
-  readonly maxAttempts?: number | undefined;
-  readonly retryDelayMs?: number | undefined;
-  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
-}) {
-  const maxAttempts =
-    input.maxAttempts ?? DEFAULT_BOOTSTRAP_WITNESS_MAX_ATTEMPTS;
-  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
-    throw new Error(
-      `Invalid bootstrap witness maxAttempts (${String(maxAttempts)}); expected integer >= 1`,
-    );
-  }
-  const retryDelayMs =
-    input.retryDelayMs ?? DEFAULT_BOOTSTRAP_WITNESS_RETRY_DELAY_MS;
-  if (!Number.isFinite(retryDelayMs) || retryDelayMs < 0) {
-    throw new Error(
-      `Invalid bootstrap witness retryDelayMs (${String(retryDelayMs)}); expected finite number >= 0`,
-    );
-  }
-  return {
-    maxAttempts,
-    retryDelayMs,
-    sleep: input.sleep ?? defaultSleep,
-  };
+interface QuorumFailureDetails {
+  readonly requiredWitnesses: number;
+  readonly verifiedCount: number;
+  readonly witnessFailures: readonly {
+    readonly reason: string;
+    readonly witnessId: string;
+  }[];
 }
 
 function formatQuorumFailureError(
   logId: string,
-  outcome: {
-    readonly requiredWitnesses: number;
-    readonly verifiedCount: number;
-    readonly witnessFailures: readonly {
-      readonly reason: string;
-      readonly witnessId: string;
-    }[];
-  },
+  outcome: QuorumFailureDetails,
   attempt: number,
   maxAttempts: number,
 ): Error {
@@ -93,21 +69,29 @@ function formatQuorumFailureError(
   );
 }
 
+type BootstrapAttemptOutcome =
+  | {
+      readonly kind: "done";
+      readonly result: BootstrapActiveTransparencyWitnessResult;
+    }
+  | { readonly kind: "quorum_failed"; readonly details: QuorumFailureDetails };
+
+export interface BootstrapActiveTransparencyWitnessInput {
+  readonly fetchFn?: WitnessFetchFn | undefined;
+  readonly logId: string;
+  readonly now?: Date | undefined;
+  readonly signingKey: TransparencyLogSigningKeyConfig;
+  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+  readonly witnessPolicy: TransparencyLogWitnessPolicyConfig;
+}
+
 async function attemptWitnessBootstrap(
   database: ApiDatabase,
-  input: {
-    readonly fetchFn?: WitnessFetchFn | undefined;
-    readonly logId: string;
-    readonly now?: Date | undefined;
-    readonly signingKey: TransparencyLogSigningKeyConfig;
-    readonly witnessPolicy: TransparencyLogWitnessPolicyConfig;
-  },
-  attempt: number,
-  maxAttempts: number,
-): Promise<BootstrapActiveTransparencyWitnessResult | null> {
+  input: BootstrapActiveTransparencyWitnessInput,
+): Promise<BootstrapAttemptOutcome> {
   const existing = await readWitnessedCheckpointState(database, input.logId);
   if (existing !== null) {
-    return existing;
+    return { kind: "done", result: existing };
   }
   await signTransparencyLogFrontier(database, {
     logId: input.logId,
@@ -122,22 +106,22 @@ async function attemptWitnessBootstrap(
   });
   if (outcome.status === "witnessed") {
     return {
-      logId: input.logId,
-      status: "witnessed",
-      witnessedTreeSize: outcome.treeSize,
+      kind: "done",
+      result: {
+        logId: input.logId,
+        status: "witnessed",
+        witnessedTreeSize: outcome.treeSize,
+      },
     };
   }
   if (outcome.status === "superseded" || outcome.status === "quorum_failed") {
     const refreshed = await readWitnessedCheckpointState(database, input.logId);
     if (refreshed !== null) {
-      return refreshed;
+      return { kind: "done", result: refreshed };
     }
   }
   if (outcome.status === "quorum_failed") {
-    if (attempt < maxAttempts) {
-      return null;
-    }
-    throw formatQuorumFailureError(input.logId, outcome, attempt, maxAttempts);
+    return { kind: "quorum_failed", details: outcome };
   }
   throw new Error(
     `Failed to witness initial checkpoint for active transparency log '${input.logId}' (status='${outcome.status}')`,
@@ -155,36 +139,23 @@ async function attemptWitnessBootstrap(
  */
 export async function bootstrapActiveTransparencyLogWitness(
   database: ApiDatabase,
-  input: {
-    readonly fetchFn?: WitnessFetchFn | undefined;
-    readonly logId: string;
-    readonly maxAttempts?: number | undefined;
-    readonly now?: Date | undefined;
-    readonly retryDelayMs?: number | undefined;
-    readonly signingKey: TransparencyLogSigningKeyConfig;
-    readonly sleep?: ((ms: number) => Promise<void>) | undefined;
-    readonly witnessPolicy: TransparencyLogWitnessPolicyConfig;
-  },
+  input: BootstrapActiveTransparencyWitnessInput,
 ): Promise<BootstrapActiveTransparencyWitnessResult> {
-  const { maxAttempts, retryDelayMs, sleep } =
-    parseBootstrapRetryOptions(input);
+  const sleep = input.sleep ?? defaultSleep;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const settled = await attemptWitnessBootstrap(
-      database,
-      input,
-      attempt,
-      maxAttempts,
-    );
-    if (settled !== null) {
-      return settled;
+  for (let attempt = 1; ; attempt += 1) {
+    const step = await attemptWitnessBootstrap(database, input);
+    if (step.kind === "done") {
+      return step.result;
     }
-    const delayMs = retryDelayMs * 2 ** (attempt - 1);
-    if (delayMs > 0) {
-      await sleep(delayMs);
+    if (attempt >= BOOTSTRAP_WITNESS_MAX_ATTEMPTS) {
+      throw formatQuorumFailureError(
+        input.logId,
+        step.details,
+        attempt,
+        BOOTSTRAP_WITNESS_MAX_ATTEMPTS,
+      );
     }
+    await sleep(BOOTSTRAP_WITNESS_RETRY_DELAY_MS * 2 ** (attempt - 1));
   }
-  throw new Error(
-    `Failed to witness initial checkpoint for active transparency log '${input.logId}'`,
-  );
 }

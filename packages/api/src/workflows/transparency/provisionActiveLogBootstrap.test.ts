@@ -219,23 +219,6 @@ describe("bootstrapActiveTransparencyLogWitness", () => {
         witnessedTreeSize: 1,
       });
       expect(backoffFetches).toBe(1);
-
-      await expect(
-        bootstrapActiveTransparencyLogWitness(isolatedDb, {
-          logId,
-          maxAttempts: 0,
-          signingKey,
-          witnessPolicy,
-        }),
-      ).rejects.toThrow(/Invalid bootstrap witness maxAttempts/);
-      await expect(
-        bootstrapActiveTransparencyLogWitness(isolatedDb, {
-          logId,
-          retryDelayMs: -1,
-          signingKey,
-          witnessPolicy,
-        }),
-      ).rejects.toThrow(/Invalid bootstrap witness retryDelayMs/);
     });
   });
 });

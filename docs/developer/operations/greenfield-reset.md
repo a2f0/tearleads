@@ -101,7 +101,7 @@ migration role, hostnames, healthy endpoints, drift ([exceptions](soft-reset-dri
 read-only TLS DB access, blobs, Worker secret guards across target tiers
 (including sibling `prod` in `both` mode; export `*_RESET=1`), and an API
 dry-run. Register fresh `logId`s with witnesses beforehand: `deploy-api` runs
-idempotent `ensureTransparencyLog.ts provision` with retry backoff (if quorum
+idempotent `ensureTransparencyLog.ts` (no flags) with retry backoff (if quorum
 fails after teardown, re-run `deployApi.sh` with `*_RESET=1`, then finish
 verification/deploys/lock release). Destruction plans match allowlists.
 
