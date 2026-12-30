@@ -60,16 +60,18 @@ impl TransparencyFault {
     }
 }
 
-/// Scoped fault rule matching optional device name, path substring, and trigger count.
+/// Scoped fault rule matching optional device name, path filter, and trigger count.
 #[derive(Debug, Clone)]
 pub struct TransparencyFaultRule {
     /// Optional device name filter (`None` matches every device).
     pub device_id: Option<String>,
     /// Optional request path substring filter (`None` matches every route).
     pub path_contains: Option<String>,
+    /// Optional exact request pathname filter (before `?`).
+    pub exact_path: Option<String>,
     /// Remaining trigger count (`None` = persistent until cleared).
     pub remaining: Option<u32>,
-    /// Adversarial behavior to inject when matched.
+    /// Adversarial behavior to apply when matched.
     pub fault: TransparencyFault,
 }
 
@@ -80,6 +82,7 @@ impl TransparencyFaultRule {
         Self {
             device_id: None,
             path_contains: None,
+            exact_path: None,
             remaining: None,
             fault,
         }
@@ -91,6 +94,7 @@ impl TransparencyFaultRule {
         Self {
             device_id: None,
             path_contains: None,
+            exact_path: None,
             remaining: Some(1),
             fault,
         }
@@ -107,6 +111,13 @@ impl TransparencyFaultRule {
     #[must_use]
     pub fn for_path(mut self, needle: impl Into<String>) -> Self {
         self.path_contains = Some(needle.into());
+        self
+    }
+
+    /// Restricts this rule to requests whose pathname (excluding query) equals `pathname`.
+    #[must_use]
+    pub fn for_exact_path(mut self, pathname: impl Into<String>) -> Self {
+        self.exact_path = Some(pathname.into());
         self
     }
 
@@ -128,6 +139,12 @@ impl TransparencyFaultRule {
             && target != device_id
         {
             return false;
+        }
+        if let Some(ref exact) = self.exact_path {
+            let pathname = path.split('?').next().unwrap_or(path);
+            if pathname != exact.as_str() {
+                return false;
+            }
         }
         if let Some(ref needle) = self.path_contains
             && !path.contains(needle.as_str())
@@ -175,6 +192,8 @@ pub struct SimTransparencyAudit {
     pub consistency_queries_served: u64,
     /// Total adversarial transparency faults injected.
     pub faults_injected: u64,
+    /// Total internal proof-generation or leaf-append failures (MUST stay `0` in tests).
+    pub internal_proof_errors: u64,
     /// Highest tree size served to each simulated device.
     pub max_served_tree_size_by_device: BTreeMap<String, u64>,
 }

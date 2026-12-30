@@ -8,27 +8,16 @@
 use crate::AppWorld;
 use crate::app_mutation_tests::folder_names;
 use crate::error::SimError;
-use crate::transparency::tests_threat_matrix::{note_text_opt, pin_sizes};
+use crate::transparency::tests_threat_matrix::{
+    assert_no_internal_proof_errors, faults_injected_count, note_text_opt, pin_sizes,
+    publish_synced_note,
+};
 use crate::transparency::{SIM_TRANSPARENCY_LOG_ID, TransparencyFault, TransparencyFaultRule};
 
 const ALICE_A: &str = "alice-a";
 const ALICE_B: &str = "alice-b";
 const BOB_A: &str = "bob-a";
 const ALL_DEVS: [&str; 3] = [ALICE_A, ALICE_B, BOB_A];
-
-#[test]
-fn bolero_transparency_schedules_preserve_monotonic_pins_and_incident_soundness() {
-    bolero::check!()
-        .with_type::<(u64, [u8; 8])>()
-        .with_iterations(4)
-        .for_each(|(seed, schedule)| {
-            let res = run_transparency_bolero_schedule(*seed, *schedule);
-            assert!(
-                res.is_ok(),
-                "transparency bolero schedule failed (seed={seed:#x}): {res:?}"
-            );
-        });
-}
 
 struct ScheduleTracker {
     shared_folder: String,
@@ -38,7 +27,7 @@ struct ScheduleTracker {
     bob_has_access: bool,
     high_water_seen: [u64; 3],
     high_water_wit: [u64; 3],
-    injected_violation_devices: [bool; 3],
+    rollbacks_served_to_alice_b: u64,
     offline: [bool; 3],
 }
 
@@ -46,6 +35,7 @@ fn check_monotonic_pins(
     world: &mut AppWorld,
     tracker: &mut ScheduleTracker,
 ) -> Result<(), SimError> {
+    assert_no_internal_proof_errors(world)?;
     for (idx, dev) in ALL_DEVS.iter().enumerate() {
         let (seen, wit) = pin_sizes(world, dev, SIM_TRANSPARENCY_LOG_ID);
         assert!(
@@ -64,11 +54,21 @@ fn check_monotonic_pins(
         );
         tracker.high_water_seen[idx] = seen;
         tracker.high_water_wit[idx] = wit;
-        if !tracker.injected_violation_devices[idx] {
+        let incidents = world.device(dev)?.security_incidents()?;
+        if idx == 1 && tracker.rollbacks_served_to_alice_b > 0 {
+            assert!(
+                incidents.iter().any(|i| i.code == "rollback"),
+                "served rollback to ALICE_B must record durable rollback incident: {incidents:?}"
+            );
+            assert!(
+                incidents.iter().all(|i| i.code == "rollback"),
+                "ALICE_B recorded unexpected non-rollback incident: {incidents:?}"
+            );
+        } else {
             assert_eq!(
-                world.device(dev)?.security_incident_count()?,
+                incidents.len(),
                 0,
-                "{dev} emitted a false security incident without rollback/equivocation injection"
+                "{dev} emitted a false security incident without rollback injection: {incidents:?}"
             );
         }
     }
@@ -83,14 +83,8 @@ fn run_transparency_bolero_schedule(seed: u64, schedule: [u8; 8]) -> Result<(), 
 
     let shared_folder = world.device(ALICE_A)?.create_folder(&root, "BoleroTeam")?;
     world.settle()?;
-    let shared_local = world
-        .device(ALICE_A)?
-        .create_note(&shared_folder, "Bolero\nstart")?;
-    world.settle()?;
-    let shared_doc_id = world
-        .device(ALICE_A)?
-        .server_document_id(&shared_local)?
-        .expect("shared doc created");
+    let (shared_local, shared_doc_id) =
+        publish_synced_note(&mut world, ALICE_A, &shared_folder, "Bolero\nstart")?;
     world
         .device(ALICE_A)?
         .share_folder(&shared_folder, &bob_uid, "write")?;
@@ -105,7 +99,7 @@ fn run_transparency_bolero_schedule(seed: u64, schedule: [u8; 8]) -> Result<(), 
         bob_has_access: true,
         high_water_seen: [0; 3],
         high_water_wit: [0; 3],
-        injected_violation_devices: [false; 3],
+        rollbacks_served_to_alice_b: 0,
         offline: [false; 3],
     };
     check_monotonic_pins(&mut world, &mut tracker)?;
@@ -129,12 +123,12 @@ fn run_transparency_bolero_schedule(seed: u64, schedule: [u8; 8]) -> Result<(), 
     world.settle()?;
     check_monotonic_pins(&mut world, &mut tracker)?;
 
-    let a_text = note_text_opt(&mut world, ALICE_A, &tracker.shared_local).expect("ALICE_A text");
-    let b_text = note_text_opt(&mut world, ALICE_B, &tracker.shared_doc_id).expect("ALICE_B text");
+    let a_text = note_text_opt(&mut world, ALICE_A, &tracker.shared_local)?.expect("ALICE_A text");
+    let b_text = note_text_opt(&mut world, ALICE_B, &tracker.shared_doc_id)?.expect("ALICE_B text");
     assert_eq!(a_text, b_text);
     if tracker.bob_has_access {
         let bob_text =
-            note_text_opt(&mut world, BOB_A, &tracker.shared_doc_id).expect("BOB_A text");
+            note_text_opt(&mut world, BOB_A, &tracker.shared_doc_id)?.expect("BOB_A text");
         assert_eq!(a_text, bob_text);
     } else {
         assert!(!folder_names(&mut world, BOB_A).contains(&"BoleroTeam".to_owned()));
@@ -164,7 +158,7 @@ fn apply_step(
         0 => {
             if !tracker.offline[dev_idx]
                 && (dev != BOB_A || tracker.bob_has_access)
-                && let Some(cur) = note_text_opt(world, dev, local_for_shared)
+                && let Some(cur) = note_text_opt(world, dev, local_for_shared)?
             {
                 world
                     .device(dev)?
@@ -208,9 +202,12 @@ fn apply_step(
             }
         }
         4 => {
-            // Inject rollback to treeSize=1 on ALICE_B -> pin must never regress!
-            if !tracker.offline[0] {
-                tracker.injected_violation_devices[1] = true;
+            // Inject rollback to treeSize=1 on ALICE_B while both ALICE_A and ALICE_B are online
+            // (clearing any queued non-violation fault first so `faults_injected` delta tracks ONLY
+            // this rollback) -> pin must never regress and a durable `rollback` incident MUST fire!
+            if !tracker.offline[0] && !tracker.offline[1] {
+                world.server()?.clear_transparency_faults();
+                let faults_before = faults_injected_count(world)?;
                 world.server()?.push_transparency_fault(
                     TransparencyFaultRule::once(TransparencyFault::RollbackToTreeSize(1))
                         .for_device(ALICE_B)
@@ -220,6 +217,13 @@ fn apply_step(
                     .device(ALICE_A)?
                     .create_note(&tracker.shared_folder, &format!("RbNote {step_idx}\nbody"))?;
                 world.settle()?;
+                let faults_after = faults_injected_count(world)?;
+                assert!(
+                    faults_after > faults_before,
+                    "expected rollback fault to fire on online ALICE_B"
+                );
+                tracker.rollbacks_served_to_alice_b =
+                    tracker.rollbacks_served_to_alice_b.saturating_add(1);
             }
         }
         5 => {
@@ -251,4 +255,16 @@ fn apply_step(
         }
     }
     Ok(())
+}
+
+#[test]
+fn bolero_transparency_schedules_preserve_monotonic_pins_and_incident_soundness() {
+    bolero::check!()
+        .with_type::<(u64, [u8; 8])>()
+        .with_iterations(4)
+        .for_each(|&(seed, schedule)| {
+            if let Err(err) = run_transparency_bolero_schedule(seed, schedule) {
+                panic!("transparency bolero schedule failed (seed={seed:#x}): {err:?}");
+            }
+        });
 }

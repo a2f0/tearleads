@@ -1,8 +1,8 @@
 //! Adversarial Gate 3 Part C threat-matrix tests on [`AppWorld`]:
-//! - Split-view / authenticated equivocation (single device & cross-device)
+//! - Split-view / authenticated equivocation (witnessed, unwitnessed, and forked tip)
 //! - Frozen / stale witness STH (`>15m` degraded vs `>24h` fail-closed + offline read survival)
 //! - Quiet-log re-cosign bounded unwitnessed suffix (`>24h`)
-//! - Omitted, tampered inclusion, and unpinned `logId` proofs across read and mutation paths
+//! - Omitted, tampered inclusion/consistency, and unpinned `logId` proofs across read & mutation paths
 //! - Negative control proving enforcement is actually active (`#3771`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
@@ -11,29 +11,52 @@ use crate::AppWorld;
 use crate::app_mutation_tests::{BOB_LAPTOP, note_text};
 use crate::app_scenario_fixture::{LAPTOP, PHONE};
 use crate::error::SimError;
-use crate::transparency::tests_threat_matrix::{assert_doc_not_decrypted, pin_sizes};
+use crate::transparency::tests_threat_matrix::{
+    assert_doc_not_decrypted, assert_no_internal_proof_errors, faults_injected_count, pin_sizes,
+    publish_synced_note, settled_folder_world,
+};
 use crate::transparency::{SIM_TRANSPARENCY_LOG_ID, TransparencyFault, TransparencyFaultRule};
 
 const SIXTEEN_MINUTES_MS: u64 = 16 * 60 * 1_000;
 const TWENTY_FIVE_HOURS_MS: u64 = 25 * 3_600 * 1_000;
 
+fn assert_split_view_case(
+    world: &mut AppWorld,
+    folder: &str,
+    fault: TransparencyFault,
+    note_body: &str,
+    expected_code: &str,
+) -> Result<(), SimError> {
+    world.server()?.clear_transparency_faults();
+    let faults_before = faults_injected_count(world)?;
+    let code_before = world
+        .device(PHONE)?
+        .security_incidents()?
+        .iter()
+        .filter(|i| i.code == expected_code)
+        .count();
+    world.server()?.push_transparency_fault(
+        TransparencyFaultRule::persistent(fault)
+            .for_device(PHONE)
+            .for_path("/documents/writer-projections/query"),
+    );
+    let (_, doc_id) = publish_synced_note(world, LAPTOP, folder, note_body)?;
+    assert!(faults_injected_count(world)? > faults_before);
+    assert_no_internal_proof_errors(world)?;
+    assert_doc_not_decrypted(world, PHONE, &doc_id, expected_code)?;
+    let incidents = world.device(PHONE)?.security_incidents()?;
+    assert!(
+        incidents.iter().filter(|i| i.code == expected_code).count() > code_before,
+        "expected new {expected_code} incident on PHONE, got: {incidents:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn split_view_equivocation_detected_before_key_unwrap_on_same_size_and_forked_tip()
 -> Result<(), SimError> {
-    let mut world = AppWorld::new_with_transparency(0xC377_2001, &[LAPTOP, PHONE])?;
-    let root = world.root_folder_id()?;
-    world.start_all()?;
-
-    let folder = world.device(LAPTOP)?.create_folder(&root, "SplitView")?;
-    world.settle()?;
-    let base_local = world
-        .device(LAPTOP)?
-        .create_note(&folder, "HonestBase\nknown root")?;
-    world.settle()?;
-    let base_id = world
-        .device(LAPTOP)?
-        .server_document_id(&base_local)?
-        .expect("base note synced");
+    let (mut world, folder) = settled_folder_world(0xC377_2001, "SplitView")?;
+    let (_, base_id) = publish_synced_note(&mut world, LAPTOP, &folder, "HonestBase\nknown root")?;
     assert_eq!(
         note_text(&mut world, PHONE, &base_id),
         "HonestBase\nknown root"
@@ -46,31 +69,16 @@ fn split_view_equivocation_detected_before_key_unwrap_on_same_size_and_forked_ti
     let honest_size = honest_pin.latest_seen_checkpoint.unsigned.tree_size;
     let honest_root = honest_pin.latest_seen_checkpoint.unsigned.log_root.clone();
 
-    // 1. Same-size authenticated split-view equivocation (signed with real ML-DSA-87 + witness key!)
-    //    targeting PHONE on /documents/writer-projections/query.
-    world.server()?.push_transparency_fault(
-        TransparencyFaultRule::persistent(TransparencyFault::SplitViewEquivocation {
+    assert_split_view_case(
+        &mut world,
+        &folder,
+        TransparencyFault::SplitViewEquivocation {
             at_tree_size: Some(honest_size),
             branch_tag: "branch-evil-same-size".to_owned(),
             cosign_witness: true,
-        })
-        .for_device(PHONE)
-        .for_path("/documents/writer-projections/query"),
-    );
-    let evil_local = world
-        .device(LAPTOP)?
-        .create_note(&folder, "SecretSplit\nmust never unwrap")?;
-    world.settle()?;
-    let evil_id = world
-        .device(LAPTOP)?
-        .server_document_id(&evil_local)?
-        .expect("evil note created on laptop");
-
-    assert_doc_not_decrypted(
-        &mut world,
-        PHONE,
-        &evil_id,
-        "same-size split-view equivocation",
+        },
+        "SecretSplit\nmust never unwrap",
+        "equivocation",
     )?;
     let pin_after = world
         .device(PHONE)?
@@ -80,41 +88,30 @@ fn split_view_equivocation_detected_before_key_unwrap_on_same_size_and_forked_ti
         pin_after.latest_seen_checkpoint.unsigned.log_root,
         honest_root
     );
-    let incidents = world.device(PHONE)?.security_incidents()?;
-    assert!(
-        incidents.iter().any(|i| i.code == "equivocation"),
-        "expected durable equivocation incident on PHONE, got: {incidents:?}"
-    );
-    let incidents_after_same_size = incidents.len();
 
-    // 2. Divergent tip split-view (`treeSize = tip > honest_size`) where the server
-    //    signs a forked root at the newer tree size so the consistency proof from
-    //    PHONE's honest pin fails -> fails closed with incident, zero decryption!
-    world.server()?.clear_transparency_faults();
-    world.server()?.push_transparency_fault(
-        TransparencyFaultRule::persistent(TransparencyFault::SplitViewEquivocation {
+    assert_split_view_case(
+        &mut world,
+        &folder,
+        TransparencyFault::SplitViewEquivocation {
+            at_tree_size: Some(honest_size),
+            branch_tag: "branch-evil-unwitnessed".to_owned(),
+            cosign_witness: false,
+        },
+        "UnwitSplit\nmust never unwrap",
+        "equivocation",
+    )?;
+
+    assert_split_view_case(
+        &mut world,
+        &folder,
+        TransparencyFault::SplitViewEquivocation {
             at_tree_size: None,
             branch_tag: "branch-evil-divergent-tip".to_owned(),
             cosign_witness: true,
-        })
-        .for_device(PHONE)
-        .for_path("/documents/writer-projections/query"),
-    );
-    let fork_local = world
-        .device(LAPTOP)?
-        .create_note(&folder, "ForkedTip\nmust never unwrap")?;
-    world.settle()?;
-    let fork_id = world
-        .device(LAPTOP)?
-        .server_document_id(&fork_local)?
-        .expect("fork note created");
-
-    assert_doc_not_decrypted(&mut world, PHONE, &fork_id, "divergent-tip split-view")?;
-    assert!(
-        world.device(PHONE)?.security_incidents()?.len() > incidents_after_same_size,
-        "divergent forked root must record a new durable security incident"
-    );
-    // LAPTOP remained on the honest tree and still sees all honest notes with zero incidents.
+        },
+        "ForkedTip\nmust never unwrap",
+        "hash_mismatch",
+    )?;
     assert_eq!(world.device(LAPTOP)?.security_incident_count()?, 0);
     Ok(())
 }
@@ -122,45 +119,28 @@ fn split_view_equivocation_detected_before_key_unwrap_on_same_size_and_forked_ti
 #[test]
 fn frozen_witness_degrades_after_15m_fails_closed_after_24h_and_keeps_offline_reads()
 -> Result<(), SimError> {
-    let mut world = AppWorld::new_with_transparency(0xC377_2002, &[LAPTOP, PHONE])?;
-    let root = world.root_folder_id()?;
-    world.start_all()?;
-
-    let folder = world.device(LAPTOP)?.create_folder(&root, "WitnessBox")?;
-    world.settle()?;
-    let cached_local = world
-        .device(LAPTOP)?
-        .create_note(&folder, "OfflineSafe\nalready verified")?;
-    world.settle()?;
-    let cached_id = world
-        .device(LAPTOP)?
-        .server_document_id(&cached_local)?
-        .expect("cached note synced");
+    let (mut world, folder) = settled_folder_world(0xC377_2002, "WitnessBox")?;
+    let (_, cached_id) =
+        publish_synced_note(&mut world, LAPTOP, &folder, "OfflineSafe\nalready verified")?;
     assert_eq!(
         note_text(&mut world, PHONE, &cached_id),
         "OfflineSafe\nalready verified"
     );
 
-    // Freeze witness cosignature timestamp at t0.
     let frozen_ts = world.now_unix_seconds();
+    let (frozen_wit_size, _) = pin_sizes(&mut world, PHONE, SIM_TRANSPARENCY_LOG_ID);
+    let faults_before = faults_injected_count(&world)?;
     world.server()?.push_transparency_fault(
         TransparencyFaultRule::persistent(TransparencyFault::FreezeWitness {
             timestamp_unix_seconds: frozen_ts,
-            frozen_witnessed_tree_size: None,
+            frozen_witnessed_tree_size: Some(frozen_wit_size),
         })
         .for_device(PHONE),
     );
 
-    // Phase 1: +16 minutes (>15m degraded threshold, <24h fail-closed) -> reads STILL succeed!
     world.advance_clock_ms(SIXTEEN_MINUTES_MS);
-    let degraded_local = world
-        .device(LAPTOP)?
-        .create_note(&folder, "DegradedRead\nallowed at 16m")?;
-    world.settle()?;
-    let degraded_id = world
-        .device(LAPTOP)?
-        .server_document_id(&degraded_local)?
-        .expect("degraded note synced");
+    let (_, degraded_id) =
+        publish_synced_note(&mut world, LAPTOP, &folder, "DegradedRead\nallowed at 16m")?;
     assert_eq!(
         note_text(&mut world, PHONE, &degraded_id),
         "DegradedRead\nallowed at 16m"
@@ -168,36 +148,21 @@ fn frozen_witness_degrades_after_15m_fails_closed_after_24h_and_keeps_offline_re
     assert_eq!(world.device(PHONE)?.security_incident_count()?, 0);
     let (degraded_seen, _) = pin_sizes(&mut world, PHONE, SIM_TRANSPARENCY_LOG_ID);
 
-    // Phase 2: +25 hours (>24h fail-closed window) -> online reads MUST fail closed,
-    // monotonic `seen` pin advances, ZERO false security incidents, offline reads survive!
     world.advance_clock_ms(TWENTY_FIVE_HOURS_MS);
-    let blocked_local = world
-        .device(LAPTOP)?
-        .create_note(&folder, "Blocked24h\nwitness expired")?;
-    world.settle()?;
-    let blocked_id = world
-        .device(LAPTOP)?
-        .server_document_id(&blocked_local)?
-        .expect("blocked note created on laptop");
-
+    let (_, blocked_id) =
+        publish_synced_note(&mut world, LAPTOP, &folder, "Blocked24h\nwitness expired")?;
+    assert!(faults_injected_count(&world)? > faults_before);
+    assert_no_internal_proof_errors(&world)?;
     assert_doc_not_decrypted(&mut world, PHONE, &blocked_id, "witness expired >24h")?;
-    assert_eq!(
-        world.device(PHONE)?.security_incident_count()?,
-        0,
-        "expired witness freshness must NOT emit false equivocation/rollback incidents"
-    );
+    assert_eq!(world.device(PHONE)?.security_incident_count()?, 0);
+
     let (expired_seen, _) = pin_sizes(&mut world, PHONE, SIM_TRANSPARENCY_LOG_ID);
-    assert!(
-        expired_seen > degraded_seen,
-        "monotonic seen pin must still advance during witness outage ({expired_seen} > {degraded_seen})"
-    );
-    // Already-synced offline note remains readable!
+    assert!(expired_seen > degraded_seen);
     assert_eq!(
         note_text(&mut world, PHONE, &cached_id),
         "OfflineSafe\nalready verified"
     );
 
-    // Phase 3: Witness recovers -> PHONE catches up cleanly.
     world.server()?.clear_transparency_faults();
     world.refresh(PHONE)?;
     world.settle()?;
@@ -212,16 +177,10 @@ fn frozen_witness_degrades_after_15m_fails_closed_after_24h_and_keeps_offline_re
 #[test]
 fn quiet_log_rewitness_still_fails_closed_when_unwitnessed_suffix_exceeds_24h()
 -> Result<(), SimError> {
-    let mut world = AppWorld::new_with_transparency(0xC377_2003, &[LAPTOP, PHONE])?;
-    let root = world.root_folder_id()?;
-    world.start_all()?;
-
-    let folder = world.device(LAPTOP)?.create_folder(&root, "LagWitness")?;
-    world.settle()?;
+    let (mut world, folder) = settled_folder_world(0xC377_2003, "LagWitness")?;
     let (lag_wit_size, _) = pin_sizes(&mut world, PHONE, SIM_TRANSPARENCY_LOG_ID);
 
-    // Server keeps re-cosigning `lag_wit_size` with a FRESH timestamp (`now`)
-    // while `currentCheckpoint` grows past `lag_wit_size`.
+    let faults_before = faults_injected_count(&world)?;
     world.server()?.push_transparency_fault(
         TransparencyFaultRule::persistent(TransparencyFault::LagWitnessAtTreeSize {
             witnessed_tree_size: lag_wit_size,
@@ -229,15 +188,7 @@ fn quiet_log_rewitness_still_fails_closed_when_unwitnessed_suffix_exceeds_24h()
         .for_device(PHONE),
     );
 
-    // At t0: PHONE accepts the new unwitnessed checkpoint into `unwitnessed_checkpoints`.
-    let n1_local = world
-        .device(LAPTOP)?
-        .create_note(&folder, "Unwit1\nwithin 24h")?;
-    world.settle()?;
-    let n1_id = world
-        .device(LAPTOP)?
-        .server_document_id(&n1_local)?
-        .expect("n1 created");
+    let (_, n1_id) = publish_synced_note(&mut world, LAPTOP, &folder, "Unwit1\nwithin 24h")?;
     assert_eq!(note_text(&mut world, PHONE, &n1_id), "Unwit1\nwithin 24h");
     let pin_mid = world
         .device(PHONE)?
@@ -248,26 +199,13 @@ fn quiet_log_rewitness_still_fails_closed_when_unwitnessed_suffix_exceeds_24h()
         "expected unwitnessed_checkpoints queue to track suffix past lag_wit_size"
     );
 
-    // Advance 25 hours: witness cosignature on `lag_wit_size` is brand-new (0s old),
-    // yet the unwitnessed suffix aged >24h -> PHONE MUST fail closed with 0 incidents!
     world.advance_clock_ms(TWENTY_FIVE_HOURS_MS);
-    let n2_local = world
-        .device(LAPTOP)?
-        .create_note(&folder, "Unwit2\nsuffix expired")?;
-    world.settle()?;
-    let n2_id = world
-        .device(LAPTOP)?
-        .server_document_id(&n2_local)?
-        .expect("n2 created");
-    assert_doc_not_decrypted(
-        &mut world,
-        PHONE,
-        &n2_id,
-        "quiet-log unwitnessed suffix >24h",
-    )?;
+    let (_, n2_id) = publish_synced_note(&mut world, LAPTOP, &folder, "Unwit2\nsuffix expired")?;
+    assert!(faults_injected_count(&world)? > faults_before);
+    assert_no_internal_proof_errors(&world)?;
+    assert_doc_not_decrypted(&mut world, PHONE, &n2_id, "unwitnessed suffix >24h")?;
     assert_eq!(world.device(PHONE)?.security_incident_count()?, 0);
 
-    // Clear lag -> witness catches up, unwitnessed queue empties, n2 syncs cleanly.
     world.server()?.clear_transparency_faults();
     world.refresh(PHONE)?;
     world.settle()?;
@@ -290,12 +228,9 @@ fn omitted_tampered_and_wrong_log_id_fail_closed_across_reads_and_mutations() ->
     let root = world.root_folder_id()?;
     let bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
     world.start_all()?;
-
     let folder = world.device(LAPTOP)?.create_folder(&root, "FailClosed")?;
     world.settle()?;
 
-    // 1. Read path: OmitProof, TamperInclusionProof, WrongLogId all block key unwrap
-    //    on PHONE with zero false security incidents, then recover cleanly.
     let faults = [
         ("omit", TransparencyFault::OmitProof),
         ("tamper_inclusion", TransparencyFault::TamperInclusionProof),
@@ -305,37 +240,26 @@ fn omitted_tampered_and_wrong_log_id_fail_closed_across_reads_and_mutations() ->
         ),
     ];
     for (label, fault) in faults {
+        let faults_before = faults_injected_count(&world)?;
         world.server()?.push_transparency_fault(
             TransparencyFaultRule::persistent(fault)
                 .for_device(PHONE)
                 .for_path("/documents/writer-projections/query"),
         );
-        let note_local = world
-            .device(LAPTOP)?
-            .create_note(&folder, &format!("Blocked {label}\nsecret"))?;
-        world.settle()?;
-        let doc_id = world
-            .device(LAPTOP)?
-            .server_document_id(&note_local)?
-            .expect("doc synced from laptop");
+        let body = format!("Blocked {label}\nsecret");
+        let (_, doc_id) = publish_synced_note(&mut world, LAPTOP, &folder, &body)?;
+        assert!(faults_injected_count(&world)? > faults_before);
+        assert_no_internal_proof_errors(&world)?;
         assert_doc_not_decrypted(&mut world, PHONE, &doc_id, label)?;
-        assert_eq!(
-            world.device(PHONE)?.security_incident_count()?,
-            0,
-            "{label} must not emit false rollback/equivocation incident"
-        );
+        assert_eq!(world.device(PHONE)?.security_incident_count()?, 0);
         world.server()?.clear_transparency_faults();
         world.refresh(PHONE)?;
         world.settle()?;
-        assert_eq!(
-            note_text(&mut world, PHONE, &doc_id),
-            format!("Blocked {label}\nsecret")
-        );
+        assert_eq!(note_text(&mut world, PHONE, &doc_id), body);
     }
 
-    // 2. Mutation-seeded path: tampered proof on `POST /containers/:id/share` fails
-    //    closed with `transparency_proof_refused` and zero false incidents.
     let (pin_before_share, _) = pin_sizes(&mut world, LAPTOP, SIM_TRANSPARENCY_LOG_ID);
+    let share_faults = faults_injected_count(&world)?;
     world.server()?.push_transparency_fault(
         TransparencyFaultRule::once(TransparencyFault::TamperInclusionProof)
             .for_device(LAPTOP)
@@ -345,51 +269,64 @@ fn omitted_tampered_and_wrong_log_id_fail_closed_across_reads_and_mutations() ->
         .device(LAPTOP)?
         .share_folder(&folder, &bob_uid, "read")?;
     world.settle()?;
+    assert!(faults_injected_count(&world)? > share_faults);
+    assert_no_internal_proof_errors(&world)?;
     let share_results = world.device(LAPTOP)?.take_remote_workflow_results();
     let share_res = share_results
         .iter()
         .find(|r| r.operation == "share")
         .expect("expected share workflow result");
-    assert!(!share_res.ok, "tampered share response must fail closed");
+    assert!(!share_res.ok);
     assert_eq!(
         share_res.error_code.as_deref(),
         Some("transparency_proof_refused")
     );
-    let (pin_after_share, _) = pin_sizes(&mut world, LAPTOP, SIM_TRANSPARENCY_LOG_ID);
     assert_eq!(
-        pin_after_share, pin_before_share,
-        "failed mutation response must not advance durable transparency pin"
+        pin_sizes(&mut world, LAPTOP, SIM_TRANSPARENCY_LOG_ID).0,
+        pin_before_share
     );
     assert_eq!(world.device(LAPTOP)?.security_incident_count()?, 0);
 
-    // 3. Mutation-seeded path: omitted proof on `POST /documents` fails closed on LAPTOP
-    //    and leaves the local note unsynced (no server_document_id committed!).
+    assert_omitted_doc_create_and_tampered_consistency(&mut world, &folder)
+}
+
+fn assert_omitted_doc_create_and_tampered_consistency(
+    world: &mut AppWorld,
+    folder: &str,
+) -> Result<(), SimError> {
+    let create_faults = faults_injected_count(world)?;
     world.server()?.push_transparency_fault(
-        TransparencyFaultRule::once(TransparencyFault::OmitProof)
+        TransparencyFaultRule::persistent(TransparencyFault::OmitProof)
             .for_device(LAPTOP)
-            .for_path("/documents"),
+            .for_exact_path("/documents"),
     );
     let blocked_create = world
         .device(LAPTOP)?
-        .create_note(&folder, "CreateBlocked\nomitted proof")?;
+        .create_note(folder, "CreateBlocked\nomitted proof")?;
     world.settle()?;
+    assert!(faults_injected_count(world)? > create_faults);
+    assert_no_internal_proof_errors(world)?;
     assert!(
         world
             .device(LAPTOP)?
             .server_document_id(&blocked_create)?
-            .is_none(),
-        "POST /documents with omitted transparencyProof must not commit remote document_id"
+            .is_none()
     );
     assert_eq!(world.device(LAPTOP)?.security_incident_count()?, 0);
-    Ok(())
+
+    assert_split_view_case(
+        world,
+        folder,
+        TransparencyFault::TamperConsistencyProof,
+        "BadCons\ncorrupted client consistency",
+        "hash_mismatch",
+    )
 }
 
 #[test]
 fn negative_control_omitted_proof_passes_only_when_manifest_is_disabled() -> Result<(), SimError> {
     let mut world = AppWorld::new_with_transparency(0xC377_2005, &[LAPTOP, PHONE])?;
     let root = world.root_folder_id()?;
-    // Explicitly disable transparency manifest on PHONE while server still runs
-    // transparency -> proves the tests above actually enforce via the manifest.
     world
         .device(PHONE)?
         .set_transparency_trust_manifest_json(None);
@@ -397,19 +334,23 @@ fn negative_control_omitted_proof_passes_only_when_manifest_is_disabled() -> Res
 
     let folder = world.device(LAPTOP)?.create_folder(&root, "NegControl")?;
     world.settle()?;
+    let faults_before = faults_injected_count(&world)?;
     world.server()?.push_transparency_fault(
         TransparencyFaultRule::once(TransparencyFault::OmitProof)
             .for_device(PHONE)
             .for_path("/documents/writer-projections/query"),
     );
-    let note_local = world
-        .device(LAPTOP)?
-        .create_note(&folder, "Unenforced\npasses without manifest")?;
-    world.settle()?;
-    let doc_id = world
-        .device(LAPTOP)?
-        .server_document_id(&note_local)?
-        .expect("doc created");
+    let (_, doc_id) = publish_synced_note(
+        &mut world,
+        LAPTOP,
+        &folder,
+        "Unenforced\npasses without manifest",
+    )?;
+    assert!(
+        faults_injected_count(&world)? > faults_before,
+        "negative control must confirm OmitProof actually fired on PHONE"
+    );
+    assert_no_internal_proof_errors(&world)?;
     assert_eq!(
         note_text(&mut world, PHONE, &doc_id),
         "Unenforced\npasses without manifest"

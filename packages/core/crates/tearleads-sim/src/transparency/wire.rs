@@ -122,12 +122,13 @@ fn handle_consistency_query(
         return json_response(400, &json!({ "error": "missing second" }));
     };
     if let Some(fault) = take_matching_fault(&mut state.faults, device_id, path, true) {
-        state.audit.faults_injected = state.audit.faults_injected.saturating_add(1);
         match fault {
             TransparencyFault::FailConsistencyBridgeHttp(status) => {
+                state.audit.faults_injected = state.audit.faults_injected.saturating_add(1);
                 return json_response(status, &json!({ "error": "injected bridge fault" }));
             }
             TransparencyFault::TamperConsistencyBridgeResponse => {
+                state.audit.faults_injected = state.audit.faults_injected.saturating_add(1);
                 state.audit.consistency_queries_served =
                     state.audit.consistency_queries_served.saturating_add(1);
                 let mut hashes = state
@@ -191,14 +192,12 @@ pub(crate) fn maybe_attach_transparency_proof(
     if state.log.tree_size() == 0 {
         return resp;
     }
-    if matched_fault.is_some() {
-        state.audit.faults_injected = state.audit.faults_injected.saturating_add(1);
-    }
     if matches!(matched_fault, Some(TransparencyFault::OmitProof)) {
+        state.audit.faults_injected = state.audit.faults_injected.saturating_add(1);
         return resp;
     }
 
-    let bundle_res = build_bundle_with_fault(
+    let (bundle, fault_applied) = match build_bundle_with_fault(
         &state.log,
         &FaultedBundleInput {
             client_seen,
@@ -208,29 +207,54 @@ pub(crate) fn maybe_attach_transparency_proof(
             leaf_indices: &leaf_indices,
             fault: matched_fault.as_ref(),
         },
-    );
-    let Ok(bundle) = bundle_res else {
-        return resp;
+    ) {
+        Ok(res) => res,
+        Err(err) => {
+            state.audit.internal_proof_errors = state.audit.internal_proof_errors.saturating_add(1);
+            return json_response(
+                500,
+                &json!({ "code": "sim_transparency_proof_error", "error": err.to_string() }),
+            );
+        }
     };
     let served_size = bundle.current_checkpoint.unsigned.tree_size;
     let envelope = TransparencyProofEnvelope { logs: vec![bundle] };
-    let Ok(proof_json) = envelope_to_json(&envelope) else {
-        return resp;
+    let proof_json = match envelope_to_json(&envelope) {
+        Ok(v) => v,
+        Err(err) => {
+            state.audit.internal_proof_errors = state.audit.internal_proof_errors.saturating_add(1);
+            return json_response(
+                500,
+                &json!({ "code": "sim_transparency_proof_error", "error": err.to_string() }),
+            );
+        }
     };
     if let Some(obj) = resp_json.as_object_mut() {
         obj.insert("transparencyProof".to_owned(), proof_json);
     }
-    if let Ok(encoded) = serde_json::to_vec(&resp_json) {
-        resp.body = encoded;
-        state.audit.envelopes_attached = state.audit.envelopes_attached.saturating_add(1);
-        let entry = state
-            .audit
-            .max_served_tree_size_by_device
-            .entry(device_id.to_owned())
-            .or_insert(0);
-        *entry = (*entry).max(served_size);
+    match serde_json::to_vec(&resp_json) {
+        Ok(encoded) => {
+            resp.body = encoded;
+            if fault_applied {
+                state.audit.faults_injected = state.audit.faults_injected.saturating_add(1);
+            }
+            state.audit.envelopes_attached = state.audit.envelopes_attached.saturating_add(1);
+            let entry = state
+                .audit
+                .max_served_tree_size_by_device
+                .entry(device_id.to_owned())
+                .or_insert(0);
+            *entry = (*entry).max(served_size);
+            resp
+        }
+        Err(err) => {
+            state.audit.internal_proof_errors = state.audit.internal_proof_errors.saturating_add(1);
+            json_response(
+                500,
+                &json!({ "code": "sim_transparency_proof_error", "error": err.to_string() }),
+            )
+        }
     }
-    resp
 }
 
 struct FaultedBundleInput<'a> {
@@ -263,7 +287,7 @@ fn honest_bundle(
 fn build_bundle_with_fault(
     log: &SimTransparencyLog,
     input: &FaultedBundleInput<'_>,
-) -> Result<LogProofBundle, crate::error::SimError> {
+) -> Result<(LogProofBundle, bool), crate::error::SimError> {
     let tip = log.tree_size();
     match input.fault {
         None
@@ -271,18 +295,24 @@ fn build_bundle_with_fault(
             TransparencyFault::OmitProof
             | TransparencyFault::TamperConsistencyBridgeResponse
             | TransparencyFault::FailConsistencyBridgeHttp(_),
-        ) => honest_bundle(log, input, tip, tip, input.now_unix_seconds),
+        ) => Ok((
+            honest_bundle(log, input, tip, tip, input.now_unix_seconds)?,
+            false,
+        )),
         Some(TransparencyFault::RollbackToTreeSize(target)) => {
             let sz = (*target).clamp(1, tip);
-            log.build_bundle(&BundleBuildParams {
-                seen_size: sz,
-                witnessed_size: sz,
-                client_seen: 0,
-                client_witnessed: 0,
-                now_iso: input.now_iso,
-                witness_ts: input.now_unix_seconds,
-                leaf_indices: input.leaf_indices,
-            })
+            Ok((
+                log.build_bundle(&BundleBuildParams {
+                    seen_size: sz,
+                    witnessed_size: sz,
+                    client_seen: 0,
+                    client_witnessed: 0,
+                    now_iso: input.now_iso,
+                    witness_ts: input.now_unix_seconds,
+                    leaf_indices: input.leaf_indices,
+                })?,
+                true,
+            ))
         }
         Some(TransparencyFault::SplitViewEquivocation {
             at_tree_size,
@@ -303,19 +333,21 @@ fn build_bundle_with_fault(
                     None,
                 )?;
             }
-            Ok(bundle)
+            Ok((bundle, true))
         }
         Some(TransparencyFault::TamperInclusionProof) => {
             let mut bundle = honest_bundle(log, input, tip, tip, input.now_unix_seconds)?;
             if let Some(first) = bundle.inclusions.first_mut() {
                 corrupt_hash_list(&mut first.audit_path);
+                Ok((bundle, true))
+            } else {
+                Ok((bundle, false))
             }
-            Ok(bundle)
         }
         Some(TransparencyFault::TamperConsistencyProof) => {
             let mut bundle = honest_bundle(log, input, tip, tip, input.now_unix_seconds)?;
             corrupt_hash_list(&mut bundle.client_consistency_proof);
-            Ok(bundle)
+            Ok((bundle, true))
         }
         Some(TransparencyFault::WrongLogId(bad_log_id)) => {
             let mut bundle = honest_bundle(log, input, tip, tip, input.now_unix_seconds)?;
@@ -329,20 +361,26 @@ fn build_bundle_with_fault(
                 None,
                 Some(bad_log_id),
             )?;
-            Ok(bundle)
+            Ok((bundle, true))
         }
         Some(TransparencyFault::FreezeWitness {
             timestamp_unix_seconds,
             frozen_witnessed_tree_size,
         }) => {
             let wit_sz = frozen_witnessed_tree_size.unwrap_or(tip).clamp(1, tip);
-            honest_bundle(log, input, tip, wit_sz, *timestamp_unix_seconds)
+            Ok((
+                honest_bundle(log, input, tip, wit_sz, *timestamp_unix_seconds)?,
+                true,
+            ))
         }
         Some(TransparencyFault::LagWitnessAtTreeSize {
             witnessed_tree_size,
         }) => {
             let wit_sz = (*witnessed_tree_size).clamp(1, tip);
-            honest_bundle(log, input, tip, wit_sz, input.now_unix_seconds)
+            Ok((
+                honest_bundle(log, input, tip, wit_sz, input.now_unix_seconds)?,
+                true,
+            ))
         }
     }
 }

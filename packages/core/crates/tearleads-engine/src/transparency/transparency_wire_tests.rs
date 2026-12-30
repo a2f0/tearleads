@@ -627,6 +627,34 @@ fn threat_matrix_omitted_unknown_and_tampered_inclusion_refuse() {
     );
 }
 
+fn assert_compact_rollback_incident(
+    db: &mut NativeSqliteConnection,
+    fx: &EngineLogFixture,
+    manifest: Arc<tearleads_core::transparency::TransparencyTrustManifest>,
+    clock: &FixedClock,
+) {
+    let rb = json!({
+        "id": "doc-rb", "manifestHash": "a".repeat(64),
+        "transparencyProof": envelope_to_json(&TransparencyProofEnvelope {
+            logs: vec![fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[], 1)],
+        }),
+    });
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &rb)]);
+    let err = make_authed_client(&mut http, clock, manifest)
+        .post_json_verified(db, "/documents", Some(&json!({})), true)
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        SyncError::TransparencySecurityViolation { .. }
+    ));
+    assert!(
+        list_security_incidents(db, 50)
+            .unwrap()
+            .iter()
+            .any(|i| i.code == "rollback")
+    );
+}
+
 #[test]
 fn threat_matrix_rollback_equivocation_and_stale_witness() {
     let mut db = open_db();
@@ -642,10 +670,10 @@ fn threat_matrix_rollback_equivocation_and_stale_witness() {
         logs: vec![fx.bundle((2, 2), (0, 0), NOW_UNIX - 10, &[idx1], 2)],
     });
     let mut http = ScriptedHttp::new(vec![json_resp(200, &id2_ok)]);
-    let mut client = make_authed_client(&mut http, &clock, Arc::clone(&manifest));
-    let _ = client
+    let _ = make_authed_client(&mut http, &clock, Arc::clone(&manifest))
         .get_json_verified(&mut db, "/auth/user-identity/bob", true)
         .unwrap();
+    assert_compact_rollback_incident(&mut db, &fx, Arc::clone(&manifest), &clock);
 
     // Rollback (treeSize 1 < pinned 2) -> TransparencySecurityViolation + security_incidents.
     let mut rollback = id1_raw;

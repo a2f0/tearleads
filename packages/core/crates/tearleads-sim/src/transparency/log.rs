@@ -427,15 +427,24 @@ pub(crate) fn envelope_to_json(env: &TransparencyProofEnvelope) -> Result<Value,
                 obj
             })
             .collect();
-        logs.push(json!({
-            "logId": b.log_id,
-            "currentCheckpoint": cur,
-            "witnessedCheckpoint": wit,
-            "witnessConsistencyProof": b.witness_consistency_proof,
-            "clientConsistencyProof": b.client_consistency_proof,
-            "clientWitnessConsistencyProof": b.client_witness_consistency_proof,
-            "inclusions": inclusions,
-        }));
+        let mut entry = serde_json::Map::with_capacity(7);
+        entry.insert("logId".to_owned(), Value::String(b.log_id.clone()));
+        entry.insert("currentCheckpoint".to_owned(), cur);
+        entry.insert("witnessedCheckpoint".to_owned(), wit);
+        entry.insert(
+            "witnessConsistencyProof".to_owned(),
+            json!(b.witness_consistency_proof),
+        );
+        entry.insert(
+            "clientConsistencyProof".to_owned(),
+            json!(b.client_consistency_proof),
+        );
+        entry.insert(
+            "clientWitnessConsistencyProof".to_owned(),
+            json!(b.client_witness_consistency_proof),
+        );
+        entry.insert("inclusions".to_owned(), Value::Array(inclusions));
+        logs.push(Value::Object(entry));
     }
     Ok(json!({ "logs": logs }))
 }

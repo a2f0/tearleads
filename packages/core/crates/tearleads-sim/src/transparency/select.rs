@@ -85,6 +85,22 @@ impl<'a> LeafCollector<'a> {
             compute_dek_bundle_hash(signed_bundle).as_deref(),
         );
     }
+
+    fn push_result_deks(&mut self, resp_body: &Value, ptr: &str) {
+        for item in arr(resp_body, "results") {
+            if let Some(sb) = item.pointer(ptr) {
+                self.push_dek(sb);
+            }
+        }
+    }
+
+    fn push_dek_array(&mut self, bundles: &[Value]) {
+        for b in bundles {
+            if let Some(sb) = b.get("signedBundle") {
+                self.push_dek(sb);
+            }
+        }
+    }
 }
 
 fn arr<'a>(obj: &'a Value, key: &str) -> &'a [Value] {
@@ -117,7 +133,6 @@ pub(crate) fn collect_route_leaf_indices(
         TransparencyRouteKind::ContainerWriterProjectionsQuery
         | TransparencyRouteKind::ContainerCreateWithMetadata
         | TransparencyRouteKind::ContainerMutation
-        | TransparencyRouteKind::ContainerDelete
         | TransparencyRouteKind::ContainerKekLog => {
             collect_containers(&mut c, route, req_body, resp_body);
         }
@@ -136,7 +151,9 @@ pub(crate) fn collect_route_leaf_indices(
         | TransparencyRouteKind::DocumentAttachmentsList => {
             collect_attachments(&mut c, route, req_body, resp_body);
         }
-        TransparencyRouteKind::AuthRegister | TransparencyRouteKind::OrgCreate => {}
+        TransparencyRouteKind::AuthRegister
+        | TransparencyRouteKind::OrgCreate
+        | TransparencyRouteKind::ContainerDelete => {}
     }
     c.indices
 }
@@ -228,17 +245,7 @@ fn collect_containers(
     match route {
         TransparencyRouteKind::ContainerWriterProjectionsQuery => {
             c.push_batch_projections(resp_body);
-            for item in arr(resp_body, "results") {
-                if let Some(sb) = item.pointer("/metadataDocument/contentKeyBundle/signedBundle") {
-                    c.push_dek(sb);
-                }
-                if let Some(ev) = item.pointer("/deletion/event") {
-                    c.push(
-                        TransparencyLeafKind::PurgeProof,
-                        compute_access_event_hash(ev).as_deref(),
-                    );
-                }
-            }
+            c.push_result_deks(resp_body, "/metadataDocument/contentKeyBundle/signedBundle");
         }
         TransparencyRouteKind::ContainerCreateWithMetadata => {
             c.push_ptr(mh_kind, resp_body, "/container/manifestHead/manifestHash");
@@ -253,14 +260,6 @@ fn collect_containers(
             c.push_ptr(mh_kind, resp_body, "/manifestHead/manifestHash");
             for rk in arr(resp_body, "containerRekeys") {
                 c.push_ptr(mh_kind, rk, "/manifestHead/manifestHash");
-            }
-        }
-        TransparencyRouteKind::ContainerDelete => {
-            if let Some(ev) = req_body.and_then(|r| r.get("event")) {
-                c.push(
-                    TransparencyLeafKind::PurgeProof,
-                    compute_access_event_hash(ev).as_deref(),
-                );
             }
         }
         TransparencyRouteKind::ContainerKekLog => {
@@ -282,11 +281,7 @@ fn collect_documents(
     match route {
         TransparencyRouteKind::DocumentWriterProjectionsQuery => {
             c.push_batch_projections(resp_body);
-            for item in arr(resp_body, "results") {
-                if let Some(sb) = item.pointer("/projection/contentKeyBundle/signedBundle") {
-                    c.push_dek(sb);
-                }
-            }
+            c.push_result_deks(resp_body, "/projection/contentKeyBundle/signedBundle");
         }
         TransparencyRouteKind::DocumentCreate | TransparencyRouteKind::DocumentLinkSetMutation => {
             c.push(mh_kind, opt_str(resp_body, "manifestHash"));
@@ -299,24 +294,16 @@ fn collect_documents(
             if let Some(sb) = req_body.and_then(|r| r.pointer("/contentKeyBundle/signedBundle")) {
                 c.push_dek(sb);
             }
-            for b in arr(resp_body, "contentKeyBundles") {
-                if let Some(sb) = b.get("signedBundle") {
-                    c.push_dek(sb);
-                }
-            }
+            c.push_dek_array(arr(resp_body, "contentKeyBundles"));
             c.push_req_rekeys(req_body);
         }
         TransparencyRouteKind::DocumentPullsQuery => {
             for item in arr(resp_body, "results") {
-                for b in item
-                    .pointer("/sync/contentKeyBundles")
-                    .and_then(Value::as_array)
-                    .map_or(&[][..], Vec::as_slice)
-                {
-                    if let Some(sb) = b.get("signedBundle") {
-                        c.push_dek(sb);
-                    }
-                }
+                c.push_dek_array(
+                    item.pointer("/sync/contentKeyBundles")
+                        .and_then(Value::as_array)
+                        .map_or(&[][..], Vec::as_slice),
+                );
             }
         }
         TransparencyRouteKind::DocumentDekLog => {

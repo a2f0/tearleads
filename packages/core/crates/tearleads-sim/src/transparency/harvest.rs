@@ -27,34 +27,36 @@ pub(crate) fn opt_str<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-pub(crate) fn compute_device_state_hash(state: &Value) -> Option<String> {
-    let art = artifact_from_json(state).ok()?;
-    let digest = read_artifact(Some(&art), "userDeviceState", |val| {
-        let (norm, _) = UserDeviceState::normalize_signed(val)?;
-        norm.hash()
-    })
-    .ok()?
-    .ok()?;
+fn hash_json_artifact(
+    val: &Value,
+    label: &'static str,
+    hash_fn: fn(
+        tearleads_core::keying::JsValue<'_>,
+    ) -> tearleads_core::keying::KeyingResult<[u8; 32]>,
+) -> Option<String> {
+    let art = artifact_from_json(val).ok()?;
+    let digest = read_artifact(Some(&art), label, hash_fn).ok()?.ok()?;
     Some(hex_lower(&digest))
+}
+
+pub(crate) fn compute_device_state_hash(state: &Value) -> Option<String> {
+    hash_json_artifact(state, "userDeviceState", |v| {
+        UserDeviceState::normalize_signed(v)?.0.hash()
+    })
 }
 
 pub(crate) fn compute_dek_bundle_hash(signed_bundle: &Value) -> Option<String> {
-    let art = artifact_from_json(signed_bundle).ok()?;
-    let digest = read_artifact(Some(&art), "signedBundle", document_content_key_bundle_hash)
-        .ok()?
-        .ok()?;
-    Some(hex_lower(&digest))
+    hash_json_artifact(
+        signed_bundle,
+        "signedBundle",
+        document_content_key_bundle_hash,
+    )
 }
 
 pub(crate) fn compute_access_event_hash(event: &Value) -> Option<String> {
-    let art = artifact_from_json(event).ok()?;
-    let digest = read_artifact(Some(&art), "accessEvent", |val| {
-        let ev = AccessEvent::normalize(val)?;
-        access_event_hash(&ev)
+    hash_json_artifact(event, "accessEvent", |v| {
+        access_event_hash(&AccessEvent::normalize(v)?)
     })
-    .ok()?
-    .ok()?;
-    Some(hex_lower(&digest))
 }
 
 pub(crate) fn compute_root_pop_statement_hash(pop: &Value) -> Option<String> {
@@ -125,10 +127,12 @@ pub(crate) fn harvest_server_state_and_route(
         return;
     };
     for leaf in &pending_leaves {
-        let _ = state.log.append_leaf(leaf);
+        if state.log.append_leaf(leaf).is_err() {
+            state.audit.internal_proof_errors = state.audit.internal_proof_errors.saturating_add(1);
+        }
     }
-    harvest_route_attachment_event(&mut state.log, route, req_body, resp_body);
-    harvest_seeded_attachment_bindings(&srv.bindings_by_doc, &mut state.log);
+    harvest_route_attachment_event(&mut state.log, &mut state.audit, route, req_body, resp_body);
+    harvest_seeded_attachment_bindings(&srv.bindings_by_doc, &mut state.log, &mut state.audit);
 }
 
 fn collect_account_leaves(srv: &SimServer, out: &mut Vec<TransparencyLeaf>) {
@@ -309,11 +313,13 @@ fn collect_purge_proof_leaves(proof: &Value, out: &mut Vec<TransparencyLeaf>) {
             source_container_id: None,
         }));
     }
-    if let Some(leaf) = proof
-        .get("documentManifest")
-        .and_then(|m| manifest_leaf_from_bundle(m, None))
-    {
-        out.push(leaf);
+    let mut push_manifest = |v: &Value| {
+        if let Some(leaf) = manifest_leaf_from_bundle(v, None) {
+            out.push(leaf);
+        }
+    };
+    if let Some(m) = proof.get("documentManifest") {
+        push_manifest(m);
     }
     for key in [
         "authorizingContainerPath",
@@ -323,30 +329,25 @@ fn collect_purge_proof_leaves(proof: &Value, out: &mut Vec<TransparencyLeaf>) {
         for item in proof
             .get(key)
             .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+            .map_or(&[][..], Vec::as_slice)
         {
-            if let Some(leaf) = manifest_leaf_from_bundle(item, None) {
-                out.push(leaf);
-            }
+            push_manifest(item);
         }
     }
     for path in proof
         .get("documentManifestContainerPaths")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .map_or(&[][..], Vec::as_slice)
     {
-        for item in path.as_array().into_iter().flatten() {
-            if let Some(leaf) = manifest_leaf_from_bundle(item, None) {
-                out.push(leaf);
-            }
+        for item in path.as_array().map_or(&[][..], Vec::as_slice) {
+            push_manifest(item);
         }
     }
 }
 
 fn harvest_route_attachment_event(
     log: &mut SimTransparencyLog,
+    audit: &mut crate::transparency::SimTransparencyAudit,
     route: TransparencyRouteKind,
     req_body: Option<&Value>,
     resp_body: &Value,
@@ -397,6 +398,7 @@ fn harvest_route_attachment_event(
     ) {
         record_attachment_leaf(
             log,
+            audit,
             &AttachmentRecordInput {
                 org_id,
                 doc_id,
@@ -415,17 +417,16 @@ fn harvest_route_attachment_event(
 fn harvest_seeded_attachment_bindings(
     bindings_by_doc: &BTreeMap<String, BTreeMap<String, SimAttachmentBinding>>,
     log: &mut SimTransparencyLog,
+    audit: &mut crate::transparency::SimTransparencyAudit,
 ) {
-    for slots in bindings_by_doc.values() {
-        for b in slots.values() {
-            let (Some(org_id), Some(event_hash)) = (
-                opt_str(&b.blob_kek_targets, "organizationId"),
-                opt_str(&b.binding_event, "eventHash"),
-            ) else {
-                continue;
-            };
+    for b in bindings_by_doc.values().flat_map(BTreeMap::values) {
+        if let (Some(org_id), Some(event_hash)) = (
+            opt_str(&b.blob_kek_targets, "organizationId"),
+            opt_str(&b.binding_event, "eventHash"),
+        ) {
             record_attachment_leaf(
                 log,
+                audit,
                 &AttachmentRecordInput {
                     org_id,
                     doc_id: &b.document_id,
@@ -454,19 +455,19 @@ struct AttachmentRecordInput<'a> {
     doc_manifest_hash: &'a str,
 }
 
-fn record_attachment_leaf(log: &mut SimTransparencyLog, input: &AttachmentRecordInput<'_>) {
-    if log
-        .lookup_commitment(
-            TransparencyLeafKind::AttachmentBindingEvent,
-            input.event_hash,
-        )
-        .is_some()
-    {
+fn record_attachment_leaf(
+    log: &mut SimTransparencyLog,
+    audit: &mut crate::transparency::SimTransparencyAudit,
+    input: &AttachmentRecordInput<'_>,
+) {
+    let kind = TransparencyLeafKind::AttachmentBindingEvent;
+    if log.lookup_commitment(kind, input.event_hash).is_some() {
         return;
     }
     let Ok(slot_id_hash) =
         compute_attachment_slot_id_hash(input.org_id, input.doc_id, input.slot_id)
     else {
+        audit.internal_proof_errors = audit.internal_proof_errors.saturating_add(1);
         return;
     };
     let slot_key = (
@@ -474,22 +475,23 @@ fn record_attachment_leaf(log: &mut SimTransparencyLog, input: &AttachmentRecord
         input.doc_id.to_owned(),
         slot_id_hash.clone(),
     );
-    let prev_hash = log.last_attachment_event_hash.get(&slot_key).cloned();
     let leaf = TransparencyLeaf::AttachmentBindingEvent(AttachmentBindingEventLeaf {
+        event_type: input.event_type,
+        event_hash: input.event_hash.to_owned(),
+        prev_hash: log.last_attachment_event_hash.get(&slot_key).cloned(),
+        document_manifest_hash: input.doc_manifest_hash.to_owned(),
         organization_id: input.org_id.to_owned(),
         document_id: input.doc_id.to_owned(),
         slot_id_hash,
         blob_id: input.blob_id.to_owned(),
         binding_id: input.binding_id.to_owned(),
         previous_binding_id: input.previous_binding_id.map(str::to_owned),
-        event_type: input.event_type,
-        prev_hash,
-        event_hash: input.event_hash.to_owned(),
-        document_manifest_hash: input.doc_manifest_hash.to_owned(),
     });
     if log.append_leaf(&leaf).is_ok() {
         let _ = log
             .last_attachment_event_hash
             .insert(slot_key, input.event_hash.to_owned());
+    } else {
+        audit.internal_proof_errors = audit.internal_proof_errors.saturating_add(1);
     }
 }
