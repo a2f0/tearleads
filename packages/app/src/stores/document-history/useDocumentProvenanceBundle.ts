@@ -82,6 +82,12 @@ async function exportBundleViaEngine(input: {
       ok: false,
     };
   }
+  if (signal.aborted) {
+    return {
+      message: "Provenance export was cancelled.",
+      ok: false,
+    };
+  }
   const fileName = `${summary.documentId}.tlproof`;
   await downloadBytesAsFile(fileSaver, {
     bytes: textEncoder.encode(bundleJson),
@@ -179,7 +185,11 @@ function startExportTask(input: {
     signal: controller.signal,
     tearleads: input.tearleads,
   }).then(
-    (outcome) => dispatch(exportOutcomeToEvent(runId, outcome)),
+    (outcome) => {
+      if (!controller.signal.aborted) {
+        dispatch(exportOutcomeToEvent(runId, outcome));
+      }
+    },
     (error: unknown) => {
       if (!controller.signal.aborted) {
         dispatch({

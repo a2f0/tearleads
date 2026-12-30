@@ -225,8 +225,7 @@ mod tests {
     use super::*;
     use crate::transparency::{VerifiedTransparencyCoordsCache, VerifiedTransparencyEnforcement};
 
-    #[test]
-    fn extracts_sync_and_pull_content_heads_and_caches_per_update_coords() {
+    fn sample_write_header() -> (Value, String, String) {
         let hex64 = "a".repeat(64);
         let wh = json!({
             "version": 1,
@@ -259,6 +258,12 @@ mod tests {
             committed_version_vector_hash: cvv.clone(),
         });
         let expected_hash = hex_lower(&expected_leaf.leaf_hash().unwrap());
+        (wh, cvv, expected_hash)
+    }
+
+    #[test]
+    fn extracts_sync_and_pull_content_heads_and_caches_per_update_coords() {
+        let (wh, cvv, expected_hash) = sample_write_header();
 
         let req = json!({
             "outgoingUpdates": [{ "id": "upd-out", "writeHeader": wh }]
@@ -315,5 +320,50 @@ mod tests {
         });
         let mut bad_obl = ExtractedObligation::default();
         assert!(extract_sync_content_heads(&mut bad_obl, Some(&req), &bad_resp).is_err());
+    }
+
+    #[test]
+    fn extracts_attachment_bind_document_sync_content_heads() {
+        let (wh, cvv, expected_hash) = sample_write_header();
+        let bind_req = json!({
+            "documentSync": {
+                "outgoingUpdates": [{ "id": "upd-bind", "writeHeader": wh }]
+            }
+        });
+        let bind_resp = json!({
+            "documentId": "doc-1",
+            "documentSync": {
+                "acceptedOutgoingContentHeads": {
+                    "upd-bind": { "sequence": 1, "prevHash": null, "committedVersionVectorHash": cvv }
+                }
+            }
+        });
+        let mut bind_obl = ExtractedObligation::default();
+        extract_attachment_bind_content_heads(&mut bind_obl, "doc-1", Some(&bind_req), &bind_resp)
+            .unwrap();
+        assert_eq!(bind_obl.required_leaves.len(), 1);
+        assert_eq!(
+            bind_obl.attribution_content_head_leaves,
+            vec![("upd-bind".to_owned(), expected_hash)]
+        );
+
+        let bind_bad_resp = json!({
+            "documentId": "doc-1",
+            "documentSync": {
+                "acceptedOutgoingContentHeads": {
+                    "unknown-bind-id": { "sequence": 1, "prevHash": null, "committedVersionVectorHash": cvv }
+                }
+            }
+        });
+        let mut bind_bad_obl = ExtractedObligation::default();
+        assert!(
+            extract_attachment_bind_content_heads(
+                &mut bind_bad_obl,
+                "doc-1",
+                Some(&bind_req),
+                &bind_bad_resp,
+            )
+            .is_err()
+        );
     }
 }

@@ -231,3 +231,67 @@ test("ignores superseded verify completion when a newer verify runs", async () =
     expect(result.current.state.fileName).toBe("second.tlproof");
   }
 });
+
+test("does not write exported plaintext file if cancelled right as engine resolves", async () => {
+  let savedCount = 0;
+  const saver: FileSaver = {
+    saveFile: async () => {
+      savedCount += 1;
+    },
+  };
+  const saverSpy = spyOn(FileSaverCtx, "useFileSaver").mockReturnValue(saver);
+  let resolveMutation:
+    | ((val: Readonly<Record<string, unknown>>) => void)
+    | undefined;
+  const summarySpy = spyOn(
+    EngineWorkflows,
+    "loadEngineDocumentSummary",
+  ).mockResolvedValue({ documentId: "doc-server-1" } as never);
+  const authSpy = spyOn(
+    EngineWorkflows,
+    "ensureAuthenticatedEngineSyncSession",
+  ).mockResolvedValue(undefined as never);
+  const mutSpy = spyOn(
+    EngineWorkflows,
+    "runEngineRemoteContainerMutation",
+  ).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveMutation = resolve;
+      }),
+  );
+  restorers.push(
+    () => saverSpy.mockRestore(),
+    () => summarySpy.mockRestore(),
+    () => authSpy.mockRestore(),
+    () => mutSpy.mockRestore(),
+  );
+
+  const engineClient = {} as unknown as EngineClient;
+  const { result } = renderHook(() =>
+    useDocumentProvenanceBundle({
+      apiBaseUrl: "https://api.tearleads.test",
+      engineClient,
+      localId: "doc-1",
+      tearleads: makeTearleads(true),
+    }),
+  );
+
+  act(() => {
+    result.current.exportBundle();
+  });
+  await waitFor(() => {
+    expect(resolveMutation).toBeDefined();
+  });
+
+  act(() => {
+    result.current.reset();
+    resolveMutation?.({
+      bundleJson: '{"format":"tearleads.provenance-bundle.v1"}',
+      report: JSON.parse(SAMPLE_REPORT_JSON),
+    });
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  expect(savedCount).toBe(0);
+  expect(result.current.state).toEqual({ status: "idle" });
+});

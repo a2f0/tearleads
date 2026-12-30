@@ -78,7 +78,24 @@ struct ProvenanceExportArgs<'a> {
     json_out: bool,
 }
 
-fn read_utf8_file(path: &Path, label: &str) -> Result<String, CliError> {
+use tearleads_core::provenance::MAX_PROVENANCE_BUNDLE_BYTES;
+
+const MAX_TRUST_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
+
+fn read_bounded_utf8_file(path: &Path, label: &str, max_bytes: u64) -> Result<String, CliError> {
+    let meta = fs::metadata(path).map_err(|err| {
+        CliError::Runtime(format!(
+            "failed to read {label} '{}': {err}",
+            path.display()
+        ))
+    })?;
+    if meta.len() > max_bytes {
+        return Err(CliError::Runtime(format!(
+            "{label} '{}' exceeds maximum allowed size ({} > {max_bytes} bytes)",
+            path.display(),
+            meta.len()
+        )));
+    }
     fs::read_to_string(path).map_err(|err| {
         CliError::Runtime(format!(
             "failed to read {label} '{}': {err}",
@@ -100,6 +117,19 @@ fn sibling_temp_path(target: &Path, attempt: u64) -> PathBuf {
     target
         .parent()
         .map_or_else(|| PathBuf::from(&tmp_name), |p| p.join(&tmp_name))
+}
+
+fn create_new_0600_file(path: &Path, contents: &str) -> std::io::Result<()> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()
 }
 
 pub(crate) fn write_bundle_file(path: &Path, contents: &str, force: bool) -> Result<(), CliError> {
@@ -155,7 +185,19 @@ pub(crate) fn write_bundle_file(path: &Path, contents: &str, force: bool) -> Res
     } else {
         let link_res = fs::hard_link(&tmp_path, path);
         let _ = fs::remove_file(&tmp_path);
-        link_res
+        match link_res {
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::Unsupported
+                        | std::io::ErrorKind::CrossesDevices
+                        | std::io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                create_new_0600_file(path, contents)
+            }
+            other => other,
+        }
     };
     if let Err(err) = publish_res {
         let _ = fs::remove_file(&tmp_path);
@@ -180,9 +222,13 @@ fn run_provenance_verify<I: CliIo>(
     json_out: bool,
     io: &mut I,
 ) -> Result<(), CliError> {
-    let bundle_json = read_utf8_file(bundle_path, "provenance bundle")?;
+    let bundle_json = read_bounded_utf8_file(
+        bundle_path,
+        "provenance bundle",
+        MAX_PROVENANCE_BUNDLE_BYTES as u64,
+    )?;
     let trust_manifest_json = trust_manifest_path
-        .map(|p| read_utf8_file(p, "trust manifest"))
+        .map(|p| read_bounded_utf8_file(p, "trust manifest", MAX_TRUST_MANIFEST_BYTES))
         .transpose()?;
     let report =
         verify_provenance_bundle_offline(&bundle_json, trust_manifest_json.as_deref(), None, true)?;
@@ -210,7 +256,7 @@ fn run_provenance_export<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         )));
     }
     let trust_manifest_json = trust_manifest_path
-        .map(|p| read_utf8_file(p, "trust manifest"))
+        .map(|p| read_bounded_utf8_file(p, "trust manifest", MAX_TRUST_MANIFEST_BYTES))
         .transpose()?;
     let cred = resolve_credential(env, global, io)?;
     let api_origin = resolve_api_origin(env, global).to_owned();

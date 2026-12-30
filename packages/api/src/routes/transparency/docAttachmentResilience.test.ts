@@ -1,9 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { accessManifests } from "@tearleads/api-shared/schema";
+import {
+  computeKeyingDomainHash,
+  readKeyingCanonicalJson,
+} from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import {
   DOCUMENT_SYNC_ERROR_CODES,
+  isBlobAttachmentBindResponse,
   isDocumentSyncErrorResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
@@ -397,14 +402,30 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
       },
     );
     expect(bindRes.status, await bindRes.clone().text()).toBe(200);
-    const bindBody = (await bindRes.json()) as {
-      readonly transparencyProof?: Parameters<
-        typeof verifyProofEnvelopeInRust
-      >[0]["envelope"];
-    };
+    const bindBody = await bindRes.json();
+    expect(isBlobAttachmentBindResponse(bindBody)).toBe(true);
+    const contentHead =
+      bindBody.documentSync?.acceptedOutgoingContentHeads?.[firstUpdate.id];
+    expect(contentHead).toBeDefined();
+    expect(contentHead?.prevHash).toBeNull();
+    expect(contentHead?.sequence).toBeGreaterThan(0);
+    const writeHeaderHash = await computeKeyingDomainHash(
+      "tearleads.keying.write-header",
+      readKeyingCanonicalJson(firstUpdate.writeHeader, "writeHeader"),
+    );
+    const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
+    const expectedContentHeadLeaf = await prepareCanonicalTransparencyLeaf({
+      committedVersionVectorHash: contentHead?.committedVersionVectorHash ?? "",
+      documentId: doc.id,
+      leafKind: "document_content_head",
+      organizationId: orgId,
+      prevHash: null,
+      sequence: contentHead?.sequence ?? 1,
+      writeHeaderHash,
+    });
     const bundle = await verifyProofEnvelopeInRust({
       envelope: bindBody.transparencyProof,
-      minInclusions: 2,
+      minInclusions: 3,
       provisioned,
       witness,
     });
@@ -416,5 +437,9 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
     });
     expect(leafKinds).toContain("attachment_binding_event");
     expect(leafKinds).toContain("document_content_key_bundle");
+    expect(leafKinds).toContain("document_content_head");
+    expect(bundle.inclusions.map((i) => i.leafHash)).toContain(
+      expectedContentHeadLeaf.leafHash,
+    );
   });
 });

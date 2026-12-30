@@ -338,19 +338,18 @@ async function respondWithDocumentSync(
       createdContentKeyEpoch !== undefined ||
       requestedContentKeyEpoch !== undefined;
     const { leaves, response: enriched } =
-      await enrichDocumentSyncWithContentHeads(input.runtime, response);
+      await enrichDocumentSyncWithContentHeads(
+        input.runtime,
+        response,
+        hasWrites,
+      );
     const dekRefs = [
-      ...(createdContentKeyEpoch !== undefined
-        ? [{ contentKeyEpoch: createdContentKeyEpoch, documentId }]
-        : []),
-      ...(requestedContentKeyEpoch !== undefined
-        ? [{ contentKeyEpoch: requestedContentKeyEpoch, documentId }]
-        : []),
-      ...response.contentKeyBundles.map((b) => ({
-        contentKeyEpoch: b.contentKeyEpoch,
-        documentId,
-      })),
-    ];
+      createdContentKeyEpoch,
+      requestedContentKeyEpoch,
+      ...response.contentKeyBundles.map((b) => b.contentKeyEpoch),
+    ]
+      .filter((epoch): epoch is number => epoch !== undefined)
+      .map((contentKeyEpoch) => ({ contentKeyEpoch, documentId }));
     const transparencyProof = await resolveContainerManifestTransparencyProof(
       input.runtime,
       {

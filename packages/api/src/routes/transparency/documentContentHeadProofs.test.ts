@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   transparencyLogEntries,
@@ -15,6 +15,7 @@ import {
   isQueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
+import { buildBind } from "../../../test/helpers/blobAttachmentKit";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
@@ -23,12 +24,17 @@ import {
   bootstrapRoot,
   createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
+import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
+import { stageBlobEnvelopeFixture } from "../../../test/helpers/stagedBlobEnvelope";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,
   transparencyAuthHeaders,
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
+import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
+import { createRouteApp } from "../../routeApp";
+import * as contentHeadLeaves from "../../services/transparency/contentHeadLeaves";
 import { loadContentHeadsByUpdateIds } from "../../services/transparency/contentHeadLeaves";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 
@@ -347,5 +353,80 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
       headerHash,
     );
     expect(loadedDuringRace.leaves).toHaveLength(1);
+  });
+
+  test("attachment bind with documentSync publishes realtime events and returns 503 if post-commit content-head enrichment fails", async () => {
+    const { app, provisioned } = await createWitnessedTransparencyRouteApp(
+      "p5-bind-enrich-503",
+      0xb5,
+    );
+    const alice = await registerActorInTransparencyLog(app);
+    const root = await bootstrapRoot(alice);
+    const docReq = await createDocumentRequest({ owner: alice, root });
+    const createRes = await app.request("/documents", {
+      body: JSON.stringify(docReq),
+      headers: transparencyAuthHeaders(alice.token, undefined, true),
+      method: "POST",
+    });
+    expect(createRes.status).toBe(200);
+    const doc = withDocumentMutationArtifacts(docReq, await createRes.json());
+
+    const published: PublishedRealtimeEvent[] = [];
+    const runtime = {
+      ...createServiceTestRuntime(),
+      eventPublisher: {
+        publish: async (event: PublishedRealtimeEvent) => {
+          published.push(event);
+        },
+      },
+      transparencyLogId: provisioned.logId,
+      transparencySigningKeys: new Map([
+        [provisioned.logId, provisioned.signingKey],
+      ]),
+    };
+    const blobId = crypto.randomUUID();
+    const staged = await stageBlobEnvelopeFixture(runtime, {
+      blobId,
+      owner: alice,
+    });
+    const sync = await createSignedDocumentSyncRequest({
+      created: doc,
+      owner: alice,
+      root,
+    });
+    const bind = await buildBind({
+      blobId,
+      document: doc,
+      owner: alice,
+      root,
+      slotId: "bind-enrich-fail-slot",
+      stagedBlob: { sha256: staged.sha256, stageId: staged.stageId },
+    });
+    const enrichSpy = spyOn(
+      contentHeadLeaves,
+      "enrichDocumentSeedWithContentHeads",
+    ).mockRejectedValueOnce(new Error("simulated content-head read failure"));
+    try {
+      const bindApp = createRouteApp({ runtime });
+      const res = await bindApp.request(
+        `/blobs/${blobId}/attachment-bindings`,
+        {
+          body: JSON.stringify({
+            ...bind.request,
+            documentSync: {
+              ...sync.request,
+              localVersionVector:
+                sync.request.outgoingUpdates[0]?.partialEndVersionVector,
+            },
+          }),
+          headers: transparencyAuthHeaders(alice.token, undefined, true),
+          method: "POST",
+        },
+      );
+      expect(res.status).toBe(503);
+      expect(published.length).toBeGreaterThan(0);
+    } finally {
+      enrichSpy.mockRestore();
+    }
   });
 });

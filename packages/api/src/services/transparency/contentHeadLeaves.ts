@@ -25,7 +25,10 @@ import {
   resolveCommittedLeafHashesOrThrow,
   uniqueOrderedStrings,
 } from "./objectLeafLoaders";
-import { resolveRuntimeActiveTransparencyLogId } from "./proofAttachment";
+import {
+  resolveRuntimeActiveTransparencyLogId,
+  wrapPostCommitProofError,
+} from "./proofAttachment";
 
 export interface LoadedDocumentContentHeads {
   readonly byUpdateId: ReadonlyMap<string, DocumentContentHeadLeaf>;
@@ -224,6 +227,7 @@ function buildAcceptedOutgoingContentHeads(
 export async function enrichDocumentSeedWithContentHeads(
   runtime: ApiServiceRuntime,
   seed: DocumentCreateSeedResponse,
+  options?: { readonly postCommit?: boolean },
 ): Promise<{
   readonly leaves: readonly DocumentContentHeadLeaf[];
   readonly seed: DocumentCreateSeedResponse;
@@ -232,21 +236,28 @@ export async function enrichDocumentSeedWithContentHeads(
   if (activeLogId === null) {
     return { leaves: [], seed };
   }
-  const seedHeads = await loadContentHeadsByUpdateIds(
-    runtime.db,
-    activeLogId,
-    seed.acceptedOutgoingUpdateIds,
-  );
-  const acceptedOutgoingContentHeads = buildAcceptedOutgoingContentHeads(
-    seed.acceptedOutgoingUpdateIds,
-    seedHeads.byUpdateId,
-  );
-  return {
-    leaves: seedHeads.leaves,
-    seed: acceptedOutgoingContentHeads
-      ? { ...seed, acceptedOutgoingContentHeads }
-      : seed,
-  };
+  try {
+    const seedHeads = await loadContentHeadsByUpdateIds(
+      runtime.db,
+      activeLogId,
+      seed.acceptedOutgoingUpdateIds,
+    );
+    const acceptedOutgoingContentHeads = buildAcceptedOutgoingContentHeads(
+      seed.acceptedOutgoingUpdateIds,
+      seedHeads.byUpdateId,
+    );
+    return {
+      leaves: seedHeads.leaves,
+      seed: acceptedOutgoingContentHeads
+        ? { ...seed, acceptedOutgoingContentHeads }
+        : seed,
+    };
+  } catch (error) {
+    if (options?.postCommit) {
+      throw wrapPostCommitProofError(error);
+    }
+    throw error;
+  }
 }
 
 export async function enrichDocumentCreateWithContentHeads(
@@ -262,6 +273,7 @@ export async function enrichDocumentCreateWithContentHeads(
   const enriched = await enrichDocumentSeedWithContentHeads(
     runtime,
     response.initialSync,
+    { postCommit: true },
   );
   return {
     leaves: enriched.leaves,
@@ -272,6 +284,7 @@ export async function enrichDocumentCreateWithContentHeads(
 export async function enrichDocumentSyncWithContentHeads(
   runtime: ApiServiceRuntime,
   response: DocumentSyncResponse,
+  postCommit = false,
 ): Promise<{
   readonly leaves: readonly DocumentContentHeadLeaf[];
   readonly response: DocumentSyncResponse;
@@ -280,29 +293,38 @@ export async function enrichDocumentSyncWithContentHeads(
   if (activeLogId === null) {
     return { leaves: [], response };
   }
-  const contentHeads = await loadContentHeadsByUpdateIds(
-    runtime.db,
-    activeLogId,
-    [
-      ...response.acceptedOutgoingUpdateIds,
-      ...response.updates.map((update) => update.id),
-    ],
-  );
-  const acceptedOutgoingContentHeads = buildAcceptedOutgoingContentHeads(
-    response.acceptedOutgoingUpdateIds,
-    contentHeads.byUpdateId,
-  );
-  return {
-    leaves: contentHeads.leaves,
-    response: {
-      ...response,
-      ...(acceptedOutgoingContentHeads ? { acceptedOutgoingContentHeads } : {}),
-      updates: attachContentHeadsToUpdates(
-        response.updates,
-        contentHeads.byUpdateId,
-      ),
-    },
-  };
+  try {
+    const contentHeads = await loadContentHeadsByUpdateIds(
+      runtime.db,
+      activeLogId,
+      [
+        ...response.acceptedOutgoingUpdateIds,
+        ...response.updates.map((update) => update.id),
+      ],
+    );
+    const acceptedOutgoingContentHeads = buildAcceptedOutgoingContentHeads(
+      response.acceptedOutgoingUpdateIds,
+      contentHeads.byUpdateId,
+    );
+    return {
+      leaves: contentHeads.leaves,
+      response: {
+        ...response,
+        ...(acceptedOutgoingContentHeads
+          ? { acceptedOutgoingContentHeads }
+          : {}),
+        updates: attachContentHeadsToUpdates(
+          response.updates,
+          contentHeads.byUpdateId,
+        ),
+      },
+    };
+  } catch (error) {
+    if (postCommit) {
+      throw wrapPostCommitProofError(error);
+    }
+    throw error;
+  }
 }
 
 export async function resolveCommittedContentHeadHashes(
