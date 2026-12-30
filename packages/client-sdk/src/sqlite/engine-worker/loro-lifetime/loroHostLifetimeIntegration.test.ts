@@ -310,6 +310,32 @@ describe("real EngineWasmTrappedError through createCoLocatedRustEngineWorkerHos
       expect(throwawayRes.error).toMatch(/WASM trapped|unreachable/i);
     }
     emptyWasmHost.dispose();
+
+    // 6. A WASM trap queued ahead of deleteDatabase() must NOT abort the
+    // pending delete or leave Loro visibility markers behind.
+    const cDel = makeCoordinator(
+      buildScriptedTrappingWasm([
+        INSTALL_BLOB_KEY_OK,
+        VERSION_OK,
+        rpcOk([]),
+        ACTIVE_SYNC_STATUS_OK,
+        ACTIVE_SYNC_STATUS_OK,
+      ]),
+    );
+    await cDel.execute({
+      config: {
+        apiOrigin: "https://api.example",
+        deviceId: "dev-1",
+        userId: "u-1",
+      },
+      method: "syncStart",
+    });
+    expect(listVisibleIds().length).toBeGreaterThan(0);
+    const trapBeforeDelete = cDel.execute({ method: "syncNow" });
+    const deleteAfterTrap = cDel.deleteDatabase();
+    await expect(trapBeforeDelete).rejects.toThrow(/WASM trapped|unreachable/i);
+    await deleteAfterTrap;
+    expect(listVisibleIds()).toEqual([]);
   });
 });
 

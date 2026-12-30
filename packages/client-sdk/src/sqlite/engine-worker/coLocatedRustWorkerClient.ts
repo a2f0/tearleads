@@ -309,6 +309,13 @@ export class CoLocatedRustWorkerClient {
     );
   }
 
+  private isActiveForTrap(state: WorkerClientState): boolean {
+    // Do not abort a pending `deleteDatabase()` on a trap from earlier queued
+    // work: the worker intentionally supports deleting after a trap, whereas
+    // terminating mid-delete rejects the delete and schedules a vault reopen.
+    return state.status === "opening" || state.status === "ready";
+  }
+
   private handleWorkerResponse(response: CoLocatedRustWorkerResponse): void {
     const pending = this.pending.get(response.id);
     if (pending) {
@@ -329,7 +336,7 @@ export class CoLocatedRustWorkerClient {
     if (
       !response.ok &&
       response.trapped === true &&
-      this.isActiveForFailure(this.state)
+      this.isActiveForTrap(this.state)
     ) {
       this.onFailure(response.error);
     }
@@ -337,7 +344,7 @@ export class CoLocatedRustWorkerClient {
 
   private handlePushEvent(event: CoLocatedRustEnginePushEvent): void {
     if (event.event === "engineTrapped") {
-      if (this.isActiveForFailure(this.state)) {
+      if (this.isActiveForTrap(this.state)) {
         this.onFailure(event.message);
       }
       return;

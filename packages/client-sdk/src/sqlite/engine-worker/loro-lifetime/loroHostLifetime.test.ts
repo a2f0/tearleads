@@ -340,4 +340,40 @@ describe("createLoroHostLifetimeTracker", () => {
       storage.getItem(`tearleads-loro-visible:${otherScope}:foreign-db`),
     ).toBe("1");
   });
+
+  test("page starting hidden writes no marker on prepareSyncInit, writes on visible, and fails closed on probe failure", () => {
+    const storage = createMemoryStorage();
+    const hiddenPage = createFakePage("hidden");
+    const tracker = createLoroHostLifetimeTracker({
+      dbName: "vault-hidden-start",
+      persistence: "opfs-sahpool",
+      storage,
+      visibility: createPageLoroVisibility(hiddenPage.page),
+    });
+    const prepared = tracker.prepareSyncInit();
+    expect(prepared.config?.policy).toBe("countVisibleDeaths");
+    const lid = prepared.config?.lifetimeId ?? "";
+    expect(lid.length).toBeGreaterThan(0);
+    const scope = loroMarkerScopeTag("vault-hidden-start");
+    const markerKey = `tearleads-loro-visible:${scope}:${lid}`;
+    expect(storage.entries.has(markerKey)).toBe(false);
+    hiddenPage.setVisibility("visible");
+    expect(storage.entries.get(markerKey)).toBe("1");
+    hiddenPage.setVisibility("hidden");
+    expect(storage.entries.has(markerKey)).toBe(false);
+    tracker.markCleanExit();
+
+    const failingStorage = createMemoryStorage({ failSet: () => true });
+    const hiddenFailPage = createFakePage("hidden");
+    const failTracker = createLoroHostLifetimeTracker({
+      dbName: "vault-hidden-probe-fail",
+      persistence: "opfs-sahpool",
+      storage: failingStorage,
+      visibility: createPageLoroVisibility(hiddenFailPage.page),
+    });
+    expect(failTracker.prepareSyncInit().config).toBeUndefined();
+    expect(failTracker.getState()).toEqual({ status: "isolateOnly" });
+    hiddenFailPage.setVisibility("visible");
+    expect(failingStorage.entries.size).toBe(0);
+  });
 });
