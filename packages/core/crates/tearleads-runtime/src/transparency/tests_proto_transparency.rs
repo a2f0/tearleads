@@ -44,7 +44,7 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_i
 use crate::tests_proto_dispatch::ProtoHarness;
 
 pub(super) const LOG_ID: &str = "transparency.tearleads.com/v1/staging";
-const API_ORIGIN: &str = "https://api.example";
+pub(super) const API_ORIGIN: &str = "https://api.example";
 
 pub(super) struct ProtoLogFixture {
     log: TrustedTransparencyLog,
@@ -216,7 +216,7 @@ pub(super) fn bundle_envelope_json(bundle: &LogProofBundle) -> Value {
     })
 }
 
-fn build_verified_user_identity(
+pub(super) fn build_verified_user_identity(
     user_id: &str,
     seed: u8,
     now_iso: &str,
@@ -263,7 +263,7 @@ fn build_verified_user_identity(
     (body, leaf, sign_fp)
 }
 
-fn start_import_user(
+pub(super) fn start_import_user(
     h: &mut ProtoHarness,
     user_id: &str,
     sign_fp: &str,
@@ -294,7 +294,7 @@ fn start_import_user(
     Ok((send.request_id, headers))
 }
 
-fn deliver_json(
+pub(super) fn deliver_json(
     h: &mut ProtoHarness,
     request_id: u64,
     body: &Value,

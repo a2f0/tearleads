@@ -14,11 +14,13 @@ use tearleads_proto::engine::v1::{
     InvalidateSlicesEffect, OrganizationMembershipSummary, PendingDocumentSync, RealtimeState,
     RemoteWorkflowKind, RemoteWorkflowResult, ScheduleTimerEffect, SendHttpEffect,
     SendWebSocketEffect, SyncHttpHeader, SyncHttpMethod, SyncLifecycle, SyncStatus,
-    SyncWorkflowResult, host_effect, send_web_socket_effect, sync_workflow_result,
+    SyncWorkflowResult, TransparencyFreshnessStatus as ProtoTransparencyFreshnessStatus,
+    host_effect, send_web_socket_effect, sync_workflow_result,
 };
 
 use crate::auth::session_renewal::SessionStanding;
 use crate::sync::sync_runtime::WasmSyncRuntime;
+use crate::transparency::freshness_state::RuntimeTransparencyFreshness;
 
 fn encode_http_method(method: HttpMethod) -> i32 {
     let proto = match method {
@@ -260,6 +262,16 @@ pub(crate) fn encode_sync_status_proto(
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
 
+    let transparency_freshness_status = match rt
+        .transparency_freshness
+        .status(rt.engine.transparency_manifest_arc().is_some())
+    {
+        RuntimeTransparencyFreshness::Disabled => ProtoTransparencyFreshnessStatus::Disabled,
+        RuntimeTransparencyFreshness::Verified => ProtoTransparencyFreshnessStatus::Verified,
+        RuntimeTransparencyFreshness::Degraded => ProtoTransparencyFreshnessStatus::Degraded,
+        RuntimeTransparencyFreshness::Expired => ProtoTransparencyFreshnessStatus::Expired,
+    };
+
     SyncStatus {
         lifecycle: lifecycle.into(),
         authenticated: rt.engine.session().is_some(),
@@ -298,5 +310,11 @@ pub(crate) fn encode_sync_status_proto(
             .iter()
             .filter_map(encode_workflow_result)
             .collect(),
+        transparency_freshness_status: transparency_freshness_status.into(),
+        transparency_degraded_log_ids: rt.transparency_freshness.degraded_log_ids(),
+        transparency_freshness_error: rt
+            .transparency_freshness
+            .freshness_error()
+            .map(str::to_owned),
     }
 }

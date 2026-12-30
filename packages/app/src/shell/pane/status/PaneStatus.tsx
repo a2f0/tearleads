@@ -43,6 +43,11 @@ export function PaneStatus() {
             {status.network}
           </MiniAppInfoRow>
           <MiniAppInfoRow label={STATUS_LABELS.ws}>{status.ws}</MiniAppInfoRow>
+          {status.transparency == null ? null : (
+            <MiniAppInfoRow label={STATUS_LABELS.transparency}>
+              {status.transparency}
+            </MiniAppInfoRow>
+          )}
           <MiniAppInfoRow label={STATUS_LABELS.events}>
             {formatStatusEventCount(status.events.length)}
           </MiniAppInfoRow>

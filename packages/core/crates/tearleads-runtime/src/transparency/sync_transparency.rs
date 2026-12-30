@@ -303,6 +303,7 @@ impl WasmSyncRuntime {
                 obligation,
                 overflow_coords,
             }) => {
+                self.transparency_freshness.record_verified(&verified);
                 self.record_verified_transparency_coords(&obligation, &verified, &overflow_coords);
                 InboundTransparencyOutcome::Deliver {
                     op: original_op,
@@ -345,6 +346,8 @@ impl WasmSyncRuntime {
             effects.push(HostEffect::InvalidateSlices {
                 slice_keys: vec!["system-monitor".to_owned()],
             });
+        } else if let SyncError::TransparencyWitnessFreshnessExpired(ref msg) = err {
+            self.transparency_freshness.record_expired(msg);
         }
         match op.into_inner() {
             PendingHttpOp::ParentLanePage(page) => {

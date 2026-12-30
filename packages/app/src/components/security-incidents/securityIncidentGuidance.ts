@@ -207,6 +207,32 @@ function isRefusedKeys(incident: SecurityIncidentKind): boolean {
   );
 }
 
+const TRANSPARENCY_ROLLBACK_GUIDANCE = restoreRequired(
+  "Transparency log went backwards",
+  "The server served a transparency log checkpoint older than one this device already verified. An honest server does this only after a database restore (which requires a log rotation); otherwise this indicates rollback tampering.",
+);
+
+const TRANSPARENCY_EQUIVOCATION_GUIDANCE = restoreRequired(
+  "Conflicting transparency log history",
+  "The server signed two conflicting transparency log checkpoints for the same tree size, or failed a consistency proof against this device's verified checkpoint. Report this as log equivocation tampering.",
+);
+
+const TRANSPARENCY_PROOF_REFUSED_GUIDANCE = refusedData(
+  "Transparency proof refused",
+  "Data from the server did not carry a valid inclusion or consistency proof in the pinned transparency log. This device refused it and kept its verified state.",
+);
+
+function getTransparencyOperationGuidance(
+  incident: SecurityIncidentKind,
+): SecurityIncidentGuidance | null {
+  if (!incident.operation.startsWith("transparency.")) return null;
+  if (incident.code === "rollback") return TRANSPARENCY_ROLLBACK_GUIDANCE;
+  if (incident.code === "equivocation") {
+    return TRANSPARENCY_EQUIVOCATION_GUIDANCE;
+  }
+  return TRANSPARENCY_PROOF_REFUSED_GUIDANCE;
+}
+
 export function getSecurityIncidentGuidance(
   incident: SecurityIncidentKind,
 ): SecurityIncidentGuidance {
@@ -215,6 +241,7 @@ export function getSecurityIncidentGuidance(
   return (
     OPERATION_GUIDANCE.get(operation) ??
     FOREIGN_ITEM_GUIDANCE.get(`${operation} ${code}`) ??
+    getTransparencyOperationGuidance(incident) ??
     INCIDENT_GUIDANCE[code]
   );
 }

@@ -224,3 +224,29 @@ test("recoveries are listed once each, most urgent first", () => {
   ).toEqual(["restore", "report", "update"]);
   expect(listSecurityIncidentRecoveries([])).toEqual([]);
 });
+
+test("transparency.* incidents provide tailored rollback, equivocation, and proof refusal guidance", () => {
+  const rollback = getSecurityIncidentGuidance({
+    code: "rollback",
+    objectKind: "unknown",
+    operation: "transparency.user_identity",
+  });
+  expect(rollback.title).toBe("Transparency log went backwards");
+  expect(rollback.recovery).toBe("restore");
+
+  const equivocation = getSecurityIncidentGuidance({
+    code: "equivocation",
+    objectKind: "unknown",
+    operation: "transparency.sync",
+  });
+  expect(equivocation.title).toBe("Conflicting transparency log history");
+  expect(equivocation.recovery).toBe("restore");
+
+  const refused = getSecurityIncidentGuidance({
+    code: "hash_mismatch",
+    objectKind: "unknown",
+    operation: "transparency.policy_history",
+  });
+  expect(refused.title).toBe("Transparency proof refused");
+  expect(refused.recovery).toBe("report");
+});

@@ -7,7 +7,10 @@ use tearleads_engine::transparency::TransparencyFollowupMachine;
 
 use crate::sync::sync_effects::PendingHttpOp;
 
+pub(crate) mod freshness_state;
 pub(crate) mod sync_transparency;
+#[cfg(test)]
+mod tests_freshness_status;
 #[cfg(test)]
 pub(crate) mod tests_proto_transparency;
 #[cfg(test)]

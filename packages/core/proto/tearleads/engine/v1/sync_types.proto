@@ -36,6 +36,22 @@ enum SessionStanding {
   SESSION_STANDING_SIGN_IN_REQUIRED = 3;
 }
 
+// Witness freshness status of transparency-log checkpoints verified in this
+// sync runtime (`#3771`).
+enum TransparencyFreshnessStatus {
+  TRANSPARENCY_FRESHNESS_STATUS_UNSPECIFIED = 0;
+  // No transparency trust manifest is configured on this runtime.
+  TRANSPARENCY_FRESHNESS_STATUS_DISABLED = 1;
+  // Trust manifest is active and all verified logs are within MAX_WITNESS_LAG (15m).
+  TRANSPARENCY_FRESHNESS_STATUS_VERIFIED = 2;
+  // One or more verified logs have witness lag in (15m, 24h]; writes and
+  // reads proceed with a degraded-freshness warning.
+  TRANSPARENCY_FRESHNESS_STATUS_DEGRADED = 3;
+  // Online key-seeding verification failed closed because witness lag
+  // exceeded MAX_CHECKPOINT_AGE (24h); offline reads continue uninterrupted.
+  TRANSPARENCY_FRESHNESS_STATUS_EXPIRED = 4;
+}
+
 enum SyncHttpMethod {
   SYNC_HTTP_METHOD_UNSPECIFIED = 0;
   SYNC_HTTP_METHOD_GET = 1;
@@ -184,6 +200,12 @@ message SyncStatus {
   // cancelled result unless the command that triggered them was itself a
   // workflow.
   repeated SyncWorkflowResult cancelled_workflow_results = 26;
+  // Aggregate transparency witness freshness status across verified logs (`#3771`).
+  TransparencyFreshnessStatus transparency_freshness_status = 27;
+  // Sorted `logId`s currently in the `(15m, 24h]` degraded-freshness warning window.
+  repeated string transparency_degraded_log_ids = 28;
+  // Latest fail-closed witness freshness expiration error (`>24h`), if active.
+  optional string transparency_freshness_error = 29;
 }
 
 // Verified container (`container.*`) or document (`document.link|unlink|purge`)

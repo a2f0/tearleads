@@ -203,6 +203,16 @@ export interface EngineWasmOrganizationMembership {
 export type EngineWasmSessionStanding =
   "renewing" | "sign_in_required" | "usable";
 
+/**
+ * Aggregate transparency witness freshness status reported by `WasmSyncRuntime`:
+ * - `disabled`: no trust manifest is configured on this runtime.
+ * - `verified`: manifest active; all verified logs are within 15m witness lag.
+ * - `degraded`: one or more verified logs have witness lag in `(15m, 24h]`.
+ * - `expired`: online key-seeding verification failed closed (`>24h`).
+ */
+export type EngineWasmTransparencyFreshnessStatus =
+  "degraded" | "disabled" | "expired" | "verified";
+
 export interface EngineWasmSyncStatus {
   readonly lifecycle: EngineWasmSyncLifecycle;
   readonly authenticated: boolean;
@@ -257,6 +267,12 @@ export interface EngineWasmSyncStatus {
    * rows in SQLite so the host retains their visibility markers until claimed.
    */
   readonly retainedLoroVisibleLifetimes?: ReadonlyArray<string> | undefined;
+  /** Aggregate transparency witness freshness status (`#3771`). */
+  readonly transparencyFreshnessStatus?: EngineWasmTransparencyFreshnessStatus;
+  /** Sorted `logId`s currently in the `(15m, 24h]` degraded-freshness window. */
+  readonly transparencyDegradedLogIds?: ReadonlyArray<string>;
+  /** Latest fail-closed witness freshness expiration error (`>24h`), if active. */
+  readonly transparencyFreshnessError?: string | null;
 }
 
 export interface EngineWasmSyncLogoutOptions {

@@ -3,9 +3,10 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::transparency_pins::list_transparency_log_pins;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 
-use crate::host_bridge::EngineHostCallbacks;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::SyncHostDeps;
 use crate::sync::sync_background::DroppedHttpPump;
 use crate::sync::sync_cancelled_workflows::{CancelReason, cancel_workflow};
@@ -122,7 +123,11 @@ impl WasmSyncRuntime {
             InboundTransparencyOutcome::FollowupScheduled => return None,
             InboundTransparencyOutcome::Failed(wf) => return wf,
         };
-        match op {
+        let manifest = self.engine.transparency_manifest_arc();
+        let before_pins = manifest
+            .as_ref()
+            .and_then(|_| list_transparency_log_pins(&mut HostStoragePort::new(host)).ok());
+        let result = match op {
             PendingHttpOp::MintWsTicket { .. } => {
                 self.finish_mint_ws_ticket(host, response, effects);
                 None
@@ -166,6 +171,18 @@ impl WasmSyncRuntime {
                 None
             }
             PendingHttpOp::Logout { .. } | PendingHttpOp::TransparencyFollowup(_) => None,
+        };
+        if let (Some(manifest), Some(before_pins)) = (manifest, before_pins) {
+            let after_pins =
+                list_transparency_log_pins(&mut HostStoragePort::new(host)).unwrap_or_default();
+            self.transparency_freshness.record_pin_delta(
+                &manifest,
+                &before_pins,
+                &after_pins,
+                host.now_ms() / 1_000,
+                result.as_ref(),
+            );
         }
+        result
     }
 }
