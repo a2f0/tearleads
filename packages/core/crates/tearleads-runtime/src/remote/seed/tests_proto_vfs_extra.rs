@@ -2,65 +2,58 @@
 //! `peer_id: Some(0)` rejection, `Active` sync engine queueing, `VfsReadFile`
 //! `encryption` override, and oversized projected attachment `byte_length`.
 
-use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
 };
 use tearleads_proto::engine::v1::{
-    BlobEncryptionOverride, UpsertContainerRequest, UpsertContainerResponse, VfsReadFileRequest,
-    VfsReadFileResponse, VfsUpdateNoteRequest, VfsUpdateNoteResponse, WriteBlobRequest,
-    WriteBlobResponse,
+    BlobEncryptionOverride, VfsReadFileRequest, VfsReadFileResponse, VfsUpdateNoteRequest,
+    VfsUpdateNoteResponse, WriteBlobRequest, WriteBlobResponse,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::backup::commands_backup::MAX_BACKUP_ARCHIVE_BYTES;
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
+use crate::test_host::{
+    SeedFolderNote, attachment_input_proto, init_sync_session, upsert_and_save_note_proto,
+};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 const NOW: &str = "2026-12-16T00:00:00.000Z";
 const ATT_SHA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-fn run_json(h: &mut ProtoHarness, method: &str, params: &Value) -> Result<Value, String> {
-    let req = json!({ "method": method, "params": params }).to_string();
-    let resp_bytes = dispatch_engine_command_with_state(&h.host, &mut h.state, req.as_bytes());
-    let resp: Value = serde_json::from_slice(&resp_bytes).map_err(|e| e.to_string())?;
-    if resp.get("ok").and_then(Value::as_bool) != Some(true) {
-        return Err(format!("{method} failed: {resp}"));
-    }
-    Ok(resp)
-}
-
 fn seed_edge_vfs() -> Result<ProtoHarness, Box<dyn std::error::Error>> {
     let mut h = ProtoHarness::open_migrated()?;
-    let _: UpsertContainerResponse = h.call(
-        "tearleads.engine.v1.EngineContainerService/UpsertContainer",
-        &UpsertContainerRequest {
-            id: "c-vfs-edge".to_owned(),
-            organization_id: "org-1".to_owned(),
-            display_name: Some("Edge".to_owned()),
-            effective_access_level: Some("write".to_owned()),
-            root_lane_member: Some(true),
-            ..UpsertContainerRequest::default()
+    let _ = upsert_and_save_note_proto(
+        &h.host,
+        &mut h.state,
+        &SeedFolderNote {
+            container_id: "c-vfs-edge",
+            display_name: "Edge",
+            local_id: "local-edge",
+            document_id: "srv-edge",
+            runtime_peer_seed: "edge-init",
+            text: "Edge Note\n\nBody.",
         },
-    )?;
-    run_json(
-        &mut h,
-        "saveDocument",
-        &json!({
-            "localId": "local-edge",
-            "documentId": "srv-edge",
-            "documentKind": "note",
-            "containerId": "c-vfs-edge",
-            "organizationId": "org-1",
-            "effectiveAccessLevel": "write",
-            "runtimePeerSeed": "edge-init",
-            "text": "Edge Note\n\nBody.",
-            "attachments": [
-                { "slotId": "s-enc", "name": "secret.bin", "mimeType": "application/octet-stream", "byteLength": 6, "contentSha256": ATT_SHA },
-                { "slotId": "s-big", "name": "huge.bin", "mimeType": "application/octet-stream", "byteLength": 1, "contentSha256": ATT_SHA }
-            ],
-        }),
+        vec![
+            attachment_input_proto(
+                "s-enc",
+                None,
+                None,
+                "secret.bin",
+                Some("application/octet-stream"),
+                6,
+                ATT_SHA,
+            ),
+            attachment_input_proto(
+                "s-big",
+                None,
+                None,
+                "huge.bin",
+                Some("application/octet-stream"),
+                1,
+                ATT_SHA,
+            ),
+        ],
     )?;
     Ok(h)
 }
@@ -145,11 +138,7 @@ fn proto_vfs_explicit_peer_id_and_active_sync_queue() -> Result<(), Box<dyn std:
         ErrorCode::InvalidArgument,
     )?;
 
-    run_json(
-        &mut h,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "dev-1" }),
-    )?;
+    init_sync_session(&h.host, &mut h.state, "u-1", "dev-1", None);
     let updated: VfsUpdateNoteResponse = h.call(
         "tearleads.engine.v1.EngineVfsService/VfsUpdateNote",
         &VfsUpdateNoteRequest {

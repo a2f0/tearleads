@@ -20,17 +20,19 @@ use tearleads_proto::engine::v1::{
     PurgeDocumentResponse, ReadDocumentRequest, ReadDocumentResponse, RelinkDocumentRequest,
     RelinkDocumentResponse, RestoreDocumentContentRequest, RestoreDocumentContentResponse,
     RestoreDocumentPayload, RestoreIconUpdate, RunIndexBackfillBatchRequest,
-    RunIndexBackfillBatchResponse, SaveDocumentRequest, SaveDocumentResponse, SyncLifecycle,
-    WriteBlobRequest, WriteBlobResponse, document_raw_field_value, host_effect,
-    purge_document_response, restore_document_content_request,
+    RunIndexBackfillBatchResponse, SaveDocumentRequest, SaveDocumentResponse,
+    SyncInstallCredentialsResponse, SyncLifecycle, WriteBlobRequest, WriteBlobResponse,
+    document_raw_field_value, host_effect, purge_document_response,
+    restore_document_content_request,
 };
 use tearleads_proto::v1::ErrorCode;
 
-use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child, run_json_cmd};
+use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child};
 use crate::documents::commands_sessions_encode::encode_rows;
 use crate::documents::proto_documents_encode::encode_row_data;
 use crate::host_bridge::HostStoragePort;
 use crate::sync::tests_live_sync_fixtures::LiveActor;
+use crate::test_host::init_sync_session;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 pub(crate) fn doc_rpc(op: &str) -> String {
@@ -364,20 +366,10 @@ fn proto_documents_local_and_remote_purge() -> TestRes {
     let _: SaveDocumentResponse = h.call(&doc_rpc("SaveDocument"), &save_remote)?;
 
     let actor = LiveActor::new(0x33, "org-doc", "u-1", "dev-1");
-    run_json_cmd(
-        &mut h,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "dev-1" }),
-    )?;
-    run_json_cmd(
-        &mut h,
-        "syncSetSession",
-        &json!({ "userId": "u-1", "token": "tok-1", "issuedAtMs": 1_775_044_800_000_u64 }),
-    )?;
-    run_json_cmd(
-        &mut h,
-        "syncInstallCredentials",
-        &actor.credentials_json("seed-doc"),
+    init_sync_session(&h.host, &mut h.state, "u-1", "dev-1", Some("tok-1"));
+    let _: SyncInstallCredentialsResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncInstallCredentials",
+        &actor.credentials_proto("seed-doc"),
     )?;
 
     let remote_res: PurgeDocumentResponse = h.call(

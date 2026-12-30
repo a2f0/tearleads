@@ -7,13 +7,14 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_proto::engine::v1::{
     DeleteContainerRequest, DeleteContainerResponse, EmptyTrashRequest, EmptyTrashResponse,
     PurgeContainerRequest, PurgeContainerResponse, RemoteWorkflowKind, SyncHttpMethod,
-    SyncLifecycle, UpsertContainerRequest, UpsertContainerResponse, delete_container_response,
+    SyncInstallCredentialsResponse, SyncLifecycle, SyncSetSessionRequest, SyncSetSessionResponse,
+    UpsertContainerRequest, UpsertContainerResponse, delete_container_response,
     empty_trash_response, host_effect, purge_container_response, sync_workflow_result,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::containers::tests_proto_containers::{
-    TestRes, boot_root, create_child, ctr_rpc, ensure_trash, run_json_cmd,
+    TestRes, boot_root, create_child, ctr_rpc, ensure_trash,
 };
 use crate::host_bridge::HostStoragePort;
 use crate::remote::remote_tape_codec::{
@@ -21,6 +22,7 @@ use crate::remote::remote_tape_codec::{
 };
 use crate::sync::proto_sync_status::encode_workflow_result;
 use crate::sync::tests_live_sync_fixtures::LiveActor;
+use crate::test_host::init_sync_session;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 #[test]
@@ -103,9 +105,7 @@ fn proto_containers_remote_delete_returns_typed_sync_status() -> TestRes {
         "got: {uninit_msg}"
     );
 
-    let sync_init =
-        json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "dev-1" });
-    run_json_cmd(&mut h, "syncInit", &sync_init)?;
+    init_sync_session(&h.host, &mut h.state, "u-1", "dev-1", None);
     let without_keys = h.expect_err_message(
         &ctr_rpc("DeleteContainer"),
         &DeleteContainerRequest {
@@ -120,8 +120,10 @@ fn proto_containers_remote_delete_returns_typed_sync_status() -> TestRes {
     );
 
     let actor = LiveActor::new(0x55, "org-rm", "u-1", "dev-1");
-    let credentials = actor.credentials_json("seed-rm");
-    run_json_cmd(&mut h, "syncInstallCredentials", &credentials)?;
+    let _: SyncInstallCredentialsResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncInstallCredentials",
+        &actor.credentials_proto("seed-rm"),
+    )?;
     let unauth_msg = h.expect_err_message(
         &ctr_rpc("DeleteContainer"),
         &DeleteContainerRequest {
@@ -135,8 +137,15 @@ fn proto_containers_remote_delete_returns_typed_sync_status() -> TestRes {
         "got: {unauth_msg}"
     );
 
-    let sess = json!({ "userId": "u-1", "token": "tok-1", "issuedAtMs": 1_775_044_800_000_u64 });
-    run_json_cmd(&mut h, "syncSetSession", &sess)?;
+    let _: SyncSetSessionResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncSetSession",
+        &SyncSetSessionRequest {
+            user_id: "u-1".to_owned(),
+            token: "tok-1".to_owned(),
+            issued_at_ms: 1_775_044_800_000_u64,
+            login_ws_ticket: None,
+        },
+    )?;
     let del_remote: DeleteContainerResponse = h.call(
         &ctr_rpc("DeleteContainer"),
         &DeleteContainerRequest {
@@ -201,16 +210,11 @@ fn open_authed_remote_trash_harness() -> Result<(ProtoHarness, String), Box<dyn 
             ..UpsertContainerRequest::default()
         },
     )?;
-    let sync_init =
-        json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "dev-1" });
-    run_json_cmd(&mut h, "syncInit", &sync_init)?;
-    let sess = json!({ "userId": "u-1", "token": "tok-1", "issuedAtMs": 1_775_044_800_000_u64 });
-    run_json_cmd(&mut h, "syncSetSession", &sess)?;
+    init_sync_session(&h.host, &mut h.state, "u-1", "dev-1", Some("tok-1"));
     let actor = LiveActor::new(0x55, "org-rp", "u-1", "dev-1");
-    run_json_cmd(
-        &mut h,
-        "syncInstallCredentials",
-        &actor.credentials_json("seed-rp"),
+    let _: SyncInstallCredentialsResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncInstallCredentials",
+        &actor.credentials_proto("seed-rp"),
     )?;
     Ok((h, "ctr-trash-remote".to_owned()))
 }

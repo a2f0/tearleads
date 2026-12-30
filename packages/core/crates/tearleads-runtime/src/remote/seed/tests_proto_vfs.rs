@@ -1,6 +1,5 @@
 //! End-to-end Rust tests for stateful `EngineVfsService` binary Protobuf RPCs.
 
-use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
 };
@@ -11,14 +10,18 @@ use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, list_queued_history_updates,
 };
 use tearleads_proto::engine::v1::{
-    InstallBlobKeyRequest, InstallBlobKeyResponse, VfsEntryKind, VfsReadDirRequest,
-    VfsReadDirResponse, VfsReadFileRequest, VfsReadFileResponse, VfsStatRequest, VfsStatResponse,
-    VfsUpdateNoteRequest, VfsUpdateNoteResponse, WriteBlobRequest, WriteBlobResponse,
+    ApplyDocumentSessionEditRequest, ApplyDocumentSessionEditResponse, ApplySessionEditOperation,
+    DocumentSessionCommitMode, DocumentSessionEdit, InstallBlobKeyRequest, InstallBlobKeyResponse,
+    OpenDocumentSessionRequest, OpenDocumentSessionResponse, SetIconSessionEdit,
+    SetTextSessionEdit, VfsEntryKind, VfsReadDirRequest, VfsReadDirResponse, VfsReadFileRequest,
+    VfsReadFileResponse, VfsStatRequest, VfsStatResponse, VfsUpdateNoteRequest,
+    VfsUpdateNoteResponse, WriteBlobRequest, WriteBlobResponse,
+    apply_document_session_edit_request, document_session_edit,
 };
 use tearleads_proto::v1::ErrorCode;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
+use crate::test_host::{SeedFolderNote, attachment_input_proto, upsert_and_save_note_proto};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 const NOW: &str = "2026-12-15T12:00:00.000Z";
@@ -26,16 +29,6 @@ const ATT_SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 fn vfs_rpc(op: &str) -> String {
     format!("tearleads.engine.v1.EngineVfsService/{op}")
-}
-
-fn run_json_cmd(h: &mut ProtoHarness, method: &str, params: &Value) -> Result<Value, String> {
-    let req = json!({ "method": method, "params": params }).to_string();
-    let resp_bytes = dispatch_engine_command_with_state(&h.host, &mut h.state, req.as_bytes());
-    let resp: Value = serde_json::from_slice(&resp_bytes).map_err(|e| e.to_string())?;
-    if resp.get("ok").and_then(Value::as_bool) != Some(true) {
-        return Err(format!("{method} failed: {resp}"));
-    }
-    Ok(resp)
 }
 
 fn queued_partial_range(row: &DocumentHistoryUpdate) -> Option<(&str, &str, &str)> {
@@ -74,18 +67,33 @@ fn queued_count(h: &ProtoHarness) -> Result<usize, Box<dyn std::error::Error>> {
 fn open_and_edit_session(
     h: &mut ProtoHarness,
     seed: &str,
-    commit_mode: &str,
-    edit: &Value,
-) -> Result<Value, String> {
-    let _ = run_json_cmd(
-        h,
-        "openDocumentSession",
-        &json!({ "localId": "local-note-1", "runtimePeerSeed": seed, "containerId": "c-work" }),
+    commit_mode: DocumentSessionCommitMode,
+    edit: document_session_edit::Edit,
+) -> Result<ApplyDocumentSessionEditResponse, Box<dyn std::error::Error>> {
+    let mut open_req = OpenDocumentSessionRequest::default();
+    "local-note-1".clone_into(&mut open_req.local_id);
+    seed.clone_into(&mut open_req.runtime_peer_seed);
+    open_req.container_id = Some("c-work".to_owned());
+    let _: OpenDocumentSessionResponse = h.call(
+        "tearleads.engine.v1.EngineDocumentSessionService/OpenDocumentSession",
+        &open_req,
     )?;
-    run_json_cmd(
-        h,
-        "applyDocumentSessionEdit",
-        &json!({ "localId": "local-note-1", "commitMode": commit_mode, "edit": edit }),
+    h.call(
+        "tearleads.engine.v1.EngineDocumentSessionService/ApplyDocumentSessionEdit",
+        &ApplyDocumentSessionEditRequest {
+            local_id: "local-note-1".to_owned(),
+            operation: Some(
+                apply_document_session_edit_request::Operation::EditOperation(
+                    ApplySessionEditOperation {
+                        edit: Some(DocumentSessionEdit { edit: Some(edit) }),
+                        commit_mode: commit_mode.into(),
+                        user_id: None,
+                        base_version: None,
+                    },
+                ),
+            ),
+            encryption: None,
+        },
     )
 }
 
@@ -107,38 +115,26 @@ fn update_note_req(
 
 fn open_seeded_vfs() -> Result<ProtoHarness, Box<dyn std::error::Error>> {
     let mut h = ProtoHarness::open_migrated()?;
-    run_json_cmd(
-        &mut h,
-        "upsertContainer",
-        &json!({
-            "id": "c-work",
-            "organizationId": "org-1",
-            "parentId": null,
-            "displayName": "Work",
-            "effectiveAccessLevel": "write",
-            "rootLaneMember": true,
-        }),
-    )?;
-    run_json_cmd(
-        &mut h,
-        "saveDocument",
-        &json!({
-            "localId": "local-note-1",
-            "documentId": "srv-doc-1",
-            "documentKind": "note",
-            "containerId": "c-work",
-            "organizationId": "org-1",
-            "effectiveAccessLevel": "write",
-            "runtimePeerSeed": "seed-init-peer",
-            "text": "Daily Log\n\nInitial body.",
-            "attachments": [{
-                "slotId": "slot-img",
-                "name": "diagram.png",
-                "mimeType": "image/png",
-                "byteLength": 9,
-                "contentSha256": ATT_SHA256,
-            }],
-        }),
+    let _ = upsert_and_save_note_proto(
+        &h.host,
+        &mut h.state,
+        &SeedFolderNote {
+            container_id: "c-work",
+            display_name: "Work",
+            local_id: "local-note-1",
+            document_id: "srv-doc-1",
+            runtime_peer_seed: "seed-init-peer",
+            text: "Daily Log\n\nInitial body.",
+        },
+        vec![attachment_input_proto(
+            "slot-img",
+            None,
+            None,
+            "diagram.png",
+            Some("image/png"),
+            9,
+            ATT_SHA256,
+        )],
     )?;
     let mut storage = HostStoragePort::new(&h.host);
     upsert_attachment_blob_projection(
@@ -221,11 +217,11 @@ fn proto_vfs_stat_readdir_and_readfile_round_trip() -> Result<(), Box<dyn std::e
 
 fn open_seeded_vfs_with_edit(
     seed: &str,
-    commit_mode: &str,
-    edit: &Value,
+    commit_mode: DocumentSessionCommitMode,
+    edit: document_session_edit::Edit,
 ) -> Result<ProtoHarness, Box<dyn std::error::Error>> {
     let mut h = open_seeded_vfs()?;
-    open_and_edit_session(&mut h, seed, commit_mode, edit)?;
+    let _ = open_and_edit_session(&mut h, seed, commit_mode, edit)?;
     Ok(h)
 }
 
@@ -235,8 +231,10 @@ fn proto_vfs_update_note_icon_noop_and_slice_revisions() -> Result<(), Box<dyn s
     // clean session open) and verify VFS updates preserve it and close it.
     let mut h = open_seeded_vfs_with_edit(
         "icon-seed",
-        "immediate",
-        &json!({ "kind": "setIcon", "icon": "lucide:star" }),
+        DocumentSessionCommitMode::Immediate,
+        document_session_edit::Edit::SetIcon(SetIconSessionEdit {
+            icon: Some("lucide:star".to_owned()),
+        }),
     )?;
     assert!(h.state.editing_sessions.is_open("local-note-1"));
 
@@ -311,8 +309,10 @@ fn proto_vfs_update_note_icon_noop_and_slice_revisions() -> Result<(), Box<dyn s
 fn proto_vfs_defer_remote_sync_exports_combined_delta() -> Result<(), Box<dyn std::error::Error>> {
     let mut h = open_seeded_vfs_with_edit(
         "defer-seed",
-        "deferRemoteSync",
-        &json!({ "kind": "setText", "text": "Daily Log\n\nDeferred edit." }),
+        DocumentSessionCommitMode::DeferRemoteSync,
+        document_session_edit::Edit::SetText(SetTextSessionEdit {
+            text: "Daily Log\n\nDeferred edit.".to_owned(),
+        }),
     )?;
     let queued_after_defer = queued_count(&h)?;
     let pending_of = |host: &crate::test_host::NativeCallbackHost| {
@@ -367,11 +367,15 @@ fn proto_vfs_reopen_session_does_not_overlap_and_refuses_relinked()
     let session_resp = open_and_edit_session(
         &mut h,
         "reopen-seed",
-        "immediate",
-        &json!({ "kind": "setText", "text": "Daily Log\n\nSecond session edit." }),
+        DocumentSessionCommitMode::Immediate,
+        document_session_edit::Edit::SetText(SetTextSessionEdit {
+            text: "Daily Log\n\nSecond session edit.".to_owned(),
+        }),
     )?;
-    let second_id = session_resp["result"]["queuedUpdateId"]
-        .as_str()
+    let second_id = session_resp
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.queued_update_id.as_deref())
         .ok_or("missing session queuedUpdateId")?;
     let queued = list_queued_history_updates(
         &mut HostStoragePort::new(&h.host),
@@ -451,11 +455,13 @@ fn proto_vfs_error_codes_remotely_purged_and_unsaved_session_guard()
 
     // Open an editing session with staged (unsaved) edits and prove VFS refuses
     // with a specific message and queues zero updates.
-    open_and_edit_session(
+    let _ = open_and_edit_session(
         &mut h,
         "session-seed",
-        "stageOnly",
-        &json!({ "kind": "setText", "text": "Unsaved Draft" }),
+        DocumentSessionCommitMode::StageOnly,
+        document_session_edit::Edit::SetText(SetTextSessionEdit {
+            text: "Unsaved Draft".to_owned(),
+        }),
     )?;
     let queued_before_unsaved = queued_count(&h)?;
     let unsaved_msg = h.expect_err_message(
