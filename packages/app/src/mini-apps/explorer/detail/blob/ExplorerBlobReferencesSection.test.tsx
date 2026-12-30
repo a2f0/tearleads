@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { createMemoryBlobStore } from "@tearleads/client-sdk";
 import {
   cleanup,
   type RenderResult,
@@ -16,6 +17,7 @@ import {
 } from "../../../../../test/helpers/explorer/layoutMockFixtures";
 import { EXPLORER_LABELS } from "../../labels";
 import { compactId } from "../compactId";
+import { BlobDetail } from "./ExplorerBlobBrowserSections";
 import { BlobReferencesSection } from "./ExplorerBlobReferencesSection";
 
 /**
@@ -185,4 +187,75 @@ test("document links stay single-line on routed tablets", () => {
   expect(
     getFrame(table).classList.contains("mini-app-table-frame--two-line"),
   ).toBe(false);
+});
+
+test("blob detail renders verified uploader metadata and attachment provenance timeline", () => {
+  restorers.push(
+    mockExplorerLayout({ navigationMode: "windowed" }),
+    mockExplorerFrameWidth(900),
+  );
+  const blobWithProvenance = createTestBlobRow({
+    attributionEvents: [
+      {
+        binderDeviceId: "dev-bob",
+        binderDeviceLabel: "Bob Laptop",
+        binderKeyFingerprint: "fp-bob",
+        binderSignedAt: "2026-05-17T01:00:00.000Z",
+        binderUserId: "user-bob",
+        bindingId: "bind-2",
+        blobId: "blob-1",
+        documentId: "doc-1",
+        documentManifestHash: "dmh-1",
+        eventHash: "ev-replace",
+        eventType: "attachment.bind",
+        localId: LOCAL_ID,
+        previousBindingId: "bind-1",
+        slotId: SLOT_ID,
+        transparencyLeafIndex: null,
+        transparencyLogId: null,
+        transparencyTreeSize: null,
+        uploaderDeviceId: "dev-alice",
+        uploaderDeviceLabel: "Alice Phone",
+        uploaderKeyFingerprint: "fp-alice",
+        uploaderSignedAt: "2026-05-17T00:30:00.000Z",
+        uploaderUserId: "user-alice",
+        writeHeaderHash: "wh-1",
+      },
+    ],
+    blobId: "blob-1",
+    byteLength: 12,
+    name: "example.txt",
+    referenceCount: 1,
+    references: [REFERENCE],
+    updatedAt: "2026-05-17T00:00:00.000Z",
+    uploaderDeviceId: "dev-alice",
+    uploaderDeviceLabel: "Alice Phone",
+    uploaderKeyFingerprint: "fp-alice",
+    uploaderSignedAt: "2026-05-17T00:30:00.000Z",
+    uploaderUserId: "user-alice",
+  });
+  const view = render(
+    <BlobDetail
+      attributionUserLabelResolver={(userId) =>
+        userId === "user-alice" ? "Alice" : userId === "user-bob" ? "Bob" : null
+      }
+      blob={blobWithProvenance}
+      blobStore={createMemoryBlobStore()}
+      containerNamesById={new Map([[CONTAINER_ID, "Roadmap"]])}
+      downloadMessage={null}
+      onDownload={() => undefined}
+      openDocumentInfoRoute={() => undefined}
+      selectDocumentProjection={() => undefined}
+    />,
+  );
+
+  expect(view.getByText(EXPLORER_LABELS.blobBrowserUploadedByRow)).toBeTruthy();
+  expect(view.getByText(/Alice · Alice Phone \(dev-alice\)/u)).toBeTruthy();
+  expect(
+    view.getByRole("heading", {
+      name: EXPLORER_LABELS.blobBrowserProvenanceHeading,
+    }),
+  ).toBeTruthy();
+  expect(view.getByText(/Replaced · doc-1/u)).toBeTruthy();
+  expect(view.getByText(/Bound by Bob · Bob Laptop/u)).toBeTruthy();
 });

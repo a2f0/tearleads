@@ -148,11 +148,48 @@ fn verifies_signed_document_projection_and_active_attachment_binding() {
         shown["authorizingContainerPaths"].as_array().unwrap().len(),
         1
     );
-    assert_eq!(
-        shown["activeAttachmentBindings"],
-        json!([{ "bindingId": BINDING_ID, "blobId": BLOB_ID, "slotId": "slot-1" }])
-    );
+    let bindings = shown["activeAttachmentBindings"].as_array().unwrap();
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0]["bindingId"], BINDING_ID);
+    assert_eq!(bindings[0]["blobId"], BLOB_ID);
+    assert_eq!(bindings[0]["slotId"], "slot-1");
+    assert_eq!(bindings[0]["binderUserId"], "alice");
+    assert_eq!(bindings[0]["binderDeviceId"], "dev-a");
+    assert_eq!(bindings[0]["uploaderUserId"], "alice");
+    assert_eq!(bindings[0]["uploaderDeviceId"], "dev-a");
     assert_eq!(incidents(&mut world), vec![]);
+
+    let blob_rows =
+        tearleads_client::repos::blob_attribution::list_blob_verified_attribution_by_blob_ids(
+            &mut world.db,
+            &[BLOB_ID.to_owned()],
+        )
+        .unwrap();
+    assert_eq!(blob_rows.len(), 1);
+    assert_eq!(blob_rows[0].binder_user_id, "alice");
+    assert_eq!(
+        blob_rows[0].uploader.as_ref().map(|u| u.user_id.as_str()),
+        Some("alice")
+    );
+    let doc_events =
+        tearleads_client::repos::container_attribution::list_container_verified_attribution(
+            &mut world.db,
+            tearleads_client::repos::container_attribution::VerifiedAccessObjectKind::Document,
+            DOCUMENT,
+        )
+        .unwrap();
+    assert_eq!(doc_events.len(), 1);
+    assert_eq!(doc_events[0].event_type, "document.link");
+    assert_eq!(doc_events[0].signer_user_id, "alice");
+    let ctr_events =
+        tearleads_client::repos::container_attribution::list_container_verified_attribution(
+            &mut world.db,
+            tearleads_client::repos::container_attribution::VerifiedAccessObjectKind::Container,
+            FOLDER,
+        )
+        .unwrap();
+    assert_eq!(ctr_events.len(), 1);
+    assert_eq!(ctr_events[0].event_type, "container.create");
 }
 
 #[test]
@@ -168,6 +205,26 @@ fn refuses_tampered_document_manifest_and_records_incident() {
         doc_resp.clone()
     })
     .unwrap_err();
+    assert!(
+        tearleads_client::repos::container_attribution::list_container_verified_attribution(
+            &mut world.db,
+            tearleads_client::repos::container_attribution::VerifiedAccessObjectKind::Document,
+            DOCUMENT,
+        )
+        .unwrap()
+        .is_empty(),
+        "tampered document manifest must not persist verified link attribution"
+    );
+    assert!(
+        tearleads_client::repos::container_attribution::list_container_verified_attribution(
+            &mut world.db,
+            tearleads_client::repos::container_attribution::VerifiedAccessObjectKind::Container,
+            FOLDER,
+        )
+        .unwrap()
+        .is_empty(),
+        "tampered document manifest must not persist verified container attribution"
+    );
     assert!(matches!(err, SyncError::Keying(_)), "{err:?}");
     let recorded = incidents(&mut world);
     assert_eq!(recorded.len(), 1, "{recorded:?}");

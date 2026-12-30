@@ -11,6 +11,9 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
+use tearleads_client::repos::container_attribution::{
+    VerifiedAccessObjectKind, record_container_verified_attribution,
+};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -19,10 +22,14 @@ use crate::sync::SyncError;
 use crate::sync::deletions::purge_standing::identity_of;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use crate::sync::proj::projections_citations::{DecodedContainerProjectionItem, UsedHeldCitations};
 use crate::sync::projections_wire::{
     HeldProjectionCitations, decode_policy_evidence, resolve_bundle_array,
+};
+use crate::sync::provenance::access_records::{
+    RawAccessEventRef, extract_access_event_from_raw, record_verified_signature_folders,
 };
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection_checkpoints::{
@@ -30,6 +37,7 @@ use crate::sync::step_projection_checkpoints::{
     map_checkpoint_err,
 };
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
+use crate::sync::transport::remote_reset::run_sync_savepoint;
 
 /// A folder that the server says was deleted.
 #[derive(Debug, Clone)]
@@ -255,7 +263,8 @@ fn executor_of(
 }
 
 /// Holds a verified `deletion` to the organization of `folder` and to what this device has
-/// verified of the folders on its path, and moves nothing.
+/// verified of the folders on its path without advancing checkpoints, and persists verified
+/// folder and `container.delete` provenance in one savepoint.
 ///
 /// A folder above the deleted one may have changed since. That shows neither that the
 /// proof is false nor that its signer still had access.
@@ -268,6 +277,7 @@ pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
     storage: &mut S,
     folder: &DeletedFolder,
     deletion: &Value,
+    only_folders: Option<&Signatures>,
 ) -> Result<(), SyncError> {
     let path = deletion.get("path").and_then(Value::as_array);
     let path = path.map_or(&[][..], Vec::as_slice);
@@ -299,7 +309,25 @@ pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
             ));
         }
     }
-    Ok(())
+    run_sync_savepoint(storage, "proj_del_prov", |tx| {
+        record_verified_signature_folders(tx, only_folders)?;
+        if let Some(ev_wrap) = deletion.pointer("/deletion/event")
+            && let Some(event) = ev_wrap.get("event")
+            && let Some(rec) = extract_access_event_from_raw(&RawAccessEventRef {
+                object_kind: VerifiedAccessObjectKind::Container,
+                organization_id: &folder.organization_id,
+                object_id: &folder.id,
+                epoch: 0,
+                manifest_hash: None,
+                event_hash: ev_wrap.get("eventHash").and_then(Value::as_str),
+                event,
+                body: ev_wrap.get("body"),
+            })
+        {
+            record_container_verified_attribution(tx, &[rec])?;
+        }
+        Ok(())
+    })
 }
 
 /// Not the refusal of a document's proof: the user is told something else about that one.

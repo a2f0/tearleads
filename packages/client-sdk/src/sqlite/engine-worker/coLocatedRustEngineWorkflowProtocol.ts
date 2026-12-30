@@ -29,6 +29,10 @@ import type {
   EngineInspectFieldHistoryResult,
   EngineInspectRowHistoryInput,
   EngineInspectRowHistoryResult,
+  EngineListBlobAttributionInput,
+  EngineListBlobAttributionResult,
+  EngineListContainerAttributionInput,
+  EngineListContainerAttributionResult,
   EngineListDocumentAttributionInput,
   EngineListDocumentAttributionResult,
   EngineOpenIdentityKeyPairsInput,
@@ -131,6 +135,11 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly method: "listBlobInfo";
       readonly input?: EngineBlobInfoInput | undefined;
     }
+  | ParamsRequest<"listBlobAttribution", EngineListBlobAttributionInput>
+  | ParamsRequest<
+      "listContainerAttribution",
+      EngineListContainerAttributionInput
+    >
   | ParamsRequest<"listDocumentAttribution", EngineListDocumentAttributionInput>
   | ParamsRequest<"inspectDocumentBlame", EngineInspectDocumentBlameInput>
   | ParamsRequest<"inspectFieldHistory", EngineInspectFieldHistoryInput>
@@ -261,6 +270,14 @@ export type CoLocatedRustEngineWorkflowResultPayload =
   | {
       readonly kind: "blobInfoList";
       readonly result: EngineBlobInfoListResult;
+    }
+  | {
+      readonly kind: "blobAttribution";
+      readonly result: EngineListBlobAttributionResult;
+    }
+  | {
+      readonly kind: "containerAttribution";
+      readonly result: EngineListContainerAttributionResult;
     }
   | {
       readonly kind: "documentAttribution";

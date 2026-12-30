@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { BootstrapLocalRootContainerResponse, CancelContainerMoveResponse, CreateChildContainerResponse, DeleteContainerResponse, DiscardBlockedContainerCreateResponse, DiscardRecoveryFolderResponse, EmptyTrashResponse, EnsureSystemContainerResponse, GetContainerResponse, ListContainersResponse, ListRecoveryFoldersResponse, MoveContainerResponse, PurgeContainerResponse, RenameContainerResponse, SetContainerIconResponse, SetContainerPrimaryDocumentResponse, UpsertContainerResponse } from "./containers_pb";
-import { BootstrapLocalRootContainerRequestSchema, BootstrapLocalRootContainerResponseSchema, CancelContainerMoveRequestSchema, CancelContainerMoveResponseSchema, CreateChildContainerRequestSchema, CreateChildContainerResponseSchema, DeleteContainerRequestSchema, DeleteContainerResponseSchema, DiscardBlockedContainerCreateRequestSchema, DiscardBlockedContainerCreateResponseSchema, DiscardRecoveryFolderRequestSchema, DiscardRecoveryFolderResponseSchema, EmptyTrashRequestSchema, EmptyTrashResponseSchema, EnsureSystemContainerRequestSchema, EnsureSystemContainerResponseSchema, GetContainerRequestSchema, GetContainerResponseSchema, ListContainersRequestSchema, ListContainersResponseSchema, ListRecoveryFoldersRequestSchema, ListRecoveryFoldersResponseSchema, MoveContainerRequestSchema, MoveContainerResponseSchema, PurgeContainerRequestSchema, PurgeContainerResponseSchema, RenameContainerRequestSchema, RenameContainerResponseSchema, SetContainerIconRequestSchema, SetContainerIconResponseSchema, SetContainerPrimaryDocumentRequestSchema, SetContainerPrimaryDocumentResponseSchema, UpsertContainerRequestSchema, UpsertContainerResponseSchema } from "./containers_pb";
+import type { BootstrapLocalRootContainerResponse, CancelContainerMoveResponse, CreateChildContainerResponse, DeleteContainerResponse, DiscardBlockedContainerCreateResponse, DiscardRecoveryFolderResponse, EmptyTrashResponse, EnsureSystemContainerResponse, GetContainerResponse, ListContainerAttributionResponse, ListContainersResponse, ListRecoveryFoldersResponse, MoveContainerResponse, PurgeContainerResponse, RenameContainerResponse, SetContainerIconResponse, SetContainerPrimaryDocumentResponse, UpsertContainerResponse } from "./containers_pb";
+import { BootstrapLocalRootContainerRequestSchema, BootstrapLocalRootContainerResponseSchema, CancelContainerMoveRequestSchema, CancelContainerMoveResponseSchema, CreateChildContainerRequestSchema, CreateChildContainerResponseSchema, DeleteContainerRequestSchema, DeleteContainerResponseSchema, DiscardBlockedContainerCreateRequestSchema, DiscardBlockedContainerCreateResponseSchema, DiscardRecoveryFolderRequestSchema, DiscardRecoveryFolderResponseSchema, EmptyTrashRequestSchema, EmptyTrashResponseSchema, EnsureSystemContainerRequestSchema, EnsureSystemContainerResponseSchema, GetContainerRequestSchema, GetContainerResponseSchema, ListContainerAttributionRequestSchema, ListContainerAttributionResponseSchema, ListContainersRequestSchema, ListContainersResponseSchema, ListRecoveryFoldersRequestSchema, ListRecoveryFoldersResponseSchema, MoveContainerRequestSchema, MoveContainerResponseSchema, PurgeContainerRequestSchema, PurgeContainerResponseSchema, RenameContainerRequestSchema, RenameContainerResponseSchema, SetContainerIconRequestSchema, SetContainerIconResponseSchema, SetContainerPrimaryDocumentRequestSchema, SetContainerPrimaryDocumentResponseSchema, UpsertContainerRequestSchema, UpsertContainerResponseSchema } from "./containers_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -33,6 +33,7 @@ export interface EngineContainerServiceClient {
   readonly deleteContainer: (request?: MessageInitShape<typeof DeleteContainerRequestSchema>) => DeleteContainerResponse;
   readonly purgeContainer: (request?: MessageInitShape<typeof PurgeContainerRequestSchema>) => PurgeContainerResponse;
   readonly emptyTrash: (request?: MessageInitShape<typeof EmptyTrashRequestSchema>) => EmptyTrashResponse;
+  readonly listContainerAttribution: (request?: MessageInitShape<typeof ListContainerAttributionRequestSchema>) => ListContainerAttributionResponse;
 }
 
 export function createEngineContainerServiceClient(transport: CoreWasmTransport): EngineContainerServiceClient {
@@ -151,6 +152,10 @@ export function createEngineContainerServiceClient(transport: CoreWasmTransport)
       assertWellFormedString("continuation", request?.continuation);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineContainerService/EmptyTrash", EmptyTrashRequestSchema, EmptyTrashResponseSchema, request);
     },
+    listContainerAttribution(request) {
+      assertWellFormedString("container id", request?.containerId);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineContainerService/ListContainerAttribution", ListContainerAttributionRequestSchema, ListContainerAttributionResponseSchema, request);
+    },
   };
 }
 
@@ -179,6 +184,7 @@ export interface AsyncEngineContainerServiceClient {
   readonly deleteContainer: (request?: MessageInitShape<typeof DeleteContainerRequestSchema>) => Promise<DeleteContainerResponse>;
   readonly purgeContainer: (request?: MessageInitShape<typeof PurgeContainerRequestSchema>) => Promise<PurgeContainerResponse>;
   readonly emptyTrash: (request?: MessageInitShape<typeof EmptyTrashRequestSchema>) => Promise<EmptyTrashResponse>;
+  readonly listContainerAttribution: (request?: MessageInitShape<typeof ListContainerAttributionRequestSchema>) => Promise<ListContainerAttributionResponse>;
 }
 
 export function createAsyncEngineContainerServiceClient(transport: CoreAsyncTransport): AsyncEngineContainerServiceClient {
@@ -296,6 +302,10 @@ export function createAsyncEngineContainerServiceClient(transport: CoreAsyncTran
       assertWellFormedString("trash container id", request?.trashContainerId);
       assertWellFormedString("continuation", request?.continuation);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineContainerService/EmptyTrash", EmptyTrashRequestSchema, EmptyTrashResponseSchema, request);
+    },
+    async listContainerAttribution(request) {
+      assertWellFormedString("container id", request?.containerId);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineContainerService/ListContainerAttribution", ListContainerAttributionRequestSchema, ListContainerAttributionResponseSchema, request);
     },
   };
 }

@@ -3,6 +3,7 @@ syntax = "proto3";
 package tearleads.engine.v1;
 
 import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/documents.proto";
 import "tearleads/engine/v1/sync_types.proto";
 
 // Stateful container CRUD, recovery folders, device-first structural mutations, and local/remote delete, purge, and Trash
@@ -26,6 +27,7 @@ service EngineContainerService {
   rpc DeleteContainer(DeleteContainerRequest) returns (DeleteContainerResponse);
   rpc PurgeContainer(PurgeContainerRequest) returns (PurgeContainerResponse);
   rpc EmptyTrash(EmptyTrashRequest) returns (EmptyTrashResponse);
+  rpc ListContainerAttribution(ListContainerAttributionRequest) returns (ListContainerAttributionResponse);
 }
 
 enum ContainerSyncState {
@@ -332,4 +334,15 @@ message EmptyTrashResponse {
     LocalPurgeContainerResult local = 1;
     SyncStatus remote_sync_status = 2;
   }
+}
+
+message ListContainerAttributionRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message ListContainerAttributionResponse {
+  string container_id = 1;
+  repeated VerifiedAccessEventAttribution access_events = 2;
+  repeated DocumentVerifiedAttributionSpan metadata_spans = 3;
+  repeated DocumentBlameContributor metadata_contributors = 4;
 }

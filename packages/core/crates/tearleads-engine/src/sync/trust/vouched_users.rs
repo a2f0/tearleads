@@ -253,7 +253,13 @@ pub(in crate::sync) fn accept_signed_container<S: StoragePort + ?Sized>(
     check_projection_authority(storage, founders, projection, group_policies)?;
     // The caller can have held it for a while.
     let is_newest = false;
-    enforce_container_projection_checkpoint(storage, projection, is_newest, now_iso)?;
+    enforce_container_projection_checkpoint(
+        storage,
+        projection,
+        Some(&signatures),
+        is_newest,
+        now_iso,
+    )?;
     Ok(signatures)
 }
 

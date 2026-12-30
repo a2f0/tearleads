@@ -5,7 +5,7 @@
 const EXPLORER_INFO_PAGES = {
   "container-info": {
     tableTabs: ["security", "sync"],
-    tabs: ["general", "icon", "sharing", "security", "sync"],
+    tabs: ["general", "icon", "attribution", "sharing", "security", "sync"],
   },
   "document-info": {
     tableTabs: ["attribution", "blobs"],

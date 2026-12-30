@@ -151,6 +151,14 @@ impl Signatures {
         self.folders.contains_key(manifest_hash)
     }
 
+    /// Canonical JSON of every cryptographically verified folder manifest bundle
+    /// that this projection rests on.
+    pub(in crate::sync) fn verified_folder_bundle_jsons(&self) -> impl Iterator<Item = &str> {
+        self.folders
+            .values()
+            .map(|node| node.bundle_canonical.as_str())
+    }
+
     /// The `(organization_id, group_id)` pairs referenced by verified folder states
     /// that this projection rests on.
     pub(in crate::sync) fn group_refs(&self) -> impl Iterator<Item = (&str, &str)> {

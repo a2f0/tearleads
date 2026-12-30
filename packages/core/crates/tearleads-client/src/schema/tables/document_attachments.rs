@@ -184,8 +184,67 @@ const BLOB_THUMBNAILS: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Verified attachment binding, replacement, detachment, and blob upload
+/// provenance (`#4643` Phase 4b).
+///
+/// Written exclusively after ML-DSA-87 signature, document-manifest anchoring,
+/// and `VouchedUsers` verification succeed. Never trusted for key wrapping or
+/// authorization.
+///
+/// Columns:
+/// - `blob_id` / `event_hash`: Composite primary key (one row per verified
+///   `attachment.bind` or `attachment.detach` event for a blob).
+/// - `document_id` / `local_id` / `slot_id`: Server document id, optional local
+///   record id when known, and attachment slot id.
+/// - `binding_id` / `previous_binding_id`: Attachment binding identifier and
+///   optional replaced binding identifier.
+/// - `event_type`: Verified event type (`attachment.bind` or `attachment.detach`).
+/// - `binder_user_id` / `binder_device_id` / `binder_key_fingerprint` /
+///   `binder_signed_at`: Verified signer of the attachment access event.
+/// - `uploader_user_id` / `uploader_device_id` / `uploader_key_fingerprint` /
+///   `uploader_signed_at` / `write_header_hash`: Verified blob `WriteHeader`
+///   uploader identity (present on `attachment.bind` events).
+/// - `document_manifest_hash`: Cited document access manifest hash.
+/// - `transparency_log_id` / `transparency_tree_size` /
+///   `transparency_leaf_index`: Nullable `#3771` Gate 3 transparency coords.
+pub(in crate::schema) const BLOB_VERIFIED_ATTRIBUTION: TableDefinition = TableDefinition {
+    name: "blob_verified_attribution",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "blob_verified_attribution" (
+  "blob_id" TEXT NOT NULL,
+  "event_hash" TEXT NOT NULL,
+  "document_id" TEXT NOT NULL,
+  "local_id" TEXT,
+  "slot_id" TEXT NOT NULL,
+  "binding_id" TEXT NOT NULL,
+  "previous_binding_id" TEXT,
+  "event_type" TEXT NOT NULL,
+  "binder_user_id" TEXT NOT NULL,
+  "binder_device_id" TEXT NOT NULL,
+  "binder_key_fingerprint" TEXT NOT NULL,
+  "binder_signed_at" TEXT NOT NULL,
+  "uploader_user_id" TEXT,
+  "uploader_device_id" TEXT,
+  "uploader_key_fingerprint" TEXT,
+  "uploader_signed_at" TEXT,
+  "write_header_hash" TEXT,
+  "document_manifest_hash" TEXT NOT NULL,
+  "transparency_log_id" TEXT,
+  "transparency_tree_size" INTEGER,
+  "transparency_leaf_index" INTEGER,
+  PRIMARY KEY ("blob_id", "event_hash")
+)"#,
+    indexes: &[
+        r#"CREATE INDEX IF NOT EXISTS "blob_verified_attribution_document_slot_idx" ON "blob_verified_attribution" ("document_id", "slot_id", "binder_signed_at")"#,
+        r#"CREATE INDEX IF NOT EXISTS "blob_verified_attribution_local_slot_idx" ON "blob_verified_attribution" ("local_id", "slot_id") WHERE "local_id" IS NOT NULL"#,
+    ],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
     BLOB_THUMBNAILS,
+    BLOB_VERIFIED_ATTRIBUTION,
     DOCUMENT_ATTACHMENT_BLOB_PROJECTION,
     DOCUMENT_PENDING_ATTACHMENTS,
     DOCUMENT_RECORDED_ATTACHMENT_SLOTS,

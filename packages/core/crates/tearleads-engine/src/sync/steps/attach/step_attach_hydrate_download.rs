@@ -367,6 +367,12 @@ pub(in crate::sync) fn persist_hydrated_attachment_slot<P: StepPorts>(
         },
         &plaintext,
     )?;
+    crate::sync::provenance::blob_records::record_verified_wire_binding(
+        deps.storage,
+        binding,
+        target.document_id,
+        Some(target.local_id),
+    )?;
     if target.held.by_slot_id.contains_key(&slot.slot_id) {
         return Ok(None);
     }

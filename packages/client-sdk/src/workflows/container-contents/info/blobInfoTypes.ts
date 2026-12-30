@@ -1,4 +1,7 @@
+import type { EngineBlobVerifiedAttributionEvent } from "@tearleads/core/engine-wasm";
 import type { StoredDocumentKind } from "../../../data/documents/documentKindTypes";
+
+export type BlobVerifiedAttributionEvent = EngineBlobVerifiedAttributionEvent;
 
 export type BlobInfoAttachmentKind = "local" | "pending";
 export type BlobInfoSortDirection = "asc" | "desc";
@@ -11,6 +14,12 @@ export interface BlobInfoSort {
 
 export interface BlobInfoDocumentReference {
   readonly attachmentKind: BlobInfoAttachmentKind;
+  readonly binderDeviceId?: string | null | undefined;
+  readonly binderDeviceLabel?: string | null | undefined;
+  readonly binderKeyFingerprint?: string | null | undefined;
+  readonly binderSignedAt?: string | null | undefined;
+  readonly binderUserId?: string | null | undefined;
+  readonly bindingId?: string | null | undefined;
   readonly blobId: string | null;
   readonly byteLength: number;
   readonly containerId: string | null;
@@ -22,12 +31,21 @@ export interface BlobInfoDocumentReference {
   readonly localId: string;
   readonly mimeType: string | null;
   readonly name: string | null;
+  readonly previousBindingId?: string | null | undefined;
   readonly slotId: string;
   readonly storageKey: string;
   readonly updatedAt: string | null;
+  readonly uploaderDeviceId?: string | null | undefined;
+  readonly uploaderDeviceLabel?: string | null | undefined;
+  readonly uploaderKeyFingerprint?: string | null | undefined;
+  readonly uploaderSignedAt?: string | null | undefined;
+  readonly uploaderUserId?: string | null | undefined;
 }
 
 export interface BlobInfo {
+  readonly attributionEvents?:
+    | ReadonlyArray<BlobVerifiedAttributionEvent>
+    | undefined;
   readonly blobId: string | null;
   readonly byteLength: number;
   readonly createdAt: string | null;
@@ -42,6 +60,11 @@ export interface BlobInfo {
   readonly references: ReadonlyArray<BlobInfoDocumentReference>;
   readonly storageKey: string;
   readonly updatedAt: string | null;
+  readonly uploaderDeviceId?: string | null | undefined;
+  readonly uploaderDeviceLabel?: string | null | undefined;
+  readonly uploaderKeyFingerprint?: string | null | undefined;
+  readonly uploaderSignedAt?: string | null | undefined;
+  readonly uploaderUserId?: string | null | undefined;
 }
 
 export interface BlobInfoList {

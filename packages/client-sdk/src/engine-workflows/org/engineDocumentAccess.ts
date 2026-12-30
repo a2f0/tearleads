@@ -63,15 +63,46 @@ function readNullableInteger(
   throw new Error(`${label}.${key} must be an integer or null`);
 }
 
+function readOptionalNonEmptyString(
+  row: Readonly<Record<string, unknown>>,
+  key: string,
+  label: string,
+): string | undefined {
+  const value = readRecordField(row, key);
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === "string") {
+    return value.length > 0 ? value : undefined;
+  }
+  throw new Error(`${label}.${key} must be a string or null`);
+}
+
 function readAttachmentBinding(
   row: Readonly<Record<string, unknown>>,
   label: string,
 ): DocumentInfoRemoteAttachmentBinding {
-  return {
+  const binding: DocumentInfoRemoteAttachmentBinding = {
     bindingId: readRecordString(row, "bindingId", label),
     blobId: readRecordString(row, "blobId", label),
     slotId: readRecordString(row, "slotId", label),
   };
+  const optionalKeys = [
+    "previousBindingId",
+    "binderUserId",
+    "binderDeviceId",
+    "binderKeyFingerprint",
+    "binderSignedAt",
+    "uploaderUserId",
+    "uploaderDeviceId",
+    "uploaderKeyFingerprint",
+    "uploaderSignedAt",
+  ] as const;
+  for (const key of optionalKeys) {
+    const val = readOptionalNonEmptyString(row, key, label);
+    if (val !== undefined) {
+      binding[key] = val;
+    }
+  }
+  return binding;
 }
 
 function readAuthorizingPath(

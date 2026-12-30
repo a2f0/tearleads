@@ -257,6 +257,12 @@ where
         },
         &plaintext,
     )?;
+    crate::sync::provenance::blob_records::record_verified_wire_binding(
+        storage,
+        binding,
+        input.document_id,
+        Some(input.local_id),
+    )?;
     Ok(Some(HydratedAttachmentResult {
         slot_id: slot.slot_id.clone(),
         blob_id: binding.blob_id.clone(),

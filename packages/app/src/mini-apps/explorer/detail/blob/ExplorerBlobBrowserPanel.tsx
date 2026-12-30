@@ -4,7 +4,7 @@ import type {
   ContainerDocumentObjectSyncState,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { MiniAppPanel } from "../../../../components/mini-app/MiniAppLayout";
 import { useMiniAppDetailBackAction } from "../../../../components/mini-app/useMiniAppDetailBackAction";
 import type { ExplorerBlobInfoLoader } from "../../../../stores/explorer/blobInfo";
@@ -14,9 +14,11 @@ import {
   BlobPickSurface,
 } from "../../../shared/blob-pick/blob-list/BlobListScreen";
 import { getContainerNameById } from "../../../shared/blob-pick/blob-list/blobListState";
+import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { EXPLORER_LABELS } from "../../labels";
 import type { OpenExplorerBlobRoute } from "../../routes";
 import { ExplorerSyncStateBadge } from "../../shared/ExplorerSyncStateBadge";
+import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import {
   BlobBrowserRowContextMenu,
   BlobDetail,
@@ -38,6 +40,9 @@ function renderExplorerSyncCell(
 }
 
 interface ExplorerBlobBrowserPanelProps {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
   blobStore: BlobStore;
   loadBlobInfo: ExplorerBlobInfoLoader;
   nodes: ReadonlyArray<ContainerNode>;
@@ -50,8 +55,36 @@ interface ExplorerBlobBrowserPanelProps {
   pickTarget?: BlobPickTarget | null | undefined;
   onCancelBlobPick: () => void;
   onPickBlob?: ((blob: BlobInfo) => void) | undefined;
+  requestAttributionProfileHydration?:
+    | ExplorerAttributionProfileHydrationRequester
+    | undefined;
   route: BlobBrowserRoute;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
+}
+
+function collectBlobAttributionUserIds(blob: BlobInfo): string[] {
+  const ids = new Set<string>();
+  if (blob.uploaderUserId) ids.add(blob.uploaderUserId);
+  for (const ev of blob.attributionEvents ?? []) {
+    ids.add(ev.binderUserId);
+    if (ev.uploaderUserId) ids.add(ev.uploaderUserId);
+  }
+  return [...ids];
+}
+
+function useBlobAttributionProfileHydration(
+  openBlob: BlobInfo | null,
+  requestHydration?: ExplorerAttributionProfileHydrationRequester | undefined,
+) {
+  useEffect(() => {
+    if (!requestHydration || !openBlob) return;
+    const contributorUserIds = collectBlobAttributionUserIds(openBlob);
+    if (contributorUserIds.length === 0) return;
+    requestHydration({
+      contributorUserIds,
+      documentId: openBlob.blobId ?? openBlob.storageKey,
+    });
+  }, [openBlob, requestHydration]);
 }
 
 // Browse mode: view blob metadata/preview, and right-click (or long-press) a row
@@ -59,6 +92,9 @@ interface ExplorerBlobBrowserPanelProps {
 // (which is entered from a document route and returns there on resolve/cancel)
 // does not run a duplicate hidden blob-list query behind `BlobPickSurface`.
 function BlobBrowserBrowseScreen(params: {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
   blobStore: BlobStore;
   loadBlobInfo: ExplorerBlobInfoLoader;
   nodes: ReadonlyArray<ContainerNode>;
@@ -66,6 +102,9 @@ function BlobBrowserBrowseScreen(params: {
   openBlobBrowserRoute: OpenExplorerBlobRoute;
   organizationNamesById?: ReadonlyMap<string, string> | undefined;
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
+  requestAttributionProfileHydration?:
+    | ExplorerAttributionProfileHydrationRequester
+    | undefined;
   route: BlobBrowserRoute;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
 }) {
@@ -75,6 +114,10 @@ function BlobBrowserBrowseScreen(params: {
     setRoute: params.openBlobBrowserRoute,
   });
   const { openBlob } = data;
+  useBlobAttributionProfileHydration(
+    openBlob,
+    params.requestAttributionProfileHydration,
+  );
   const containerNamesById = useMemo(
     () => getContainerNameById(params.nodes),
     [params.nodes],
@@ -96,6 +139,7 @@ function BlobBrowserBrowseScreen(params: {
       {openBlob ? (
         <div className="explorer-blob-browser-screen">
           <BlobDetail
+            attributionUserLabelResolver={params.attributionUserLabelResolver}
             blob={openBlob}
             blobStore={params.blobStore}
             containerNamesById={containerNamesById}
@@ -186,6 +230,7 @@ export function ExplorerBlobBrowserPanel(
         />
       ) : (
         <BlobBrowserBrowseScreen
+          attributionUserLabelResolver={params.attributionUserLabelResolver}
           blobStore={params.blobStore}
           loadBlobInfo={params.loadBlobInfo}
           nodes={params.nodes}
@@ -193,6 +238,9 @@ export function ExplorerBlobBrowserPanel(
           openBlobBrowserRoute={params.openBlobBrowserRoute}
           openDocumentInfoRoute={params.openDocumentInfoRoute}
           organizationNamesById={params.organizationNamesById}
+          requestAttributionProfileHydration={
+            params.requestAttributionProfileHydration
+          }
           route={params.route}
           selectDocumentProjection={params.selectDocumentProjection}
         />

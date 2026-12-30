@@ -6,6 +6,7 @@ use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
+use tearleads_client::repos::container_attribution::VerifiedAccessObjectKind;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, clear_document_create_targets, find_document_by_server_id, get_document,
     record_document_create_target, upsert_document,
@@ -14,9 +15,6 @@ use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
-
-use crate::auth::derive_stable_document_id;
-use crate::blobs::PureRustBulkCrypto;
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::executor::DefaultSyncLaneExecutor;
@@ -30,6 +28,8 @@ use super::executor_doc_adopt_move::{
     build_primed_doc_projection_from_create, resolve_local_move_target,
 };
 use super::executor_doc_ops::{SignedDocumentCreatePlan, build_document_create_plan_with_id};
+use crate::auth::derive_stable_document_id;
+use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crawl::signed_places::folder_for_new_note;
 use crate::sync::documents::document_push::{
@@ -42,22 +42,22 @@ use crate::sync::documents::document_write::{
 };
 use crate::sync::folders::folder_key_currency::new_document::FolderForNewDocument;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
+use crate::sync::provenance::access_records::record_verified_bundle_event;
 use crate::sync::transport::http::SyncHttpClient;
 
 /// Outcome of promoting an existing local-only document via `POST /documents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalDocumentPromoteOutcome {
-    /// Document was created on the server and its local row adopted `document_id`.
+    /// Document created on the server; local row adopted `document_id`.
     Created {
         /// Local document ID.
         local_id: String,
-        /// Server document ID assigned to the document.
+        /// Assigned server document ID.
         document_id: String,
     },
-    /// The note waits until the user agrees with the signed place of its folder.
+    /// Note waits until the user agrees with the signed place of its folder.
     Held,
-    /// Server reported `409 Conflict` for the deterministic `document_id`; crawl
-    /// `container_id` to discover and adopt the remote copy.
+    /// Server reported `409 Conflict` for deterministic `document_id`; crawl `container_id`.
     AlreadyExists {
         /// Container ID to crawl.
         container_id: String,
@@ -71,16 +71,14 @@ pub enum LocalDocumentPromoteOutcome {
         /// Existing server document ID, if the row still exists.
         document_id: Option<String>,
     },
-    /// Conflicted document create could not read the remote manifest (403);
-    /// recorded `write_access_denied` on the local row without failing the lane.
+    /// Conflicted document create returned 403; recorded `write_access_denied`.
     AccessDenied {
         /// Local document ID.
         local_id: String,
-        /// Deterministic server document ID whose projection returned 403.
+        /// Deterministic server document ID returning 403.
         document_id: String,
     },
-    /// Conflicted document create belongs to another container, organization,
-    /// or author; parked with `foreign_document_create` without failing the lane.
+    /// Conflicted document create belongs to another folder/org/author; parked.
     CreateConflict {
         /// Local document ID.
         local_id: String,
@@ -422,7 +420,6 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
     let mut final_doc_id: Option<String> = None;
     run_in_savepoint(storage, "persist_promoted_local_doc", |tx| {
         let Some(mut live) = get_document(tx, doc_spec.app_kind, doc_spec.local_id)? else {
-            final_doc_id = None;
             return Ok(());
         };
         if let Some(existing_doc_id) = live.document_id {
@@ -454,6 +451,11 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
             }],
             now_iso,
         )?;
+        record_verified_bundle_event(
+            tx,
+            &prepared.plan.served_bundle,
+            VerifiedAccessObjectKind::Document,
+        )?;
         live.restored_from_backup = false;
         live.document_id = Some(document_id.to_owned());
         live.access_epoch = 1;
@@ -465,21 +467,11 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
         live.sync_failure = DocumentSyncFailure::None;
         now_iso.clone_into(&mut live.updated_at);
         let server_linked = vec![doc_spec.container_id.to_owned()];
-        let local_move_target = resolve_local_move_target(
-            tx,
-            doc_spec.local_id,
-            doc_spec.container_id,
-            &server_linked,
-            false,
-        )?;
-        let _ = discard_unedited_discovery_shell(
-            tx,
-            doc_spec.app_kind,
-            doc_spec.local_id,
-            document_id,
-        )?;
+        let (kind, lid, cid) = (doc_spec.app_kind, doc_spec.local_id, doc_spec.container_id);
+        let local_move_target = resolve_local_move_target(tx, lid, cid, &server_linked, false)?;
+        let _ = discard_unedited_discovery_shell(tx, kind, lid, document_id)?;
         let _ = upsert_document(tx, &live)?;
-        clear_document_create_targets(tx, doc_spec.app_kind, doc_spec.local_id)?;
+        clear_document_create_targets(tx, kind, lid)?;
         apply_adopted_links_and_optional_move(
             tx,
             &AdoptedLinksSpec {

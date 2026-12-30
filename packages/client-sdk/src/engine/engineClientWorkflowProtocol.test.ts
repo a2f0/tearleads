@@ -24,6 +24,8 @@ describe("EngineClient workflow read-only classification and worker protocol val
       "listRecoveryFolders",
       "listPendingDownloads",
       "listDownloadHistory",
+      "listBlobAttribution",
+      "listContainerAttribution",
       "listDocumentAttribution",
       "inspectDocumentBlame",
       "measureOrgDeviceDataUsage",
@@ -60,6 +62,11 @@ describe("EngineClient workflow read-only classification and worker protocol val
       signingFingerprint: "a".repeat(64),
       userId: "u-1",
     };
+    const req = (id: number, method: string, params: unknown) => ({
+      id,
+      method,
+      params,
+    });
     const validSamples: unknown[] = [
       {
         id: 1,
@@ -126,16 +133,10 @@ describe("EngineClient workflow read-only classification and worker protocol val
         },
         method: "remoteContainerMutation",
       },
-      {
-        id: 120,
-        method: "listDocumentAttribution",
-        params: { localId: "doc-1" },
-      },
-      {
-        id: 12,
-        method: "inspectDocumentBlame",
-        params: { localId: "doc-1", stopIndex: 0 },
-      },
+      req(119, "listBlobAttribution", { blobId: "blob-1" }),
+      req(121, "listContainerAttribution", { containerId: "container-1" }),
+      req(120, "listDocumentAttribution", { localId: "doc-1" }),
+      req(12, "inspectDocumentBlame", { localId: "doc-1", stopIndex: 0 }),
       { id: 13, method: "measureOrgDeviceDataUsage", organizationId: "org-1" },
       {
         id: 131,
@@ -342,21 +343,15 @@ describe("EngineClient workflow read-only classification and worker protocol val
         bytes: "not-u8",
         sessionId: "s-1",
       },
-      {
-        id: 4,
-        method: "setContainerPrimaryDocument",
-        params: { containerId: "" },
-      },
-      {
-        id: 13,
-        method: "setContainerPrimaryDocument",
-        params: { containerId: "c-1", runtimePeerSeed: "injected-seed" },
-      },
-      {
-        id: 5,
-        method: "inspectDocumentBlame",
-        params: { localId: "d", stopIndex: -2 },
-      },
+      req(4, "setContainerPrimaryDocument", { containerId: "" }),
+      req(13, "setContainerPrimaryDocument", {
+        containerId: "c-1",
+        runtimePeerSeed: "injected-seed",
+      }),
+      req(50, "listBlobAttribution", {}),
+      req(51, "listBlobAttribution", { blobId: "" }),
+      req(52, "listContainerAttribution", { containerId: "" }),
+      req(5, "inspectDocumentBlame", { localId: "d", stopIndex: -2 }),
       { id: 6, method: "remoteAuthWorkflow", input: { operation: "bogus" } },
       { id: 7, method: "remoteOrgWorkflow", input: { operation: "bogus" } },
       { id: 8, method: "remoteRootAdmin", input: { operation: "listJobs" } },

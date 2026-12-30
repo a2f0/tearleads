@@ -54,6 +54,38 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
           kind: "container",
         };
       }
+      if (command.method === "listContainerAttribution") {
+        return {
+          kind: "containerAttribution",
+          result: {
+            accessEvents: [
+              {
+                detailJson: "{}",
+                epoch: 1,
+                eventHash: "cev-1",
+                eventId: "ceid-1",
+                eventType: "container.create",
+                manifestHash: "cmh-1",
+                objectId: "container-1",
+                objectKind: "container",
+                organizationId: "org-1",
+                previousManifestHash: null,
+                signedAt: "2026-05-18T10:00:00.000Z",
+                signerDeviceId: "dev-1",
+                signerDeviceLabel: "MacBook",
+                signerKeyFingerprint: "fp-1",
+                signerUserId: "user-1",
+                transparencyLeafIndex: null,
+                transparencyLogId: null,
+                transparencyTreeSize: null,
+              },
+            ],
+            containerId: "container-1",
+            metadataContributors: [],
+            metadataSpans: [],
+          },
+        };
+      }
       return { kind: "ok" };
     },
   } as unknown as EngineClient;
@@ -100,6 +132,17 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
 
   const firstInfo = await view.result.current("container-1", ignoreGroups);
   expect(firstInfo).toEqual({
+    attribution: {
+      accessEvents: [
+        expect.objectContaining({
+          eventType: "container.create",
+          signerDeviceLabel: "MacBook",
+          signerUserId: "user-1",
+        }),
+      ],
+      metadataContributors: [],
+      metadataSpans: [],
+    },
     local: {
       createdAt: "2026-05-18T10:00:00.000Z",
       updatedAt: "2026-05-18T11:00:00.000Z",
@@ -108,13 +151,18 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
   });
   expect(dispatched).toEqual([
     { containerId: "container-1", method: "getContainer" },
+    {
+      method: "listContainerAttribution",
+      params: { containerId: "container-1" },
+    },
   ]);
 
-  // Going offline updates the loader identity and stays local-only.
+  // Going offline updates the loader identity and keeps local attribution loaded.
   view.rerender({ isAuthenticated: true, online: false });
   expect(view.result.current).not.toBe(initialLoader);
   const offlineInfo = await view.result.current("container-1", ignoreGroups);
   expect(offlineInfo.remoteInfo).toBeNull();
+  expect(offlineInfo.attribution?.accessEvents).toHaveLength(1);
 });
 
 const FAILED = { error: "[sync_error] refused", ok: false } as const;
@@ -140,6 +188,17 @@ function renderLoaderWhileReadModelSyncs(
             parentId: "root",
           },
           kind: "container",
+        };
+      }
+      if (command.method === "listContainerAttribution") {
+        return {
+          kind: "containerAttribution",
+          result: {
+            accessEvents: [],
+            containerId: "container-1",
+            metadataContributors: [],
+            metadataSpans: [],
+          },
         };
       }
       if (command.method === "remoteContainerMutation") {
@@ -211,7 +270,11 @@ test("useExplorerContainerInfoLoader never waits for the organization's groups",
 test("useExplorerContainerInfoLoader loads no groups for a caller that has them", async () => {
   const { load, methods } = renderLoaderWhileReadModelSyncs();
   expect(await load(null)).toBe("Container info could not be loaded.");
-  expect(methods).toEqual(["getContainer", "remoteContainerMutation"]);
+  expect(methods).toEqual([
+    "getContainer",
+    "listContainerAttribution",
+    "remoteContainerMutation",
+  ]);
 });
 
 function level(containerId: string, parentContainerId: string | null) {
@@ -284,4 +347,56 @@ test("useExplorerContainerInfoLoader never shows a folder that it did not get as
   expect(
     await renderLoaderWhileReadModelSyncs({ ...noFolder, ok: true }).load(null),
   ).toBe("The folder's own state is missing.");
+});
+
+test("useExplorerContainerInfoLoader flags attributionUnavailable when listContainerAttribution fails", async () => {
+  const engineClient = {
+    dispatch: async (command: { readonly method?: string }) => {
+      if (command.method === "getContainer") {
+        return {
+          container: {
+            id: "container-1",
+            localCreatedAt: "2026-05-18T10:00:00.000Z",
+            localUpdatedAt: "2026-05-18T11:00:00.000Z",
+            metadataDocumentId: null,
+            organizationId: "org-1",
+            parentId: "root",
+          },
+          kind: "container",
+        };
+      }
+      if (command.method === "listContainerAttribution") {
+        throw new Error("sqlite read failed");
+      }
+      return { kind: "ok" };
+    },
+  } as unknown as EngineClient;
+  const tearleads = {} as ReturnType<typeof TearleadsProvider.useTearleads>;
+  activeSpies.push(
+    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(tearleads),
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      engineClient,
+    ),
+  );
+  const view = renderHook(() =>
+    useExplorerContainerInfoLoader({
+      appData: {
+        auth: {
+          authToken: "token",
+          isAuthenticated: true,
+          organizationId: "org-1",
+          userId: "user-1",
+        },
+        state: {
+          containerId: "root",
+          domainScope: createDomainScope(),
+          online: false,
+        },
+      } as unknown as Pick<TearleadsProvider.RuntimeSnapshot, "auth" | "state">,
+      nodes: [SAMPLE_NODE],
+    }),
+  );
+  const info = await view.result.current("container-1", ignoreGroups);
+  expect(info.attribution).toBeNull();
+  expect(info.attributionUnavailable).toBe(true);
 });

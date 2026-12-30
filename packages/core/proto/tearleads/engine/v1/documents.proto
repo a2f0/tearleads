@@ -157,6 +157,8 @@ message ListDocumentAttributionResponse {
   repeated DocumentVerifiedAttributionSpan spans = 2;
   repeated DocumentBlameContributor contributors = 3;
   map<string, PeerWriterAttribution> peer_writers = 4;
+  repeated VerifiedAccessEventAttribution link_events = 5;
+  repeated BlobVerifiedAttributionEvent attachment_events = 6;
 }
 
 message PeerWriterAttribution {
@@ -247,10 +249,7 @@ message SaveDocumentResponse {
 message CopyDocumentRequest {
   string source_local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   string container_id = 2 [(tearleads.core.v1.require_well_formed) = true];
-  string runtime_peer_seed = 3 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
+  string runtime_peer_seed = 3 [(tearleads.core.v1.require_well_formed) = true, (tearleads.core.v1.zeroize) = true];
   optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
 }
 
@@ -447,10 +446,7 @@ message RestoreDocumentContentRequest {
     sint64 stop_index = 2;
     RestoreDocumentPayload content = 3;
   }
-  string runtime_peer_seed = 4 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
+  string runtime_peer_seed = 4 [(tearleads.core.v1.require_well_formed) = true, (tearleads.core.v1.zeroize) = true];
   optional string user_id = 5 [(tearleads.core.v1.require_well_formed) = true];
   optional string author_user_id = 6 [(tearleads.core.v1.require_well_formed) = true];
 }

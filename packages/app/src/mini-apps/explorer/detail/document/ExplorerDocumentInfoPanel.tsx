@@ -32,6 +32,7 @@ import { ExplorerDocumentInfoAttachmentsSection } from "./ExplorerDocumentInfoAt
 import { ExplorerDocumentInfoAttributionSections } from "./ExplorerDocumentInfoAttributionSections";
 import {
   ExplorerDocumentInfoAuthorizingContainersSection,
+  ExplorerDocumentInfoLinkHistorySection,
   ExplorerDocumentInfoLinksStatus,
 } from "./ExplorerDocumentInfoContainersSection";
 import { ExplorerDocumentInfoGeneralSection } from "./ExplorerDocumentInfoGeneralSections";
@@ -216,16 +217,26 @@ function ExplorerDocumentInfoTabPanel(params: {
             unlinkDocument={params.unlinkDocument}
           />
           {params.documentInfo ? (
-            <ExplorerDocumentInfoAuthorizingContainersSection
-              containersById={params.containersById}
-              documentInfo={params.documentInfo}
-              setSelectedId={params.setSelectedId}
-            />
+            <>
+              <ExplorerDocumentInfoAuthorizingContainersSection
+                containersById={params.containersById}
+                documentInfo={params.documentInfo}
+                setSelectedId={params.setSelectedId}
+              />
+              <ExplorerDocumentInfoLinkHistorySection
+                attributionUserLabelResolver={
+                  params.attributionUserLabelResolver
+                }
+                containersById={params.containersById}
+                documentInfo={params.documentInfo}
+              />
+            </>
           ) : null}
         </>
       ) : null}
       {params.activeTab === "blobs" && params.documentInfo ? (
         <ExplorerDocumentInfoAttachmentsSection
+          attributionUserLabelResolver={params.attributionUserLabelResolver}
           documentInfo={params.documentInfo}
           openBlobBrowserRoute={params.openBlobBrowserRoute}
         />
@@ -237,18 +248,31 @@ function ExplorerDocumentInfoTabPanel(params: {
   );
 }
 
+function collectAttributionProfileUserIds(
+  attribution: NonNullable<DocumentInfo["attribution"]>,
+): string[] {
+  const ids = new Set<string>(
+    attribution.contributors.map((contributor) => contributor.writerUserId),
+  );
+  for (const ev of attribution.linkEvents ?? []) {
+    ids.add(ev.signerUserId);
+  }
+  for (const ev of attribution.attachmentEvents ?? []) {
+    ids.add(ev.binderUserId);
+    if (ev.uploaderUserId) ids.add(ev.uploaderUserId);
+  }
+  return [...ids];
+}
+
 function useDocumentAttributionProfileHydration(
   documentInfo: DocumentInfo | null,
   requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester,
 ) {
   useEffect(() => {
-    const contributors = documentInfo?.attribution?.contributors;
-    if (!contributors || contributors.length === 0) {
-      return;
-    }
-    const contributorUserIds = contributors.map(
-      (contributor) => contributor.writerUserId,
-    );
+    const attribution = documentInfo?.attribution;
+    if (!attribution) return;
+    const contributorUserIds = collectAttributionProfileUserIds(attribution);
+    if (contributorUserIds.length === 0) return;
     requestAttributionProfileHydration({
       contributorUserIds,
       documentId: documentInfo.local.documentId ?? documentInfo.local.localId,

@@ -234,6 +234,8 @@ async function dispatchAsyncDownloadAndAttributionCommand(
         | "listDownloadHistory"
         | "clearDownloadHistory"
         | "listBlobInfo"
+        | "listBlobAttribution"
+        | "listContainerAttribution"
         | "listDocumentAttribution"
         | "inspectDocumentBlame"
         | "inspectFieldHistory"
@@ -263,6 +265,16 @@ async function dispatchAsyncDownloadAndAttributionCommand(
       return {
         kind: "blobInfoList",
         result: await engine.listBlobInfo(command.input),
+      };
+    case "listBlobAttribution":
+      return {
+        kind: "blobAttribution",
+        result: await engine.listBlobAttribution(command.params),
+      };
+    case "listContainerAttribution":
+      return {
+        kind: "containerAttribution",
+        result: await engine.listContainerAttribution(command.params),
       };
     case "listDocumentAttribution":
       return {
@@ -321,6 +333,8 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "listDownloadHistory":
     case "clearDownloadHistory":
     case "listBlobInfo":
+    case "listBlobAttribution":
+    case "listContainerAttribution":
     case "listDocumentAttribution":
     case "inspectDocumentBlame":
     case "inspectFieldHistory":
