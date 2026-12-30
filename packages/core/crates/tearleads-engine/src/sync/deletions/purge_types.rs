@@ -6,11 +6,19 @@
 //! size stays flat while preventing swapped IDs or unvalidated JSON paths from
 //! crossing purge verification seams.
 
+use std::fmt;
+
 use serde_json::Value;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::sync::deletions::purge::DocumentPurgeLocalMode;
-use crate::sync::mutations::author::GroupPrincipalPolicyRef;
+use crate::sync::deletions::purge_standing::{contradiction, identity_of};
+use crate::sync::mutations::author::{
+    GroupPrincipalPolicyRef, derive_container_manifest_from_state,
+};
 use crate::sync::runner::executor_authz::extract_verified_container_path_json;
 use crate::sync::{SyncError, WriterKeyMap, is_sha256_hex};
 
@@ -54,8 +62,10 @@ impl<'a> OrganizationId<'a> {
     }
 }
 
-/// Validated container-path JSON array (`[{ manifestHash, state, ... }]`)
-/// produced from a verified writer projection or checked container bundles.
+/// Verified container-path JSON array (`[{ manifestHash, state, ... }]`)
+/// produced either from a verified writer projection inside `tearleads-engine`
+/// or by verifying every entry's derived manifest hash against local
+/// `access_manifest_checkpoints`.
 ///
 /// The inner [`Value`] is private so callers cannot pass an arbitrary JSON
 /// value directly into [`crate::sync::purge::verify_and_commit_document_purge_proof`].
@@ -64,14 +74,62 @@ impl<'a> OrganizationId<'a> {
 pub struct VerifiedContainerPath(Value);
 
 impl VerifiedContainerPath {
-    /// Validates that `entries` is a non-empty JSON array of container-path
-    /// bundles (`manifestHash` as 64-char lowercase hex and `state` carrying
-    /// non-empty `containerId` and `organizationId` strings).
+    /// Verifies that `entries` is a non-empty JSON array of container bundles
+    /// belonging to `organization_id`, that every entry's `state` derives its
+    /// `manifestHash`, and that each container head matches the device's pinned
+    /// local `access_manifest_checkpoints` row.
     ///
     /// # Errors
-    /// Returns [`SyncError::Protocol`] if `entries` violates the container-path
-    /// bundle shape.
-    pub fn try_from_verified_entries(entries: Value) -> Result<Self, SyncError> {
+    /// Returns [`SyncError::Protocol`] on malformed JSON, [`SyncError::Keying`]
+    /// on hash or organization mismatch, [`SyncError::MissingPurgeProof`] if
+    /// any container on the path is not pinned at that manifest hash, or
+    /// [`SyncError::Repo`] on storage failure.
+    pub fn verify_against_checkpoints<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        organization_id: OrganizationId<'_>,
+        entries: Value,
+    ) -> Result<Self, SyncError> {
+        let items = entries
+            .as_array()
+            .filter(|items| !items.is_empty())
+            .ok_or_else(|| SyncError::protocol("invalid verified container path"))?;
+        for bundle in items {
+            let state = bundle
+                .get("state")
+                .ok_or_else(|| SyncError::protocol("invalid verified container path"))?;
+            let head = derive_container_manifest_from_state(state)?;
+            let claimed = bundle
+                .get("manifestHash")
+                .and_then(Value::as_str)
+                .ok_or_else(|| SyncError::protocol("invalid verified container path"))?;
+            if claimed != head.manifest_hash {
+                return Err(contradiction(
+                    KeyingVerificationCode::HashMismatch,
+                    "container path manifestHash disagrees with state",
+                ));
+            }
+            let (container_id, org_id, hash, epoch) = identity_of(bundle, "containerId")?;
+            if org_id != organization_id.as_str() {
+                return Err(contradiction(
+                    KeyingVerificationCode::ObjectMismatch,
+                    "container path belongs to another organization",
+                ));
+            }
+            let pin = get_access_manifest_checkpoint(storage, "container", org_id, container_id)?;
+            if pin.is_none_or(|p| p.manifest_hash != hash || p.epoch != epoch) {
+                return Err(SyncError::MissingPurgeProof);
+            }
+        }
+        Ok(Self(entries))
+    }
+
+    /// Extracts and validates the authorizing container path from an already
+    /// verified container or document writer projection.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if the projection omits or carries a malformed path.
+    pub(crate) fn from_verified_projection(projection: &Value) -> Result<Self, SyncError> {
+        let entries = extract_verified_container_path_json(projection)?;
         let valid = entries.as_array().is_some_and(|items| {
             !items.is_empty()
                 && items.iter().all(|entry| {
@@ -102,15 +160,6 @@ impl VerifiedContainerPath {
         Ok(Self(entries))
     }
 
-    /// Extracts and validates the authorizing container path from an already
-    /// verified container or document writer projection.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] if the projection omits or carries a malformed path.
-    pub(crate) fn from_verified_projection(projection: &Value) -> Result<Self, SyncError> {
-        Self::try_from_verified_entries(extract_verified_container_path_json(projection)?)
-    }
-
     /// Returns the underlying JSON array value for `tearleads-core` artifact calls.
     #[must_use]
     pub const fn as_value(&self) -> &Value {
@@ -125,7 +174,7 @@ impl VerifiedContainerPath {
 }
 
 /// Inputs for verifying and committing a terminal document purge proof.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct DocumentPurgeCommitContext<'a> {
     /// Expected target document ID.
     pub document_id: DocumentId<'a>,
@@ -143,6 +192,27 @@ pub struct DocumentPurgeCommitContext<'a> {
     pub app_kind: &'a str,
     /// Current RFC 3339 timestamp string for local checkpoint/failure updates.
     pub now_iso: &'a str,
+}
+
+impl fmt::Debug for DocumentPurgeCommitContext<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DocumentPurgeCommitContext")
+            .field("document_id", &self.document_id)
+            .field("organization_id", &self.organization_id)
+            .field("signer_public_key_len", &self.signer_public_key.len())
+            .field(
+                "authorizing_path_len",
+                &self.authorizing_path.as_slice().len(),
+            )
+            .field("has_principal_policies", &self.principal_policies.is_some())
+            .field(
+                "recreation_secret",
+                &self.recreation_secret.map(|_| "[REDACTED]"),
+            )
+            .field("app_kind", &self.app_kind)
+            .field("now_iso", &self.now_iso)
+            .finish()
+    }
 }
 
 /// Inputs for committing a parsed [`super::purge_claim::PurgeClaim`].
@@ -188,41 +258,108 @@ mod tests {
     use std::mem::size_of;
 
     use serde_json::{Value, json};
+    use tearleads_core::pqc::ml_dsa87_keygen;
 
-    use super::{DocumentId, OrganizationId, VerifiedContainerPath};
+    use super::{DocumentId, DocumentPurgeCommitContext, OrganizationId, VerifiedContainerPath};
+    use crate::sync::tests::sync_projections_verify_tests::build_signed_root_container_bundle;
+    use crate::sync::tests::sync_purge_tests::pin_head;
+    use crate::test_support::{TempTestDir, open_chacha_db};
 
     #[test]
-    fn wrappers_have_zero_size_overhead() {
+    fn wrappers_have_zero_size_overhead_and_redact_secret_debug() {
         assert_eq!(size_of::<DocumentId<'_>>(), size_of::<&str>());
         assert_eq!(size_of::<OrganizationId<'_>>(), size_of::<&str>());
         assert_eq!(size_of::<VerifiedContainerPath>(), size_of::<Value>());
         assert_eq!(DocumentId::new("doc-1").as_str(), "doc-1");
         assert_eq!(OrganizationId::new("org-1").as_str(), "org-1");
+
+        let path = VerifiedContainerPath::from_verified_projection(&json!({
+            "path": [{
+                "manifestHash": "a".repeat(64),
+                "state": { "containerId": "ctr-1", "organizationId": "org-1" },
+            }],
+        }))
+        .expect("projection path");
+        let secret = [0xde_u8, 0xad, 0xbe, 0xef];
+        let ctx = DocumentPurgeCommitContext {
+            document_id: DocumentId::new("doc-1"),
+            organization_id: OrganizationId::new("org-1"),
+            signer_public_key: &[1, 2, 3],
+            authorizing_path: &path,
+            principal_policies: None,
+            recreation_secret: Some(&secret),
+            app_kind: "notes",
+            now_iso: "2026-04-01T00:00:00Z",
+        };
+        let rendered = format!("{ctx:?}");
+        assert!(rendered.contains("[REDACTED]"));
+        assert!(!rendered.contains("222"));
+        assert!(!rendered.contains("173"));
     }
 
     #[test]
-    fn verified_container_path_validates_bundle_shape() {
-        let valid_hash = "a".repeat(64);
-        let valid = json!([{
-            "manifestHash": valid_hash,
-            "state": { "containerId": "ctr-1", "organizationId": "org-1" },
-        }]);
-        let path = VerifiedContainerPath::try_from_verified_entries(valid.clone())
-            .expect("valid path must succeed");
-        assert_eq!(path.as_value(), &valid);
-        assert_eq!(path.as_slice().len(), 1);
+    fn verified_container_path_verifies_checkpoints_and_rejects_unpinned_or_tampered() {
+        let dir = TempTestDir::new("purge-types");
+        let mut db = open_chacha_db(&dir, "purge.db", 0x33);
+        let (pk, sk) = ml_dsa87_keygen(&[0x42_u8; 32]).expect("keygen");
+        let ctr_bundle = build_signed_root_container_bundle(
+            "ctr-1",
+            "org-1",
+            &json!([{ "subjectType": "user", "subjectId": "u-admin", "accessLevel": "admin" }]),
+            "u-admin",
+            &pk,
+            &sk,
+        );
+        let ctr_hash = ctr_bundle["manifestHash"].as_str().expect("manifestHash");
+        let valid_entries = json!([{ "manifestHash": ctr_hash, "state": ctr_bundle["state"] }]);
 
+        // Unpinned container is refused before pinning.
+        assert!(
+            VerifiedContainerPath::verify_against_checkpoints(
+                &mut db,
+                OrganizationId::new("org-1"),
+                valid_entries.clone(),
+            )
+            .is_err()
+        );
+
+        pin_head(&mut db, "container", &ctr_bundle);
+
+        // Pinned path with matching derived hash and organization succeeds.
+        let verified = VerifiedContainerPath::verify_against_checkpoints(
+            &mut db,
+            OrganizationId::new("org-1"),
+            valid_entries.clone(),
+        )
+        .expect("pinned container path must succeed");
+        assert_eq!(verified.as_value(), &valid_entries);
+        assert_eq!(verified.as_slice().len(), 1);
+
+        // Wrong organization is refused.
+        assert!(
+            VerifiedContainerPath::verify_against_checkpoints(
+                &mut db,
+                OrganizationId::new("org-other"),
+                valid_entries,
+            )
+            .is_err()
+        );
+
+        // Tampered manifestHash, missing state, empty array, and non-array are refused.
         for invalid in [
             json!({ "path": [] }),
             json!([]),
             json!(["not-an-object"]),
-            json!([{ "manifestHash": "not-hex", "state": { "containerId": "c", "organizationId": "o" } }]),
-            json!([{ "manifestHash": valid_hash }]),
-            json!([{ "manifestHash": valid_hash, "state": { "containerId": "", "organizationId": "o" } }]),
-            json!([{ "manifestHash": valid_hash, "state": { "containerId": "c", "organizationId": "" } }]),
+            json!([{ "manifestHash": "b".repeat(64), "state": ctr_bundle["state"] }]),
+            json!([{ "manifestHash": ctr_hash }]),
         ] {
             assert!(
-                VerifiedContainerPath::try_from_verified_entries(invalid.clone()).is_err(),
+                VerifiedContainerPath::verify_against_checkpoints(
+                    &mut db,
+                    OrganizationId::new("org-1"),
+                    invalid.clone(),
+                )
+                .is_err(),
                 "expected refusal for {invalid}"
             );
         }

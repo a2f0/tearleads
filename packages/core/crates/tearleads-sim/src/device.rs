@@ -294,9 +294,7 @@ impl SimDevice {
         }
         let proof = fetch_document_purge_proof(&mut client, doc_id, None)?;
         let trust = &self.executor.trust;
-        let auth_path = VerifiedContainerPath::try_from_verified_entries(
-            trust.authorizing_container_path_json(),
-        )?;
+        let org_id = OrganizationId::new(&trust.organization_id);
         // A purge counts only for heads that the device has verified. It reads no
         // writer projections here, so it takes over those that it trusts anyway.
         let head = trust.doc_manifest_hashes.get(doc_id);
@@ -320,9 +318,14 @@ impl SimDevice {
             };
             let _ = advance_access_manifest_checkpoint(&mut self.db, &pin)?;
         }
+        let auth_path = VerifiedContainerPath::verify_against_checkpoints(
+            &mut self.db,
+            org_id,
+            trust.authorizing_container_path_json(),
+        )?;
         let commit_ctx = DocumentPurgeCommitContext {
             document_id: DocumentId::new(doc_id),
-            organization_id: OrganizationId::new(&self.executor.trust.organization_id),
+            organization_id: org_id,
             signer_public_key: admin_pk,
             authorizing_path: &auth_path,
             principal_policies: None,

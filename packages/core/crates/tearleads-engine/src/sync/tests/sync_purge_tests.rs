@@ -141,7 +141,9 @@ fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> Pur
     let doc_hash = doc_bundle["manifestHash"].as_str().unwrap();
     pin_head(db, "container", &ctr_bundle);
     pin_head(db, "document", &doc_bundle);
-    let auth_path = VerifiedContainerPath::try_from_verified_entries(
+    let auth_path = VerifiedContainerPath::verify_against_checkpoints(
+        db,
+        OrganizationId::new("org-p"),
         json!([{ "manifestHash": ctr_hash, "state": ctr_bundle["state"] }]),
     )
     .unwrap();
