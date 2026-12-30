@@ -16,6 +16,7 @@ final class StubEngineBackend: TearleadsEngineBackend {
     var installBlobKeyHook: ((UInt64) -> Void)?
     var cancelledHandles: [UInt64] = []
     private let lock = NSLock()
+    private let cancelCondition = NSCondition()
 
     func openMemory() throws -> UInt64 {
         lock.lock()
@@ -103,16 +104,29 @@ final class StubEngineBackend: TearleadsEngineBackend {
     }
 
     func cancelCount(for handle: UInt64) -> Int {
-        lock.lock()
-        defer { lock.unlock() }
+        cancelCondition.lock()
+        defer { cancelCondition.unlock() }
         return cancelledHandles.filter { $0 == handle }.count
+    }
+
+    func waitForCancelCount(for handle: UInt64, atLeast target: Int, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(max(0, timeout))
+        cancelCondition.lock()
+        defer { cancelCondition.unlock() }
+        while cancelledHandles.filter({ $0 == handle }).count < target {
+            if !cancelCondition.wait(until: deadline) {
+                return cancelledHandles.filter { $0 == handle }.count >= target
+            }
+        }
+        return true
     }
 
     @discardableResult
     func cancelBackgroundSync(handle: UInt64) -> Bool {
-        lock.lock()
+        cancelCondition.lock()
         cancelledHandles.append(handle)
-        lock.unlock()
+        cancelCondition.broadcast()
+        cancelCondition.unlock()
         return true
     }
 }
