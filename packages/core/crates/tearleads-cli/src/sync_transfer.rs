@@ -452,43 +452,31 @@ pub(crate) fn refresh_stale_seed_user<H: HttpPort + ?Sized, K: ClockPort + ?Size
             now_iso,
         )?;
     }
-    let root_id = account.root_id.clone();
-    let verified_root = account.sync.executor.verify_and_unwrap_container(
-        store.db_mut(),
-        client,
-        &crypto,
-        &mut account.sync.held_citations,
-        &root_id,
-        true,
-        now_iso,
-    )?;
-    let _ = account
-        .container_projections
-        .insert(root_id, verified_root.projection);
-    Ok(())
-}
-
-impl PersonalAccountContext {
-    pub(crate) fn require_online_seed_keys(
-        &self,
-    ) -> Result<(Value, zeroize::Zeroizing<Vec<u8>>), CliError> {
-        let root_projection = self
-            .container_projections
-            .get(&self.root_id)
-            .cloned()
-            .ok_or_else(|| {
-                CliError::Runtime("Missing verified personal root projection.".to_owned())
-            })?;
-        let epoch1 = self
-            .sync
-            .own_epoch1_encryption_secret_key
-            .clone()
-            .ok_or_else(|| {
-                CliError::Seed(tearleads_engine::seed::SeedError::InvalidSpec(
-                    "online seeding requires the enrolled epoch-1 ML-KEM-1024 user encryption secret key for Contacts"
-                        .to_owned(),
-                ))
-            })?;
-        Ok((root_projection, epoch1))
+    let mut refresh_ids: Vec<String> = account
+        .containers
+        .iter()
+        .filter(|c| {
+            c.id == account.root_id
+                || (c.system_slot.is_some() && account.container_projections.contains_key(&c.id))
+        })
+        .map(|c| c.id.clone())
+        .collect();
+    if !refresh_ids.iter().any(|id| id == &account.root_id) {
+        refresh_ids.push(account.root_id.clone());
     }
+    for cid in refresh_ids {
+        let verified = account.sync.executor.verify_and_unwrap_container(
+            store.db_mut(),
+            client,
+            &crypto,
+            &mut account.sync.held_citations,
+            &cid,
+            true,
+            now_iso,
+        )?;
+        let _ = account
+            .container_projections
+            .insert(cid, verified.projection);
+    }
+    Ok(())
 }

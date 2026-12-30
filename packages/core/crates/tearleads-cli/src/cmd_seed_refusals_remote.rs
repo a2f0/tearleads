@@ -116,6 +116,11 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
                 .get(&root_id)
                 .cloned()
                 .unwrap_or_else(|| root_projection.clone());
+            let current_trash_proj = account
+                .container_projections
+                .get(&trash_id)
+                .cloned()
+                .unwrap_or_else(|| trash_projection.clone());
             tracer.span("seed remote sync refusals", || {
                 let mut held_citations = std::mem::take(&mut account.sync.held_citations);
                 let trust_scope = account.sync.executor.trust_scope_for_org(Some(&org_id));
@@ -129,7 +134,7 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
                         organization_id: &org_id,
                         root_id: &root_id,
                         root_projection: current_root_proj,
-                        trash_projection: trash_projection.clone(),
+                        trash_projection: current_trash_proj,
                         signing_private_key: &derived.keys.signing_secret_key,
                         guide_text: None,
                         mutation_ctx: crate::online_sync_keys::mutation_context_for_scope(
@@ -146,7 +151,10 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
                 res
             })
         },
-        |(store, client, account), stale_uid, _| {
+        |(store, client, account), stale_uid, attempt| {
+            tracer.event(&format!(
+                "refreshing stale device state for user {stale_uid} during owner refusal seed (attempt {attempt})"
+            ));
             refresh_stale_seed_user(store, client, account, derived, stale_uid, false, now_iso)
         },
     )?;
@@ -372,15 +380,15 @@ where
         &collab_scope,
         ctx.now_iso,
     );
-    let mut roster_ctx = ctx.prepared_roster.as_context(
-        ctx.collab_org_id,
-        ctx.api_origin,
-        collab_account,
-        ctx.collab_derived,
-        load_roster_recipient_checkpoints(collab_store.db_mut(), ctx.collab_org_id)?,
-        ctx.now_iso,
-    );
     let step_res = (|| -> Result<(), CliError> {
+        let mut roster_ctx = ctx.prepared_roster.as_context(
+            ctx.collab_org_id,
+            ctx.api_origin,
+            collab_account,
+            ctx.collab_derived,
+            load_roster_recipient_checkpoints(collab_store.db_mut(), ctx.collab_org_id)?,
+            ctx.now_iso,
+        );
         let _ = ctx
             .tracer
             .span("admit owner to collaborator organization", || {

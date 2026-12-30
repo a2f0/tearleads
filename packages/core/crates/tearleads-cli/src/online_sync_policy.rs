@@ -432,3 +432,28 @@ pub(crate) fn retry_on_stale_user<Ctx, T>(
     }
     unreachable!("loop always returns on the final attempt")
 }
+
+impl crate::sync_transfer::PersonalAccountContext {
+    pub(crate) fn require_online_seed_keys(
+        &self,
+    ) -> Result<(Value, zeroize::Zeroizing<Vec<u8>>), CliError> {
+        let root_projection = self
+            .container_projections
+            .get(&self.root_id)
+            .cloned()
+            .ok_or_else(|| {
+                CliError::Runtime("Missing verified personal root projection.".to_owned())
+            })?;
+        let epoch1 = self
+            .sync
+            .own_epoch1_encryption_secret_key
+            .clone()
+            .ok_or_else(|| {
+                CliError::Seed(tearleads_engine::seed::SeedError::InvalidSpec(
+                    "online seeding requires the enrolled epoch-1 ML-KEM-1024 user encryption secret key for Contacts"
+                        .to_owned(),
+                ))
+            })?;
+        Ok((root_projection, epoch1))
+    }
+}

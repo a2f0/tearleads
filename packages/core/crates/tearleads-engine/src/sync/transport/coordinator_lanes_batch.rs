@@ -4,8 +4,8 @@
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::sync::lane::{
-    SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent, compare_lane_order,
-    transition_sync_lane_request, transition_sync_lane_run,
+    LaneOrderKey, SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent,
+    compare_lane_order, transition_sync_lane_request, transition_sync_lane_run,
 };
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::container::{
@@ -238,18 +238,18 @@ impl SyncLaneScheduler {
         }
         candidates.sort_by(|(left, ..), (right, ..)| {
             compare_lane_order(
-                (
-                    left.kind.phase(),
-                    left.priority,
-                    left.last_run_order,
-                    left.registration_index,
-                ),
-                (
-                    right.kind.phase(),
-                    right.priority,
-                    right.last_run_order,
-                    right.registration_index,
-                ),
+                LaneOrderKey {
+                    phase: left.kind.phase(),
+                    priority: left.priority,
+                    last_run_order: left.last_run_order,
+                    registration_index: left.registration_index,
+                },
+                LaneOrderKey {
+                    phase: right.kind.phase(),
+                    priority: right.priority,
+                    last_run_order: right.last_run_order,
+                    registration_index: right.registration_index,
+                },
             )
         });
         let mut seen = StringSet::new();
@@ -315,6 +315,23 @@ impl SyncLaneScheduler {
                 }
             })
             .collect()
+    }
+
+    /// Requests a container metadata sync with depth/root priority computed from `storage`.
+    pub fn request_prioritized_metadata_sync<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        container_id: String,
+        document_id: String,
+    ) {
+        let priority = metadata_sync_priority(storage, &container_id);
+        self.request_immediate(
+            SyncLaneKind::MetadataDocumentSync {
+                container_id,
+                document_id,
+            },
+            Some(priority),
+        );
     }
 
     /// Peeks up to `limit` distinct `document_id`s from runnable `DocumentSync`
