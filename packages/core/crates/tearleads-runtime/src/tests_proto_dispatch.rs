@@ -13,47 +13,12 @@ use tearleads_proto::engine::v1::{
     MigrateSchemaResponse, ReadBlobRequest, ReadBlobResponse, RecordBlobThumbnailRequest,
     RecordBlobThumbnailResponse, WriteBlobRequest, WriteBlobResponse,
 };
-use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::v1::{ErrorCode, RpcResponse, rpc_response};
 
-use crate::proto_dispatch::{
-    dispatch_engine_proto_owned_with_state, dispatch_engine_proto_with_state,
-};
+use crate::proto_dispatch::dispatch_engine_proto_with_state;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
-
-/// Calls the engine through Protobuf, as the app does.
-pub(crate) fn call_proto<
-    Req: tearleads_proto::Message,
-    Resp: tearleads_proto::Message + Default,
->(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    request: &Req,
-) -> Result<Resp, Box<dyn std::error::Error>> {
-    let resp = call_proto_raw(host, state, method, request)?;
-    match &resp.result {
-        Some(rpc_response::Result::Payload(bytes)) => Ok(Resp::decode(bytes.as_slice())?),
-        Some(rpc_response::Result::Error(err)) => {
-            Err(format!("unexpected RPC error ({}): {}", err.code, err.message).into())
-        }
-        None => Err("empty RPC response".into()),
-    }
-}
-
-fn call_proto_raw<Req: tearleads_proto::Message>(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    request: &Req,
-) -> Result<RpcResponse, Box<dyn std::error::Error>> {
-    let envelope = RpcRequest {
-        method: method.to_owned(),
-        payload: request.encode_to_vec(),
-    };
-    let bytes = dispatch_engine_proto_owned_with_state(host, state, envelope.encode_to_vec());
-    Ok(RpcResponse::decode(bytes.as_slice())?)
-}
+pub(crate) use crate::test_host::call_proto;
+use crate::test_host::{NativeCallbackHost, call_proto_raw};
 
 pub(crate) struct ProtoHarness {
     pub(crate) host: NativeCallbackHost,

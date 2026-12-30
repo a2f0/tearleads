@@ -471,14 +471,15 @@ if (tool.startsWith("run-")) {
   if (fault("fail-staging-deploy-api") && tier === "staging") process.exit(11);
   markTierState("api-deployed");
 } else if (tool === "bunx" && args.includes("secret")) {
-  output(
-    Object.entries({
-      "held-two-factor-key": "TWO_FACTOR_SECRET_KEY",
-      "held-transparency-signing-config":
-        "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
-      "held-transparency-active-log": "TRANSPARENCY_ACTIVE_LOG_ID",
-    }).flatMap(([k, name]) => (fault(k) ? [{ name }] : [])),
+  const sTier = args.includes("--env") ? args[args.indexOf("--env") + 1] : "";
+  const held = Object.entries({
+    "held-two-factor-key": "TWO_FACTOR_SECRET_KEY",
+    "held-transparency-signing-config": "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
+    "held-transparency-active-log": "TRANSPARENCY_ACTIVE_LOG_ID",
+  }).flatMap(([k, name]) =>
+    fault(k) || (sTier ? fault(`${sTier}-${k}`) : false) ? [{ name }] : [],
   );
+  output(held);
 } else if (tool === "jq" && args.includes(".[].name")) {
   for (const r of JSON.parse(readFileSync(0, "utf8") || "[]"))
     if (r?.name) console.log(r.name);

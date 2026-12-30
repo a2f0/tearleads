@@ -431,9 +431,6 @@
     "packages/core/crates/tearleads-engine/src/seed/runner_online_owner.rs": {
       "rustTooManyArguments": 5
     },
-    "packages/core/crates/tearleads-engine/src/seed/runner_online_purge.rs": {
-      "rustTooManyArguments": 1
-    },
     "packages/core/crates/tearleads-engine/src/seed/runner_online_steps.rs": {
       "rustTooManyArguments": 3
     },
@@ -502,18 +499,6 @@
     },
     "packages/core/crates/tearleads-engine/src/sync/crawl/signed_places.rs": {
       "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_claim.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_placement.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_settle.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_access.rs": {
       "rustTooManyArguments": 1

@@ -54,7 +54,7 @@ mod tests_storage_full;
 mod tests_workflows;
 
 #[cfg(test)]
-pub use commands::{dispatch_engine_command, dispatch_engine_command_with_state};
+pub use commands::dispatch_engine_command_with_state;
 pub use host_bridge::EngineHostCallbacks;
 pub use proto_dispatch::{
     ENGINE_METHOD_PREFIX, dispatch_engine_proto_owned_with_state, dispatch_engine_proto_with_state,

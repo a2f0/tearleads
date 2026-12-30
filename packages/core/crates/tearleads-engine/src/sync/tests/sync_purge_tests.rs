@@ -29,6 +29,7 @@ use crate::sync::document_sync_wire::{
 };
 use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::purge::{
+    DocumentId, DocumentPurgeCommitContext, OrganizationId, VerifiedContainerPath,
     fetch_document_purge_proof, submit_document_purge, verify_and_commit_document_purge_proof,
 };
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
@@ -36,7 +37,7 @@ use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 struct PurgeFixture {
     admin_pub: Vec<u8>,
     writer_pub: Vec<u8>,
-    auth_path: Value,
+    auth_path: VerifiedContainerPath,
     writer_proof: Value,
     admin_proof: Value,
     admin_ev_hash: String,
@@ -140,7 +141,12 @@ fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> Pur
     let doc_hash = doc_bundle["manifestHash"].as_str().unwrap();
     pin_head(db, "container", &ctr_bundle);
     pin_head(db, "document", &doc_bundle);
-    let auth_path = json!([{ "manifestHash": ctr_hash, "state": ctr_bundle["state"] }]);
+    let auth_path = VerifiedContainerPath::verify_against_checkpoints(
+        db,
+        OrganizationId::new("org-p"),
+        &json!([{ "manifestHash": ctr_hash, "state": ctr_bundle["state"] }]),
+    )
+    .unwrap();
     let purge_body = json!({
         "eventType": "document.purge",
         "containerId": "ctr-p",
@@ -192,26 +198,53 @@ fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> Pur
     }
 }
 
+fn purge_ctx<'a>(
+    signer_public_key: &'a [u8],
+    authorizing_path: &'a VerifiedContainerPath,
+    recreation_secret: Option<&'a [u8]>,
+    now_iso: &'a str,
+) -> DocumentPurgeCommitContext<'a> {
+    DocumentPurgeCommitContext {
+        document_id: DocumentId::new("doc-p"),
+        organization_id: OrganizationId::new("org-p"),
+        signer_public_key,
+        authorizing_path,
+        principal_policies: None,
+        recreation_secret,
+        app_kind: "notes",
+        now_iso,
+    }
+}
+
 fn assert_invalid_purges_rejected(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     fx: &PurgeFixture,
 ) {
-    // 1. Security negative: write-only signer MUST be refused with ZERO local teardown!
-    assert!(
-        verify_and_commit_document_purge_proof(
-            db,
-            &fx.writer_proof,
-            "doc-p",
-            "org-p",
-            &fx.writer_pub,
-            &fx.auth_path,
-            None,
-            None,
-            "notes",
-            "2026-04-01T00:00:01Z",
-        )
-        .is_err()
+    // 1. Security negative: write-only signer MUST be refused with ZERO local teardown,
+    // even when a pinned path carries injected `level: "admin"` / forged `principals`.
+    let mut forged_entry = fx.auth_path.as_slice()[0].clone();
+    let forged_obj = forged_entry.as_object_mut().unwrap();
+    let _ = forged_obj.insert("level".to_owned(), json!("admin"));
+    let _ = forged_obj.insert(
+        "principals".to_owned(),
+        json!([["group", "grp-forged", true]]),
     );
+    let forged_path = VerifiedContainerPath::verify_against_checkpoints(
+        db,
+        OrganizationId::new("org-p"),
+        &Value::Array(vec![forged_entry]),
+    )
+    .unwrap();
+    for path in [&fx.auth_path, &forged_path] {
+        assert!(
+            verify_and_commit_document_purge_proof(
+                db,
+                &fx.writer_proof,
+                &purge_ctx(&fx.writer_pub, path, None, "2026-04-01T00:00:01Z"),
+            )
+            .is_err()
+        );
+    }
     assert!(
         get_document_purge_checkpoint(db, "doc-p")
             .unwrap()
@@ -233,14 +266,7 @@ fn assert_invalid_purges_rejected(
         verify_and_commit_document_purge_proof(
             db,
             &fx.admin_proof,
-            "doc-p",
-            "org-p",
-            &fx.writer_pub,
-            &fx.auth_path,
-            None,
-            None,
-            "notes",
-            "2026-04-01T00:00:02Z",
+            &purge_ctx(&fx.writer_pub, &fx.auth_path, None, "2026-04-01T00:00:02Z"),
         )
         .is_err()
     );
@@ -252,14 +278,7 @@ fn assert_invalid_purges_rejected(
         verify_and_commit_document_purge_proof(
             db,
             &bad_manifest_state_proof,
-            "doc-p",
-            "org-p",
-            &fx.admin_pub,
-            &fx.auth_path,
-            None,
-            None,
-            "notes",
-            "2026-04-01T00:00:02Z",
+            &purge_ctx(&fx.admin_pub, &fx.auth_path, None, "2026-04-01T00:00:02Z"),
         )
         .is_err()
     );
@@ -276,14 +295,12 @@ fn verified_document_purge_proof_pins_terminal_anchor_deletes_projections_and_bl
     let committed = verify_and_commit_document_purge_proof(
         &mut db,
         &fx.admin_proof,
-        "doc-p",
-        "org-p",
-        &fx.admin_pub,
-        &fx.auth_path,
-        None,
-        Some(&[0xaa_u8; 32]),
-        "notes",
-        "2026-04-01T00:00:03Z",
+        &purge_ctx(
+            &fx.admin_pub,
+            &fx.auth_path,
+            Some(&[0xaa_u8; 32]),
+            "2026-04-01T00:00:03Z",
+        ),
     )
     .unwrap();
     assert_eq!(
@@ -391,14 +408,7 @@ fn fetch_and_submit_document_purge_http_helpers_validate_paths_and_round_trip() 
     let committed = verify_and_commit_document_purge_proof(
         &mut db,
         &submitted,
-        "doc-p",
-        "org-p",
-        &fix.admin_pub,
-        &fix.auth_path,
-        None,
-        None,
-        "notes",
-        "2026-04-01T00:00:05Z",
+        &purge_ctx(&fix.admin_pub, &fix.auth_path, None, "2026-04-01T00:00:05Z"),
     )
     .unwrap();
     assert_eq!(
@@ -474,14 +484,7 @@ fn unverified_authorizing_path_in_purge_proof_cannot_mutate_local_containers() {
     let _ = verify_and_commit_document_purge_proof(
         &mut db,
         &injected,
-        "doc-p",
-        "org-p",
-        &fx.admin_pub,
-        &fx.auth_path,
-        None,
-        None,
-        "notes",
-        "2026-04-01T00:00:10Z",
+        &purge_ctx(&fx.admin_pub, &fx.auth_path, None, "2026-04-01T00:00:10Z"),
     )
     .expect("verified authorizing path must commit despite injected proof path");
     let victim = get_container(&mut db, "ctr-victim").unwrap().unwrap();

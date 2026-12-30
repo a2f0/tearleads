@@ -8,10 +8,21 @@ use tearleads_client::repos::device_enrollments::{
 };
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::blobs::BlobError;
+use tearleads_proto::Message as _;
+use tearleads_proto::engine::v1::{
+    DocumentAttachmentInput, ExplorerSliceParams, GetSliceSnapshotRequest,
+    GetSliceSnapshotResponse, ListSliceRevisionsRequest, ListSliceRevisionsResponse,
+    MigrateSchemaRequest, MigrateSchemaResponse, SaveDocumentRequest, SaveDocumentResponse,
+    SyncInitRequest, SyncInitResponse, SyncLoginWsTicket, SyncSetSessionRequest,
+    SyncSetSessionResponse, UpsertContainerRequest, UpsertContainerResponse,
+    get_slice_snapshot_request, get_slice_snapshot_response,
+};
+use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::commands::{dispatch_engine_command, dispatch_engine_command_with_state};
+use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::EngineHostCallbacks;
+use crate::proto_dispatch::dispatch_engine_proto_owned_with_state;
 use crate::session_state::WasmEngineState;
 
 pub(crate) struct NativeCallbackHost {
@@ -136,11 +147,128 @@ impl EngineHostCallbacks for NativeCallbackHost {
     }
 }
 
-pub(crate) fn call_cmd_raw(host: &NativeCallbackHost, method: &str, params: &Value) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params }))
-        .unwrap_or_else(|_| b"{}".to_vec());
-    let resp_bytes = dispatch_engine_command(host, &req);
-    serde_json::from_slice(&resp_bytes).unwrap_or(Value::Null)
+/// Calls the engine through binary Protobuf RPC, returning the raw `RpcResponse`.
+pub(crate) fn call_proto_raw<Req: tearleads_proto::Message>(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    method: &str,
+    request: &Req,
+) -> Result<RpcResponse, Box<dyn std::error::Error>> {
+    let envelope = RpcRequest {
+        method: method.to_owned(),
+        payload: request.encode_to_vec(),
+    };
+    let bytes = dispatch_engine_proto_owned_with_state(host, state, envelope.encode_to_vec());
+    Ok(RpcResponse::decode(bytes.as_slice())?)
+}
+
+/// Calls the engine through binary Protobuf RPC, as production hosts do.
+pub(crate) fn call_proto<
+    Req: tearleads_proto::Message,
+    Resp: tearleads_proto::Message + Default,
+>(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    method: &str,
+    request: &Req,
+) -> Result<Resp, Box<dyn std::error::Error>> {
+    let resp = call_proto_raw(host, state, method, request)?;
+    match &resp.result {
+        Some(rpc_response::Result::Payload(bytes)) => Ok(Resp::decode(bytes.as_slice())?),
+        Some(rpc_response::Result::Error(err)) => {
+            Err(format!("unexpected RPC error ({}): {}", err.code, err.message).into())
+        }
+        None => Err("empty RPC response".into()),
+    }
+}
+
+/// Saves a note document via `EngineDocumentService/SaveDocument`.
+pub(crate) fn save_doc_proto_req(
+    local_id: &str,
+    runtime_peer_seed: &str,
+    container_id: Option<&str>,
+    organization_id: Option<&str>,
+    document_kind: Option<&str>,
+    text: Option<&str>,
+) -> SaveDocumentRequest {
+    let mut req = SaveDocumentRequest::default();
+    local_id.clone_into(&mut req.local_id);
+    runtime_peer_seed.clone_into(&mut req.runtime_peer_seed);
+    req.container_id = container_id.map(str::to_owned);
+    req.organization_id = organization_id.map(str::to_owned);
+    req.document_kind = document_kind.map(str::to_owned);
+    req.text = text.map(str::to_owned);
+    req
+}
+
+/// Builds a `DocumentAttachmentInput` for Protobuf `SaveDocument` tests.
+pub(crate) fn attachment_input_proto(
+    slot_id: &str,
+    storage_key: Option<&str>,
+    blob_id: Option<&str>,
+    name: &str,
+    mime_type: Option<&str>,
+    byte_length: u64,
+    content_sha256: &str,
+) -> DocumentAttachmentInput {
+    DocumentAttachmentInput {
+        slot_id: slot_id.to_owned(),
+        storage_key: storage_key.map(str::to_owned),
+        blob_id: blob_id.map(str::to_owned),
+        name: name.to_owned(),
+        mime_type: mime_type.map(str::to_owned),
+        byte_length,
+        content_sha256: content_sha256.to_owned(),
+    }
+}
+
+/// Inputs for [`upsert_and_save_note_proto`].
+pub(crate) struct SeedFolderNote<'a> {
+    pub(crate) container_id: &'a str,
+    pub(crate) display_name: &'a str,
+    pub(crate) local_id: &'a str,
+    pub(crate) document_id: &'a str,
+    pub(crate) runtime_peer_seed: &'a str,
+    pub(crate) text: &'a str,
+}
+
+/// Upserts a writable root-lane folder and saves a synced note inside it via Protobuf.
+pub(crate) fn upsert_and_save_note_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    spec: &SeedFolderNote<'_>,
+    attachments: Vec<DocumentAttachmentInput>,
+) -> Result<SaveDocumentResponse, Box<dyn std::error::Error>> {
+    let _: UpsertContainerResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/UpsertContainer",
+        &UpsertContainerRequest {
+            id: spec.container_id.to_owned(),
+            organization_id: "org-1".to_owned(),
+            display_name: Some(spec.display_name.to_owned()),
+            effective_access_level: Some("write".to_owned()),
+            root_lane_member: Some(true),
+            ..UpsertContainerRequest::default()
+        },
+    )?;
+    let mut req = save_doc_proto_req(
+        spec.local_id,
+        spec.runtime_peer_seed,
+        Some(spec.container_id),
+        Some("org-1"),
+        Some("note"),
+        Some(spec.text),
+    );
+    req.document_id = Some(spec.document_id.to_owned());
+    req.effective_access_level = Some("write".to_owned());
+    req.attachments = attachments;
+    call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
+        &req,
+    )
 }
 
 pub(crate) fn call_state_raw<H: EngineHostCallbacks>(
@@ -196,7 +324,13 @@ pub(crate) fn call_state_result<H: EngineHostCallbacks>(
 pub(crate) fn setup_migrated_host() -> (NativeCallbackHost, WasmEngineState) {
     let host = NativeCallbackHost::open_memory().expect("open in-memory test host");
     let mut state = WasmEngineState::new();
-    let _ = call_state_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let _: MigrateSchemaResponse = call_proto(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
+        &MigrateSchemaRequest {},
+    )
+    .expect("migrateSchema proto RPC");
     (host, state)
 }
 
@@ -207,24 +341,35 @@ pub(crate) fn init_sync_session<H: EngineHostCallbacks>(
     device_id: &str,
     token: Option<&str>,
 ) {
-    let _ = call_state_ok(
+    let _: SyncInitResponse = call_proto(
         host,
         state,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": user_id, "deviceId": device_id }),
-    );
+        "tearleads.engine.v1.EngineSyncService/SyncInit",
+        &SyncInitRequest {
+            api_origin: "https://api.example".to_owned(),
+            app_kind: None,
+            user_id: user_id.to_owned(),
+            device_id: device_id.to_owned(),
+            transparency_trust_manifest_json: None,
+        },
+    )
+    .expect("syncInit proto RPC");
     if let Some(tok) = token {
-        let _ = call_state_ok(
+        let _: SyncSetSessionResponse = call_proto(
             host,
             state,
-            "syncSetSession",
-            &json!({
-                "userId": user_id,
-                "token": tok,
-                "issuedAtMs": 1_775_044_800_000_u64,
-                "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
-            }),
-        );
+            "tearleads.engine.v1.EngineSyncService/SyncSetSession",
+            &SyncSetSessionRequest {
+                user_id: user_id.to_owned(),
+                token: tok.to_owned(),
+                issued_at_ms: 1_775_044_800_000_u64,
+                login_ws_ticket: Some(SyncLoginWsTicket {
+                    ticket: "ws-1".to_owned(),
+                    issued_at_ms: 1_775_044_800_000_u64,
+                }),
+            },
+        )
+        .expect("syncSetSession proto RPC");
     }
 }
 
@@ -296,13 +441,17 @@ pub(crate) fn slice_rev(
     state: &mut WasmEngineState,
     slice: &str,
 ) -> u64 {
-    let res = call_state_ok_result(host, state, "listSliceRevisions", &json!({}));
-    res["revisions"]
-        .as_array()
-        .expect("revisions array")
+    let res: ListSliceRevisionsResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineSliceService/ListSliceRevisions",
+        &ListSliceRevisionsRequest {},
+    )
+    .expect("listSliceRevisions proto RPC");
+    res.revisions
         .iter()
-        .find(|entry| entry["slice"].as_str() == Some(slice))
-        .and_then(|entry| entry["revision"].as_u64())
+        .find(|entry| entry.slice == slice)
+        .map(|entry| entry.revision)
         .expect("slice revision u64")
 }
 
@@ -312,26 +461,32 @@ pub(crate) fn explorer_folder_hits(
     state: &mut WasmEngineState,
     query: &str,
 ) -> Value {
-    let input = json!({ "slice": "explorer", "params": { "searchQuery": query } });
-    let snapshot = call_state_ok(host, state, "getSliceSnapshot", &input);
-    snapshot["result"]["state"]["searchContainerIds"].clone()
-}
-
-pub(crate) fn call_cmd(
-    host: &NativeCallbackHost,
-    method: &str,
-    params: &Value,
-) -> Result<Value, String> {
-    let resp = call_cmd_raw(host, method, params);
-    if resp.get("ok").and_then(Value::as_bool) == Some(true) {
-        Ok(resp.get("result").cloned().unwrap_or(Value::Null))
-    } else {
-        Err(resp
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("command failed")
-            .to_owned())
-    }
+    let snapshot: GetSliceSnapshotResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot",
+        &GetSliceSnapshotRequest {
+            params: Some(get_slice_snapshot_request::Params::Explorer(
+                ExplorerSliceParams {
+                    organization_id: None,
+                    container_id: None,
+                    search_query: Some(query.to_owned()),
+                    limit: None,
+                },
+            )),
+        },
+    )
+    .expect("getSliceSnapshot explorer proto RPC");
+    let Some(get_slice_snapshot_response::State::Explorer(explorer)) = snapshot.state else {
+        panic!("expected explorer slice state");
+    };
+    Value::Array(
+        explorer
+            .search_container_ids
+            .into_iter()
+            .map(Value::String)
+            .collect(),
+    )
 }
 
 /// A host that can fail the statements matching a needle, records every

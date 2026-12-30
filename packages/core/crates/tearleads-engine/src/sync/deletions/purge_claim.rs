@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::sync::deletions::purge::{
@@ -16,13 +16,14 @@ use crate::sync::deletions::purge_path::{
 use crate::sync::deletions::purge_standing::{
     PurgeGrounds, PurgeStanding, compare_with_verified, contradiction, refused_as_contradiction,
 };
+use crate::sync::deletions::purge_types::{
+    DocumentPurgeCommitContext, FetchPurgeClaimContext, OrganizationId, PurgeClaimCommitContext,
+    VerifiedContainerPath,
+};
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
-use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::projection_verify_doc_changes::verify_purge_history;
-use crate::sync::runner::executor_authz::{
-    build_optional_policies, extract_verified_container_path_json,
-};
+use crate::sync::runner::executor_authz::build_optional_policies;
 use crate::sync::runner::executor_peer_collect::collect_missing_projection_signer_users;
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::{SyncError, WriterKeyMap};
@@ -127,20 +128,14 @@ impl PurgeClaim {
     /// Returns [`SyncError::MissingPurgeProof`] if the proof does not follow from what
     /// this device has verified, or another [`SyncError`] if it does not hold or
     /// storage fails.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::sync) fn commit<S: StoragePort + ?Sized>(
         self,
         storage: &mut S,
-        signers: &WriterKeyMap,
-        groups: &StringMap<GroupPrincipalPolicyRef>,
-        document_id: &str,
-        app_kind: &str,
-        now_iso: &str,
-        local_mode: DocumentPurgeLocalMode,
+        ctx: &PurgeClaimCommitContext<'_>,
         flush_dirty_session: Option<&mut DirtyPurgeFlush<'_, S>>,
     ) -> Result<CommittedDocumentPurge, SyncError> {
         let signer_pk = self
-            .signer_key(signers)
+            .signer_key(ctx.signers)
             .ok_or(SyncError::MissingPurgeProof)?;
         let is_new = self.head != PurgeStanding::VerifiedHead || self.path.has_news();
         if self.needs_history() {
@@ -152,35 +147,48 @@ impl PurgeClaim {
                 .current_path
                 .as_ref()
                 .map_or_else(Vec::new, projection_folder_history);
-            verify_purge_history(&self.evidence, since, &extra_history, signers, groups)?;
+            verify_purge_history(
+                &self.evidence,
+                since,
+                &extra_history,
+                ctx.signers,
+                ctx.groups,
+            )?;
         }
         if let Some(current) = &self.current_path {
             self.path.check_older_ancestry(current)?;
             let signer = &self.signer_user_id;
-            if !self.path.still_allows(path_of(current), signer, groups)? {
+            if !self
+                .path
+                .still_allows(path_of(current), signer, ctx.groups)?
+            {
                 return Err(SyncError::MissingPurgeProof);
             }
         }
-        let named =
-            extract_verified_container_path_json(&crate::json_obj! { "path": self.path.named })?;
-        let policies = build_optional_policies(groups);
+        let named = VerifiedContainerPath::from_verified_projection(
+            &crate::json_obj! { "path": self.path.named },
+        )?;
+        let policies = build_optional_policies(ctx.groups);
         let grounds = PurgeGrounds {
             head: is_new.then_some(self.head),
             history: is_new.then_some(self.evidence),
             current_path: self.current_path,
         };
+        let commit_ctx = DocumentPurgeCommitContext {
+            document_id: ctx.document_id,
+            organization_id: OrganizationId::new(&self.organization_id),
+            signer_public_key: signer_pk,
+            authorizing_path: &named,
+            principal_policies: policies.as_ref(),
+            recreation_secret: None,
+            app_kind: ctx.app_kind,
+            now_iso: ctx.now_iso,
+        };
         verify_and_commit_document_purge_proof_with_mode(
             storage,
             &self.proof,
-            document_id,
-            &self.organization_id,
-            signer_pk,
-            &named,
-            policies.as_ref(),
-            None,
-            app_kind,
-            now_iso,
-            local_mode,
+            &commit_ctx,
+            ctx.local_mode,
             &grounds,
             flush_dirty_session,
         )
@@ -189,52 +197,42 @@ impl PurgeClaim {
 
 /// Fetches the proof that a document was deleted, and commits it if it follows from
 /// what this device has verified. For a caller who has loaded the people and the
-/// groups, and read the document's folder just now: `folder` is its projection.
+/// groups, and read the document's folder just now: `ctx.folder` is its projection.
 ///
 /// # Errors
 /// As [`PurgeClaim::commit`], or [`SyncError`] if the request fails.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn fetch_and_commit_claim<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    signers: &WriterKeyMap,
-    groups: &StringMap<GroupPrincipalPolicyRef>,
-    document_id: &str,
-    organization_id: &str,
-    folder: &Value,
-    verified_head: Option<&str>,
-    app_kind: &str,
-    now_iso: &str,
+    ctx: &FetchPurgeClaimContext<'_>,
 ) -> Result<CommittedDocumentPurge, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let proof = fetch_document_purge_proof(storage, client, document_id, verified_head)?;
-    let mut claim =
-        PurgeClaim::read(storage, proof, document_id).map_err(refused_as_contradiction)?;
-    if claim.organization_id != organization_id {
+    let doc_id = ctx.document_id.as_str();
+    let proof = fetch_document_purge_proof(storage, client, doc_id, ctx.verified_head)?;
+    let mut claim = PurgeClaim::read(storage, proof, doc_id).map_err(refused_as_contradiction)?;
+    if claim.organization_id != ctx.organization_id.as_str() {
         return Err(contradiction(
             KeyingVerificationCode::ObjectMismatch,
             "document purge proof belongs to another organization",
         ));
     }
     if let Some(later) = claim.path.later_folder() {
-        claim.current_path = Some(current_folder_for(folder, later));
+        claim.current_path = Some(current_folder_for(ctx.folder, later));
     }
-    let mode = DocumentPurgeLocalMode::MarkRemotelyPurgedDeleteProjections;
+    let commit_ctx = PurgeClaimCommitContext {
+        signers: ctx.signers,
+        groups: ctx.groups,
+        document_id: ctx.document_id,
+        app_kind: ctx.app_kind,
+        now_iso: ctx.now_iso,
+        local_mode: DocumentPurgeLocalMode::MarkRemotelyPurgedDeleteProjections,
+    };
     claim
-        .commit(
-            storage,
-            signers,
-            groups,
-            document_id,
-            app_kind,
-            now_iso,
-            mode,
-            None,
-        )
+        .commit(storage, &commit_ctx, None)
         .map_err(refused_as_contradiction)
 }
 

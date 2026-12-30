@@ -1,7 +1,6 @@
 //! End-to-end Rust tests for stateful `EngineBackupService` binary Protobuf
 //! RPCs (`.tbu` v19 export/inspect/restore and chunked streaming without base64).
 
-use serde_json::json;
 use tearleads_proto::engine::v1::{
     AbortBackupSessionRequest, AbortBackupSessionResponse, AppendBackupRestoreChunkRequest,
     AppendBackupRestoreChunkResponse, BeginBackupExportRequest, BeginBackupExportResponse,
@@ -9,13 +8,15 @@ use tearleads_proto::engine::v1::{
     ExportBackupResponse, FinishBackupExportRequest, FinishBackupExportResponse,
     FinishBackupRestoreRequest, FinishBackupRestoreResponse, InspectBackupRequest,
     InspectBackupResponse, InstallBlobKeyRequest, InstallBlobKeyResponse,
-    ReadBackupExportChunkRequest, ReadBackupExportChunkResponse, ReadBlobRequest, ReadBlobResponse,
-    RestoreBackupRequest, RestoreBackupResponse, WriteBlobRequest, WriteBlobResponse,
+    OpenDocumentSessionRequest, OpenDocumentSessionResponse, ReadBackupExportChunkRequest,
+    ReadBackupExportChunkResponse, ReadBlobRequest, ReadBlobResponse, RestoreBackupRequest,
+    RestoreBackupResponse, SaveDocumentResponse, UpsertContainerRequest, UpsertContainerResponse,
+    WriteBlobRequest, WriteBlobResponse,
 };
 use tearleads_proto::v1::ErrorCode;
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::test_host::call_state_ok;
+use crate::test_host::{attachment_input_proto, save_doc_proto_req};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 const INSTALL_KEY: &str = "tearleads.engine.v1.EngineSystemService/InstallBlobKey";
@@ -45,10 +46,6 @@ fn install_backup_key(h: &mut ProtoHarness) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-fn call_json_ok(h: &mut ProtoHarness, method: &str, params: &serde_json::Value) {
-    let _ = call_state_ok(&h.host, &mut h.state, method, params);
-}
-
 fn seed_backup_source() -> Result<ProtoHarness, Box<dyn std::error::Error>> {
     let mut h = ProtoHarness::open_migrated()?;
     install_backup_key(&mut h)?;
@@ -62,46 +59,54 @@ fn seed_backup_source() -> Result<ProtoHarness, Box<dyn std::error::Error>> {
         },
     )?;
     let sha = tearleads_engine::sync::hex_lower(&tearleads_core::hash::sha256_bytes(&payload));
-    call_json_ok(
-        &mut h,
-        "upsertContainer",
-        &json!({ "id": "ctr-bk", "organizationId": "org-bk", "displayName": "Backups" }),
+    let _: UpsertContainerResponse = h.call(
+        "tearleads.engine.v1.EngineContainerService/UpsertContainer",
+        &UpsertContainerRequest {
+            id: "ctr-bk".to_owned(),
+            organization_id: "org-bk".to_owned(),
+            display_name: Some("Backups".to_owned()),
+            ..UpsertContainerRequest::default()
+        },
+    )?;
+    let mut save_req = save_doc_proto_req(
+        "doc-bk",
+        "proto-bk-seed",
+        Some("ctr-bk"),
+        None,
+        None,
+        Some(&"protobuf binary backup body ".repeat(80)),
     );
-    call_json_ok(
-        &mut h,
-        "saveDocument",
-        &json!({
-            "localId": "doc-bk",
-            "containerId": "ctr-bk",
-            "runtimePeerSeed": "proto-bk-seed",
-            "text": "protobuf binary backup body ".repeat(80),
-            "attachments": [{
-                "byteLength": payload.len(),
-                "contentSha256": sha,
-                "blobId": "blob-bk",
-                "mimeType": "application/octet-stream",
-                "name": "file.bin",
-                "slotId": "slot-1",
-                "storageKey": "attachments/doc-bk/bin",
-            }],
-        }),
-    );
+    save_req.attachments = vec![attachment_input_proto(
+        "slot-1",
+        Some("attachments/doc-bk/bin"),
+        Some("blob-bk"),
+        "file.bin",
+        Some("application/octet-stream"),
+        u64::try_from(payload.len())?,
+        &sha,
+    )];
+    let _: SaveDocumentResponse = h.call(
+        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
+        &save_req,
+    )?;
     Ok(h)
 }
 
 fn seed_restore_target_with_session() -> Result<ProtoHarness, Box<dyn std::error::Error>> {
     let mut dst = ProtoHarness::open_migrated()?;
     install_backup_key(&mut dst)?;
-    call_json_ok(
-        &mut dst,
-        "saveDocument",
-        &json!({ "localId": "stale-doc", "containerId": "ctr-old", "runtimePeerSeed": "s", "text": "old" }),
-    );
-    call_json_ok(
-        &mut dst,
-        "openDocumentSession",
-        &json!({ "localId": "stale-doc", "runtimePeerSeed": "s" }),
-    );
+    let save_req = save_doc_proto_req("stale-doc", "s", Some("ctr-old"), None, None, Some("old"));
+    let _: SaveDocumentResponse = dst.call(
+        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
+        &save_req,
+    )?;
+    let mut open_req = OpenDocumentSessionRequest::default();
+    open_req.local_id = "stale-doc".to_owned();
+    open_req.runtime_peer_seed = "s".to_owned();
+    let _: OpenDocumentSessionResponse = dst.call(
+        "tearleads.engine.v1.EngineDocumentSessionService/OpenDocumentSession",
+        &open_req,
+    )?;
     assert!(!dst.state.editing_sessions.is_empty());
     Ok(dst)
 }

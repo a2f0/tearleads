@@ -12,7 +12,8 @@ use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::fetch_and_verify_document_projection;
 use super::super::http::SyncHttpClient;
 use super::super::purge_placement::{
-    DocumentPurgeOutcome, ExpectedPurgePlacement, PlacementLinks, settle_document_reported_gone,
+    DocumentPurgeOutcome, ExpectedPurgePlacement, PlacementLinks, PurgeFolderCheck,
+    PurgeGoneDocument, settle_document_reported_gone,
 };
 use super::super::purge_run::{PurgeRun, ShownDocument};
 pub use super::delete_container_local::{
@@ -27,6 +28,7 @@ use super::purge_limits::has_room;
 use super::wire_types::{
     is_already_purged_or_missing_doc_error, is_impossible_unlink_error, keeps_one_item,
 };
+use crate::sync::deletions::purge_types::DocumentId;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
 use crate::sync::runner::executor_doc_purge::{
@@ -273,9 +275,11 @@ where
                 crypto,
                 rng,
                 held,
-                local_id,
-                document_id,
-                now_iso,
+                PurgeGoneDocument {
+                    local_id,
+                    document_id: DocumentId::new(document_id),
+                    now_iso,
+                },
             )
             .map(|is_proven| {
                 if is_proven {
@@ -318,9 +322,17 @@ where
         *known
     } else {
         let was_sent = run.was_sent_at(storage, client.requests_sent(), &folder)?;
-        let holds = shown
-            .expected
-            .holds_folder(exec, storage, client, held, &folder, was_sent, now_iso);
+        let holds = shown.expected.holds_folder(
+            exec,
+            storage,
+            client,
+            held,
+            PurgeFolderCheck {
+                folder_id: &folder,
+                was_sent,
+                now_iso,
+            },
+        );
         let known = false_if_out_of_reach(holds)?;
         let _ = signed_places.insert(folder.clone(), known);
         known
