@@ -444,10 +444,6 @@ impl VerifiedReadStep for PolicyHistoryReadStep {
         }
     }
 
-    fn manages_own_savepoint(&self) -> bool {
-        self.transparency_manifest.is_some()
-    }
-
     fn step_with_tape<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,

@@ -456,19 +456,12 @@ impl WasmSyncRuntime {
                 err,
                 &run.now_iso,
             );
-        } else if let Some(code) = match err {
-            SyncError::Crypto(_) => Some("crypto_verification_failed"),
-            SyncError::TransparencyProofRefused(refusal) => Some(match refusal.kind {
-                tearleads_core::keying::KeyingRefusalKind::Verification(code) => code.as_str(),
-                _ => "invalid_shape",
-            }),
-            _ => None,
-        } {
+        } else if matches!(err, SyncError::Crypto(_)) {
             let _ = append_security_incident(
                 storage,
                 &SecurityIncidentWrite {
                     trust_domain: Some(api_origin.clone()),
-                    code: code.to_owned(),
+                    code: "crypto_verification_failed".to_owned(),
                     operation: run.check.operation().to_owned(),
                     object_kind: "principal".to_owned(),
                     object_id: Some(object_id.to_owned()),

@@ -40,8 +40,10 @@ pub const KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER: &str = "X-Tearleads-Known-Check
 
 /// Maximum automatic recapture-and-retry attempts when a concurrent local
 /// request advances a durable transparency pin while an HTTP request was in
-/// flight (without any detected rollback or equivocation).
-pub const MAX_TRANSPARENCY_CONCURRENT_RETRIES: u8 = 2;
+/// flight (without any detected rollback or equivocation). Sized to cover
+/// `MAX_PARALLEL_GROUP_READS` (`4`) concurrent foreground reads sharing one
+/// global log pin.
+pub const MAX_TRANSPARENCY_CONCURRENT_RETRIES: u8 = 4;
 
 /// Captures durable `transparency_log_pins` for `scopes` and builds the
 /// corresponding `X-Tearleads-Known-Checkpoints` HTTP header.
@@ -192,7 +194,10 @@ pub struct RootIdentityTransparencyCheck<'a> {
 /// [`enforce_transparency_proof_with_commit`], executing `on_verified` inside
 /// the same SQLite savepoint as dual-pin CAS advancement.
 ///
-/// Must be called outside any enclosing SQLite transaction or outer savepoint.
+/// Direct callers must invoke this outside any enclosing SQLite transaction or
+/// outer savepoint; tape/answered replay drivers are the sole exception because
+/// they snapshot and re-persist monotonic pins and rolled-back security
+/// incidents outside the outer savepoint.
 ///
 /// # Errors
 /// Returns [`SyncError`] on missing/invalid proof, cryptographic/consistency

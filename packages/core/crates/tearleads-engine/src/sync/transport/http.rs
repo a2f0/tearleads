@@ -172,6 +172,19 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         self.http.answered_at_ms().unwrap_or_else(|| self.now_ms())
     }
 
+    /// UTC ISO-8601 timestamp when the last replayed HTTP answer arrived
+    /// (`HttpPort::answered_at_ms`), or `fallback_now_iso` when the transport
+    /// does not replay recorded answer timestamps.
+    pub(in crate::sync) fn answered_now_iso<'b>(
+        &self,
+        fallback_now_iso: &'b str,
+    ) -> std::borrow::Cow<'b, str> {
+        match self.http.answered_at_ms() {
+            Some(ms) => std::borrow::Cow::Owned(crate::keyring::format_unix_ms_iso8601(ms)),
+            None => std::borrow::Cow::Borrowed(fallback_now_iso),
+        }
+    }
+
     /// Remaining HTTP step budget reported by a tape-driven [`HttpPort`].
     pub(in crate::sync) fn remaining_step_budget(&self) -> Option<usize> {
         self.http.remaining_step_budget()

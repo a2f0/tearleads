@@ -147,12 +147,13 @@ where
             now_iso,
             expected,
         )?;
+        let answer_now_iso = client.answered_now_iso(now_iso);
         let mut tape = client.http_mut().take_transparency_tape();
         let check = RootIdentityTransparencyCheck {
             manifest: &manifest,
             api_origin: client.api_origin(),
             organization_id: None,
-            now_iso,
+            now_iso: answer_now_iso.as_ref(),
             verified_pop: &verified_pop,
         };
         let outcome_res = enforce_root_identity_transparency_with_tape(

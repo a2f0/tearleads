@@ -389,14 +389,17 @@ fn enforce_transparency_proof_with_commit_erased<S: StoragePort + ?Sized>(
 /// `transparency_log_pins` via dual-pin CAS, and executes `on_verified` inside
 /// a single SQLite `SAVEPOINT`.
 ///
-/// **Transaction boundary requirement:** callers MUST invoke this function
-/// outside any enclosing SQLite transaction or outer `SAVEPOINT` (place caller
-/// SQLite writes inside `on_verified` instead). On
+/// **Transaction boundary requirement:** direct callers MUST invoke this
+/// function outside any enclosing SQLite transaction or outer `SAVEPOINT`
+/// (place caller SQLite writes inside `on_verified` instead). On
 /// [`TransparencyEnforcementError::SecurityViolation`] and
 /// [`TransparencyEnforcementError::FreshnessExpired`], this function persists
 /// durable `security_incidents` rows or verified monotonic pins before
 /// returning `Err`; an enclosing transaction that rolls back on `Err` would
-/// discard both.
+/// discard both. The sole exception is tape/answered runtime replay drivers
+/// that wrap a step in an outer savepoint AND snapshot/re-persist any monotonic
+/// pin advances and rolled-back `security_incidents` outside the savepoint
+/// (see `tearleads-runtime::remote::remote_tape_transparency`).
 ///
 /// # Errors
 /// Returns [`TransparencyEnforcementError`].

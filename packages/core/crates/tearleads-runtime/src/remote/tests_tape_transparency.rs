@@ -142,13 +142,23 @@ impl TapeTestEnv {
     }
 
     fn envelope(&self, leaves: &[Digest], sizes: (usize, usize, usize)) -> Value {
+        self.envelope_at(leaves, sizes, &self.now_iso, self.now_unix)
+    }
+
+    fn envelope_at(
+        &self,
+        leaves: &[Digest],
+        sizes: (usize, usize, usize),
+        issued_iso: &str,
+        issued_unix: u64,
+    ) -> Value {
         build_envelope_json(
             &self.log_fp,
             &self.sk,
             leaves,
             sizes,
-            &self.now_iso,
-            self.now_unix,
+            issued_iso,
+            issued_unix,
         )
     }
 
@@ -454,6 +464,181 @@ fn tape_replay_handles_concurrent_pin_advance_without_divergence_or_false_rollba
             .len(),
         0
     );
+}
+
+fn run_replay_identity_step(
+    env: &TapeTestEnv,
+    use_answered_mode: bool,
+    unpinned: bool,
+    uid: &str,
+    steps: &mut Vec<RecordedHttpStep>,
+    snaps: &mut Vec<TransparencyTapeSnapshot>,
+) -> (Result<bool, SyncError>, Option<HttpRequest>) {
+    let mut storage = HostStoragePort::new(&env.host);
+    let mut http = if use_answered_mode {
+        StepHttpPort::answered_with_transparency(std::mem::take(steps), std::mem::take(snaps))
+    } else {
+        StepHttpPort::tape_with_snapshots(std::mem::take(steps), Vec::new(), std::mem::take(snaps))
+    };
+    let outcome = {
+        let mut client = env
+            .rt()
+            .build_step_sync_client(&mut http, &env.clock)
+            .unwrap();
+        // Intentionally pass the frozen workflow-start `env.now_iso`.
+        if unpinned {
+            fetch_user_identity_unpinned(
+                &mut storage,
+                &mut client,
+                uid,
+                IdentityPinProvenance::Observed,
+                &env.now_iso,
+                ExpectedUserIdentityFingerprints::default(),
+            )
+            .map(|opt| opt.is_some())
+        } else {
+            fetch_and_pin_user_identity(
+                &mut storage,
+                &mut client,
+                uid,
+                IdentityPinProvenance::Link,
+                &env.now_iso,
+            )
+            .map(|_| true)
+        }
+    };
+    let (ret_steps, ret_snaps, wanted) = if use_answered_mode {
+        http.into_answers_with_transparency()
+    } else {
+        let (completed, _, s, phase) = http.into_tape_parts_with_snapshots();
+        let req = match phase {
+            TapePhase::Captured(req) => Some(req),
+            _ => None,
+        };
+        (completed, s, req)
+    };
+    *steps = ret_steps;
+    *snaps = ret_snaps;
+    (outcome, wanted)
+}
+
+fn assert_replay_uses_answer_arrival_clock(seed: u8, use_answered_mode: bool) {
+    let env = TapeTestEnv::new(seed);
+    let (mut fresh_user, _) = identity_answer("u-clock-fresh", seed.wrapping_add(1));
+    let (mut unpinned_user, _) = identity_answer("u-clock-unpinned", seed.wrapping_add(2));
+    let (mut stale_user, _) = identity_answer("u-clock-stale", seed.wrapping_add(3));
+    let leaves = vec![
+        identity_leaf_digest("u-clock-fresh", &fresh_user),
+        identity_leaf_digest("u-clock-unpinned", &unpinned_user),
+        identity_leaf_digest("u-clock-stale", &stale_user),
+    ];
+
+    // 1. Advance host clock +10 minutes (> 5m future skew relative to frozen `env.now_iso`)
+    // before the response arrives with a proof freshly cosigned at `T0 + 10m`.
+    // Exercises both `run_verified_read` (`fetch_and_pin_user_identity`) and
+    // `device_chain_history::fetch_user_identity_unpinned`.
+    let (mut steps, mut snaps) = (Vec::new(), Vec::new());
+    let (_, req1) = run_replay_identity_step(
+        &env,
+        use_answered_mode,
+        false,
+        "u-clock-fresh",
+        &mut steps,
+        &mut snaps,
+    );
+    let req1 = req1.expect("initial pass must yield GET");
+    env.host.advance_ms(10 * 60 * 1_000);
+    let t1_ms = env.host.now_ms();
+    let t1_iso = format_epoch_ms_iso(t1_ms);
+    fresh_user["transparencyProof"] = env.envelope_at(&leaves, (1, 0, 0), &t1_iso, t1_ms / 1_000);
+    steps.push(recorded_ok(&req1, &fresh_user, t1_ms));
+    let (fresh_outcome, wanted1) = run_replay_identity_step(
+        &env,
+        use_answered_mode,
+        false,
+        "u-clock-fresh",
+        &mut steps,
+        &mut snaps,
+    );
+    assert!(wanted1.is_none());
+    assert!(
+        fresh_outcome.is_ok(),
+        "fresh proof at T0+10m must pass: {fresh_outcome:?}"
+    );
+    assert!(has_runtime_pin(&env.host, "u-clock-fresh"));
+
+    let (mut u_steps, mut u_snaps) = (Vec::new(), Vec::new());
+    let (_, u_req) = run_replay_identity_step(
+        &env,
+        use_answered_mode,
+        true,
+        "u-clock-unpinned",
+        &mut u_steps,
+        &mut u_snaps,
+    );
+    let u_req = u_req.expect("unpinned pass must yield GET");
+    unpinned_user["transparencyProof"] =
+        env.envelope_at(&leaves, (2, 1, 1), &t1_iso, t1_ms / 1_000);
+    u_steps.push(recorded_ok(&u_req, &unpinned_user, t1_ms));
+    let (unpinned_outcome, u_wanted) = run_replay_identity_step(
+        &env,
+        use_answered_mode,
+        true,
+        "u-clock-unpinned",
+        &mut u_steps,
+        &mut u_snaps,
+    );
+    assert!(u_wanted.is_none());
+    assert!(
+        unpinned_outcome.is_ok(),
+        "unpinned fresh proof at T0+10m must pass: {unpinned_outcome:?}"
+    );
+    assert_eq!(log_seen_size(&env.host), 2);
+
+    // 2. Advance host clock +25 hours (> 24h freshness window) and deliver a
+    // proof still cosigned at `T0 + 10m`; must fail closed as expired rather
+    // than under-counting checkpoint age against frozen `env.now_iso`.
+    let (mut steps2, mut snaps2) = (Vec::new(), Vec::new());
+    let (_, req2) = run_replay_identity_step(
+        &env,
+        use_answered_mode,
+        false,
+        "u-clock-stale",
+        &mut steps2,
+        &mut snaps2,
+    );
+    let req2 = req2.expect("stale workflow must yield GET");
+    env.host.advance_ms(25 * 3_600 * 1_000);
+    let t2_ms = env.host.now_ms();
+    stale_user["transparencyProof"] = env.envelope_at(&leaves, (3, 2, 2), &t1_iso, t1_ms / 1_000);
+    steps2.push(recorded_ok(&req2, &stale_user, t2_ms));
+    let (stale_outcome, wanted2) = run_replay_identity_step(
+        &env,
+        use_answered_mode,
+        false,
+        "u-clock-stale",
+        &mut steps2,
+        &mut snaps2,
+    );
+    assert!(wanted2.is_none());
+    assert!(
+        matches!(
+            stale_outcome,
+            Err(SyncError::TransparencyWitnessFreshnessExpired(_))
+        ),
+        "25h-stale checkpoint must fail closed using answered_at_ms, got {stale_outcome:?}"
+    );
+    assert!(!has_runtime_pin(&env.host, "u-clock-stale"));
+}
+
+#[test]
+fn tape_replay_enforces_witness_freshness_using_answer_arrival_time() {
+    assert_replay_uses_answer_arrival_clock(0x91, false);
+}
+
+#[test]
+fn answered_replay_enforces_witness_freshness_using_answer_arrival_time() {
+    assert_replay_uses_answer_arrival_clock(0x95, true);
 }
 
 #[path = "tests_tape_transparency_swallowed.rs"]

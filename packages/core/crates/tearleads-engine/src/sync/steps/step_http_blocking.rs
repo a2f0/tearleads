@@ -242,11 +242,16 @@ where
     let bearer_token = client.session().map(|s| s.token.clone());
     let mut incoming: Option<Result<HttpResponse, PortError>> = None;
     loop {
+        let step_now_iso = if incoming.is_some() {
+            client.answered_now_iso(now_iso)
+        } else {
+            std::borrow::Cow::Borrowed(now_iso)
+        };
         let env = StepHttpEnv {
             api_origin: &api_origin,
             bearer_token: bearer_token.as_deref(),
             now_ms: client.answered_at_ms(),
-            now_iso,
+            now_iso: step_now_iso.as_ref(),
         };
         let next = {
             let mut blob_ref = blob_store.as_deref_mut().map(BlobStoreRef);

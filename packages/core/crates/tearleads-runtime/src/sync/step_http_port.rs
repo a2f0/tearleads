@@ -41,6 +41,7 @@ pub(crate) enum StepHttpPort {
     Answered {
         answers: Vec<RecordedHttpStep>,
         wanted: Option<HttpRequest>,
+        last_answered_at_ms: Option<u64>,
         transparency_tape: Option<TransparencyStepTape>,
     },
 }
@@ -95,6 +96,7 @@ impl StepHttpPort {
         Self::Answered {
             answers,
             wanted: None,
+            last_answered_at_ms: None,
             transparency_tape: Some(TransparencyStepTape::keyed(transparency_snapshots)),
         }
     }
@@ -120,6 +122,7 @@ impl StepHttpPort {
                 answers,
                 wanted,
                 transparency_tape,
+                ..
             } => (
                 answers,
                 transparency_tape.map_or_else(Vec::new, |t| t.snapshots),
@@ -223,17 +226,23 @@ impl HttpPort for StepHttpPort {
                 wanted: Some(_), ..
             } => Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned())),
             Self::Answered {
-                answers, wanted, ..
+                answers,
+                wanted,
+                last_answered_at_ms,
+                ..
             } => {
                 let digest = http_request_digest(request);
                 if let Some(answer) = answers.iter().find(|a| a.request_digest == digest) {
+                    *last_answered_at_ms = Some(answer.answered_at_ms);
                     return answer.response.clone();
                 }
                 if is_mutating_http_request(request) && answers.iter().any(|a| a.mutating) {
+                    *last_answered_at_ms = None;
                     return Err(PortError::InvalidInput(
                         "remote workflow may change server state only once".to_owned(),
                     ));
                 }
+                *last_answered_at_ms = None;
                 *wanted = Some(request.clone());
                 Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned()))
             }
@@ -264,16 +273,20 @@ impl HttpPort for StepHttpPort {
     }
 
     fn answered_at_ms(&self) -> Option<u64> {
-        let Self::Tape {
-            completed,
-            phase: TapePhase::Replaying { cursor },
-            ..
-        } = self
-        else {
-            return None;
-        };
-        let last = completed.get(cursor.checked_sub(1)?)?;
-        Some(last.answered_at_ms)
+        match self {
+            Self::Tape {
+                completed,
+                phase: TapePhase::Replaying { cursor },
+                ..
+            } => completed
+                .get(cursor.checked_sub(1)?)
+                .map(|last| last.answered_at_ms),
+            Self::Answered {
+                last_answered_at_ms,
+                ..
+            } => *last_answered_at_ms,
+            _ => None,
+        }
     }
 
     fn remaining_step_budget(&self) -> Option<usize> {
@@ -380,9 +393,13 @@ mod tests {
     fn answers_belong_to_requests_whatever_the_order() {
         let [a, b, c] = ["/a", "/b", "/c"].map(|url| request(HttpMethod::Get, url));
         let mut port = StepHttpPort::answered(vec![answer(&a, 201), answer(&b, 202)]);
+        assert_eq!(port.answered_at_ms(), None);
         assert_eq!(port.send(&b).unwrap().status, 202);
+        assert_eq!(port.answered_at_ms(), Some(202));
         assert_eq!(port.send(&a).unwrap().status, 201);
+        assert_eq!(port.answered_at_ms(), Some(201));
         assert!(port.send(&c).is_err());
+        assert_eq!(port.answered_at_ms(), None);
         assert!(port.send(&a).is_err(), "nothing is answered after a gap");
         let (answers, wanted) = port.into_answers();
         assert_eq!(answers.len(), 2);

@@ -126,11 +126,12 @@ where
     run_verified_read_loop(
         storage,
         client,
-        &mut |tx, origin, incoming, tape| match step.step_with_tape(
+        now_iso,
+        &mut |tx, origin, step_now_iso, incoming, tape| match step.step_with_tape(
             tx,
             VerifiedReadCall {
                 api_origin: origin,
-                now_iso,
+                now_iso: step_now_iso,
                 incoming,
                 tape,
             },
@@ -148,6 +149,7 @@ where
 type VerifiedReadStepFn<'a, S> = dyn FnMut(
         &mut S,
         &str,
+        &str,
         Option<Result<Value, SyncError>>,
         Option<&mut TransparencyStepTape>,
     ) -> Result<Option<(String, Vec<HttpHeader>)>, SyncError>
@@ -157,6 +159,7 @@ type VerifiedReadStepFn<'a, S> = dyn FnMut(
 fn run_verified_read_loop<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
+    now_iso: &str,
     step: &mut VerifiedReadStepFn<'_, S>,
 ) -> Result<(), SyncError>
 where
@@ -167,8 +170,19 @@ where
     let api_origin = client.api_origin().to_owned();
     let mut incoming = None;
     loop {
+        let step_now_iso = if incoming.is_some() {
+            client.answered_now_iso(now_iso)
+        } else {
+            std::borrow::Cow::Borrowed(now_iso)
+        };
         let mut tape = client.http_mut().take_transparency_tape();
-        let next = step(storage, &api_origin, incoming.take(), tape.as_mut());
+        let next = step(
+            storage,
+            &api_origin,
+            step_now_iso.as_ref(),
+            incoming.take(),
+            tape.as_mut(),
+        );
         if let Some(updated) = tape {
             client.http_mut().restore_transparency_tape(updated);
         }
