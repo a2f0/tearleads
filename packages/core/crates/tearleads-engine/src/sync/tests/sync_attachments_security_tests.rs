@@ -435,18 +435,19 @@ fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
     wrong_org_access.organization_id = "org-hijacked".to_owned();
     let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let signer = fx.signer();
+    let detach_input = |doc_id| DetachReconcileInput {
+        document_id: DocumentId::new(doc_id),
+        document_version_vector: "vv-1",
+        processed_through_update_id: None,
+        signer: &signer,
+        initial_access: fx.access(&doc_mh, &"b".repeat(64)),
+        now_iso: "2026-04-01T00:00:20.000Z",
+    };
     let err_org = reconcile_removed_attachment_slots(
         &mut db,
         &mut client_org,
         &mut rng,
-        DetachReconcileInput::new(
-            DocumentId::new("doc-det-org"),
-            "vv-1",
-            None,
-            &signer,
-            fx.access(&doc_mh, &"b".repeat(64)),
-            "2026-04-01T00:00:20.000Z",
-        ),
+        detach_input("doc-det-org"),
         &mut states_org,
         |_c| Ok(wrong_org_access.clone()),
     )
@@ -475,14 +476,7 @@ fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
         &mut db,
         &mut client_ex,
         &mut rng,
-        DetachReconcileInput::new(
-            DocumentId::new("doc-det-ex"),
-            "vv-1",
-            None,
-            &signer,
-            fx.access(&doc_mh, &"b".repeat(64)),
-            "2026-04-01T00:00:20.000Z",
-        ),
+        detach_input("doc-det-ex"),
         &mut states_ex,
         |_c| Ok(next_acc.clone()),
     )

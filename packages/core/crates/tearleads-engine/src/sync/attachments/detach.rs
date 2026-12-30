@@ -50,28 +50,6 @@ pub struct DetachReconcileInput<'a> {
     pub now_iso: &'a str,
 }
 
-impl<'a> DetachReconcileInput<'a> {
-    /// Builds a [`DetachReconcileInput`] for removed-slot detach reconciliation.
-    #[must_use]
-    pub fn new(
-        document_id: DocumentId<'a>,
-        document_version_vector: &'a str,
-        processed_through_update_id: Option<&'a str>,
-        signer: &'a AttachmentEventSigner<'a>,
-        initial_access: AttachmentAccessMaterial,
-        now_iso: &'a str,
-    ) -> Self {
-        Self {
-            document_id,
-            document_version_vector,
-            processed_through_update_id,
-            signer,
-            initial_access,
-            now_iso,
-        }
-    }
-}
-
 impl std::fmt::Debug for DetachReconcileInput<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DetachReconcileInput")

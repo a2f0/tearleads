@@ -24,6 +24,22 @@ use crate::test_support::{
     open_chacha_db, raw_resp,
 };
 
+fn test_detach_input<'a>(
+    document_id: &'a str,
+    document_version_vector: &'a str,
+    signer: &'a crate::sync::attachments::AttachmentEventSigner<'a>,
+    initial_access: crate::sync::attachments::AttachmentAccessMaterial,
+) -> DetachReconcileInput<'a> {
+    DetachReconcileInput {
+        document_id: DocumentId::new(document_id),
+        document_version_vector,
+        processed_through_update_id: None,
+        signer,
+        initial_access,
+        now_iso: "2026-04-01T00:00:20.000Z",
+    }
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
@@ -344,14 +360,7 @@ fn removed_slot_detach_handles_settled_stale_retry_and_document_changed_refusal(
         &mut db,
         &mut client,
         &mut rng,
-        DetachReconcileInput::new(
-            DocumentId::new("doc-det-1"),
-            "vv-10",
-            None,
-            &signer,
-            access_v1,
-            "2026-04-01T00:00:20.000Z",
-        ),
+        test_detach_input("doc-det-1", "vv-10", &signer, access_v1),
         &mut states,
         |_c| Ok(access_v2.clone()),
     )
@@ -455,13 +464,11 @@ fn removed_slot_detach_skips_already_refused_slot_without_reposting() {
         &mut db,
         &mut client,
         &mut rng,
-        DetachReconcileInput::new(
-            DocumentId::new("doc-det-skip"),
+        test_detach_input(
+            "doc-det-skip",
             "vv-10",
-            None,
             &signer,
             fx.access(&doc_mh, &"b".repeat(64)),
-            "2026-04-01T00:00:20.000Z",
         ),
         &mut states,
         |_c| unreachable!(),

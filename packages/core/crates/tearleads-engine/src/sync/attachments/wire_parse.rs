@@ -430,6 +430,10 @@ pub(super) fn parse_document_manifest_anchor(
 
 /// Extracts container manifest hash chains from a serialized scoped
 /// `documentAuthorization` JSON object (`{ containers, chains }`).
+///
+/// Any chain with a non-array entry, invalid/out-of-range container index, or
+/// missing `manifestHash` is discarded completely so a dropped leaf cannot
+/// promote an ancestor to leaf position.
 pub(super) fn parse_container_manifest_chains(doc_auth_json: &Value) -> Vec<Vec<String>> {
     let containers = doc_auth_json
         .get("containers")
@@ -441,20 +445,47 @@ pub(super) fn parse_container_manifest_chains(doc_auth_json: &Value) -> Vec<Vec<
     };
     chains
         .iter()
-        .map(|chain| {
-            chain
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()))
-                .filter_map(|idx| {
+        .filter_map(|chain| {
+            let items = chain.as_array()?;
+            items
+                .iter()
+                .map(|v| {
+                    let idx = usize::try_from(v.as_u64()?).ok()?;
                     containers
-                        .get(idx)
-                        .and_then(|c| c.get("manifestHash"))
+                        .get(idx)?
+                        .get("manifestHash")
                         .and_then(Value::as_str)
                         .map(str::to_owned)
                 })
-                .collect()
+                .collect::<Option<Vec<String>>>()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::parse_container_manifest_chains;
+
+    #[test]
+    fn parse_container_manifest_chains_discards_chains_with_missing_leaf_or_bad_index() {
+        let doc_auth = json!({
+            "containers": [
+                { "manifestHash": "h-root" },
+                { "manifestHash": "h-leaf" },
+                { "state": {} }
+            ],
+            "chains": [
+                [0, 1],
+                [0, 99],
+                [0, 2],
+                ["bad", 1]
+            ]
+        });
+        assert_eq!(
+            parse_container_manifest_chains(&doc_auth),
+            vec![vec!["h-root".to_owned(), "h-leaf".to_owned()]]
+        );
+    }
 }
