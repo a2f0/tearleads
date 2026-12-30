@@ -93,12 +93,12 @@ async function expectExplorerThumbnails(
   names: readonly string[],
 ): Promise<void> {
   for (const name of names) {
-    await expectDrawnImage(
-      page
-        .locator(itemSelector, { hasText: name })
-        .first()
-        .locator(imageSelector),
-    );
+    const image = page
+      .locator(itemSelector, { hasText: name })
+      .first()
+      .locator(imageSelector);
+    await expectDrawnImage(image);
+    await expect(image).toHaveCSS("pointer-events", "none");
   }
 }
 

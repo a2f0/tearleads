@@ -92,6 +92,10 @@ async function assertAvatarOpensViewer(page: Page, contact: Locator) {
   });
   expect(avatar).toEqual({ height: 96, width: 96 });
   expect(button).toEqual(avatar);
+  await expect(open.locator(".document-avatar")).toHaveCSS(
+    "pointer-events",
+    "none",
+  );
   await open.click();
   const viewer = page.getByRole("dialog", {
     name: "Avatar for Ada Lovelace",
