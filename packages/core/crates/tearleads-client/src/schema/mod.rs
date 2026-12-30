@@ -1,12 +1,13 @@
 //! Canonical client SQLite schema catalog, migrations runner, and table ensure
 //! primitives over [`StoragePort`].
 //!
-//! Owns the 93 canonical client SQLite table definitions (85 regular client-SDK
-//! tables, 6 external-content FTS5 virtual tables, `local_schema_migrations`,
-//! and `contact_projection`) and the append-only v1–v37 local schema migration
-//! runner. All operations execute synchronously over [`StoragePort`] inside
-//! SQLite `SAVEPOINT` boundaries so native (`tearleads-sqlite`) and browser
-//! co-located worker hosts share one zero-drift storage contract.
+//! Owns the canonical client SQLite table definitions (regular client-SDK
+//! tables, external-content FTS5 virtual tables, `local_schema_migrations`,
+//! and `contact_projection`) and the append-only local schema migration runner
+//! up to [`LOCAL_SCHEMA_LATEST_VERSION`]. All operations execute synchronously
+//! over [`StoragePort`] inside SQLite `SAVEPOINT` boundaries so native
+//! (`tearleads-sqlite`) and browser co-located worker hosts share one
+//! zero-drift storage contract.
 
 mod migrations;
 mod migrations_registry;

@@ -522,6 +522,12 @@ fn v39_drops_dormant_metadata_sweep_requests_and_keeps_dormant_metadata() {
     );
     exec_plain(
         &mut conn,
+        r#"INSERT INTO "dormant_metadata_sweep_requests"
+           ("organization_id", "requester_user_id", "generation", "attempt_count", "last_attempted_at", "requested_at")
+           VALUES ('org-1', 'user-1', 2, 1, '2026-04-12T00:01:00.000Z', '2026-04-12T00:00:00.000Z')"#,
+    );
+    exec_plain(
+        &mut conn,
         r#"INSERT INTO "dormant_container_metadata" ("container_id", "organization_id", "retained_at")
            VALUES ('ctr-1', 'org-1', '2026-04-12T00:00:00.000Z')"#,
     );
