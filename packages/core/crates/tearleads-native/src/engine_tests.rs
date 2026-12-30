@@ -443,13 +443,60 @@ fn native_engine_streaming_backup_round_trip() {
     assert_eq!(unsafe { tearleads_native_engine_close(dst) }, 0);
 }
 
+fn seed_loro_window_for_test(h: u64, lid: &str, wid: &str) {
+    use tearleads_client::repos::document_runtime::{
+        DocumentLoroWindow, LoroWindowKind, write_loro_window,
+    };
+
+    let entry = crate::engine_entry::lookup_engine(h).unwrap();
+    let guard = entry.instance.lock().unwrap();
+    let inst = guard.as_ref().unwrap();
+    inst.host.with_db_for_test(|db| {
+        let _ = write_loro_window(
+            db,
+            &DocumentLoroWindow {
+                app_kind: "documents".to_owned(),
+                local_id: "loc-1".to_owned(),
+                lifetime_id: lid.to_owned(),
+                window_id: wid.to_owned(),
+                document_id: "doc-1".to_owned(),
+                update_ids: r#"["u-1"]"#.to_owned(),
+                counts: true,
+                judge: "void-rules-1:test".to_owned(),
+                opened_at: "2026-06-01T00:00:00.000Z".to_owned(),
+                kind: LoroWindowKind::Read,
+            },
+        )
+        .unwrap();
+    });
+}
+
+fn call_sync_init_loro_for_test(h: u64, lid: &str, confirmed: Vec<String>) -> Vec<u8> {
+    use tearleads_proto::engine::v1::{LoroWindowPolicy, SyncLoroLifetimeConfig};
+
+    call_native_proto_ok(
+        h,
+        "tearleads.engine.v1.EngineSyncService/SyncInit",
+        SyncInitRequest {
+            api_origin: "https://api.example".to_owned(),
+            app_kind: Some("documents".to_owned()),
+            user_id: "u-1".to_owned(),
+            device_id: "d-1".to_owned(),
+            transparency_trust_manifest_json: None,
+            loro_lifetime: Some(SyncLoroLifetimeConfig {
+                policy: LoroWindowPolicy::CountVisibleDeaths.into(),
+                lifetime_id: Some(lid.to_owned()),
+                confirmed_visible_lifetimes: confirmed,
+            }),
+        }
+        .encode_to_vec(),
+    )
+}
+
 #[test]
 #[allow(unsafe_code)]
 fn native_engine_clean_close_clears_own_loro_windows_and_preserves_foreign_orphans() {
-    use tearleads_client::repos::document_runtime::{
-        DocumentLoroWindow, LoroWindowKind, list_foreign_loro_windows, write_loro_window,
-    };
-    use tearleads_proto::engine::v1::{LoroWindowPolicy, SyncLoroLifetimeConfig};
+    use tearleads_client::repos::document_runtime::list_foreign_loro_windows;
 
     let dir = temp_dir("native-loro-close");
     let db_path = dir.join("engine.sqlite3");
@@ -458,48 +505,6 @@ fn native_engine_clean_close_clears_own_loro_windows_and_preserves_foreign_orpha
     let db_str = db_path.to_str().unwrap();
     let blob_str = blob_dir.to_str().unwrap();
     let key = [0x44_u8; 32];
-    let seed_win = |h: u64, lid: &str, wid: &str| {
-        let entry = crate::engine_entry::lookup_engine(h).unwrap();
-        let guard = entry.instance.lock().unwrap();
-        let inst = guard.as_ref().unwrap();
-        inst.host.with_db_for_test(|db| {
-            let _ = write_loro_window(
-                db,
-                &DocumentLoroWindow {
-                    app_kind: "documents".to_owned(),
-                    local_id: "loc-1".to_owned(),
-                    lifetime_id: lid.to_owned(),
-                    window_id: wid.to_owned(),
-                    document_id: "doc-1".to_owned(),
-                    update_ids: r#"["u-1"]"#.to_owned(),
-                    counts: true,
-                    judge: "void-rules-1:test".to_owned(),
-                    opened_at: "2026-06-01T00:00:00.000Z".to_owned(),
-                    kind: LoroWindowKind::Read,
-                },
-            )
-            .unwrap();
-        });
-    };
-    let init_life = |h: u64, lid: &str, confirmed: Vec<String>| {
-        let _ = call_native_proto_ok(
-            h,
-            "tearleads.engine.v1.EngineSyncService/SyncInit",
-            SyncInitRequest {
-                api_origin: "https://api.example".to_owned(),
-                app_kind: Some("documents".to_owned()),
-                user_id: "u-1".to_owned(),
-                device_id: "d-1".to_owned(),
-                transparency_trust_manifest_json: None,
-                loro_lifetime: Some(SyncLoroLifetimeConfig {
-                    policy: LoroWindowPolicy::CountVisibleDeaths.into(),
-                    lifetime_id: Some(lid.to_owned()),
-                    confirmed_visible_lifetimes: confirmed,
-                }),
-            }
-            .encode_to_vec(),
-        );
-    };
 
     let h1 = open_persistent_handle(db_str, &key, blob_str);
     let _ = call_native_proto_ok(
@@ -507,17 +512,17 @@ fn native_engine_clean_close_clears_own_loro_windows_and_preserves_foreign_orpha
         "tearleads.engine.v1.EngineSystemService/MigrateSchema",
         MigrateSchemaRequest {}.encode_to_vec(),
     );
-    init_life(h1, "life-native-1", Vec::new());
-    seed_win(h1, "life-native-1", "w-own");
-    seed_win(h1, "life-crashed-0", "w-old");
+    let _ = call_sync_init_loro_for_test(h1, "life-native-1", Vec::new());
+    seed_loro_window_for_test(h1, "life-native-1", "w-own");
+    seed_loro_window_for_test(h1, "life-crashed-0", "w-old");
     assert_eq!(unsafe { tearleads_native_engine_close(h1) }, 0);
 
     // Reopen persistent DB: own window cleared on clean close; confirmed foreign crash stays.
     // Then poison the mutex (simulating an unwind/panic in unwinding builds) and close:
     // own window MUST survive!
     let h2 = open_persistent_handle(db_str, &key, blob_str);
-    init_life(h2, "life-poisoned-2", vec!["life-crashed-0".to_owned()]);
-    seed_win(h2, "life-poisoned-2", "w-panic");
+    let _ = call_sync_init_loro_for_test(h2, "life-poisoned-2", vec!["life-crashed-0".to_owned()]);
+    seed_loro_window_for_test(h2, "life-poisoned-2", "w-panic");
     {
         let entry = crate::engine_entry::lookup_engine(h2).unwrap();
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -539,6 +544,38 @@ fn native_engine_clean_close_clears_own_loro_windows_and_preserves_foreign_orpha
             assert_eq!(lids, vec!["life-crashed-0", "life-poisoned-2"]);
         });
     }
+    // Enable native sync driver before SyncInit and verify C-ABI wire response
+    // preserves field 2 (`retained_loro_visible_lifetimes`) instead of stripping it.
+    let enable_cfg = r#"{"enabled":true}"#;
+    let (mut ep, mut el) = (0_u64, 0_u64);
+    assert_eq!(
+        unsafe {
+            crate::sync::abi::tearleads_native_engine_enable_native_sync(
+                h3,
+                enable_cfg.as_ptr(),
+                u64::try_from(enable_cfg.len()).unwrap(),
+                &raw mut ep,
+                &raw mut el,
+            )
+        },
+        0
+    );
+    let _ = take_bytes(ep, el);
+    let init_payload = call_sync_init_loro_for_test(
+        h3,
+        "life-native-3",
+        vec![
+            "life-crashed-0".to_owned(),
+            "life-poisoned-2".to_owned(),
+            "life-gone".to_owned(),
+        ],
+    );
+    let decoded_init =
+        tearleads_proto::engine::v1::SyncInitResponse::decode(init_payload.as_slice()).unwrap();
+    assert_eq!(
+        decoded_init.retained_loro_visible_lifetimes,
+        vec!["life-crashed-0".to_owned(), "life-poisoned-2".to_owned()]
+    );
     assert_eq!(unsafe { tearleads_native_engine_close(h3) }, 0);
     let _ = fs::remove_dir_all(&dir);
 }
