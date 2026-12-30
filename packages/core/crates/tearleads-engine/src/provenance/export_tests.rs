@@ -16,10 +16,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
+use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::provenance::parse_provenance_bundle;
 use tearleads_core::transparency::rfc6962_create_inclusion_proof;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -30,6 +32,7 @@ use super::export_bundle::{
     CollectedProjectionArtifacts, encode_log_id_segment, ingest_dek_log_page,
 };
 use super::export_http::{ExportWork, PendingUserIdentity, ingest_device_states_page};
+use super::export_policy::{PendingPolicySource, ingest_policy_history_page};
 use super::export_test_fixture::{
     BOB_ID, ExportTestWorld, NOW_ISO, NOW_MS, WIT_TS, build_export_test_world,
 };
@@ -72,6 +75,24 @@ fn serve_scripted_request(world: &ExportTestWorld, path: &str, req_body: &[u8]) 
                 "pullPage": { "hasMore": true, "nextCursor": "cur-2" },
             })
         }
+    } else if path == "/principals/history?grant=grant-org-1&afterVersion=0" {
+        json!({
+            "currentState": world.org_policy_v1,
+            "previousStates": [],
+            "historyPage": { "afterVersion": 0, "nextAfterVersion": Value::Null },
+        })
+    } else if path == "/principals/history?grant=grant-grp-1&afterVersion=0" {
+        json!({
+            "currentState": world.grp_policy_v2,
+            "previousStates": [{ "state": world.grp_policy_v1 }],
+            "historyPage": { "afterVersion": 0, "nextAfterVersion": 1 },
+        })
+    } else if path == "/principals/history?grant=grant-grp-1&afterVersion=1" {
+        json!({
+            "currentState": world.grp_policy_v2,
+            "previousStates": [],
+            "historyPage": { "afterVersion": 1, "nextAfterVersion": Value::Null },
+        })
     } else if path == format!("/auth/user-identity/{ALICE_ID}") {
         json!({
             "rootSigningPublicKey": encode_canonical_base64(&world.alice.root_pub),
@@ -131,6 +152,13 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
 
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut conn, i64::try_from(NOW_MS).unwrap()).unwrap();
+    pin_principal_policy_owner(
+        &mut conn,
+        "group",
+        &world.grp_policy_ref.principal_id,
+        ORG_ID,
+    )
+    .unwrap();
     let mut user_sks = StringMap::new();
     user_sks.insert(
         world.alice.enc_fp.clone(),
@@ -149,6 +177,7 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
         WriterKeyIdentity::new(ALICE_ID, &world.alice.dev_signer_id, &world.alice.dev_fp),
         world.alice.dev_pub.clone(),
     );
+    exec.register_group_policy(world.grp_policy_ref.clone());
     exec.set_transparency_manifest(Some(world.manifest.clone()));
 
     let mut held = HeldProjectionCitations::default();
@@ -204,6 +233,21 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
     assert!(
         seen_urls
             .iter()
+            .any(|u| u == "/principals/history?grant=grant-org-1&afterVersion=0")
+    );
+    assert!(
+        seen_urls
+            .iter()
+            .any(|u| u == "/principals/history?grant=grant-grp-1&afterVersion=0")
+    );
+    assert!(
+        seen_urls
+            .iter()
+            .any(|u| u == "/principals/history?grant=grant-grp-1&afterVersion=1")
+    );
+    assert!(
+        seen_urls
+            .iter()
             .any(|u| u.ends_with(&format!("/auth/user-identity/{BOB_ID}")))
     );
     assert!(
@@ -215,6 +259,13 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
     let bundle_json = done_val["bundleJson"].as_str().unwrap();
     let bundle = parse_provenance_bundle(bundle_json).unwrap();
     assert_eq!(bundle.content_key_bundles.len(), 2);
+    assert_eq!(bundle.principal_policies.len(), 2);
+    assert!(
+        bundle
+            .principal_policies
+            .iter()
+            .any(|p| p.principal_type == ManagedPrincipalKind::Group && p.state_chain.len() == 2)
+    );
     assert_eq!(bundle.user_identities.len(), 2);
 
     let report = verify_provenance_bundle_offline(
@@ -255,6 +306,8 @@ fn export_rejects_stalled_device_states_and_dek_log_pagination() {
         deks: BTreeMap::new(),
         raw_updates: Vec::new(),
         seen_cursors: BTreeSet::new(),
+        pending_policy_sources: VecDeque::new(),
+        active_policy: None,
         pending_users: VecDeque::new(),
         active_user: Some(PendingUserIdentity {
             user_id: ALICE_ID.to_owned(),
@@ -294,4 +347,20 @@ fn export_rejects_stalled_device_states_and_dek_log_pagination() {
         "hasMore": false,
     });
     assert!(ingest_dek_log_page(DOC_ID, &mut last_ep, &non_inc, &mut out, &mut cited).is_err());
+
+    let mut pol_src = PendingPolicySource {
+        organization_id: ORG_ID.to_owned(),
+        principal_type: ManagedPrincipalKind::Organization,
+        principal_id: ORG_ID.to_owned(),
+        grant: "grant-org-1".to_owned(),
+        after_version: 2,
+        pages_fetched: 0,
+        states_by_version: BTreeMap::new(),
+    };
+    let stalled_pol = json!({
+        "previousStates": [],
+        "currentState": { "version": 2, "signerUserId": ALICE_ID },
+        "historyPage": { "afterVersion": 2, "nextAfterVersion": 2 },
+    });
+    assert!(ingest_policy_history_page(&mut pol_src, &stalled_pol, &mut cited).is_err());
 }

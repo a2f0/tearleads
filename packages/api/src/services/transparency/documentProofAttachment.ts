@@ -331,6 +331,7 @@ function isolateUnprovablePullBatchItems(
   );
   return { isolatedAny, nextResults };
 }
+
 /**
  * Attaches a priority-budgeted transparency proof to `POST /documents/pulls/query`
  * with per-item `409` quarantine/race isolation: healthy batches resolve in one

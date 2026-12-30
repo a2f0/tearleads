@@ -8,16 +8,23 @@ use tearleads_core::keying::document::DocumentContentKeyBundle;
 use tearleads_core::keying::document::header::WriteHeader;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
 use tearleads_core::provenance::{
-    ProvenancePrincipalPolicy, ProvenanceUpdateEntry, ProvenanceUserIdentity,
+    MAX_PROVENANCE_INCLUSIONS, ProvenancePrincipalPolicy, ProvenanceUpdateEntry,
+    ProvenanceUserIdentity,
 };
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, DocumentContentHeadLeaf, DocumentContentKeyBundleLeaf,
     PrincipalPolicyHeadLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
     TransparencyTrustManifest, UserDeviceStateHeadLeaf, verify_root_identity_pop,
 };
-use tearleads_proto::v1 as proto;
+use tearleads_proto::v1::ArtifactJson;
 
-use crate::sync::SyncError;
+use crate::sync::{SyncError, artifact_from_json};
+
+fn artifact_from_canonical_str(raw: &str) -> Result<ArtifactJson, SyncError> {
+    let val: Value = serde_json::from_str(raw)
+        .map_err(|err| SyncError::Protocol(format!("invalid canonical artifact JSON: {err}")))?;
+    artifact_from_json(&val)
+}
 
 pub(super) struct CollectLeavesInput<'a> {
     pub(super) api_origin: &'a str,
@@ -96,10 +103,7 @@ fn collect_policy_leaves(
 ) -> Result<(), SyncError> {
     for pol in policies {
         for state_json in &pol.state_chain {
-            let art = proto::ArtifactJson {
-                json: state_json.clone(),
-                notes: Vec::new(),
-            };
+            let art = artifact_from_canonical_str(state_json)?;
             let leaf = read_artifact(Some(&art), "policyState", |val| {
                 let st = tearleads_core::keying::principal::PrincipalState::normalize(val)
                     .map_err(|r| {
@@ -147,10 +151,7 @@ fn collect_manifest_leaves(
         (TransparencyManifestObjectKind::Document, document_manifests),
     ] {
         for raw in list {
-            let art = proto::ArtifactJson {
-                json: raw.clone(),
-                notes: Vec::new(),
-            };
+            let art = artifact_from_canonical_str(raw)?;
             let leaf = read_artifact(Some(&art), "manifestBundle", |val| {
                 let rec = val.as_record().ok_or_else(|| {
                     KeyingRefusal::verification(
@@ -202,10 +203,7 @@ fn collect_document_leaves(
                 "contentKeyBundles must form a contiguous 1..=N epoch chain for .tlproof export",
             )));
         }
-        let art = proto::ArtifactJson {
-            json: raw.clone(),
-            notes: Vec::new(),
-        };
+        let art = artifact_from_canonical_str(raw)?;
         let (leaf, bh) = read_artifact(Some(&art), "contentKeyBundle", |val| {
             let b = DocumentContentKeyBundle::normalize_signed(val)?;
             let bh = encode_lower_hex(&b.hash()?);
@@ -227,10 +225,7 @@ fn collect_document_leaves(
         expected_epoch = expected_epoch.saturating_add(1);
     }
     for u in updates {
-        let art = proto::ArtifactJson {
-            json: u.write_header_json.clone(),
-            notes: Vec::new(),
-        };
+        let art = artifact_from_canonical_str(&u.write_header_json)?;
         let wh_hash = read_artifact(Some(&art), "writeHeader", |val| {
             let h = WriteHeader::normalize(val)?;
             Ok(encode_lower_hex(&h.hash()?))
@@ -260,6 +255,7 @@ pub(super) fn queue_required_leaves_for_export(
     let leaves = collect_required_leaves_for_export(input)?;
     let mut logs_needed = BTreeSet::new();
     let mut seen_pairs = BTreeSet::new();
+    let mut count_by_log: BTreeMap<String, usize> = BTreeMap::new();
     for leaf in &leaves {
         let log = manifest
             .authoritative_log_for_leaf(leaf)
@@ -267,6 +263,13 @@ pub(super) fn queue_required_leaves_for_export(
         let leaf_hash = encode_lower_hex(&leaf.leaf_hash().map_err(SyncError::Keying)?);
         logs_needed.insert(log.log_id.clone());
         if seen_pairs.insert((log.log_id.clone(), leaf_hash.clone())) {
+            let count = count_by_log.entry(log.log_id.clone()).or_insert(0);
+            *count = count.saturating_add(1);
+            if *count > MAX_PROVENANCE_INCLUSIONS {
+                return Err(SyncError::protocol(
+                    "document exceeds maximum transparency inclusion count for .tlproof export",
+                ));
+            }
             pending_inclusions.push_back((log.log_id.clone(), leaf_hash));
         }
     }
@@ -297,10 +300,7 @@ fn collect_required_leaves_for_export(
 }
 
 fn compute_device_state_hash(link_json: &str) -> Result<String, SyncError> {
-    let art = proto::ArtifactJson {
-        json: link_json.to_owned(),
-        notes: Vec::new(),
-    };
+    let art = artifact_from_canonical_str(link_json)?;
     let hash = read_artifact(Some(&art), "deviceLink", |val| {
         let rec = val.as_record().ok_or_else(|| {
             KeyingRefusal::verification(

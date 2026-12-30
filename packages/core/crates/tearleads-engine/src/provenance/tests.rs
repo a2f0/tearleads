@@ -9,7 +9,7 @@ use tearleads_core::transparency::{
     rfc6962_create_consistency_proof,
 };
 
-use super::export_bundle::encode_log_id_segment;
+use super::export_bundle::{collect_peer_claim_authors_from_updates, encode_log_id_segment};
 use super::report::verify_provenance_report_to_json;
 use super::test_fixture::{
     DOC_ID, FixtureOptions, LOG_ID, RevokeDevBMode, U1_ID, build_valid_fixture,
@@ -284,6 +284,8 @@ fn export_refuses_missing_content_head_and_missing_witnessed_checkpoint() {
         deks: BTreeMap::new(),
         raw_updates: Vec::new(),
         seen_cursors: BTreeSet::new(),
+        pending_policy_sources: VecDeque::new(),
+        active_policy: None,
         pending_users: VecDeque::new(),
         active_user: None,
         identities: Vec::new(),
@@ -398,4 +400,43 @@ fn tlproof_accepts_more_than_1024_inclusions_while_online_envelope_parser_refuse
         parse_transparency_proof_envelope(&env_json).is_err(),
         "online parse_transparency_proof_envelope must still refuse >1024 inclusions"
     );
+}
+
+#[test]
+fn tlproof_rejects_stripped_principal_policy() {
+    let f = build_valid_fixture(false, false);
+    assert_eq!(f.bundle.principal_policies.len(), 1);
+
+    let mut stripped = f.bundle.clone();
+    stripped.principal_policies.clear();
+    let stripped_json = serialize_provenance_bundle(&stripped).expect("ser stripped");
+    let err = verify_provenance_bundle_offline(&stripped_json, Some(&f.manifest_json), None, true)
+        .expect_err("stripping cited principalPolicies must fail closed");
+    assert!(
+        err.to_string().contains("referencedPrincipalHead"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn tlproof_ignores_foreign_peer_overwrite_of_other_peer_claim() {
+    let f = build_valid_fixture_with_options(FixtureOptions {
+        foreign_overwrite_peer_a_claim: true,
+        ..FixtureOptions::default()
+    });
+    let mut authors = std::collections::BTreeSet::new();
+    collect_peer_claim_authors_from_updates(&f.bundle.updates, &mut authors)
+        .expect("export PeerClaim harvest must ignore foreign overwrite of another peer's key");
+    assert!(authors.contains(super::test_fixture::ALICE_ID));
+
+    let report = verify_provenance_bundle_offline(
+        &f.bundle_json,
+        Some(&f.manifest_json),
+        Some(f.witnessed_ts_final + 10),
+        false,
+    )
+    .expect("offline verifier must ignore foreign peer overwrite of peerClaim:<other>");
+    assert_eq!(report.spans.len(), 2);
+    assert_eq!(report.spans[0].authority_kind.as_str(), "authored");
+    assert_eq!(report.spans[1].authority_kind.as_str(), "relayed");
 }

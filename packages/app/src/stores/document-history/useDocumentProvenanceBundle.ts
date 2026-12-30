@@ -31,6 +31,7 @@ export interface DocumentProvenanceBundleControls {
 }
 
 const textEncoder = new TextEncoder();
+const PROVENANCE_EXPORT_TIMEOUT_MS = 300_000;
 
 type ExportOutcome =
   | {
@@ -68,7 +69,7 @@ async function exportBundleViaEngine(input: {
       documentId: summary.documentId,
       operation: "exportDocumentProvenance",
     },
-    { signal },
+    { signal, timeoutMs: PROVENANCE_EXPORT_TIMEOUT_MS },
   );
   const bundleJson = readRecordField(data, "bundleJson");
   const parsedReport = parseVerifiedProvenanceBundleReport(

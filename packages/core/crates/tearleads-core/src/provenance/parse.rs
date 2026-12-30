@@ -19,7 +19,7 @@ use crate::transparency::{
     parse_transparency_trust_manifest_value,
 };
 
-pub(super) const MAX_PROVENANCE_JSON_VALUES: usize = 524_288;
+pub(super) const MAX_PROVENANCE_JSON_VALUES: usize = 1_048_576;
 const MAX_IDENTITIES: usize = 1_024;
 const MAX_POLICIES: usize = 512;
 const MAX_CHAIN_ITEMS: usize = 4_096;

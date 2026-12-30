@@ -24,6 +24,7 @@ use super::export_http::{
     parse_user_identity_for_export,
 };
 use super::export_leaves::{CollectLeavesInput, queue_required_leaves_for_export};
+use super::export_policy::advance_policy_history_step;
 use super::report::verify_provenance_report_to_json;
 use super::verify::verify_provenance_bundle_offline;
 use crate::sync::projections::recover_document_dek_epochs;
@@ -49,6 +50,7 @@ enum ExportPhase {
     FetchProjection(Box<FetchVerifiedProjectionStep>),
     FetchDekLog(Box<ExportWork>, u32, u32),
     PullUpdates(Box<ExportWork>, Option<String>),
+    FetchPolicyHistory(Box<ExportWork>),
     FetchUserIdentity(Box<ExportWork>),
     FetchDeviceStates(Box<ExportWork>),
     FetchCheckpoint(Box<ExportWork>),
@@ -197,8 +199,7 @@ impl ExportProvenanceBundleStepMachine {
             &work.raw_updates,
         )?;
         collect_peer_claim_authors_from_updates(&work.updates, &mut work.proj.cited_user_ids)?;
-        work.pending_users = work.proj.cited_user_ids.iter().cloned().collect();
-        Ok(ExportPhase::FetchUserIdentity(work))
+        Ok(ExportPhase::FetchPolicyHistory(work))
     }
 
     fn start_transparency_phase<P: StepPorts>(
@@ -330,6 +331,38 @@ impl ExportProvenanceBundleStepMachine {
         }
     }
 
+    fn step_fetch_projection<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut sub: Box<FetchVerifiedProjectionStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<(ExportPhase, SyncStepProgress<Value>), SyncError> {
+        match sub.step(deps, incoming, &mut self.warmed_users)? {
+            SyncStepProgress::NeedHttp(req) => Ok((
+                ExportPhase::FetchProjection(sub),
+                SyncStepProgress::NeedHttp(req),
+            )),
+            SyncStepProgress::Done(proj_val) => {
+                let work = init_export_work(deps, &self.document_id, proj_val)?;
+                let needs_dek_log = work.current_epoch > 1
+                    || !work.proj.content_key_bundles_by_epoch.contains_key(&1);
+                if needs_dek_log {
+                    let req = build_dek_log_req(deps, &self.document_id, None)?;
+                    Ok((
+                        ExportPhase::FetchDekLog(work, 0, 1),
+                        SyncStepProgress::NeedHttp(req),
+                    ))
+                } else {
+                    let req = build_pull_req(deps, &self.document_id, &work, None)?;
+                    Ok((
+                        ExportPhase::PullUpdates(work, None),
+                        SyncStepProgress::NeedHttp(req),
+                    ))
+                }
+            }
+        }
+    }
+
     /// Advances the export step machine until the next HTTP request or completion.
     ///
     /// # Errors
@@ -343,26 +376,11 @@ impl ExportProvenanceBundleStepMachine {
         let _ = self.resolve_trust_manifest(deps)?;
         loop {
             match std::mem::replace(&mut self.phase, ExportPhase::Done) {
-                ExportPhase::FetchProjection(mut sub) => {
-                    match sub.step(deps, incoming.take(), &mut self.warmed_users)? {
-                        SyncStepProgress::NeedHttp(req) => {
-                            self.phase = ExportPhase::FetchProjection(sub);
-                            return Ok(SyncStepProgress::NeedHttp(req));
-                        }
-                        SyncStepProgress::Done(proj_val) => {
-                            let work = init_export_work(deps, &self.document_id, proj_val)?;
-                            let needs_dek_log = work.current_epoch > 1
-                                || !work.proj.content_key_bundles_by_epoch.contains_key(&1);
-                            if needs_dek_log {
-                                let req = build_dek_log_req(deps, &self.document_id, None)?;
-                                self.phase = ExportPhase::FetchDekLog(work, 0, 1);
-                                return Ok(SyncStepProgress::NeedHttp(req));
-                            }
-                            let req = build_pull_req(deps, &self.document_id, &work, None)?;
-                            self.phase = ExportPhase::PullUpdates(work, None);
-                            return Ok(SyncStepProgress::NeedHttp(req));
-                        }
-                    }
+                ExportPhase::FetchProjection(sub) => {
+                    let (next, progress) =
+                        self.step_fetch_projection(deps, sub, incoming.take())?;
+                    self.phase = next;
+                    return Ok(progress);
                 }
                 ExportPhase::FetchDekLog(work, last_epoch, pages_fetched) => {
                     let (next, out) = self.step_fetch_dek_log(
@@ -386,6 +404,20 @@ impl ExportProvenanceBundleStepMachine {
                     };
                     let resp = decode_step_json_response(http_res)?;
                     self.phase = self.handle_pull_page(deps, work, &resp)?;
+                }
+                ExportPhase::FetchPolicyHistory(mut work) => {
+                    if let Some(req) =
+                        advance_policy_history_step(deps, &mut work, incoming.take())?
+                    {
+                        self.phase = ExportPhase::FetchPolicyHistory(work);
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
+                    if work.active_policy.is_some() || !work.pending_policy_sources.is_empty() {
+                        self.phase = ExportPhase::FetchPolicyHistory(work);
+                    } else {
+                        work.pending_users = work.proj.cited_user_ids.iter().cloned().collect();
+                        self.phase = ExportPhase::FetchUserIdentity(work);
+                    }
                 }
                 ExportPhase::FetchUserIdentity(work) => {
                     let (next, out) = self.step_fetch_user_identity(deps, work, incoming.take())?;

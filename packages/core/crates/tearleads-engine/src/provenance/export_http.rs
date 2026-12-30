@@ -19,6 +19,7 @@ use super::export_bundle::{
     CollectedProjectionArtifacts, canonical_json_of_value, encode_log_id_segment,
     extract_projection_artifacts,
 };
+use super::export_policy::{PendingPolicySource, extract_policy_history_sources};
 use crate::sync::crypto_records::{
     DocumentRecordDecryptOutcome, DocumentUpdateRecordMeta, decrypt_document_loro_update_typed,
 };
@@ -38,6 +39,8 @@ pub(super) struct ExportWork {
     pub(super) deks: BTreeMap<u32, Zeroizing<[u8; 32]>>,
     pub(super) raw_updates: Vec<Value>,
     pub(super) seen_cursors: BTreeSet<String>,
+    pub(super) pending_policy_sources: VecDeque<PendingPolicySource>,
+    pub(super) active_policy: Option<PendingPolicySource>,
     pub(super) pending_users: VecDeque<String>,
     pub(super) active_user: Option<PendingUserIdentity>,
     pub(super) identities: Vec<ProvenanceUserIdentity>,
@@ -66,6 +69,7 @@ pub(super) fn init_export_work<P: StepPorts>(
 ) -> Result<Box<ExportWork>, SyncError> {
     let organization_id = extract_doc_org_id(&doc_projection)?;
     let proj = extract_projection_artifacts(&doc_projection, &organization_id)?;
+    let pending_policy_sources = extract_policy_history_sources(&doc_projection, &organization_id)?;
     let (expected_ls, expected_th) = pull_frontier_expectations(&doc_projection)?;
     let current_epoch = read_bundle_epoch(&doc_projection)?;
     let current = unwrap_current_projection_dek(deps, document_id, &doc_projection, true)?;
@@ -85,6 +89,8 @@ pub(super) fn init_export_work<P: StepPorts>(
         deks: content_deks,
         raw_updates: Vec::new(),
         seen_cursors: BTreeSet::new(),
+        pending_policy_sources,
+        active_policy: None,
         pending_users: VecDeque::new(),
         active_user: None,
         identities: Vec::new(),

@@ -2,23 +2,24 @@
 //! sync, and batch-pull responses (`#4643` Phase 5).
 
 use serde_json::Value;
-use tearleads_core::canonical::{
-    KeyingHashDomain, keying_domain_hash, parse_canonical_json_within,
-};
-use tearleads_core::keying::limits::MAX_KEYING_ARTIFACT_VALUES;
+use tearleads_core::keying::document::header::WriteHeader;
+use tearleads_core::keying::read_artifact;
 use tearleads_core::transparency::{DocumentContentHeadLeaf, TransparencyLeaf};
 
-use super::extract::{ExtractedObligation, opt_str, req_str, req_u64, shape_refusal};
+use super::extract::{
+    ExtractedObligation, opt_str, proof_refusal, req_str, req_u64, shape_refusal,
+};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
 fn compute_write_header_hash_from_value(write_header: &Value) -> Result<String, SyncError> {
-    let canonical = artifact_from_json(write_header)?;
-    let parsed = parse_canonical_json_within(&canonical.json, MAX_KEYING_ARTIFACT_VALUES)
-        .map_err(|err| shape_refusal(&err.to_string()))?;
-    Ok(hex_lower(&keying_domain_hash(
-        KeyingHashDomain::WriteHeader,
-        &parsed,
-    )))
+    let art = artifact_from_json(write_header)?;
+    let digest = read_artifact(Some(&art), "writeHeader", |val| {
+        let normalized = WriteHeader::normalize(val)?;
+        normalized.hash()
+    })
+    .map_err(|err| shape_refusal(&err.to_string()))?
+    .map_err(proof_refusal)?;
+    Ok(hex_lower(&digest))
 }
 
 fn push_one_content_head(
@@ -202,10 +203,26 @@ mod tests {
 
     #[test]
     fn extracts_sync_and_pull_content_heads_and_caches_per_update_coords() {
+        let hex64 = "a".repeat(64);
         let wh = json!({
+            "version": 1,
             "organizationId": "org-1",
-            "documentId": "doc-1",
-            "contentRecordId": "upd-1",
+            "objectKind": "document",
+            "objectId": "doc-1",
+            "contentRecordId": "11111111-1111-4111-8111-111111111111",
+            "accessManifestHash": hex64,
+            "dependencyManifestHashes": [],
+            "targetHash": hex64,
+            "contentKeyEpoch": 1,
+            "encryptionSuite": crate::sync::crypto_records::CONTENT_RECORD_ENCRYPTION_SUITE,
+            "nonceDomainHash": hex64,
+            "metadataHash": hex64,
+            "ciphertextHash": hex64,
+            "writerUserId": "user-1",
+            "writerDeviceId": "device:dev-1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "writerKeyFingerprint": hex64,
+            "signedAt": "2026-06-01T00:00:00.000Z",
+            "signature": "AAAA",
         });
         let wh_hash = compute_write_header_hash_from_value(&wh).unwrap();
         let cvv = "a".repeat(64);

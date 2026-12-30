@@ -4,15 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use loro::{
-    ContainerID, ContainerType, JsonMapOp, JsonOpContent, LoroDoc, LoroValue, ValueOrContainer,
-};
+use loro::{ContainerID, ContainerType, JsonMapOp, JsonOpContent, LoroDoc, LoroValue};
 use serde_json::Value;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::keying::document::peer_claim::{
     PEER_CLAIM_METADATA_KEY_PREFIX, parse_signed_document_peer_claim,
 };
-use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::provenance::{
     ProvenanceBundle, ProvenancePrincipalPolicy, ProvenanceUpdateEntry, ProvenanceUserIdentity,
@@ -109,71 +106,6 @@ fn push_unique_manifest(
     Ok(())
 }
 
-fn collect_policy_evidence(
-    doc_projection: &Value,
-    cited_user_ids: &mut BTreeSet<String>,
-) -> Result<Vec<ProvenancePrincipalPolicy>, SyncError> {
-    let mut principal_policies = Vec::new();
-    let Some(by_org) = doc_projection
-        .get("policyEvidenceByOrganization")
-        .and_then(Value::as_object)
-    else {
-        return Ok(principal_policies);
-    };
-    for (org_id, ev) in by_org {
-        if let Some(org_chain) = ev
-            .get("organization")
-            .and_then(|o| o.get("chain"))
-            .and_then(Value::as_array)
-        {
-            let mut chain = Vec::new();
-            for st in org_chain {
-                if let Some(uid) = st.get("signerUserId").and_then(Value::as_str) {
-                    cited_user_ids.insert(uid.to_owned());
-                }
-                chain.push(canonical_json_of_value(st)?);
-            }
-            if !chain.is_empty() {
-                principal_policies.push(ProvenancePrincipalPolicy {
-                    organization_id: org_id.clone(),
-                    principal_type: ManagedPrincipalKind::Organization,
-                    principal_id: org_id.clone(),
-                    state_chain: chain,
-                });
-            }
-        }
-        if let Some(groups) = ev.get("groups").and_then(Value::as_array) {
-            for g in groups {
-                let Some(gid) = g
-                    .get("head")
-                    .and_then(|h| h.get("principalId"))
-                    .and_then(Value::as_str)
-                else {
-                    continue;
-                };
-                let mut chain = Vec::new();
-                if let Some(arr) = g.get("chain").and_then(Value::as_array) {
-                    for st in arr {
-                        if let Some(uid) = st.get("signerUserId").and_then(Value::as_str) {
-                            cited_user_ids.insert(uid.to_owned());
-                        }
-                        chain.push(canonical_json_of_value(st)?);
-                    }
-                }
-                if !chain.is_empty() {
-                    principal_policies.push(ProvenancePrincipalPolicy {
-                        organization_id: org_id.clone(),
-                        principal_type: ManagedPrincipalKind::Group,
-                        principal_id: gid.to_owned(),
-                        state_chain: chain,
-                    });
-                }
-            }
-        }
-    }
-    Ok(principal_policies)
-}
-
 pub(super) fn extract_projection_artifacts(
     doc_projection: &Value,
     organization_id: &str,
@@ -267,14 +199,13 @@ pub(super) fn extract_projection_artifacts(
             &mut cited_user_ids,
         )?;
     }
-    let principal_policies = collect_policy_evidence(doc_projection, &mut cited_user_ids)?;
 
     Ok(CollectedProjectionArtifacts {
         organization_id: organization_id.to_owned(),
         container_manifests,
         document_manifests: doc_manifests,
         content_key_bundles_by_epoch,
-        principal_policies,
+        principal_policies: Vec::new(),
         cited_user_ids,
     })
 }
@@ -366,15 +297,9 @@ pub(super) fn collect_peer_claim_authors_from_updates(
             ))
         })?;
     }
+    // Walk only each peer's OWN `peerClaim:<self>` MapSet ops in the oplog so a
+    // collaborator overwriting another peer's metadata key cannot DoS export.
     let mut raw_claims = Vec::new();
-    let meta = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
-    meta.for_each(|key, val| {
-        if key.starts_with(PEER_CLAIM_METADATA_KEY_PREFIX)
-            && let ValueOrContainer::Value(LoroValue::String(raw)) = val
-        {
-            raw_claims.push(raw.to_string());
-        }
-    });
     let end_vv = doc.oplog_vv();
     let empty_vv = loro::VersionVector::new();
     let schema = doc
@@ -390,12 +315,15 @@ pub(super) fn collect_peer_claim_authors_from_updates(
         let expected_key = format!("{PEER_CLAIM_METADATA_KEY_PREFIX}{}", change.id.peer);
         for op in &change.ops {
             if op.container == meta_root
-                && let JsonOpContent::Map(JsonMapOp::Insert {
-                    key,
-                    value: LoroValue::String(raw),
-                }) = &op.content
+                && let JsonOpContent::Map(JsonMapOp::Insert { key, value }) = &op.content
                 && key.as_str() == expected_key
             {
+                let LoroValue::String(raw) = value else {
+                    return Err(SyncError::Keying(KeyingRefusal::verification(
+                        KeyingVerificationCode::InvalidShape,
+                        "non-string PeerClaim op authored by peer in document history",
+                    )));
+                };
                 raw_claims.push(raw.to_string());
             }
         }

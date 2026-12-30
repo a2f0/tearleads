@@ -16,6 +16,7 @@ import {
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
+import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
   asVerifiedContainerManifest,
@@ -257,5 +258,60 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
     expect("sync" in item1).toBe(true);
     expect(item1.sync.updates[0]?.contentHead).toEqual(u1Head);
     expect(DOCUMENT_SYNC_ERROR_CODES.conflict).toBe("document_sync_conflict");
+  });
+
+  test("seeded POST /documents create attaches initialSync.acceptedOutgoingContentHeads and verifies its proof in Rust", async () => {
+    const { app, provisioned, witness } =
+      await createWitnessedTransparencyRouteApp("p5-seeded-create", 0xb4);
+    const alice = await registerActorInTransparencyLog(app);
+    const root = await bootstrapRoot(alice);
+    const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
+
+    const { documentId, request, updateId } = await createSeededDocumentRequest(
+      {
+        owner: alice,
+        root,
+      },
+    );
+    const res = await app.request("/documents", {
+      body: JSON.stringify(request),
+      headers: transparencyAuthHeaders(alice.token, undefined, true),
+      method: "POST",
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const created = await res.json();
+    expect(isDocumentCreateResponse(created)).toBe(true);
+    expect(created.id).toBe(documentId);
+    const seedHead =
+      created.initialSync?.acceptedOutgoingContentHeads?.[updateId];
+    expect(seedHead).toBeDefined();
+    expect(seedHead?.prevHash).toBeNull();
+    expect(seedHead?.sequence).toBeGreaterThan(0);
+
+    const seedUpdate = request.initialSync?.outgoingUpdates[0];
+    expect(seedUpdate).toBeDefined();
+    if (!seedUpdate || !seedHead) return;
+    const headerHash = await computeKeyingDomainHash(
+      "tearleads.keying.write-header",
+      readKeyingCanonicalJson(seedUpdate.writeHeader, "writeHeader"),
+    );
+    const leaf = await prepareCanonicalTransparencyLeaf({
+      committedVersionVectorHash: seedHead.committedVersionVectorHash,
+      documentId,
+      leafKind: "document_content_head",
+      organizationId: orgId,
+      prevHash: null,
+      sequence: seedHead.sequence,
+      writeHeaderHash: headerHash,
+    });
+    const verified = await verifyProofEnvelopeInRust({
+      envelope: created.transparencyProof,
+      minInclusions: 3,
+      provisioned,
+      witness,
+    });
+    expect(verified.inclusions.map((inc) => inc.leafHash)).toContain(
+      leaf.leafHash,
+    );
   });
 });

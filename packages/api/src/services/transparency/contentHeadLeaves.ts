@@ -11,7 +11,7 @@ import type {
   DocumentSyncResponse,
   DocumentSyncUpdateResponse,
 } from "@tearleads/validators/response";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { DocumentContentHeadLeaf } from "../../workflows/transparency/contentHeadLeaf";
 import { parseCanonicalTransparencyLeaf } from "../../workflows/transparency/leafParser";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
@@ -65,34 +65,43 @@ async function queryContentHeadLeafRows(
   objectKeys: readonly string[],
   headerHashes: readonly string[],
 ): Promise<readonly { readonly canonicalLeafJson: string }[]> {
-  const [committedRows, pendingRows] = await Promise.all([
-    db
-      .select({
-        canonicalLeafJson: transparencyLogEntries.canonicalLeafJson,
-      })
-      .from(transparencyLogEntries)
-      .where(
-        and(
-          eq(transparencyLogEntries.logId, logId),
-          eq(transparencyLogEntries.leafKind, "document_content_head"),
-          inArray(transparencyLogEntries.objectKey, objectKeys),
-          inArray(transparencyLogEntries.lineageHash, headerHashes),
+  const committedRows = await db
+    .select({
+      canonicalLeafJson: transparencyLogEntries.canonicalLeafJson,
+      lineageHash: transparencyLogEntries.lineageHash,
+    })
+    .from(transparencyLogEntries)
+    .where(
+      and(
+        eq(transparencyLogEntries.logId, logId),
+        eq(transparencyLogEntries.leafKind, "document_content_head"),
+        inArray(transparencyLogEntries.objectKey, objectKeys),
+        inArray(transparencyLogEntries.lineageHash, headerHashes),
+      ),
+    );
+  const foundHashes = new Set(committedRows.map((row) => row.lineageHash));
+  const missingHashes = headerHashes.filter((hash) => !foundHashes.has(hash));
+  if (missingHashes.length === 0) {
+    return committedRows;
+  }
+  const pendingRows = await db
+    .select({
+      canonicalLeafJson: transparencyLogPendingLeaves.canonicalLeafJson,
+    })
+    .from(transparencyLogPendingLeaves)
+    .where(
+      and(
+        eq(transparencyLogPendingLeaves.logId, logId),
+        eq(transparencyLogPendingLeaves.status, "pending"),
+        eq(transparencyLogPendingLeaves.leafKind, "document_content_head"),
+        inArray(transparencyLogPendingLeaves.objectKey, objectKeys),
+        inArray(
+          sql<string>`(${transparencyLogPendingLeaves.canonicalLeafJson}::jsonb ->> 'writeHeaderHash')`,
+          missingHashes,
         ),
       ),
-    db
-      .select({
-        canonicalLeafJson: transparencyLogPendingLeaves.canonicalLeafJson,
-      })
-      .from(transparencyLogPendingLeaves)
-      .where(
-        and(
-          eq(transparencyLogPendingLeaves.logId, logId),
-          eq(transparencyLogPendingLeaves.status, "pending"),
-          eq(transparencyLogPendingLeaves.leafKind, "document_content_head"),
-          inArray(transparencyLogPendingLeaves.objectKey, objectKeys),
-        ),
-      ),
-  ]);
+    )
+    .limit(missingHashes.length * 2);
   return [...committedRows, ...pendingRows];
 }
 

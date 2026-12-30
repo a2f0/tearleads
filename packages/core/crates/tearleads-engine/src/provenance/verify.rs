@@ -5,9 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use loro::{
-    ContainerID, ContainerType, JsonMapOp, JsonOpContent, LoroDoc, LoroValue, ValueOrContainer,
-};
+use loro::{ContainerID, ContainerType, JsonMapOp, JsonOpContent, LoroDoc, LoroValue};
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     TransparencyProofCoords, VerifiedAttributionSpan, VerifiedPeerAuthor,
@@ -73,23 +71,13 @@ fn extract_and_verify_peer_claims(
     doc: &LoroDoc,
     core: &VerifiedCoreProvenance,
 ) -> Result<BTreeMap<String, SignedDocumentPeerClaim>, SyncError> {
+    // Inspect each peer's OWN `peerClaim:<self>` MapSet ops directly in the
+    // Loro oplog (matching online `peer_claim_resolve.rs`). Ignoring foreign
+    // writes to `peerClaim:<other>` prevents a collaborator from DoS'ing
+    // verification by overwriting another peer's metadata entry with garbage,
+    // while remaining strictly fail-closed on any peer's own malformed,
+    // forged, or revoked claim.
     let mut verified = BTreeMap::new();
-    let meta = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
-    let mut entries: Vec<(String, String)> = Vec::new();
-    meta.for_each(|key, val| {
-        if let Some(peer_id) = key.strip_prefix(PEER_CLAIM_METADATA_KEY_PREFIX)
-            && let ValueOrContainer::Value(LoroValue::String(raw)) = val
-        {
-            entries.push((peer_id.to_owned(), raw.to_string()));
-        }
-    });
-    for (peer_id, raw) in entries {
-        let claim = verify_peer_claim_strict(&raw, &peer_id, core)?;
-        let _ = verified.insert(peer_id, claim);
-    }
-
-    // Also inspect oplog MapSet ops for any peer whose claim was overwritten or
-    // deleted in LWW state, rejecting any tampered claim emitted by that peer.
     let end_vv = doc.oplog_vv();
     let empty_vv = loro::VersionVector::new();
     let schema = doc
@@ -108,12 +96,15 @@ fn extract_and_verify_peer_claims(
             if op.container != meta_root {
                 continue;
             }
-            if let JsonOpContent::Map(JsonMapOp::Insert {
-                key,
-                value: LoroValue::String(raw),
-            }) = &op.content
+            if let JsonOpContent::Map(JsonMapOp::Insert { key, value }) = &op.content
                 && key.as_str() == expected_key
             {
+                let LoroValue::String(raw) = value else {
+                    return Err(SyncError::Keying(KeyingRefusal::verification(
+                        KeyingVerificationCode::InvalidShape,
+                        format!("non-string PeerClaim op authored by peer {change_peer}"),
+                    )));
+                };
                 let claim = verify_peer_claim_strict(raw, &change_peer, core)?;
                 verified.entry(change_peer.clone()).or_insert(claim);
             }

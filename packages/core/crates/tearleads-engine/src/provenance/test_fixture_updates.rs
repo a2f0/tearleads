@@ -9,22 +9,30 @@ use tearleads_core::keying::document::peer_claim::{
     DOCUMENT_PEER_CLAIM_VERSION, DocumentPeerClaimPayload, derive_peer_claim_peer_id,
     encode_signed_document_peer_claim, peer_claim_metadata_key, sign_document_peer_claim,
 };
+use tearleads_core::keying::enums::ManagedPrincipalKind;
+use tearleads_core::keying::principal::PrincipalState;
+use tearleads_core::keying::read_artifact;
+use tearleads_core::pqc::ml_dsa87_sign;
 use tearleads_core::provenance::{ProvenanceContentHead, ProvenanceUpdateEntry};
 use tearleads_core::transparency::{
-    DocumentContentHeadLeaf, TransparencyLeaf, compute_committed_version_vector_hash,
+    DocumentContentHeadLeaf, PrincipalPolicyHeadLeaf, TransparencyLeaf,
+    compute_committed_version_vector_hash,
 };
 
 use super::test_fixture::{
-    ALICE_ID, DEV_B_ID, DOC_ID, FixtureKeys, IdentityFixturePart, ORG_ID, U1_ID, U2_ID,
-    hash_canonical_domain, sign_canonical_domain,
+    ALICE_ID, DEV_B_ID, DOC_ID, FixtureKeys, IdentityFixturePart, ORG_ID, RevokeDevBMode, U1_ID,
+    U2_ID, hash_canonical_domain, sign_canonical_domain,
 };
 use crate::auth::hkdf_32;
+use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
 use crate::crdt::get_import_blob_metadata;
 use crate::sync::crypto_records::{
-    CONTENT_RECORD_ENCRYPTION_SUITE, compute_content_record_nonce_domain_hash,
-    compute_document_content_record_metadata_hash,
+    CONTENT_RECORD_ENCRYPTION_SUITE, DocumentUpdateRecordMeta,
+    compute_content_record_nonce_domain_hash, compute_document_content_record_metadata_hash,
+    encrypt_document_loro_update,
 };
+use crate::test_support::TestRng;
 
 fn keyed_plaintext_hash(
     dek: &[u8; 32],
@@ -129,6 +137,95 @@ fn make_signed_write_header(input: &WriteHeaderInput<'_>) -> (String, String) {
     (json, hash)
 }
 
+pub(super) struct SignedPolicyStateFixture {
+    pub(super) state_json: String,
+    pub(super) state_value: serde_json::Value,
+    pub(super) state_hash: String,
+    pub(super) referenced_head: serde_json::Value,
+    pub(super) leaf: TransparencyLeaf,
+}
+
+pub(super) struct PolicyStateFixtureInput<'a> {
+    pub(super) principal_type: ManagedPrincipalKind,
+    pub(super) principal_id: &'a str,
+    pub(super) version: u64,
+    pub(super) prev_state_hash: Option<&'a str>,
+    pub(super) signer_device_id: &'a str,
+    pub(super) signer_pub: &'a [u8],
+    pub(super) signer_sec: &'a [u8],
+    pub(super) enc_pub: &'a [u8],
+}
+
+pub(super) fn build_signed_policy_state(
+    input: &PolicyStateFixtureInput<'_>,
+) -> SignedPolicyStateFixture {
+    let signer_fp = encode_lower_hex(&sha256_bytes(input.signer_pub));
+    let key_fp = encode_lower_hex(&sha256_bytes(input.enc_pub));
+    let enc_b64 = encode_canonical_base64(input.enc_pub);
+    let zero_h = encode_lower_hex(&[u8::try_from(0x20 + input.version).expect("ver"); 32]);
+    let unsigned = serde_json::json!({
+        "encapsulationPublicKey": enc_b64,
+        "externalAuthority": serde_json::Value::Null,
+        "grantCount": 1,
+        "grantRoot": zero_h,
+        "keyEpoch": 1,
+        "keyFingerprint": key_fp,
+        "memberCount": 1,
+        "memberEnvelopesRoot": zero_h,
+        "membershipMode": "projection",
+        "membershipRoot": zero_h,
+        "payloadCiphertextHash": zero_h,
+        "prevStateHash": input.prev_state_hash,
+        "principalId": input.principal_id,
+        "principalType": input.principal_type.as_str(),
+        "projectionRoot": zero_h,
+        "signedAt": format!("2026-06-01T00:00:0{}.000Z", input.version),
+        "signerDeviceId": input.signer_device_id,
+        "signerUserId": ALICE_ID,
+        "signerUserKeyFingerprint": signer_fp,
+        "version": input.version,
+    });
+    let art = crate::sync::artifact_from_json(&unsigned).expect("unsigned state");
+    let (frame, state_hash) = read_artifact(Some(&art), "principalState", |val| {
+        let st = PrincipalState::normalize(val)?;
+        Ok((st.frame(), encode_lower_hex(&st.hash())))
+    })
+    .expect("read")
+    .expect("normalize");
+    let sig = ml_dsa87_sign(&frame, input.signer_sec, &[], &[], true).expect("sign state");
+    let mut signed = unsigned;
+    signed["signature"] = serde_json::Value::String(encode_canonical_base64(&sig));
+    signed["stateHash"] = serde_json::Value::String(state_hash.clone());
+    let state_json = crate::sync::artifact_from_json(&signed)
+        .expect("signed state")
+        .json;
+    let referenced_head = serde_json::json!({
+        "keyEpoch": 1,
+        "keyFingerprint": key_fp,
+        "principalId": input.principal_id,
+        "principalType": input.principal_type.as_str(),
+        "stateHash": state_hash,
+        "version": input.version,
+    });
+    let leaf = TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
+        organization_id: ORG_ID.to_owned(),
+        principal_type: input.principal_type,
+        principal_id: input.principal_id.to_owned(),
+        policy_version: input.version,
+        prev_hash: input.prev_state_hash.map(ToOwned::to_owned),
+        key_epoch: 1,
+        state_hash: state_hash.clone(),
+        key_fingerprint: key_fp,
+    });
+    SignedPolicyStateFixture {
+        state_json,
+        state_value: signed,
+        state_hash,
+        referenced_head,
+        leaf,
+    }
+}
+
 pub(super) fn build_first_update(
     keys: &FixtureKeys,
     dek: &[u8; 32],
@@ -141,6 +238,7 @@ pub(super) fn build_first_update(
     Vec<u8>,
     loro::VersionVector,
     String,
+    u64,
 ) {
     let alpha_fp = encode_lower_hex(&sha256_bytes(&keys.alpha_sig_pub));
     let peer_salt_a = encode_lower_hex(&[0xa1; 16]);
@@ -218,7 +316,7 @@ pub(super) fn build_first_update(
             committed_version_vector_hash: u1_cvv_hash,
         },
     };
-    (entry, leaf, u1_bytes, u1_frontier, u1_wh_hash)
+    (entry, leaf, u1_bytes, u1_frontier, u1_wh_hash, peer_a)
 }
 
 pub(super) struct SecondUpdateInput<'a> {
@@ -230,15 +328,16 @@ pub(super) struct SecondUpdateInput<'a> {
     pub(super) u1_bytes: &'a [u8],
     pub(super) u1_frontier: &'a loro::VersionVector,
     pub(super) u1_wh_hash: &'a str,
-    pub(super) revoke_dev_b_in_v3: bool,
-    pub(super) revoke_dev_b_peer_claim_only: bool,
+    pub(super) u1_peer_id: u64,
+    pub(super) revoke_dev_b: RevokeDevBMode,
     pub(super) forge_peer_claim_b: bool,
+    pub(super) foreign_overwrite_peer_a_claim: bool,
 }
 
 fn build_peer_claim_b(input: &SecondUpdateInput<'_>, peer_b: u64, peer_salt_b: String) -> String {
     let keys = input.keys;
     let beta_fp = encode_lower_hex(&sha256_bytes(&keys.beta_sig_pub));
-    let claim_b_device_id = if input.revoke_dev_b_peer_claim_only {
+    let claim_b_device_id = if input.revoke_dev_b == RevokeDevBMode::PeerClaimOnly {
         input.identity.beta_signer_id.clone()
     } else {
         format!("device:{DEV_B_ID}:{}", input.identity.beta_state_hash)
@@ -283,6 +382,15 @@ pub(super) fn build_second_update(
         .get_map(DOCUMENT_METADATA_MAP_KEY)
         .insert(&peer_claim_metadata_key(peer_b), encoded_claim)
         .expect("insert claim b");
+    if input.foreign_overwrite_peer_a_claim {
+        doc_b
+            .get_map(DOCUMENT_METADATA_MAP_KEY)
+            .insert(
+                &peer_claim_metadata_key(input.u1_peer_id),
+                "corrupted-by-foreign-peer",
+            )
+            .expect("foreign overwrite");
+    }
     doc_b.get_text("body").insert(5, " world").expect("insert2");
     doc_b.commit();
     let u2_bytes = doc_b
@@ -290,7 +398,7 @@ pub(super) fn build_second_update(
         .expect("export u2");
     let u2_meta = get_import_blob_metadata(&u2_bytes).expect("u2 meta");
     let u2_pt_hash = keyed_plaintext_hash(input.dek, input.content_key_epoch, U2_ID, &u2_bytes);
-    let (u2_signer_id, u2_pub, u2_sec) = if input.revoke_dev_b_in_v3 {
+    let (u2_signer_id, u2_pub, u2_sec) = if input.revoke_dev_b == RevokeDevBMode::WriteHeader {
         (
             input.identity.beta_signer_id.as_str(),
             keys.beta_sig_pub.as_slice(),
@@ -356,4 +464,94 @@ fn compute_vv_hash(vv: &loro::VersionVector) -> String {
         .collect();
     let refs: Vec<(&str, u32)> = owned.iter().map(|(p, c)| (p.as_str(), *c)).collect();
     compute_committed_version_vector_hash(ORG_ID, DOC_ID, &refs).expect("cvv")
+}
+
+pub(super) struct EncryptedUpdateWireInput<'a> {
+    pub(super) dek: &'a [u8; 32],
+    pub(super) writer_device_id: &'a str,
+    pub(super) writer_fp: &'a str,
+    pub(super) writer_sec: &'a [u8],
+    pub(super) update_id: &'a str,
+    pub(super) sequence: u64,
+    pub(super) prev_wh_hash: Option<&'a str>,
+    pub(super) doc_mh: &'a str,
+    pub(super) target_hash: &'a str,
+    pub(super) loro_bytes: &'a [u8],
+    pub(super) full_frontier: &'a loro::VersionVector,
+    pub(super) signed_at: &'a str,
+}
+
+pub(super) fn build_encrypted_update_wire(
+    rng: &mut TestRng,
+    input: &EncryptedUpdateWireInput<'_>,
+) -> (serde_json::Value, String, TransparencyLeaf) {
+    let meta_blob = get_import_blob_metadata(input.loro_bytes).expect("meta");
+    let rec_meta = DocumentUpdateRecordMeta {
+        organization_id: ORG_ID,
+        document_id: DOC_ID,
+        content_key_epoch: 2,
+        update_id: input.update_id,
+        partial_start_vv: &meta_blob.partial_start_version_vector,
+        partial_end_vv: &meta_blob.partial_end_version_vector,
+        dependency_vv: &meta_blob.dependency_version_vector,
+    };
+    let enc = encrypt_document_loro_update(
+        &PureRustBulkCrypto,
+        rng,
+        input.dek,
+        &rec_meta,
+        input.loro_bytes,
+    )
+    .expect("enc");
+    let wh_unsigned = serde_json::json!({
+        "accessManifestHash": input.doc_mh,
+        "ciphertextHash": enc.ciphertext_hash,
+        "contentKeyEpoch": 2,
+        "contentRecordId": input.update_id,
+        "dependencyManifestHashes": [],
+        "encryptionSuite": CONTENT_RECORD_ENCRYPTION_SUITE,
+        "metadataHash": enc.metadata_hash,
+        "nonceDomainHash": enc.nonce_domain_hash,
+        "objectId": DOC_ID,
+        "objectKind": "document",
+        "organizationId": ORG_ID,
+        "signedAt": input.signed_at,
+        "targetHash": input.target_hash,
+        "version": 1,
+        "writerDeviceId": input.writer_device_id,
+        "writerKeyFingerprint": input.writer_fp,
+        "writerUserId": ALICE_ID,
+    });
+    let mut wh_signed = wh_unsigned.clone();
+    wh_signed["signature"] = serde_json::Value::String(sign_canonical_domain(
+        KeyingHashDomain::WriteHeaderSigning,
+        &wh_unsigned,
+        input.writer_sec,
+    ));
+    let wh_hash = hash_canonical_domain(KeyingHashDomain::WriteHeader, &wh_signed);
+    let cvv = compute_vv_hash(input.full_frontier);
+    let leaf = TransparencyLeaf::DocumentContentHead(DocumentContentHeadLeaf {
+        document_id: DOC_ID.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        sequence: input.sequence,
+        prev_hash: input.prev_wh_hash.map(ToOwned::to_owned),
+        write_header_hash: wh_hash.clone(),
+        committed_version_vector_hash: cvv.clone(),
+    });
+    let wire = serde_json::json!({
+        "id": input.update_id,
+        "createdAt": input.signed_at,
+        "partialStartVersionVector": meta_blob.partial_start_version_vector,
+        "partialEndVersionVector": meta_blob.partial_end_version_vector,
+        "dependencyVersionVector": meta_blob.dependency_version_vector,
+        "plaintextHash": enc.plaintext_hash,
+        "encryptedData": enc.encrypted_data,
+        "writeHeader": wh_signed,
+        "contentHead": {
+            "sequence": input.sequence,
+            "prevHash": input.prev_wh_hash,
+            "committedVersionVectorHash": cvv,
+        },
+    });
+    (wire, wh_hash, leaf)
 }

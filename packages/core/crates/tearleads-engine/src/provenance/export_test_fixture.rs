@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use loro::LoroDoc;
 use serde_json::{Value, json};
-use tearleads_core::canonical::KeyingHashDomain;
+use tearleads_core::canonical::{KeyingHashDomain, StringMap};
 use tearleads_core::encode_lower_hex;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
@@ -21,25 +21,27 @@ use tearleads_core::keying::document::peer_claim::{
     DOCUMENT_PEER_CLAIM_VERSION, DocumentPeerClaimPayload, derive_peer_claim_peer_id,
     encode_signed_document_peer_claim, peer_claim_metadata_key, sign_document_peer_claim,
 };
+use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_core::transparency::{
-    AccessManifestHeadLeaf, DocumentContentHeadLeaf, DocumentContentKeyBundleLeaf,
-    GenesisSnapshotAnchor, PinnedWitnessKey, TRANSPARENCY_TRUST_MANIFEST_VERSION,
-    TransparencyDeploymentTier, TransparencyLeaf, TransparencyManifestObjectKind,
-    TransparencyTrustManifest, TrustedTransparencyLog, UnsignedRootIdentityPop,
-    WitnessCosignatureAlgorithm, compute_committed_version_vector_hash,
-    ed25519_public_key_from_seed, serialize_transparency_trust_manifest, sign_root_identity_pop,
+    AccessManifestHeadLeaf, DocumentContentKeyBundleLeaf, GenesisSnapshotAnchor, PinnedWitnessKey,
+    TRANSPARENCY_TRUST_MANIFEST_VERSION, TransparencyDeploymentTier, TransparencyLeaf,
+    TransparencyManifestObjectKind, TransparencyTrustManifest, TrustedTransparencyLog,
+    UnsignedRootIdentityPop, WitnessCosignatureAlgorithm, ed25519_public_key_from_seed,
+    serialize_transparency_trust_manifest, sign_root_identity_pop,
 };
 use zeroize::Zeroizing;
 
 use super::test_fixture::{
     ALICE_ID, API_ORIGIN, DEV_A_ID, DEV_B_ID, DOC_ID, DeviceLinkInput, LOG_ID, ORG_ID, U1_ID,
-    U2_ID, WITNESS_ID, hash_canonical_domain, make_device_link, sign_canonical_domain,
-    sign_witnessed_checkpoint,
+    U2_ID, WITNESS_ID, hash_canonical_domain, make_device_link, sign_witnessed_checkpoint,
+};
+use super::test_fixture_updates::{
+    EncryptedUpdateWireInput, PolicyStateFixtureInput, build_encrypted_update_wire,
+    build_signed_policy_state,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
-use crate::crdt::get_import_blob_metadata;
 use crate::sync::crypto_dek_seal::{
     DocumentDekKeyringEntryInput, SealDocumentDekBridgeInput, seal_document_dek_keyring,
     seal_document_dek_predecessor_bridge,
@@ -54,12 +56,11 @@ use crate::sync::crypto_kek::{
 use crate::sync::crypto_kek_wrap::{
     compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
 };
-use crate::sync::crypto_records::{
-    CONTENT_RECORD_ENCRYPTION_SUITE, DocumentUpdateRecordMeta,
-    derive_document_content_key_commitment, encrypt_document_loro_update,
+use crate::sync::crypto_records::derive_document_content_key_commitment;
+use crate::sync::mutations::author::{
+    ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
-use crate::sync::mutations::author::{ContainerMutationAuthor, UserEncryptionTarget};
-use crate::sync::mutations::wraps::build_container_user_wrap;
+use crate::sync::mutations::wraps::{build_container_group_wrap, build_container_user_wrap};
 use crate::sync::mutations::{
     AccessEventSignInput, build_container_key_epoch_json, derive_container_manifest_from_state,
     derive_document_link_set_manifest_from_state, sign_access_event,
@@ -70,6 +71,7 @@ use crate::test_support::TestRng;
 pub(super) const BOB_ID: &str = "88888888-8888-4888-8888-888888888888";
 const BOB_DEV_ID: &str = "99999999-9999-4999-8999-999999999999";
 const CTR_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const GRP_ID: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 pub(super) const NOW_ISO: &str = "2026-06-01T00:03:05.000Z";
 pub(super) const NOW_MS: u64 = 1_780_272_185_000;
 pub(super) const WIT_TS: u64 = 1_780_272_180;
@@ -100,6 +102,10 @@ pub(super) struct ExportTestWorld {
     pub(super) leaf_hashes: Vec<[u8; 32]>,
     pub(super) hash_to_idx: BTreeMap<String, usize>,
     pub(super) proj_batch: Value,
+    pub(super) org_policy_v1: Value,
+    pub(super) grp_policy_v1: Value,
+    pub(super) grp_policy_v2: Value,
+    pub(super) grp_policy_ref: GroupPrincipalPolicyRef,
     pub(super) ckb1_signed_bundle: Value,
     pub(super) ckb2_signed_bundle: Value,
     pub(super) u1_wire: Value,
@@ -202,100 +208,6 @@ fn build_user_world(
     }
 }
 
-struct EncryptedUpdateWireInput<'a> {
-    dek: &'a [u8; 32],
-    alice: &'a UserWorld,
-    update_id: &'a str,
-    sequence: u64,
-    prev_wh_hash: Option<&'a str>,
-    doc_mh: &'a str,
-    target_hash: &'a str,
-    loro_bytes: &'a [u8],
-    full_frontier: &'a loro::VersionVector,
-    signed_at: &'a str,
-}
-
-fn build_encrypted_update_wire(
-    rng: &mut TestRng,
-    input: &EncryptedUpdateWireInput<'_>,
-) -> (Value, String, TransparencyLeaf) {
-    let meta_blob = get_import_blob_metadata(input.loro_bytes).unwrap();
-    let rec_meta = DocumentUpdateRecordMeta {
-        organization_id: ORG_ID,
-        document_id: DOC_ID,
-        content_key_epoch: 2,
-        update_id: input.update_id,
-        partial_start_vv: &meta_blob.partial_start_version_vector,
-        partial_end_vv: &meta_blob.partial_end_version_vector,
-        dependency_vv: &meta_blob.dependency_version_vector,
-    };
-    let enc = encrypt_document_loro_update(
-        &PureRustBulkCrypto,
-        rng,
-        input.dek,
-        &rec_meta,
-        input.loro_bytes,
-    )
-    .unwrap();
-    let wh_unsigned = json!({
-        "accessManifestHash": input.doc_mh,
-        "ciphertextHash": enc.ciphertext_hash,
-        "contentKeyEpoch": 2,
-        "contentRecordId": input.update_id,
-        "dependencyManifestHashes": [],
-        "encryptionSuite": CONTENT_RECORD_ENCRYPTION_SUITE,
-        "metadataHash": enc.metadata_hash,
-        "nonceDomainHash": enc.nonce_domain_hash,
-        "objectId": DOC_ID,
-        "objectKind": "document",
-        "organizationId": ORG_ID,
-        "signedAt": input.signed_at,
-        "targetHash": input.target_hash,
-        "version": 1,
-        "writerDeviceId": input.alice.dev_signer_id,
-        "writerKeyFingerprint": input.alice.dev_fp,
-        "writerUserId": ALICE_ID,
-    });
-    let mut wh_signed = wh_unsigned.clone();
-    wh_signed["signature"] = Value::String(sign_canonical_domain(
-        KeyingHashDomain::WriteHeaderSigning,
-        &wh_unsigned,
-        &input.alice.dev_sec,
-    ));
-    let wh_hash = hash_canonical_domain(KeyingHashDomain::WriteHeader, &wh_signed);
-    let owned_vv: Vec<(String, u32)> = input
-        .full_frontier
-        .iter()
-        .map(|(&p, &c)| (p.to_string(), u32::try_from(c).unwrap()))
-        .collect();
-    let vv_refs: Vec<(&str, u32)> = owned_vv.iter().map(|(p, c)| (p.as_str(), *c)).collect();
-    let cvv = compute_committed_version_vector_hash(ORG_ID, DOC_ID, &vv_refs).unwrap();
-    let leaf = TransparencyLeaf::DocumentContentHead(DocumentContentHeadLeaf {
-        document_id: DOC_ID.to_owned(),
-        organization_id: ORG_ID.to_owned(),
-        sequence: input.sequence,
-        prev_hash: input.prev_wh_hash.map(ToOwned::to_owned),
-        write_header_hash: wh_hash.clone(),
-        committed_version_vector_hash: cvv.clone(),
-    });
-    let wire = json!({
-        "id": input.update_id,
-        "createdAt": input.signed_at,
-        "partialStartVersionVector": meta_blob.partial_start_version_vector,
-        "partialEndVersionVector": meta_blob.partial_end_version_vector,
-        "dependencyVersionVector": meta_blob.dependency_version_vector,
-        "plaintextHash": enc.plaintext_hash,
-        "encryptedData": enc.encrypted_data,
-        "writeHeader": wh_signed,
-        "contentHead": {
-            "sequence": input.sequence,
-            "prevHash": input.prev_wh_hash,
-            "committedVersionVectorHash": cvv,
-        },
-    });
-    (wire, wh_hash, leaf)
-}
-
 pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
     let alice = build_user_world(0x21, ALICE_ID, DEV_A_ID, Some(DEV_B_ID));
     let bob = build_user_world(0x31, BOB_ID, BOB_DEV_ID, None);
@@ -319,15 +231,62 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
     let kek_pk_b64 = encode_canonical_base64(&kek_pair.public_key);
     let key_epoch_id = compute_container_kek_material_id(CTR_ID, 1, &kek).unwrap();
     let user_head = alice_target.referenced_user_device_head_json();
-    let grants = json!([{
-        "subjectType": "user", "subjectId": ALICE_ID, "accessLevel": "admin",
-    }]);
+    let org_v1 = build_signed_policy_state(&PolicyStateFixtureInput {
+        principal_type: ManagedPrincipalKind::Organization,
+        principal_id: ORG_ID,
+        version: 1,
+        prev_state_hash: None,
+        signer_device_id: &alice.dev_signer_id,
+        signer_pub: &alice.dev_pub,
+        signer_sec: &alice.dev_sec,
+        enc_pub: &alice.enc_pub,
+    });
+    let grp_v1 = build_signed_policy_state(&PolicyStateFixtureInput {
+        principal_type: ManagedPrincipalKind::Group,
+        principal_id: GRP_ID,
+        version: 1,
+        prev_state_hash: None,
+        signer_device_id: &alice.dev_signer_id,
+        signer_pub: &alice.dev_pub,
+        signer_sec: &alice.dev_sec,
+        enc_pub: &alice.enc_pub,
+    });
+    let grp_v2 = build_signed_policy_state(&PolicyStateFixtureInput {
+        principal_type: ManagedPrincipalKind::Group,
+        principal_id: GRP_ID,
+        version: 2,
+        prev_state_hash: Some(&grp_v1.state_hash),
+        signer_device_id: &alice.dev_signer_id,
+        signer_pub: &alice.dev_pub,
+        signer_sec: &alice.dev_sec,
+        enc_pub: &alice.enc_pub,
+    });
+    let mut member_identities = StringMap::new();
+    member_identities.insert(
+        BOB_ID.to_owned(),
+        user_identity_bundle_fingerprint(API_ORIGIN, BOB_ID, &bob.root_pub, &bob.rec_pub),
+    );
+    let grp_policy_ref = GroupPrincipalPolicyRef {
+        principal_id: GRP_ID.to_owned(),
+        version: 2,
+        key_epoch: 1,
+        state_hash: grp_v2.state_hash,
+        key_fingerprint: alice.enc_fp.clone(),
+        encapsulation_public_key_b64: encode_canonical_base64(&alice.enc_pub),
+        member_user_ids: vec![BOB_ID.to_owned()],
+        member_identities,
+        historical_heads: Vec::new(),
+    };
+    let grants = json!([
+        { "subjectType": "group", "subjectId": GRP_ID, "accessLevel": "read" },
+        { "subjectType": "user", "subjectId": ALICE_ID, "accessLevel": "admin" },
+    ]);
     let ctr_body = json!({
         "eventType": "container.create", "parentContainerId": Value::Null,
         "parentManifestHash": Value::Null, "metadataDocumentId": format!("meta-{CTR_ID}"),
         "systemSlot": Value::Null, "containerKeyEpochId": key_epoch_id,
         "containerKeyPublicKey": kek_pk_b64, "directGrants": grants,
-        "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [user_head],
+        "referencedPrincipalHeads": [grp_v2.referenced_head], "referencedUserDeviceHeads": [user_head],
     });
     let ctr_ev = sign_access_event(
         rng,
@@ -351,7 +310,7 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
         "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
         "metadataDocumentId": format!("meta-{CTR_ID}"), "systemSlot": Value::Null,
         "containerKeyEpochId": key_epoch_id, "containerKeyPublicKey": kek_pk_b64,
-        "directGrants": grants, "referencedPrincipalHeads": [],
+        "directGrants": grants, "referencedPrincipalHeads": [grp_v2.referenced_head],
         "referencedUserDeviceHeads": [user_head],
     }))
     .unwrap();
@@ -371,6 +330,14 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
         &kek,
     )
     .unwrap();
+    let (g_wrap, g_target) = build_container_group_wrap(
+        rng,
+        &key_epoch_id,
+        &ctr_man.manifest_hash,
+        &grp_policy_ref,
+        &kek,
+    )
+    .unwrap();
     let ctr_bundle = json!({
         "event": { "body": ctr_body, "event": ctr_ev.event, "eventHash": ctr_ev.event_hash },
         "manifest": ctr_man.manifest, "manifestHash": ctr_man.manifest_hash, "state": ctr_man.state,
@@ -381,9 +348,9 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
         "containerManifestHistory": [], "keyEpoch": key_epoch,
         "keyEpochHash": compute_container_key_epoch_hash(&key_epoch).unwrap(),
         "keyring": Value::Null,
-        "keyTargetHash": compute_container_kek_recipient_target_hash(&json!([u_target])).unwrap(),
+        "keyTargetHash": compute_container_kek_recipient_target_hash(&json!([g_target, u_target])).unwrap(),
         "parentContainerKeyEpochId": Value::Null,
-        "recipientTargets": [u_target], "wraps": [u_wrap],
+        "recipientTargets": [g_target, u_target], "wraps": [g_wrap, u_wrap],
     });
 
     let doc_body = json!({
@@ -515,28 +482,27 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
     let mut leaves = Vec::new();
     leaves.extend(alice.leaves.clone());
     leaves.extend(bob.leaves.clone());
-    leaves.push(TransparencyLeaf::AccessManifestHead(
-        AccessManifestHeadLeaf {
+    leaves.extend([
+        org_v1.leaf,
+        grp_v1.leaf,
+        grp_v2.leaf,
+        TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
             object_kind: TransparencyManifestObjectKind::Container,
             object_id: CTR_ID.to_owned(),
             organization_id: ORG_ID.to_owned(),
             epoch: 1,
             prev_hash: None,
             manifest_hash: ctr_man.manifest_hash.clone(),
-        },
-    ));
-    leaves.push(TransparencyLeaf::AccessManifestHead(
-        AccessManifestHeadLeaf {
+        }),
+        TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
             object_kind: TransparencyManifestObjectKind::Document,
             object_id: DOC_ID.to_owned(),
             organization_id: ORG_ID.to_owned(),
             epoch: 1,
             prev_hash: None,
             manifest_hash: doc_man.manifest_hash.clone(),
-        },
-    ));
-    leaves.push(TransparencyLeaf::DocumentContentKeyBundle(
-        DocumentContentKeyBundleLeaf {
+        }),
+        TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
             document_id: DOC_ID.to_owned(),
             organization_id: ORG_ID.to_owned(),
             content_key_epoch: 1,
@@ -544,10 +510,8 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
             bundle_hash: ckb1.bundle_hash.clone(),
             link_set_manifest_hash: doc_man.manifest_hash.clone(),
             content_key_commitment: comm1,
-        },
-    ));
-    leaves.push(TransparencyLeaf::DocumentContentKeyBundle(
-        DocumentContentKeyBundleLeaf {
+        }),
+        TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
             document_id: DOC_ID.to_owned(),
             organization_id: ORG_ID.to_owned(),
             content_key_epoch: 2,
@@ -555,10 +519,10 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
             bundle_hash: ckb2.bundle_hash.clone(),
             link_set_manifest_hash: doc_man.manifest_hash.clone(),
             content_key_commitment: comm2.clone(),
-        },
-    ));
-    leaves.push(u1_leaf);
-    leaves.push(u2_leaf);
+        }),
+        u1_leaf,
+        u2_leaf,
+    ]);
 
     let (log_pub, log_sec) = ml_dsa87_keygen(&[0x01; 32]).unwrap();
     let wit_seed = [0x02_u8; 32];
@@ -609,7 +573,14 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
         to_served_access_manifest_bundle(&ctr_bundle).unwrap(),
     );
     let mut policy_by_org = serde_json::Map::new();
-    policy_by_org.insert(ORG_ID.to_owned(), json!({ "organizationPayloads": [] }));
+    policy_by_org.insert(
+        ORG_ID.to_owned(),
+        json!({
+            "organization": { "head": org_v1.referenced_head, "grant": "grant-org-1" },
+            "groups": [{ "head": grp_v2.referenced_head, "grant": "grant-grp-1" }],
+            "organizationPayloads": [],
+        }),
+    );
     let proj_batch = json!({
         "bundles": bundles, "omittedBundles": [],
         "policyEvidenceByOrganization": policy_by_org,
@@ -655,6 +626,10 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
         leaf_hashes,
         hash_to_idx,
         proj_batch,
+        org_policy_v1: org_v1.state_value,
+        grp_policy_v1: grp_v1.state_value,
+        grp_policy_v2: grp_v2.state_value,
+        grp_policy_ref,
         ckb1_signed_bundle: ckb1.signed_bundle,
         ckb2_signed_bundle: ckb2.signed_bundle,
         u1_wire,
@@ -708,7 +683,9 @@ fn build_two_updates(
         rng,
         &EncryptedUpdateWireInput {
             dek: dek2,
-            alice,
+            writer_device_id: &alice.dev_signer_id,
+            writer_fp: &alice.dev_fp,
+            writer_sec: &alice.dev_sec,
             update_id: U1_ID,
             sequence: 1,
             prev_wh_hash: None,
@@ -756,7 +733,9 @@ fn build_two_updates(
         rng,
         &EncryptedUpdateWireInput {
             dek: dek2,
-            alice,
+            writer_device_id: &alice.dev_signer_id,
+            writer_fp: &alice.dev_fp,
+            writer_sec: &alice.dev_sec,
             update_id: U2_ID,
             sequence: 2,
             prev_wh_hash: Some(&u1_wh_hash),

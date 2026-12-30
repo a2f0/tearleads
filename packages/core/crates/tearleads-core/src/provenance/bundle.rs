@@ -18,11 +18,13 @@ pub const PROVENANCE_BUNDLE_VERSION: u32 = 1;
 /// Hard cap on `.tlproof` JSON byte length accepted by [`super::parse_provenance_bundle`].
 pub const MAX_PROVENANCE_BUNDLE_BYTES: usize = 64 * 1024 * 1024;
 
-/// Hard cap on updates carried inside one `.tlproof` v1 bundle.
-pub const MAX_PROVENANCE_UPDATES: usize = 20_000;
+/// Hard cap on updates carried inside one `.tlproof` v1 bundle (aligned with
+/// [`MAX_PROVENANCE_BUNDLE_BYTES`] and `MAX_PROVENANCE_JSON_VALUES` so the
+/// full cap is genuinely reachable with ML-DSA-87 `WriteHeader` signatures).
+pub const MAX_PROVENANCE_UPDATES: usize = 8_000;
 
 /// Hard cap on per-log Merkle inclusions carried inside one `.tlproof` v1 bundle.
-pub const MAX_PROVENANCE_INCLUSIONS: usize = 25_000;
+pub const MAX_PROVENANCE_INCLUSIONS: usize = 12_000;
 
 /// Verified identity and `UserDeviceState` chain for one participating user.
 #[derive(Debug, Clone, PartialEq, Eq)]

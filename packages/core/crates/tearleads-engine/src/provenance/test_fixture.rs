@@ -7,10 +7,11 @@ use tearleads_core::encode_lower_hex;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
 use tearleads_core::provenance::{
-    ProvenanceBundle, ProvenanceHistoricalCheckpoint, ProvenanceUserIdentity,
-    serialize_provenance_bundle,
+    ProvenanceBundle, ProvenanceHistoricalCheckpoint, ProvenancePrincipalPolicy,
+    ProvenanceUserIdentity, serialize_provenance_bundle,
 };
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, DocumentContentKeyBundleLeaf, GenesisSnapshotAnchor, LogProofBundle,
@@ -24,7 +25,10 @@ use tearleads_core::transparency::{
     sign_witness_cosignature_ed25519,
 };
 
-use super::test_fixture_updates::{SecondUpdateInput, build_first_update, build_second_update};
+use super::test_fixture_updates::{
+    PolicyStateFixtureInput, SecondUpdateInput, build_first_update, build_second_update,
+    build_signed_policy_state,
+};
 use crate::sync::crypto_records::derive_document_content_key_commitment;
 
 pub(super) const API_ORIGIN: &str = "https://api.tearleads.test";
@@ -382,6 +386,7 @@ fn build_identity_part(keys: &FixtureKeys, revoke_dev_b_in_v3: bool) -> Identity
 pub(super) fn build_doc_access_manifest_part(
     keys: &FixtureKeys,
     alpha_signer_id: &str,
+    referenced_principal_heads: &[serde_json::Value],
 ) -> (String, String, TransparencyLeaf) {
     let alpha_fp = encode_lower_hex(&sha256_bytes(&keys.alpha_sig_pub));
     let zero_h = encode_lower_hex(&[0x33; 32]);
@@ -424,7 +429,7 @@ pub(super) fn build_doc_access_manifest_part(
         "objectKind": "document",
         "organizationId": ORG_ID,
         "previousManifestHash": serde_json::Value::Null,
-        "referencedPrincipalHeads": [],
+        "referencedPrincipalHeads": referenced_principal_heads,
         "referencedUserDeviceHeads": [],
         "structuralHash": zero_h,
         "version": 1,
@@ -605,6 +610,7 @@ pub(super) enum RevokeDevBMode {
 pub(super) struct FixtureOptions {
     pub(super) revoke_dev_b: RevokeDevBMode,
     pub(super) forge_peer_claim_b: bool,
+    pub(super) foreign_overwrite_peer_a_claim: bool,
     pub(super) empty_epoch1_rotated_to_epoch2: bool,
     pub(super) extra_padding_leaves: usize,
 }
@@ -659,12 +665,43 @@ fn build_ckb_epochs_part(
     }
 }
 
+fn push_padding_leaves(leaves: &mut Vec<TransparencyLeaf>, count: usize) {
+    for pad_idx in 0..count {
+        let mut h = [0_u8; 32];
+        h[..8].copy_from_slice(&(pad_idx as u64).to_be_bytes());
+        leaves.push(TransparencyLeaf::UserDeviceStateHead(
+            UserDeviceStateHeadLeaf {
+                user_id: format!("pad-user-{pad_idx}"),
+                device_state_version: 1,
+                prev_hash: None,
+                state_hash: encode_lower_hex(&h),
+                key_epoch: 1,
+                user_encryption_key_fingerprint: encode_lower_hex(&[0x55; 32]),
+            },
+        ));
+    }
+}
+
 pub(super) fn build_valid_fixture_with_options(opts: FixtureOptions) -> TestFixture {
     let keys = FixtureKeys::generate();
     let identity = build_identity_part(&keys, opts.revoke_dev_b != RevokeDevBMode::None);
     let mut leaves = identity.leaves.clone();
-    let (doc_manifest_json, doc_manifest_hash, doc_manifest_leaf) =
-        build_doc_access_manifest_part(&keys, &identity.alpha_signer_id);
+    let org_policy = build_signed_policy_state(&PolicyStateFixtureInput {
+        principal_type: ManagedPrincipalKind::Organization,
+        principal_id: ORG_ID,
+        version: 1,
+        prev_state_hash: None,
+        signer_device_id: &identity.alpha_signer_id,
+        signer_pub: &keys.alpha_sig_pub,
+        signer_sec: &keys.alpha_sig_sec,
+        enc_pub: &keys.user_enc_epoch1,
+    });
+    leaves.push(org_policy.leaf);
+    let (doc_manifest_json, doc_manifest_hash, doc_manifest_leaf) = build_doc_access_manifest_part(
+        &keys,
+        &identity.alpha_signer_id,
+        std::slice::from_ref(&org_policy.referenced_head),
+    );
     leaves.push(doc_manifest_leaf);
     let (active_epoch, active_dek, content_key_bundles, content_keys) = build_ckb_epochs_part(
         &keys,
@@ -673,7 +710,7 @@ pub(super) fn build_valid_fixture_with_options(opts: FixtureOptions) -> TestFixt
         opts.empty_epoch1_rotated_to_epoch2,
         &mut leaves,
     );
-    let (u1_entry, u1_leaf, u1_bytes, u1_frontier, u1_wh_hash) = build_first_update(
+    let (u1_entry, u1_leaf, u1_bytes, u1_frontier, u1_wh_hash, u1_peer_id) = build_first_update(
         &keys,
         &active_dek,
         active_epoch,
@@ -691,25 +728,13 @@ pub(super) fn build_valid_fixture_with_options(opts: FixtureOptions) -> TestFixt
         u1_bytes: &u1_bytes,
         u1_frontier: &u1_frontier,
         u1_wh_hash: &u1_wh_hash,
-        revoke_dev_b_in_v3: opts.revoke_dev_b == RevokeDevBMode::WriteHeader,
-        revoke_dev_b_peer_claim_only: opts.revoke_dev_b == RevokeDevBMode::PeerClaimOnly,
+        u1_peer_id,
+        revoke_dev_b: opts.revoke_dev_b,
         forge_peer_claim_b: opts.forge_peer_claim_b,
+        foreign_overwrite_peer_a_claim: opts.foreign_overwrite_peer_a_claim,
     });
     leaves.push(u2_leaf);
-    for pad_idx in 0..opts.extra_padding_leaves {
-        let mut h = [0_u8; 32];
-        h[..8].copy_from_slice(&(pad_idx as u64).to_be_bytes());
-        leaves.push(TransparencyLeaf::UserDeviceStateHead(
-            UserDeviceStateHeadLeaf {
-                user_id: format!("pad-user-{pad_idx}"),
-                device_state_version: 1,
-                prev_hash: None,
-                state_hash: encode_lower_hex(&h),
-                key_epoch: 1,
-                user_encryption_key_fingerprint: encode_lower_hex(&[0x55; 32]),
-            },
-        ));
-    }
+    push_padding_leaves(&mut leaves, opts.extra_padding_leaves);
 
     let (witnessed_ts_early, witnessed_ts_final) = (1_780_272_060_u64, 1_780_272_180_u64);
     let (manifest, manifest_json, historical_checkpoints, transparency_proof) =
@@ -733,7 +758,12 @@ pub(super) fn build_valid_fixture_with_options(opts: FixtureOptions) -> TestFixt
             root_identity_pop_json: identity.pop_json,
             device_state_chain: identity.device_chain,
         }],
-        principal_policies: Vec::new(),
+        principal_policies: vec![ProvenancePrincipalPolicy {
+            organization_id: ORG_ID.to_owned(),
+            principal_type: ManagedPrincipalKind::Organization,
+            principal_id: ORG_ID.to_owned(),
+            state_chain: vec![org_policy.state_json],
+        }],
         container_manifests: Vec::new(),
         document_manifests: vec![doc_manifest_json],
         content_key_bundles,

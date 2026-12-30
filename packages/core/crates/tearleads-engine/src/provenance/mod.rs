@@ -6,6 +6,7 @@ mod export;
 mod export_bundle;
 mod export_http;
 mod export_leaves;
+mod export_policy;
 mod report;
 mod verify;
 
