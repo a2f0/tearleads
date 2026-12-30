@@ -176,9 +176,9 @@ export class CoLocatedRustWorkerClient {
 
     const errorListener = (event: Event) => {
       if (
-        (this.state.status !== "opening" &&
-          this.state.status !== "ready" &&
-          this.state.status !== "deleting") ||
+        !this.isActiveForFailure() ||
+        this.state.status === "idle" ||
+        this.state.status === "loading" ||
         this.state.generation !== generation
       ) {
         return;
@@ -306,7 +306,21 @@ export class CoLocatedRustWorkerClient {
     }
   }
 
+  private isActiveForFailure(): boolean {
+    return (
+      this.state.status === "opening" ||
+      this.state.status === "ready" ||
+      this.state.status === "deleting"
+    );
+  }
+
   private handlePushEvent(event: CoLocatedRustEnginePushEvent): void {
+    if (event.event === "engineTrapped") {
+      if (this.isActiveForFailure()) {
+        this.onFailure(event.message);
+      }
+      return;
+    }
     try {
       if (event.event === "httpMetric") {
         this.pushHandlers.onHttpMetric?.(event.metric);

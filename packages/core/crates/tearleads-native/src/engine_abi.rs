@@ -407,8 +407,11 @@ pub unsafe extern "C" fn tearleads_native_engine_close(handle: u64) -> i32 {
                 }
             }
             Err(poisoned) => {
-                // Mutex was poisoned by an unwind/panic; leave any open Loro
-                // read window intact so the next launch can attribute the crash.
+                // `release-native` inherits `panic = "abort"` so shipped panics
+                // terminate the process immediately (preserving open windows and
+                // the host's positive visibility marker). In unwinding/test
+                // builds, skip clean-close window deletion when poisoned so the
+                // next launch can still attribute the crash.
                 if let Some(mut inst) = poisoned.into_inner().take() {
                     inst.state.clear();
                     drop(inst);

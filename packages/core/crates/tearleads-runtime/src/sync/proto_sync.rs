@@ -37,7 +37,7 @@ pub(crate) use crate::sync::proto_sync_helpers::{
 };
 use crate::sync::proto_sync_status::encode_sync_status_proto;
 use crate::sync::recovery::sync_loro_lifetime::{
-    parse_loro_lifetime_config, reconcile_ended_loro_lifetimes_in_storage,
+    parse_loro_lifetime_config, reconcile_loro_lifetimes_in_storage,
 };
 use crate::sync::sync_effects::{MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES};
 use crate::sync::sync_group_names::handle_want_group_names;
@@ -53,9 +53,10 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         let user_id = require_non_empty(&request.user_id, "userId")?.to_owned();
         let device_id = require_non_empty(&request.device_id, "deviceId")?.to_owned();
         let loro_lifetime = parse_loro_lifetime_config(request.loro_lifetime.as_ref())?;
-        if let Some(cfg) = loro_lifetime.as_ref() {
-            reconcile_ended_loro_lifetimes_in_storage(self.host, cfg)?;
-        }
+        let retained_loro_visible_lifetimes = match loro_lifetime.as_ref() {
+            Some(cfg) => reconcile_loro_lifetimes_in_storage(self.host, cfg)?,
+            None => Vec::new(),
+        };
         let _ = init_sync_runtime_core(
             self.state,
             SyncEngineConfig {
@@ -67,7 +68,10 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             loro_lifetime,
         );
         let status = status_after_credential_change(self.state)?;
-        Ok(SyncInitResponse { status })
+        Ok(SyncInitResponse {
+            status,
+            retained_loro_visible_lifetimes,
+        })
     }
 
     fn sync_set_session(

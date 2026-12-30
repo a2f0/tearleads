@@ -167,21 +167,31 @@ outlives clears the `loro_runtime` attempts of accepted updates on save
 apart never add up to a void. A window whose page failed clears none. A final
 void stands. Persistent browser (`CoLocatedRustEngineCoordinator`), Electrobun
 (`electrobunNativeEngineClient.ts`), and Capacitor
-(`capacitorNativeEngineClient.ts`) shells attach host clean-exit and
-hidden-exit markers (`createLoroHostLifetimeTracker` in
+(`capacitorNativeEngineClient.ts`) shells attach positive host visibility
+markers (`createLoroHostLifetimeTracker` in
 [`loroHostLifetime.ts`](../../packages/client-sdk/src/sqlite/engine-worker/loro-lifetime/loroHostLifetime.ts))
 via `SyncInitRequest.loro_lifetime` (`SyncLoroLifetimeConfig`), enabling
 `LoroWindowPolicy::CountVisibleDeaths` whenever synchronous `localStorage` and
 page visibility (`visibilitychange` / `pagehide`) are available and failing
 closed to `LoroWindowPolicy::IsolateOnly` otherwise (while CLI runs stay
-`LoroWindowPolicy::Disabled`). On `SyncInit`,
+`LoroWindowPolicy::Disabled`). Markers are written only once sync initializes
+and only while visible, removed on hide, `pagehide`, or clean exit, and cleared
+on database delete; because marker absence always means "do not count", quota
+or storage failures fail closed rather than charging a hidden death. When a
+browser worker catches `EngineWasmTrappedError`, it posts an `engineTrapped`
+push event so the coordinator detaches visibility listeners without removing
+the positive marker before teardown or reload. On `SyncInit`,
 [`sync_loro_lifetime.rs`](../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_loro_lifetime.rs)
-atomically discards `document_loro_windows` rows for ended hidden lifetimes and
-downgrades rows for ended failed lifetimes before the host prunes those markers;
-on native handles, `tearleads_native_engine_close`
+atomically discards `document_loro_windows` rows for any foreign lifetime not
+present in `confirmed_visible_lifetimes` and returns
+`retained_loro_visible_lifetimes` for confirmed rows that still await claiming.
+On native handles, `release-native` builds inherit `panic = "abort"` (so a
+panic terminates immediately, leaving SQLite rows and the positive visibility
+marker intact), while `tearleads_native_engine_close`
 ([`engine_abi.rs`](../../packages/core/crates/tearleads-native/src/engine_abi.rs))
-also clears the handle's own open windows on a clean close while preserving them
-when the instance lock was poisoned by an unwind.
+clears the handle's own open windows on a clean close and skips clearing when
+poisoned by an unwind in unwinding builds (where `remoteEngineTransport.ts`
+also detaches the visibility marker on poisoned-lock errors).
 
 Four residuals remain. Under `CountVisibleDeaths`, an honest update that fails
 the runtime, or ends the process while the app is visible, in three separate
@@ -196,11 +206,10 @@ claim counts at most one attempt per update, so tabs that die together in one
 browser process count one. While an update is unsettled, the device applies
 nothing served after it on that document and cannot bind attachments to it (for
 up to three visible process lifetimes under `CountVisibleDeaths`, or without a
-lifetime bound under the current default `IsolateOnly` until the host enables
-`CountVisibleDeaths` or the decoder/data changes); its own writes still push
-and settle. The live apply after a page's save opens no window, so a payload
-that kills the process there records no attempt. Founding views do not open
-read windows in the Rust engine.
+lifetime bound on hosts that fail closed to `IsolateOnly` until the decoder or
+data changes); its own writes still push and settle. The live apply after a
+page's save opens no window, so a payload that kills the process there records
+no attempt. Founding views do not open read windows in the Rust engine.
 
 ## Peer Ownership
 

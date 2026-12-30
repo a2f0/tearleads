@@ -204,6 +204,27 @@ pub fn has_open_loro_window_for_lifetime<S: StoragePort + ?Sized>(
     Ok(!res.rows.is_empty())
 }
 
+/// Lists distinct `lifetime_id` values present in `document_loro_windows`
+/// other than `exclude_lifetime_id`, ordered by `lifetime_id ASC`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_foreign_loro_window_lifetimes<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    exclude_lifetime_id: &str,
+) -> Result<Vec<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT DISTINCT lifetime_id FROM "document_loro_windows"
+           WHERE lifetime_id != ?1 ORDER BY lifetime_id ASC"#,
+        text_binds(&[exclude_lifetime_id]),
+    )?;
+    res.rows
+        .iter()
+        .map(|row| req_text(row, "document_loro_windows", "lifetime_id"))
+        .collect()
+}
+
 fn exec_loro_windows_for_lifetime<S: StoragePort + ?Sized>(
     storage: &mut S,
     sql: &str,

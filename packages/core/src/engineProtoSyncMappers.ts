@@ -176,11 +176,8 @@ function mapLoroWindowPolicy(
 
 function buildSyncLoroLifetimeConfig(cfg: EngineWasmSyncLoroLifetimeConfig) {
   return {
-    endedFailedLifetimes: cfg.endedFailedLifetimes
-      ? [...cfg.endedFailedLifetimes]
-      : [],
-    endedHiddenLifetimes: cfg.endedHiddenLifetimes
-      ? [...cfg.endedHiddenLifetimes]
+    confirmedVisibleLifetimes: cfg.confirmedVisibleLifetimes
+      ? [...cfg.confirmedVisibleLifetimes]
       : [],
     ...(cfg.lifetimeId !== undefined ? { lifetimeId: cfg.lifetimeId } : {}),
     policy: mapLoroWindowPolicy(cfg.policy),
@@ -196,6 +193,20 @@ export function buildSyncInitRequest(config: EngineWasmSyncConfig) {
       ? { loroLifetime: buildSyncLoroLifetimeConfig(config.loroLifetime) }
       : {}),
     userId: config.userId,
+  };
+}
+
+export function attachRetainedLoroVisibleLifetimes(
+  status: EngineWasmSyncStatus,
+  config: EngineWasmSyncConfig,
+  retained: ReadonlyArray<string>,
+): EngineWasmSyncStatus {
+  if (config.loroLifetime?.policy !== "countVisibleDeaths") {
+    return status;
+  }
+  return {
+    ...status,
+    retainedLoroVisibleLifetimes: [...retained],
   };
 }
 

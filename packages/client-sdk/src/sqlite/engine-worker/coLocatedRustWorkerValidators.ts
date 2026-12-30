@@ -161,12 +161,8 @@ function isValidSyncLoroLifetimeConfig(value: unknown): boolean {
   if (!isOptionalNonEmptyString(lifetimeId)) {
     return false;
   }
-  const hidden = prop(value, "endedHiddenLifetimes");
-  const failed = prop(value, "endedFailedLifetimes");
-  return (
-    (hidden === undefined || isNonEmptyStringArray(hidden)) &&
-    (failed === undefined || isNonEmptyStringArray(failed))
-  );
+  const confirmed = prop(value, "confirmedVisibleLifetimes");
+  return confirmed === undefined || isNonEmptyStringArray(confirmed);
 }
 
 function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {

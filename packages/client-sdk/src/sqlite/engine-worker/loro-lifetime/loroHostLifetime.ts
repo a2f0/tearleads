@@ -1,13 +1,11 @@
 /**
- * Host clean-exit and hidden-exit marker tracker enabling
+ * Host positive visibility marker tracker enabling
  * `LoroWindowPolicy::CountVisibleDeaths` (`VoidUpdateProgress.tla`, `#3194`).
  *
- * Each persistent database scope hashes its `dbName` into a synchronous
- * `localStorage` namespace so multiple accounts/databases on one origin never
- * interfere. When working synchronous storage and page visibility (`pagehide`
- * / `visibilitychange`) are both available, the tracker enables
- * `countVisibleDeaths` with a stable `lifetimeId`; otherwise it fails closed
- * to `isolateOnly` without writing any markers.
+ * Markers are written only once sync initializes and only while visible, and
+ * removed on hide, `pagehide`, or clean exit. Because marker absence always
+ * means "do not count", quota or storage errors fail closed rather than
+ * charging a hidden death against an honest update.
  */
 
 import type { EngineWasmSyncLoroLifetimeConfig } from "@tearleads/core/engine-wasm";
@@ -17,39 +15,33 @@ import {
   type LoroHostLifetimeState,
   transitionLoroHostLifetime,
 } from "./loroHostLifetimeMachine";
+import {
+  clearLoroLifetimeMarkers,
+  collectScopedVisibleMarkers,
+  createPageLoroVisibility,
+  defaultBrowserMarkerStorage,
+  defaultBrowserVisibility,
+  isNativeLockPoisonedError,
+  type LoroHostMarkerStorage,
+  type LoroHostVisibility,
+  type LoroHostVisibilityPage,
+  loroMarkerScopeTag,
+  markerKey,
+  probeMarkers,
+  quietly,
+  VISIBLE_MARKER_PREFIX,
+  writeVisibleVerified,
+} from "./loroHostLifetimeStorage";
 
-const HIDDEN_MARKER_PREFIX = "tearleads-loro-hidden:";
-const FAILED_MARKER_PREFIX = "tearleads-loro-failed:";
-const PROBE_MARKER_PREFIX = "tearleads-loro-probe:";
-
-/** Synchronous key-value storage used for clean-exit / hidden markers (`localStorage`). */
-export interface LoroHostMarkerStorage {
-  readonly length: number;
-  getItem(key: string): string | null;
-  key(index: number): string | null;
-  removeItem(key: string): void;
-  setItem(key: string, value: string): void;
-}
-
-/** Page / WebView visibility surface used to classify `HiddenKill` exits. */
-export interface LoroHostVisibility {
-  hidden(): boolean;
-  subscribe(listener: () => void): () => void;
-}
-
-/** Minimal DOM-like page surface adapted into {@link LoroHostVisibility}. */
-export interface LoroHostVisibilityPage {
-  addEventListener(type: "pagehide" | "pageshow", listener: () => void): void;
-  removeEventListener(
-    type: "pagehide" | "pageshow",
-    listener: () => void,
-  ): void;
-  readonly document: {
-    addEventListener(type: "visibilitychange", listener: () => void): void;
-    removeEventListener(type: "visibilitychange", listener: () => void): void;
-    readonly visibilityState: string;
-  };
-}
+export {
+  clearLoroLifetimeMarkers,
+  createPageLoroVisibility,
+  isNativeLockPoisonedError,
+  type LoroHostMarkerStorage,
+  type LoroHostVisibility,
+  type LoroHostVisibilityPage,
+  loroMarkerScopeTag,
+};
 
 export interface CreateLoroHostLifetimeTrackerOptions {
   /** Database name used to namespace markers per persistent database. */
@@ -71,31 +63,37 @@ export interface PreparedSyncInitLoroLifetime {
    */
   readonly config: EngineWasmSyncLoroLifetimeConfig | undefined;
   /**
-   * Prunes only the ended-lifetime markers reconciled by this `SyncInit` call.
-   * Call only after `SyncInit` succeeds against SQLite.
+   * Prunes foreign visibility markers sent in `config.confirmedVisibleLifetimes`
+   * except those returned in `retainedVisibleLifetimes` (which still have
+   * unclaimed rows in `document_loro_windows`). Pass `undefined` when `SyncInit`
+   * was bypassed (active sync reused) so no markers are pruned prematurely.
    */
-  readonly ackReconciled: () => void;
+  readonly ackReconciled: (
+    retainedVisibleLifetimes: ReadonlyArray<string> | undefined,
+  ) => void;
 }
 
 export interface LoroHostLifetimeTracker {
   /** Current closed state of this host lifetime tracker. */
   getState(): LoroHostLifetimeState;
   /**
-   * Builds the `SyncInit` Loro lifetime config, collecting any foreign ended
-   * hidden/failed markers for this database scope.
+   * Writes the own positive visibility marker (when visible) and collects any
+   * foreign positive visibility markers for this database scope.
    */
   prepareSyncInit(): PreparedSyncInitLoroLifetime;
   /**
-   * Marks this lifetime as exiting cleanly (writes the hidden marker
+   * Marks this lifetime as exiting cleanly (removes own visibility marker
    * synchronously and detaches listeners so clean teardown never counts).
    */
   markCleanExit(): void;
   /**
-   * Detaches listeners after an unexpected worker/native crash WITHOUT writing
-   * a hidden marker, so a subsequent crash-recovery reload never masks a
-   * visible death.
+   * Detaches listeners after an unexpected worker/native trap or crash WITHOUT
+   * removing the visibility marker, so a subsequent crash-recovery reload never
+   * erases a visible crash.
    */
   markCrashed(): void;
+  /** Removes every visibility marker stored for this database scope. */
+  clearScope(): void;
 }
 
 /** Injectable browser/test overrides for host Loro lifetime marker tracking. */
@@ -104,7 +102,7 @@ export interface LoroHostLifetimeEnvOptions {
   readonly visibility?: LoroHostVisibility | null | undefined;
 }
 
-/** Host clean-exit / hidden-exit marker configuration for a remote native transport. */
+/** Host positive visibility marker configuration for a remote native transport. */
 export interface RemoteEngineLoroLifetimeOptions
   extends LoroHostLifetimeEnvOptions {
   readonly dbName: string;
@@ -113,10 +111,27 @@ export interface RemoteEngineLoroLifetimeOptions
   readonly registerCrashDetach?: ((detach: () => void) => void) | undefined;
 }
 
+function extractRetainedVisibleLifetimes(
+  result: unknown,
+): ReadonlyArray<string> | undefined {
+  if (typeof result !== "object" || result === null) return undefined;
+  if (Reflect.get(result, "kind") !== "syncStatus") return undefined;
+  const status = Reflect.get(result, "status");
+  if (typeof status !== "object" || status === null) return undefined;
+  const retained = Reflect.get(status, "retainedLoroVisibleLifetimes");
+  if (
+    Array.isArray(retained) &&
+    retained.every((entry) => typeof entry === "string")
+  ) {
+    return retained;
+  }
+  return undefined;
+}
+
 /**
  * Enriches a `syncStart` command with host Loro lifetime markers when the
- * caller has not already specified `config.loroLifetime`, and prunes the
- * reconciled foreign markers only after `run` resolves.
+ * caller has not already specified `config.loroLifetime`, and prunes settled
+ * foreign markers only after `SyncInit` resolves.
  */
 export async function runWithLoroLifetime<
   TCommand extends { readonly method: string },
@@ -146,7 +161,7 @@ export async function runWithLoroLifetime<
     config: { ...config, loroLifetime: prepared.config },
   } as TCommand;
   const result = await run(enriched);
-  prepared.ackReconciled();
+  prepared.ackReconciled(extractRetainedVisibleLifetimes(result));
   return result;
 }
 
@@ -155,6 +170,7 @@ export interface LoroLifetimeEpochController {
   startEpoch(): void;
   markCleanExit(): void;
   markCrashed(): void;
+  clearScope(): void;
   runCommand<TCommand extends { readonly method: string }, TResult>(
     command: TCommand,
     run: (enriched: TCommand) => Promise<TResult>,
@@ -166,6 +182,10 @@ export function createLoroLifetimeEpochController(
 ): LoroLifetimeEpochController {
   let active: LoroHostLifetimeTracker | null = null;
   return {
+    clearScope() {
+      if (active) active.clearScope();
+      else clearLoroLifetimeMarkers(options.dbName, options.storage);
+    },
     markCleanExit() {
       const current = active;
       active = null;
@@ -186,150 +206,13 @@ export function createLoroLifetimeEpochController(
   };
 }
 
-function quietly<T>(fn: () => T, fallback: T): T {
-  try {
-    return fn();
-  } catch {
-    return fallback;
-  }
-}
-
-/** Deterministic 64-bit FNV-1a hex tag (synchronous, zero `:` characters). */
-export function loroMarkerScopeTag(dbName: string): string {
-  let hi = 0x811c9dc5;
-  let lo = 0xcbf29ce4;
-  for (let i = 0; i < dbName.length; i += 1) {
-    const code = dbName.charCodeAt(i);
-    hi = Math.imul(hi ^ code, 0x01000193) >>> 0;
-    lo = Math.imul(lo ^ (code + i + 1), 0x01000193) >>> 0;
-  }
-  return `${hi.toString(16).padStart(8, "0")}${lo.toString(16).padStart(8, "0")}`;
-}
-
-function markerKey(prefix: string, scopeTag: string, id: string): string {
-  return `${prefix}${scopeTag}:${id}`;
-}
-
-/** Adapts browser/WebView `visibilitychange`, `pagehide`, and `pageshow` events. */
-export function createPageLoroVisibility(
-  page: LoroHostVisibilityPage,
-): LoroHostVisibility {
-  let pageHidden = false;
-  return {
-    hidden: () => pageHidden || page.document.visibilityState === "hidden",
-    subscribe(listener) {
-      const onVisibilityChange = () => {
-        listener();
-      };
-      const onPageHide = () => {
-        pageHidden = true;
-        listener();
-      };
-      const onPageShow = () => {
-        pageHidden = false;
-        listener();
-      };
-      page.document.addEventListener("visibilitychange", onVisibilityChange);
-      page.addEventListener("pagehide", onPageHide);
-      page.addEventListener("pageshow", onPageShow);
-      return () => {
-        page.document.removeEventListener(
-          "visibilitychange",
-          onVisibilityChange,
-        );
-        page.removeEventListener("pagehide", onPageHide);
-        page.removeEventListener("pageshow", onPageShow);
-      };
-    },
-  };
-}
-
-function defaultBrowserMarkerStorage(): LoroHostMarkerStorage | null {
-  return quietly(() => {
-    const storage = globalThis.localStorage;
-    if (
-      typeof storage !== "object" ||
-      storage === null ||
-      typeof storage.getItem !== "function" ||
-      typeof storage.setItem !== "function" ||
-      typeof storage.removeItem !== "function" ||
-      typeof storage.key !== "function"
-    ) {
-      return null;
-    }
-    return storage;
-  }, null);
-}
-
-function defaultBrowserVisibility(): LoroHostVisibility | null {
-  return quietly(() => {
-    const doc = globalThis.document;
-    if (
-      typeof doc !== "object" ||
-      doc === null ||
-      typeof doc.visibilityState !== "string" ||
-      typeof doc.addEventListener !== "function" ||
-      typeof doc.removeEventListener !== "function" ||
-      typeof globalThis.addEventListener !== "function" ||
-      typeof globalThis.removeEventListener !== "function"
-    ) {
-      return null;
-    }
-    return createPageLoroVisibility({
-      addEventListener: (type, listener) =>
-        globalThis.addEventListener(type, listener),
-      document: doc,
-      removeEventListener: (type, listener) =>
-        globalThis.removeEventListener(type, listener),
-    });
-  }, null);
-}
-
-function probeMarkers(
-  storage: LoroHostMarkerStorage,
-  scopeTag: string,
-  lifetimeId: string,
-): boolean {
-  const key = markerKey(PROBE_MARKER_PREFIX, scopeTag, lifetimeId);
-  return quietly(() => {
-    storage.setItem(key, "1");
-    const ok = storage.getItem(key) === "1";
-    storage.removeItem(key);
-    return ok;
-  }, false);
-}
-
-function collectForeignMarkers(
-  storage: LoroHostMarkerStorage,
-  prefix: string,
-  scopeTag: string,
-  ownLifetimeId: string,
-): {
-  readonly ids: ReadonlyArray<string>;
-  readonly keys: ReadonlyArray<string>;
-} {
-  const fullPrefix = `${prefix}${scopeTag}:`;
-  const ids: string[] = [];
-  const keys: string[] = [];
-  quietly(() => {
-    const count = storage.length;
-    for (let i = 0; i < count; i += 1) {
-      const k = storage.key(i);
-      if (!k?.startsWith(fullPrefix)) continue;
-      const id = k.slice(fullPrefix.length);
-      if (id.length === 0 || id === ownLifetimeId) continue;
-      if (storage.getItem(k) !== null) {
-        ids.push(id);
-        keys.push(k);
-      }
-    }
-  }, undefined);
-  return { ids, keys };
-}
-
-function createIsolateOnlyTracker(): LoroHostLifetimeTracker {
+function createIsolateOnlyTracker(
+  dbName: string,
+  storageOverride?: LoroHostMarkerStorage | null,
+): LoroHostLifetimeTracker {
   const state: LoroHostLifetimeState = { status: "isolateOnly" };
   return {
+    clearScope: () => clearLoroLifetimeMarkers(dbName, storageOverride),
     getState: () => state,
     markCleanExit: () => undefined,
     markCrashed: () => undefined,
@@ -345,28 +228,21 @@ function buildPreparedSyncInit(
   scopeTag: string,
   lifetimeId: string,
 ): PreparedSyncInitLoroLifetime {
-  const hidden = collectForeignMarkers(
-    storage,
-    HIDDEN_MARKER_PREFIX,
-    scopeTag,
-    lifetimeId,
-  );
-  const failed = collectForeignMarkers(
-    storage,
-    FAILED_MARKER_PREFIX,
-    scopeTag,
-    lifetimeId,
-  );
-  const keysToPrune = [...hidden.keys, ...failed.keys];
+  const foreign = collectScopedVisibleMarkers(storage, scopeTag, lifetimeId);
   return {
-    ackReconciled() {
-      for (const k of keysToPrune) {
-        quietly(() => storage.removeItem(k), undefined);
+    ackReconciled(retainedVisibleLifetimes) {
+      if (retainedVisibleLifetimes === undefined) return;
+      const retainedSet = new Set(retainedVisibleLifetimes);
+      for (const [id, key] of foreign.keysById) {
+        if (!retainedSet.has(id)) {
+          quietly(() => storage.removeItem(key), undefined);
+        }
       }
     },
     config: {
-      ...(failed.ids.length > 0 ? { endedFailedLifetimes: failed.ids } : {}),
-      ...(hidden.ids.length > 0 ? { endedHiddenLifetimes: hidden.ids } : {}),
+      ...(foreign.ids.length > 0
+        ? { confirmedVisibleLifetimes: foreign.ids }
+        : {}),
       lifetimeId,
       policy: "countVisibleDeaths",
     },
@@ -376,42 +252,43 @@ function buildPreparedSyncInit(
 function createActiveLoroHostLifetimeTracker(
   storage: LoroHostMarkerStorage,
   visibility: LoroHostVisibility,
+  dbName: string,
   scopeTag: string,
   lifetimeId: string,
 ): LoroHostLifetimeTracker {
-  const writeHidden = (id: string) =>
+  const clearVisible = (id: string) =>
     quietly(
-      () => storage.setItem(markerKey(HIDDEN_MARKER_PREFIX, scopeTag, id), "1"),
-      undefined,
-    );
-  const clearHidden = (id: string) =>
-    quietly(
-      () => storage.removeItem(markerKey(HIDDEN_MARKER_PREFIX, scopeTag, id)),
+      () => storage.removeItem(markerKey(VISIBLE_MARKER_PREFIX, scopeTag, id)),
       undefined,
     );
   let detachListeners: (() => void) | null = null;
-  const initialHidden = quietly(() => visibility.hidden(), true);
   let state: LoroHostLifetimeState = {
-    hidden: initialHidden,
+    hidden: quietly(() => visibility.hidden(), true),
     lifetimeId,
     status: "active",
+    synced: false,
   };
-  if (initialHidden) writeHidden(lifetimeId);
-
-  const runEffect = (effect: LoroHostLifetimeEffect) => {
-    if (effect.type === "SET_HIDDEN_MARKER") writeHidden(effect.lifetimeId);
-    else if (effect.type === "CLEAR_HIDDEN_MARKER")
-      clearHidden(effect.lifetimeId);
-    else {
-      const detach = detachListeners;
-      detachListeners = null;
-      detach?.();
+  const runEffect = (effect: LoroHostLifetimeEffect): boolean => {
+    if (effect.type === "SET_VISIBLE_MARKER") {
+      return writeVisibleVerified(storage, scopeTag, effect.lifetimeId);
     }
+    if (effect.type === "CLEAR_VISIBLE_MARKER") {
+      clearVisible(effect.lifetimeId);
+      return true;
+    }
+    const detach = detachListeners;
+    detachListeners = null;
+    detach?.();
+    return true;
   };
-  const dispatch = (event: LoroHostLifetimeEvent) => {
+  const dispatch = (event: LoroHostLifetimeEvent): boolean => {
     const next = transitionLoroHostLifetime(state, event);
     state = next.state;
-    for (const effect of next.effects) runEffect(effect);
+    let allOk = true;
+    for (const effect of next.effects) {
+      if (!runEffect(effect)) allOk = false;
+    }
+    return allOk;
   };
   detachListeners = visibility.subscribe(() => {
     dispatch({
@@ -420,23 +297,49 @@ function createActiveLoroHostLifetimeTracker(
     });
   });
   return {
+    clearScope: () => clearLoroLifetimeMarkers(dbName, storage),
     getState: () => state,
-    markCleanExit: () => dispatch({ type: "CLEAN_EXIT" }),
-    markCrashed: () => dispatch({ type: "CRASHED" }),
-    prepareSyncInit: () => buildPreparedSyncInit(storage, scopeTag, lifetimeId),
+    markCleanExit: () => {
+      dispatch({ type: "CLEAN_EXIT" });
+    },
+    markCrashed: () => {
+      dispatch({ type: "CRASHED" });
+    },
+    prepareSyncInit() {
+      if (state.status !== "active") {
+        return { ackReconciled: () => undefined, config: undefined };
+      }
+      dispatch({
+        hidden: quietly(() => visibility.hidden(), true),
+        type: "VISIBILITY_CHANGED",
+      });
+      if (state.status !== "active") {
+        return { ackReconciled: () => undefined, config: undefined };
+      }
+      const markerOk = state.hidden
+        ? probeMarkers(storage, scopeTag, lifetimeId) &&
+          dispatch({ type: "SYNC_PREPARED" })
+        : dispatch({ type: "SYNC_PREPARED" });
+      if (!markerOk) {
+        dispatch({ type: "STORAGE_WRITE_FAILED" });
+        return { ackReconciled: () => undefined, config: undefined };
+      }
+      return buildPreparedSyncInit(storage, scopeTag, lifetimeId);
+    },
   };
 }
 
 /**
- * Creates a host clean-exit / hidden-exit marker tracker for one persistent
+ * Creates a host positive visibility marker tracker for one persistent
  * database lifetime. Fails closed to `isolateOnly` when `persistence === "memory"`
- * or when synchronous storage or page visibility is unavailable.
+ * or when synchronous storage or page visibility is unavailable. Writes zero
+ * `localStorage` keys until `prepareSyncInit()` runs.
  */
 export function createLoroHostLifetimeTracker(
   options: CreateLoroHostLifetimeTrackerOptions,
 ): LoroHostLifetimeTracker {
   if (options.persistence === "memory" || options.dbName.length === 0) {
-    return createIsolateOnlyTracker();
+    return createIsolateOnlyTracker(options.dbName, options.storage);
   }
   const scopeTag = loroMarkerScopeTag(options.dbName);
   const lifetimeId =
@@ -452,11 +355,12 @@ export function createLoroHostLifetimeTracker(
       ? options.visibility
       : defaultBrowserVisibility();
   if (!storage || !visibility || !probeMarkers(storage, scopeTag, lifetimeId)) {
-    return createIsolateOnlyTracker();
+    return createIsolateOnlyTracker(options.dbName, storage);
   }
   return createActiveLoroHostLifetimeTracker(
     storage,
     visibility,
+    options.dbName,
     scopeTag,
     lifetimeId,
   );

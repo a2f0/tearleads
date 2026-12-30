@@ -1,8 +1,9 @@
-//! Host-supplied Loro crash-window policy, stable lifetime ID, and ended-lifetime
-//! reconciliation for [`WasmSyncRuntime`] (`VoidUpdateProgress.tla`, `#3194`).
+//! Host-supplied Loro crash-window policy, stable lifetime ID, and positive
+//! visibility-marker reconciliation for [`WasmSyncRuntime`]
+//! (`VoidUpdateProgress.tla`, `#3194`).
 
 use tearleads_client::repos::document_runtime::{
-    delete_loro_windows_for_lifetime, mark_loro_windows_not_counting,
+    delete_loro_windows_for_lifetime, list_foreign_loro_window_lifetimes,
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::StringSet;
@@ -23,39 +24,11 @@ use crate::session_state::WasmEngineState;
 pub(crate) struct SyncLoroLifetimeHostConfig {
     pub(crate) policy: LoroWindowPolicy,
     pub(crate) lifetime_id: Option<String>,
-    pub(crate) ended_hidden_lifetimes: StringSet,
-    pub(crate) ended_failed_lifetimes: StringSet,
-}
-
-fn foreign_ids<'a>(ids: &'a StringSet, own: Option<&'a str>) -> impl Iterator<Item = &'a str> {
-    ids.iter()
-        .map(String::as_str)
-        .filter(move |id| Some(*id) != own)
-}
-
-fn extend_excluding_own(target: &mut StringSet, source: &StringSet, own: Option<&str>) {
-    for id in foreign_ids(source, own) {
-        let _ = target.insert(id.to_owned());
-    }
-}
-
-fn parse_ended_lifetime_ids(
-    entries: &[String],
-    field: &str,
-    own: Option<&str>,
-) -> Result<StringSet, EngineProtoError> {
-    let mut set = StringSet::new();
-    for entry in entries {
-        let id = require_non_empty(entry, field)?;
-        if Some(id) != own {
-            let _ = set.insert(id.to_owned());
-        }
-    }
-    Ok(set)
+    pub(crate) confirmed_visible_lifetimes: StringSet,
 }
 
 impl SyncLoroLifetimeHostConfig {
-    /// Carries policy, lifetime ID, and ended-lifetime markers from a prior
+    /// Carries policy, lifetime ID, and confirmed-visible markers from a prior
     /// `WasmSyncRuntime` in the same process.
     pub(crate) fn carry_from(
         &mut self,
@@ -73,17 +46,6 @@ impl SyncLoroLifetimeHostConfig {
         if self.lifetime_id.is_none() {
             self.lifetime_id = prev_lifetime_id;
         }
-        let own = self.lifetime_id.as_deref();
-        extend_excluding_own(
-            &mut self.ended_hidden_lifetimes,
-            &prev.ended_hidden_lifetimes,
-            own,
-        );
-        extend_excluding_own(
-            &mut self.ended_failed_lifetimes,
-            &prev.ended_failed_lifetimes,
-            own,
-        );
     }
 }
 
@@ -103,7 +65,7 @@ fn parse_policy(raw: i32) -> Result<LoroWindowPolicy, EngineProtoError> {
 /// Validates and decodes an optional Protobuf [`SyncLoroLifetimeConfig`].
 ///
 /// Hosts enabling [`LoroWindowPolicy::CountVisibleDeaths`] MUST supply a
-/// non-empty `lifetime_id` matching the clean-exit / hidden markers they write.
+/// non-empty `lifetime_id` matching the positive visibility marker they write.
 pub(crate) fn parse_loro_lifetime_config(
     raw: Option<&SyncLoroLifetimeConfig>,
 ) -> Result<Option<SyncLoroLifetimeHostConfig>, EngineProtoError> {
@@ -120,51 +82,55 @@ pub(crate) fn parse_loro_lifetime_config(
         ));
     }
     let own = lifetime_id.as_deref();
-    let ended_hidden_lifetimes = parse_ended_lifetime_ids(
-        &cfg.ended_hidden_lifetimes,
-        "loroLifetime.endedHiddenLifetimes[]",
-        own,
-    )?;
-    let ended_failed_lifetimes = parse_ended_lifetime_ids(
-        &cfg.ended_failed_lifetimes,
-        "loroLifetime.endedFailedLifetimes[]",
-        own,
-    )?;
+    let mut confirmed_visible_lifetimes = StringSet::new();
+    for entry in &cfg.confirmed_visible_lifetimes {
+        let id = require_non_empty(entry, "loroLifetime.confirmedVisibleLifetimes[]")?;
+        if Some(id) != own {
+            let _ = confirmed_visible_lifetimes.insert(id.to_owned());
+        }
+    }
     Ok(Some(SyncLoroLifetimeHostConfig {
         policy,
         lifetime_id,
-        ended_hidden_lifetimes,
-        ended_failed_lifetimes,
+        confirmed_visible_lifetimes,
     }))
 }
 
-/// Atomically reconciles ended-hidden (`HiddenKill`) and ended-failed
-/// (`failedInLife`) lifetime markers against durable `document_loro_windows`
-/// rows so hidden orphans are discarded immediately and failed-lifetime orphans
-/// are downgraded to non-counting (`counts = 0`).
-pub(crate) fn reconcile_ended_loro_lifetimes_in_storage<H: EngineHostCallbacks>(
+/// Atomically reconciles positive visibility markers against durable
+/// `document_loro_windows` rows under [`LoroWindowPolicy::CountVisibleDeaths`].
+///
+/// Any foreign row whose `lifetime_id` is NOT in `confirmed_visible_lifetimes`
+/// either ended cleanly / while hidden (`HiddenKill`) or lost storage
+/// confirmation and is discarded immediately (failing closed so storage errors
+/// never count hidden kills). Confirmed foreign rows remain intact and their
+/// `lifetime_id`s are returned so the host retains their visibility markers
+/// until a later claim consumes the rows.
+pub(crate) fn reconcile_loro_lifetimes_in_storage<H: EngineHostCallbacks>(
     host: &H,
     cfg: &SyncLoroLifetimeHostConfig,
-) -> Result<(), EngineProtoError> {
-    if cfg.ended_hidden_lifetimes.is_empty() && cfg.ended_failed_lifetimes.is_empty() {
-        return Ok(());
+) -> Result<Vec<String>, EngineProtoError> {
+    if cfg.policy != LoroWindowPolicy::CountVisibleDeaths {
+        return Ok(Vec::new());
     }
-    let own = cfg.lifetime_id.as_deref();
+    let own = cfg.lifetime_id.as_deref().unwrap_or("");
     let mut storage = HostStoragePort::new(host);
-    run_in_savepoint(&mut storage, "reconcile_ended_loro_lifetimes", |tx| {
-        for id in foreign_ids(&cfg.ended_hidden_lifetimes, own) {
-            let _ = delete_loro_windows_for_lifetime(tx, id)?;
+    run_in_savepoint(&mut storage, "reconcile_loro_lifetimes", |tx| {
+        let foreign_ids = list_foreign_loro_window_lifetimes(tx, own)?;
+        let mut retained = Vec::new();
+        for id in foreign_ids {
+            if cfg.confirmed_visible_lifetimes.contains(&id) {
+                retained.push(id);
+            } else {
+                let _ = delete_loro_windows_for_lifetime(tx, &id)?;
+            }
         }
-        for id in foreign_ids(&cfg.ended_failed_lifetimes, own) {
-            let _ = mark_loro_windows_not_counting(tx, id)?;
-        }
-        Ok(())
+        Ok(retained)
     })
     .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))
 }
 
-/// Applies `cfg` (policy, host-supplied or randomly minted `lifetime_id`, and
-/// ended-lifetime marker sets) to a freshly constructed [`DefaultSyncLaneExecutor`].
+/// Applies `cfg` (policy and host-supplied or randomly minted `lifetime_id`)
+/// to a freshly constructed [`DefaultSyncLaneExecutor`].
 pub(crate) fn apply_loro_lifetime_config_to_executor<H: EngineHostCallbacks>(
     host: &H,
     executor: &mut DefaultSyncLaneExecutor,
@@ -176,19 +142,12 @@ pub(crate) fn apply_loro_lifetime_config_to_executor<H: EngineHostCallbacks>(
     } else if let Ok(lifetime_id) = random_uuid_v4(&mut HostRng::new(host)) {
         executor.set_loro_lifetime_id(lifetime_id);
     }
-    let own = executor.loro_lifetime_id().map(str::to_owned);
-    for id in foreign_ids(&cfg.ended_hidden_lifetimes, own.as_deref()) {
-        executor.note_ended_hidden_lifetime(id.to_owned());
-    }
-    for id in foreign_ids(&cfg.ended_failed_lifetimes, own.as_deref()) {
-        executor.note_ended_failed_lifetime(id.to_owned());
-    }
 }
 
 /// Best-effort clean-exit cleanup of any `document_loro_windows` rows owned by
 /// this handle's current Loro lifetime. Native hosts call this ONLY on a clean
 /// handle close (never after an unwind/poisoned lock), so a clean OS quit never
-/// leaves countable windows behind while a panic preserves them.
+/// leaves countable windows behind while an abort or unwind preserves them.
 pub fn clear_own_loro_windows_on_clean_close<H: EngineHostCallbacks>(
     host: &H,
     state: &WasmEngineState,

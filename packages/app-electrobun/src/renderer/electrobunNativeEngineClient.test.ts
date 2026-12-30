@@ -354,32 +354,48 @@ function installFakeLoroBrowserGlobals() {
   };
 }
 
-describe("createElectrobunNativeEngineClient Loro clean-exit markers", () => {
-  test("marks Loro clean-exit marker on close and detaches before crash reload on server-closed", async () => {
+describe("createElectrobunNativeEngineClient Loro visibility markers", () => {
+  test("sets positive visibility marker on syncStart, clears on close/delete, and preserves on server-closed reload", async () => {
     const env = installFakeLoroBrowserGlobals();
+    const activeStatus = new Uint8Array([
+      0x0a, 0x09, 0x0a, 0x07, 0x08, 0x01, 0x20, 0x01, 0xa8, 0x01, 0x01,
+    ]);
     try {
       const pollHolder: { release: () => void } = {
         release: () => undefined,
       };
       const makeBridge = () =>
-        makeStubBridge(async (path, payload, options) => {
-          if (path === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
-            await new Promise<void>((resolve) => {
-              pollHolder.release = resolve;
-              options?.signal?.addEventListener("abort", () => resolve(), {
-                once: true,
+        makeStubBridge(
+          async (path, payload, options) => {
+            if (path === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
+              await new Promise<void>((resolve) => {
+                pollHolder.release = resolve;
+                options?.signal?.addEventListener("abort", () => resolve(), {
+                  once: true,
+                });
               });
-            });
-            return { closed: true, epoch: 1, events: [] };
-          }
-          const method =
-            typeof payload === "object" && payload !== null
-              ? Reflect.get(payload, "method")
-              : null;
-          return method === "enableNativeSync"
-            ? { epoch: 1, ok: true }
-            : { ok: true };
-        });
+              return { closed: true, epoch: 1, events: [] };
+            }
+            const method =
+              typeof payload === "object" && payload !== null
+                ? Reflect.get(payload, "method")
+                : null;
+            return method === "enableNativeSync"
+              ? { epoch: 1, ok: true }
+              : { ok: true };
+          },
+          async (_path, body) => {
+            const raw = new TextDecoder().decode(body);
+            return raw.includes("/SyncInit") || raw.includes("/SyncStep")
+              ? activeStatus.slice()
+              : new Uint8Array([0x0a, 0x00]);
+          },
+        );
+
+      const visibleKeys = () =>
+        Array.from(env.entries.keys()).filter((k) =>
+          k.startsWith("tearleads-loro-visible:"),
+        );
 
       const cleanClient = await createElectrobunNativeEngineClient(
         makeBridge(),
@@ -390,14 +406,19 @@ describe("createElectrobunNativeEngineClient Loro clean-exit markers", () => {
           scopeKey: "scope-eb-clean",
         },
       );
+      expect(visibleKeys()).toEqual([]);
+      await cleanClient.dispatch({
+        config: {
+          apiOrigin: "https://api.example",
+          deviceId: "dev-eb",
+          userId: "u-eb",
+        },
+        method: "syncStart",
+      });
+      expect(visibleKeys()).toHaveLength(1);
       await cleanClient.close();
-      expect(
-        Array.from(env.entries.keys()).some((k) =>
-          k.startsWith("tearleads-loro-hidden:"),
-        ),
-      ).toBe(true);
+      expect(visibleKeys()).toEqual([]);
 
-      env.entries.clear();
       pollHolder.release = () => undefined;
       const crashClient = await createElectrobunNativeEngineClient(
         makeBridge(),
@@ -408,15 +429,27 @@ describe("createElectrobunNativeEngineClient Loro clean-exit markers", () => {
           scopeKey: "scope-eb-crash",
         },
       );
+      await crashClient.dispatch({
+        config: {
+          apiOrigin: "https://api.example",
+          deviceId: "dev-eb",
+          userId: "u-eb",
+        },
+        method: "syncStart",
+      });
+      expect(visibleKeys()).toHaveLength(1);
       pollHolder.release();
       await Bun.sleep(15);
       env.emitPageHide();
       await crashClient.close();
-      expect(
-        Array.from(env.entries.keys()).filter((k) =>
-          k.startsWith("tearleads-loro-hidden:"),
-        ),
-      ).toEqual([]);
+      expect(visibleKeys()).toHaveLength(1);
+
+      await deleteElectrobunNativeEngineDatabase(makeBridge(), {
+        dbName: "electrobun-loro-crash",
+        persistence: "opfs-sahpool",
+        scopeKey: "scope-eb-crash",
+      });
+      expect(visibleKeys()).toEqual([]);
     } finally {
       env.restore();
     }

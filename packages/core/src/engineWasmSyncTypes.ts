@@ -15,8 +15,7 @@ export type EngineWasmLoroWindowPolicy =
 export interface EngineWasmSyncLoroLifetimeConfig {
   readonly policy: EngineWasmLoroWindowPolicy;
   readonly lifetimeId?: string | undefined;
-  readonly endedHiddenLifetimes?: ReadonlyArray<string> | undefined;
-  readonly endedFailedLifetimes?: ReadonlyArray<string> | undefined;
+  readonly confirmedVisibleLifetimes?: ReadonlyArray<string> | undefined;
 }
 
 export interface EngineWasmSyncConfig {
@@ -251,6 +250,12 @@ export interface EngineWasmSyncStatus {
    */
   readonly renewedSessionWorkflowId?: number | null;
   readonly sessionStanding?: EngineWasmSessionStanding;
+  /**
+   * Populated only by `syncInit` under `countVisibleDeaths`: the subset of
+   * `confirmedVisibleLifetimes` that still have unclaimed `document_loro_windows`
+   * rows in SQLite so the host retains their visibility markers until claimed.
+   */
+  readonly retainedLoroVisibleLifetimes?: ReadonlyArray<string> | undefined;
 }
 
 export interface EngineWasmSyncLogoutOptions {

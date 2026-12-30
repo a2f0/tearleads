@@ -6,6 +6,7 @@ import {
   type EngineIdentityKeys,
   remoteEngineOpenParams,
 } from "@tearleads/client-sdk";
+import { clearLoroLifetimeMarkers } from "@tearleads/client-sdk/sqlite";
 import type {
   CreateEngineClientOptions,
   DeleteEngineDatabaseOptions,
@@ -357,4 +358,5 @@ export async function deleteElectrobunNativeEngineDatabase(
     return;
   }
   await postElectrobunEngineDelete(bridge, crypto.randomUUID(), options.dbName);
+  clearLoroLifetimeMarkers(options.dbName);
 }

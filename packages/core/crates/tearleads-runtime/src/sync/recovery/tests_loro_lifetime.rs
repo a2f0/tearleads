@@ -1,6 +1,7 @@
 //! Protobuf dispatch tests for host-supplied Loro crash-window policy,
-//! stable lifetime IDs, ended-hidden (`HiddenKill`) / ended-failed
-//! (`failedInLife`) SQLite reconciliation, and clean-close window cleanup.
+//! stable lifetime IDs, positive visibility-marker reconciliation
+//! (`confirmed_visible_lifetimes` / `retained_loro_visible_lifetimes`), and
+//! clean-close window cleanup.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -73,8 +74,10 @@ fn sync_init_with_loro(
 fn sync_init_defaults_to_isolate_only_and_rejects_count_visible_deaths_without_lifetime_id()
 -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
+    seed_window(&h, LOCAL_ID, "life-prior", "w-1", false)?;
 
-    let _ = sync_init_with_loro(&mut h, None)?;
+    let res = sync_init_with_loro(&mut h, None)?;
+    assert_eq!(res.retained_loro_visible_lifetimes, Vec::<String>::new());
     crate::sync::tests_proto_sync_remote::install_credentials(&mut h)?;
     let exec = h
         .state
@@ -84,6 +87,14 @@ fn sync_init_defaults_to_isolate_only_and_rejects_count_visible_deaths_without_l
         .expect("installed executor");
     assert_eq!(exec.loro_window_policy(), LoroWindowPolicy::IsolateOnly);
     assert!(exec.loro_lifetime_id().is_some());
+
+    // IsolateOnly default never discards existing foreign isolation rows.
+    let remaining = {
+        let mut storage = HostStoragePort::new(&h.host);
+        list_foreign_loro_windows(&mut storage, APP, LOCAL_ID, "nobody")?
+    };
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].lifetime_id, "life-prior");
 
     let msg = h.expect_err_message(
         "tearleads.engine.v1.EngineSyncService/SyncInit",
@@ -101,24 +112,31 @@ fn sync_init_defaults_to_isolate_only_and_rejects_count_visible_deaths_without_l
 }
 
 #[test]
-fn sync_init_reconciles_hidden_and_failed_markers_preserves_own_and_visible_orphans() -> TestRes<()>
-{
+fn sync_init_reconciles_positive_visible_markers_and_returns_retained_lifetimes() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     seed_window(&h, LOCAL_ID, "life-hidden", "w-h", true)?;
-    seed_window(&h, LOCAL_ID, "life-failed", "w-f", true)?;
     seed_window(&h, LOCAL_ID, "life-visible-crash", "w-v", true)?;
     seed_window(&h, LOCAL_ID, "life-current", "w-self", true)?;
 
-    let _ = sync_init_with_loro(
+    // Only `life-visible-crash` and `life-no-window` had visible markers in storage;
+    // `life-hidden` lacked one (`HiddenKill` / clean exit / quota failure) and is deleted.
+    let res = sync_init_with_loro(
         &mut h,
         Some(SyncLoroLifetimeConfig {
             policy: ProtoLoroWindowPolicy::CountVisibleDeaths.into(),
             lifetime_id: Some("life-current".to_owned()),
-            // Own lifetime_id included defensively; must never delete own row.
-            ended_hidden_lifetimes: vec!["life-hidden".to_owned(), "life-current".to_owned()],
-            ended_failed_lifetimes: vec!["life-failed".to_owned()],
+            confirmed_visible_lifetimes: vec![
+                "life-visible-crash".to_owned(),
+                "life-no-window".to_owned(),
+                "life-current".to_owned(),
+            ],
         }),
     )?;
+    // Only confirmed lifetimes that still have unclaimed rows are retained.
+    assert_eq!(
+        res.retained_loro_visible_lifetimes,
+        vec!["life-visible-crash".to_owned()]
+    );
     crate::sync::tests_proto_sync_remote::install_credentials(&mut h)?;
 
     let exec = h
@@ -142,7 +160,6 @@ fn sync_init_reconciles_hidden_and_failed_markers_preserves_own_and_visible_orph
         .map(|w| (w.lifetime_id.as_str(), w.counts))
         .collect();
     assert!(!by_life.contains_key("life-hidden"));
-    assert_eq!(by_life.get("life-failed"), Some(&false));
     assert_eq!(by_life.get("life-visible-crash"), Some(&true));
     assert_eq!(by_life.get("life-current"), Some(&true));
 
@@ -178,6 +195,6 @@ fn sync_init_reconciles_hidden_and_failed_markers_preserves_own_and_visible_orph
     let mut storage = HostStoragePort::new(&h.host);
     let after_close = list_foreign_loro_windows(&mut storage, APP, LOCAL_ID, "nobody")?;
     let after_ids: Vec<&str> = after_close.iter().map(|w| w.lifetime_id.as_str()).collect();
-    assert_eq!(after_ids, vec!["life-failed", "life-visible-crash"]);
+    assert_eq!(after_ids, vec!["life-visible-crash"]);
     Ok(())
 }

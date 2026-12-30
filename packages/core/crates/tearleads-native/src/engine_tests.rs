@@ -481,7 +481,7 @@ fn native_engine_clean_close_clears_own_loro_windows_and_preserves_foreign_orpha
             .unwrap();
         });
     };
-    let init_life = |h: u64, lid: &str| {
+    let init_life = |h: u64, lid: &str, confirmed: Vec<String>| {
         let _ = call_native_proto_ok(
             h,
             "tearleads.engine.v1.EngineSyncService/SyncInit",
@@ -493,8 +493,7 @@ fn native_engine_clean_close_clears_own_loro_windows_and_preserves_foreign_orpha
                 loro_lifetime: Some(SyncLoroLifetimeConfig {
                     policy: LoroWindowPolicy::CountVisibleDeaths.into(),
                     lifetime_id: Some(lid.to_owned()),
-                    ended_hidden_lifetimes: Vec::new(),
-                    ended_failed_lifetimes: Vec::new(),
+                    confirmed_visible_lifetimes: confirmed,
                 }),
             }
             .encode_to_vec(),
@@ -507,15 +506,16 @@ fn native_engine_clean_close_clears_own_loro_windows_and_preserves_foreign_orpha
         "tearleads.engine.v1.EngineSystemService/MigrateSchema",
         MigrateSchemaRequest {}.encode_to_vec(),
     );
-    init_life(h1, "life-native-1");
+    init_life(h1, "life-native-1", Vec::new());
     seed_win(h1, "life-native-1", "w-own");
     seed_win(h1, "life-crashed-0", "w-old");
     assert_eq!(unsafe { tearleads_native_engine_close(h1) }, 0);
 
-    // Reopen persistent DB: own window cleared on clean close; foreign crash stays.
-    // Then poison the mutex (simulating an unwind/panic) and close: own window MUST survive!
+    // Reopen persistent DB: own window cleared on clean close; confirmed foreign crash stays.
+    // Then poison the mutex (simulating an unwind/panic in unwinding builds) and close:
+    // own window MUST survive!
     let h2 = open_persistent_handle(db_str, &key, blob_str);
-    init_life(h2, "life-poisoned-2");
+    init_life(h2, "life-poisoned-2", vec!["life-crashed-0".to_owned()]);
     seed_win(h2, "life-poisoned-2", "w-panic");
     {
         let entry = crate::engine_entry::lookup_engine(h2).unwrap();

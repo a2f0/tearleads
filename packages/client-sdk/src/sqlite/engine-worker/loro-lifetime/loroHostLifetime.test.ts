@@ -1,28 +1,36 @@
 import { describe, expect, test } from "bun:test";
 import {
+  clearLoroLifetimeMarkers,
   createLoroHostLifetimeTracker,
   createPageLoroVisibility,
+  isNativeLockPoisonedError,
   type LoroHostMarkerStorage,
-  type LoroHostVisibility,
+  type LoroHostVisibilityPage,
   loroMarkerScopeTag,
 } from "./loroHostLifetime";
-import { transitionLoroHostLifetime } from "./loroHostLifetimeMachine";
+import {
+  type LoroHostLifetimeState,
+  transitionLoroHostLifetime,
+} from "./loroHostLifetimeMachine";
 
-function createMemoryStorage(
-  initial: Record<string, string> = {},
-): LoroHostMarkerStorage & { readonly entries: Map<string, string> } {
-  const entries = new Map<string, string>(Object.entries(initial));
+function createMemoryStorage(options?: {
+  readonly failSet?: () => boolean;
+}): LoroHostMarkerStorage & { readonly entries: Map<string, string> } {
+  const entries = new Map<string, string>();
   return {
     entries,
+    getItem: (key) => entries.get(key) ?? null,
+    key: (index) => Array.from(entries.keys())[index] ?? null,
     get length() {
       return entries.size;
     },
-    getItem: (key) => entries.get(key) ?? null,
-    key: (index) => Array.from(entries.keys())[index] ?? null,
     removeItem(key) {
       entries.delete(key);
     },
     setItem(key, value) {
+      if (options?.failSet?.()) {
+        throw new Error("QuotaExceededError");
+      }
       entries.set(key, value);
     },
   };
@@ -30,248 +38,289 @@ function createMemoryStorage(
 
 function createFakePage(initialVisibility: "visible" | "hidden" = "visible") {
   let visibilityState: string = initialVisibility;
-  const pageListeners = new Map<string, Set<() => void>>();
-  const docListeners = new Map<string, Set<() => void>>();
-  const add = (
-    map: Map<string, Set<() => void>>,
-    type: string,
-    fn: () => void,
-  ) => {
-    const set = map.get(type) ?? new Set<() => void>();
-    set.add(fn);
-    map.set(type, set);
-  };
-  const remove = (
-    map: Map<string, Set<() => void>>,
-    type: string,
-    fn: () => void,
-  ) => {
-    map.get(type)?.delete(fn);
-  };
-  const emit = (map: Map<string, Set<() => void>>, type: string) => {
-    for (const fn of [...(map.get(type) ?? [])]) {
-      fn();
-    }
+  const pageListeners = new Map<"pagehide" | "pageshow", Set<() => void>>();
+  const docListeners = new Set<() => void>();
+  const page: LoroHostVisibilityPage = {
+    addEventListener(type, fn) {
+      const set = pageListeners.get(type) ?? new Set<() => void>();
+      set.add(fn);
+      pageListeners.set(type, set);
+    },
+    document: {
+      addEventListener(_type, fn) {
+        docListeners.add(fn);
+      },
+      removeEventListener(_type, fn) {
+        docListeners.delete(fn);
+      },
+      get visibilityState() {
+        return visibilityState;
+      },
+    },
+    removeEventListener(type, fn) {
+      pageListeners.get(type)?.delete(fn);
+    },
   };
   return {
-    emitPageHide: () => emit(pageListeners, "pagehide"),
-    emitPageShow: () => emit(pageListeners, "pageshow"),
-    listenerCount: () =>
-      (pageListeners.get("pagehide")?.size ?? 0) +
-      (pageListeners.get("pageshow")?.size ?? 0) +
-      (docListeners.get("visibilitychange")?.size ?? 0),
-    page: {
-      addEventListener: (type: "pagehide" | "pageshow", fn: () => void) =>
-        add(pageListeners, type, fn),
-      document: {
-        addEventListener: (type: "visibilitychange", fn: () => void) =>
-          add(docListeners, type, fn),
-        removeEventListener: (type: "visibilitychange", fn: () => void) =>
-          remove(docListeners, type, fn),
-        get visibilityState() {
-          return visibilityState;
-        },
-      },
-      removeEventListener: (type: "pagehide" | "pageshow", fn: () => void) =>
-        remove(pageListeners, type, fn),
+    docListeners,
+    emitPageHide() {
+      for (const fn of [...(pageListeners.get("pagehide") ?? [])]) fn();
     },
+    emitPageShow() {
+      for (const fn of [...(pageListeners.get("pageshow") ?? [])]) fn();
+    },
+    page,
+    pageListeners,
     setVisibility(next: "visible" | "hidden") {
       visibilityState = next;
-      emit(docListeners, "visibilitychange");
+      for (const fn of [...docListeners]) fn();
     },
   };
 }
 
 describe("transitionLoroHostLifetime", () => {
-  test("clean exit latches hidden marker and detaches listeners; crashed detaches without marking hidden", () => {
-    const active = {
+  test("writes positive marker only after SYNC_PREPARED, clears on hide/cleanExit, preserves on crashed", () => {
+    const start: LoroHostLifetimeState = {
       hidden: false,
       lifetimeId: "life-1",
-      status: "active" as const,
+      status: "active",
+      synced: false,
     };
-    const clean = transitionLoroHostLifetime(active, { type: "CLEAN_EXIT" });
+
+    // Before sync, visibility changes update state without emitting storage effects.
+    const preHide = transitionLoroHostLifetime(start, {
+      hidden: true,
+      type: "VISIBILITY_CHANGED",
+    });
+    expect(preHide.effects).toEqual([]);
+    const preShow = transitionLoroHostLifetime(preHide.state, {
+      hidden: false,
+      type: "VISIBILITY_CHANGED",
+    });
+    expect(preShow.effects).toEqual([]);
+
+    // SYNC_PREPARED while visible emits SET_VISIBLE_MARKER.
+    const synced = transitionLoroHostLifetime(preShow.state, {
+      type: "SYNC_PREPARED",
+    });
+    expect(synced.effects).toEqual([
+      { lifetimeId: "life-1", type: "SET_VISIBLE_MARKER" },
+    ]);
+
+    const hidden = transitionLoroHostLifetime(synced.state, {
+      hidden: true,
+      type: "VISIBILITY_CHANGED",
+    });
+    expect(hidden.effects).toEqual([
+      { lifetimeId: "life-1", type: "CLEAR_VISIBLE_MARKER" },
+    ]);
+
+    const visible = transitionLoroHostLifetime(hidden.state, {
+      hidden: false,
+      type: "VISIBILITY_CHANGED",
+    });
+    expect(visible.effects).toEqual([
+      { lifetimeId: "life-1", type: "SET_VISIBLE_MARKER" },
+    ]);
+
+    const clean = transitionLoroHostLifetime(visible.state, {
+      type: "CLEAN_EXIT",
+    });
     expect(clean.state).toEqual({ lifetimeId: "life-1", status: "cleanExit" });
     expect(clean.effects).toEqual([
       { type: "DETACH_LISTENERS" },
-      { lifetimeId: "life-1", type: "SET_HIDDEN_MARKER" },
+      { lifetimeId: "life-1", type: "CLEAR_VISIBLE_MARKER" },
     ]);
-    // Further events after terminal states are ignored.
     expect(
-      transitionLoroHostLifetime(clean.state, {
-        hidden: false,
-        type: "VISIBILITY_CHANGED",
-      }).effects,
+      transitionLoroHostLifetime(clean.state, { type: "CRASHED" }).effects,
     ).toEqual([]);
 
-    const crashed = transitionLoroHostLifetime(active, { type: "CRASHED" });
+    // Crash detaches listeners without clearing the visible marker.
+    const crashed = transitionLoroHostLifetime(synced.state, {
+      type: "CRASHED",
+    });
     expect(crashed.state).toEqual({
       hiddenAtCrash: false,
       lifetimeId: "life-1",
       status: "crashed",
     });
     expect(crashed.effects).toEqual([{ type: "DETACH_LISTENERS" }]);
+    expect(
+      transitionLoroHostLifetime(crashed.state, { type: "CLEAN_EXIT" }).effects,
+    ).toEqual([]);
+
+    // Storage write failure falls closed to isolateOnly.
+    const failed = transitionLoroHostLifetime(synced.state, {
+      type: "STORAGE_WRITE_FAILED",
+    });
+    expect(failed.state).toEqual({ status: "isolateOnly" });
+    expect(failed.effects).toEqual([
+      { type: "DETACH_LISTENERS" },
+      { lifetimeId: "life-1", type: "CLEAR_VISIBLE_MARKER" },
+    ]);
+  });
+});
+
+describe("loroMarkerScopeTag and native poisoned-lock detector", () => {
+  test("computes standard 64-bit FNV-1a hex tags and detects poisoned native lock errors", () => {
+    expect(loroMarkerScopeTag("")).toBe("cbf29ce484222325");
+    expect(loroMarkerScopeTag("foobar")).toBe("85944171f73967e8");
+    expect(loroMarkerScopeTag("vault-a")).not.toBe(
+      loroMarkerScopeTag("vault-b"),
+    );
+    expect(
+      isNativeLockPoisonedError(
+        new Error("Native engine instance lock poisoned."),
+      ),
+    ).toBe(true);
+    expect(
+      isNativeLockPoisonedError("native engine SQLite lock poisoned"),
+    ).toBe(true);
+    expect(isNativeLockPoisonedError(new Error("network timeout"))).toBe(false);
   });
 });
 
 describe("createLoroHostLifetimeTracker", () => {
   test("fails closed to isolateOnly for memory persistence or unavailable/throwing storage", () => {
     const storage = createMemoryStorage();
-    const fakePage = createFakePage();
-    const visibility = createPageLoroVisibility(fakePage.page);
+    const page = createFakePage();
 
     const mem = createLoroHostLifetimeTracker({
-      dbName: "vault-a",
+      dbName: "vault-1",
       persistence: "memory",
       storage,
-      visibility,
+      visibility: createPageLoroVisibility(page.page),
     });
     expect(mem.getState()).toEqual({ status: "isolateOnly" });
     expect(mem.prepareSyncInit().config).toBeUndefined();
-    expect(fakePage.listenerCount()).toBe(0);
 
-    const throwingStorage: LoroHostMarkerStorage = {
-      getItem: () => null,
-      key: () => null,
-      length: 0,
-      removeItem: () => undefined,
-      setItem: () => {
-        throw new Error("QuotaExceededError");
-      },
-    };
-    const blocked = createLoroHostLifetimeTracker({
-      dbName: "vault-a",
-      persistence: "opfs",
+    const throwingStorage = createMemoryStorage({ failSet: () => true });
+    const broken = createLoroHostLifetimeTracker({
+      dbName: "vault-1",
+      persistence: "opfs-sahpool",
       storage: throwingStorage,
-      visibility,
+      visibility: createPageLoroVisibility(page.page),
     });
-    expect(blocked.getState()).toEqual({ status: "isolateOnly" });
-    expect(blocked.prepareSyncInit().config).toBeUndefined();
-
-    const noVis = createLoroHostLifetimeTracker({
-      dbName: "vault-a",
-      persistence: "opfs",
-      storage,
-      visibility: null,
-    });
-    expect(noVis.getState()).toEqual({ status: "isolateOnly" });
-    expect(noVis.prepareSyncInit().config).toBeUndefined();
+    expect(broken.getState()).toEqual({ status: "isolateOnly" });
+    expect(broken.prepareSyncInit().config).toBeUndefined();
+    expect(storage.entries.size).toBe(0);
   });
 
-  test("tracks visibilitychange, pagehide, cleanExit, crash reload safety, and scoped marker reconciliation", () => {
+  test("writes zero markers before syncStart and fails closed on late quota errors", () => {
+    let failWrites = false;
+    const storage = createMemoryStorage({ failSet: () => failWrites });
+    const page = createFakePage("visible");
+    const scope = loroMarkerScopeTag("vault-quota");
+    const keyOf = (id: string) => `tearleads-loro-visible:${scope}:${id}`;
+
+    const unsynced = createLoroHostLifetimeTracker({
+      dbName: "vault-quota",
+      lifetimeId: "life-unsynced",
+      persistence: "opfs-sahpool",
+      storage,
+      visibility: createPageLoroVisibility(page.page),
+    });
+    page.setVisibility("hidden");
+    page.setVisibility("visible");
+    unsynced.markCleanExit();
+    expect(storage.entries.size).toBe(0);
+
+    // Late quota failure on initial prepareSyncInit falls back to isolateOnly.
+    const t1 = createLoroHostLifetimeTracker({
+      dbName: "vault-quota",
+      lifetimeId: "life-quota-init",
+      persistence: "opfs-sahpool",
+      storage,
+      visibility: createPageLoroVisibility(page.page),
+    });
+    failWrites = true;
+    const prep1 = t1.prepareSyncInit();
+    expect(prep1.config).toBeUndefined();
+    expect(t1.getState()).toEqual({ status: "isolateOnly" });
+    expect(storage.entries.size).toBe(0);
+
+    // Quota failure after hiding & returning visible leaves marker absent (fail closed!).
+    failWrites = false;
+    const t2 = createLoroHostLifetimeTracker({
+      dbName: "vault-quota",
+      lifetimeId: "life-quota-resume",
+      persistence: "opfs-sahpool",
+      storage,
+      visibility: createPageLoroVisibility(page.page),
+    });
+    expect(t2.prepareSyncInit().config?.policy).toBe("countVisibleDeaths");
+    expect(storage.getItem(keyOf("life-quota-resume"))).toBe("1");
+    page.setVisibility("hidden");
+    expect(storage.getItem(keyOf("life-quota-resume"))).toBeNull();
+    failWrites = true;
+    page.setVisibility("visible");
+    expect(storage.getItem(keyOf("life-quota-resume"))).toBeNull();
+    t2.markCleanExit();
+  });
+
+  test("tracks positive visibility, retained markers across restarts, crash reload safety, and scope cleanup", () => {
     const storage = createMemoryStorage();
-    const scopeA = loroMarkerScopeTag("vault-a");
-    const scopeB = loroMarkerScopeTag("vault-b");
-    // Pre-seed another DB's marker plus an ended failed marker in vault-a.
-    storage.setItem(`tearleads-loro-hidden:${scopeB}:other-db-life`, "1");
-    storage.setItem(`tearleads-loro-failed:${scopeA}:prior-failed`, "1");
+    const page = createFakePage("visible");
+    const scope = loroMarkerScopeTag("vault-main");
+    const otherScope = loroMarkerScopeTag("vault-other");
+    const keyOf = (id: string) => `tearleads-loro-visible:${scope}:${id}`;
 
-    // Lifetime 1 hides, comes back visible, then exits cleanly -> hidden marker stays.
-    const page1 = createFakePage("visible");
-    const life1 = createLoroHostLifetimeTracker({
-      dbName: "vault-a",
-      lifetimeId: "life-1",
-      persistence: "opfs",
-      storage,
-      visibility: createPageLoroVisibility(page1.page),
-    });
-    expect(
-      storage.getItem(`tearleads-loro-hidden:${scopeA}:life-1`),
-    ).toBeNull();
-    page1.setVisibility("hidden");
-    expect(storage.getItem(`tearleads-loro-hidden:${scopeA}:life-1`)).toBe("1");
-    page1.setVisibility("visible");
-    expect(
-      storage.getItem(`tearleads-loro-hidden:${scopeA}:life-1`),
-    ).toBeNull();
-    life1.markCleanExit();
-    expect(storage.getItem(`tearleads-loro-hidden:${scopeA}:life-1`)).toBe("1");
-    expect(page1.listenerCount()).toBe(0);
+    storage.setItem(keyOf("life-crash-with-row"), "1");
+    storage.setItem(keyOf("life-crash-no-row"), "1");
+    storage.setItem(`tearleads-loro-visible:${otherScope}:foreign-db`, "1");
 
-    // Lifetime 2 starts while visible, collects life-1 (hidden) + prior-failed,
-    // ignores vault-b's marker, and prunes only vault-a reconciled keys on ack.
-    const page2 = createFakePage("visible");
-    const life2 = createLoroHostLifetimeTracker({
-      dbName: "vault-a",
-      lifetimeId: "life-2",
-      persistence: "opfs",
+    const tracker = createLoroHostLifetimeTracker({
+      dbName: "vault-main",
+      lifetimeId: "life-now",
+      persistence: "opfs-sahpool",
       storage,
-      visibility: createPageLoroVisibility(page2.page),
+      visibility: createPageLoroVisibility(page.page),
     });
-    const prepared2 = life2.prepareSyncInit();
-    expect(prepared2.config).toEqual({
-      endedFailedLifetimes: ["prior-failed"],
-      endedHiddenLifetimes: ["life-1"],
-      lifetimeId: "life-2",
+    expect(storage.getItem(keyOf("life-now"))).toBeNull();
+
+    const prepared = tracker.prepareSyncInit();
+    expect(storage.getItem(keyOf("life-now"))).toBe("1");
+    expect(prepared.config).toEqual({
+      confirmedVisibleLifetimes: ["life-crash-with-row", "life-crash-no-row"],
+      lifetimeId: "life-now",
       policy: "countVisibleDeaths",
     });
-    // Before ack, markers remain intact in case SyncInit fails.
-    expect(storage.getItem(`tearleads-loro-hidden:${scopeA}:life-1`)).toBe("1");
-    prepared2.ackReconciled();
+
+    // Reused syncStart (undefined retained) must prune nothing.
+    prepared.ackReconciled(undefined);
+    expect(storage.getItem(keyOf("life-crash-no-row"))).toBe("1");
+
+    // SyncInit returning retained=["life-crash-with-row"] prunes only life-crash-no-row.
+    prepared.ackReconciled(["life-crash-with-row"]);
+    expect(storage.getItem(keyOf("life-crash-with-row"))).toBe("1");
+    expect(storage.getItem(keyOf("life-crash-no-row"))).toBeNull();
     expect(
-      storage.getItem(`tearleads-loro-hidden:${scopeA}:life-1`),
-    ).toBeNull();
-    expect(
-      storage.getItem(`tearleads-loro-failed:${scopeA}:prior-failed`),
-    ).toBeNull();
-    expect(
-      storage.getItem(`tearleads-loro-hidden:${scopeB}:other-db-life`),
+      storage.getItem(`tearleads-loro-visible:${otherScope}:foreign-db`),
     ).toBe("1");
 
-    // Lifetime 2 crashes visibly; even if a recovery reload fires pagehide afterwards,
-    // life-2 MUST NOT get a hidden marker.
-    life2.markCrashed();
-    expect(page2.listenerCount()).toBe(0);
-    page2.emitPageHide();
-    expect(
-      storage.getItem(`tearleads-loro-hidden:${scopeA}:life-2`),
-    ).toBeNull();
+    // Hide removes own marker; pageshow/visible restores it; pagehide removes it.
+    page.setVisibility("hidden");
+    expect(storage.getItem(keyOf("life-now"))).toBeNull();
+    page.setVisibility("visible");
+    expect(storage.getItem(keyOf("life-now"))).toBe("1");
+    page.emitPageHide();
+    expect(storage.getItem(keyOf("life-now"))).toBeNull();
+    page.emitPageShow();
+    expect(storage.getItem(keyOf("life-now"))).toBe("1");
 
-    // Lifetime 3 starts hidden (writes its own marker immediately) and must never
-    // report or prune its own lifetimeId as ended.
-    const page3 = createFakePage("hidden");
-    const vis3: LoroHostVisibility = createPageLoroVisibility(page3.page);
-    const life3 = createLoroHostLifetimeTracker({
-      dbName: "vault-a",
-      lifetimeId: "life-3",
-      persistence: "opfs",
-      storage,
-      visibility: vis3,
-    });
-    expect(storage.getItem(`tearleads-loro-hidden:${scopeA}:life-3`)).toBe("1");
-    const prepared3 = life3.prepareSyncInit();
-    expect(prepared3.config).toEqual({
-      lifetimeId: "life-3",
-      policy: "countVisibleDeaths",
-    });
-    prepared3.ackReconciled();
-    expect(storage.getItem(`tearleads-loro-hidden:${scopeA}:life-3`)).toBe("1");
-    // If life-3 crashes while hidden, its hidden marker stays set.
-    life3.markCrashed();
-    expect(storage.getItem(`tearleads-loro-hidden:${scopeA}:life-3`)).toBe("1");
-  });
+    // Crash detaches listeners so reload pagehide + close keep own positive marker intact!
+    tracker.markCrashed();
+    page.emitPageHide();
+    tracker.markCleanExit();
+    expect(storage.getItem(keyOf("life-now"))).toBe("1");
+    expect(page.docListeners.size).toBe(0);
 
-  test("pagehide marks hidden even when visibilityState never changed", () => {
-    const storage = createMemoryStorage();
-    const scope = loroMarkerScopeTag("vault-c");
-    const fakePage = createFakePage("visible");
-    const life = createLoroHostLifetimeTracker({
-      dbName: "vault-c",
-      lifetimeId: "life-hide",
-      persistence: "persistent",
-      storage,
-      visibility: createPageLoroVisibility(fakePage.page),
-    });
-    fakePage.emitPageHide();
-    expect(storage.getItem(`tearleads-loro-hidden:${scope}:life-hide`)).toBe(
-      "1",
-    );
-    fakePage.emitPageShow();
+    // clearLoroLifetimeMarkers deletes only this database's scope keys.
+    clearLoroLifetimeMarkers("vault-main", storage);
+    expect(storage.getItem(keyOf("life-now"))).toBeNull();
+    expect(storage.getItem(keyOf("life-crash-with-row"))).toBeNull();
     expect(
-      storage.getItem(`tearleads-loro-hidden:${scope}:life-hide`),
-    ).toBeNull();
-    life.markCleanExit();
-    expect(storage.getItem(`tearleads-loro-hidden:${scope}:life-hide`)).toBe(
-      "1",
-    );
+      storage.getItem(`tearleads-loro-visible:${otherScope}:foreign-db`),
+    ).toBe("1");
   });
 });

@@ -38,12 +38,16 @@ enum LoroWindowPolicy {
 }
 
 // Host-supplied Loro crash-window policy, stable lifetime identifier, and
-// ended-lifetime attribution markers reconciled atomically on `SyncInit`.
+// positive visibility markers reconciled atomically on `SyncInit`.
 message SyncLoroLifetimeConfig {
   LoroWindowPolicy policy = 1;
   optional string lifetime_id = 2 [(tearleads.core.v1.require_well_formed) = true];
-  repeated string ended_hidden_lifetimes = 3 [(tearleads.core.v1.require_well_formed) = true];
-  repeated string ended_failed_lifetimes = 4 [(tearleads.core.v1.require_well_formed) = true];
+  // Previous lifetimes whose positive host visibility marker was still present
+  // when this lifetime initialized (they ended while visible without hiding or
+  // closing cleanly). Under `COUNT_VISIBLE_DEATHS`, any foreign window row NOT
+  // listed here either closed cleanly / while hidden (`HiddenKill`) or lost
+  // storage confirmation, and is discarded atomically on `SyncInit`.
+  repeated string confirmed_visible_lifetimes = 3 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message SyncInitRequest {
@@ -56,6 +60,10 @@ message SyncInitRequest {
 
 message SyncInitResponse {
   SyncStatus status = 1;
+  // Subset of `confirmed_visible_lifetimes` that still have unclaimed rows in
+  // `document_loro_windows`. Hosts keep those positive visibility markers until
+  // a later `SyncInit` reports them gone (after the rows are claimed).
+  repeated string retained_loro_visible_lifetimes = 2;
 }
 
 message SyncLoginWsTicket {

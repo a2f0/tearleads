@@ -129,9 +129,11 @@ async function handleAsyncSyncStart(
         isClosed,
       )
     : false;
+  let retainedLoroVisibleLifetimes: ReadonlyArray<string> | undefined;
   if (!reused) {
     syncRunner?.stop();
-    await engine.syncInit(command.config);
+    const initStatus = await engine.syncInit(command.config);
+    retainedLoroVisibleLifetimes = initStatus.retainedLoroVisibleLifetimes;
     if (!isClosed?.()) {
       syncRunner?.setActiveSyncConfig(cfg, command.session?.token ?? null);
     }
@@ -144,7 +146,10 @@ async function handleAsyncSyncStart(
       }
     }
   }
-  return engine.syncStep();
+  const status = await engine.syncStep();
+  return retainedLoroVisibleLifetimes !== undefined
+    ? { ...status, retainedLoroVisibleLifetimes }
+    : status;
 }
 
 export async function dispatchAsyncSyncCommand(

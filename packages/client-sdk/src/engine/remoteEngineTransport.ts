@@ -1,23 +1,21 @@
 import {
   type AsyncEngineHost,
   createAsyncEngineHost,
-  decodeEngineSyncStatusProto,
   diffEngineSliceRevisions,
   type EngineSliceId,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
-import { base64ToBytes } from "@tearleads/encoding";
 import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
 import type { NativeSyncDispatchHooks } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
-import type { EngineHttpMetricEvent } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
 import type {
   CoLocatedRustSyncEffectRunner,
   CoLocatedSyncNetworkOptions,
 } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import {
   createRemoteLoroHostLifetimeTracker,
+  isNativeLockPoisonedError,
   type RemoteEngineLoroLifetimeOptions,
   runWithLoroLifetime,
 } from "../sqlite/engine-worker/loro-lifetime/loroHostLifetime";
@@ -28,9 +26,12 @@ import type {
 } from "./engineClientTypes";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 import {
+  createNativeSyncState,
   createOptionalTransportSyncRunner,
   type EngineInvalidationBatcher,
   extractCommandSyncStatus,
+  type NativeSyncPushEvent,
+  type NativeSyncTransportSource,
 } from "./engineTransportSyncHelpers";
 
 /**
@@ -48,45 +49,7 @@ export interface RemoteEngineChannel {
   close?(): Promise<void> | void;
 }
 
-/**
- * Push event emitted by the in-process Rust `NativeSyncDriver`
- * (`tearleads_native_engine_poll_events`).
- */
-export type NativeSyncPushEvent =
-  | {
-      readonly sliceKeys: ReadonlyArray<string>;
-      readonly type: "invalidateSlices";
-    }
-  | {
-      readonly statusProtoBase64: string;
-      readonly type: "syncStatus";
-    }
-  | {
-      readonly organizationId: string;
-      readonly type: "paymentRequired";
-    }
-  | {
-      readonly event: EngineHttpMetricEvent;
-      readonly type: "httpMetric";
-    }
-  | {
-      readonly message: string;
-      readonly type: "syncError";
-    }
-  | {
-      readonly message: string;
-      readonly type: "syncTrace";
-    };
-
-/**
- * Push-event subscription source for a remote engine whose sync effects run
- * natively in Rust (`NativeSyncDriver`) rather than via JS `syncNetwork`.
- */
-export interface NativeSyncTransportSource {
-  subscribe(listener: (event: NativeSyncPushEvent) => void): () => void;
-}
-
-export type { RemoteEngineLoroLifetimeOptions };
+export type { NativeSyncPushEvent, NativeSyncTransportSource };
 
 export interface CreateRemoteEngineTransportOptions {
   /** Optional device-local CRDT peer seed forwarded to `saveDocument`. */
@@ -211,64 +174,21 @@ function resolveCloseTimeoutMs(raw: number | undefined): number {
 function createRemoteAsyncEngineHost(
   channel: RemoteEngineChannel,
   runtimePeerSeed: string | undefined,
+  onPoisonedLock: (() => void) | undefined,
 ): AsyncEngineHost {
   return createAsyncEngineHost(
-    { dispatch: (requestBytes) => channel.callRawProto(requestBytes) },
+    {
+      dispatch: async (requestBytes) => {
+        try {
+          return await channel.callRawProto(requestBytes);
+        } catch (error: unknown) {
+          if (isNativeLockPoisonedError(error)) onPoisonedLock?.();
+          throw error;
+        }
+      },
+    },
     runtimePeerSeed,
   );
-}
-
-function dispatchNativeSyncPushEvent(
-  event: NativeSyncPushEvent,
-  pushHub: CoLocatedRustPushEventHub,
-  onLifecycleActiveChange: (active: boolean) => void,
-): void {
-  switch (event.type) {
-    case "invalidateSlices":
-      if (event.sliceKeys.length > 0) {
-        pushHub.emitInvalidation(event.sliceKeys);
-      }
-      return;
-    case "syncStatus":
-      try {
-        const bytes = base64ToBytes(event.statusProtoBase64);
-        const decoded = decodeEngineSyncStatusProto(bytes);
-        onLifecycleActiveChange(decoded.lifecycle === "active");
-        pushHub.emitSyncStatus(decoded);
-      } catch (error: unknown) {
-        const message =
-          error instanceof Error ? error.message : "Invalid syncStatus proto.";
-        pushHub.emitSyncError(
-          `Failed to decode native syncStatus push event: ${message}`,
-        );
-      }
-      return;
-    case "paymentRequired":
-      pushHub.emitPaymentRequired(event.organizationId);
-      return;
-    case "httpMetric":
-      pushHub.emitHttpMetric(event.event);
-      return;
-    case "syncError":
-      pushHub.emitSyncError(event.message);
-      return;
-    case "syncTrace":
-      pushHub.emitSyncTrace(event.message);
-      return;
-  }
-}
-
-function subscribeNativeSyncPush(
-  source: NativeSyncTransportSource | undefined,
-  isClosed: () => boolean,
-  pushHub: CoLocatedRustPushEventHub,
-  onLifecycleActiveChange: (active: boolean) => void,
-): (() => void) | undefined {
-  return source?.subscribe((event) => {
-    if (!isClosed()) {
-      dispatchNativeSyncPushEvent(event, pushHub, onLifecycleActiveChange);
-    }
-  });
 }
 
 function createRemoteTransportCloser(input: {
@@ -305,6 +225,7 @@ function createRemoteDeleteHandler(
   deleteDatabase: (() => Promise<void> | void) | undefined,
   closeTransportAndDrain: () => Promise<boolean>,
   closeTimeoutMs: number,
+  onDeleted: (() => void) | undefined,
 ): Partial<Pick<EngineTransport, "deleteDatabase">> {
   if (!deleteDatabase) return {};
   return {
@@ -316,50 +237,8 @@ function createRemoteDeleteHandler(
         );
       }
       await deleteDatabase();
+      onDeleted?.();
     },
-  };
-}
-
-function createNativeSyncState(
-  source: NativeSyncTransportSource | undefined,
-  isClosed: () => boolean,
-  pushHub: CoLocatedRustPushEventHub,
-): {
-  readonly hooks: NativeSyncDispatchHooks | undefined;
-  readonly markInactive: () => void;
-  readonly unsubscribe: (() => void) | undefined;
-} {
-  if (!source) {
-    return {
-      hooks: undefined,
-      markInactive: () => undefined,
-      unsubscribe: undefined,
-    };
-  }
-  let active = false;
-  const unsubscribe = subscribeNativeSyncPush(
-    source,
-    isClosed,
-    pushHub,
-    (next) => {
-      active = next;
-    },
-  );
-  return {
-    hooks: {
-      isSyncActive: () => active,
-      onSyncError: (message) => {
-        pushHub.emitSyncError(message);
-      },
-      onSyncStatus: (status) => {
-        active = status.lifecycle === "active";
-        pushHub.emitSyncStatus(status);
-      },
-    },
-    markInactive: () => {
-      active = false;
-    },
-    unsubscribe,
   };
 }
 
@@ -385,6 +264,34 @@ function createSerializedCommandRunner(
   };
 }
 
+function createRemoteCommandExecutor(input: {
+  readonly allowLocalSeeding: boolean | undefined;
+  readonly batcher: EngineInvalidationBatcher;
+  readonly engine: AsyncEngineHost;
+  readonly hooks: NativeSyncDispatchHooks | undefined;
+  readonly isClosed: () => boolean;
+  readonly loroLifetime: ReturnType<typeof createRemoteLoroHostLifetimeTracker>;
+  readonly pushHub: CoLocatedRustPushEventHub;
+  readonly runSerialized: <T>(fn: () => Promise<T>) => Promise<T>;
+  readonly syncRunner: CoLocatedRustSyncEffectRunner | undefined;
+}): EngineTransport["execute"] {
+  return (command) =>
+    input.runSerialized(() => {
+      assertLocalSeedingAllowed(command.method, input.allowLocalSeeding);
+      return runWithLoroLifetime(input.loroLifetime, command, (enriched) =>
+        executeRemoteCommand(
+          input.engine,
+          enriched,
+          input.pushHub,
+          input.batcher,
+          input.syncRunner,
+          input.isClosed,
+          input.hooks,
+        ),
+      );
+    });
+}
+
 /**
  * Wraps an async remote native engine channel (Electrobun loopback bridge or
  * Capacitor Android/iOS plugin bridge) as an {@link EngineTransport} for
@@ -402,24 +309,29 @@ export function createRemoteEngineTransport(
   }
   const pushHub = new CoLocatedRustPushEventHub({});
   const batcher: EngineInvalidationBatcher = { pendingSlices: null };
-  const closeChannelOnClose = options.closeChannelOnClose ?? true;
   const closeTimeoutMs = resolveCloseTimeoutMs(options.closeTimeoutMs);
   const loroLifetime = createRemoteLoroHostLifetimeTracker(
     options.loroLifetime,
   );
+  const onPoisonedLock = () => loroLifetime?.markCrashed();
   let closed = false;
   let queue: Promise<void> = Promise.resolve();
-  const engine = createRemoteAsyncEngineHost(channel, options.runtimePeerSeed);
-  const nativeSync = createNativeSyncState(
-    options.nativeSyncTransport,
-    () => closed,
-    pushHub,
-  );
+  const isClosed = () => closed;
   const getQueue = () => queue;
   const setQueue = (next: Promise<void>) => {
     queue = next;
   };
-  const isClosed = () => closed;
+  const engine = createRemoteAsyncEngineHost(
+    channel,
+    options.runtimePeerSeed,
+    onPoisonedLock,
+  );
+  const nativeSync = createNativeSyncState(
+    options.nativeSyncTransport,
+    isClosed,
+    pushHub,
+    onPoisonedLock,
+  );
   const runSerialized = createSerializedCommandRunner(
     getQueue,
     setQueue,
@@ -436,7 +348,7 @@ export function createRemoteEngineTransport(
   );
   const closeTransportAndDrain = createRemoteTransportCloser({
     channel,
-    closeChannelOnClose,
+    closeChannelOnClose: options.closeChannelOnClose ?? true,
     closeTimeoutMs,
     getQueue,
     markClosed: () => {
@@ -452,27 +364,24 @@ export function createRemoteEngineTransport(
     close: async () => {
       await closeTransportAndDrain();
     },
+    execute: createRemoteCommandExecutor({
+      allowLocalSeeding: options.allowLocalSeeding,
+      batcher,
+      engine,
+      hooks: nativeSync.hooks,
+      isClosed,
+      loroLifetime,
+      pushHub,
+      runSerialized,
+      syncRunner,
+    }),
     isClosed,
     ...createRemoteDeleteHandler(
       options.deleteDatabase,
       closeTransportAndDrain,
       closeTimeoutMs,
+      () => loroLifetime?.clearScope(),
     ),
-    execute: (command) =>
-      runSerialized(() => {
-        assertLocalSeedingAllowed(command.method, options.allowLocalSeeding);
-        return runWithLoroLifetime(loroLifetime, command, (enriched) =>
-          executeRemoteCommand(
-            engine,
-            enriched,
-            pushHub,
-            batcher,
-            syncRunner,
-            isClosed,
-            nativeSync.hooks,
-          ),
-        );
-      }),
     subscribePushEvents: (handlers) => pushHub.subscribe(handlers),
   };
 }

@@ -235,8 +235,8 @@ class CoLocatedRustEngineCoordinatorImpl
     return this.pushHub.subscribe(handlers);
   }
 
-  deleteDatabase(): Promise<void> {
-    return runCoordinatorDeleteDatabase({
+  async deleteDatabase(): Promise<void> {
+    await runCoordinatorDeleteDatabase({
       close: () => this.close(),
       deleteAsLeader: () => this.leaderDelete.run(),
       forwardDelete: (scopeKey, epoch) =>
@@ -247,6 +247,7 @@ class CoLocatedRustEngineCoordinatorImpl
       scopeKey: this.options.openOptions.scopeKey,
       start: () => this.start(),
     });
+    this.loroLifetime.clearScope();
   }
 
   close(): Promise<void> {

@@ -1,6 +1,11 @@
 /**
- * Closed state machine for one host process / worker lifetime's Loro clean-exit
- * and hidden-exit marker lifecycle (`VoidUpdateProgress.tla`, `#3194`).
+ * Closed state machine for one host process / worker lifetime's positive Loro
+ * visibility marker lifecycle (`VoidUpdateProgress.tla`, `#3194`).
+ *
+ * The host writes `tearleads-loro-visible:<scope>:<lifetimeId>` only after
+ * `SYNC_PREPARED` and only while visible, removing it (`removeItem`, which
+ * cannot fail with quota exhaustion) on hide, `pagehide`, or clean exit.
+ * Absence of the marker always fails closed (never charges a hidden death).
  */
 
 export type LoroHostLifetimeState =
@@ -10,6 +15,7 @@ export type LoroHostLifetimeState =
   | {
       readonly status: "active";
       readonly lifetimeId: string;
+      readonly synced: boolean;
       readonly hidden: boolean;
     }
   | {
@@ -23,13 +29,15 @@ export type LoroHostLifetimeState =
     };
 
 export type LoroHostLifetimeEvent =
+  | { readonly type: "SYNC_PREPARED" }
   | { readonly type: "VISIBILITY_CHANGED"; readonly hidden: boolean }
   | { readonly type: "CLEAN_EXIT" }
-  | { readonly type: "CRASHED" };
+  | { readonly type: "CRASHED" }
+  | { readonly type: "STORAGE_WRITE_FAILED" };
 
 export type LoroHostLifetimeEffect =
-  | { readonly type: "SET_HIDDEN_MARKER"; readonly lifetimeId: string }
-  | { readonly type: "CLEAR_HIDDEN_MARKER"; readonly lifetimeId: string }
+  | { readonly type: "SET_VISIBLE_MARKER"; readonly lifetimeId: string }
+  | { readonly type: "CLEAR_VISIBLE_MARKER"; readonly lifetimeId: string }
   | { readonly type: "DETACH_LISTENERS" };
 
 export interface LoroHostLifetimeTransition {
@@ -40,15 +48,18 @@ export interface LoroHostLifetimeTransition {
 /**
  * Pure transition for {@link LoroHostLifetimeState}.
  *
- * - In `isolateOnly`, no markers are ever written.
- * - In `active`, visibility transitions keep the synchronous hidden marker in
- *   step with the page/webview visibility (`HiddenKill`).
- * - `CLEAN_EXIT` detaches listeners and latches the hidden marker so even an
- *   interrupted teardown is never charged as a visible crash.
- * - `CRASHED` detaches listeners WITHOUT writing a hidden marker (preserving
- *   any hidden marker already written if the host was hidden at crash time, and
- *   preserving its absence if the host crashed while visible, even if a
- *   subsequent crash-recovery reload fires `pagehide`).
+ * - Before `SYNC_PREPARED`, visibility changes are tracked in memory without
+ *   touching `localStorage`, so sessions that never sync write zero keys.
+ * - On `SYNC_PREPARED`, if visible, emits `SET_VISIBLE_MARKER` synchronously;
+ *   if storage rejects that write (`STORAGE_WRITE_FAILED`), falls back to
+ *   `isolateOnly` and detaches listeners.
+ * - While synced and `active`, hiding emits `CLEAR_VISIBLE_MARKER` and
+ *   returning to visible emits `SET_VISIBLE_MARKER` (whose failure leaves the
+ *   marker absent and therefore fails closed).
+ * - `CLEAN_EXIT` detaches listeners and emits `CLEAR_VISIBLE_MARKER` (if synced).
+ * - `CRASHED` detaches listeners WITHOUT clearing the visible marker so a
+ *   subsequent crash-recovery reload (`pagehide`) or `close()` never erases a
+ *   confirmed visible crash.
  */
 export function transitionLoroHostLifetime(
   state: LoroHostLifetimeState,
@@ -58,33 +69,44 @@ export function transitionLoroHostLifetime(
     return { effects: [], state };
   }
   switch (event.type) {
+    case "SYNC_PREPARED": {
+      const nextState: LoroHostLifetimeState = { ...state, synced: true };
+      return {
+        effects: state.hidden
+          ? []
+          : [{ lifetimeId: state.lifetimeId, type: "SET_VISIBLE_MARKER" }],
+        state: nextState,
+      };
+    }
     case "VISIBILITY_CHANGED": {
       if (state.hidden === event.hidden) {
         return { effects: [], state };
       }
+      const nextState: LoroHostLifetimeState = {
+        ...state,
+        hidden: event.hidden,
+      };
+      if (!state.synced) {
+        return { effects: [], state: nextState };
+      }
       return {
         effects: [
           event.hidden
-            ? { lifetimeId: state.lifetimeId, type: "SET_HIDDEN_MARKER" }
-            : { lifetimeId: state.lifetimeId, type: "CLEAR_HIDDEN_MARKER" },
+            ? { lifetimeId: state.lifetimeId, type: "CLEAR_VISIBLE_MARKER" }
+            : { lifetimeId: state.lifetimeId, type: "SET_VISIBLE_MARKER" },
         ],
-        state: {
-          hidden: event.hidden,
-          lifetimeId: state.lifetimeId,
-          status: "active",
-        },
+        state: nextState,
       };
     }
     case "CLEAN_EXIT":
       return {
-        effects: [
-          { type: "DETACH_LISTENERS" },
-          { lifetimeId: state.lifetimeId, type: "SET_HIDDEN_MARKER" },
-        ],
-        state: {
-          lifetimeId: state.lifetimeId,
-          status: "cleanExit",
-        },
+        effects: state.synced
+          ? [
+              { type: "DETACH_LISTENERS" },
+              { lifetimeId: state.lifetimeId, type: "CLEAR_VISIBLE_MARKER" },
+            ]
+          : [{ type: "DETACH_LISTENERS" }],
+        state: { lifetimeId: state.lifetimeId, status: "cleanExit" },
       };
     case "CRASHED":
       return {
@@ -94,6 +116,14 @@ export function transitionLoroHostLifetime(
           lifetimeId: state.lifetimeId,
           status: "crashed",
         },
+      };
+    case "STORAGE_WRITE_FAILED":
+      return {
+        effects: [
+          { type: "DETACH_LISTENERS" },
+          { lifetimeId: state.lifetimeId, type: "CLEAR_VISIBLE_MARKER" },
+        ],
+        state: { status: "isolateOnly" },
       };
   }
 }

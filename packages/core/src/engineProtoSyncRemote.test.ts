@@ -127,14 +127,14 @@ function runSyncAndRemoteWorkflows(
     appKind: "documents",
     deviceId: "dev-sr",
     loroLifetime: {
-      endedFailedLifetimes: ["life-prior-failed"],
-      endedHiddenLifetimes: ["life-prior-hidden"],
+      confirmedVisibleLifetimes: ["life-prior-visible"],
       lifetimeId: "life-sr-1",
       policy: "countVisibleDeaths",
     },
     userId: "alice",
   });
   expect(init.lifecycle).toBe("active");
+  expect(init.retainedLoroVisibleLifetimes).toEqual([]);
   const sess = engine.syncSetSession({
     issuedAtMs: 1_775_044_800_000,
     loginWsTicket: { issuedAtMs: 1_775_044_800_000, ticket: "ws-sr" },
