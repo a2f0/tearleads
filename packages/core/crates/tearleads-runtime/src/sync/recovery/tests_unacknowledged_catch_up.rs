@@ -28,6 +28,7 @@ use crate::documents::tests_moved_note_place::nothing_listed;
 use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
 use crate::queries::tests_query_ops::call_ok;
 use crate::session_state::WasmEngineState;
+use crate::sync::recovery::sync_root_refresh::RootListingRefreshState;
 use crate::test_host::{NativeCallbackHost, call_proto};
 
 const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
@@ -730,15 +731,12 @@ fn non_200_offline_parked_and_batch_build_error_all_rearm_catch_up() {
         pause_start_ms + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS,
     ));
 
-    // 4. Dispatched batch build error: primary lane in a paused org is settled
-    // cleanly (no false lane error), a subsequent unpaused lane hits a real
-    // SQLite failure in `build_active_parent_lanes`, and the `"root"` extra
-    // settles AwaitingCrawl without leaking `Crawling` reconnect state.
+    // 4. Dispatched batch build errors (dropped `container_hydration_tombstones`):
     let mut h_err = CatchUpHarness::new(false);
     let init_err = h_err.step();
     h_err.drive(init_err);
-    h_err.seed_container("ctr-paused-prim", "org-paused");
-    h_err.seed_container("ctr-unpaused-boom", "org-1");
+    h_err.seed_container("ctr-a-paused", "org-paused");
+    h_err.seed_container("ctr-b-boom", "org-1");
     let _ = call_ok(
         &h_err.host,
         &mut h_err.state,
@@ -746,43 +744,57 @@ fn non_200_offline_parked_and_batch_build_error_all_rearm_catch_up() {
         &json!({ "organizationId": "org-paused", "paused": true }),
     );
     let err_start_ms = h_err.host.now_ms();
-    h_err.advance_and_drive_to(err_start_ms + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS - 1);
+    h_err.advance_and_drive_to(err_start_ms + 35_000);
     crate::queries::tests_query_ops::exec_sql(
         &h_err.host,
         r#"DROP TABLE "container_hydration_tombstones""#,
         Vec::new(),
     );
+    // 4a. Without `"root"` queued, paused `ctr-a-paused` is batch index 0
+    // (`settled[0] == true -> Ok(Settled)`) while `ctr-b-boom` fails.
     {
         let rt = h_err.state.sync.as_mut().unwrap();
         rt.engine
-            .request_container_crawl(Some("ctr-paused-prim".to_owned()));
+            .request_container_crawl(Some("ctr-a-paused".to_owned()));
         rt.engine
-            .request_container_crawl(Some("ctr-unpaused-boom".to_owned()));
+            .request_container_crawl(Some("ctr-b-boom".to_owned()));
     }
-    h_err.host.advance_ms(1);
-    let (e_timer, _) = h_err.active_timer.expect("60s timer armed");
-    let _ = h_err.fire_timer(e_timer);
+    let _ = h_err.step();
+    let rt_a = h_err.state.sync.as_ref().unwrap();
+    assert!(
+        rt_a.engine
+            .lane_errors()
+            .all(|(k, _)| k != "struct:parent:ctr-a-paused")
+    );
+    assert!(
+        rt_a.engine
+            .lane_errors()
+            .any(|(k, _)| k == "struct:parent:ctr-b-boom")
+    );
+    // 4b. At +60s, catch-up queues `"root"` (index 0) plus fresh `ctr-c-boom`;
+    // `build_active_parent_lanes` fails, settling `AwaitingCrawl` to +120s.
+    h_err.seed_container("ctr-c-boom", "org-1");
+    let _ = h_err.fire_catch_up_at(err_start_ms + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
     h_err.assert_wakeup(Some(err_start_ms + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
-    let rt_err = h_err.state.sync.as_ref().unwrap();
     assert!(
-        rt_err
+        h_err
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
             .engine
             .lane_errors()
-            .all(|(k, _)| k != "struct:parent:ctr-paused-prim"),
-        "already-settled paused primary lane must not record a false lane error"
+            .any(|(k, _)| k == "struct:parent:root")
     );
-    assert!(
-        rt_err
-            .engine
-            .lane_errors()
-            .any(|(k, _)| k == "struct:parent:ctr-unpaused-boom"),
-        "failing unpaused extra lane must record its error and release its token"
+    // 4c. After `"root"` backoff clears (+2s), `refresh_root()` with fresh
+    // `ctr-d-boom` hits `handle_unbuilt_parent_batch` (preserving the +120s
+    // deadline) and abandons `Refreshing` via `on_parent_lane_failed`.
+    h_err.host.advance_ms(2_000);
+    h_err.seed_container("ctr-d-boom", "org-1");
+    let _ = h_err.refresh_root();
+    assert_eq!(
+        h_err.state.sync.as_ref().unwrap().root_listing_refresh,
+        RootListingRefreshState::Idle
     );
-    assert!(
-        rt_err
-            .engine
-            .lane_errors()
-            .any(|(k, _)| k == "struct:parent:root"),
-        "unsettled root extra lane must release its scheduler token"
-    );
+    h_err.assert_wakeup(Some(err_start_ms + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 }
