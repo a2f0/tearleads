@@ -19,9 +19,6 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::queries::commands_queries::{sql_str, sql_u64};
 use crate::sync::intents::sync_failed_tries::FailedTry;
 
-#[cfg(test)]
-#[path = "commands_pending_writes_json.rs"]
-pub(crate) mod json;
 #[path = "commands_pending_writes_view.rs"]
 pub(crate) mod view;
 
@@ -163,7 +160,7 @@ pub(crate) fn count_orphaned_documents<H: EngineHostCallbacks>(
     Ok(count)
 }
 
-/// Core pending-writes query shared between Protobuf and JSON dispatchers.
+/// Core pending-writes query used by the Protobuf dispatcher.
 #[inline(never)]
 pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     host: &H,

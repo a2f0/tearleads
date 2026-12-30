@@ -194,13 +194,10 @@ impl PurgeFixture {
         self.deliver_remote_purge(&proof)
     }
 
-    fn read_doc_raw(&mut self) -> Value {
-        call_cmd(
-            &self.host,
-            &mut self.state,
-            "readDocument",
-            &json!({ "appKind": "documents", "localId": NOTE }),
-        )
+    fn assert_read_doc_err(&mut self, code: tearleads_proto::v1::ErrorCode, tag: &str) {
+        let err =
+            crate::test_host::read_document_proto(&self.host, &mut self.state, NOTE).unwrap_err();
+        crate::test_host::assert_proto_err_tag(&err, code, tag);
     }
 
     fn deliver_remote_purge(&mut self, proof: &Value) -> Vec<String> {
@@ -330,20 +327,22 @@ fn assert_preserved_in_recovery(fixture: &mut PurgeFixture, expected_text: &str)
             Vec::<String>::new()
         );
     }
-    let pending = fixture.ok("listPendingWrites", &json!({}));
-    assert_eq!(pending["orphanedDocumentCount"], 1);
-    assert_eq!(pending["orphanedDocumentIds"], json!([NOTE]));
+    let pending =
+        crate::test_host::list_pending_writes_proto(&fixture.host, &mut fixture.state, None);
+    assert_eq!(pending.orphaned_document_count, 1);
+    assert_eq!(pending.orphaned_document_ids, vec![NOTE.to_owned()]);
 
     // Open session stays open read-only with rescued text and unsaved flag cleared.
     assert_recovery_snapshot(&fixture.open_session(), expected_text);
 
     // Closing the session and reopening strictly from SQLite STILL preserves the unsaved text!
-    let _ = fixture.ok("closeDocumentSession", &json!({ "localId": NOTE }));
+    let _ = crate::test_host::close_session_proto(&fixture.host, &mut fixture.state, NOTE, false);
     assert!(!fixture.state.editing_sessions.is_open(NOTE));
     assert_recovery_snapshot(&fixture.open_session(), expected_text);
-    let read_refused = fixture.read_doc_raw();
-    assert_eq!(read_refused["ok"], false);
-    assert_eq!(read_refused["code"], "document_remotely_purged");
+    fixture.assert_read_doc_err(
+        tearleads_proto::v1::ErrorCode::InvalidArgument,
+        "document_remotely_purged",
+    );
 }
 
 #[test]
@@ -439,12 +438,11 @@ fn clean_open_note_without_unsaved_edits_deletes_cleanly_without_recovery_copy()
     }
     assert!(!fixture.state.editing_sessions.is_open(NOTE));
     assert_eq!(
-        fixture.ok("listPendingWrites", &json!({}))["orphanedDocumentCount"],
+        crate::test_host::list_pending_writes_proto(&fixture.host, &mut fixture.state, None)
+            .orphaned_document_count,
         0
     );
-    let read = fixture.read_doc_raw();
-    assert_eq!(read["ok"], false);
-    assert_eq!(read["code"], "not_found");
+    fixture.assert_read_doc_err(tearleads_proto::v1::ErrorCode::NotFound, "not_found");
 }
 
 #[test]

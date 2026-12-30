@@ -1,8 +1,6 @@
 //! Pending-writes annotation and explicit user confirmation for unsent work
 //! held because its folder's verified signed place changed (`document_typed_places`).
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
@@ -241,21 +239,4 @@ pub(crate) fn confirm_held_place_proto<H: EngineHostCallbacks>(
     )
     .map_err(EngineProtoError::from_cmd_err)?;
     Ok(ConfirmHeldPlaceResponse { confirmed })
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn held_places_json(items: Vec<HeldPlaceRow>) -> Vec<Value> {
-    items
-        .into_iter()
-        .map(|h| {
-            json!({
-                "appKind": h.app_kind,
-                "localId": h.local_id,
-                "heldPath": h.held_path,
-                "containerIds": h.container_ids,
-                "containerNames": h.container_names,
-            })
-        })
-        .collect()
 }

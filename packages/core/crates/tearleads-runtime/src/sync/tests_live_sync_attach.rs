@@ -98,12 +98,7 @@ pub(crate) fn seed_pending_attachment_doc(
     storage_key: &str,
 ) -> String {
     let sha = seed_doc_with_pending_attachment(host, state, local_id, plaintext, storage_key);
-    let _ = call_ok(
-        host,
-        state,
-        "syncRequestAttachmentSync",
-        &json!({ "localId": local_id, "documentId": DOC_ID }),
-    );
+    let _ = crate::test_host::sync_request_attachment_proto(host, state, local_id, DOC_ID);
     sha
 }
 
@@ -375,12 +370,7 @@ fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
     assert_eq!(deferred["persisted"], true);
     assert_eq!(deferred["attachments"].as_array().unwrap().len(), 0);
     assert!(find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).is_none());
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "closeDocumentSession",
-        &json!({ "localId": "local-rm-1" }),
-    );
+    let _ = crate::test_host::close_session_proto(&host, &mut state, "local-rm-1", false);
     let _ = call_ok(
         &host,
         &mut state,
@@ -411,12 +401,8 @@ fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
 fn live_attachment_sync_fails_closed_without_installed_blob_key() {
     let (host, mut state, _actor) = setup_authed_engine(true);
     // Deliberately do NOT call installBlobKey!
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestAttachmentSync",
-        &json!({ "localId": "local-nokey", "documentId": DOC_ID }),
-    );
+    let _ =
+        crate::test_host::sync_request_attachment_proto(&host, &mut state, "local-nokey", DOC_ID);
     let step = call_ok(&host, &mut state, "syncStep", &json!({}));
     assert!(
         find_http_effect(&step).is_none(),

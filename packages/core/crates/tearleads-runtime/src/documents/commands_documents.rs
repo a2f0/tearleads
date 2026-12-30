@@ -465,6 +465,4 @@ pub(crate) fn auto_enqueue_document_sync<H: EngineHostCallbacks>(
     }
 }
 
-#[cfg(test)]
-pub(crate) use crate::documents::commands_doc_mutations::cmd_read_document;
 pub(crate) use crate::documents::commands_doc_mutations::read_document_core;

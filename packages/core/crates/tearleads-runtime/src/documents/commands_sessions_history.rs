@@ -2,7 +2,7 @@
 //! handlers for `tearleads-engine-wasm`.
 
 #[cfg(test)]
-use serde_json::{Value, json};
+use serde_json::Value;
 #[cfg(test)]
 use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_engine::editing::{
@@ -19,8 +19,7 @@ use crate::commands::{opt_bool, opt_str, req_str};
 #[cfg(test)]
 use crate::documents::commands_sessions::{
     ApplySessionEditCoreInput, OpenDocumentSessionCoreInput, SessionActionKind,
-    apply_session_action_core, apply_session_edit_core, close_document_session_core,
-    open_document_session_core,
+    apply_session_action_core, apply_session_edit_core, open_document_session_core,
 };
 #[cfg(test)]
 use crate::documents::commands_sessions_encode::encode_session_snapshot;
@@ -312,20 +311,4 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
         obj.insert("persisted".to_owned(), Value::Bool(out.persisted));
     }
     Ok(encoded)
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_close_document_session<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let discard_unsaved = opt_bool(params, "discardUnsaved", false)?;
-    let out = close_document_session_core(host, state, local_id, discard_unsaved)?;
-    Ok(json!({
-        "localId": local_id,
-        "closed": out.closed,
-        "discardedUnsavedEdits": out.discarded_unsaved_edits,
-    }))
 }

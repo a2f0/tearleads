@@ -5,7 +5,7 @@ use tearleads_core::canonical::StringMap;
 
 use loro::LoroDoc;
 #[cfg(test)]
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_client::repos::documents::{
@@ -16,8 +16,6 @@ use tearleads_client::repos::history::{
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::{BlobStorePort as _, PureRustBulkCrypto};
-#[cfg(test)]
-use tearleads_engine::crdt::document_shape::RawFieldValue;
 use tearleads_engine::crdt::document_shape::{
     DocumentAttachment, DocumentRowAttribution, add_document_attachments, set_document_text,
     upsert_document_row, write_structured_fields,
@@ -373,58 +371,6 @@ pub(crate) fn persist_saved_document<H: EngineHostCallbacks>(
         Ok(mat)
     })
     .map_err(crate::cmd_errors::repo_err)
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let out = crate::documents::commands_documents::read_document_core(host, local_id)?;
-    let mut fields = Map::new();
-    for (k, v) in out.fields {
-        let jv = match v {
-            RawFieldValue::Null | RawFieldValue::Other => Value::Null,
-            RawFieldValue::String(s) | RawFieldValue::NonString(s) => Value::String(s),
-            RawFieldValue::Bool(b) => Value::Bool(b),
-            RawFieldValue::Integer(n) => Value::from(n),
-            RawFieldValue::Float(f) => Value::from(f),
-        };
-        fields.insert(k, jv);
-    }
-    let rows: Vec<Value> = out
-        .rows
-        .into_iter()
-        .map(|r| {
-            json!({
-                "id": r.id,
-                "fields": Value::Object(r.fields.into_iter().map(|(k, v)| (k, Value::String(v))).collect()),
-            })
-        })
-        .collect();
-    let attachments: Vec<Value> = out
-        .attachments
-        .into_iter()
-        .map(|a| {
-            json!({
-                "slotId": a.slot_id,
-                "name": a.name,
-                "mimeType": a.mime_type,
-                "byteLength": a.byte_length,
-                "contentSha256": a.content_sha256,
-            })
-        })
-        .collect();
-    Ok(json!({
-        "localId": local_id,
-        "documentKind": out.document_kind,
-        "text": out.text,
-        "fields": Value::Object(fields),
-        "rows": rows,
-        "attachments": attachments,
-        "versionVector": out.version_vector,
-    }))
 }
 
 pub(crate) struct ReadDocumentCoreOutput {

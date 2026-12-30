@@ -33,12 +33,21 @@ pub(super) fn confirm_place(
     res.confirmed
 }
 
-fn first_held_path(host: &NativeCallbackHost, state: &mut WasmEngineState) -> (Value, String) {
-    let pending = call_ok(host, state, "listPendingWrites", &json!({}));
-    let path = pending["heldPlaces"][0]["heldPath"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+fn first_held_item(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+) -> (
+    tearleads_proto::engine::v1::ListPendingWritesResponse,
+    String,
+) {
+    let pending = crate::test_host::list_pending_writes_proto(host, state, None);
+    let path = pending
+        .items
+        .iter()
+        .find_map(|item| item.held_place.as_ref())
+        .expect("held place")
+        .held_path
+        .clone();
     (pending, path)
 }
 
@@ -54,16 +63,22 @@ fn confirm_held_and_sync(
     server.serve(host, state);
 }
 
-fn expect_held_bucket(
+fn expect_held_op(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    bucket: &str,
-    code_field: &str,
-) -> (Value, String) {
-    let (pending, path) = first_held_path(host, state);
-    assert_eq!(
-        pending[bucket][0][code_field], "folder_place_changed",
-        "{pending}"
+    op_kind: tearleads_proto::engine::v1::PendingWriteOperationKind,
+) -> (
+    tearleads_proto::engine::v1::ListPendingWritesResponse,
+    String,
+) {
+    let (pending, path) = first_held_item(host, state);
+    assert!(
+        pending.items.iter().any(|item| {
+            item.operations.iter().any(|op| {
+                op.kind() == op_kind && op.refusal_code.as_deref() == Some("folder_place_changed")
+            })
+        }),
+        "{pending:?}"
     );
     (pending, path)
 }
@@ -75,17 +90,31 @@ fn confirming_held_place_releases_held_new_note_and_rejects_stale_path() {
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/documents"), 0);
 
-    let (pending, held_path) =
-        expect_held_bucket(&host, &mut state, "queuedUpdates", "syncFailureCode");
-    let held = pending["heldPlaces"].as_array().unwrap();
-    assert_eq!(held.len(), 1, "{pending}");
+    let (pending, held_path) = expect_held_op(
+        &host,
+        &mut state,
+        tearleads_proto::engine::v1::PendingWriteOperationKind::Update,
+    );
+    let held: Vec<_> = pending
+        .items
+        .iter()
+        .filter(|item| item.held_place.is_some())
+        .collect();
+    assert_eq!(held.len(), 1, "{pending:?}");
     let expected_path = format!("{PLANS_ID}/{SHARED_ID}//");
     assert_eq!(held_path, expected_path);
-    assert_eq!(held[0]["appKind"], "documents");
-    assert_eq!(held[0]["localId"], NEW_NOTE);
-    assert_eq!(held[0]["containerIds"], json!([SHARED_ID, PLANS_ID]));
+    assert_eq!(
+        held[0].object_kind(),
+        tearleads_proto::engine::v1::PendingWriteObjectKind::Document
+    );
+    assert_eq!(held[0].local_id, NEW_NOTE);
+    let place = held[0].held_place.as_ref().unwrap();
+    assert_eq!(
+        place.container_ids,
+        vec![SHARED_ID.to_owned(), PLANS_ID.to_owned()]
+    );
     // SHARED was never listed on this device, so its name is empty.
-    assert_eq!(held[0]["containerNames"][0], "");
+    assert_eq!(place.container_names[0], "");
 
     // Wrong or stale path must not confirm or release the note.
     assert!(!confirm_place(
@@ -107,8 +136,11 @@ fn confirming_held_place_releases_held_new_note_and_rejects_stale_path() {
         NEW_NOTE,
         &expected_path,
     );
-    let after = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
-    assert_eq!(after["heldPlaces"], json!([]), "{after}");
+    let after = crate::test_host::list_pending_writes_proto(&host, &mut state, None);
+    assert!(
+        after.items.iter().all(|item| item.held_place.is_none()),
+        "{after:?}"
+    );
     assert_eq!(server.sent_to("/documents"), 1);
 }
 
@@ -125,7 +157,7 @@ fn confirming_held_place_releases_held_text_edit_after_restart() {
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/sync"), 0);
 
-    let (_, held_path) = first_held_path(&host, &mut state);
+    let (_, held_path) = first_held_item(&host, &mut state);
     confirm_held_and_sync(
         &host,
         &mut state,
@@ -144,7 +176,11 @@ fn confirming_held_place_releases_held_move_and_attachment() {
     move_a_plain_note(&host, &mut state);
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/link"), 0);
-    let (_, held_path) = expect_held_bucket(&host, &mut state, "localIntents", "failureCode");
+    let (_, held_path) = expect_held_op(
+        &host,
+        &mut state,
+        tearleads_proto::engine::v1::PendingWriteOperationKind::Move,
+    );
     confirm_held_and_sync(
         &host,
         &mut state,
@@ -160,8 +196,11 @@ fn confirming_held_place_releases_held_move_and_attachment() {
     attach_a_file(&host, &mut state);
     server.serve(&host, &mut state);
     assert!(!server.sent.iter().any(|(url, _)| url.contains("/blobs/")));
-    let (_, held_path) =
-        expect_held_bucket(&host, &mut state, "pendingAttachments", "syncFailureCode");
+    let (_, held_path) = expect_held_op(
+        &host,
+        &mut state,
+        tearleads_proto::engine::v1::PendingWriteOperationKind::Attachment,
+    );
     confirm_held_and_sync(
         &host,
         &mut state,
@@ -357,11 +396,18 @@ fn folder_rename_in_unexpected_place_waits_and_sends_after_confirm() {
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/sync"), 0);
 
-    let (pending, held_path) = first_held_path(&host, &mut state);
-    let held = pending["heldPlaces"].as_array().unwrap();
-    assert_eq!(held.len(), 1, "{pending}");
-    assert_eq!(held[0]["appKind"], "container-metadata");
-    assert_eq!(held[0]["localId"], PLANS_ID);
+    let (pending, held_path) = first_held_item(&host, &mut state);
+    let held: Vec<_> = pending
+        .items
+        .iter()
+        .filter(|item| item.held_place.is_some())
+        .collect();
+    assert_eq!(held.len(), 1, "{pending:?}");
+    assert_eq!(
+        held[0].object_kind(),
+        tearleads_proto::engine::v1::PendingWriteObjectKind::Container
+    );
+    assert_eq!(held[0].local_id, PLANS_ID);
     assert_eq!(held_path, format!("{PLANS_ID}/{SHARED_ID}//"));
 
     assert!(confirm_place(
@@ -385,13 +431,22 @@ fn held_only_count_does_not_double_count_truncated_queued_updates() {
 
     // Both local-only notes have queued updates AND held_path rows. With `limit = 1`,
     // `queuedUpdates` truncates the second note, so `totalCount` must still equal 2 (not 3).
-    let limited = call_ok(
-        &host,
-        &mut state,
-        "listPendingWrites",
-        &json!({ "limit": 1 }),
-    );
-    assert_eq!(limited["queuedUpdates"].as_array().unwrap().len(), 1);
-    assert_eq!(limited["heldPlaces"].as_array().unwrap().len(), 2);
-    assert_eq!(limited["totalCount"], 2, "{limited}");
+    let limited = crate::test_host::list_pending_writes_proto(&host, &mut state, Some(1));
+    let update_items = limited
+        .items
+        .iter()
+        .filter(|item| {
+            item.operations.iter().any(|op| {
+                op.kind() == tearleads_proto::engine::v1::PendingWriteOperationKind::Update
+            })
+        })
+        .count();
+    let held_items = limited
+        .items
+        .iter()
+        .filter(|item| item.held_place.is_some())
+        .count();
+    assert_eq!(update_items, 1);
+    assert_eq!(held_items, 2);
+    assert_eq!(limited.total_count, 2, "{limited:?}");
 }

@@ -88,15 +88,8 @@ fn sign_in(host: &NativeCallbackHost, state: &mut WasmEngineState, served_root: 
             "organizationId": ORG, "rootContainerId": served_root, "isRoot": false
         }),
     );
-    let claimed = call_ok(
-        host,
-        state,
-        "takeRemoteWorkflowResult",
-        &json!({
-            "workflowId": done["lastWorkflowResult"]["requestId"], "claimToken": CLAIM_TOKEN
-        }),
-    );
-    claimed["data"].clone()
+    let wf_id = done["lastWorkflowResult"]["requestId"].as_u64().unwrap();
+    crate::test_host::take_remote_data_proto(host, state, wf_id, CLAIM_TOKEN)
 }
 
 fn bound_root(state: &WasmEngineState) -> Option<&str> {
