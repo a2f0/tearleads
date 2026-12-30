@@ -186,7 +186,7 @@ impl Device {
     /// has acknowledged it, which is when a start looks for what is still owed.
     fn start(&mut self) {
         self.state = start_authed_engine(&self.host, &self.actor, true);
-        let _ = self.call("syncOnWsClose", &json!({ "code": 1006 }));
+        let _ = crate::test_host::sync_on_ws_close_proto(&self.host, &mut self.state, Some(1006));
     }
 
     fn start_and_serve(&mut self) {

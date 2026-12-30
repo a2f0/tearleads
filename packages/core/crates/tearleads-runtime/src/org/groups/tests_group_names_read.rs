@@ -396,7 +396,9 @@ fn a_name_that_nobody_can_read_is_not_asked_for_again() {
 #[test]
 fn the_host_asks_for_the_names_of_one_organization() {
     let mut names = Names::of(USER_ID);
-    let changes = |names: &mut Names| names.call("listSliceRevisions", &json!({}));
+    let changes = |names: &mut Names| {
+        crate::test_host::list_slice_revisions_proto(&names.device.host, &mut names.device.state)
+    };
     let before = changes(&mut names);
     let refusal = names.ask_for_names_of("").unwrap_err();
     assert!(refusal.contains("organizationId"), "{refusal}");

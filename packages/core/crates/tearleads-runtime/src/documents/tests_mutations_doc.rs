@@ -13,12 +13,17 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::intents::{LocalIntentLane, list_all_local_intents};
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
 
+use tearleads_proto::engine::v1 as pb;
+
 use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::{ROOT_ID, set_container_access, setup_local_root};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
 use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
-use crate::test_host::{NativeCallbackHost, call_proto_ok};
+use crate::test_host::{
+    NativeCallbackHost, assert_proto_err_tag, call_proto_ok, get_container_proto,
+    restore_document_content_proto,
+};
 
 fn create_deferred_child(
     host: &NativeCallbackHost,
@@ -93,12 +98,9 @@ fn empty_trash_refuses_non_trash_and_purges_org_trash_tree() {
     assert_eq!(emptied["deletedContainerIds"], json!([trashed_child]));
     // Trash container itself is preserved!
     assert_eq!(
-        call_ok(
-            &host,
-            &mut state,
-            "getContainer",
-            &json!({ "id": trash_id })
-        )["container"]["id"],
+        get_container_proto(&host, &mut state, &trash_id)
+            .unwrap()
+            .id,
         trash_id
     );
 }
@@ -204,19 +206,14 @@ fn restore_document_content_preserves_history_and_blocks_dirty_session() {
     let f1 = create_deferred_child(&host, &mut state, ROOT_ID, "F1");
     seed_two_revision_doc(&host, &mut state, &f1);
 
-    let restored = call_ok(
-        &host,
-        &mut state,
-        "restoreDocumentContent",
-        &json!({
-            "localId": "doc-rr",
-            "stopIndex": 0,
-            "runtimePeerSeed": RUNTIME_SEED,
-            "userId": USER_ID,
-        }),
-    );
-    assert_eq!(restored["changed"], true);
-    assert!(restored["queuedUpdateId"].as_str().is_some());
+    let mut restore_req = pb::RestoreDocumentContentRequest::default();
+    restore_req.local_id = "doc-rr".to_owned();
+    restore_req.runtime_peer_seed = RUNTIME_SEED.to_owned();
+    restore_req.user_id = Some(USER_ID.to_owned());
+    restore_req.source = Some(pb::restore_document_content_request::Source::StopIndex(0));
+    let restored = restore_document_content_proto(&host, &mut state, &restore_req).unwrap();
+    assert!(restored.changed);
+    assert!(restored.queued_update_id.is_some());
 
     let read = call_ok(
         &host,
@@ -262,18 +259,20 @@ fn restore_document_content_preserves_history_and_blocks_dirty_session() {
             "edit": { "kind": "setText", "text": "Unflushed draft" }
         }),
     );
-    let blocked = call_cmd(
-        &host,
-        &mut state,
-        "restoreDocumentContent",
-        &json!({
-            "localId": "doc-rr",
-            "content": { "text": "Override" },
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+    let mut blocked_payload = pb::RestoreDocumentPayload::default();
+    blocked_payload.text = "Override".to_owned();
+    let mut blocked_req = pb::RestoreDocumentContentRequest::default();
+    blocked_req.local_id = "doc-rr".to_owned();
+    blocked_req.runtime_peer_seed = RUNTIME_SEED.to_owned();
+    blocked_req.source = Some(pb::restore_document_content_request::Source::Content(
+        blocked_payload,
+    ));
+    let blocked = restore_document_content_proto(&host, &mut state, &blocked_req).unwrap_err();
+    assert_proto_err_tag(
+        &blocked,
+        tearleads_proto::v1::ErrorCode::InvalidArgument,
+        "unsaved_session_edits",
     );
-    assert_eq!(blocked["ok"], false);
-    assert_eq!(blocked["code"], "unsaved_session_edits");
 
     let mut storage = HostStoragePort::new(&host);
     assert!(
@@ -284,7 +283,7 @@ fn restore_document_content_preserves_history_and_blocks_dirty_session() {
 }
 
 #[test]
-fn restore_rejects_missing_text_and_local_relink_rejects_multi_container() {
+fn restore_rejects_invalid_source_and_local_relink_rejects_multi_container() {
     let (host, mut state) = setup_local_root();
     let f1 = create_deferred_child(&host, &mut state, ROOT_ID, "L1");
     let f2 = create_deferred_child(&host, &mut state, ROOT_ID, "L2");
@@ -294,26 +293,45 @@ fn restore_rejects_missing_text_and_local_relink_rejects_multi_container() {
         "saveDocument",
         &json!({ "localId": "local-only-doc", "containerId": f1, "runtimePeerSeed": RUNTIME_SEED, "text": "Keep body" }),
     );
-    let bad_restore = call_cmd(
-        &host,
-        &mut state,
-        "restoreDocumentContent",
-        &json!({ "localId": "local-only-doc", "content": { "structuredFields": {} }, "runtimePeerSeed": RUNTIME_SEED }),
+    let mut no_source_req = pb::RestoreDocumentContentRequest::default();
+    no_source_req.local_id = "local-only-doc".to_owned();
+    no_source_req.runtime_peer_seed = RUNTIME_SEED.to_owned();
+    let bad_restore =
+        restore_document_content_proto(&host, &mut state, &no_source_req).unwrap_err();
+    assert_eq!(
+        bad_restore.code,
+        tearleads_proto::v1::ErrorCode::InvalidArgument as i32
     );
-    assert_eq!(bad_restore["ok"], false);
-    assert_eq!(bad_restore["code"], "invalid_params");
-    let bad_row_field = call_cmd(
-        &host,
-        &mut state,
-        "restoreDocumentContent",
-        &json!({
-            "localId": "local-only-doc",
-            "content": { "text": "ok", "rows": [{ "id": "r1", "fields": { "phone": 123 } }] },
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+    assert!(
+        bad_restore
+            .message
+            .contains("exactly one of 'stopIndex' or 'content'"),
+        "unexpected message: {}",
+        bad_restore.message
     );
-    assert_eq!(bad_row_field["ok"], false);
-    assert_eq!(bad_row_field["code"], "invalid_params");
+    let mut empty_row_payload = pb::RestoreDocumentPayload::default();
+    empty_row_payload.text = "ok".to_owned();
+    empty_row_payload.rows = vec![pb::RestoreDocumentRowInput {
+        id: String::new(),
+        fields: std::collections::HashMap::new(),
+    }];
+    let mut empty_row_id_req = pb::RestoreDocumentContentRequest::default();
+    empty_row_id_req.local_id = "local-only-doc".to_owned();
+    empty_row_id_req.runtime_peer_seed = RUNTIME_SEED.to_owned();
+    empty_row_id_req.source = Some(pb::restore_document_content_request::Source::Content(
+        empty_row_payload,
+    ));
+    let bad_row_id =
+        restore_document_content_proto(&host, &mut state, &empty_row_id_req).unwrap_err();
+    assert_eq!(
+        bad_row_id.code,
+        tearleads_proto::v1::ErrorCode::InvalidArgument as i32
+    );
+    assert!(
+        bad_row_id.message.contains("field 'id'"),
+        "unexpected message: {}",
+        bad_row_id.message
+    );
     assert_eq!(
         call_cmd(
             &host,

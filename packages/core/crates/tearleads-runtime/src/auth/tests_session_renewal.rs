@@ -397,7 +397,7 @@ fn server_closes_reconnect_instead_of_waiting_for_a_new_session() {
         let step = sync.call("syncStep", &json!({}));
         assert!(effect(&step, "connectWebSocket").is_some(), "{step}");
         sync.call("syncOnWsOpen", &json!({}));
-        sync.call("syncOnWsClose", &json!({ "code": code }));
+        let _ = crate::test_host::sync_on_ws_close_proto(&sync.host, &mut sync.state, Some(code));
         sync.host.advance_ms(1_000);
         let mut step = sync.call("syncStep", &json!({}));
         // Lanes may already hold the single request slot; let them finish.

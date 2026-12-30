@@ -163,7 +163,7 @@ impl Device {
     }
 
     fn disconnect(&mut self) {
-        let _ = self.call("syncOnWsClose", &json!({ "code": 1006 }));
+        let _ = crate::test_host::sync_on_ws_close_proto(&self.host, &mut self.state, Some(1006));
     }
 
     fn reconnect(&mut self) {

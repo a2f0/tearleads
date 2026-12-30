@@ -240,13 +240,8 @@ fn ensure_system_container_allows_empty_org_on_pre_registration_local_root() {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    let root = call_ok(
-        &host,
-        &mut state,
-        "bootstrapLocalRootContainer",
-        &json!({ "runtimePeerSeed": RUNTIME_SEED }),
-    );
-    let root_id = root["containerId"].as_str().unwrap().to_owned();
+    let root_id =
+        crate::test_host::bootstrap_local_root_proto(&host, &mut state, None, Some(RUNTIME_SEED));
 
     let created = call_ok(
         &host,

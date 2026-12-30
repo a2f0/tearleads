@@ -233,14 +233,14 @@ fn an_identity_link_to_other_keys_is_refused() {
         let (host, mut state) = setup_sync(true);
         if is_known {
             // Only observed: no link has confirmed him yet.
-            let binding = json!({
-                "identityTrustDomain": "https://api.example",
-                "userId": "u-bob",
-                "signingPublicKeyBase64": bob["signingPublicKey"],
-                "encapsulationPublicKeyBase64": bob["encapsulationPublicKey"],
-                "provenance": "observed"
-            });
-            call_ok(&host, &mut state, "setIdentityAccountBinding", &binding);
+            crate::test_host::set_identity_account_binding_proto(
+                &host,
+                &mut state,
+                "https://api.example",
+                "u-bob",
+                (&key("signingPublicKey"), &key("encapsulationPublicKey")),
+                tearleads_proto::engine::v1::IdentityPinProvenance::Observed,
+            );
         }
         let mut run = |params: &Value| {
             let mut answer = call_ok(&host, &mut state, "remoteOrgWorkflow", params);

@@ -180,9 +180,13 @@ fn a_folder_renamed_before_its_name_was_read_gets_one_new_number() {
         device.list_folder();
         device.rename(FOLDER, "Renamed");
         device.rename(FOLDER, "Renamed twice");
-        let _ = device.call(
-            "setContainerIcon",
-            json!({ "containerId": FOLDER, "icon": "lucide:star" }),
+        let _ = crate::test_host::set_container_icon_proto(
+            &device.host,
+            &mut device.state,
+            FOLDER,
+            Some("lucide:star"),
+            RUNTIME_SEED,
+            Some(USER_ID),
         );
     });
 }

@@ -450,12 +450,7 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
     assert_eq!(step1["pendingHttpRequestId"], rid1);
 
     // Delete the document while its DocumentSync HTTP request is in flight!
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "deleteDocument",
-        &json!({ "appKind": "documents", "localId": "local-del", "force": true }),
-    );
+    let _ = crate::test_host::delete_document_proto(&host, &mut state, "local-del", true, false);
     // Late HTTP response must settle cleanly without reviving or failing on the deleted doc.
     let late = deliver_http_json(&host, &mut state, rid1, 200, &fixture.projection);
     assert!(late["pendingHttpRequestId"].is_null());
@@ -497,7 +492,7 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
     );
 
     // clearSession wipes sync state completely
-    let _ = call_ok(&host, &mut state, "clearSession", &json!({}));
+    crate::test_host::clear_session_proto(&host, &mut state);
     let after_clear = call_cmd(&host, &mut state, "syncStatus", &json!({}));
     assert_eq!(after_clear["ok"], false);
 }

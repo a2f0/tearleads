@@ -390,8 +390,12 @@ fn ws_close_during_lane_backoff_preserves_both_wakeups() -> Result<(), Box<dyn s
         let status = sync_on_timer_proto(&host, state, timer_id);
         let req_id = status
             .pending_http_request_id
-            .ok_or("expected HTTP on timer wakeup")?;
-        assert!(require_send_http_effect(&status).url.ends_with(suffix));
+            .ok_or_else(|| format!("expected HTTP for {suffix} on timer wakeup"))?;
+        let url = &require_send_http_effect(&status).url;
+        assert!(
+            url.ends_with(suffix),
+            "expected URL ending with {suffix}, got {url}"
+        );
         Ok((status, req_id))
     };
 

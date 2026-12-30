@@ -50,12 +50,7 @@ pub(crate) fn seed_doc_with_pending_attachment(
         "installBlobKey",
         &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-live" }),
     );
-    let _ = call_ok(
-        host,
-        state,
-        "writeBlob",
-        &json!({ "storageKey": storage_key, "dataBase64": encode_canonical_base64(plaintext) }),
-    );
+    crate::test_host::write_blob_proto(host, state, storage_key, plaintext);
     let _ = call_ok(
         host,
         state,
@@ -263,12 +258,7 @@ fn seed_removable_attachment_doc(
         "installBlobKey",
         &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-rm" }),
     );
-    let _ = call_ok(
-        host,
-        state,
-        "writeBlob",
-        &json!({ "storageKey": "att-rm-1", "dataBase64": encode_canonical_base64(plaintext) }),
-    );
+    crate::test_host::write_blob_proto(host, state, "att-rm-1", plaintext);
     let attachments: Vec<Value> = slot_ids
         .iter()
         .map(|slot_id| {

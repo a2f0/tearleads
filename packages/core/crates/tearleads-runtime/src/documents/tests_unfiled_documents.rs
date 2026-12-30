@@ -16,7 +16,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::{ROOT_ID, setup_local_root};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
 use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, bootstrap_local_root_proto};
 
 const NOTE: &str = "note-1";
 const OTHER_ORG: &str = "99999999-0000-4000-8000-000000000099";
@@ -35,8 +35,7 @@ fn file(host: &NativeCallbackHost, state: &mut WasmEngineState, container_id: &s
 }
 
 fn local_root(host: &NativeCallbackHost, state: &mut WasmEngineState) -> String {
-    let root = call_ok(host, state, "bootstrapLocalRootContainer", &json!({}));
-    root["containerId"].as_str().unwrap().to_owned()
+    bootstrap_local_root_proto(host, state, None, None)
 }
 
 fn stored(host: &NativeCallbackHost) -> DocumentProjectionRecord {

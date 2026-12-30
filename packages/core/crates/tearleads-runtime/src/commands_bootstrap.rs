@@ -1,8 +1,6 @@
-//! Local vault bootstrap (`bootstrapLocalRootContainer`) and durable identity
-//! account bindings (`setIdentityAccountBinding`) for `tearleads-engine-wasm`.
+//! Local vault bootstrap (`BootstrapLocalRootContainer`) and durable identity
+//! account bindings (`SetIdentityAccountBinding`) for `tearleads-engine-wasm`.
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{
@@ -31,11 +29,7 @@ use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::hex_lower;
 use zeroize::Zeroize as _;
 
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
-#[cfg(test)]
-use crate::remote::remote_tape::req_b64_bytes;
 use crate::sync::intents::sync_intent_reconcile::listed_reserved_org_roots;
 
 fn ensure_container_metadata_doc<S: tearleads_client::ports::StoragePort + ?Sized>(
@@ -197,30 +191,6 @@ pub(crate) fn bootstrap_local_root_container_core<H: EngineHostCallbacks>(
     })
 }
 
-/// JSON command wrapper around [`bootstrap_local_root_container_core`].
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let explicit_id = opt_str(params, "containerId")?;
-    let explicit_org_id = opt_str(params, "organizationId")?;
-    let explicit_peer_seed = opt_str(params, "runtimePeerSeed")?;
-    let user_id = opt_str(params, "userId")?;
-    let (container_id, created) = bootstrap_local_root_container_core(
-        host,
-        explicit_id,
-        explicit_org_id,
-        explicit_peer_seed,
-        user_id,
-    )?;
-    Ok(json!({
-        "containerId": container_id,
-        "created": created,
-    }))
-}
-
 /// Persists (or monotonically upgrades provenance of) a verified immutable
 /// identity-account binding in `trusted_user_identity_pins`, rejecting key or
 /// reverse-binding equivocation.
@@ -266,40 +236,4 @@ pub(crate) fn set_identity_account_binding_core<H: EngineHostCallbacks>(
         RepoError::EquivocationDetected(_) => ("equivocation_detected", e.to_string()),
         other => crate::cmd_errors::repo_err(other),
     })
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_set_identity_account_binding<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let trust_domain = req_str(params, "identityTrustDomain")?;
-    let user_id = req_str(params, "userId")?;
-    let signing_pk = req_b64_bytes(params, "signingPublicKeyBase64")?;
-    let enc_pk = req_b64_bytes(params, "encapsulationPublicKeyBase64")?;
-    let provenance_raw = opt_str(params, "provenance")?.unwrap_or("self");
-    let provenance = IdentityPinProvenance::parse(provenance_raw).ok_or_else(|| {
-        (
-            "invalid_params",
-            format!("unsupported identity pin provenance '{provenance_raw}'"),
-        )
-    })?;
-    let saved = set_identity_account_binding_core(
-        host,
-        trust_domain,
-        user_id,
-        &signing_pk,
-        &enc_pk,
-        provenance,
-        opt_str(params, "firstSeenAt")?,
-    )?;
-    Ok(json!({
-        "identityTrustDomain": saved.identity_trust_domain,
-        "userId": saved.user_id,
-        "signingKeyFingerprint": saved.signing_key_fingerprint,
-        "encapsulationKeyFingerprint": saved.encapsulation_key_fingerprint,
-        "provenance": saved.provenance.as_str(),
-        "firstSeenAt": saved.first_seen_at,
-    }))
 }

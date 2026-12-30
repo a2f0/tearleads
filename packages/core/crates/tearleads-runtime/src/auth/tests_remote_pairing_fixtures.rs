@@ -107,17 +107,14 @@ pub(crate) fn signed_in_install(
     keys: &RootKeys,
 ) -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state) = new_install(server, true);
-    let _ = call_ok(
+    let material = keys.to_material();
+    crate::test_host::set_identity_account_binding_proto(
         &host,
         &mut state,
-        "setIdentityAccountBinding",
-        &json!({
-            "identityTrustDomain": "https://api.tearleads.test",
-            "userId": TEST_USER_ID,
-            "signingPublicKeyBase64": keys.verify,
-            "encapsulationPublicKeyBase64": keys.encap,
-            "provenance": "self"
-        }),
+        "https://api.tearleads.test",
+        TEST_USER_ID,
+        (&material.signing_public_key, &material.recovery_public_key),
+        tearleads_proto::engine::v1::IdentityPinProvenance::Self_,
     );
     (host, state)
 }

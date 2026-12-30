@@ -135,17 +135,15 @@ pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> 
 #[cfg(test)]
 fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec<SliceId>> {
     match method {
-        "createChildContainer"
-        | "renameContainer"
-        | "setContainerIcon"
-        | "moveContainer"
-        | "cancelContainerMove" => Some(vec![
-            SliceId::Explorer,
-            SliceId::Favorites,
-            SliceId::OrgManager,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ]),
+        "createChildContainer" | "renameContainer" | "moveContainer" | "cancelContainerMove" => {
+            Some(vec![
+                SliceId::Explorer,
+                SliceId::Favorites,
+                SliceId::OrgManager,
+                SliceId::SyncQueues,
+                SliceId::SystemMonitor,
+            ])
+        }
         "ensureSystemContainer"
             if result.get("documentsMoved").and_then(Value::as_bool) == Some(true) =>
         {
@@ -156,17 +154,6 @@ fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec
                 || result.get("promoted").and_then(Value::as_bool) == Some(true)
                 || result.get("intentEnqueued").and_then(Value::as_bool) == Some(true)
                 || result.get("metadataUpdated").and_then(Value::as_bool) == Some(true) =>
-        {
-            Some(vec![
-                SliceId::Explorer,
-                SliceId::Favorites,
-                SliceId::OrgManager,
-                SliceId::SyncQueues,
-                SliceId::SystemMonitor,
-            ])
-        }
-        "discardBlockedContainerCreate"
-            if result.get("discarded").and_then(Value::as_bool) != Some(false) =>
         {
             Some(vec![
                 SliceId::Explorer,
@@ -219,31 +206,7 @@ pub(crate) fn dirty_slices_for_command(
         return slices;
     }
     match method {
-        "migrateSchema"
-        | "clearRemoteSyncState"
-        | "clearSession"
-        | "seedLocalContinuity"
-        | "seedLocalSyncRefusals" => SliceId::ALL.to_vec(),
-        "bootstrapLocalRootContainer"
-            if result.get("created").and_then(Value::as_bool) == Some(true) =>
-        {
-            vec![
-                SliceId::Explorer,
-                SliceId::Favorites,
-                SliceId::OrgManager,
-                SliceId::SystemMonitor,
-            ]
-        }
-        "setIdentityAccountBinding" => {
-            vec![SliceId::Runtime, SliceId::Explorer, SliceId::SystemMonitor]
-        }
-        "restoreDocumentContent" => {
-            if result.get("changed").and_then(Value::as_bool) == Some(false) {
-                Vec::new()
-            } else {
-                dirty_slices_for_save_document(params, result)
-            }
-        }
+        "migrateSchema" | "clearRemoteSyncState" | "seedLocalContinuity" => SliceId::ALL.to_vec(),
         "saveDocument" => dirty_slices_for_save_document(params, result),
         "upsertContainer" => vec![
             SliceId::Explorer,
@@ -254,16 +217,6 @@ pub(crate) fn dirty_slices_for_command(
         "openDocumentSession" | "applyDocumentSessionEdit" => {
             dirty_slices_for_session_command(method, result)
         }
-        "deleteDocument" => vec![
-            SliceId::Explorer,
-            SliceId::DocumentSession,
-            SliceId::DocumentHistory,
-            SliceId::Calendar,
-            SliceId::Favorites,
-            SliceId::Contacts,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ],
         "setOrgSyncPause" => vec![
             SliceId::Runtime,
             SliceId::OrgManager,
@@ -301,11 +254,9 @@ fn dirty_slices_for_sync_command(
         | "syncRefreshRootLane"
         | "syncRequestDocumentSync"
         | "syncRequestAttachmentSync"
-        | "syncWantGroupNames"
         | "remoteContainerMutation"
         | "remoteAuthWorkflow"
-        | "remoteOrgWorkflow"
-        | "remoteRootAdmin" => {
+        | "remoteOrgWorkflow" => {
             let mut slices = vec![
                 SliceId::Runtime,
                 SliceId::SyncQueues,
@@ -319,7 +270,6 @@ fn dirty_slices_for_sync_command(
         | "syncDeliverHttpError"
         | "syncOnWsOpen"
         | "syncOnWsFrame"
-        | "syncOnWsClose"
         | "syncOnTimer" => {
             let mut slices = Vec::new();
             push_effect_slices(result, &mut slices);

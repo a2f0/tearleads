@@ -315,12 +315,7 @@ fn attach_file_in(
         "installBlobKey",
         &json!({ "blobKeyBase64": key, "blobNamespace": "ns-text-places" }),
     );
-    let _ = call_ok(
-        host,
-        state,
-        "writeBlob",
-        &json!({ "storageKey": storage_key, "dataBase64": encode_canonical_base64(payload) }),
-    );
+    crate::test_host::write_blob_proto(host, state, storage_key, payload);
     let digest = tearleads_engine::sync::hex_lower(&tearleads_core::hash::sha256_bytes(payload));
     save_diary_note(
         host,

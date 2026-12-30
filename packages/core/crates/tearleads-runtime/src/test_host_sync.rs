@@ -4,12 +4,13 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use tearleads_proto::engine::v1 as pb;
-use tearleads_proto::v1::IdentityKeyPairs;
+use tearleads_proto::v1::{ErrorResponse, IdentityKeyPairs};
 
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 use crate::test_host_proto::{
-    call_proto_ok, deliver_http_json_proto, find_send_http_effect, sync_step_proto,
+    call_proto_ok, call_proto_result, deliver_http_json_proto, find_send_http_effect,
+    sync_step_proto,
 };
 
 const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
@@ -517,4 +518,105 @@ pub(crate) fn find_scheduled_timer_effect(status: &pb::SyncStatus) -> Option<(u6
 pub(crate) fn parse_workflow_data_json(wf: &pb::RemoteWorkflowResult) -> Value {
     serde_json::from_str(wf.data_json.as_deref().expect("workflow data_json"))
         .expect("valid workflow data JSON")
+}
+
+pub(crate) fn clear_session_proto(host: &dyn EngineHostCallbacks, state: &mut WasmEngineState) {
+    let _: pb::ClearSessionResponse = call_proto_ok(
+        host,
+        state,
+        "tearleads.engine.v1.EngineSystemService/ClearSession",
+        &pb::ClearSessionRequest {},
+    );
+}
+
+pub(crate) fn bootstrap_local_root_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    container_id: Option<&str>,
+    runtime_peer_seed: Option<&str>,
+) -> String {
+    let mut req = pb::BootstrapLocalRootContainerRequest::default();
+    req.container_id = container_id.map(str::to_owned);
+    req.runtime_peer_seed = runtime_peer_seed.map(str::to_owned);
+    let resp: pb::BootstrapLocalRootContainerResponse = call_proto_ok(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/BootstrapLocalRootContainer",
+        &req,
+    );
+    resp.container_id
+}
+
+pub(crate) fn set_container_icon_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    container_id: &str,
+    icon: Option<&str>,
+    runtime_peer_seed: &str,
+    user_id: Option<&str>,
+) -> pb::ProjectionContainerNode {
+    let mut req = pb::SetContainerIconRequest::default();
+    req.container_id = container_id.to_owned();
+    req.icon = icon.map(str::to_owned);
+    req.runtime_peer_seed = runtime_peer_seed.to_owned();
+    req.user_id = user_id.map(str::to_owned);
+    let resp: pb::SetContainerIconResponse = call_proto_ok(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/SetContainerIcon",
+        &req,
+    );
+    resp.container.expect("set_container_icon container")
+}
+
+pub(crate) fn discard_blocked_container_create_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    container_id: &str,
+) -> Result<bool, ErrorResponse> {
+    let resp: pb::DiscardBlockedContainerCreateResponse = call_proto_result(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/DiscardBlockedContainerCreate",
+        &pb::DiscardBlockedContainerCreateRequest {
+            container_id: container_id.to_owned(),
+        },
+    )?;
+    Ok(resp.discarded)
+}
+
+pub(crate) fn set_identity_account_binding_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    trust_domain: &str,
+    user_id: &str,
+    keys: (&[u8], &[u8]),
+    provenance: pb::IdentityPinProvenance,
+) {
+    let _: pb::SetIdentityAccountBindingResponse = call_proto_ok(
+        host,
+        state,
+        "tearleads.engine.v1.EngineOrgService/SetIdentityAccountBinding",
+        &pb::SetIdentityAccountBindingRequest {
+            identity_trust_domain: trust_domain.to_owned(),
+            user_id: user_id.to_owned(),
+            signing_public_key: keys.0.to_vec(),
+            encapsulation_public_key: keys.1.to_vec(),
+            provenance: provenance as i32,
+            first_seen_at: None,
+        },
+    );
+}
+
+pub(crate) fn restore_document_content_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::RestoreDocumentContentRequest,
+) -> Result<pb::RestoreDocumentContentResponse, ErrorResponse> {
+    call_proto_result(
+        host,
+        state,
+        "tearleads.engine.v1.EngineDocumentService/RestoreDocumentContent",
+        req,
+    )
 }

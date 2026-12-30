@@ -791,9 +791,6 @@
     "packages/core/crates/tearleads-runtime/src/containers/tests_remote_purge_fixtures.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/documents/commands_doc_lifecycle.rs": {
-      "rustTooManyArguments": 2
-    },
     "packages/core/crates/tearleads-runtime/src/documents/tests_child_projection_fixtures.rs": {
       "rustTooManyArguments": 2
     },

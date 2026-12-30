@@ -9,12 +9,14 @@
 
 use serde_json::json;
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
+use tearleads_proto::engine::v1 as pb;
 
 use crate::host_bridge::HostStoragePort;
 use crate::sync::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine, start_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{build_doc_projection_fixture, call_ok};
+use crate::test_host::restore_document_content_proto;
 use crate::tests::test_blob_key_b64;
 
 use super::{
@@ -50,20 +52,29 @@ fn a_file_restored_during_the_listing_is_asked_for_after_a_restart() {
     let mut restored = false;
     let _ = drive_attachment_sync_with(&host, &mut state, &fixture.projection, |state| {
         if !std::mem::replace(&mut restored, true) {
-            let answer = call_ok(
-                &host,
-                state,
-                "restoreDocumentContent",
-                &json!({
-                    "localId": LOCAL_ID,
-                    "runtimePeerSeed": RUNTIME_SEED,
-                    "content": {
-                        "text": "Initial", "rows": [], "structuredFields": {},
-                        "attachments": opened["attachments"],
-                    },
-                }),
-            );
-            assert_eq!(answer["changed"], true);
+            let attachments = opened["attachments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|att| pb::RestoreDocumentAttachmentInput {
+                    slot_id: att["slotId"].as_str().unwrap().to_owned(),
+                    content_sha256: att["contentSha256"].as_str().unwrap().to_owned(),
+                    name: att["name"].as_str().unwrap().to_owned(),
+                    byte_length: att["byteLength"].as_u64().unwrap(),
+                    mime_type: att["mimeType"].as_str().map(str::to_owned),
+                })
+                .collect();
+            let mut payload = pb::RestoreDocumentPayload::default();
+            payload.text = "Initial".to_owned();
+            payload.attachments_list = Some(pb::RestoreAttachmentsList { attachments });
+            let mut req = pb::RestoreDocumentContentRequest::default();
+            req.local_id = LOCAL_ID.to_owned();
+            req.runtime_peer_seed = RUNTIME_SEED.to_owned();
+            req.source = Some(pb::restore_document_content_request::Source::Content(
+                payload,
+            ));
+            let answer = restore_document_content_proto(&host, state, &req).unwrap();
+            assert!(answer.changed);
         }
     });
     assert!(restored, "the removal asked for no list of attachments");

@@ -299,7 +299,7 @@ impl WasmEngineState {
 
     /// Zeroizes and drops all installed secrets and live sync session state
     /// while preserving strictly monotonic slice revision counters (callers
-    /// bump all slices via `dirty_slices_for_command("clearSession", ...)`).
+    /// bump all slices on `ClearSession`).
     pub fn clear(&mut self) {
         self.blob_encryption = None;
         self.open_root_identity = None;
@@ -369,9 +369,8 @@ impl WasmEngineState {
             .map(|s| crate::sync::proto_sync_status::encode_sync_status_proto(s, &[], None))
     }
 
-    /// Opens an [`EncryptedBlobStore`] wrapping [`HostBlobStore`] using the
-    /// installed blob key when present, or explicit `blobKeyBase64` /
-    /// `blobNamespace` params for stateless command calls.
+    /// Resolves the installed blob encryption key and namespace, or decodes
+    /// explicit `blobKeyBase64` / `blobNamespace` params for legacy test calls.
     ///
     /// # Errors
     /// Returns `("invalid_params" | "blob_error", message)` if no valid 32-byte
@@ -386,15 +385,6 @@ impl WasmEngineState {
         }
         let (key, namespace) = decode_blob_key_params(params)?;
         Ok(InstalledBlobEncryption::new(key, namespace))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn open_encrypted_blob_store<'a, H: EngineHostCallbacks>(
-        &self,
-        host: &'a H,
-        params: &Value,
-    ) -> Result<HostEncryptedBlobStore<'a, H>, (&'static str, String)> {
-        self.resolve_blob_encryption(params)?.open_store(host)
     }
 
     pub(crate) fn resolve_blob_encryption_raw(
