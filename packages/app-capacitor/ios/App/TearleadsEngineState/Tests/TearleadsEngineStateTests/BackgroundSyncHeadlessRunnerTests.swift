@@ -172,7 +172,7 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
         let releaseRun = DispatchSemaphore(value: 0)
         backend.backgroundSyncHandler = { _, _ in
             runStarted.signal()
-            _ = releaseRun.wait(timeout: .now() + 2.0)
+            _ = releaseRun.wait(timeout: .now() + 5.0)
             return Data("{\"ok\":true,\"outcome\":\"cancelled\"}".utf8)
         }
         let done = expectation(description: "sticky cancel finished")
@@ -181,13 +181,14 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
             stickySummary = runner.runHeadlessColdStart(taskKind: .refresh)
             done.fulfill()
         }
-        XCTAssertEqual(runStarted.wait(timeout: .now() + 2.0), .success)
+        XCTAssertEqual(runStarted.wait(timeout: .now() + 5.0), .success)
         runner.cancelActiveRun()
-        // Wait briefly so the 25ms sticky retry loop fires at least once more.
-        Thread.sleep(forTimeInterval: 0.08)
-        XCTAssertGreaterThanOrEqual(backend.cancelCount(for: 2), 2)
+        // Wait for the 25ms sticky retry loop to fire at least once more.
+        let retried = backend.waitForCancelCount(for: 2, atLeast: 2, timeout: 2.0)
         releaseRun.signal()
-        wait(for: [done], timeout: 2.0)
+        XCTAssertTrue(retried)
+        XCTAssertGreaterThanOrEqual(backend.cancelCount(for: 2), 2)
+        wait(for: [done], timeout: 5.0)
         XCTAssertEqual(stickySummary?.outcome, .cancelled)
         XCTAssertEqual(runner.currentPhase, .idle)
     }
