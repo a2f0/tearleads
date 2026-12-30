@@ -391,14 +391,19 @@ fn require_online_seed_keys(
     Ok((root_projection, epoch1))
 }
 
-pub(crate) fn new_seed_admin_client<'a, H: tearleads_client::ports::HttpPort + ?Sized>(
+pub(crate) fn new_seed_admin_client_with_manifest<
+    'a,
+    H: tearleads_client::ports::HttpPort + ?Sized,
+>(
     api_origin: &'a str,
     admin_http: &'a mut H,
     admin_clock: &'a NativeClock,
     auth_session: &tearleads_engine::sync::http::SessionContext,
     tracer: &Tracer,
+    manifest: Option<tearleads_core::transparency::TransparencyTrustManifest>,
 ) -> Result<AdminHttpClient<'a, H, NativeClock>, CliError> {
     let mut admin_client = AdminHttpClient::new(api_origin, admin_http, admin_clock)?;
+    admin_client.set_transparency_manifest(manifest);
     let wait_tracer = tracer.clone();
     admin_client.set_preparation_wait_hook(move |delay_ms| {
         wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
@@ -406,6 +411,23 @@ pub(crate) fn new_seed_admin_client<'a, H: tearleads_client::ports::HttpPort + ?
     });
     admin_client.set_session(auth_session.clone())?;
     Ok(admin_client)
+}
+
+pub(crate) fn new_seed_admin_client<'a, H: tearleads_client::ports::HttpPort + ?Sized>(
+    api_origin: &'a str,
+    admin_http: &'a mut H,
+    admin_clock: &'a NativeClock,
+    auth_session: &tearleads_engine::sync::http::SessionContext,
+    tracer: &Tracer,
+) -> Result<AdminHttpClient<'a, H, NativeClock>, CliError> {
+    new_seed_admin_client_with_manifest(
+        api_origin,
+        admin_http,
+        admin_clock,
+        auth_session,
+        tracer,
+        crate::io_ctx::load_env_transparency_manifest()?,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

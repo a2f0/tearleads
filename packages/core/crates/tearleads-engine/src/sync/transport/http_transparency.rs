@@ -17,28 +17,6 @@ use crate::transparency::{
     prepare_transparency_request_dyn, start_transparency_response_verify_dyn, with_storage_dyn,
 };
 
-fn format_epoch_ms_iso_utc(now_ms: u64) -> String {
-    let total_secs = now_ms / 1_000;
-    let millis = now_ms % 1_000;
-    let days = i64::try_from(total_secs / 86_400).unwrap_or(0);
-    let secs_of_day = total_secs % 86_400;
-    let hour = secs_of_day / 3_600;
-    let minute = (secs_of_day % 3_600) / 60;
-    let second = secs_of_day % 60;
-    // Howard Hinnant civil-from-days algorithm (UTC proleptic Gregorian).
-    let z = days.saturating_add(719_468);
-    let era = z.div_euclid(146_097);
-    let doe = u64::try_from(z - era * 146_097).unwrap_or(0);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = i64::try_from(yoe).unwrap_or(0) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
-}
-
 fn path_and_query_from_url(url: &str) -> &str {
     if let Some((_, rest)) = url.split_once("://") {
         rest.find('/').map_or("/", |idx| &rest[idx..])
@@ -148,7 +126,7 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
             let parsed = parse_json_response_body(&resp)?;
             let now_ms = self.answered_at_ms();
             let iso = if now_iso.is_empty() {
-                format_epoch_ms_iso_utc(now_ms)
+                crate::keyring::format_unix_ms_iso8601(now_ms)
             } else {
                 now_iso.to_owned()
             };
@@ -343,7 +321,7 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
         let parsed = parse_json_response_body(&resp)?;
         if let Some(flight) = in_flight {
             let now_ms = self.answered_at_ms();
-            let now_iso = format_epoch_ms_iso_utc(now_ms);
+            let now_iso = crate::keyring::format_unix_ms_iso8601(now_ms);
             self.drive_transparency_verify_blocking(
                 storage,
                 manifest,

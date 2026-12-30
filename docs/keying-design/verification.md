@@ -5,12 +5,14 @@ Part of the [keying design](../keying-design.md).
 ## Transparency And Checkpointing
 
 Signed manifests prevent unauthorized mutation but do not alone prove
-latest-state freshness. The protocol currently relies on local monotonic
-checkpoints, with a mandatory transparency log and witness verification
-accepted in the [transparency architecture ADR](./transparency-adr.md) (not
-yet implemented; tracked in
-[#3771](https://github.com/a2f0/tearleads/issues/3771)). Once Gate 3 ships,
-proof verification is required and fails closed on online key-seeding reads.
+latest-state freshness. Alongside local monotonic checkpoints, Gate 1–3 of the
+[transparency architecture ADR](./transparency-adr.md)
+([#3771](https://github.com/a2f0/tearleads/issues/3771)) are implemented in
+Rust and verified in witnessed live-API parity; when a host configures a tier
+trust manifest (app, SDK, and headless-mobile manifest wiring plus
+staging/production manifest and witness rollout remain pending), proof
+verification is mandatory and fails closed across online sync, auth, and admin
+routes.
 
 Minimum:
 
@@ -39,8 +41,8 @@ Verifier rules are fail-closed:
 - a user's device chain and a group's policy are compared right before a key is
  wrapped for them, and a policy right before the next one is signed.
 
-Accepted transparency architecture (mandatory once Gate 3 of
-[#3771](https://github.com/a2f0/tearleads/issues/3771) ships; see
+Transparency architecture (Gate 1–3 implemented per
+[#3771](https://github.com/a2f0/tearleads/issues/3771); see
 [transparency-adr.md](./transparency-adr.md)):
 
 - append root identity proofs of possession, user device-state heads, principal
@@ -52,20 +54,21 @@ Accepted transparency architecture (mandatory once Gate 3 of
 - verify pinned external witness cosignatures and let clients optionally gossip
   checkpoints across devices.
 
-The shared verifier's transparency primitives currently provide RFC 6962
-inclusion and consistency verification over tree checkpoints, canonical `v1`
-leaf encoding (`root_identity_pop`, `user_device_state_head`,
-`principal_policy_head`, `access_manifest_head`, `document_content_key_bundle`,
-`attachment_binding_event`, `purge_proof`, and reserved
-`document_content_head`), lineage validation, ML-DSA-87 `root_identity_pop`
-verification, C2SP `tlog-checkpoint` / dual-signature verification, witness
-cosignature quorum and freshness checks, the bounded `unwitnessed_checkpoints`
-queue, and versioned trust-manifest routing in `tearleads-core` (API log
-publication and client checkpoint persistence/enforcement remain pending under
-Gate 2 and Gate 3). Inclusion proofs bind a leaf to a checkpoint root;
-consistency proofs bind a newer checkpoint to a previous pinned checkpoint. A
-first-contact client with no pinned checkpoint, gossip peer, or witness can
-still be shown a self-consistent split view.
+The shared verifier provides RFC 6962 inclusion and consistency verification
+over tree checkpoints, canonical `v1` leaf encoding (`root_identity_pop`,
+`user_device_state_head`, `principal_policy_head`, `access_manifest_head`,
+`document_content_key_bundle`, `attachment_binding_event`, `purge_proof`, and
+reserved `document_content_head`), lineage validation, ML-DSA-87
+`root_identity_pop` verification, C2SP `tlog-checkpoint` / dual-signature
+verification, witness cosignature quorum and freshness checks, the bounded
+`unwitnessed_checkpoints` queue, and versioned trust-manifest routing in
+`tearleads-core`, paired with the Gate 2 API log pipeline and Gate 3 durable
+`transparency_log_pins` (`.tbu` anchor merge) plus fail-closed `tearleads-engine`
+enforcement (staging/production trust-manifest and external witness rollout
+pending). Inclusion proofs bind a leaf to a checkpoint root; consistency proofs
+bind a newer checkpoint to a previous pinned checkpoint. A first-contact client
+with no pinned checkpoint, gossip peer, or witness can still be shown a
+self-consistent split view.
 
 Public blockchain anchoring is optional. It can timestamp an aggregate log root
 and make server equivocation harder to hide, but it does not authorize object
@@ -153,7 +156,8 @@ Proof obligations:
  ([`rfc6962_verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
  [`rfc6962_verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs))
  prove root-key possession, leaf inclusion in a checkpoint, and prefix
- consistency across pinned checkpoints (wired end-to-end in Gate 3).
+ consistency across pinned checkpoints (wired fail-closed across sync, auth,
+ and admin routes when a tier trust manifest is active).
 
 Two classes of guarantees follow:
 

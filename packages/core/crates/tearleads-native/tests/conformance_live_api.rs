@@ -40,6 +40,7 @@ struct ProvisionedAlice {
     root_recovery_pk: Vec<u8>,
     root_recovery_sk: Zeroizing<Vec<u8>>,
     device_id: String,
+    transparency_trust_manifest_json: String,
 }
 
 /// Minimal RFC 4648 base64 decoder so this test imports zero internal core crates.
@@ -116,6 +117,10 @@ fn load_alice_provision() -> ProvisionedAlice {
                 .expect("rootRecoverySecretKeyB64"),
         )),
         device_id: device["deviceId"].as_str().expect("deviceId").to_owned(),
+        transparency_trust_manifest_json: json["transparencyTrustManifestJson"]
+            .as_str()
+            .expect("transparencyTrustManifestJson")
+            .to_owned(),
     }
 }
 
@@ -313,7 +318,7 @@ fn live_api_black_box_c_abi_auth_ws_org_and_sync() {
             app_kind: Some("note".to_owned()),
             user_id: alice.user_id.clone(),
             device_id: alice.device_id.clone(),
-            transparency_trust_manifest_json: None,
+            transparency_trust_manifest_json: Some(alice.transparency_trust_manifest_json.clone()),
             loro_lifetime: None,
         },
     );

@@ -476,3 +476,225 @@ fn handles_legal_terms_outdated_duplicate_conflict_label_conflict_and_probe_faul
     assert_eq!(lock_state(&state)?.challenge_calls, prior_challenges);
     Ok(())
 }
+
+fn sample_local_manifest_json() -> String {
+    let (ml_pk, _) = tearleads_core::pqc::ml_dsa87_keygen(&[0x61_u8; 32]).unwrap();
+    let c2sp_pk = tearleads_core::transparency::ed25519_public_key_from_seed(&[0x62_u8; 32]);
+    let wit_pk = tearleads_core::transparency::ed25519_public_key_from_seed(&[0x63_u8; 32]);
+    let empty_root =
+        tearleads_engine::sync::hex_lower(&tearleads_core::transparency::rfc6962_empty_tree_hash());
+    serde_json::json!({
+        "version": 1,
+        "tier": "local",
+        "globalLog": {
+            "logId": "transparency.tearleads.com/v1/local",
+            "logMlDsa87PublicKey": tearleads_core::keying::base64::encode_canonical_base64(&ml_pk),
+            "c2spEd25519PublicKey": tearleads_core::keying::base64::encode_canonical_base64(&c2sp_pk),
+            "genesisAnchor": {
+                "treeSize": 0,
+                "logRoot": empty_root,
+                "sourceCheckpoint": serde_json::Value::Null,
+            },
+            "witnesses": [{
+                "witnessId": "witness.local.test/v1",
+                "algorithm": "ed25519-cosignature-v1",
+                "publicKey": tearleads_core::keying::base64::encode_canonical_base64(&wit_pk),
+            }],
+            "requiredWitnesses": 1,
+            "maxColludingFaults": 0,
+        },
+        "orgShards": {},
+    })
+    .to_string()
+}
+
+struct StaticJsonHttp(Vec<u8>);
+
+impl tearleads_client::ports::HttpPort for StaticJsonHttp {
+    fn send(
+        &mut self,
+        _request: &tearleads_client::ports::HttpRequest,
+    ) -> Result<tearleads_client::ports::HttpResponse, tearleads_client::ports::PortError> {
+        Ok(tearleads_client::ports::HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: self.0.clone(),
+        })
+    }
+}
+
+#[test]
+fn transparency_manifest_env_parser_fails_closed_on_non_unicode_and_invalid_json() {
+    use std::env::VarError;
+    use std::ffi::OsString;
+
+    assert!(
+        crate::io_ctx::parse_transparency_manifest_var(Err(VarError::NotPresent))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        crate::io_ctx::parse_transparency_manifest_var(Ok("   ".to_owned()))
+            .unwrap()
+            .is_none()
+    );
+    let non_utf8 = crate::io_ctx::parse_transparency_manifest_var(Err(VarError::NotUnicode(
+        OsString::from("bad-utf8"),
+    )))
+    .unwrap_err();
+    assert!(
+        matches!(non_utf8, CliError::Runtime(ref msg) if msg.contains("not valid UTF-8")),
+        "expected non-UTF-8 refusal, got {non_utf8:?}"
+    );
+    let bad_json =
+        crate::io_ctx::parse_transparency_manifest_var(Ok(r#"{"version":999}"#.to_owned()))
+            .unwrap_err();
+    assert!(
+        matches!(bad_json, CliError::Runtime(ref msg) if msg.contains("TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON")),
+        "expected malformed JSON refusal, got {bad_json:?}"
+    );
+    let valid = crate::io_ctx::parse_transparency_manifest_var(Ok(sample_local_manifest_json()))
+        .unwrap()
+        .expect("valid manifest");
+    assert_eq!(
+        valid.global_log.log_id,
+        "transparency.tearleads.com/v1/local"
+    );
+}
+
+fn wrong_log_proof_fixture() -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "logs": [{
+            "logId": "transparency.tearleads.com/v1/rogue",
+            "currentCheckpoint": {},
+            "witnessedCheckpoint": {},
+            "witnessConsistencyProof": [],
+            "clientConsistencyProof": [],
+            "clientWitnessConsistencyProof": [],
+            "inclusions": []
+        }]
+    })
+}
+
+fn assert_cli_client_refuses_proof(
+    store: &mut tearleads_host::account_store::NativeAccountStore,
+    manifest: &tearleads_core::transparency::TransparencyTrustManifest,
+    session: &tearleads_engine::sync::http::SessionContext,
+    is_admin: bool,
+    body: &serde_json::Value,
+    label: &str,
+) {
+    let clock = tearleads_host::clock_rng::NativeClock;
+    let tracer = crate::trace::Tracer::disabled();
+    let mut http = StaticJsonHttp(serde_json::to_vec(body).unwrap());
+    let err = if is_admin {
+        let mut admin_client = crate::cmd_seed::new_seed_admin_client_with_manifest(
+            "http://127.0.0.1:3001",
+            &mut http,
+            &clock,
+            session,
+            &tracer,
+            Some(manifest.clone()),
+        )
+        .unwrap();
+        admin_client
+            .get_json_verified(
+                store.db_mut(),
+                "/principals/organization/org-1/policy",
+                true,
+            )
+            .unwrap_err()
+    } else {
+        let mut sync_client = crate::io_ctx::new_cli_sync_client_with_manifest(
+            "http://127.0.0.1:3001",
+            &mut http,
+            &clock,
+            &tracer,
+            Some(manifest.clone()),
+        )
+        .unwrap();
+        sync_client.set_session(session.clone()).unwrap();
+        sync_client
+            .get_json_verified(store.db_mut(), "/auth/user-identity/user-1", true)
+            .unwrap_err()
+    };
+    assert!(
+        matches!(
+            err,
+            tearleads_engine::sync::SyncError::TransparencyProofRefused(_)
+        ),
+        "{label}: expected TransparencyProofRefused, got {err:?}"
+    );
+}
+
+#[test]
+fn cli_sync_and_admin_clients_refuse_missing_and_wrong_log_transparency_proofs() {
+    let manifest = tearleads_core::transparency::parse_transparency_trust_manifest(
+        &sample_local_manifest_json(),
+    )
+    .unwrap();
+    let mut store = tearleads_host::account_store::NativeAccountStore::open_ephemeral(
+        TargetName::Development,
+        "a".repeat(64),
+        1_775_000_000_000,
+    )
+    .unwrap();
+    let session = tearleads_engine::sync::http::SessionContext {
+        user_id: "user-1".to_owned(),
+        token: "tok-test-123".to_owned(),
+        issued_at_ms: 1_775_000_000_000,
+        login_ws_ticket: None,
+    };
+
+    let identity_missing = serde_json::json!({
+        "userId": "user-1",
+        "signingPublicKey": "AAAA",
+        "encapsulationPublicKey": "BBBB",
+        "rootIdentityPop": {
+            "version": 1,
+            "userId": "user-1",
+            "identityTrustDomain": "http://127.0.0.1:3001",
+            "rootSigningKeyFingerprint": "a".repeat(64),
+            "rootRecoveryKeyFingerprint": "b".repeat(64),
+            "identityBundleFingerprint": "c".repeat(64),
+            "statementHash": "d".repeat(64),
+            "signature": "AAAA"
+        }
+    });
+    let policy_missing = serde_json::json!({
+        "currentState": {
+            "principalType": "organization",
+            "principalId": "org-1",
+            "organizationId": "org-1",
+            "version": 1,
+            "keyEpoch": 1,
+            "stateHash": "e".repeat(64),
+            "keyFingerprint": "f".repeat(64),
+            "previousStateHash": serde_json::Value::Null
+        }
+    });
+    for (is_admin, label, base) in [
+        (false, "sync", identity_missing),
+        (true, "admin", policy_missing),
+    ] {
+        let mut wrong_log = base.clone();
+        wrong_log["transparencyProof"] = wrong_log_proof_fixture();
+        assert_cli_client_refuses_proof(
+            &mut store,
+            &manifest,
+            &session,
+            is_admin,
+            &base,
+            &format!("{label}-missing"),
+        );
+        assert_cli_client_refuses_proof(
+            &mut store,
+            &manifest,
+            &session,
+            is_admin,
+            &wrong_log,
+            &format!("{label}-wrong-log"),
+        );
+    }
+}

@@ -26,6 +26,7 @@ interface AliceProvision {
     readonly rootSigningSk: Uint8Array;
   };
   readonly organizationId: string;
+  readonly transparencyTrustManifestJson: string;
   readonly userId: string;
 }
 
@@ -54,7 +55,10 @@ function loadAliceProvision(): AliceProvision {
     throw new Error("Live API environment variables are not set");
   }
   const parsed: unknown = JSON.parse(readFileSync(PROVISION_FILE, "utf8"));
-  const aliceRaw = isRecord(parsed) ? getProp(parsed, "alice") : undefined;
+  if (!isRecord(parsed)) {
+    throw new Error("Invalid provision JSON: expected object");
+  }
+  const aliceRaw = getProp(parsed, "alice");
   if (!isRecord(aliceRaw)) {
     throw new Error("Invalid provision JSON: missing alice");
   }
@@ -81,6 +85,10 @@ function loadAliceProvision(): AliceProvision {
       ),
     },
     organizationId: readStringField(aliceRaw, "organizationId"),
+    transparencyTrustManifestJson: readStringField(
+      parsed,
+      "transparencyTrustManifestJson",
+    ),
     userId: readStringField(aliceRaw, "userId"),
   };
 }
@@ -145,6 +153,7 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
             apiOrigin: alice.apiOrigin,
             appKind: "note",
             deviceId: alice.deviceId,
+            transparencyTrustManifestJson: alice.transparencyTrustManifestJson,
             userId: alice.userId,
           }).status,
         );

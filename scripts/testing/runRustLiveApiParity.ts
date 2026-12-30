@@ -6,7 +6,7 @@
  * Protobuf live-API conformance/parity suites, and tears down cleanly on exit.
  */
 
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -214,11 +214,27 @@ async function buildRustLiveApiSuites(
   return resolveRustLiveApiExecutables(stdout);
 }
 
+function readTransparencyManifestFromProvision(provisionFile: string): string {
+  const parsed = JSON.parse(readFileSync(provisionFile, "utf8")) as {
+    readonly transparencyTrustManifestJson?: unknown;
+  };
+  if (
+    typeof parsed.transparencyTrustManifestJson !== "string" ||
+    parsed.transparencyTrustManifestJson.length === 0
+  ) {
+    throw new Error(
+      "provision.json is missing non-empty transparencyTrustManifestJson",
+    );
+  }
+  return parsed.transparencyTrustManifestJson;
+}
+
 function spawnCompiledRustSuite(
   suite: RustLiveApiSuite,
   executable: string,
   apiOrigin: string,
   provisionFile: string,
+  transparencyManifestJson: string,
   extraArgs: string[],
 ): Bun.Subprocess<"ignore", "inherit", "inherit"> {
   const crateDir = join(REPO_ROOT, "packages", "core", "crates", suite.pkg);
@@ -231,6 +247,7 @@ function spawnCompiledRustSuite(
         CARGO_MANIFEST_DIR: crateDir,
         TEARLEADS_LIVE_API_ORIGIN: apiOrigin,
         TEARLEADS_LIVE_API_PROVISION_FILE: provisionFile,
+        TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON: transparencyManifestJson,
       },
       stdin: "ignore",
       stdout: "inherit",
@@ -306,6 +323,8 @@ async function runLiveApiSuites(
 ): Promise<number> {
   const { cargoArgs, skipTs, tsOnly } = options;
   if (!tsOnly) {
+    const transparencyManifestJson =
+      readTransparencyManifestFromProvision(provisionFile);
     for (const { suite, executable } of builtSuites) {
       console.log(
         `Running ${suite.pkg} (${suite.targetFlag} ${suite.targetName})...`,
@@ -316,6 +335,7 @@ async function runLiveApiSuites(
           executable,
           apiOrigin,
           provisionFile,
+          transparencyManifestJson,
           cargoArgs,
         ),
         onSpawn,

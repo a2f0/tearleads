@@ -208,10 +208,10 @@ it admits a user. A roster chain extends that trust, not the first-sight pin
 alone, and relies on every vouching administrator's identity assertions.
 
 Pins survive SDK recreation, ordinary logout, remote-state reset, and backup
-restore. Restore merges `trusted_user_identity_pins` and
-`organization_observed_identity_pins`, keeping device policy
-[checkpoints](../../glossary/sync.md#checkpoint) and [access
-manifest](../../glossary/access.md#access-manifest) checkpoints
+restore. Restore merges `trusted_user_identity_pins`,
+`organization_observed_identity_pins`, and monotonic `transparency_log_pins`,
+keeping device policy [checkpoints](../../glossary/sync.md#checkpoint) and
+[access manifest](../../glossary/access.md#access-manifest) checkpoints
 ([stay as they are](../../backup-and-restore.md#how-far-the-server-had-got)).
 A verified local `link`/`self` pin keeps its row, skips conflicting backup
 `observed` rows, and drops superseded org-observed rows; other overlapping or
@@ -336,9 +336,10 @@ A link authenticates the exact identity bundle provided by its owner. It cannot
 rotate an existing verified (`link` or `self`) pin; conflicting keys against a
 verified pin remain a hard failure (while a verified link supersedes a
 conflicting unverified `observed` pin). This format does not prove currentness,
-revocation, or the freshness of signed policies;
-[transparency](../../keying-design/transparency-adr.md) and currentness are
-tracked in [#3771](https://github.com/a2f0/tearleads/issues/3771).
+revocation, or policy freshness; Option A
+[transparency](../../keying-design/transparency-adr.md)
+([#3771](https://github.com/a2f0/tearleads/issues/3771)) bounds rollback and
+split-view via witnessed logs while leaving inline currentness open.
 Link-verification errors are shown to the user; a mismatched supplied link alone
 is not attributed as a server security incident.
 

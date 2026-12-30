@@ -28,6 +28,8 @@ mod scenarios_attach_policy;
 mod scenarios_doc;
 #[path = "live-api-parity/scenarios_staged_rekey.rs"]
 mod scenarios_staged_rekey;
+#[path = "live-api-parity/scenarios_transparency.rs"]
+mod scenarios_transparency;
 
 use std::time::Duration;
 
@@ -172,7 +174,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
                 alice.engine.held_citations_mut(),
                 &provision.alice.root_container_id,
                 false,
-                NOW_ISO,
+                &NOW_ISO,
             )
             .expect("verify Alice root container")
     };
@@ -190,7 +192,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .engine
             .http_client(&mut alice.http, &alice.clock)
             .unwrap();
-        let ctx = alice.executor.mutation_context(NOW_ISO);
+        let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
         let out = move_container(
             alice.store.db_mut(),
@@ -217,7 +219,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
     // triggers a real 409 container_descendant_rekeys_required carried rekey!
     let bob_target = alice
         .executor
-        .mutation_context(NOW_ISO)
+        .mutation_context(&NOW_ISO)
         .user_targets
         .get(&provision.bob.user_id)
         .cloned()
@@ -227,7 +229,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .engine
             .http_client(&mut alice.http, &alice.clock)
             .unwrap();
-        let ctx = alice.executor.mutation_context(NOW_ISO);
+        let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
         let _ack = share_container(
             alice.store.db_mut(),
@@ -262,7 +264,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
                 alice.engine.held_citations_mut(),
                 &sub_id,
                 false,
-                NOW_ISO,
+                &NOW_ISO,
             )
             .expect("refresh Sub projection after Folder B share")
     };
@@ -275,7 +277,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .engine
             .http_client(&mut alice.http, &alice.clock)
             .unwrap();
-        let ctx = alice.executor.mutation_context(NOW_ISO);
+        let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
         let _ack = share_container(
             alice.store.db_mut(),
@@ -309,7 +311,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
                 bob.engine.held_citations_mut(),
                 &folder_b_id,
                 false,
-                NOW_ISO,
+                &NOW_ISO,
             )
             .expect("Bob verifies Folder B epoch 1")
     };
@@ -330,7 +332,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
                 alice.engine.held_citations_mut(),
                 &folder_b_id,
                 false,
-                NOW_ISO,
+                &NOW_ISO,
             )
             .expect("refresh Folder B projection")
     };
@@ -339,7 +341,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .engine
             .http_client(&mut alice.http, &alice.clock)
             .unwrap();
-        let ctx = alice.executor.mutation_context(NOW_ISO);
+        let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
         let out = rekey_container(
             alice.store.db_mut(),
@@ -370,7 +372,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
                 bob.engine.held_citations_mut(),
                 &folder_b_id,
                 true,
-                NOW_ISO,
+                &NOW_ISO,
             )
             .expect("Bob verifies rotated Folder B + KEK log")
     };
@@ -429,6 +431,15 @@ fn live_api_08_staged_carried_rekeys_exceeding_inline_cap() {
     scenarios_staged_rekey::run_staged_carried_rekeys_exceeding_inline_cap_scenario(&provision);
 }
 
+#[test]
+#[ignore = "requires live @tearleads/api server; run via `bun run test:rust-live-api`"]
+fn live_api_09_transparency_pins_attribution_and_threat_matrix() {
+    let provision = load_provision_data();
+    scenarios_transparency::run_transparency_live_enforcement_and_threat_matrix_scenario(
+        &provision,
+    );
+}
+
 fn create_child(
     alice: &mut LiveClient,
     parent_projection: serde_json::Value,
@@ -437,7 +448,7 @@ fn create_child(
         .engine
         .http_client(&mut alice.http, &alice.clock)
         .unwrap();
-    let ctx = alice.executor.mutation_context(NOW_ISO);
+    let ctx = alice.executor.mutation_context(&NOW_ISO);
     let mut known = alice.executor.known_container_keks().clone();
     let res = create_container(
         alice.store.db_mut(),

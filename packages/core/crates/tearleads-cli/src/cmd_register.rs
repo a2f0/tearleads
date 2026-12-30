@@ -4,8 +4,6 @@
 //! [`tearleads_engine::auth::register::register_user`], verifies sign-in, and
 //! stores the recovery key in the native OS keychain when appropriate.
 
-use std::time::Duration;
-
 use tearleads_client::ports::ClockPort;
 use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
 use tearleads_engine::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
@@ -16,7 +14,6 @@ use tearleads_engine::auth::register::{
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::AuthenticatedSession;
-use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::identity_index::{SavedIdentity, normalize_identity_label};
 use tearleads_host::keychain::KeychainBackend;
@@ -265,12 +262,7 @@ pub(crate) fn create_account<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
 ) -> Result<RegisteredIdentity, CliError> {
     let raw_http = env.http_factory.create(api_origin)?;
     let mut http = TracingHttpPort::new(raw_http, api_origin, tracer.clone());
-    let mut client = SyncHttpClient::new(api_origin, &mut http, &env.clock)?;
-    let wait_tracer = tracer.clone();
-    client.set_preparation_wait_hook(move |delay_ms| {
-        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
-        std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
-    });
+    let mut client = crate::io_ctx::new_cli_sync_client(api_origin, &mut http, &env.clock, tracer)?;
 
     let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
     let now_iso = env.clock.now_iso();
