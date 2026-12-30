@@ -350,6 +350,29 @@ impl ReadDocumentAccessStepMachine {
             if let Some(vouched) = vouched {
                 held.store_vouched(deps, &vouched)?;
             }
+            let local_id = tearleads_client::repos::documents::find_document_by_server_id(
+                deps.storage,
+                deps.exec.default_app_kind(),
+                &self.document_id,
+            )?
+            .map(|doc| doc.local_id);
+            let mut records = Vec::with_capacity(bindings.len());
+            for binding in bindings {
+                if let Some(rec) =
+                    crate::sync::provenance::blob_records::extract_blob_bind_record_from_wire(
+                        binding,
+                        &self.document_id,
+                        local_id.as_deref(),
+                        None,
+                    )
+                {
+                    records.push(rec);
+                }
+            }
+            tearleads_client::repos::blob_attribution::record_blob_verified_attribution(
+                deps.storage,
+                &records,
+            )?;
             Ok(())
         });
         match outcome {

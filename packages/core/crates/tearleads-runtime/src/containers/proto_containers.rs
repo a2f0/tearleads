@@ -2,17 +2,22 @@
 //! primary document, recovery folders, and delegation to device-first mutations /
 //! delete / purge / Trash).
 
+use tearleads_client::repos::container_attribution::{
+    VerifiedAccessObjectKind, list_container_verified_attribution,
+};
 use tearleads_client::repos::containers::{ContainerRecord, get_container, list_all_containers};
 use tearleads_client::repos::refused_roots::without_refused_roots;
+use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, summarize_document_contributors};
 use tearleads_proto::engine::v1::{
     BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse,
     CancelContainerMoveRequest, CancelContainerMoveResponse, ContainerSummary, ContainerSyncState,
     CreateChildContainerRequest, CreateChildContainerResponse, DeleteContainerRequest,
     DeleteContainerResponse, DiscardBlockedContainerCreateRequest,
     DiscardBlockedContainerCreateResponse, DiscardRecoveryFolderRequest,
-    DiscardRecoveryFolderResponse, EmptyTrashRequest, EmptyTrashResponse,
+    DiscardRecoveryFolderResponse, DocumentBlameContributor, EmptyTrashRequest, EmptyTrashResponse,
     EngineContainerServiceHandler, EnsureSystemContainerRequest, EnsureSystemContainerResponse,
-    GetContainerRequest, GetContainerResponse, ListContainersRequest, ListContainersResponse,
+    GetContainerRequest, GetContainerResponse, ListContainerAttributionRequest,
+    ListContainerAttributionResponse, ListContainersRequest, ListContainersResponse,
     ListRecoveryFoldersRequest, ListRecoveryFoldersResponse, MoveContainerRequest,
     MoveContainerResponse, PurgeContainerRequest, PurgeContainerResponse, RenameContainerRequest,
     RenameContainerResponse, SetContainerIconRequest, SetContainerIconResponse,
@@ -21,6 +26,7 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_viewmodels::slice::SliceId;
 
+use crate::blobs::proto_provenance::encode_access_event_attribution_proto;
 use crate::commands_bootstrap::bootstrap_local_root_container_core;
 use crate::containers::commands_containers::upsert_container_core;
 use crate::containers::commands_containers_summary::{
@@ -35,6 +41,10 @@ use crate::containers::proto_containers_mutations::{
 use crate::containers::proto_containers_recovery::{
     handle_discard_recovery_folder, handle_list_recovery_folders,
     handle_set_container_primary_document,
+};
+use crate::documents::proto_documents_attribution::{
+    encode_verified_attribution_span_proto, load_own_device_label_map,
+    read_runtime_document_attribution_context, spans_to_attribution_intervals,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::proto_dispatch::{
@@ -311,5 +321,51 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
         request: EmptyTrashRequest,
     ) -> Result<EmptyTrashResponse, Self::Error> {
         handle_empty_trash(self, &request)
+    }
+
+    fn list_container_attribution(
+        &mut self,
+        request: ListContainerAttributionRequest,
+    ) -> Result<ListContainerAttributionResponse, Self::Error> {
+        let container_id = require_non_empty(&request.container_id, "containerId")?;
+        let mut storage = HostStoragePort::new(self.host);
+        let access_records = list_container_verified_attribution(
+            &mut storage,
+            VerifiedAccessObjectKind::Container,
+            container_id,
+        )
+        .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let meta_attr = read_runtime_document_attribution_context(
+            self.host,
+            self.state,
+            CONTAINER_METADATA_APP_KIND,
+            container_id,
+        )
+        .map_err(EngineProtoError::from_cmd_err)?;
+        let intervals = spans_to_attribution_intervals(&meta_attr.spans);
+        let metadata_contributors = summarize_document_contributors(&intervals)
+            .into_iter()
+            .map(|c| DocumentBlameContributor {
+                writer_user_id: c.writer_user_id,
+                writer_key_fingerprint: c.writer_key_fingerprint,
+                op_count: c.op_count,
+            })
+            .collect();
+        let (own_user_id, device_labels) = load_own_device_label_map(self.host, self.state);
+        let access_events = access_records
+            .into_iter()
+            .map(|rec| encode_access_event_attribution_proto(rec, &own_user_id, &device_labels))
+            .collect();
+        let metadata_spans = meta_attr
+            .spans
+            .into_iter()
+            .map(|span| encode_verified_attribution_span_proto(span, &own_user_id, &device_labels))
+            .collect();
+        Ok(ListContainerAttributionResponse {
+            container_id: container_id.to_owned(),
+            access_events,
+            metadata_spans,
+            metadata_contributors,
+        })
     }
 }

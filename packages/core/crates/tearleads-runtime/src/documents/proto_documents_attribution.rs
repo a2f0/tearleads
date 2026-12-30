@@ -4,9 +4,14 @@
 
 use std::collections::HashMap;
 
+use tearleads_client::repos::blob_attribution::list_blob_verified_attribution_for_document;
+use tearleads_client::repos::container_attribution::{
+    VerifiedAccessObjectKind, list_container_verified_attribution,
+};
 use tearleads_client::repos::document_attribution::{
     LocalUncommittedAuthor, VerifiedAttributionSpan,
 };
+use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::own_device_labels::list_own_device_labels;
 use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
 use tearleads_core::hash::sha256_bytes;
@@ -25,6 +30,9 @@ use tearleads_proto::engine::v1::{
     ListDocumentAttributionResponse, PeerWriterAttribution,
 };
 
+use crate::blobs::proto_provenance::{
+    encode_access_event_attribution_proto, encode_blob_attribution_event_proto,
+};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
@@ -127,7 +135,7 @@ pub(crate) fn load_own_device_label_map<H: EngineHostCallbacks>(
     (cfg.user_id.clone(), labels)
 }
 
-fn resolve_device_label(
+pub(crate) fn resolve_device_label(
     user_id: &str,
     device_id: &str,
     own_user_id: &str,
@@ -310,10 +318,39 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
         .into_iter()
         .map(|span| encode_verified_attribution_span_proto(span, &own_user_id, &device_labels))
         .collect();
+    let mut storage = HostStoragePort::new(ctx.host);
+    let server_doc_id = get_document(&mut storage, app_kind, local_id)
+        .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?
+        .and_then(|d| d.document_id);
+    let link_records = match server_doc_id.as_deref() {
+        Some(doc_id) => list_container_verified_attribution(
+            &mut storage,
+            VerifiedAccessObjectKind::Document,
+            doc_id,
+        )
+        .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?,
+        None => Vec::new(),
+    };
+    let attachment_records = list_blob_verified_attribution_for_document(
+        &mut storage,
+        server_doc_id.as_deref(),
+        Some(local_id),
+    )
+    .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+    let link_events = link_records
+        .into_iter()
+        .map(|rec| encode_access_event_attribution_proto(rec, &own_user_id, &device_labels))
+        .collect();
+    let attachment_events = attachment_records
+        .iter()
+        .map(|rec| encode_blob_attribution_event_proto(rec, &own_user_id, &device_labels))
+        .collect();
     Ok(ListDocumentAttributionResponse {
         local_id: local_id.to_owned(),
         spans: proto_spans,
         contributors,
         peer_writers,
+        link_events,
+        attachment_events,
     })
 }

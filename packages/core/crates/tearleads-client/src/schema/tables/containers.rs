@@ -364,12 +364,67 @@ const PERSONAL_ROOT_PROOFS: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Verified access-event provenance ledger for containers (`container.*`) and
+/// document link-sets / purges (`document.link`, `document.unlink`,
+/// `document.purge`) (`#4643` Phase 4b).
+///
+/// Written exclusively inside the same verified savepoint that accepts signed
+/// manifest bundles, `VouchedUsers`, and monotonic checkpoints. Never trusted
+/// for key wrapping, authorization, or anti-rollback enforcement.
+///
+/// Columns:
+/// - `object_kind` / `object_id` / `event_hash`: Composite primary key
+///   (`object_kind` is `container` or `document`).
+/// - `organization_id`: Owning organization id.
+/// - `epoch`: Manifest epoch (`0` for terminal `container.delete` / `document.purge`
+///   events when no epoch is carried).
+/// - `manifest_hash` / `previous_manifest_hash`: Verified manifest hashes
+///   (`manifest_hash` is null for terminal delete/purge events).
+/// - `event_id` / `event_type`: Access event identifier and event type.
+/// - `signer_user_id` / `signer_device_id` / `signer_key_fingerprint` /
+///   `signed_at`: Verified ML-DSA-87 event signer identity and timestamp.
+/// - `detail_json`: Canonical JSON summary of event target fields (e.g.
+///   `containerId`, `parentContainerId`, `subjectType`, `subjectId`,
+///   `accessLevel`).
+/// - `transparency_log_id` / `transparency_tree_size` /
+///   `transparency_leaf_index`: Nullable `#3771` Gate 3 transparency coords.
+pub(in crate::schema) const CONTAINER_VERIFIED_ATTRIBUTION: TableDefinition = TableDefinition {
+    name: "container_verified_attribution",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "container_verified_attribution" (
+  "object_kind" TEXT NOT NULL,
+  "object_id" TEXT NOT NULL,
+  "event_hash" TEXT NOT NULL,
+  "organization_id" TEXT NOT NULL,
+  "epoch" INTEGER NOT NULL,
+  "manifest_hash" TEXT,
+  "previous_manifest_hash" TEXT,
+  "event_id" TEXT NOT NULL,
+  "event_type" TEXT NOT NULL,
+  "signer_user_id" TEXT NOT NULL,
+  "signer_device_id" TEXT NOT NULL,
+  "signer_key_fingerprint" TEXT NOT NULL,
+  "signed_at" TEXT NOT NULL,
+  "detail_json" TEXT NOT NULL DEFAULT '{}',
+  "transparency_log_id" TEXT,
+  "transparency_tree_size" INTEGER,
+  "transparency_leaf_index" INTEGER,
+  PRIMARY KEY ("object_kind", "object_id", "event_hash")
+)"#,
+    indexes: &[
+        r#"CREATE INDEX IF NOT EXISTS "container_verified_attribution_object_epoch_idx" ON "container_verified_attribution" ("object_kind", "object_id", "epoch", "signed_at")"#,
+    ],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
     CONTAINER_DOCUMENT_TOMBSTONE_HOLDS,
     CONTAINER_HYDRATION_TOMBSTONES,
     CONTAINER_METADATA_REVALIDATIONS,
     CONTAINER_RESTORATIONS,
     CONTAINER_ROLE_CLAIMS,
+    CONTAINER_VERIFIED_ATTRIBUTION,
     REFUTED_CONTAINER_ROLES,
     CONTAINERS,
     DORMANT_CONTAINER_METADATA,

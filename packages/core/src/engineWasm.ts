@@ -395,6 +395,14 @@ export type {
   EngineSetContainerPrimaryDocumentResult,
   EngineWorkflowMethods,
 } from "./engineWorkflowTypes";
+export type {
+  EngineBlobVerifiedAttributionEvent,
+  EngineListBlobAttributionInput,
+  EngineListBlobAttributionResult,
+  EngineListContainerAttributionInput,
+  EngineListContainerAttributionResult,
+  EngineVerifiedAccessEventAttribution,
+} from "./provenance/engineProvenanceTypes";
 export type { CoreAsyncTransport } from "./transport";
 
 /**

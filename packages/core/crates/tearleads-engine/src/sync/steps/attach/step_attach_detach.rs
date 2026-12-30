@@ -53,6 +53,8 @@ struct DetachWorkState {
         BlobAttachmentSummaryWire,
         u32,
     )>,
+    pending_detach:
+        Option<tearleads_client::repos::blob_attribution::BlobVerifiedAttributionRecord>,
 }
 
 enum DetachPhase {
@@ -156,6 +158,17 @@ impl DetachRemovedSlotsStep {
                     deps.exec
                         .restore_removed_slot_states(&self.document_id, state.slot_states);
                     return Err(err);
+                }
+                if let Some(rec) = state.pending_detach.take()
+                    && let Err(err) =
+                        tearleads_client::repos::blob_attribution::record_blob_verified_attribution(
+                            deps.storage,
+                            &[rec],
+                        )
+                {
+                    deps.exec
+                        .restore_removed_slot_states(&self.document_id, state.slot_states);
+                    return Err(err.into());
                 }
                 let (next, write, _) =
                     transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
@@ -328,6 +341,7 @@ impl DetachRemovedSlotsStep {
             active_by_slot: StringMap::new(),
             queue: VecDeque::new(),
             current: None,
+            pending_detach: None,
         }));
         Ok(Some(req))
     }
@@ -435,6 +449,18 @@ impl DetachRemovedSlotsStep {
                 signed_at: deps.env.now_iso,
             },
         )?;
+        state.pending_detach = crate::sync::provenance::blob_records::extract_blob_detach_record(
+            &crate::sync::provenance::blob_records::BlobDetachEventRef {
+                blob_id: &binding.blob_id,
+                document_id: &self.document_id,
+                local_id: Some(&self.local_id),
+                slot_id,
+                binding_id: &binding.binding_id,
+                document_manifest_hash: &access.document_manifest_hash,
+                event_hash: &signed_ev.event_hash,
+                event_json: &signed_ev.event_json,
+            },
+        );
         let mut req_map = Map::new();
         req_map.insert("event".to_owned(), signed_ev.event_json);
         req_map.insert("body".to_owned(), signed_ev.body_json);

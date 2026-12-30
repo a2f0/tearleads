@@ -77,6 +77,28 @@ describe("runEngineReadDocumentAccess", () => {
     expect(result.documentKeyTargetHash).toBeNull();
   });
 
+  test("preserves verified attachment binder and uploader provenance fields", async () => {
+    const engine = createAccessReadTestEngine(OPERATION);
+    const { read } = await beginAccessRead(engine, invoke);
+    const enrichedBinding = {
+      ...BINDING,
+      binderDeviceId: "dev-binder",
+      binderKeyFingerprint: "fp-binder",
+      binderSignedAt: "2026-04-01T12:00:00Z",
+      binderUserId: "user-binder",
+      previousBindingId: "bind-0",
+      uploaderDeviceId: "dev-uploader",
+      uploaderKeyFingerprint: "fp-uploader",
+      uploaderSignedAt: "2026-04-01T11:59:00Z",
+      uploaderUserId: "user-uploader",
+    };
+    engine.answer({ ...READ, activeAttachmentBindings: [enrichedBinding] });
+    const result = await read;
+    expect(result.status).toBe("read");
+    if (result.status !== "read") throw new Error("expected read");
+    expect(result.activeAttachmentBindings).toEqual([enrichedBinding]);
+  });
+
   test("distinguishes unavailable documents from verification failures", async () => {
     const engine = createAccessReadTestEngine(OPERATION);
     const { read } = await beginAccessRead(engine, invoke);

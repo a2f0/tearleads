@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/engine/v1/blobs.proto.
  */
 export const file_tearleads_engine_v1_blobs: GenFile = /*@__PURE__*/
-  fileDesc("Ch90ZWFybGVhZHMvZW5naW5lL3YxL2Jsb2JzLnByb3RvEhN0ZWFybGVhZHMuZW5naW5lLnYxIk4KFkJsb2JFbmNyeXB0aW9uT3ZlcnJpZGUSFgoIYmxvYl9rZXkYASABKAxCBJC1GAESHAoOYmxvYl9uYW1lc3BhY2UYAiABKAlCBIi1GAEilgEKEFdyaXRlQmxvYlJlcXVlc3QSGQoLc3RvcmFnZV9rZXkYASABKAlCBIi1GAESEgoEZGF0YRgCIAEoDEIEkLUYARJECgplbmNyeXB0aW9uGAMgASgLMisudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iRW5jcnlwdGlvbk92ZXJyaWRlSACIAQFCDQoLX2VuY3J5cHRpb24iPQoRV3JpdGVCbG9iUmVzcG9uc2USEwoLc3RvcmFnZV9rZXkYASABKAkSEwoLYnl0ZV9sZW5ndGgYAiABKAQigQEKD1JlYWRCbG9iUmVxdWVzdBIZCgtzdG9yYWdlX2tleRgBIAEoCUIEiLUYARJECgplbmNyeXB0aW9uGAIgASgLMisudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iRW5jcnlwdGlvbk92ZXJyaWRlSACIAQFCDQoLX2VuY3J5cHRpb24iSQoQUmVhZEJsb2JSZXNwb25zZRITCgtzdG9yYWdlX2tleRgBIAEoCRIXCgRkYXRhGAIgASgMQgSQtRgBSACIAQFCBwoFX2RhdGEigwEKEURlbGV0ZUJsb2JSZXF1ZXN0EhkKC3N0b3JhZ2Vfa2V5GAEgASgJQgSItRgBEkQKCmVuY3J5cHRpb24YAiABKAsyKy50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JFbmNyeXB0aW9uT3ZlcnJpZGVIAIgBAUINCgtfZW5jcnlwdGlvbiI6ChJEZWxldGVCbG9iUmVzcG9uc2USEwoLc3RvcmFnZV9rZXkYASABKAkSDwoHZGVsZXRlZBgCIAEoCCKAAQoMQmxvYkluZm9Tb3J0EjEKA2tleRgBIAEoDjIkLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYkluZm9Tb3J0S2V5Ej0KCWRpcmVjdGlvbhgCIAEoDjIqLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYkluZm9Tb3J0RGlyZWN0aW9uIrABChNMaXN0QmxvYkluZm9SZXF1ZXN0EhIKBXF1ZXJ5GAEgASgJSACIAQESEgoFbGltaXQYAiABKANIAYgBARITCgZvZmZzZXQYAyABKANIAogBARI0CgRzb3J0GAQgASgLMiEudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iSW5mb1NvcnRIA4gBAUIICgZfcXVlcnlCCAoGX2xpbWl0QgkKB19vZmZzZXRCBwoFX3NvcnQivAQKEUJsb2JJbmZvUmVmZXJlbmNlEkQKD2F0dGFjaG1lbnRfa2luZBgBIAEoDjIrLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYkluZm9BdHRhY2htZW50S2luZBIUCgdibG9iX2lkGAIgASgJSACIAQESEwoLYnl0ZV9sZW5ndGgYAyABKAMSGQoMY29udGFpbmVyX2lkGAQgASgJSAGIAQESFwoKY3JlYXRlZF9hdBgFIAEoCUgCiAEBEhoKDWRvY3VtZW50X2ljb24YBiABKAlIA4gBARIYCgtkb2N1bWVudF9pZBgHIAEoCUgEiAEBEhoKDWRvY3VtZW50X2tpbmQYCCABKAlIBYgBARIbCg5kb2N1bWVudF90aXRsZRgJIAEoCUgGiAEBEhAKCGxvY2FsX2lkGAogASgJEhYKCW1pbWVfdHlwZRgLIAEoCUgHiAEBEhEKBG5hbWUYDCABKAlICIgBARIPCgdzbG90X2lkGA0gASgJEhMKC3N0b3JhZ2Vfa2V5GA4gASgJEhcKCnVwZGF0ZWRfYXQYDyABKAlICYgBAUIKCghfYmxvYl9pZEIPCg1fY29udGFpbmVyX2lkQg0KC19jcmVhdGVkX2F0QhAKDl9kb2N1bWVudF9pY29uQg4KDF9kb2N1bWVudF9pZEIQCg5fZG9jdW1lbnRfa2luZEIRCg9fZG9jdW1lbnRfdGl0bGVCDAoKX21pbWVfdHlwZUIHCgVfbmFtZUINCgtfdXBkYXRlZF9hdCKXAwoLQmxvYkluZm9Sb3cSFAoHYmxvYl9pZBgBIAEoCUgAiAEBEhMKC2J5dGVfbGVuZ3RoGAIgASgDEhcKCmNyZWF0ZWRfYXQYAyABKAlIAYgBARIWCg5kb2N1bWVudF9jb3VudBgEIAEoAxILCgNrZXkYBSABKAkSFgoJbWltZV90eXBlGAYgASgJSAKIAQESEQoEbmFtZRgHIAEoCUgDiAEBEhwKD29yZ2FuaXphdGlvbl9pZBgIIAEoCUgEiAEBEhcKD3JlZmVyZW5jZV9jb3VudBgJIAEoAxI6CgpyZWZlcmVuY2VzGAogAygLMiYudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iSW5mb1JlZmVyZW5jZRITCgtzdG9yYWdlX2tleRgLIAEoCRIXCgp1cGRhdGVkX2F0GAwgASgJSAWIAQFCCgoIX2Jsb2JfaWRCDQoLX2NyZWF0ZWRfYXRCDAoKX21pbWVfdHlwZUIHCgVfbmFtZUISChBfb3JnYW5pemF0aW9uX2lkQg0KC191cGRhdGVkX2F0IlsKFExpc3RCbG9iSW5mb1Jlc3BvbnNlEi4KBHJvd3MYASADKAsyIC50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JJbmZvUm93EhMKC3RvdGFsX2NvdW50GAIgASgDKp4BCg9CbG9iSW5mb1NvcnRLZXkSIgoeQkxPQl9JTkZPX1NPUlRfS0VZX1VOU1BFQ0lGSUVEEAASIQodQkxPQl9JTkZPX1NPUlRfS0VZX0NIQU5HRURfQVQQARIgChxCTE9CX0lORk9fU09SVF9LRVlfTUlNRV9UWVBFEAISIgoeQkxPQl9JTkZPX1NPUlRfS0VZX0JZVEVfTEVOR1RIEAMqhgEKFUJsb2JJbmZvU29ydERpcmVjdGlvbhIoCiRCTE9CX0lORk9fU09SVF9ESVJFQ1RJT05fVU5TUEVDSUZJRUQQABIgChxCTE9CX0lORk9fU09SVF9ESVJFQ1RJT05fQVNDEAESIQodQkxPQl9JTkZPX1NPUlRfRElSRUNUSU9OX0RFU0MQAiqPAQoWQmxvYkluZm9BdHRhY2htZW50S2luZBIpCiVCTE9CX0lORk9fQVRUQUNITUVOVF9LSU5EX1VOU1BFQ0lGSUVEEAASIwofQkxPQl9JTkZPX0FUVEFDSE1FTlRfS0lORF9MT0NBTBABEiUKIUJMT0JfSU5GT19BVFRBQ0hNRU5UX0tJTkRfUEVORElORxACMowDChFFbmdpbmVCbG9iU2VydmljZRJaCglXcml0ZUJsb2ISJS50ZWFybGVhZHMuZW5naW5lLnYxLldyaXRlQmxvYlJlcXVlc3QaJi50ZWFybGVhZHMuZW5naW5lLnYxLldyaXRlQmxvYlJlc3BvbnNlElcKCFJlYWRCbG9iEiQudGVhcmxlYWRzLmVuZ2luZS52MS5SZWFkQmxvYlJlcXVlc3QaJS50ZWFybGVhZHMuZW5naW5lLnYxLlJlYWRCbG9iUmVzcG9uc2USXQoKRGVsZXRlQmxvYhImLnRlYXJsZWFkcy5lbmdpbmUudjEuRGVsZXRlQmxvYlJlcXVlc3QaJy50ZWFybGVhZHMuZW5naW5lLnYxLkRlbGV0ZUJsb2JSZXNwb25zZRJjCgxMaXN0QmxvYkluZm8SKC50ZWFybGVhZHMuZW5naW5lLnYxLkxpc3RCbG9iSW5mb1JlcXVlc3QaKS50ZWFybGVhZHMuZW5naW5lLnYxLkxpc3RCbG9iSW5mb1Jlc3BvbnNlYgZwcm90bzM", [file_tearleads_core_v1_rpc]);
+  fileDesc("Ch90ZWFybGVhZHMvZW5naW5lL3YxL2Jsb2JzLnByb3RvEhN0ZWFybGVhZHMuZW5naW5lLnYxIk4KFkJsb2JFbmNyeXB0aW9uT3ZlcnJpZGUSFgoIYmxvYl9rZXkYASABKAxCBJC1GAESHAoOYmxvYl9uYW1lc3BhY2UYAiABKAlCBIi1GAEilgEKEFdyaXRlQmxvYlJlcXVlc3QSGQoLc3RvcmFnZV9rZXkYASABKAlCBIi1GAESEgoEZGF0YRgCIAEoDEIEkLUYARJECgplbmNyeXB0aW9uGAMgASgLMisudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iRW5jcnlwdGlvbk92ZXJyaWRlSACIAQFCDQoLX2VuY3J5cHRpb24iPQoRV3JpdGVCbG9iUmVzcG9uc2USEwoLc3RvcmFnZV9rZXkYASABKAkSEwoLYnl0ZV9sZW5ndGgYAiABKAQigQEKD1JlYWRCbG9iUmVxdWVzdBIZCgtzdG9yYWdlX2tleRgBIAEoCUIEiLUYARJECgplbmNyeXB0aW9uGAIgASgLMisudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iRW5jcnlwdGlvbk92ZXJyaWRlSACIAQFCDQoLX2VuY3J5cHRpb24iSQoQUmVhZEJsb2JSZXNwb25zZRITCgtzdG9yYWdlX2tleRgBIAEoCRIXCgRkYXRhGAIgASgMQgSQtRgBSACIAQFCBwoFX2RhdGEigwEKEURlbGV0ZUJsb2JSZXF1ZXN0EhkKC3N0b3JhZ2Vfa2V5GAEgASgJQgSItRgBEkQKCmVuY3J5cHRpb24YAiABKAsyKy50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JFbmNyeXB0aW9uT3ZlcnJpZGVIAIgBAUINCgtfZW5jcnlwdGlvbiI6ChJEZWxldGVCbG9iUmVzcG9uc2USEwoLc3RvcmFnZV9rZXkYASABKAkSDwoHZGVsZXRlZBgCIAEoCCKAAQoMQmxvYkluZm9Tb3J0EjEKA2tleRgBIAEoDjIkLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYkluZm9Tb3J0S2V5Ej0KCWRpcmVjdGlvbhgCIAEoDjIqLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYkluZm9Tb3J0RGlyZWN0aW9uIrABChNMaXN0QmxvYkluZm9SZXF1ZXN0EhIKBXF1ZXJ5GAEgASgJSACIAQESEgoFbGltaXQYAiABKANIAYgBARITCgZvZmZzZXQYAyABKANIAogBARI0CgRzb3J0GAQgASgLMiEudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iSW5mb1NvcnRIA4gBAUIICgZfcXVlcnlCCAoGX2xpbWl0QgkKB19vZmZzZXRCBwoFX3NvcnQizQcKHEJsb2JWZXJpZmllZEF0dHJpYnV0aW9uRXZlbnQSDwoHYmxvYl9pZBgBIAEoCRISCgpldmVudF9oYXNoGAIgASgJEhMKC2RvY3VtZW50X2lkGAMgASgJEhUKCGxvY2FsX2lkGAQgASgJSACIAQESDwoHc2xvdF9pZBgFIAEoCRISCgpiaW5kaW5nX2lkGAYgASgJEiAKE3ByZXZpb3VzX2JpbmRpbmdfaWQYByABKAlIAYgBARISCgpldmVudF90eXBlGAggASgJEhYKDmJpbmRlcl91c2VyX2lkGAkgASgJEhgKEGJpbmRlcl9kZXZpY2VfaWQYCiABKAkSIAoTYmluZGVyX2RldmljZV9sYWJlbBgLIAEoCUgCiAEBEh4KFmJpbmRlcl9rZXlfZmluZ2VycHJpbnQYDCABKAkSGAoQYmluZGVyX3NpZ25lZF9hdBgNIAEoCRIdChB1cGxvYWRlcl91c2VyX2lkGA4gASgJSAOIAQESHwoSdXBsb2FkZXJfZGV2aWNlX2lkGA8gASgJSASIAQESIgoVdXBsb2FkZXJfZGV2aWNlX2xhYmVsGBAgASgJSAWIAQESJQoYdXBsb2FkZXJfa2V5X2ZpbmdlcnByaW50GBEgASgJSAaIAQESHwoSdXBsb2FkZXJfc2lnbmVkX2F0GBIgASgJSAeIAQESHgoRd3JpdGVfaGVhZGVyX2hhc2gYEyABKAlICIgBARIeChZkb2N1bWVudF9tYW5pZmVzdF9oYXNoGBQgASgJEiAKE3RyYW5zcGFyZW5jeV9sb2dfaWQYFSABKAlICYgBARIjChZ0cmFuc3BhcmVuY3lfdHJlZV9zaXplGBYgASgDSAqIAQESJAoXdHJhbnNwYXJlbmN5X2xlYWZfaW5kZXgYFyABKANIC4gBAUILCglfbG9jYWxfaWRCFgoUX3ByZXZpb3VzX2JpbmRpbmdfaWRCFgoUX2JpbmRlcl9kZXZpY2VfbGFiZWxCEwoRX3VwbG9hZGVyX3VzZXJfaWRCFQoTX3VwbG9hZGVyX2RldmljZV9pZEIYChZfdXBsb2FkZXJfZGV2aWNlX2xhYmVsQhsKGV91cGxvYWRlcl9rZXlfZmluZ2VycHJpbnRCFQoTX3VwbG9hZGVyX3NpZ25lZF9hdEIUChJfd3JpdGVfaGVhZGVyX2hhc2hCFgoUX3RyYW5zcGFyZW5jeV9sb2dfaWRCGQoXX3RyYW5zcGFyZW5jeV90cmVlX3NpemVCGgoYX3RyYW5zcGFyZW5jeV9sZWFmX2luZGV4Ip4BChpMaXN0QmxvYkF0dHJpYnV0aW9uUmVxdWVzdBIaCgdibG9iX2lkGAEgASgJQgSItRgBSACIAQESHgoLZG9jdW1lbnRfaWQYAiABKAlCBIi1GAFIAYgBARIbCghsb2NhbF9pZBgDIAEoCUIEiLUYAUgCiAEBQgoKCF9ibG9iX2lkQg4KDF9kb2N1bWVudF9pZEILCglfbG9jYWxfaWQiYAobTGlzdEJsb2JBdHRyaWJ1dGlvblJlc3BvbnNlEkEKBmV2ZW50cxgBIAMoCzIxLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYlZlcmlmaWVkQXR0cmlidXRpb25FdmVudCLWCQoRQmxvYkluZm9SZWZlcmVuY2USRAoPYXR0YWNobWVudF9raW5kGAEgASgOMisudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iSW5mb0F0dGFjaG1lbnRLaW5kEhQKB2Jsb2JfaWQYAiABKAlIAIgBARITCgtieXRlX2xlbmd0aBgDIAEoAxIZCgxjb250YWluZXJfaWQYBCABKAlIAYgBARIXCgpjcmVhdGVkX2F0GAUgASgJSAKIAQESGgoNZG9jdW1lbnRfaWNvbhgGIAEoCUgDiAEBEhgKC2RvY3VtZW50X2lkGAcgASgJSASIAQESGgoNZG9jdW1lbnRfa2luZBgIIAEoCUgFiAEBEhsKDmRvY3VtZW50X3RpdGxlGAkgASgJSAaIAQESEAoIbG9jYWxfaWQYCiABKAkSFgoJbWltZV90eXBlGAsgASgJSAeIAQESEQoEbmFtZRgMIAEoCUgIiAEBEg8KB3Nsb3RfaWQYDSABKAkSEwoLc3RvcmFnZV9rZXkYDiABKAkSFwoKdXBkYXRlZF9hdBgPIAEoCUgJiAEBEhcKCmJpbmRpbmdfaWQYECABKAlICogBARIgChNwcmV2aW91c19iaW5kaW5nX2lkGBEgASgJSAuIAQESGwoOYmluZGVyX3VzZXJfaWQYEiABKAlIDIgBARIdChBiaW5kZXJfZGV2aWNlX2lkGBMgASgJSA2IAQESIAoTYmluZGVyX2RldmljZV9sYWJlbBgUIAEoCUgOiAEBEiMKFmJpbmRlcl9rZXlfZmluZ2VycHJpbnQYFSABKAlID4gBARIdChBiaW5kZXJfc2lnbmVkX2F0GBYgASgJSBCIAQESHQoQdXBsb2FkZXJfdXNlcl9pZBgXIAEoCUgRiAEBEh8KEnVwbG9hZGVyX2RldmljZV9pZBgYIAEoCUgSiAEBEiIKFXVwbG9hZGVyX2RldmljZV9sYWJlbBgZIAEoCUgTiAEBEiUKGHVwbG9hZGVyX2tleV9maW5nZXJwcmludBgaIAEoCUgUiAEBEh8KEnVwbG9hZGVyX3NpZ25lZF9hdBgbIAEoCUgViAEBQgoKCF9ibG9iX2lkQg8KDV9jb250YWluZXJfaWRCDQoLX2NyZWF0ZWRfYXRCEAoOX2RvY3VtZW50X2ljb25CDgoMX2RvY3VtZW50X2lkQhAKDl9kb2N1bWVudF9raW5kQhEKD19kb2N1bWVudF90aXRsZUIMCgpfbWltZV90eXBlQgcKBV9uYW1lQg0KC191cGRhdGVkX2F0Qg0KC19iaW5kaW5nX2lkQhYKFF9wcmV2aW91c19iaW5kaW5nX2lkQhEKD19iaW5kZXJfdXNlcl9pZEITChFfYmluZGVyX2RldmljZV9pZEIWChRfYmluZGVyX2RldmljZV9sYWJlbEIZChdfYmluZGVyX2tleV9maW5nZXJwcmludEITChFfYmluZGVyX3NpZ25lZF9hdEITChFfdXBsb2FkZXJfdXNlcl9pZEIVChNfdXBsb2FkZXJfZGV2aWNlX2lkQhgKFl91cGxvYWRlcl9kZXZpY2VfbGFiZWxCGwoZX3VwbG9hZGVyX2tleV9maW5nZXJwcmludEIVChNfdXBsb2FkZXJfc2lnbmVkX2F0IowGCgtCbG9iSW5mb1JvdxIUCgdibG9iX2lkGAEgASgJSACIAQESEwoLYnl0ZV9sZW5ndGgYAiABKAMSFwoKY3JlYXRlZF9hdBgDIAEoCUgBiAEBEhYKDmRvY3VtZW50X2NvdW50GAQgASgDEgsKA2tleRgFIAEoCRIWCgltaW1lX3R5cGUYBiABKAlIAogBARIRCgRuYW1lGAcgASgJSAOIAQESHAoPb3JnYW5pemF0aW9uX2lkGAggASgJSASIAQESFwoPcmVmZXJlbmNlX2NvdW50GAkgASgDEjoKCnJlZmVyZW5jZXMYCiADKAsyJi50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JJbmZvUmVmZXJlbmNlEhMKC3N0b3JhZ2Vfa2V5GAsgASgJEhcKCnVwZGF0ZWRfYXQYDCABKAlIBYgBARIdChB1cGxvYWRlcl91c2VyX2lkGA0gASgJSAaIAQESHwoSdXBsb2FkZXJfZGV2aWNlX2lkGA4gASgJSAeIAQESIgoVdXBsb2FkZXJfZGV2aWNlX2xhYmVsGA8gASgJSAiIAQESJQoYdXBsb2FkZXJfa2V5X2ZpbmdlcnByaW50GBAgASgJSAmIAQESHwoSdXBsb2FkZXJfc2lnbmVkX2F0GBEgASgJSAqIAQESTQoSYXR0cmlidXRpb25fZXZlbnRzGBIgAygLMjEudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iVmVyaWZpZWRBdHRyaWJ1dGlvbkV2ZW50QgoKCF9ibG9iX2lkQg0KC19jcmVhdGVkX2F0QgwKCl9taW1lX3R5cGVCBwoFX25hbWVCEgoQX29yZ2FuaXphdGlvbl9pZEINCgtfdXBkYXRlZF9hdEITChFfdXBsb2FkZXJfdXNlcl9pZEIVChNfdXBsb2FkZXJfZGV2aWNlX2lkQhgKFl91cGxvYWRlcl9kZXZpY2VfbGFiZWxCGwoZX3VwbG9hZGVyX2tleV9maW5nZXJwcmludEIVChNfdXBsb2FkZXJfc2lnbmVkX2F0IlsKFExpc3RCbG9iSW5mb1Jlc3BvbnNlEi4KBHJvd3MYASADKAsyIC50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JJbmZvUm93EhMKC3RvdGFsX2NvdW50GAIgASgDKp4BCg9CbG9iSW5mb1NvcnRLZXkSIgoeQkxPQl9JTkZPX1NPUlRfS0VZX1VOU1BFQ0lGSUVEEAASIQodQkxPQl9JTkZPX1NPUlRfS0VZX0NIQU5HRURfQVQQARIgChxCTE9CX0lORk9fU09SVF9LRVlfTUlNRV9UWVBFEAISIgoeQkxPQl9JTkZPX1NPUlRfS0VZX0JZVEVfTEVOR1RIEAMqhgEKFUJsb2JJbmZvU29ydERpcmVjdGlvbhIoCiRCTE9CX0lORk9fU09SVF9ESVJFQ1RJT05fVU5TUEVDSUZJRUQQABIgChxCTE9CX0lORk9fU09SVF9ESVJFQ1RJT05fQVNDEAESIQodQkxPQl9JTkZPX1NPUlRfRElSRUNUSU9OX0RFU0MQAiqPAQoWQmxvYkluZm9BdHRhY2htZW50S2luZBIpCiVCTE9CX0lORk9fQVRUQUNITUVOVF9LSU5EX1VOU1BFQ0lGSUVEEAASIwofQkxPQl9JTkZPX0FUVEFDSE1FTlRfS0lORF9MT0NBTBABEiUKIUJMT0JfSU5GT19BVFRBQ0hNRU5UX0tJTkRfUEVORElORxACMoYEChFFbmdpbmVCbG9iU2VydmljZRJaCglXcml0ZUJsb2ISJS50ZWFybGVhZHMuZW5naW5lLnYxLldyaXRlQmxvYlJlcXVlc3QaJi50ZWFybGVhZHMuZW5naW5lLnYxLldyaXRlQmxvYlJlc3BvbnNlElcKCFJlYWRCbG9iEiQudGVhcmxlYWRzLmVuZ2luZS52MS5SZWFkQmxvYlJlcXVlc3QaJS50ZWFybGVhZHMuZW5naW5lLnYxLlJlYWRCbG9iUmVzcG9uc2USXQoKRGVsZXRlQmxvYhImLnRlYXJsZWFkcy5lbmdpbmUudjEuRGVsZXRlQmxvYlJlcXVlc3QaJy50ZWFybGVhZHMuZW5naW5lLnYxLkRlbGV0ZUJsb2JSZXNwb25zZRJjCgxMaXN0QmxvYkluZm8SKC50ZWFybGVhZHMuZW5naW5lLnYxLkxpc3RCbG9iSW5mb1JlcXVlc3QaKS50ZWFybGVhZHMuZW5naW5lLnYxLkxpc3RCbG9iSW5mb1Jlc3BvbnNlEngKE0xpc3RCbG9iQXR0cmlidXRpb24SLy50ZWFybGVhZHMuZW5naW5lLnYxLkxpc3RCbG9iQXR0cmlidXRpb25SZXF1ZXN0GjAudGVhcmxlYWRzLmVuZ2luZS52MS5MaXN0QmxvYkF0dHJpYnV0aW9uUmVzcG9uc2ViBnByb3RvMw", [file_tearleads_core_v1_rpc]);
 
 /**
  * Optional stateless blob key override used when no session blob key is
@@ -234,6 +234,177 @@ export const ListBlobInfoRequestSchema: GenMessage<ListBlobInfoRequest> = /*@__P
   messageDesc(file_tearleads_engine_v1_blobs, 8);
 
 /**
+ * @generated from message tearleads.engine.v1.BlobVerifiedAttributionEvent
+ */
+export type BlobVerifiedAttributionEvent = Message<"tearleads.engine.v1.BlobVerifiedAttributionEvent"> & {
+  /**
+   * @generated from field: string blob_id = 1;
+   */
+  blobId: string;
+
+  /**
+   * @generated from field: string event_hash = 2;
+   */
+  eventHash: string;
+
+  /**
+   * @generated from field: string document_id = 3;
+   */
+  documentId: string;
+
+  /**
+   * @generated from field: optional string local_id = 4;
+   */
+  localId?: string | undefined;
+
+  /**
+   * @generated from field: string slot_id = 5;
+   */
+  slotId: string;
+
+  /**
+   * @generated from field: string binding_id = 6;
+   */
+  bindingId: string;
+
+  /**
+   * @generated from field: optional string previous_binding_id = 7;
+   */
+  previousBindingId?: string | undefined;
+
+  /**
+   * @generated from field: string event_type = 8;
+   */
+  eventType: string;
+
+  /**
+   * @generated from field: string binder_user_id = 9;
+   */
+  binderUserId: string;
+
+  /**
+   * @generated from field: string binder_device_id = 10;
+   */
+  binderDeviceId: string;
+
+  /**
+   * @generated from field: optional string binder_device_label = 11;
+   */
+  binderDeviceLabel?: string | undefined;
+
+  /**
+   * @generated from field: string binder_key_fingerprint = 12;
+   */
+  binderKeyFingerprint: string;
+
+  /**
+   * @generated from field: string binder_signed_at = 13;
+   */
+  binderSignedAt: string;
+
+  /**
+   * @generated from field: optional string uploader_user_id = 14;
+   */
+  uploaderUserId?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_device_id = 15;
+   */
+  uploaderDeviceId?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_device_label = 16;
+   */
+  uploaderDeviceLabel?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_key_fingerprint = 17;
+   */
+  uploaderKeyFingerprint?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_signed_at = 18;
+   */
+  uploaderSignedAt?: string | undefined;
+
+  /**
+   * @generated from field: optional string write_header_hash = 19;
+   */
+  writeHeaderHash?: string | undefined;
+
+  /**
+   * @generated from field: string document_manifest_hash = 20;
+   */
+  documentManifestHash: string;
+
+  /**
+   * @generated from field: optional string transparency_log_id = 21;
+   */
+  transparencyLogId?: string | undefined;
+
+  /**
+   * @generated from field: optional int64 transparency_tree_size = 22;
+   */
+  transparencyTreeSize?: bigint | undefined;
+
+  /**
+   * @generated from field: optional int64 transparency_leaf_index = 23;
+   */
+  transparencyLeafIndex?: bigint | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.BlobVerifiedAttributionEvent.
+ * Use `create(BlobVerifiedAttributionEventSchema)` to create a new message.
+ */
+export const BlobVerifiedAttributionEventSchema: GenMessage<BlobVerifiedAttributionEvent> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_blobs, 9);
+
+/**
+ * @generated from message tearleads.engine.v1.ListBlobAttributionRequest
+ */
+export type ListBlobAttributionRequest = Message<"tearleads.engine.v1.ListBlobAttributionRequest"> & {
+  /**
+   * @generated from field: optional string blob_id = 1;
+   */
+  blobId?: string | undefined;
+
+  /**
+   * @generated from field: optional string document_id = 2;
+   */
+  documentId?: string | undefined;
+
+  /**
+   * @generated from field: optional string local_id = 3;
+   */
+  localId?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.ListBlobAttributionRequest.
+ * Use `create(ListBlobAttributionRequestSchema)` to create a new message.
+ */
+export const ListBlobAttributionRequestSchema: GenMessage<ListBlobAttributionRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_blobs, 10);
+
+/**
+ * @generated from message tearleads.engine.v1.ListBlobAttributionResponse
+ */
+export type ListBlobAttributionResponse = Message<"tearleads.engine.v1.ListBlobAttributionResponse"> & {
+  /**
+   * @generated from field: repeated tearleads.engine.v1.BlobVerifiedAttributionEvent events = 1;
+   */
+  events: BlobVerifiedAttributionEvent[];
+};
+
+/**
+ * Describes the message tearleads.engine.v1.ListBlobAttributionResponse.
+ * Use `create(ListBlobAttributionResponseSchema)` to create a new message.
+ */
+export const ListBlobAttributionResponseSchema: GenMessage<ListBlobAttributionResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_blobs, 11);
+
+/**
  * @generated from message tearleads.engine.v1.BlobInfoReference
  */
 export type BlobInfoReference = Message<"tearleads.engine.v1.BlobInfoReference"> & {
@@ -311,6 +482,66 @@ export type BlobInfoReference = Message<"tearleads.engine.v1.BlobInfoReference">
    * @generated from field: optional string updated_at = 15;
    */
   updatedAt?: string | undefined;
+
+  /**
+   * @generated from field: optional string binding_id = 16;
+   */
+  bindingId?: string | undefined;
+
+  /**
+   * @generated from field: optional string previous_binding_id = 17;
+   */
+  previousBindingId?: string | undefined;
+
+  /**
+   * @generated from field: optional string binder_user_id = 18;
+   */
+  binderUserId?: string | undefined;
+
+  /**
+   * @generated from field: optional string binder_device_id = 19;
+   */
+  binderDeviceId?: string | undefined;
+
+  /**
+   * @generated from field: optional string binder_device_label = 20;
+   */
+  binderDeviceLabel?: string | undefined;
+
+  /**
+   * @generated from field: optional string binder_key_fingerprint = 21;
+   */
+  binderKeyFingerprint?: string | undefined;
+
+  /**
+   * @generated from field: optional string binder_signed_at = 22;
+   */
+  binderSignedAt?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_user_id = 23;
+   */
+  uploaderUserId?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_device_id = 24;
+   */
+  uploaderDeviceId?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_device_label = 25;
+   */
+  uploaderDeviceLabel?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_key_fingerprint = 26;
+   */
+  uploaderKeyFingerprint?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_signed_at = 27;
+   */
+  uploaderSignedAt?: string | undefined;
 };
 
 /**
@@ -318,7 +549,7 @@ export type BlobInfoReference = Message<"tearleads.engine.v1.BlobInfoReference">
  * Use `create(BlobInfoReferenceSchema)` to create a new message.
  */
 export const BlobInfoReferenceSchema: GenMessage<BlobInfoReference> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_blobs, 9);
+  messageDesc(file_tearleads_engine_v1_blobs, 12);
 
 /**
  * @generated from message tearleads.engine.v1.BlobInfoRow
@@ -383,6 +614,36 @@ export type BlobInfoRow = Message<"tearleads.engine.v1.BlobInfoRow"> & {
    * @generated from field: optional string updated_at = 12;
    */
   updatedAt?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_user_id = 13;
+   */
+  uploaderUserId?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_device_id = 14;
+   */
+  uploaderDeviceId?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_device_label = 15;
+   */
+  uploaderDeviceLabel?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_key_fingerprint = 16;
+   */
+  uploaderKeyFingerprint?: string | undefined;
+
+  /**
+   * @generated from field: optional string uploader_signed_at = 17;
+   */
+  uploaderSignedAt?: string | undefined;
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.BlobVerifiedAttributionEvent attribution_events = 18;
+   */
+  attributionEvents: BlobVerifiedAttributionEvent[];
 };
 
 /**
@@ -390,7 +651,7 @@ export type BlobInfoRow = Message<"tearleads.engine.v1.BlobInfoRow"> & {
  * Use `create(BlobInfoRowSchema)` to create a new message.
  */
 export const BlobInfoRowSchema: GenMessage<BlobInfoRow> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_blobs, 10);
+  messageDesc(file_tearleads_engine_v1_blobs, 13);
 
 /**
  * @generated from message tearleads.engine.v1.ListBlobInfoResponse
@@ -412,7 +673,7 @@ export type ListBlobInfoResponse = Message<"tearleads.engine.v1.ListBlobInfoResp
  * Use `create(ListBlobInfoResponseSchema)` to create a new message.
  */
 export const ListBlobInfoResponseSchema: GenMessage<ListBlobInfoResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_blobs, 11);
+  messageDesc(file_tearleads_engine_v1_blobs, 14);
 
 /**
  * @generated from enum tearleads.engine.v1.BlobInfoSortKey
@@ -534,6 +795,14 @@ export const EngineBlobService: GenService<{
     methodKind: "unary";
     input: typeof ListBlobInfoRequestSchema;
     output: typeof ListBlobInfoResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.engine.v1.EngineBlobService.ListBlobAttribution
+   */
+  listBlobAttribution: {
+    methodKind: "unary";
+    input: typeof ListBlobAttributionRequestSchema;
+    output: typeof ListBlobAttributionResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_engine_v1_blobs, 0);

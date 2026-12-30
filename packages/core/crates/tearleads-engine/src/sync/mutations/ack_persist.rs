@@ -6,6 +6,9 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
 };
+use tearleads_client::repos::container_attribution::{
+    VerifiedAccessObjectKind, record_container_verified_attribution,
+};
 use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
 use tearleads_client::repos::listed_places::{SignedDirectAccess, record_signed_access_level};
 use tearleads_client::repos::local_sync_notices::forget_folder_left_out;
@@ -26,6 +29,9 @@ use crate::sync::crawl::signed_places::encode_readers_json;
 use crate::sync::proj::projections_citations::{
     compute_access_manifest_bundle_digest, compute_container_kek_level_digest,
     to_served_access_manifest_bundle,
+};
+use crate::sync::provenance::access_records::{
+    extract_access_event_from_bundle, extract_access_event_from_plan_head,
 };
 
 /// Atomically persists a batch of verified container mutation acknowledgements
@@ -102,6 +108,9 @@ pub fn persist_acknowledged_container_mutations_atomically<S: StoragePort + ?Siz
                 plan.parent_id.as_deref(),
                 &encode_readers_json(&plan.state),
             )?;
+            if let Some(rec) = extract_access_event_from_plan_head(plan) {
+                record_container_verified_attribution(tx, &[rec])?;
+            }
         }
         write_verified_manifest_bundles(tx, &prepared_bundles, now_iso)?;
         Ok(())
@@ -206,6 +215,16 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
             &container_plan.effective_access_level,
             SignedDirectAccess::Unknown,
         )?;
+        let mut attr_records = Vec::with_capacity(2);
+        if let Some(rec) = extract_access_event_from_plan_head(container_plan) {
+            attr_records.push(rec);
+        }
+        if let Some(rec) =
+            extract_access_event_from_bundle(metadata_bundle, VerifiedAccessObjectKind::Document)
+        {
+            attr_records.push(rec);
+        }
+        record_container_verified_attribution(tx, &attr_records)?;
         write_verified_manifest_bundles(tx, &bundles, now_iso)?;
         Ok(())
     })?;
@@ -255,6 +274,9 @@ pub fn persist_acknowledged_container_recite_atomically<S: StoragePort + ?Sized>
             },
         )?;
         write_verified_manifest_bundles(tx, &[bundle_row], now_iso)?;
+        if let Some(rec) = extract_access_event_from_plan_head(plan) {
+            record_container_verified_attribution(tx, &[rec])?;
+        }
         save_signed_place(
             tx,
             &plan.container_id,

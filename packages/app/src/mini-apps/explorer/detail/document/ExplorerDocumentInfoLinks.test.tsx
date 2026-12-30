@@ -328,3 +328,76 @@ test("detach linked container dialog focuses Cancel, traps Tab, guards Escape wh
     cleanupOpener();
   }
 });
+
+test("links tab displays verified link history with folder names, signer labels, and device labels", async () => {
+  const infoWithHistory: DocumentInfo = {
+    ...linksDocumentInfo,
+    attribution: {
+      blameRanges: null,
+      characterBlame: null,
+      contributors: [],
+      fieldBlame: null,
+      linkEvents: [
+        {
+          detailJson: '{"containerId":"archive-container"}',
+          epoch: 2,
+          eventHash: "link-ev-1",
+          eventId: "ev-id-1",
+          eventType: "document.link",
+          manifestHash: "dmh-2",
+          objectId: "document-1",
+          objectKind: "document",
+          organizationId: "org-1",
+          previousManifestHash: "dmh-1",
+          signedAt: "2026-06-21T12:00:00.000Z",
+          signerDeviceId: "dev-alice",
+          signerDeviceLabel: "Alice Studio",
+          signerKeyFingerprint: "fp-alice",
+          signerUserId: "user-alice",
+          transparencyLeafIndex: null,
+          transparencyLogId: null,
+          transparencyTreeSize: null,
+        },
+        {
+          detailJson: "{}",
+          epoch: 0,
+          eventHash: "purge-ev-1",
+          eventId: "ev-id-2",
+          eventType: "document.purge",
+          manifestHash: null,
+          objectId: "document-1",
+          objectKind: "document",
+          organizationId: "org-1",
+          previousManifestHash: "dmh-2",
+          signedAt: "2026-06-22T12:00:00.000Z",
+          signerDeviceId: "dev-alice",
+          signerDeviceLabel: "Alice Studio",
+          signerKeyFingerprint: "fp-alice",
+          signerUserId: "user-alice",
+          transparencyLeafIndex: null,
+          transparencyLogId: null,
+          transparencyTreeSize: null,
+        },
+      ],
+      spans: [],
+    },
+  };
+  const view = await renderLinksTab({
+    attributionUserLabelResolver: (userId) =>
+      userId === "user-alice" ? "Alice" : null,
+    loadDocumentInfo: async () => infoWithHistory,
+  });
+
+  expect(view.container.querySelector("table")).toBeNull();
+  expect(
+    view.getByRole("heading", {
+      name: EXPLORER_LABELS.documentInfoLinkHistoryHeading,
+    }),
+  ).toBeTruthy();
+  expect(view.getByText("document.link")).toBeTruthy();
+  expect(
+    view.getByText(/Archive · Alice · Alice Studio \(dev-alice\) · epoch 2/u),
+  ).toBeTruthy();
+  expect(view.getByText("document.purge")).toBeTruthy();
+  expect(view.queryByText(/epoch 0/u)).toBeNull();
+});

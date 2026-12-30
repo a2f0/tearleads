@@ -235,7 +235,7 @@ pub(crate) fn refresh_owner_collaborative_docs<
         owner_rng,
         &pairs,
         DocumentBatchSyncOptions {
-            include_blobs: false,
+            attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
             ignore_missing: true,
             pull_only: true,
         },

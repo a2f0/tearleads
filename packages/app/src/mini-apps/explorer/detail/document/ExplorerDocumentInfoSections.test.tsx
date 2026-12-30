@@ -333,3 +333,96 @@ test("a document says how many updates have reused this device's peer", () => {
     unmount();
   }
 });
+
+test("attachment detail and history show verified uploader, binder, device label, and detach provenance", () => {
+  const resolveUser = (userId: string | null | undefined) =>
+    userId === "user-alice" ? "Alice" : userId === "user-bob" ? "Bob" : null;
+  const info = createDocumentInfo({
+    attachments: [
+      createLocalAttachment({
+        binderDeviceId: "dev-bob",
+        binderDeviceLabel: "Bob Laptop",
+        binderKeyFingerprint: "fp-bob",
+        binderSignedAt: "2026-06-20T10:02:00.000Z",
+        binderUserId: "user-bob",
+        bindingId: "binding-2",
+        blobId: "blob-1",
+        name: "photo.png",
+        previousBindingId: "binding-1",
+        uploaderDeviceId: "dev-alice",
+        uploaderDeviceLabel: "Alice Phone",
+        uploaderKeyFingerprint: "fp-alice",
+        uploaderSignedAt: "2026-06-20T10:01:00.000Z",
+        uploaderUserId: "user-alice",
+      }),
+    ],
+    attribution: {
+      attachmentEvents: [
+        {
+          binderDeviceId: "dev-bob",
+          binderDeviceLabel: "Bob Laptop",
+          binderKeyFingerprint: "fp-bob",
+          binderSignedAt: "2026-06-20T10:02:00.000Z",
+          binderUserId: "user-bob",
+          bindingId: "binding-2",
+          blobId: "blob-1",
+          documentId: "doc-1",
+          documentManifestHash: "dmh-1",
+          eventHash: "aev-bind",
+          eventType: "attachment.bind",
+          localId: "local-document-1",
+          previousBindingId: "binding-1",
+          slotId: "slot-1",
+          transparencyLeafIndex: null,
+          transparencyLogId: null,
+          transparencyTreeSize: null,
+          uploaderDeviceId: "dev-alice",
+          uploaderDeviceLabel: "Alice Phone",
+          uploaderKeyFingerprint: "fp-alice",
+          uploaderSignedAt: "2026-06-20T10:01:00.000Z",
+          uploaderUserId: "user-alice",
+          writeHeaderHash: "wh-1",
+        },
+      ],
+      blameRanges: null,
+      characterBlame: null,
+      contributors: [],
+      fieldBlame: null,
+      spans: [],
+    },
+    remoteInfo: null,
+  });
+
+  const view = renderInfoPage(
+    createElement(ExplorerDocumentInfoAttachmentsSection, {
+      attributionUserLabelResolver: resolveUser,
+      documentInfo: info,
+      openBlobBrowserRoute: () => undefined,
+    }),
+  );
+
+  expect(
+    view.getByRole("heading", {
+      name: EXPLORER_LABELS.documentInfoAttachmentHistoryHeading,
+    }),
+  ).toBeTruthy();
+  expect(view.getByText(/Bound by Bob · Bob Laptop/u)).toBeTruthy();
+  expect(view.getByText(/Uploaded by Alice · Alice Phone/u)).toBeTruthy();
+
+  fireEvent.click(view.getByRole("button", { name: "photo.png" }));
+  const detail = view.getByRole("region", {
+    name: EXPLORER_LABELS.infoRowDetailAttachmentTitle,
+  });
+  const rows = readKeyValueRows(detail);
+  expect(rows[EXPLORER_LABELS.infoRowDetailUploadedByRow]).toBe("Alice");
+  expect(rows[EXPLORER_LABELS.infoRowDetailUploadedDeviceRow]).toBe(
+    "Alice Phone (dev-alice)",
+  );
+  expect(rows[EXPLORER_LABELS.infoRowDetailBoundByRow]).toBe("Bob");
+  expect(rows[EXPLORER_LABELS.infoRowDetailBoundDeviceRow]).toBe(
+    "Bob Laptop (dev-bob)",
+  );
+  expect(rows[EXPLORER_LABELS.infoRowDetailReplacesBindingRow]).toBe(
+    "binding-1",
+  );
+});

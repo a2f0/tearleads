@@ -31,6 +31,7 @@ use crate::sync::steps::attach::step_attach::{
     AttachmentSyncStepMachine, HydratedAttachmentDownload,
 };
 use crate::sync::steps::doc::step_doc::DocumentSyncStepMachine;
+use crate::sync::steps::doc::step_doc_verify::VerifyDocumentHistoryStepMachine;
 use crate::sync::steps::step_http::{
     run_step_machine_blocking, run_step_machine_blocking_with_blobs,
 };
@@ -46,6 +47,19 @@ pub enum DocumentSyncPassOutcome {
     TerminallyPurged,
     /// A contradicted deletion record was checked instead of syncing live content.
     DeletionChecked(DeletionCheckOutcome),
+}
+
+/// Parameters for [`DefaultSyncLaneExecutor::verify_document_history`].
+#[derive(Debug, Clone, Copy)]
+pub struct VerifyDocumentHistoryParams<'a> {
+    /// Local document app kind (e.g. `"documents"`).
+    pub app_kind: &'a str,
+    /// Local document identifier.
+    pub local_id: &'a str,
+    /// Remote server document identifier.
+    pub document_id: &'a str,
+    /// Current UTC ISO-8601 timestamp.
+    pub now_iso: &'a str,
 }
 
 /// Optional prefetch and mode settings for
@@ -420,5 +434,44 @@ impl DefaultSyncLaneExecutor {
             |deps, incoming| machine.step(deps, incoming),
         )?;
         Ok(machine.take_completed_downloads())
+    }
+
+    /// Streams and verifies a document's complete signed update history from
+    /// `localVersionVector: null` via [`VerifyDocumentHistoryStepMachine`],
+    /// backfilling `document_verified_attribution` when verified cleanly.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on HTTP, protocol, cryptographic, or SQLite failure.
+    pub fn verify_document_history<S, H, C, K, R>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        params: VerifyDocumentHistoryParams<'_>,
+    ) -> Result<Value, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        let mut machine = VerifyDocumentHistoryStepMachine::new(
+            params.app_kind,
+            params.local_id,
+            params.document_id,
+        );
+        run_step_machine_blocking(
+            self,
+            storage,
+            client,
+            crypto,
+            rng,
+            held_citations,
+            params.now_iso,
+            |deps, incoming| machine.step(deps, incoming),
+        )
     }
 }

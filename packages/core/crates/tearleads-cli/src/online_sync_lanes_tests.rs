@@ -386,7 +386,7 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
                 &mut rng,
                 &targets,
                 DocumentBatchSyncOptions {
-                    include_blobs: true,
+                    attachments: crate::online_sync_lanes::BatchAttachmentMode::DownloadBlobs,
                     ignore_missing: false,
                     pull_only: true,
                 },
@@ -414,7 +414,7 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
                 &mut rng,
                 &targets,
                 DocumentBatchSyncOptions {
-                    include_blobs: true,
+                    attachments: crate::online_sync_lanes::BatchAttachmentMode::DownloadBlobs,
                     ignore_missing: false,
                     pull_only: true,
                 },
@@ -450,7 +450,7 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
             &mut rng,
             &targets,
             DocumentBatchSyncOptions {
-                include_blobs: false,
+                attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
                 ignore_missing: true,
                 pull_only: true,
             },
@@ -469,7 +469,7 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
             &mut rng,
             &targets,
             DocumentBatchSyncOptions {
-                include_blobs: false,
+                attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
                 ignore_missing: false,
                 pull_only: true,
             },

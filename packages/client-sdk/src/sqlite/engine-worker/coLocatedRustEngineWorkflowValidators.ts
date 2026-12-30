@@ -21,6 +21,8 @@ export const WORKFLOW_ENGINE_METHODS = new Set<string>([
   "listDownloadHistory",
   "clearDownloadHistory",
   "listBlobInfo",
+  "listBlobAttribution",
+  "listContainerAttribution",
   "listDocumentAttribution",
   "inspectDocumentBlame",
   "inspectFieldHistory",
@@ -327,6 +329,35 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
         validSort &&
         isOptNonNegInt(prop(input, "limit")) &&
         isOptNonNegInt(prop(input, "offset"))
+      );
+    },
+  ],
+  [
+    "listBlobAttribution",
+    (obj) => {
+      const params = prop(obj, "params");
+      if (!isPlainRecord(params)) return false;
+      const blobId = prop(params, "blobId");
+      const documentId = prop(params, "documentId");
+      const localId = prop(params, "localId");
+      const hasTarget =
+        isNonEmptyString(blobId) ||
+        isNonEmptyString(documentId) ||
+        isNonEmptyString(localId);
+      return (
+        hasTarget &&
+        isOptStr(blobId) &&
+        isOptStr(documentId) &&
+        isOptStr(localId)
+      );
+    },
+  ],
+  [
+    "listContainerAttribution",
+    (obj) => {
+      const params = prop(obj, "params");
+      return (
+        isPlainRecord(params) && isNonEmptyString(prop(params, "containerId"))
       );
     },
   ],

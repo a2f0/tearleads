@@ -1,7 +1,9 @@
 import type {
+  EngineBlobVerifiedAttributionEvent,
   EngineDocumentAttributionAuthorityKind,
   EngineDocumentVerifiedAttributionSpan,
   EnginePeerWriterAttribution,
+  EngineVerifiedAccessEventAttribution,
 } from "@tearleads/core/engine-wasm";
 import type { StoredDocumentKind } from "../../../data/documents/documentKindTypes";
 import type { DocumentListAvatar } from "../../../data/documents/documentSummary";
@@ -59,6 +61,10 @@ export interface DocumentRowBlame {
  * SQLite `document_verified_attribution` plus any unsynced own-peer edits.
  */
 export interface DocumentInfoAttributionDetails {
+  /** Verified attachment bind/detach events for this document. */
+  attachmentEvents?:
+    | ReadonlyArray<EngineBlobVerifiedAttributionEvent>
+    | undefined;
   /**
    * Contiguous per-writer runs of the current prose, or `null` when blame
    * could not be computed (no local snapshot or unreadable).
@@ -72,6 +78,8 @@ export interface DocumentInfoAttributionDetails {
   contributors: DocumentContributor[];
   /** Per-field blame for structured documents, or `null` when unavailable. */
   fieldBlame: DocumentFieldBlame[] | null;
+  /** Verified document link/unlink/purge access events for this document. */
+  linkEvents?: ReadonlyArray<EngineVerifiedAccessEventAttribution> | undefined;
   /** Per-row and per-cell verified blame for row-based documents, or `null`. */
   rowBlame?: DocumentRowBlame[] | null | undefined;
   /** Earliest-accepted verified write-header spans and local uncommitted spans. */
@@ -106,21 +114,42 @@ export interface DocumentInfoLocalDetails {
 
 export interface DocumentInfoAttachment {
   attachmentKind: "local" | "pending";
+  binderDeviceId?: string | null | undefined;
+  binderDeviceLabel?: string | null | undefined;
+  binderKeyFingerprint?: string | null | undefined;
+  binderSignedAt?: string | null | undefined;
+  binderUserId?: string | null | undefined;
+  bindingId?: string | null | undefined;
   blobId: string | null;
   byteLength: number;
   createdAt: string | null;
   localId: string;
   mimeType: string | null;
   name: string | null;
+  previousBindingId?: string | null | undefined;
   slotId: string;
   storageKey: string;
   updatedAt: string | null;
+  uploaderDeviceId?: string | null | undefined;
+  uploaderDeviceLabel?: string | null | undefined;
+  uploaderKeyFingerprint?: string | null | undefined;
+  uploaderSignedAt?: string | null | undefined;
+  uploaderUserId?: string | null | undefined;
 }
 
 export interface DocumentInfoRemoteAttachmentBinding {
+  binderDeviceId?: string | null | undefined;
+  binderKeyFingerprint?: string | null | undefined;
+  binderSignedAt?: string | null | undefined;
+  binderUserId?: string | null | undefined;
   bindingId: string;
   blobId: string;
+  previousBindingId?: string | null | undefined;
   slotId: string;
+  uploaderDeviceId?: string | null | undefined;
+  uploaderKeyFingerprint?: string | null | undefined;
+  uploaderSignedAt?: string | null | undefined;
+  uploaderUserId?: string | null | undefined;
 }
 
 export interface DocumentInfoAuthorizingContainerPath {

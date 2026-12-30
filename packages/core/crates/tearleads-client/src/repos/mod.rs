@@ -8,6 +8,9 @@
 
 /// Pending attachment upload and local blob projection repositories.
 pub mod attachments;
+/// Verified attachment binding, detachment, and blob upload provenance ledger.
+#[path = "provenance/blob_attribution.rs"]
+pub mod blob_attribution;
 /// Device-local thumbnail outcomes for local blobs.
 pub mod blob_thumbnails;
 /// Calendar index ledger and external-content FTS5 item repositories.
@@ -18,6 +21,9 @@ pub mod checkpoints;
 /// Local container and document effective-access derivation and propagation.
 pub mod container_access;
 mod container_access_docs;
+/// Verified container and document link-set/purge access-event provenance ledger.
+#[path = "provenance/container_attribution.rs"]
+pub mod container_attribution;
 /// Container hierarchy invariants (cycle freedom, org scope, and depth limits).
 pub mod container_hierarchy;
 /// Which organization this device has an object in, also once a folder's row is gone.

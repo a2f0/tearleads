@@ -3,6 +3,10 @@ import type {
   BlobInfoDocumentReference,
 } from "@tearleads/client-sdk";
 
+type BlobVerifiedAttributionEvent = NonNullable<
+  BlobInfo["attributionEvents"]
+>[number];
+
 export interface BlobInfoListState {
   error: string | null;
   isLoading: boolean;
@@ -61,11 +65,40 @@ type FieldComparators<T> = {
   readonly [K in keyof T]: (left: T, right: T) => boolean;
 };
 
+function areBlobAttributionEventsEqual(
+  left: ReadonlyArray<BlobVerifiedAttributionEvent> | undefined,
+  right: ReadonlyArray<BlobVerifiedAttributionEvent> | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  return left.every((ev, index) => {
+    const other = right[index];
+    return (
+      other !== undefined &&
+      ev.eventHash === other.eventHash &&
+      ev.bindingId === other.bindingId &&
+      ev.eventType === other.eventType &&
+      ev.binderDeviceLabel === other.binderDeviceLabel &&
+      ev.uploaderUserId === other.uploaderUserId &&
+      ev.uploaderDeviceLabel === other.uploaderDeviceLabel &&
+      ev.writeHeaderHash === other.writeHeaderHash
+    );
+  });
+}
+
 // Exhaustive comparator maps: adding a field to BlobInfo or
 // BlobInfoDocumentReference without updating these breaks typecheck instead of
 // silently reusing stale rows.
 const BLOB_INFO_REFERENCE_COMPARATORS = Object.values({
   attachmentKind: (left, right) => left.attachmentKind === right.attachmentKind,
+  binderDeviceId: (left, right) => left.binderDeviceId === right.binderDeviceId,
+  binderDeviceLabel: (left, right) =>
+    left.binderDeviceLabel === right.binderDeviceLabel,
+  binderKeyFingerprint: (left, right) =>
+    left.binderKeyFingerprint === right.binderKeyFingerprint,
+  binderSignedAt: (left, right) => left.binderSignedAt === right.binderSignedAt,
+  binderUserId: (left, right) => left.binderUserId === right.binderUserId,
+  bindingId: (left, right) => left.bindingId === right.bindingId,
   blobId: (left, right) => left.blobId === right.blobId,
   byteLength: (left, right) => left.byteLength === right.byteLength,
   containerId: (left, right) => left.containerId === right.containerId,
@@ -77,9 +110,20 @@ const BLOB_INFO_REFERENCE_COMPARATORS = Object.values({
   localId: (left, right) => left.localId === right.localId,
   mimeType: (left, right) => left.mimeType === right.mimeType,
   name: (left, right) => left.name === right.name,
+  previousBindingId: (left, right) =>
+    left.previousBindingId === right.previousBindingId,
   slotId: (left, right) => left.slotId === right.slotId,
   storageKey: (left, right) => left.storageKey === right.storageKey,
   updatedAt: (left, right) => left.updatedAt === right.updatedAt,
+  uploaderDeviceId: (left, right) =>
+    left.uploaderDeviceId === right.uploaderDeviceId,
+  uploaderDeviceLabel: (left, right) =>
+    left.uploaderDeviceLabel === right.uploaderDeviceLabel,
+  uploaderKeyFingerprint: (left, right) =>
+    left.uploaderKeyFingerprint === right.uploaderKeyFingerprint,
+  uploaderSignedAt: (left, right) =>
+    left.uploaderSignedAt === right.uploaderSignedAt,
+  uploaderUserId: (left, right) => left.uploaderUserId === right.uploaderUserId,
 } satisfies FieldComparators<BlobInfoDocumentReference>);
 
 function areBlobInfoReferencesEqual(
@@ -100,6 +144,11 @@ function areBlobInfoReferencesEqual(
 }
 
 const BLOB_INFO_COMPARATORS = Object.values({
+  attributionEvents: (left, right) =>
+    areBlobAttributionEventsEqual(
+      left.attributionEvents,
+      right.attributionEvents,
+    ),
   blobId: (left, right) => left.blobId === right.blobId,
   byteLength: (left, right) => left.byteLength === right.byteLength,
   createdAt: (left, right) => left.createdAt === right.createdAt,
@@ -113,6 +162,15 @@ const BLOB_INFO_COMPARATORS = Object.values({
     areBlobInfoReferencesEqual(left.references, right.references),
   storageKey: (left, right) => left.storageKey === right.storageKey,
   updatedAt: (left, right) => left.updatedAt === right.updatedAt,
+  uploaderDeviceId: (left, right) =>
+    left.uploaderDeviceId === right.uploaderDeviceId,
+  uploaderDeviceLabel: (left, right) =>
+    left.uploaderDeviceLabel === right.uploaderDeviceLabel,
+  uploaderKeyFingerprint: (left, right) =>
+    left.uploaderKeyFingerprint === right.uploaderKeyFingerprint,
+  uploaderSignedAt: (left, right) =>
+    left.uploaderSignedAt === right.uploaderSignedAt,
+  uploaderUserId: (left, right) => left.uploaderUserId === right.uploaderUserId,
 } satisfies FieldComparators<BlobInfo>);
 
 function areBlobInfoEqual(left: BlobInfo, right: BlobInfo): boolean {

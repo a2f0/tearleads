@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { DeleteBlobResponse, ListBlobInfoResponse, ReadBlobResponse, WriteBlobResponse } from "./blobs_pb";
-import { DeleteBlobRequestSchema, DeleteBlobResponseSchema, ListBlobInfoRequestSchema, ListBlobInfoResponseSchema, ReadBlobRequestSchema, ReadBlobResponseSchema, WriteBlobRequestSchema, WriteBlobResponseSchema } from "./blobs_pb";
+import type { DeleteBlobResponse, ListBlobAttributionResponse, ListBlobInfoResponse, ReadBlobResponse, WriteBlobResponse } from "./blobs_pb";
+import { DeleteBlobRequestSchema, DeleteBlobResponseSchema, ListBlobAttributionRequestSchema, ListBlobAttributionResponseSchema, ListBlobInfoRequestSchema, ListBlobInfoResponseSchema, ReadBlobRequestSchema, ReadBlobResponseSchema, WriteBlobRequestSchema, WriteBlobResponseSchema } from "./blobs_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -18,6 +18,7 @@ export interface EngineBlobServiceClient {
   readonly readBlob: (request?: MessageInitShape<typeof ReadBlobRequestSchema>) => ReadBlobResponse;
   readonly deleteBlob: (request?: MessageInitShape<typeof DeleteBlobRequestSchema>) => DeleteBlobResponse;
   readonly listBlobInfo: (request?: MessageInitShape<typeof ListBlobInfoRequestSchema>) => ListBlobInfoResponse;
+  readonly listBlobAttribution: (request?: MessageInitShape<typeof ListBlobAttributionRequestSchema>) => ListBlobAttributionResponse;
 }
 
 export function createEngineBlobServiceClient(transport: CoreWasmTransport): EngineBlobServiceClient {
@@ -40,6 +41,12 @@ export function createEngineBlobServiceClient(transport: CoreWasmTransport): Eng
     listBlobInfo(request) {
       return callCoreRpc(transport, "tearleads.engine.v1.EngineBlobService/ListBlobInfo", ListBlobInfoRequestSchema, ListBlobInfoResponseSchema, request);
     },
+    listBlobAttribution(request) {
+      assertWellFormedString("blob id", request?.blobId);
+      assertWellFormedString("document id", request?.documentId);
+      assertWellFormedString("local id", request?.localId);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineBlobService/ListBlobAttribution", ListBlobAttributionRequestSchema, ListBlobAttributionResponseSchema, request);
+    },
   };
 }
 
@@ -53,6 +60,7 @@ export interface AsyncEngineBlobServiceClient {
   readonly readBlob: (request?: MessageInitShape<typeof ReadBlobRequestSchema>) => Promise<ReadBlobResponse>;
   readonly deleteBlob: (request?: MessageInitShape<typeof DeleteBlobRequestSchema>) => Promise<DeleteBlobResponse>;
   readonly listBlobInfo: (request?: MessageInitShape<typeof ListBlobInfoRequestSchema>) => Promise<ListBlobInfoResponse>;
+  readonly listBlobAttribution: (request?: MessageInitShape<typeof ListBlobAttributionRequestSchema>) => Promise<ListBlobAttributionResponse>;
 }
 
 export function createAsyncEngineBlobServiceClient(transport: CoreAsyncTransport): AsyncEngineBlobServiceClient {
@@ -74,6 +82,12 @@ export function createAsyncEngineBlobServiceClient(transport: CoreAsyncTransport
     },
     listBlobInfo(request) {
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBlobService/ListBlobInfo", ListBlobInfoRequestSchema, ListBlobInfoResponseSchema, request);
+    },
+    async listBlobAttribution(request) {
+      assertWellFormedString("blob id", request?.blobId);
+      assertWellFormedString("document id", request?.documentId);
+      assertWellFormedString("local id", request?.localId);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBlobService/ListBlobAttribution", ListBlobAttributionRequestSchema, ListBlobAttributionResponseSchema, request);
     },
   };
 }

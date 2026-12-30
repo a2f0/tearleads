@@ -7,13 +7,22 @@ import {
   MiniAppCompactTableCell,
   type MiniAppCompactTableField,
   MiniAppCompactTableHeader,
+  MiniAppKeyValueList,
+  MiniAppKeyValueRow,
   MiniAppTableActionButton,
   MiniAppTableCell,
   type MiniAppTableColumn,
   MiniAppTableRow,
   MiniAppTableText,
 } from "../../../../components/mini-app/MiniAppTable";
+import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
+import {
+  type ExplorerAttributionUserLabelResolver,
+  formatExplorerAttachmentEventAction,
+  formatExplorerVerifiedActor,
+} from "../attributionDisplay";
+import { compactId } from "../compactId";
 import {
   ExplorerInfoRowDetailButton,
   type ExplorerInfoRowDetailOpeners,
@@ -208,11 +217,86 @@ function isNeverUploaded(local: DocumentInfo["local"]): boolean {
   return local.updatedAt !== null && local.documentId === null;
 }
 
+function DocumentAttachmentHistorySection(params: {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
+  events: NonNullable<
+    NonNullable<DocumentInfo["attribution"]>["attachmentEvents"]
+  >;
+}) {
+  if (params.events.length === 0) return null;
+  return (
+    <MiniAppInfoSection
+      heading={EXPLORER_LABELS.documentInfoAttachmentHistoryHeading}
+    >
+      <MiniAppStatus>
+        {EXPLORER_LABELS.documentInfoAttachmentHistoryHint}
+      </MiniAppStatus>
+      <MiniAppKeyValueList>
+        {params.events.map((event) => {
+          const action = formatExplorerAttachmentEventAction(event, {
+            bound: EXPLORER_LABELS.blobBrowserProvenanceActionBound,
+            detached: EXPLORER_LABELS.blobBrowserProvenanceActionDetached,
+            replaced: EXPLORER_LABELS.blobBrowserProvenanceActionReplaced,
+          });
+          const binder = formatExplorerVerifiedActor(
+            {
+              deviceId: event.binderDeviceId,
+              deviceLabel: event.binderDeviceLabel,
+              keyFingerprint: event.binderKeyFingerprint,
+              userId: event.binderUserId,
+            },
+            params.attributionUserLabelResolver,
+          );
+          const uploader = event.uploaderUserId
+            ? formatExplorerVerifiedActor(
+                {
+                  deviceId: event.uploaderDeviceId,
+                  deviceLabel: event.uploaderDeviceLabel,
+                  keyFingerprint: event.uploaderKeyFingerprint,
+                  userId: event.uploaderUserId,
+                },
+                params.attributionUserLabelResolver,
+              )
+            : null;
+          const summaryParts = [
+            compactId(event.blobId),
+            binder.label
+              ? `${EXPLORER_LABELS.blobBrowserProvenanceBoundByPrefix} ${binder.label}`
+              : null,
+            uploader?.label
+              ? `${EXPLORER_LABELS.blobBrowserProvenanceUploadedByPrefix} ${uploader.label}`
+              : null,
+            formatMiniAppDateTime(event.binderSignedAt, { emptyFallback: "" }),
+          ].filter((part): part is string => Boolean(part));
+          return (
+            <MiniAppKeyValueRow
+              key={event.eventHash}
+              label={`${action} · ${compactId(event.slotId)}`}
+              title={
+                [binder.title, uploader?.title, event.binderSignedAt]
+                  .filter(Boolean)
+                  .join(" | ") || undefined
+              }
+            >
+              {summaryParts.join(" · ")}
+            </MiniAppKeyValueRow>
+          );
+        })}
+      </MiniAppKeyValueList>
+    </MiniAppInfoSection>
+  );
+}
+
 export function ExplorerDocumentInfoAttachmentsSection(params: {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
   documentInfo: DocumentInfo;
   openBlobBrowserRoute: OpenBlobBrowserRoute;
 }) {
-  const { attachments, local, remoteInfo } = params.documentInfo;
+  const { attachments, attribution, local, remoteInfo } = params.documentInfo;
   const remoteBindings = remoteInfo?.activeAttachmentBindings ?? [];
   const { localRows, remoteRows } = getExplorerDocumentInfoAttachmentRows({
     attachments,
@@ -220,10 +304,18 @@ export function ExplorerDocumentInfoAttachmentsSection(params: {
   });
   const rows = [
     ...localRows.map((row) =>
-      getLocalAttachmentDisplayRow(row, params.openBlobBrowserRoute),
+      getLocalAttachmentDisplayRow(
+        row,
+        params.openBlobBrowserRoute,
+        params.attributionUserLabelResolver,
+      ),
     ),
     ...remoteRows.map((row) =>
-      getRemoteAttachmentDisplayRow(row, params.openBlobBrowserRoute),
+      getRemoteAttachmentDisplayRow(
+        row,
+        params.openBlobBrowserRoute,
+        params.attributionUserLabelResolver,
+      ),
     ),
   ];
   const { getRowDetailOpeners, openRow, openRowStatus } =
@@ -239,20 +331,26 @@ export function ExplorerDocumentInfoAttachmentsSection(params: {
   }
 
   return (
-    <MiniAppInfoSection
-      heading={EXPLORER_LABELS.documentInfoAttachmentsHeading}
-    >
-      {openRowStatus}
-      {rows.length === 0 ? (
-        <MiniAppStatus>
-          {EXPLORER_LABELS.documentInfoNoAttachments}
-        </MiniAppStatus>
-      ) : (
-        <AttachmentsTable
-          getRowDetailOpeners={getRowDetailOpeners}
-          rows={rows}
-        />
-      )}
-    </MiniAppInfoSection>
+    <>
+      <MiniAppInfoSection
+        heading={EXPLORER_LABELS.documentInfoAttachmentsHeading}
+      >
+        {openRowStatus}
+        {rows.length === 0 ? (
+          <MiniAppStatus>
+            {EXPLORER_LABELS.documentInfoNoAttachments}
+          </MiniAppStatus>
+        ) : (
+          <AttachmentsTable
+            getRowDetailOpeners={getRowDetailOpeners}
+            rows={rows}
+          />
+        )}
+      </MiniAppInfoSection>
+      <DocumentAttachmentHistorySection
+        attributionUserLabelResolver={params.attributionUserLabelResolver}
+        events={attribution?.attachmentEvents ?? []}
+      />
+    </>
   );
 }

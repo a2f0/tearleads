@@ -13,9 +13,11 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import type { BlobPickTarget } from "../../shared/blob-pick/BlobPickProvider";
+import type { ExplorerAttributionProfileHydrationRequester } from "../hooks/explorerAttributionReadModel";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerRoute, OpenExplorerBlobRoute } from "../routes";
+import type { ExplorerAttributionUserLabelResolver } from "./attributionDisplay";
 import { ExplorerBlobBrowserPanel } from "./blob/ExplorerBlobBrowserPanel";
 import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
 import { ExplorerSyncLanesPanel } from "./sync/ExplorerSyncLanesPanel";
@@ -43,6 +45,9 @@ const EXPLORER_SECTION_TABS: ReadonlyArray<
 ];
 
 interface ExplorerSectionsPanelProps {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
   route: ExplorerRoute;
   billingBlockedOrganizationId: string | null;
   billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
@@ -73,6 +78,9 @@ interface ExplorerSectionsPanelProps {
   uploadManager: ExplorerUploadManager;
   /** Explorer's refresh run, shown in the Sync tab beside Rebuild. */
   refreshRun?: ExplorerRefreshRunStatus | undefined;
+  requestAttributionProfileHydration?:
+    | ExplorerAttributionProfileHydrationRequester
+    | undefined;
 }
 
 // Renders the panel the current route selects; the hub component below owns
@@ -82,6 +90,7 @@ function ExplorerSectionsActivePanel(params: ExplorerSectionsPanelProps) {
   if (route.view === "blob-browser") {
     return (
       <ExplorerBlobBrowserPanel
+        attributionUserLabelResolver={params.attributionUserLabelResolver}
         blobStore={params.blobStore}
         loadBlobInfo={params.loadBlobInfo}
         nodes={params.nodes}
@@ -92,6 +101,9 @@ function ExplorerSectionsActivePanel(params: ExplorerSectionsPanelProps) {
         openDocumentInfoRoute={params.openDocumentInfoRoute}
         organizationNamesById={params.organizationNamesById}
         pickTarget={params.blobPickTarget}
+        requestAttributionProfileHydration={
+          params.requestAttributionProfileHydration
+        }
         route={route}
         selectDocumentProjection={params.selectDocumentProjection}
       />
