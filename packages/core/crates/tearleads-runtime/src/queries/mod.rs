@@ -20,5 +20,3 @@ pub(crate) mod tests_query_edge_cases;
 pub(crate) mod tests_query_ops;
 #[cfg(test)]
 pub(crate) mod tests_query_ops_extra;
-#[cfg(all(test, feature = "dev-services"))]
-pub(crate) mod tests_seed_contacts_slot;

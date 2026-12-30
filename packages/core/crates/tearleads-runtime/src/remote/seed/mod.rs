@@ -9,4 +9,6 @@ pub(crate) mod tests_proto_vfs;
 #[cfg(all(test, feature = "dev-services"))]
 pub(crate) mod tests_proto_vfs_extra;
 #[cfg(all(test, feature = "dev-services"))]
+pub(crate) mod tests_seed_contacts_slot;
+#[cfg(all(test, feature = "dev-services"))]
 pub(crate) mod tests_seed_local;

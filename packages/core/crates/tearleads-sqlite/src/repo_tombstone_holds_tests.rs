@@ -232,7 +232,7 @@ fn a_new_query_for_links_has_to_say_whether_it_wants_the_hidden_ones() {
         for entry in std::fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             let name = path.strip_prefix(crates).unwrap().to_str().unwrap();
-            let left_out = ["/test", "_test", "/schema", "/seed"];
+            let left_out = ["/test", "_test", "/schema", "tearleads-engine/src/seed"];
             if left_out.iter().any(|part| name.contains(part)) || path.ends_with("target") {
                 continue;
             }
