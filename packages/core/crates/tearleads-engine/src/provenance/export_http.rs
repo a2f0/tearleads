@@ -10,16 +10,15 @@ use tearleads_core::provenance::{
     ProvenanceContentHead, ProvenanceUpdateEntry, ProvenanceUserIdentity,
 };
 use tearleads_core::transparency::{
-    SignedTransparencyCheckpoint, TransparencyInclusionProofEntry,
-    parse_signed_transparency_checkpoint,
+    TransparencyInclusionProofEntry, parse_signed_transparency_checkpoint,
 };
 use zeroize::Zeroizing;
 
 use super::export_bundle::{
-    CollectedProjectionArtifacts, canonical_json_of_value, encode_log_id_segment,
+    ExportWork, PendingUserIdentity, canonical_json_of_value, encode_log_id_segment,
     extract_projection_artifacts,
 };
-use super::export_policy::{PendingPolicySource, extract_policy_history_sources};
+use super::export_policy::extract_policy_history_sources;
 use crate::sync::crypto_records::{
     DocumentRecordDecryptOutcome, DocumentUpdateRecordMeta, decrypt_document_loro_update_typed,
 };
@@ -29,38 +28,8 @@ use crate::sync::{
     unwrap_current_projection_dek,
 };
 
-pub(super) struct ExportWork {
-    pub(super) doc_projection: Value,
-    pub(super) proj: CollectedProjectionArtifacts,
-    pub(super) expected_ls: String,
-    pub(super) expected_th: String,
-    pub(super) current_epoch: u32,
-    pub(super) current_commitment: String,
-    pub(super) deks: BTreeMap<u32, Zeroizing<[u8; 32]>>,
-    pub(super) raw_updates: Vec<Value>,
-    pub(super) seen_cursors: BTreeSet<String>,
-    pub(super) pending_policy_sources: VecDeque<PendingPolicySource>,
-    pub(super) active_policy: Option<PendingPolicySource>,
-    pub(super) pending_users: VecDeque<String>,
-    pub(super) active_user: Option<PendingUserIdentity>,
-    pub(super) identities: Vec<ProvenanceUserIdentity>,
-    pub(super) updates: Vec<ProvenanceUpdateEntry>,
-    pub(super) pending_checkpoint_logs: VecDeque<String>,
-    pub(super) active_checkpoint_log: Option<String>,
-    pub(super) witnessed_by_log: BTreeMap<String, SignedTransparencyCheckpoint>,
-    pub(super) pending_inclusions: VecDeque<(String, String)>,
-    pub(super) active_inclusion: Option<(String, String)>,
-    pub(super) inclusions_by_log: BTreeMap<String, Vec<TransparencyInclusionProofEntry>>,
-}
-
-pub(super) struct PendingUserIdentity {
-    pub(super) user_id: String,
-    pub(super) root_signing_public_key: String,
-    pub(super) root_recovery_public_key: String,
-    pub(super) root_identity_pop_json: String,
-    pub(super) device_state_chain: Vec<String>,
-    pub(super) next_after_version: Option<u64>,
-}
+const USER_DEVICE_CHAIN_PAGE_LIMIT: usize = 64;
+const MAX_DEVICE_STATE_PAGES: u32 = 256;
 
 pub(super) fn init_export_work<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
@@ -235,14 +204,23 @@ pub(super) fn parse_user_identity_for_export(
     user_id: &str,
     resp: &Value,
 ) -> Result<PendingUserIdentity, SyncError> {
+    if let Some(resp_uid) = resp.get("userId").and_then(Value::as_str)
+        && resp_uid != user_id
+    {
+        return Err(SyncError::Protocol(format!(
+            "user-identity response userId mismatch: expected {user_id}, got {resp_uid}"
+        )));
+    }
     let root_sig = resp
-        .get("rootSigningPublicKey")
+        .get("signingPublicKey")
         .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("user-identity missing rootSigningPublicKey"))?;
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::protocol("user-identity missing signingPublicKey"))?;
     let root_rec = resp
-        .get("rootRecoveryPublicKey")
+        .get("encapsulationPublicKey")
         .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("user-identity missing rootRecoveryPublicKey"))?;
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::protocol("user-identity missing encapsulationPublicKey"))?;
     let pop = resp.get("rootIdentityPop").ok_or_else(|| {
         SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::MissingDependency,
@@ -256,6 +234,7 @@ pub(super) fn parse_user_identity_for_export(
         root_identity_pop_json: canonical_json_of_value(pop)?,
         device_state_chain: Vec::new(),
         next_after_version: None,
+        pages_fetched: 0,
     })
 }
 
@@ -320,37 +299,55 @@ pub(super) fn ingest_device_states_page(
         .active_user
         .as_mut()
         .ok_or_else(|| SyncError::protocol("missing active user for device-states response"))?;
-    let prev_after = active.next_after_version;
-    let mut last_ver: Option<u64> = prev_after;
-    if let Some(links) = resp.get("links").and_then(Value::as_array) {
-        for link in links {
-            if let Some(v) = link
-                .get("state")
-                .and_then(|s| s.get("version"))
-                .and_then(Value::as_u64)
-            {
-                last_ver = Some(v);
-            }
-            active
-                .device_state_chain
-                .push(canonical_json_of_value(link)?);
-        }
-    }
-    let has_more = resp
-        .get("hasMore")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if has_more {
-        let next_ver = last_ver.ok_or_else(|| {
-            SyncError::protocol("device-states pagination returned hasMore without any version")
-        })?;
-        if prev_after.is_some_and(|prev| next_ver <= prev) {
+    let head_version = resp
+        .get("head")
+        .and_then(Value::as_object)
+        .and_then(|h| h.get("version"))
+        .and_then(Value::as_u64);
+    let links = resp
+        .get("links")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::protocol("device-states response missing links array"))?;
+    let prev_after = active.next_after_version.unwrap_or(0);
+    let mut last_ver = prev_after;
+    for link in links {
+        let link_ver = link
+            .get("state")
+            .and_then(|s| s.get("version"))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                SyncError::protocol("device-states link missing integer state.version")
+            })?;
+        if link_ver <= last_ver {
             return Err(SyncError::protocol(
                 "device-states pagination made no forward version progress",
             ));
         }
-        active.next_after_version = Some(next_ver);
-        return Ok(false);
+        last_ver = link_ver;
+        active
+            .device_state_chain
+            .push(canonical_json_of_value(link)?);
+    }
+    if links.is_empty() {
+        if head_version.is_some_and(|hv| prev_after < hv) {
+            return Err(SyncError::protocol(
+                "device-states pagination ended before head.version",
+            ));
+        }
+    } else {
+        let needs_more = head_version.map_or(links.len() >= USER_DEVICE_CHAIN_PAGE_LIMIT, |hv| {
+            last_ver < hv
+        });
+        if needs_more {
+            active.pages_fetched = active.pages_fetched.saturating_add(1);
+            if active.pages_fetched >= MAX_DEVICE_STATE_PAGES {
+                return Err(SyncError::protocol(
+                    "device-states pagination exceeded page limit",
+                ));
+            }
+            active.next_after_version = Some(last_ver);
+            return Ok(false);
+        }
     }
     if let Some(finished) = work.active_user.take() {
         work.identities.push(ProvenanceUserIdentity {

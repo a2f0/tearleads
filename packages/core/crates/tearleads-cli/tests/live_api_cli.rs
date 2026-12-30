@@ -10,6 +10,8 @@
 //! - `seed --roster --accept-terms` (custom group, member registration, group
 //!   grants, attachment upload, collaborative member note & file additions,
 //!   and idempotent re-run) -> `verify-seed`
+//! - `provenance export` (strict-witnessed `.tlproof` v1 over live API) ->
+//!   100% offline `provenance verify --trust-manifest` + tamper refusal
 //! - `seed-sync-refusals --no-password --accept-terms` (live owner Trash &
 //!   Sync Refusals folder + derived collaborator read-only share + 16 local
 //!   SQLite refusal fixtures + `.tbu` v19 archive) -> `restore --inspect`
@@ -112,6 +114,24 @@ fn run_bin_with_manifest(
             .expect("write recovery key to stdin");
     }
     let out = child.wait_with_output().expect("wait for tearleads binary");
+    CliOut {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+fn run_bin_offline(args: &[&str], data_dir: &Path) -> CliOut {
+    let out = Command::new(BIN)
+        .args(args)
+        .env("TEARLEADS_DATA_DIR", data_dir)
+        .env_remove("TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON")
+        .env_remove("TEARLEADS_API_ORIGIN")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run offline tearleads binary");
     CliOut {
         code: out.status.code().unwrap_or(-1),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -341,6 +361,13 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
         &data_dir,
     );
     assert_ok(&orgs_after, "orgs after externalShares seed");
+    let personal_org_id = orgs_after
+        .stdout
+        .lines()
+        .find(|line| line.contains("(personal)"))
+        .and_then(|line| line.split_whitespace().next())
+        .map(str::to_owned)
+        .expect("expected personal organization membership");
     let external_org_id = orgs_after
         .stdout
         .lines()
@@ -389,6 +416,129 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
         verify.stdout.contains(&expected_verify),
         "expected `{expected_verify}`, got:\n{}",
         verify.stdout
+    );
+
+    // 4b. Live-API `provenance export` -> 100% offline `provenance verify --trust-manifest`
+    //     + 1-byte tamper refusal on the multi-author group-shared note ("Shared family plan").
+    let note_vfs_path = "/_/Family/Shared family plan.md";
+    let proof_path = tmp.path().join("shared-family-plan.tlproof");
+    let proof_arg = proof_path.to_string_lossy().into_owned();
+    let export_proof = run_bin(
+        &[
+            "provenance",
+            "export",
+            note_vfs_path,
+            "-o",
+            &proof_arg,
+            "--org",
+            &personal_org_id,
+            "--ephemeral",
+            "--key-stdin",
+            "--api-url",
+            &origin,
+            "--json",
+        ],
+        Some(&phrase_input),
+        &data_dir,
+    );
+    assert_ok(&export_proof, "provenance export");
+    assert!(
+        export_proof.stderr.contains("plaintext document history"),
+        "expected plaintext/key warning on stderr, got:\n{}",
+        export_proof.stderr
+    );
+    let export_json: serde_json::Value =
+        serde_json::from_str(&export_proof.stdout).expect("parse provenance export json");
+    assert_eq!(export_json["status"].as_str(), Some("exported"));
+    let exported_doc_id = export_json["documentId"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .expect("exported documentId");
+
+    let manifest_path = tmp.path().join("live-trust-manifest.json");
+    fs::write(&manifest_path, load_live_transparency_manifest_json())
+        .expect("write trust manifest");
+    let manifest_arg = manifest_path.to_string_lossy().into_owned();
+    let offline_dir = tmp.path().join("offline-verify-data");
+    fs::create_dir_all(&offline_dir).expect("mkdir offline verify dir");
+    let verify_proof = run_bin_offline(
+        &[
+            "provenance",
+            "verify",
+            &proof_arg,
+            "--trust-manifest",
+            &manifest_arg,
+            "--json",
+        ],
+        &offline_dir,
+    );
+    assert_ok(&verify_proof, "provenance verify (offline)");
+    let verify_json: serde_json::Value =
+        serde_json::from_str(&verify_proof.stdout).expect("parse provenance verify json");
+    assert_eq!(verify_json["status"].as_str(), Some("verified"));
+    assert_eq!(verify_json["documentId"].as_str(), Some(exported_doc_id));
+    assert_eq!(
+        verify_json["usedEmbeddedTrustManifest"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(verify_json["writerAclEvaluated"].as_bool(), Some(false));
+    let updates = verify_json["updates"].as_array().expect("updates array");
+    assert!(
+        updates.len() >= 2,
+        "expected owner + Bob collaborative updates in live .tlproof, got {}",
+        updates.len()
+    );
+    let contributors = verify_json["contributors"]
+        .as_array()
+        .expect("contributors array");
+    assert!(
+        contributors.len() >= 2,
+        "expected >= 2 verified contributors (owner + Bob), got {contributors:?}"
+    );
+    assert!(
+        verify_json["verifiedLeafCount"].as_u64().unwrap_or(0) > 0
+            && verify_json["replayedOpCount"].as_i64().unwrap_or(0) > 0,
+        "expected verified leaves and replayed ops, got: {verify_json}"
+    );
+    let logs = verify_json["logs"].as_array().expect("logs array");
+    assert!(
+        !logs.is_empty(),
+        "expected at least one witnessed transparency log"
+    );
+    assert!(
+        logs.iter()
+            .all(|l| l["witnessedUpperBoundUnixSeconds"].as_u64().unwrap_or(0) > 0),
+        "expected positive witnessedUpperBoundUnixSeconds on every log: {logs:?}"
+    );
+
+    let mut tampered_bundle: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&proof_path).expect("read exported .tlproof"))
+            .expect("parse exported .tlproof");
+    let orig_pt = tampered_bundle["updates"][0]["plaintextBase64"]
+        .as_str()
+        .expect("updates[0].plaintextBase64")
+        .to_owned();
+    let mut chars: Vec<char> = orig_pt.chars().collect();
+    chars[0] = if chars[0] == 'A' { 'B' } else { 'A' };
+    tampered_bundle["updates"][0]["plaintextBase64"] =
+        serde_json::Value::String(chars.into_iter().collect());
+    let tampered_path = tmp.path().join("shared-family-plan-tampered.tlproof");
+    fs::write(&tampered_path, tampered_bundle.to_string()).expect("write tampered .tlproof");
+    let tampered_arg = tampered_path.to_string_lossy().into_owned();
+    let verify_tampered = run_bin_offline(
+        &[
+            "provenance",
+            "verify",
+            &tampered_arg,
+            "--trust-manifest",
+            &manifest_arg,
+            "--json",
+        ],
+        &offline_dir,
+    );
+    assert_ne!(
+        verify_tampered.code, 0,
+        "tampered .tlproof must fail offline verification"
     );
 
     // 5. Online backup --no-password -> restore --inspect.

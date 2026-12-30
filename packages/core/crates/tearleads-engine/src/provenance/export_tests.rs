@@ -31,7 +31,8 @@ use super::export::{ExportProvenanceBundleParams, ExportProvenanceBundleStepMach
 use super::export_bundle::{
     CollectedProjectionArtifacts, encode_log_id_segment, ingest_dek_log_page,
 };
-use super::export_http::{ExportWork, PendingUserIdentity, ingest_device_states_page};
+use super::export_bundle::{ExportWork, PendingUserIdentity};
+use super::export_http::ingest_device_states_page;
 use super::export_policy::{PendingPolicySource, ingest_policy_history_page};
 use super::export_test_fixture::{
     BOB_ID, ExportTestWorld, NOW_ISO, NOW_MS, WIT_TS, build_export_test_world,
@@ -95,30 +96,32 @@ fn serve_scripted_request(world: &ExportTestWorld, path: &str, req_body: &[u8]) 
         })
     } else if path == format!("/auth/user-identity/{ALICE_ID}") {
         json!({
-            "rootSigningPublicKey": encode_canonical_base64(&world.alice.root_pub),
-            "rootRecoveryPublicKey": encode_canonical_base64(&world.alice.rec_pub),
+            "userId": ALICE_ID,
+            "signingPublicKey": encode_canonical_base64(&world.alice.root_pub),
+            "encapsulationPublicKey": encode_canonical_base64(&world.alice.rec_pub),
             "rootIdentityPop": serde_json::from_str::<Value>(&world.alice.pop_json).unwrap(),
         })
     } else if path == format!("/auth/user-identity/{BOB_ID}") {
         json!({
-            "rootSigningPublicKey": encode_canonical_base64(&world.bob.root_pub),
-            "rootRecoveryPublicKey": encode_canonical_base64(&world.bob.rec_pub),
+            "userId": BOB_ID,
+            "signingPublicKey": encode_canonical_base64(&world.bob.root_pub),
+            "encapsulationPublicKey": encode_canonical_base64(&world.bob.rec_pub),
             "rootIdentityPop": serde_json::from_str::<Value>(&world.bob.pop_json).unwrap(),
         })
     } else if path == format!("/auth/device-states/{ALICE_ID}") {
         json!({
+            "head": { "version": 2 },
             "links": [serde_json::from_str::<Value>(&world.alice.links[0]).unwrap()],
-            "hasMore": true,
         })
     } else if path == format!("/auth/device-states/{ALICE_ID}?afterVersion=1") {
         json!({
+            "head": { "version": 2 },
             "links": [serde_json::from_str::<Value>(&world.alice.links[1]).unwrap()],
-            "hasMore": false,
         })
     } else if path == format!("/auth/device-states/{BOB_ID}") {
         json!({
+            "head": { "version": 1 },
             "links": [serde_json::from_str::<Value>(&world.bob.links[0]).unwrap()],
-            "hasMore": false,
         })
     } else if path == format!("/transparency/logs/{encoded_log}/checkpoint") {
         json!({ "signedCheckpoint": world.cp_wire, "witnessedCheckpoint": world.cp_wire })
@@ -186,6 +189,7 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
         trust_manifest_json: None,
     });
     let mut seen_urls = Vec::new();
+    let mut sent_policy_202 = false;
     let mut incoming = None;
     let done_val = loop {
         let mut deps = StepRuntimeDeps::<
@@ -214,7 +218,26 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
                     .unwrap_or(&req.url)
                     .to_owned();
                 seen_urls.push(path.clone());
-                let body_val = serve_scripted_request(&world, &path, &req.body);
+                if path == "/principals/history?grant=grant-grp-1&afterVersion=0"
+                    && !sent_policy_202
+                {
+                    sent_policy_202 = true;
+                    incoming = Some(Ok(HttpResponse {
+                        status: 202,
+                        headers: Vec::new(),
+                        body: serde_json::to_vec(&json!({
+                            "code": "principal_history_preparation_pending",
+                            "committed": false,
+                            "progressToken": "tok-prep-1",
+                        }))
+                        .unwrap(),
+                    }));
+                    continue;
+                }
+                let lookup_path = path
+                    .strip_suffix("&progressToken=tok-prep-1")
+                    .unwrap_or(&path);
+                let body_val = serve_scripted_request(&world, lookup_path, &req.body);
                 incoming = Some(Ok(HttpResponse {
                     status: 200,
                     headers: Vec::new(),
@@ -225,6 +248,10 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
     };
 
     assert_eq!(done_val["status"].as_str(), Some("exported"));
+    assert!(
+        seen_urls.iter().any(|u| u
+            == "/principals/history?grant=grant-grp-1&afterVersion=0&progressToken=tok-prep-1")
+    );
     assert!(
         seen_urls
             .iter()
@@ -316,6 +343,7 @@ fn export_rejects_stalled_device_states_and_dek_log_pagination() {
             root_identity_pop_json: String::new(),
             device_state_chain: Vec::new(),
             next_after_version: Some(2),
+            pages_fetched: 0,
         }),
         identities: Vec::new(),
         updates: Vec::new(),
@@ -327,13 +355,13 @@ fn export_rejects_stalled_device_states_and_dek_log_pagination() {
         inclusions_by_log: BTreeMap::new(),
     };
     let stalled_resp = json!({
+        "head": { "version": 3 },
         "links": [{ "state": { "version": 2 } }],
-        "hasMore": true,
     });
     assert!(ingest_device_states_page(&mut work, &stalled_resp).is_err());
 
     work.active_user.as_mut().unwrap().next_after_version = None;
-    let empty_resp = json!({ "links": [], "hasMore": true });
+    let empty_resp = json!({ "head": { "version": 2 }, "links": [] });
     assert!(ingest_device_states_page(&mut work, &empty_resp).is_err());
 
     let mut last_ep = 1_u32;
@@ -355,6 +383,8 @@ fn export_rejects_stalled_device_states_and_dek_log_pagination() {
         grant: "grant-org-1".to_owned(),
         after_version: 2,
         pages_fetched: 0,
+        progress_token: None,
+        prep_attempts: 0,
         states_by_version: BTreeMap::new(),
     };
     let stalled_pol = json!({

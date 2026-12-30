@@ -2,7 +2,7 @@
 //! artifacts, URL-encoding `logId`s, and assembling the final bundle for strict
 //! self-verification.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use loro::{ContainerID, ContainerType, JsonMapOp, JsonOpContent, LoroDoc, LoroValue};
 use serde_json::Value;
@@ -20,9 +20,44 @@ use tearleads_core::transparency::{
 };
 use zeroize::Zeroizing;
 
+use super::export_policy::PendingPolicySource;
 use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
 use crate::crdt::import_update_slice;
 use crate::sync::{SyncError, artifact_from_json};
+
+pub(super) struct ExportWork {
+    pub(super) doc_projection: Value,
+    pub(super) proj: CollectedProjectionArtifacts,
+    pub(super) expected_ls: String,
+    pub(super) expected_th: String,
+    pub(super) current_epoch: u32,
+    pub(super) current_commitment: String,
+    pub(super) deks: BTreeMap<u32, Zeroizing<[u8; 32]>>,
+    pub(super) raw_updates: Vec<Value>,
+    pub(super) seen_cursors: BTreeSet<String>,
+    pub(super) pending_policy_sources: VecDeque<PendingPolicySource>,
+    pub(super) active_policy: Option<PendingPolicySource>,
+    pub(super) pending_users: VecDeque<String>,
+    pub(super) active_user: Option<PendingUserIdentity>,
+    pub(super) identities: Vec<ProvenanceUserIdentity>,
+    pub(super) updates: Vec<ProvenanceUpdateEntry>,
+    pub(super) pending_checkpoint_logs: VecDeque<String>,
+    pub(super) active_checkpoint_log: Option<String>,
+    pub(super) witnessed_by_log: BTreeMap<String, SignedTransparencyCheckpoint>,
+    pub(super) pending_inclusions: VecDeque<(String, String)>,
+    pub(super) active_inclusion: Option<(String, String)>,
+    pub(super) inclusions_by_log: BTreeMap<String, Vec<TransparencyInclusionProofEntry>>,
+}
+
+pub(super) struct PendingUserIdentity {
+    pub(super) user_id: String,
+    pub(super) root_signing_public_key: String,
+    pub(super) root_recovery_public_key: String,
+    pub(super) root_identity_pop_json: String,
+    pub(super) device_state_chain: Vec<String>,
+    pub(super) next_after_version: Option<u64>,
+    pub(super) pages_fetched: u32,
+}
 
 pub(super) struct CollectedProjectionArtifacts {
     pub(super) organization_id: String,

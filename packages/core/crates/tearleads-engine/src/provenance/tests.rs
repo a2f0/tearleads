@@ -244,8 +244,8 @@ fn export_refuses_missing_content_head_and_missing_witnessed_checkpoint() {
 
     use tearleads_core::provenance::ProvenanceUpdateEntry;
 
-    use super::export_bundle::CollectedProjectionArtifacts;
-    use super::export_http::{ExportWork, decrypt_export_updates, ingest_checkpoint_response};
+    use super::export_bundle::{CollectedProjectionArtifacts, ExportWork};
+    use super::export_http::{decrypt_export_updates, ingest_checkpoint_response};
     use crate::blobs::PureRustBulkCrypto;
 
     let raw_without_content_head = vec![serde_json::json!({

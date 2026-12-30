@@ -9,12 +9,12 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::provenance::ProvenancePrincipalPolicy;
 
-use super::export_bundle::{canonical_json_of_value, encode_log_id_segment};
-use super::export_http::ExportWork;
+use super::export_bundle::{ExportWork, canonical_json_of_value, encode_log_id_segment};
 use crate::sync::SyncError;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 
 const MAX_POLICY_HISTORY_PAGES: u32 = 256;
+const MAX_POLICY_PREP_ATTEMPTS: u32 = 32;
 
 pub(super) struct PendingPolicySource {
     pub(super) organization_id: String,
@@ -23,6 +23,8 @@ pub(super) struct PendingPolicySource {
     pub(super) grant: String,
     pub(super) after_version: u64,
     pub(super) pages_fetched: u32,
+    pub(super) progress_token: Option<String>,
+    pub(super) prep_attempts: u32,
     pub(super) states_by_version: BTreeMap<u64, String>,
 }
 
@@ -70,6 +72,8 @@ fn parse_one_source(
             grant: grant.to_owned(),
             after_version: 0,
             pages_fetched: 0,
+            progress_token: None,
+            prep_attempts: 0,
             states_by_version: BTreeMap::new(),
         },
     )))
@@ -118,10 +122,14 @@ pub(super) fn build_policy_history_req<P: StepPorts>(
     active: &PendingPolicySource,
 ) -> Result<HttpRequest, SyncError> {
     let encoded_grant = encode_log_id_segment(&active.grant);
-    let path = format!(
+    let mut path = format!(
         "/principals/history?grant={encoded_grant}&afterVersion={}",
         active.after_version
     );
+    if let Some(ref token) = active.progress_token {
+        path.push_str("&progressToken=");
+        path.push_str(&encode_log_id_segment(token));
+    }
     deps.env
         .build_json_request(HttpMethod::Get, &path, None, true)
 }
@@ -179,6 +187,8 @@ pub(super) fn ingest_policy_history_page(
             ));
         }
         active.after_version = next_ver;
+        active.progress_token = None;
+        active.prep_attempts = 0;
         return Ok(None);
     }
     if active.states_by_version.is_empty() {
@@ -200,11 +210,27 @@ pub(super) fn advance_policy_history_step<P: StepPorts>(
     incoming: Option<Result<HttpResponse, PortError>>,
 ) -> Result<Option<HttpRequest>, SyncError> {
     if let Some(http_res) = incoming {
-        let resp = decode_step_json_response(http_res)?;
         let mut active = work
             .active_policy
             .take()
             .ok_or_else(|| SyncError::protocol("unexpected principal history response"))?;
+        let resp = match decode_step_json_response(http_res) {
+            Ok(v) => v,
+            Err(SyncError::PreparationExhausted(ex)) => {
+                active.prep_attempts = active.prep_attempts.saturating_add(1);
+                if active.prep_attempts >= MAX_POLICY_PREP_ATTEMPTS {
+                    return Err(SyncError::preparation_exhausted(
+                        active.prep_attempts,
+                        ex.progress_token,
+                        ex.retry_after_ms,
+                    ));
+                }
+                active.progress_token = ex.progress_token;
+                work.active_policy = Some(active);
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
+        };
         if let Some(finished) =
             ingest_policy_history_page(&mut active, &resp, &mut work.proj.cited_user_ids)?
         {

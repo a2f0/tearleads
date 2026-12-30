@@ -40,6 +40,21 @@ pub(super) fn check_signer_authorization<'a>(
         }
         return Ok(signer);
     }
+    if let Some(claimed_fp) = device_id.strip_prefix("signing-key:") {
+        if signer.raw_device_uuid.is_some() {
+            return refuse(
+                KeyingVerificationCode::SignerMismatch,
+                "signing-key deviceId cannot use an enrolled device signing key",
+            );
+        }
+        if claimed_fp != signer.key_fingerprint {
+            return refuse(
+                KeyingVerificationCode::SignerMismatch,
+                "signing-key deviceId fingerprint does not match verified root key",
+            );
+        }
+        return Ok(signer);
+    }
     let Some(expected_uuid) = signer.raw_device_uuid.as_deref() else {
         return refuse(
             KeyingVerificationCode::SignerMismatch,
@@ -441,4 +456,34 @@ pub(super) fn compute_keyed_plaintext_hash(
         )
     })?;
     Ok(encode_lower_hex(&*mac))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_signer(raw_device_uuid: Option<&str>, fp: &str) -> VerifiedProvenanceSigner {
+        VerifiedProvenanceSigner {
+            user_id: "u-1".to_owned(),
+            device_id: raw_device_uuid.map_or_else(|| "root".to_owned(), |u| format!("device:{u}")),
+            raw_device_uuid: raw_device_uuid.map(str::to_owned),
+            key_fingerprint: fp.to_owned(),
+            signing_public_key: Vec::new(),
+            active_state_hashes: BTreeSet::new(),
+            active_at_head: true,
+        }
+    }
+
+    #[test]
+    fn signing_key_device_id_allows_matching_root_and_refuses_mismatch_or_device() {
+        let fp = "a".repeat(64);
+        let other_fp = "b".repeat(64);
+        let root = mk_signer(None, &fp);
+        let dev = mk_signer(Some("11111111-1111-4111-8111-111111111111"), &fp);
+        assert!(check_signer_authorization(&root, "root").is_ok());
+        assert!(check_signer_authorization(&root, &format!("signing-key:{fp}")).is_ok());
+        assert!(check_signer_authorization(&root, &format!("signing-key:{other_fp}")).is_err());
+        assert!(check_signer_authorization(&dev, &format!("signing-key:{fp}")).is_err());
+        assert!(check_signer_authorization(&dev, "root").is_err());
+    }
 }
