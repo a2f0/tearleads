@@ -11,6 +11,9 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
+use tearleads_client::repos::container_attribution::{
+    VerifiedAccessObjectKind, record_container_verified_attribution,
+};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -23,6 +26,10 @@ use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use crate::sync::proj::projections_citations::{DecodedContainerProjectionItem, UsedHeldCitations};
 use crate::sync::projections_wire::{
     HeldProjectionCitations, decode_policy_evidence, resolve_bundle_array,
+};
+use crate::sync::provenance::access_records::{
+    RawAccessEventRef, extract_access_event_from_raw, record_verified_container_bundles,
+    record_verified_container_projection_history,
 };
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection_checkpoints::{
@@ -298,6 +305,23 @@ pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
                 "this device has verified another state of a folder on its path",
             ));
         }
+    }
+    record_verified_container_bundles(storage, path)?;
+    record_verified_container_projection_history(storage, deletion)?;
+    if let Some(ev_wrap) = deletion.pointer("/deletion/event")
+        && let Some(event) = ev_wrap.get("event")
+        && let Some(rec) = extract_access_event_from_raw(&RawAccessEventRef {
+            object_kind: VerifiedAccessObjectKind::Container,
+            organization_id: &folder.organization_id,
+            object_id: &folder.id,
+            epoch: 0,
+            manifest_hash: None,
+            event_hash: ev_wrap.get("eventHash").and_then(Value::as_str),
+            event,
+            body: ev_wrap.get("body"),
+        })
+    {
+        record_container_verified_attribution(storage, &[rec])?;
     }
     Ok(())
 }

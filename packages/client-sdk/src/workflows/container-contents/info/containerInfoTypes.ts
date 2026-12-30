@@ -1,4 +1,8 @@
 import type {
+  EngineDocumentVerifiedAttributionSpan,
+  EngineVerifiedAccessEventAttribution,
+} from "@tearleads/core/engine-wasm";
+import type {
   ContainerAccessLevel,
   ContainerGrantSubjectType,
 } from "@tearleads/crypto";
@@ -67,8 +71,21 @@ interface ContainerInfoLocalDetails {
   updatedAt: string | null;
 }
 
+export interface ContainerInfoAttributionContributor {
+  readonly opCount: number;
+  readonly writerKeyFingerprint: string;
+  readonly writerUserId: string;
+}
+
+export interface ContainerInfoAttributionDetails {
+  readonly accessEvents: ReadonlyArray<EngineVerifiedAccessEventAttribution>;
+  readonly metadataContributors: ReadonlyArray<ContainerInfoAttributionContributor>;
+  readonly metadataSpans: ReadonlyArray<EngineDocumentVerifiedAttributionSpan>;
+}
+
 /** What Get Info shows about a folder. */
 export interface ContainerInfo {
+  attribution?: ContainerInfoAttributionDetails | null | undefined;
   local: ContainerInfoLocalDetails;
   remoteInfo: ContainerInfoRemoteDetails | null;
 }

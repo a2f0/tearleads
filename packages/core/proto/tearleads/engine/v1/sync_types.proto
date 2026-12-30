@@ -185,3 +185,26 @@ message SyncStatus {
   // workflow.
   repeated SyncWorkflowResult cancelled_workflow_results = 26;
 }
+
+// Verified container (`container.*`) or document (`document.link|unlink|purge`)
+// access-event provenance row from `container_verified_attribution`.
+message VerifiedAccessEventAttribution {
+  string object_kind = 1;
+  string object_id = 2;
+  string event_hash = 3;
+  string organization_id = 4;
+  int64 epoch = 5;
+  optional string manifest_hash = 6;
+  optional string previous_manifest_hash = 7;
+  string event_id = 8;
+  string event_type = 9;
+  string signer_user_id = 10;
+  string signer_device_id = 11;
+  optional string signer_device_label = 12;
+  string signer_key_fingerprint = 13;
+  string signed_at = 14;
+  string detail_json = 15;
+  optional string transparency_log_id = 16;
+  optional int64 transparency_tree_size = 17;
+  optional int64 transparency_leaf_index = 18;
+}

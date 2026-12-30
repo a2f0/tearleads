@@ -193,10 +193,7 @@ function makeClient(
         return { kind: "documentSyncState", state: syncState };
       }
       if (command.method === "listBlobInfo") {
-        return {
-          kind: "blobInfoList",
-          result: { rows: [], totalCount: 0 },
-        };
+        return { kind: "blobInfoList", result: { rows: [], totalCount: 0 } };
       }
       if (command.method === "listDocumentFinalVoidUpdateIds") {
         return {
@@ -208,7 +205,9 @@ function makeClient(
         return {
           kind: "documentAttribution",
           result: {
+            attachmentEvents: [],
             contributors: [],
+            linkEvents: [],
             localId: "loc-1",
             peerWriters: {},
             spans: [],

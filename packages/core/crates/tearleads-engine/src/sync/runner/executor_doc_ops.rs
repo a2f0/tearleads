@@ -123,6 +123,10 @@ where
         },
         None,
     )?;
+    let attr_record = crate::sync::provenance::access_records::extract_access_event_from_bundle(
+        &plan.served_bundle,
+        tearleads_client::repos::container_attribution::VerifiedAccessObjectKind::Document,
+    );
     held_citations.insert_served_bundle(plan.served_bundle);
     persist_created_document(
         storage,
@@ -134,6 +138,7 @@ where
         &plan.manifest_hash,
         &plan.bundle_digest,
         &served_str,
+        attr_record.as_ref(),
         effective_access,
         &staged_initial,
         initial_doc,
@@ -346,6 +351,9 @@ fn persist_created_document<S: StoragePort + ?Sized>(
     manifest_hash: &str,
     bundle_digest: &str,
     served_str: &str,
+    attr_record: Option<
+        &tearleads_client::repos::container_attribution::VerifiedAccessEventAttributionRecord,
+    >,
     effective_access_level: &str,
     prepared: &PreparedInitialDoc,
     initial_doc: Option<&LoroDoc>,
@@ -363,6 +371,12 @@ fn persist_created_document<S: StoragePort + ?Sized>(
                 updated_at: now_iso.to_owned(),
             },
         )?;
+        if let Some(rec) = attr_record {
+            tearleads_client::repos::container_attribution::record_container_verified_attribution(
+                tx,
+                std::slice::from_ref(rec),
+            )?;
+        }
         write_verified_manifest_bundles(
             tx,
             &[VerifiedAccessManifestBundle {

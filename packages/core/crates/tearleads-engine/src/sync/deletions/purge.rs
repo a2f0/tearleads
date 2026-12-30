@@ -13,6 +13,9 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint_along,
     record_document_purge_checkpoint,
 };
+use tearleads_client::repos::container_attribution::{
+    VerifiedAccessObjectKind, record_container_verified_attribution,
+};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, find_document_by_server_id, replace_document_container_links,
     set_document_sync_failure,
@@ -36,6 +39,7 @@ use crate::sync::deletions::purge_standing::{PurgeGrounds, PurgeStanding, compar
 pub use crate::sync::deletions::purge_types::{
     DocumentId, DocumentPurgeCommitContext, OrganizationId, VerifiedContainerPath,
 };
+use crate::sync::provenance::access_records::{RawAccessEventRef, extract_access_event_from_raw};
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::transport::manifest_epoch::hash_at_epoch;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
@@ -326,6 +330,18 @@ pub(in crate::sync) fn verify_and_commit_document_purge_proof_with_mode<S: Stora
         let shown_at = |epoch| hash_at_epoch(&last.manifest_hash, epoch, &links);
         let _ = advance_access_manifest_checkpoint_along(tx, &last, true, &shown_at)?;
         let recorded = record_document_purge_checkpoint(tx, &pin)?;
+        if let Some(rec) = extract_access_event_from_raw(&RawAccessEventRef {
+            object_kind: VerifiedAccessObjectKind::Document,
+            organization_id: expected_organization_id,
+            object_id: expected_document_id,
+            epoch: 0,
+            manifest_hash: None,
+            event_hash: Some(&pin.purge_event_hash),
+            event: extracted.raw_event,
+            body: Some(extracted.raw_body),
+        }) {
+            record_container_verified_attribution(tx, &[rec])?;
+        }
         replace_document_container_links(tx, expected_document_id, &[], ctx.now_iso)?;
         if let Some(doc_row) = find_document_by_server_id(tx, ctx.app_kind, expected_document_id)? {
             if doc_row.local_id != expected_document_id {

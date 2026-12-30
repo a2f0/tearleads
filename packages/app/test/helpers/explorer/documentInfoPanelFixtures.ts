@@ -7,6 +7,7 @@ import type {
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import type { RenderResult } from "@testing-library/react";
 import { createElement } from "react";
+import type { ExplorerAttributionUserLabelResolver } from "../../../src/mini-apps/explorer/detail/attributionDisplay";
 import { ExplorerDocumentInfoPanel } from "../../../src/mini-apps/explorer/detail/document/ExplorerDocumentInfoPanel";
 import {
   createAttributionDetails,
@@ -81,6 +82,9 @@ export interface DocumentInfoPanelTestInput {
     documentId: string,
     targetContainerId: string,
   ) => Promise<DocumentSummary | null>;
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
   canActivateLinkedContainer?: boolean | undefined;
   avatarBlobStore?: BlobStore | null | undefined;
   fallbackDocumentSummary: DocumentSummary | null;
@@ -114,6 +118,7 @@ export function panelProps(input: DocumentInfoPanelTestInput) {
   return {
     activateLinkedContainer:
       input.activateLinkedContainer ?? (async () => null),
+    attributionUserLabelResolver: input.attributionUserLabelResolver,
     canActivateLinkedContainer: input.canActivateLinkedContainer ?? true,
     canMutateDocumentLinks: true,
     containerId: "container-1",

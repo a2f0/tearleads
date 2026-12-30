@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use tearleads_host::targets::{TargetName, validate_api_origin};
 
-pub(crate) use crate::args_types::{Command, FsCommand, GlobalOptions, ParsedCli, StorageAction};
+pub(crate) use crate::args_types::{
+    Command, FsCommand, GlobalOptions, HistoryCommand, ParsedCli, StorageAction,
+};
 use crate::args_validate::{validate_flag_scoping, validate_global_combinations};
 use crate::error::CliError;
 
@@ -20,6 +22,7 @@ pub(crate) const FLAG_OFFLINE: u16 = 1 << 8;
 pub(crate) const FLAG_ACCEPT_TERMS: u16 = 1 << 9;
 pub(crate) const FLAG_ROSTER: u16 = 1 << 10;
 pub(crate) const FLAG_SKIP_REMOTE: u16 = 1 << 11;
+pub(crate) const FLAG_JSON: u16 = 1 << 12;
 
 pub(crate) struct FlagValues {
     pub(crate) global: GlobalOptions,
@@ -139,6 +142,7 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
             "--accept-terms" => out.bits |= FLAG_ACCEPT_TERMS,
             "--roster" => out.bits |= FLAG_ROSTER,
             "--skip-remote" => out.bits |= FLAG_SKIP_REMOTE,
+            "--json" => out.bits |= FLAG_JSON,
             "--env" | "--identity" | "--api-url" | "--org" | "--label" | "--name"
             | "--key-file" | "--dataset-dir" => {
                 let raw = take_value(args, &mut idx, arg)?;
@@ -306,6 +310,7 @@ fn build_command(p: &FlagValues) -> Result<Command, CliError> {
         "seed" | "verify-seed" | "seed-sync-refusals" => build_seed_command(cmd, rest, p),
         "storage" => build_storage_command(rest),
         "fs" => build_fs_command(rest),
+        "attribution" | "history" => crate::provenance::build_provenance_command(cmd, rest, p),
         other => Err(CliError::Usage(format!(
             "unknown command '{other}' (run `tearleads --help` for usage)"
         ))),
@@ -457,7 +462,11 @@ fn expect_max_args(name: &str, args: &[String], max: usize) -> Result<(), CliErr
     Ok(())
 }
 
-fn expect_one_arg(name: &str, args: &[String], placeholder: &str) -> Result<String, CliError> {
+pub(crate) fn expect_one_arg(
+    name: &str,
+    args: &[String],
+    placeholder: &str,
+) -> Result<String, CliError> {
     match args {
         [only] => Ok(only.clone()),
         [] => Err(CliError::Usage(format!("{name} requires {placeholder}"))),

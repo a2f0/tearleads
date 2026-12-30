@@ -17,6 +17,7 @@ import { getContainerNameById } from "../../../shared/blob-pick/blob-list/blobLi
 import { EXPLORER_LABELS } from "../../labels";
 import type { OpenExplorerBlobRoute } from "../../routes";
 import { ExplorerSyncStateBadge } from "../../shared/ExplorerSyncStateBadge";
+import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import {
   BlobBrowserRowContextMenu,
   BlobDetail,
@@ -38,6 +39,9 @@ function renderExplorerSyncCell(
 }
 
 interface ExplorerBlobBrowserPanelProps {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
   blobStore: BlobStore;
   loadBlobInfo: ExplorerBlobInfoLoader;
   nodes: ReadonlyArray<ContainerNode>;
@@ -59,6 +63,9 @@ interface ExplorerBlobBrowserPanelProps {
 // (which is entered from a document route and returns there on resolve/cancel)
 // does not run a duplicate hidden blob-list query behind `BlobPickSurface`.
 function BlobBrowserBrowseScreen(params: {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
   blobStore: BlobStore;
   loadBlobInfo: ExplorerBlobInfoLoader;
   nodes: ReadonlyArray<ContainerNode>;
@@ -96,6 +103,7 @@ function BlobBrowserBrowseScreen(params: {
       {openBlob ? (
         <div className="explorer-blob-browser-screen">
           <BlobDetail
+            attributionUserLabelResolver={params.attributionUserLabelResolver}
             blob={openBlob}
             blobStore={params.blobStore}
             containerNamesById={containerNamesById}
@@ -186,6 +194,7 @@ export function ExplorerBlobBrowserPanel(
         />
       ) : (
         <BlobBrowserBrowseScreen
+          attributionUserLabelResolver={params.attributionUserLabelResolver}
           blobStore={params.blobStore}
           loadBlobInfo={params.loadBlobInfo}
           nodes={params.nodes}

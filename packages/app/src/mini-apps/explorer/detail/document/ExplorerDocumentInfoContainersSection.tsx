@@ -4,11 +4,20 @@ import {
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import {
+  MiniAppKeyValueList,
+  MiniAppKeyValueRow,
+} from "../../../../components/mini-app/MiniAppTable";
+import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
+import {
   EXPLORER_LABELS,
   getExplorerDocumentInfoEpochLabel,
   getExplorerDocumentInfoManifestLabel,
   getExplorerDocumentInfoPathLevelsLabel,
 } from "../../labels";
+import {
+  type ExplorerAttributionUserLabelResolver,
+  formatExplorerVerifiedActor,
+} from "../attributionDisplay";
 import { compactId } from "../compactId";
 import {
   ExplorerInfoContainerList,
@@ -94,6 +103,79 @@ export function ExplorerDocumentInfoAuthorizingContainersSection(params: {
           })}
         </ExplorerInfoContainerList>
       )}
+    </MiniAppInfoSection>
+  );
+}
+
+function extractDetailContainerId(detailJson: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(detailJson);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const candidate =
+      Reflect.get(parsed, "containerId") ??
+      Reflect.get(parsed, "removedContainerId");
+    return typeof candidate === "string" && candidate.length > 0
+      ? candidate
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function ExplorerDocumentInfoLinkHistorySection(params: {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
+  containersById: ReadonlyMap<string, ContainerNode>;
+  documentInfo: DocumentInfo;
+}) {
+  const linkEvents = params.documentInfo.attribution?.linkEvents ?? [];
+  if (linkEvents.length === 0) return null;
+
+  return (
+    <MiniAppInfoSection
+      heading={EXPLORER_LABELS.documentInfoLinkHistoryHeading}
+    >
+      <MiniAppStatus>
+        {EXPLORER_LABELS.documentInfoLinkHistoryHint}
+      </MiniAppStatus>
+      <MiniAppKeyValueList>
+        {linkEvents.map((event) => {
+          const actor = formatExplorerVerifiedActor(
+            {
+              deviceId: event.signerDeviceId,
+              deviceLabel: event.signerDeviceLabel,
+              keyFingerprint: event.signerKeyFingerprint,
+              userId: event.signerUserId,
+            },
+            params.attributionUserLabelResolver,
+          );
+          const containerId = extractDetailContainerId(event.detailJson);
+          const folderLabel = containerId
+            ? (params.containersById.get(containerId)?.name ??
+              compactId(containerId))
+            : null;
+          const parts = [
+            folderLabel,
+            actor.label,
+            getExplorerDocumentInfoEpochLabel(event.epoch),
+            formatMiniAppDateTime(event.signedAt, { emptyFallback: "" }),
+          ].filter((part): part is string => Boolean(part));
+          return (
+            <MiniAppKeyValueRow
+              key={event.eventHash}
+              label={event.eventType}
+              title={
+                [actor.title, event.signedAt, event.eventHash]
+                  .filter(Boolean)
+                  .join(" · ") || undefined
+              }
+            >
+              {parts.join(" · ")}
+            </MiniAppKeyValueRow>
+          );
+        })}
+      </MiniAppKeyValueList>
     </MiniAppInfoSection>
   );
 }

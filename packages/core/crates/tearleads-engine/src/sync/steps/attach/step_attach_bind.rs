@@ -139,6 +139,18 @@ pub(in crate::sync) fn settle_bind_post_response<P: StepPorts>(
                     deps.env.now_iso,
                 )?;
             }
+            if let Some(rec) =
+                crate::sync::provenance::blob_records::extract_blob_bind_record_from_prepared(
+                    prepared,
+                    &ack,
+                    Some(&active.pending.local_id),
+                )
+            {
+                tearleads_client::repos::blob_attribution::record_blob_verified_attribution(
+                    deps.storage,
+                    &[rec],
+                )?;
+            }
             Ok(BindPostOutcome::Bound)
         }
         Err(err) if active.kind.is_repair() && is_possible_repair_slot_conflict(&err) => {
@@ -192,6 +204,12 @@ pub(in crate::sync) fn settle_adopt_bindings_response<P: StepPorts>(
             active.plan.plaintext_byte_length,
             &active.plaintext_sha256,
             deps.env.now_iso,
+        )?;
+        crate::sync::provenance::blob_records::record_verified_wire_binding(
+            deps.storage,
+            found,
+            document_id,
+            Some(&active.pending.local_id),
         )?;
         return Ok(false);
     }

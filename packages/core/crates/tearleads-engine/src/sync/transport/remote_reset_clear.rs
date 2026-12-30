@@ -155,12 +155,28 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
                 bindings: vec![SqlValue::Text(cid.clone())],
             })?;
         }
+        tx.exec(&SqlQuery {
+            sql: r#"DELETE FROM "container_verified_attribution"
+                    WHERE "object_kind" = 'container' AND "object_id" = ?1"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(cid.clone())],
+        })?;
         forget_typed_places(tx, CONTAINER_METADATA_APP_KIND, cid)?;
     }
     for did in &snapshot.old_document_ids {
         tx.exec(&SqlQuery {
             sql: r#"DELETE FROM "document_container_projection" WHERE "document_id" = ?1"#
                 .to_owned(),
+            bindings: vec![SqlValue::Text(did.clone())],
+        })?;
+        tx.exec(&SqlQuery {
+            sql: r#"DELETE FROM "container_verified_attribution"
+                    WHERE "object_kind" = 'document' AND "object_id" = ?1"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(did.clone())],
+        })?;
+        tx.exec(&SqlQuery {
+            sql: r#"DELETE FROM "blob_verified_attribution" WHERE "document_id" = ?1"#.to_owned(),
             bindings: vec![SqlValue::Text(did.clone())],
         })?;
     }
@@ -194,6 +210,10 @@ fn clear_document_sync_rows<S: StoragePort + ?Sized>(
     for lid in &snapshot.document_local_ids {
         tx.exec(&SqlQuery {
             sql: r#"DELETE FROM "document_pending_attachments" WHERE "local_id" = ?1"#.to_owned(),
+            bindings: vec![SqlValue::Text(lid.clone())],
+        })?;
+        tx.exec(&SqlQuery {
+            sql: r#"DELETE FROM "blob_verified_attribution" WHERE "local_id" = ?1"#.to_owned(),
             bindings: vec![SqlValue::Text(lid.clone())],
         })?;
         tx.exec(&SqlQuery {

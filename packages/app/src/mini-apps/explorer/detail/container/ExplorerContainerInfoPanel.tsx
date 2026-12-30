@@ -21,7 +21,10 @@ import {
   ExplorerContainerInfoHeader,
   ExplorerContainerInfoSharingProgress,
 } from "./ExplorerContainerInfoChrome";
-import { ExplorerContainerInfoLocalSection } from "./ExplorerContainerInfoLocalSection";
+import {
+  ExplorerContainerInfoAttributionSection,
+  ExplorerContainerInfoLocalSection,
+} from "./ExplorerContainerInfoLocalSection";
 import {
   ExplorerContainerInfoSecuritySection,
   ExplorerContainerInfoSyncCursorsSection,
@@ -44,6 +47,7 @@ const CONTAINER_INFO_TABS: ReadonlyArray<
 > = [
   { id: "general", label: EXPLORER_LABELS.containerInfoGeneralTab },
   { id: "icon", label: EXPLORER_LABELS.containerInfoIconTab },
+  { id: "attribution", label: EXPLORER_LABELS.containerInfoAttributionTab },
   { id: "sharing", label: EXPLORER_LABELS.containerInfoSharingTab },
   { id: "security", label: EXPLORER_LABELS.containerInfoSecurityTab },
   { id: "sync", label: EXPLORER_LABELS.containerInfoSyncTab },
@@ -131,7 +135,11 @@ function ExplorerContainerInfoRemoteNote(params: {
   isLoadingContainerInfo: boolean;
   online: boolean;
 }) {
-  if (params.activeTab === "general" || params.activeTab === "icon") {
+  if (
+    params.activeTab === "general" ||
+    params.activeTab === "icon" ||
+    params.activeTab === "attribution"
+  ) {
     return null;
   }
   if (params.hasRemoteInfo) {
@@ -212,6 +220,12 @@ function ExplorerContainerInfoTabPanel(params: {
           selectedIcon={normalizeStoredIcon(params.containerIcon)}
           subjectKey={params.containerId}
           updateFailureLabel={EXPLORER_LABELS.containerIconUpdateFailure}
+        />
+      ) : null}
+      {params.activeTab === "attribution" ? (
+        <ExplorerContainerInfoAttributionSection
+          containerInfo={params.containerInfo}
+          resolveUserLabel={params.resolveUserLabel}
         />
       ) : null}
       <ExplorerContainerInfoRemoteNote

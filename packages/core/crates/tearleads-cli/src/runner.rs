@@ -20,6 +20,7 @@ use crate::cmd_storage::run_storage;
 use crate::cmd_verify_seed::run_verify_seed;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory};
+use crate::provenance::{run_attribution, run_history};
 use crate::trace::Tracer;
 
 /// Canonical CLI help text.
@@ -64,6 +65,11 @@ Virtual Filesystem:
   fs tree [path]                       Print recursive VFS tree
   fs export <vfs-path> <dest-dir>      Export VFS subtree safely (0700/0600, no overwrite)
   fs update-note <folder> <file.md>    Update existing server-bound note from stdin
+
+Provenance & History:
+  attribution <target> [--offline] [--json]
+                                       Show verified provenance for a folder, document, or blob
+  history verify <doc> [--json]        Stream and cryptographically verify full document history
 
 Flags:
   --ephemeral                          Use an in-memory store and leave nothing on disk
@@ -166,6 +172,12 @@ fn dispatch_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         } => run_restore(env, global, &archive, inspect, force, tracer, io),
         Command::Storage(action) => run_storage(env, global, action, io),
         Command::Fs(sub) => run_fs(env, global, &sub, io),
+        Command::Attribution {
+            target,
+            offline,
+            json,
+        } => run_attribution(env, global, &target, offline, json, tracer, io),
+        Command::History(sub) => run_history(env, global, &sub, tracer, io),
         other => dispatch_data_command(other, global, env, tracer, io),
     }
 }
@@ -261,7 +273,9 @@ fn dispatch_data_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         | Command::Backup { .. }
         | Command::Restore { .. }
         | Command::Storage(_)
-        | Command::Fs(_) => Err(CliError::Runtime(
+        | Command::Fs(_)
+        | Command::Attribution { .. }
+        | Command::History(_) => Err(CliError::Runtime(
             "internal error: command routed to wrong dispatcher".to_owned(),
         )),
     }

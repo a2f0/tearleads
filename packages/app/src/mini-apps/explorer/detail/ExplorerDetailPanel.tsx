@@ -227,6 +227,7 @@ function renderExplorerRouteDetail(
   ) {
     return (
       <ExplorerSectionsPanel
+        attributionUserLabelResolver={params.attributionUserLabelResolver}
         blobPickTarget={params.blobPickTarget}
         blobStore={params.blobStore}
         billingBlockedOrganizationId={params.billingBlockedOrganizationId}

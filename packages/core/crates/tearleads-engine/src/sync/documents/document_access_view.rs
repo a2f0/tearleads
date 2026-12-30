@@ -321,11 +321,29 @@ pub(super) fn show_document_access(
     let mut attachment_rows: Vec<Value> = bindings
         .iter()
         .map(|b| {
-            crate::json_obj! {
-                "bindingId": b.binding_id.as_str(),
-                "blobId": b.blob_id.as_str(),
-                "slotId": b.slot_id.as_str(),
+            let bind_ev = b.binding_event.get("event");
+            let ev_str = |k: &str| bind_ev.and_then(|e| e.get(k)).and_then(Value::as_str);
+            let wh_str = |k: &str| b.write_header.get(k).and_then(Value::as_str);
+            let mut row = serde_json::Map::new();
+            let _ = row.insert("bindingId".to_owned(), Value::String(b.binding_id.clone()));
+            let _ = row.insert("blobId".to_owned(), Value::String(b.blob_id.clone()));
+            let _ = row.insert("slotId".to_owned(), Value::String(b.slot_id.clone()));
+            for (k, v) in [
+                ("previousBindingId", b.previous_binding_id.as_deref()),
+                ("binderUserId", ev_str("signerUserId")),
+                ("binderDeviceId", ev_str("signerDeviceId")),
+                ("binderKeyFingerprint", ev_str("signerKeyFingerprint")),
+                ("binderSignedAt", ev_str("signedAt")),
+                ("uploaderUserId", wh_str("writerUserId")),
+                ("uploaderDeviceId", wh_str("writerDeviceId")),
+                ("uploaderKeyFingerprint", wh_str("writerKeyFingerprint")),
+                ("uploaderSignedAt", wh_str("signedAt")),
+            ] {
+                if let Some(val) = v.filter(|s| !s.is_empty()) {
+                    let _ = row.insert(k.to_owned(), Value::String(val.to_owned()));
+                }
             }
+            Value::Object(row)
         })
         .collect();
     sort_stable_by(&mut attachment_rows, |left, right| {

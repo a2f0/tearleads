@@ -18,6 +18,7 @@ use super::migrations_steps_late::{
     step_34_add_document_sync_reconcile_lost_ops, step_35_add_container_signed_access,
     step_36_add_document_verified_attribution, step_37_add_transparency_log_pins,
     step_38_add_peer_claim_attribution_and_device_labels,
+    step_39_add_blob_and_container_verified_attribution,
 };
 
 const DIRECTORY_USERS_TABLE: &str = "organization_read_model_directory_users";
@@ -109,6 +110,7 @@ pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
         36 => step_36_add_document_verified_attribution(storage),
         37 => step_37_add_transparency_log_pins(storage),
         38 => step_38_add_peer_claim_attribution_and_device_labels(storage),
+        39 => step_39_add_blob_and_container_verified_attribution(storage),
         other => Err(SchemaError::UnknownMigrationVersion(other)),
     }
 }

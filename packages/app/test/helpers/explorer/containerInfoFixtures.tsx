@@ -133,6 +133,10 @@ export type ContainerInfoPanelTestInput = {
   onOpenGrant?: ComponentProps<
     typeof ExplorerContainerInfoPanel
   >["onOpenGrant"];
+  online?: boolean;
+  resolveUserLabel?: ComponentProps<
+    typeof ExplorerContainerInfoPanel
+  >["resolveUserLabel"];
   setContainerIcon?: (
     containerId: string,
     icon: string | null,
@@ -159,9 +163,10 @@ export function createContainerInfoPanel(
       input.loadContainerInfo ?? (async () => createTestContainerInfo()),
     logError: () => undefined,
     onOpenGrant: input.onOpenGrant ?? (() => undefined),
-    online: true,
+    online: input.online ?? true,
     peerUserId: "peer-user-1",
     primaryDocumentSettings: null,
+    resolveUserLabel: input.resolveUserLabel,
     setContainerIcon: input.setContainerIcon ?? (async () => null),
     shareWithGroup: input.shareWithGroup ?? (async () => true),
     shareScope: TEST_CONTAINER_SHARE_SCOPE,

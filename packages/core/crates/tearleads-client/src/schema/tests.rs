@@ -89,8 +89,8 @@ fn catalog_matches_generated_database_sqlite_json_without_drift() {
 #[test]
 fn every_table_ddl_is_unique_valid_and_covers_its_required_columns() {
     let tables = all_tables();
-    assert_eq!(tables.len(), 94);
-    assert_eq!(client_sdk_tables().len(), 86);
+    assert_eq!(tables.len(), 96);
+    assert_eq!(client_sdk_tables().len(), 88);
     assert_eq!(fts5_tables().len(), 6);
     assert_eq!(host_projection_tables().len(), 1);
 
@@ -158,8 +158,8 @@ fn every_table_ddl_is_unique_valid_and_covers_its_required_columns() {
         }
     }
 
-    assert_eq!(sdk_index_count, 47);
-    assert_eq!(total_index_count, 48);
+    assert_eq!(sdk_index_count, 50);
+    assert_eq!(total_index_count, 51);
     assert!(find_table("nonexistent_table").is_none());
 }
 

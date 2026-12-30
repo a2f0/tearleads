@@ -2,19 +2,24 @@
 
 use tearleads_client::ports::SqlRow;
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::blob_attribution::{
+    BlobVerifiedAttributionRecord, list_blob_verified_attribution_by_blob_ids,
+    list_blob_verified_attribution_for_document,
+};
 use tearleads_client::repos::blob_thumbnails::{
     BlobThumbnailStatus as RepoThumbnailStatus, get_blob_thumbnail,
 };
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_proto::engine::v1::{
     BlobEncryptionOverride, BlobInfoAttachmentKind, BlobInfoReference, BlobInfoRow,
     BlobInfoSortDirection, BlobInfoSortKey, BlobThumbnailCandidate, BlobThumbnailEntry,
     BlobThumbnailStatus, ClearBlobThumbnailsRequest, ClearBlobThumbnailsResponse,
     DeleteBlobRequest, DeleteBlobResponse, DeleteBlobThumbnailRequest, DeleteBlobThumbnailResponse,
     EngineBlobServiceHandler, EngineThumbnailServiceHandler, GetBlobThumbnailRequest,
-    GetBlobThumbnailResponse, ListBlobInfoRequest, ListBlobInfoResponse,
-    ListBlobsNeedingThumbnailsRequest, ListBlobsNeedingThumbnailsResponse, ReadBlobRequest,
-    ReadBlobResponse, RecordBlobThumbnailRequest, RecordBlobThumbnailResponse, WriteBlobRequest,
-    WriteBlobResponse,
+    GetBlobThumbnailResponse, ListBlobAttributionRequest, ListBlobAttributionResponse,
+    ListBlobInfoRequest, ListBlobInfoResponse, ListBlobsNeedingThumbnailsRequest,
+    ListBlobsNeedingThumbnailsResponse, ReadBlobRequest, ReadBlobResponse,
+    RecordBlobThumbnailRequest, RecordBlobThumbnailResponse, WriteBlobRequest, WriteBlobResponse,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -28,6 +33,12 @@ use crate::blobs::commands_thumbnails::{
     clear_blob_thumbnails_core, delete_blob_thumbnail_core, list_blobs_needing_thumbnails_core,
     record_blob_thumbnail_core,
 };
+use crate::blobs::proto_provenance::{
+    encode_blob_attribution_event_proto, find_latest_bind_for_reference,
+};
+use crate::documents::proto_documents_attribution::{
+    load_own_device_label_map, resolve_device_label,
+};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
@@ -37,11 +48,22 @@ pub(crate) fn override_ref(encryption: Option<&BlobEncryptionOverride>) -> Optio
     encryption.map(|enc| (enc.blob_key.as_slice(), enc.blob_namespace.as_str()))
 }
 
-fn encode_proto_reference(row: &SqlRow) -> BlobInfoReference {
+fn encode_proto_reference(
+    row: &SqlRow,
+    blob_events: &[BlobVerifiedAttributionRecord],
+    own_user_id: &str,
+    device_labels: &StringMap<String>,
+) -> BlobInfoReference {
     let attachment_kind = match opt_text(row, "attachment_kind").as_deref() {
         Some("pending") => BlobInfoAttachmentKind::Pending,
         _ => BlobInfoAttachmentKind::Local,
     };
+    let document_id = opt_text(row, "document_id");
+    let local_id = opt_text(row, "local_id").unwrap_or_default();
+    let slot_id = opt_text(row, "slot_id").unwrap_or_default();
+    let matched =
+        find_latest_bind_for_reference(blob_events, document_id.as_deref(), &local_id, &slot_id);
+    let uploader = matched.and_then(|ev| ev.uploader.as_ref());
     BlobInfoReference {
         attachment_kind: attachment_kind.into(),
         blob_id: opt_text(row, "blob_id"),
@@ -49,15 +71,36 @@ fn encode_proto_reference(row: &SqlRow) -> BlobInfoReference {
         container_id: opt_text(row, "container_id"),
         created_at: opt_text(row, "created_at"),
         document_icon: opt_text(row, "document_icon"),
-        document_id: opt_text(row, "document_id"),
+        document_id,
         document_kind: opt_text(row, "document_kind"),
         document_title: opt_text(row, "document_title"),
-        local_id: opt_text(row, "local_id").unwrap_or_default(),
+        local_id,
         mime_type: opt_text(row, "mime_type"),
         name: opt_text(row, "name"),
-        slot_id: opt_text(row, "slot_id").unwrap_or_default(),
+        slot_id,
         storage_key: opt_text(row, "storage_key").unwrap_or_default(),
         updated_at: opt_text(row, "updated_at"),
+        binding_id: matched.map(|ev| ev.binding_id.clone()),
+        previous_binding_id: matched.and_then(|ev| ev.previous_binding_id.clone()),
+        binder_user_id: matched.map(|ev| ev.binder_user_id.clone()),
+        binder_device_id: matched.map(|ev| ev.binder_device_id.clone()),
+        binder_device_label: matched.and_then(|ev| {
+            resolve_device_label(
+                &ev.binder_user_id,
+                &ev.binder_device_id,
+                own_user_id,
+                device_labels,
+            )
+        }),
+        binder_key_fingerprint: matched.map(|ev| ev.binder_key_fingerprint.clone()),
+        binder_signed_at: matched.map(|ev| ev.binder_signed_at.clone()),
+        uploader_user_id: uploader.map(|u| u.user_id.clone()),
+        uploader_device_id: uploader.map(|u| u.device_id.clone()),
+        uploader_device_label: uploader.and_then(|u| {
+            resolve_device_label(&u.user_id, &u.device_id, own_user_id, device_labels)
+        }),
+        uploader_key_fingerprint: uploader.map(|u| u.key_fingerprint.clone()),
+        uploader_signed_at: uploader.map(|u| u.signed_at.clone()),
     }
 }
 
@@ -163,28 +206,102 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
         )
         .map_err(EngineProtoError::from_cmd_err)?;
 
+        let mut blob_id_set = StringSet::new();
+        for (row, _) in &page.rows {
+            if let Some(bid) = opt_text(row, "blob_id").filter(|s| !s.is_empty()) {
+                blob_id_set.insert(bid);
+            }
+        }
+        let blob_ids: Vec<String> = blob_id_set.into_iter().collect();
+        let mut storage = HostStoragePort::new(self.host);
+        let all_events = list_blob_verified_attribution_by_blob_ids(&mut storage, &blob_ids)
+            .map_err(map_repo_err)?;
+        let mut events_by_blob: StringMap<Vec<BlobVerifiedAttributionRecord>> = StringMap::new();
+        for ev in all_events {
+            if let Some(list) = events_by_blob.get_mut(&ev.blob_id) {
+                list.push(ev);
+            } else {
+                let _ = events_by_blob.insert(ev.blob_id.clone(), vec![ev]);
+            }
+        }
+        let (own_user_id, device_labels) = load_own_device_label_map(self.host, self.state);
+
         let rows = page
             .rows
             .into_iter()
-            .map(|(row, refs)| BlobInfoRow {
-                blob_id: opt_text(&row, "blob_id"),
-                byte_length: col_i64(&row, "byte_length"),
-                created_at: opt_text(&row, "created_at"),
-                document_count: col_i64(&row, "document_count"),
-                key: opt_text(&row, "blob_key").unwrap_or_default(),
-                mime_type: opt_text(&row, "mime_type"),
-                name: opt_text(&row, "name"),
-                organization_id: opt_text(&row, "organization_id"),
-                reference_count: col_i64(&row, "reference_count"),
-                references: refs.iter().map(encode_proto_reference).collect(),
-                storage_key: opt_text(&row, "storage_key").unwrap_or_default(),
-                updated_at: opt_text(&row, "updated_at"),
+            .map(|(row, refs)| {
+                let blob_id = opt_text(&row, "blob_id");
+                let blob_events = blob_id
+                    .as_deref()
+                    .and_then(|bid| events_by_blob.get(bid))
+                    .map_or(&[][..], Vec::as_slice);
+                let uploader = blob_events.iter().find_map(|ev| ev.uploader.as_ref());
+                BlobInfoRow {
+                    blob_id,
+                    byte_length: col_i64(&row, "byte_length"),
+                    created_at: opt_text(&row, "created_at"),
+                    document_count: col_i64(&row, "document_count"),
+                    key: opt_text(&row, "blob_key").unwrap_or_default(),
+                    mime_type: opt_text(&row, "mime_type"),
+                    name: opt_text(&row, "name"),
+                    organization_id: opt_text(&row, "organization_id"),
+                    reference_count: col_i64(&row, "reference_count"),
+                    references: refs
+                        .iter()
+                        .map(|r| {
+                            encode_proto_reference(r, blob_events, &own_user_id, &device_labels)
+                        })
+                        .collect(),
+                    storage_key: opt_text(&row, "storage_key").unwrap_or_default(),
+                    updated_at: opt_text(&row, "updated_at"),
+                    uploader_user_id: uploader.map(|u| u.user_id.clone()),
+                    uploader_device_id: uploader.map(|u| u.device_id.clone()),
+                    uploader_device_label: uploader.and_then(|u| {
+                        resolve_device_label(&u.user_id, &u.device_id, &own_user_id, &device_labels)
+                    }),
+                    uploader_key_fingerprint: uploader.map(|u| u.key_fingerprint.clone()),
+                    uploader_signed_at: uploader.map(|u| u.signed_at.clone()),
+                    attribution_events: blob_events
+                        .iter()
+                        .map(|ev| {
+                            encode_blob_attribution_event_proto(ev, &own_user_id, &device_labels)
+                        })
+                        .collect(),
+                }
             })
             .collect();
 
         Ok(ListBlobInfoResponse {
             rows,
             total_count: page.total_count,
+        })
+    }
+
+    fn list_blob_attribution(
+        &mut self,
+        request: ListBlobAttributionRequest,
+    ) -> Result<ListBlobAttributionResponse, Self::Error> {
+        let blob_id = validate_opt_non_empty(request.blob_id.as_deref(), "blobId")?;
+        let document_id = validate_opt_non_empty(request.document_id.as_deref(), "documentId")?;
+        let local_id = validate_opt_non_empty(request.local_id.as_deref(), "localId")?;
+        let mut storage = HostStoragePort::new(self.host);
+        let records = if let Some(bid) = blob_id {
+            list_blob_verified_attribution_by_blob_ids(&mut storage, &[bid.to_owned()])
+                .map_err(map_repo_err)?
+        } else if document_id.is_some() || local_id.is_some() {
+            list_blob_verified_attribution_for_document(&mut storage, document_id, local_id)
+                .map_err(map_repo_err)?
+        } else {
+            return Err(EngineProtoError::invalid_argument(
+                "ListBlobAttribution requires at least one of blobId, documentId, or localId",
+            ));
+        };
+        let (own_user_id, device_labels) = load_own_device_label_map(self.host, self.state);
+        Ok(ListBlobAttributionResponse {
+            events: records
+                .iter()
+                .map(|rec| encode_blob_attribution_event_proto(rec, &own_user_id, &device_labels))
+                .collect(),
         })
     }
 }

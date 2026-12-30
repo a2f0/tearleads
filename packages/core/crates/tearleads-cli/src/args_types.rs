@@ -48,6 +48,18 @@ pub(crate) enum StorageAction {
     Clear,
 }
 
+/// Sub-action for `tearleads history <action>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HistoryCommand {
+    /// Stream and cryptographically verify a document's full signed history.
+    Verify {
+        /// VFS path, local document ID, or server document ID.
+        target: String,
+        /// Emit structured JSON output instead of human-readable text.
+        json: bool,
+    },
+}
+
 /// Sub-action for `tearleads fs <action>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FsCommand {
@@ -155,6 +167,17 @@ pub(crate) enum Command {
     Storage(StorageAction),
     /// Interact with the mountable Virtual Filesystem projection.
     Fs(FsCommand),
+    /// Inspect verified local/synced provenance for a container, document, or blob.
+    Attribution {
+        /// VFS path, container ID, local/server document ID, blob ID, or storage key.
+        target: String,
+        /// Read directly from the local encrypted store without syncing from the API.
+        offline: bool,
+        /// Emit structured JSON output instead of human-readable text.
+        json: bool,
+    },
+    /// Inspect or cryptographically verify document update history.
+    History(HistoryCommand),
     /// Restore a matrix-secrets directory into a new folder under the personal root.
     RestoreMatrixSecrets {
         /// Local matrix-secrets directory path to read.

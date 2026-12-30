@@ -12,6 +12,8 @@ import {
 import {
   MiniAppInfoRow,
   MiniAppInfoTable,
+  MiniAppKeyValueList,
+  MiniAppKeyValueRow,
 } from "../../../../components/mini-app/MiniAppTable";
 import { getFilePreviewKind } from "../../../../document-types/shared/filePreviewKind";
 import {
@@ -36,6 +38,11 @@ import {
   getExplorerBlobBrowserDocumentCountLabel,
   getExplorerBlobBrowserReferenceCountLabel,
 } from "../../labels";
+import {
+  type ExplorerAttributionUserLabelResolver,
+  formatExplorerAttachmentEventAction,
+  formatExplorerVerifiedActor,
+} from "../attributionDisplay";
 import { compactId } from "../compactId";
 import { BlobReferencesSection } from "./ExplorerBlobReferencesSection";
 import { useBlobDetailToolbarActions } from "./useBlobDetailToolbarActions";
@@ -46,10 +53,28 @@ const PdfInlineViewer = lazy(
 );
 
 function BlobMetadataSection(params: {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
   blob: BlobInfo;
   preview: BlobPreviewState;
 }) {
-  const { blob, preview } = params;
+  const { attributionUserLabelResolver, blob, preview } = params;
+  const uploader =
+    blob.uploaderUserId || blob.uploaderKeyFingerprint
+      ? formatExplorerVerifiedActor(
+          {
+            deviceId: blob.uploaderDeviceId,
+            deviceLabel: blob.uploaderDeviceLabel,
+            keyFingerprint: blob.uploaderKeyFingerprint,
+            userId: blob.uploaderUserId,
+          },
+          attributionUserLabelResolver,
+        )
+      : null;
+  const uploaderSigned = blob.uploaderSignedAt
+    ? formatMiniAppDateTime(blob.uploaderSignedAt, { emptyFallback: "" })
+    : "";
 
   return (
     <MiniAppInfoSection heading={EXPLORER_LABELS.blobBrowserMetadataHeading}>
@@ -93,8 +118,72 @@ function BlobMetadataSection(params: {
               emptyFallback: "-",
             })}
           </MiniAppInfoRow>
+          {uploader?.label ? (
+            <MiniAppInfoRow
+              label={EXPLORER_LABELS.blobBrowserUploadedByRow}
+              title={
+                [uploader.title, blob.uploaderSignedAt]
+                  .filter(Boolean)
+                  .join(" · ") || undefined
+              }
+            >
+              {[uploader.label, uploaderSigned].filter(Boolean).join(" · ")}
+            </MiniAppInfoRow>
+          ) : null}
         </tbody>
       </MiniAppInfoTable>
+    </MiniAppInfoSection>
+  );
+}
+
+function BlobProvenanceSection(params: {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
+  blob: BlobInfo;
+}) {
+  const events = params.blob.attributionEvents ?? [];
+  if (events.length === 0) return null;
+  return (
+    <MiniAppInfoSection heading={EXPLORER_LABELS.blobBrowserProvenanceHeading}>
+      <MiniAppKeyValueList>
+        {events.map((ev) => {
+          const action = formatExplorerAttachmentEventAction(ev, {
+            bound: EXPLORER_LABELS.blobBrowserProvenanceActionBound,
+            detached: EXPLORER_LABELS.blobBrowserProvenanceActionDetached,
+            replaced: EXPLORER_LABELS.blobBrowserProvenanceActionReplaced,
+          });
+          const binder = formatExplorerVerifiedActor(
+            {
+              deviceId: ev.binderDeviceId,
+              deviceLabel: ev.binderDeviceLabel,
+              keyFingerprint: ev.binderKeyFingerprint,
+              userId: ev.binderUserId,
+            },
+            params.attributionUserLabelResolver,
+          );
+          const parts = [
+            compactId(ev.slotId),
+            binder.label
+              ? `${EXPLORER_LABELS.blobBrowserProvenanceBoundByPrefix} ${binder.label}`
+              : null,
+            formatMiniAppDateTime(ev.binderSignedAt, { emptyFallback: "" }),
+          ].filter((part): part is string => Boolean(part));
+          return (
+            <MiniAppKeyValueRow
+              key={ev.eventHash}
+              label={`${action} · ${compactId(ev.documentId)}`}
+              title={
+                [binder.title, ev.binderSignedAt, ev.eventHash]
+                  .filter(Boolean)
+                  .join(" · ") || undefined
+              }
+            >
+              {parts.join(" · ")}
+            </MiniAppKeyValueRow>
+          );
+        })}
+      </MiniAppKeyValueList>
     </MiniAppInfoSection>
   );
 }
@@ -294,6 +383,9 @@ function BlobPreviewSection(params: {
 }
 
 export function BlobDetail(params: {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
   blob: BlobInfo | null;
   blobStore: BlobStore;
   containerNamesById: ReadonlyMap<string, string>;
@@ -342,12 +434,20 @@ export function BlobDetail(params: {
           onOpenImage={toolbar.openImage}
           preview={preview}
         />
-        <BlobMetadataSection blob={blob} preview={preview} />
+        <BlobMetadataSection
+          attributionUserLabelResolver={params.attributionUserLabelResolver}
+          blob={blob}
+          preview={preview}
+        />
         <BlobReferencesSection
           blob={blob}
           containerNamesById={params.containerNamesById}
           openDocumentInfoRoute={params.openDocumentInfoRoute}
           selectDocumentProjection={params.selectDocumentProjection}
+        />
+        <BlobProvenanceSection
+          attributionUserLabelResolver={params.attributionUserLabelResolver}
+          blob={blob}
         />
       </MiniAppPanel>
       {toolbar.viewerUrl ? (

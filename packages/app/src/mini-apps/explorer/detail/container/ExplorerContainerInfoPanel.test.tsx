@@ -421,3 +421,68 @@ test("container info remote tabs show an unavailable state for local-only contai
   expect(view.getByText("Remote container info is unavailable.")).toBeTruthy();
   expect(view.queryByRole("button", { name: "Share" })).toBeNull();
 });
+
+test("container info attribution tab renders offline-first verified access events and metadata contributors", async () => {
+  const view = renderContainerInfoPanel({
+    loadContainerInfo: async () =>
+      createTestContainerInfo({
+        attribution: {
+          accessEvents: [
+            {
+              detailJson: "{}",
+              epoch: 2,
+              eventHash: "cev-grant",
+              eventId: "ceid-grant",
+              eventType: "container.grant",
+              manifestHash: "cmh-2",
+              objectId: "container-1",
+              objectKind: "container",
+              organizationId: "org-1",
+              previousManifestHash: "cmh-1",
+              signedAt: "2026-06-01T09:00:00.000Z",
+              signerDeviceId: "dev-alice",
+              signerDeviceLabel: "Alice Desktop",
+              signerKeyFingerprint: "fp-alice",
+              signerUserId: "user-alice",
+              transparencyLeafIndex: null,
+              transparencyLogId: null,
+              transparencyTreeSize: null,
+            },
+          ],
+          metadataContributors: [
+            {
+              opCount: 3,
+              writerKeyFingerprint: "fp-alice",
+              writerUserId: "user-alice",
+            },
+          ],
+          metadataSpans: [],
+        },
+        remoteInfo: null,
+      }),
+    online: false,
+    resolveUserLabel: (userId) => (userId === "user-alice" ? "Alice" : null),
+  });
+
+  await waitFor(() => {
+    expect(view.getByText("Local Details")).toBeTruthy();
+  });
+
+  fireEvent.click(view.getByRole("tab", { name: "Attribution" }));
+  expect(view.queryByText("Remote container info is unavailable.")).toBeNull();
+  expect(
+    view.getByRole("heading", {
+      name: EXPLORER_LABELS.containerInfoAccessEventsHeading,
+    }),
+  ).toBeTruthy();
+  expect(view.getByText("container.grant")).toBeTruthy();
+  expect(
+    view.getByText(/Alice · Alice Desktop \(dev-alice\) · epoch 2/u),
+  ).toBeTruthy();
+  expect(
+    view.getByRole("heading", {
+      name: EXPLORER_LABELS.containerInfoMetadataContributorsHeading,
+    }),
+  ).toBeTruthy();
+  expect(view.getByText("3 ops")).toBeTruthy();
+});

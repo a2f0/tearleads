@@ -1,13 +1,11 @@
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
 import type {
   EngineDocumentAttachmentCopy,
-  EngineDocumentAttributionAuthorityKind,
   EngineDocumentBlameReport,
   EngineDocumentFieldBlame,
   EngineDocumentSessionAttachment,
   EngineDocumentSessionRow,
   EngineDocumentValidationIssue,
-  EngineDocumentVerifiedAttributionSpan,
   EnginePeerWriterAttribution,
 } from "./engineSessionTypes";
 import type {
@@ -30,12 +28,19 @@ import {
   type DocumentRowData,
   type DocumentSummary,
   type DocumentValidationIssue,
-  type DocumentVerifiedAttributionSpan,
   type InspectDocumentBlameResponse,
   type ListDocumentAttributionResponse,
   type PeerWriterAttribution,
 } from "./generated/tearleads/engine/v1/documents_pb";
 import type { LoadDocumentSummaryResponse } from "./generated/tearleads/engine/v1/queries_pb";
+import {
+  mapBlobVerifiedAttributionEvent,
+  mapVerifiedAccessEventAttribution,
+  mapVerifiedAttributionSpan,
+} from "./provenance/engineProvenanceMappers";
+
+export { mapVerifiedAttributionSpan } from "./provenance/engineProvenanceMappers";
+
 import { assertWellFormedString, TearleadsCoreError } from "./rpc";
 
 export function toRequiredBigInt(
@@ -82,55 +87,6 @@ export function encodeNullableStringMap(
     entries.push([key, value === null ? {} : { value }]);
   }
   return Object.fromEntries(entries);
-}
-
-function decodeAuthorityKind(
-  value: string,
-): EngineDocumentAttributionAuthorityKind {
-  if (
-    value === "authored" ||
-    value === "relayed" ||
-    value === "direct" ||
-    value === "local_uncommitted"
-  ) {
-    return value;
-  }
-  throw new TearleadsCoreError(
-    ErrorCode.INTERNAL,
-    `unknown attribution authorityKind '${value}'`,
-  );
-}
-
-export function mapVerifiedAttributionSpan(
-  span: DocumentVerifiedAttributionSpan,
-): EngineDocumentVerifiedAttributionSpan {
-  return {
-    authorDeviceId: span.authorDeviceId ?? null,
-    authorDeviceLabel: span.authorDeviceLabel ?? null,
-    authorKeyFingerprint: span.authorKeyFingerprint ?? null,
-    authorUserId: span.authorUserId ?? null,
-    authorityKind: decodeAuthorityKind(span.authorityKind),
-    endCounter: span.endCounter,
-    peerId: span.peerId,
-    receiveOrder: Number(span.receiveOrder),
-    serverCreatedAt: span.serverCreatedAt,
-    signedAt: span.signedAt,
-    startCounter: span.startCounter,
-    transparencyLeafIndex:
-      span.transparencyLeafIndex !== undefined
-        ? Number(span.transparencyLeafIndex)
-        : null,
-    transparencyLogId: span.transparencyLogId ?? null,
-    transparencyTreeSize:
-      span.transparencyTreeSize !== undefined
-        ? Number(span.transparencyTreeSize)
-        : null,
-    updateId: span.updateId,
-    writerDeviceId: span.writerDeviceId,
-    writerDeviceLabel: span.writerDeviceLabel ?? null,
-    writerKeyFingerprint: span.writerKeyFingerprint,
-    writerUserId: span.writerUserId,
-  };
 }
 
 export function mapPeerWriters(
@@ -353,11 +309,13 @@ export function mapListDocumentAttributionResponse(
   res: ListDocumentAttributionResponse,
 ): EngineListDocumentAttributionResult {
   return {
+    attachmentEvents: res.attachmentEvents.map(mapBlobVerifiedAttributionEvent),
     contributors: res.contributors.map((c) => ({
       opCount: Number(c.opCount),
       writerKeyFingerprint: c.writerKeyFingerprint,
       writerUserId: c.writerUserId,
     })),
+    linkEvents: res.linkEvents.map(mapVerifiedAccessEventAttribution),
     localId: res.localId,
     peerWriters: mapPeerWriters(res.peerWriters),
     spans: res.spans.map(mapVerifiedAttributionSpan),

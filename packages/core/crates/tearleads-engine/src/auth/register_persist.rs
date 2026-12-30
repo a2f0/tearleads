@@ -5,6 +5,9 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
+use tearleads_client::repos::container_attribution::{
+    VerifiedAccessObjectKind, record_container_verified_attribution,
+};
 use tearleads_client::repos::containers::{
     ContainerRecord, upsert_container, upsert_verified_session_root,
 };
@@ -29,6 +32,7 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 use crate::sync::SyncError;
 use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::local_root_reconcile::organization_root;
+use crate::sync::provenance::access_records::{RawAccessEventRef, extract_access_event_from_raw};
 use crate::sync::session_root::proof::record_personal_root_proof_from_event_and_body;
 
 pub(super) struct SeededContainerPersistence<'a> {
@@ -193,6 +197,44 @@ fn persist_organization_bootstrap_rows<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn record_bootstrap_container_provenance<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    organization_id: &str,
+    entry: &SeededContainerPersistence<'_>,
+) -> Result<(), SyncError> {
+    let mut attr_records = Vec::with_capacity(2);
+    if let Some(ev) = entry.plan.request_json.get("event")
+        && let Some(rec) = extract_access_event_from_raw(&RawAccessEventRef {
+            object_kind: VerifiedAccessObjectKind::Container,
+            organization_id,
+            object_id: &entry.plan.container_id,
+            epoch: 1,
+            manifest_hash: Some(&entry.plan.manifest_hash),
+            event_hash: None,
+            event: ev,
+            body: entry.plan.request_json.get("body"),
+        })
+    {
+        attr_records.push(rec);
+    }
+    if let Some(ev) = entry.metadata_doc.base_create_json.get("event")
+        && let Some(rec) = extract_access_event_from_raw(&RawAccessEventRef {
+            object_kind: VerifiedAccessObjectKind::Document,
+            organization_id,
+            object_id: &entry.metadata_doc.document_id,
+            epoch: 1,
+            manifest_hash: Some(&entry.metadata_doc.manifest_hash),
+            event_hash: Some(&entry.metadata_doc.event_hash),
+            event: ev,
+            body: entry.metadata_doc.base_create_json.get("body"),
+        })
+    {
+        attr_records.push(rec);
+    }
+    record_container_verified_attribution(tx, &attr_records)?;
+    Ok(())
+}
+
 fn persist_containers<S: StoragePort + ?Sized>(
     tx: &mut S,
     input: &OrgBootstrapPersistInput<'_>,
@@ -220,6 +262,7 @@ fn persist_containers<S: StoragePort + ?Sized>(
                 updated_at: input.now_iso.to_owned(),
             },
         )?;
+        record_bootstrap_container_provenance(tx, input.organization_id, entry)?;
         upsert_container(
             tx,
             &ContainerRecord {

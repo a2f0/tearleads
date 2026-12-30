@@ -16,6 +16,7 @@ import type { BlobPickTarget } from "../../shared/blob-pick/BlobPickProvider";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerRoute, OpenExplorerBlobRoute } from "../routes";
+import type { ExplorerAttributionUserLabelResolver } from "./attributionDisplay";
 import { ExplorerBlobBrowserPanel } from "./blob/ExplorerBlobBrowserPanel";
 import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
 import { ExplorerSyncLanesPanel } from "./sync/ExplorerSyncLanesPanel";
@@ -43,6 +44,9 @@ const EXPLORER_SECTION_TABS: ReadonlyArray<
 ];
 
 interface ExplorerSectionsPanelProps {
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
   route: ExplorerRoute;
   billingBlockedOrganizationId: string | null;
   billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
@@ -82,6 +86,7 @@ function ExplorerSectionsActivePanel(params: ExplorerSectionsPanelProps) {
   if (route.view === "blob-browser") {
     return (
       <ExplorerBlobBrowserPanel
+        attributionUserLabelResolver={params.attributionUserLabelResolver}
         blobStore={params.blobStore}
         loadBlobInfo={params.loadBlobInfo}
         nodes={params.nodes}

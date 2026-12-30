@@ -337,6 +337,8 @@ function dispatchExtraCommand(
     case "listDownloadHistory":
     case "clearDownloadHistory":
     case "listBlobInfo":
+    case "listBlobAttribution":
+    case "listContainerAttribution":
     case "listDocumentAttribution":
     case "inspectDocumentBlame":
     case "inspectFieldHistory":

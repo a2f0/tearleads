@@ -10,7 +10,7 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::backup::IncidentRecordingOutcome;
 use crate::sync::crawl::containers::container_roles::{
@@ -21,6 +21,10 @@ use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use crate::sync::projections::deletion::compare_deletion;
+use crate::sync::provenance::access_records::{
+    record_verified_bundle_event, record_verified_container_projection_history,
+    record_verified_document_projection_events,
+};
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::root_founders::{Founders, refused_root};
@@ -30,23 +34,10 @@ use crate::sync::trust::served_organization::{
 };
 use crate::sync::{SyncError, WriterKeyMap};
 use lineage::advance_checked_checkpoint;
+pub(in crate::sync) use lineage::map_checkpoint_err;
 
 #[path = "checkpoint_lineage.rs"]
 pub(in crate::sync) mod lineage;
-
-pub(in crate::sync) fn map_checkpoint_err(err: RepoError) -> SyncError {
-    match err {
-        RepoError::RollbackDetected(_) => SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::Rollback,
-            "access manifest is older than the local checkpoint",
-        )),
-        RepoError::EquivocationDetected(_) => SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::Equivocation,
-            "access manifest conflicts with the local checkpoint",
-        )),
-        other => SyncError::Repo(other),
-    }
-}
 
 pub(in crate::sync) fn collect_manifest_links(
     bundles: &[Value],
@@ -145,6 +136,11 @@ pub(in crate::sync) fn advance_container_path_checkpoints<S: StoragePort + ?Size
             is_newest,
         )?;
         confirm_signed_container(storage, state, now_iso)?;
+        record_verified_bundle_event(
+            storage,
+            bundle,
+            tearleads_client::repos::container_attribution::VerifiedAccessObjectKind::Container,
+        )?;
     }
     Ok(())
 }
@@ -214,6 +210,7 @@ pub(in crate::sync) fn advance_document_manifest_checkpoint<S: StoragePort + ?Si
                 )?;
             }
         }
+        record_verified_document_projection_events(tx, doc_projection)?;
         settle_false_records(tx, false_records, now_iso)
     })
 }
@@ -381,6 +378,7 @@ pub(in crate::sync) fn enforce_container_projection_checkpoint<S: StoragePort + 
         run_sync_savepoint(storage, "proj_ctr_cp", |tx| {
             let false_records = hold_to_known_organization(tx, projection)?;
             advance_container_path_checkpoints(tx, path, &links, None, is_newest, now_iso)?;
+            record_verified_container_projection_history(tx, projection)?;
             settle_false_records(tx, false_records, now_iso)
         })?;
     }

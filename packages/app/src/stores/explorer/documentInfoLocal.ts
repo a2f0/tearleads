@@ -49,15 +49,49 @@ function mapBlobReferenceToAttachment(
   }
   return {
     attachmentKind: "local",
+    ...(ref.binderDeviceId !== undefined
+      ? { binderDeviceId: ref.binderDeviceId }
+      : {}),
+    ...(ref.binderDeviceLabel !== undefined
+      ? { binderDeviceLabel: ref.binderDeviceLabel }
+      : {}),
+    ...(ref.binderKeyFingerprint !== undefined
+      ? { binderKeyFingerprint: ref.binderKeyFingerprint }
+      : {}),
+    ...(ref.binderSignedAt !== undefined
+      ? { binderSignedAt: ref.binderSignedAt }
+      : {}),
+    ...(ref.binderUserId !== undefined
+      ? { binderUserId: ref.binderUserId }
+      : {}),
+    ...(ref.bindingId !== undefined ? { bindingId: ref.bindingId } : {}),
     blobId: ref.blobId,
     byteLength: ref.byteLength,
     createdAt: null,
     localId,
     mimeType: ref.mimeType,
     name: ref.name,
+    ...(ref.previousBindingId !== undefined
+      ? { previousBindingId: ref.previousBindingId }
+      : {}),
     slotId: ref.slotId,
     storageKey: ref.storageKey,
     updatedAt: ref.updatedAt,
+    ...(ref.uploaderDeviceId !== undefined
+      ? { uploaderDeviceId: ref.uploaderDeviceId }
+      : {}),
+    ...(ref.uploaderDeviceLabel !== undefined
+      ? { uploaderDeviceLabel: ref.uploaderDeviceLabel }
+      : {}),
+    ...(ref.uploaderKeyFingerprint !== undefined
+      ? { uploaderKeyFingerprint: ref.uploaderKeyFingerprint }
+      : {}),
+    ...(ref.uploaderSignedAt !== undefined
+      ? { uploaderSignedAt: ref.uploaderSignedAt }
+      : {}),
+    ...(ref.uploaderUserId !== undefined
+      ? { uploaderUserId: ref.uploaderUserId }
+      : {}),
   };
 }
 
@@ -149,6 +183,7 @@ async function loadEngineDocumentAttributionDetails(
     blameRes?.kind === "documentBlame" ? blameRes.result.blame : null;
   const textBlame = blame?.textBlame ?? null;
   return {
+    attachmentEvents: [...(attrRes.result.attachmentEvents ?? [])],
     blameRanges: textBlame
       ? textBlame.ranges.map((range) => ({
           authorityKind: normalizeBlameAuthorityKind(range.authorityKind),
@@ -183,6 +218,7 @@ async function loadEngineDocumentAttributionDetails(
             writerUserId: entry.writerUserId,
           }))
         : null,
+    linkEvents: [...(attrRes.result.linkEvents ?? [])],
     rowBlame:
       blame && blame.rowBlame.length > 0
         ? blame.rowBlame.map((row) => ({
