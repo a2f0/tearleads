@@ -154,7 +154,7 @@ the signed-in user's own devices, decrypted labels
 from `UserDeviceState` are cached in device-local SQLite (`own_device_labels`)
 and attached to attribution spans as `authorDeviceLabel` and
 `writerDeviceLabel`
-([own device labels](../packages/core/crates/tearleads-client/src/repos/own_device_labels.rs)).
+([own device labels](../packages/core/crates/tearleads-client/src/repos/devices/own_device_labels.rs)).
 
 The Rust runtime serves attribution directly from SQLite via
 `ListDocumentAttribution`, `InspectDocumentBlame`, and the

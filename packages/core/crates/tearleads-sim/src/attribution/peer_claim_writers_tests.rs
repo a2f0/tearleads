@@ -166,7 +166,7 @@ fn bogus_claim_authors_do_not_starve_write_header_warmup_on_later_pages() -> Res
 
     // Page 1 update: Bob appends 65 distinct bogus `authorUserId` PeerClaim ops under one peer.
     let bogus_bytes = build_bogus_peer_claim_flood_bytes(&doc_id, 888_000_001, 65);
-    crate::attribution_peer_claim_tests::queue_relayed_delta_on_device(
+    super::peer_claim_tests::queue_relayed_delta_on_device(
         world.device(BOB_LAPTOP)?,
         &doc_id,
         &bogus_bytes,
@@ -315,7 +315,7 @@ fn transient_503_on_claim_author_warmup_retries_instead_of_committing_direct()
         "2026-04-12T12:05:01.000Z",
     )?;
 
-    crate::attribution_peer_claim_tests::queue_relayed_delta_on_device(
+    super::peer_claim_tests::queue_relayed_delta_on_device(
         world.device(LAPTOP)?,
         &note_local,
         &eve_bytes,
@@ -419,7 +419,7 @@ fn post_removal_device_state_hash_peer_claim_is_refused() -> Result<(), SimError
     )?;
 
     // LAPTOP relays the post-removal PeerClaim; BOB_LAPTOP pulls and must refuse it (Direct).
-    crate::attribution_peer_claim_tests::queue_relayed_delta_on_device(
+    super::peer_claim_tests::queue_relayed_delta_on_device(
         world.device(LAPTOP)?,
         &note_local,
         &forged_bytes,

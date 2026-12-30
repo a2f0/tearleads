@@ -36,13 +36,11 @@ mod app_scenario_tests;
 #[cfg(test)]
 mod app_slice_tests;
 #[cfg(test)]
+mod attribution;
+#[cfg(test)]
 mod attribution_lost_ack_parity_tests;
 #[cfg(test)]
 mod attribution_parity_tests;
-#[cfg(test)]
-mod attribution_peer_claim_tests;
-#[cfg(test)]
-mod attribution_peer_claim_writers_tests;
 #[cfg(test)]
 mod attribution_verify_backfill_tests;
 #[cfg(test)]
