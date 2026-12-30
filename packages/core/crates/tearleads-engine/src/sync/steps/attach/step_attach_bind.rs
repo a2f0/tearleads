@@ -15,7 +15,7 @@ use crate::sync::attachments::{
     verify_self_authored_adopted_binding,
 };
 use crate::sync::steps::attach::step_attach_repair::{
-    mark_repair_key_attempted, persist_repaired_attachment_projection,
+    mark_repair_key_attempted, persist_repaired_attachment_projection_in_tx,
 };
 use crate::sync::steps::attach::step_attach_stage::{
     ActiveAttachmentUpload, build_part_put_request,
@@ -25,6 +25,7 @@ use crate::sync::steps::step_http::{
     require_incoming_response,
 };
 use crate::sync::transport::error::find_header;
+use crate::sync::transport::remote_reset::run_sync_savepoint;
 
 pub(in crate::sync) enum StageActivation {
     SkipDeleted,
@@ -121,23 +122,42 @@ pub(in crate::sync) fn settle_bind_post_response<P: StepPorts>(
         Ok(resp) => {
             let ack = parse_blob_attachment_bind_ack(&resp)?;
             assert_bind_ack_matches(&ack, prepared)?;
-            if let Some(broken) = active.kind.broken_binding_id() {
-                persist_repaired_attachment_projection(deps, active)?;
+            let now_iso = deps.env.now_iso;
+            let broken = active.kind.broken_binding_id().map(str::to_owned);
+            let prov_rec =
+                crate::sync::provenance::blob_records::extract_blob_bind_record_from_prepared(
+                    prepared,
+                    &ack,
+                    Some(&active.pending.local_id),
+                );
+            run_sync_savepoint(deps.storage, "attach_bind_settle", |tx| {
+                if broken.is_some() {
+                    persist_repaired_attachment_projection_in_tx(tx, now_iso, active)?;
+                } else {
+                    let _ = persist_bound_attachment(
+                        tx,
+                        &active.pending,
+                        &active.plan.blob_id,
+                        active.plan.plaintext_byte_length,
+                        &active.plaintext_sha256,
+                        now_iso,
+                    )?;
+                }
+                if let Some(rec) = prov_rec.as_ref() {
+                    tearleads_client::repos::blob_attribution::record_blob_verified_attribution(
+                        tx,
+                        std::slice::from_ref(rec),
+                    )?;
+                }
+                Ok(())
+            })?;
+            if let Some(broken) = broken.as_deref() {
                 mark_repair_key_attempted(
                     deps,
                     &active.pending.slot_id,
                     broken,
                     &active.plaintext_sha256,
                 );
-            } else {
-                let _ = persist_bound_attachment(
-                    deps.storage,
-                    &active.pending,
-                    &active.plan.blob_id,
-                    active.plan.plaintext_byte_length,
-                    &active.plaintext_sha256,
-                    deps.env.now_iso,
-                )?;
             }
             Ok(BindPostOutcome::Bound)
         }
@@ -185,14 +205,24 @@ pub(in crate::sync) fn settle_adopt_bindings_response<P: StepPorts>(
             &active.plan,
             &deps.exec.author().signer_public_key,
         )?;
-        let _ = persist_bound_attachment(
-            deps.storage,
-            &active.pending,
-            &active.plan.blob_id,
-            active.plan.plaintext_byte_length,
-            &active.plaintext_sha256,
-            deps.env.now_iso,
-        )?;
+        let now_iso = deps.env.now_iso;
+        run_sync_savepoint(deps.storage, "attach_adopt_settle", |tx| {
+            let _ = persist_bound_attachment(
+                tx,
+                &active.pending,
+                &active.plan.blob_id,
+                active.plan.plaintext_byte_length,
+                &active.plaintext_sha256,
+                now_iso,
+            )?;
+            crate::sync::provenance::blob_records::record_verified_wire_binding(
+                tx,
+                found,
+                document_id,
+                Some(&active.pending.local_id),
+            )?;
+            Ok(())
+        })?;
         return Ok(false);
     }
     let fresh = create_fresh_upload_identity(deps.rng, &active.plan.plaintext_sha256)?;

@@ -123,6 +123,10 @@ where
         },
         None,
     )?;
+    let attr_record = crate::sync::provenance::access_records::extract_access_event_from_bundle(
+        &plan.served_bundle,
+        tearleads_client::repos::container_attribution::VerifiedAccessObjectKind::Document,
+    );
     held_citations.insert_served_bundle(plan.served_bundle);
     persist_created_document(
         storage,
@@ -134,6 +138,7 @@ where
         &plan.manifest_hash,
         &plan.bundle_digest,
         &served_str,
+        attr_record.as_ref(),
         effective_access,
         &staged_initial,
         initial_doc,
@@ -346,6 +351,9 @@ fn persist_created_document<S: StoragePort + ?Sized>(
     manifest_hash: &str,
     bundle_digest: &str,
     served_str: &str,
+    attr_record: Option<
+        &tearleads_client::repos::container_attribution::VerifiedAccessEventAttributionRecord,
+    >,
     effective_access_level: &str,
     prepared: &PreparedInitialDoc,
     initial_doc: Option<&LoroDoc>,
@@ -363,6 +371,12 @@ fn persist_created_document<S: StoragePort + ?Sized>(
                 updated_at: now_iso.to_owned(),
             },
         )?;
+        if let Some(rec) = attr_record {
+            tearleads_client::repos::container_attribution::record_container_verified_attribution(
+                tx,
+                std::slice::from_ref(rec),
+            )?;
+        }
         write_verified_manifest_bundles(
             tx,
             &[VerifiedAccessManifestBundle {
@@ -436,4 +450,44 @@ fn persist_created_document<S: StoragePort + ?Sized>(
         Ok(())
     })?;
     Ok(())
+}
+
+impl DefaultSyncLaneExecutor {
+    /// Reads and cryptographically verifies a document's access projection and
+    /// active attachment bindings, persisting verified `attachment.bind`
+    /// provenance rows without downloading encrypted blob payloads.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on HTTP, protocol, cryptographic, or SQLite failure.
+    pub fn read_document_access<S, H, C, K, R>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        (document_id, now_iso): (&str, &str),
+    ) -> Result<serde_json::Value, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        C: tearleads_client::ports::BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        let mut machine =
+            crate::sync::current_folder::document_access::ReadDocumentAccessStepMachine::new(
+                document_id.to_owned(),
+            );
+        crate::sync::steps::step_http::run_step_machine_blocking(
+            self,
+            storage,
+            client,
+            crypto,
+            rng,
+            held_citations,
+            now_iso,
+            |deps, incoming| machine.step(deps, incoming),
+        )
+    }
 }

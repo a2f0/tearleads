@@ -378,6 +378,7 @@ fn delete_folded_old_document_rows<S: StoragePort + ?Sized>(
         ],
     })?;
     for table in [
+        "blob_verified_attribution",
         "document_attachment_blob_projection",
         "document_avatar_projection",
         "document_pending_attachments",
@@ -436,6 +437,7 @@ pub(in crate::sync) fn remap_archived_canonical_document_local_ids<S: StoragePor
             })?;
         }
         for table in [
+            "blob_verified_attribution",
             "document_projection",
             "document_projection_text",
             "document_avatar_projection",

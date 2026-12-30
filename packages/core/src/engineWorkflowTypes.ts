@@ -18,6 +18,14 @@ import type {
   EngineWasmBackupRestoreOptions,
   EngineWasmBackupRestoreResult,
 } from "./engineWasmTypes";
+import type {
+  EngineBlobVerifiedAttributionEvent,
+  EngineListBlobAttributionInput,
+  EngineListBlobAttributionResult,
+  EngineListContainerAttributionInput,
+  EngineListContainerAttributionResult,
+  EngineVerifiedAccessEventAttribution,
+} from "./provenance/engineProvenanceTypes";
 
 export type EngineBackupStreamBeginExportOptions =
   EngineWasmBackupExportOptions & {
@@ -189,6 +197,8 @@ export interface EngineListDocumentAttributionResult {
     EnginePeerWriterAttribution & { readonly opCount: number }
   >;
   readonly peerWriters: Readonly<Record<string, EnginePeerWriterAttribution>>;
+  readonly linkEvents: ReadonlyArray<EngineVerifiedAccessEventAttribution>;
+  readonly attachmentEvents: ReadonlyArray<EngineBlobVerifiedAttributionEvent>;
 }
 
 export interface EngineOrgDeviceDocumentUsageBreakdown {
@@ -308,6 +318,18 @@ export interface EngineBlobInfoDocumentReference {
   readonly slotId: string;
   readonly storageKey: string;
   readonly updatedAt: string | null;
+  readonly bindingId?: string | null;
+  readonly previousBindingId?: string | null;
+  readonly binderUserId?: string | null;
+  readonly binderDeviceId?: string | null;
+  readonly binderDeviceLabel?: string | null;
+  readonly binderKeyFingerprint?: string | null;
+  readonly binderSignedAt?: string | null;
+  readonly uploaderUserId?: string | null;
+  readonly uploaderDeviceId?: string | null;
+  readonly uploaderDeviceLabel?: string | null;
+  readonly uploaderKeyFingerprint?: string | null;
+  readonly uploaderSignedAt?: string | null;
 }
 
 export interface EngineBlobInfoItem {
@@ -323,6 +345,12 @@ export interface EngineBlobInfoItem {
   readonly references: ReadonlyArray<EngineBlobInfoDocumentReference>;
   readonly storageKey: string;
   readonly updatedAt: string | null;
+  readonly uploaderUserId?: string | null;
+  readonly uploaderDeviceId?: string | null;
+  readonly uploaderDeviceLabel?: string | null;
+  readonly uploaderKeyFingerprint?: string | null;
+  readonly uploaderSignedAt?: string | null;
+  readonly attributionEvents?: ReadonlyArray<EngineBlobVerifiedAttributionEvent>;
 }
 
 export interface EngineBlobInfoListResult {
@@ -402,6 +430,12 @@ export interface EngineWorkflowMethods {
   listDownloadHistory(): ReadonlyArray<EngineCompletedDownloadItem>;
   clearDownloadHistory(): { readonly cleared: boolean };
   listBlobInfo(input?: EngineBlobInfoInput): EngineBlobInfoListResult;
+  listBlobAttribution(
+    input: EngineListBlobAttributionInput,
+  ): EngineListBlobAttributionResult;
+  listContainerAttribution(
+    input: EngineListContainerAttributionInput,
+  ): EngineListContainerAttributionResult;
   inspectDocumentBlame(
     params: EngineInspectDocumentBlameInput,
   ): EngineInspectDocumentBlameResult;

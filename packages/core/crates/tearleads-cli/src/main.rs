@@ -39,6 +39,7 @@ mod online_sync_lanes;
 mod online_sync_orgs;
 mod online_sync_policy;
 mod online_sync_refusals;
+mod provenance;
 mod runner;
 mod secrets;
 mod seed_assets;

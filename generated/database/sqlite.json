@@ -40,7 +40,8 @@
     "add_document_verified_attribution",
     "add_transparency_log_pins",
     "add_peer_claim_attribution_and_device_labels",
-    "drop_dormant_metadata_sweep_requests"
+    "drop_dormant_metadata_sweep_requests",
+    "add_blob_and_container_verified_attribution"
   ],
   "tables": [
     {
@@ -203,6 +204,267 @@
       "checks": [],
       "ddl": [
         "CREATE TABLE IF NOT EXISTS \"blob_thumbnails\" (\n  \"storage_key\" TEXT NOT NULL PRIMARY KEY,\n  \"status\" TEXT NOT NULL,\n  \"mime_type\" TEXT,\n  \"renderer_version\" INTEGER NOT NULL DEFAULT 0,\n  \"attempt_count\" INTEGER NOT NULL DEFAULT 0,\n  \"next_retry_at_ms\" INTEGER\n)"
+      ]
+    },
+    {
+      "name": "blob_verified_attribution",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_attachments.rs",
+      "description": "Verified attachment binding, replacement, detachment, and blob upload\nprovenance (`#4643` Phase 4b).\n\nWritten exclusively after ML-DSA-87 signature, document-manifest anchoring,\nand `VouchedUsers` verification succeed. Never trusted for key wrapping or\nauthorization.",
+      "columns": [
+        {
+          "name": "blob_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Composite primary key (one row per verified\n`attachment.bind` or `attachment.detach` event for a blob)."
+        },
+        {
+          "name": "event_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Composite primary key (one row per verified\n`attachment.bind` or `attachment.detach` event for a blob)."
+        },
+        {
+          "name": "document_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server document id, optional local\nrecord id when known, and attachment slot id."
+        },
+        {
+          "name": "local_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server document id, optional local\nrecord id when known, and attachment slot id."
+        },
+        {
+          "name": "slot_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server document id, optional local\nrecord id when known, and attachment slot id."
+        },
+        {
+          "name": "binding_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Attachment binding identifier and\noptional replaced binding identifier."
+        },
+        {
+          "name": "previous_binding_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Attachment binding identifier and\noptional replaced binding identifier."
+        },
+        {
+          "name": "event_type",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified event type (`attachment.bind` or `attachment.detach`)."
+        },
+        {
+          "name": "binder_user_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified signer of the attachment access event."
+        },
+        {
+          "name": "binder_device_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified signer of the attachment access event."
+        },
+        {
+          "name": "binder_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified signer of the attachment access event."
+        },
+        {
+          "name": "binder_signed_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified signer of the attachment access event."
+        },
+        {
+          "name": "uploader_user_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified blob `WriteHeader`\nuploader identity (present on `attachment.bind` events)."
+        },
+        {
+          "name": "uploader_device_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified blob `WriteHeader`\nuploader identity (present on `attachment.bind` events)."
+        },
+        {
+          "name": "uploader_key_fingerprint",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified blob `WriteHeader`\nuploader identity (present on `attachment.bind` events)."
+        },
+        {
+          "name": "uploader_signed_at",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified blob `WriteHeader`\nuploader identity (present on `attachment.bind` events)."
+        },
+        {
+          "name": "write_header_hash",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified blob `WriteHeader`\nuploader identity (present on `attachment.bind` events)."
+        },
+        {
+          "name": "document_manifest_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Cited document access manifest hash."
+        },
+        {
+          "name": "transparency_log_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Nullable `#3771` Gate 3 transparency coords."
+        },
+        {
+          "name": "transparency_tree_size",
+          "type": "integer",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Nullable `#3771` Gate 3 transparency coords."
+        },
+        {
+          "name": "transparency_leaf_index",
+          "type": "integer",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Nullable `#3771` Gate 3 transparency coords."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "blob_verified_attribution_blob_id_event_hash_pk",
+          "columns": [
+            "blob_id",
+            "event_hash"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "blob_verified_attribution_document_slot_idx",
+          "unique": false,
+          "columns": [
+            "document_id",
+            "slot_id",
+            "binder_signed_at"
+          ],
+          "where": null,
+          "method": null,
+          "description": null
+        },
+        {
+          "name": "blob_verified_attribution_local_slot_idx",
+          "unique": false,
+          "columns": [
+            "local_id",
+            "slot_id"
+          ],
+          "where": "\"local_id\" IS NOT NULL",
+          "method": null,
+          "description": null
+        }
+      ],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"blob_verified_attribution\" (\n  \"blob_id\" TEXT NOT NULL,\n  \"event_hash\" TEXT NOT NULL,\n  \"document_id\" TEXT NOT NULL,\n  \"local_id\" TEXT,\n  \"slot_id\" TEXT NOT NULL,\n  \"binding_id\" TEXT NOT NULL,\n  \"previous_binding_id\" TEXT,\n  \"event_type\" TEXT NOT NULL,\n  \"binder_user_id\" TEXT NOT NULL,\n  \"binder_device_id\" TEXT NOT NULL,\n  \"binder_key_fingerprint\" TEXT NOT NULL,\n  \"binder_signed_at\" TEXT NOT NULL,\n  \"uploader_user_id\" TEXT,\n  \"uploader_device_id\" TEXT,\n  \"uploader_key_fingerprint\" TEXT,\n  \"uploader_signed_at\" TEXT,\n  \"write_header_hash\" TEXT,\n  \"document_manifest_hash\" TEXT NOT NULL,\n  \"transparency_log_id\" TEXT,\n  \"transparency_tree_size\" INTEGER,\n  \"transparency_leaf_index\" INTEGER,\n  PRIMARY KEY (\"blob_id\", \"event_hash\")\n)",
+        "CREATE INDEX IF NOT EXISTS \"blob_verified_attribution_document_slot_idx\" ON \"blob_verified_attribution\" (\"document_id\", \"slot_id\", \"binder_signed_at\")",
+        "CREATE INDEX IF NOT EXISTS \"blob_verified_attribution_local_slot_idx\" ON \"blob_verified_attribution\" (\"local_id\", \"slot_id\") WHERE \"local_id\" IS NOT NULL"
       ]
     },
     {
@@ -1008,6 +1270,217 @@
       "checks": [],
       "ddl": [
         "CREATE TABLE IF NOT EXISTS \"container_sync_watermarks\" (\n  \"lane_kind\" TEXT NOT NULL,\n  \"lane_id\" TEXT NOT NULL,\n  \"watermark_updated_at\" TEXT,\n  \"watermark_id\" TEXT,\n  \"cursor_format\" INTEGER NOT NULL DEFAULT 1,\n  \"updated_at\" TEXT,\n  \"checked_at\" TEXT,\n  PRIMARY KEY (\"lane_kind\", \"lane_id\")\n)"
+      ]
+    },
+    {
+      "name": "container_verified_attribution",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
+      "description": "Verified access-event provenance ledger for containers (`container.*`) and\ndocument link-sets / purges (`document.link`, `document.unlink`,\n`document.purge`) (`#4643` Phase 4b).\n\nWritten exclusively inside the same verified savepoint that accepts signed\nmanifest bundles, `VouchedUsers`, and monotonic checkpoints. Never trusted\nfor key wrapping, authorization, or anti-rollback enforcement.",
+      "columns": [
+        {
+          "name": "object_kind",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Composite primary key\n(`object_kind` is `container` or `document`)."
+        },
+        {
+          "name": "object_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Composite primary key\n(`object_kind` is `container` or `document`)."
+        },
+        {
+          "name": "event_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Composite primary key\n(`object_kind` is `container` or `document`)."
+        },
+        {
+          "name": "organization_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Owning organization id."
+        },
+        {
+          "name": "epoch",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Manifest epoch (`0` for terminal `container.delete` / `document.purge`\nevents when no epoch is carried)."
+        },
+        {
+          "name": "manifest_hash",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified manifest hashes\n(`manifest_hash` is null for terminal delete/purge events)."
+        },
+        {
+          "name": "previous_manifest_hash",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified manifest hashes\n(`manifest_hash` is null for terminal delete/purge events)."
+        },
+        {
+          "name": "event_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Access event identifier and event type."
+        },
+        {
+          "name": "event_type",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Access event identifier and event type."
+        },
+        {
+          "name": "signer_user_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified ML-DSA-87 event signer identity and timestamp."
+        },
+        {
+          "name": "signer_device_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified ML-DSA-87 event signer identity and timestamp."
+        },
+        {
+          "name": "signer_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified ML-DSA-87 event signer identity and timestamp."
+        },
+        {
+          "name": "signed_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified ML-DSA-87 event signer identity and timestamp."
+        },
+        {
+          "name": "detail_json",
+          "type": "text",
+          "notNull": true,
+          "default": "'{}'",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical JSON summary of event target fields (e.g.\n`containerId`, `parentContainerId`, `subjectType`, `subjectId`,\n`accessLevel`)."
+        },
+        {
+          "name": "transparency_log_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Nullable `#3771` Gate 3 transparency coords."
+        },
+        {
+          "name": "transparency_tree_size",
+          "type": "integer",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Nullable `#3771` Gate 3 transparency coords."
+        },
+        {
+          "name": "transparency_leaf_index",
+          "type": "integer",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Nullable `#3771` Gate 3 transparency coords."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "container_verified_attribution_object_kind_object_id_event_hash_pk",
+          "columns": [
+            "object_kind",
+            "object_id",
+            "event_hash"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "container_verified_attribution_object_epoch_idx",
+          "unique": false,
+          "columns": [
+            "object_kind",
+            "object_id",
+            "epoch",
+            "signed_at"
+          ],
+          "where": null,
+          "method": null,
+          "description": null
+        }
+      ],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"container_verified_attribution\" (\n  \"object_kind\" TEXT NOT NULL,\n  \"object_id\" TEXT NOT NULL,\n  \"event_hash\" TEXT NOT NULL,\n  \"organization_id\" TEXT NOT NULL,\n  \"epoch\" INTEGER NOT NULL,\n  \"manifest_hash\" TEXT,\n  \"previous_manifest_hash\" TEXT,\n  \"event_id\" TEXT NOT NULL,\n  \"event_type\" TEXT NOT NULL,\n  \"signer_user_id\" TEXT NOT NULL,\n  \"signer_device_id\" TEXT NOT NULL,\n  \"signer_key_fingerprint\" TEXT NOT NULL,\n  \"signed_at\" TEXT NOT NULL,\n  \"detail_json\" TEXT NOT NULL DEFAULT '{}',\n  \"transparency_log_id\" TEXT,\n  \"transparency_tree_size\" INTEGER,\n  \"transparency_leaf_index\" INTEGER,\n  PRIMARY KEY (\"object_kind\", \"object_id\", \"event_hash\")\n)",
+        "CREATE INDEX IF NOT EXISTS \"container_verified_attribution_object_epoch_idx\" ON \"container_verified_attribution\" (\"object_kind\", \"object_id\", \"epoch\", \"signed_at\")"
       ]
     },
     {

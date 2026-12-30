@@ -16,7 +16,9 @@ use tearleads_host::account_store::NativeAccountStore;
 use crate::error::CliError;
 use crate::online_sync::check_deadline;
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
-use crate::online_sync_lanes::{DocumentBatchSyncOptions, map_document_projection_err};
+use crate::online_sync_lanes::{
+    BatchAttachmentMode, DocumentBatchSyncOptions, map_document_projection_err,
+};
 use crate::online_sync_refusals::{
     DocumentBatchSyncOutcome, RefusedItemKind, RefusedSyncItem, is_item_verification_refusal,
 };
@@ -237,19 +239,31 @@ impl CliSyncSession {
                     Err(err) => return Err(map_document_projection_err(doc_id, err)),
                 }
                 out.synced_docs += 1;
-                if options.include_blobs {
-                    self.hydrate_doc_attachments_for_batch(
-                        store,
-                        client,
-                        crypto,
-                        rng,
-                        local_id,
-                        doc_id,
-                        now_iso,
-                        tracer,
-                        continue_on_refusal,
-                        &mut out,
-                    )?;
+                match options.attachments {
+                    BatchAttachmentMode::None => {}
+                    BatchAttachmentMode::DownloadBlobs => {
+                        self.hydrate_doc_attachments_for_batch(
+                            store,
+                            client,
+                            crypto,
+                            rng,
+                            local_id,
+                            doc_id,
+                            now_iso,
+                            tracer,
+                            continue_on_refusal,
+                            &mut out,
+                        )?;
+                    }
+                    BatchAttachmentMode::MetadataOnly => {
+                        self.verify_doc_attachment_metadata_for_batch(
+                            store,
+                            client,
+                            (crypto, rng),
+                            (doc_id, now_iso, continue_on_refusal),
+                            &mut out,
+                        )?;
+                    }
                 }
             }
         }
@@ -321,6 +335,41 @@ impl CliSyncSession {
                 // `AttachmentSyncStepMachine` stops on the first failing attachment for
                 // this document; any blobs already written before the failure remain in
                 // the local blob store and are still exported into the `.tbu` archive.
+                out.refused_items.push(RefusedSyncItem {
+                    kind: RefusedItemKind::Attachment,
+                    id: doc_id.to_owned(),
+                    reason: err.to_string(),
+                });
+                Ok(())
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    fn verify_doc_attachment_metadata_for_batch<H, K, C, R>(
+        &mut self,
+        store: &mut NativeAccountStore,
+        client: &mut SyncHttpClient<'_, H, K>,
+        (crypto, rng): (&C, &mut R),
+        (doc_id, now_iso, continue_on_refusal): (&str, &str, bool),
+        out: &mut DocumentBatchSyncOutcome,
+    ) -> Result<(), CliError>
+    where
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        match self.executor.read_document_access(
+            store.db_mut(),
+            client,
+            crypto,
+            rng,
+            &mut self.held_citations,
+            (doc_id, now_iso),
+        ) {
+            Ok(_) => Ok(()),
+            Err(err) if continue_on_refusal && is_item_verification_refusal(&err) => {
                 out.refused_items.push(RefusedSyncItem {
                     kind: RefusedItemKind::Attachment,
                     id: doc_id.to_owned(),

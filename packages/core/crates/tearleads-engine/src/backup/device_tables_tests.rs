@@ -22,7 +22,12 @@ use crate::test_support::{TempTestDir, open_chacha_db};
 const TAKEN_FROM_THE_FILE: &[&str] = &[
     // The user's documents and folders, which are what a backup is for. A folder or a
     // document of the server is verified again before anything is encrypted for it.
+    // Verified provenance ledgers (`blob_verified_attribution`,
+    // `container_verified_attribution`, `document_verified_attribution`) are display-only
+    // and never used for key wrapping or authorization.
+    "blob_verified_attribution",
     "contact_projection",
+    "container_verified_attribution",
     "containers",
     "document_attachment_blob_projection",
     "document_avatar_projection",
@@ -97,6 +102,8 @@ fn value_for(column: &str, kind: &str, whose: &str) -> SqlValue {
     let text = match column {
         "sync_failure_code" => return SqlValue::Null,
         "authority_kind" => "direct".to_owned(),
+        "object_kind" => "container".to_owned(),
+        "event_type" => "attachment.bind".to_owned(),
         // Of the work in `local_intents`, only what is new stays.
         "lane" => "container.create".to_owned(),
         json if json.ends_with("_json") => "[]".to_owned(),

@@ -21,7 +21,7 @@ use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
 use crate::online_sync_containers::crawl_target_container_tree_with_refusals;
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
-use crate::online_sync_lanes::DocumentBatchSyncOptions;
+use crate::online_sync_lanes::{BatchAttachmentMode, DocumentBatchSyncOptions};
 use crate::online_sync_orgs::{
     OrganizationMembership, fetch_organization_memberships, select_target_organizations,
     sync_principal_and_unwrap_with_refusals,
@@ -59,6 +59,9 @@ pub(crate) enum OnlineSyncMode {
         /// Download and hydrate referenced attachment blobs (`false` for `--no-blobs`).
         include_blobs: bool,
     },
+    /// Provenance sync (fail-closed): containers, metadata, documents, and
+    /// cryptographically verified attachment binding metadata without blob downloads.
+    ProvenanceMetadata,
 }
 
 impl OnlineSyncMode {
@@ -66,12 +69,22 @@ impl OnlineSyncMode {
         matches!(self, Self::PartialBackup { .. })
     }
 
-    const fn backup_include_blobs(self) -> Option<bool> {
+    const fn document_attachment_mode(self) -> Option<BatchAttachmentMode> {
         match self {
             Self::ContainersOnly => None,
-            Self::FullBackup { include_blobs } | Self::PartialBackup { include_blobs } => {
-                Some(include_blobs)
+            Self::FullBackup {
+                include_blobs: true,
             }
+            | Self::PartialBackup {
+                include_blobs: true,
+            } => Some(BatchAttachmentMode::DownloadBlobs),
+            Self::FullBackup {
+                include_blobs: false,
+            }
+            | Self::PartialBackup {
+                include_blobs: false,
+            } => Some(BatchAttachmentMode::None),
+            Self::ProvenanceMetadata => Some(BatchAttachmentMode::MetadataOnly),
         }
     }
 }
@@ -159,7 +172,7 @@ where
         tracer,
     )?;
 
-    let Some(include_blobs) = params.mode.backup_include_blobs() else {
+    let Some(attachments) = params.mode.document_attachment_mode() else {
         return Ok(OnlineSyncSummary {
             organization_count: bootstrap.synced_org_ids.len(),
             container_count: bootstrap.verified_containers.len(),
@@ -202,7 +215,7 @@ where
             rng,
             &targets,
             DocumentBatchSyncOptions {
-                include_blobs,
+                attachments,
                 ignore_missing: false,
                 pull_only: true,
             },

@@ -16,6 +16,7 @@ mod folders;
 mod keys;
 mod placements;
 mod proj;
+pub(crate) mod provenance;
 mod runner;
 mod steps;
 mod transport;
@@ -85,7 +86,9 @@ pub(crate) use self::runner::executor_chains::register_synced_chain_signers;
 #[cfg(test)]
 pub(crate) use self::runner::executor_keys::persist_verified_container_path_checkpoints;
 pub(crate) use self::runner::executor_peer_collect::collect_missing_projection_signer_users;
-pub use self::runner::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
+pub use self::runner::executor_workflows::{
+    DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, VerifyDocumentHistoryParams,
+};
 pub(crate) use self::steps::doc::step_doc_finalize::carry_or_merge_doc_edits;
 pub use self::steps::repair::step_recipient_refresh::{MutationPorts, RecipientReads};
 pub use self::transport::error::{OwnDeviceFault, STEP_HTTP_YIELD_MARKER, SyncError};

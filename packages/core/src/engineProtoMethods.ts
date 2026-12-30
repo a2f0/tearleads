@@ -81,6 +81,11 @@ import type {
   GetVersionResponse,
   MigrateSchemaResponse,
 } from "./generated/tearleads/engine/v1/system_pb";
+import {
+  buildListBlobAttributionRequest,
+  mapBlobVerifiedAttributionEvent,
+  mapListBlobAttributionResponse,
+} from "./provenance/engineProvenanceMappers";
 import type {
   AsyncifyMethods,
   CoreAsyncTransport,
@@ -94,7 +99,8 @@ type EngineProtoCoreMethodKey =
   | "writeBlob"
   | "readBlob"
   | "deleteBlob"
-  | "listBlobInfo";
+  | "listBlobInfo"
+  | "listBlobAttribution";
 
 type EngineProtoMethodKey =
   | EngineProtoBackupMethodKey
@@ -184,32 +190,58 @@ function buildListBlobInfoRequest(input?: EngineBlobInfoInput) {
   };
 }
 
+function mapBlobInfoReferenceProvenance(
+  ref: ListBlobInfoResponse["rows"][number]["references"][number],
+) {
+  return {
+    binderDeviceId: ref.binderDeviceId ?? null,
+    binderDeviceLabel: ref.binderDeviceLabel ?? null,
+    binderKeyFingerprint: ref.binderKeyFingerprint ?? null,
+    binderSignedAt: ref.binderSignedAt ?? null,
+    binderUserId: ref.binderUserId ?? null,
+    bindingId: ref.bindingId ?? null,
+    previousBindingId: ref.previousBindingId ?? null,
+    uploaderDeviceId: ref.uploaderDeviceId ?? null,
+    uploaderDeviceLabel: ref.uploaderDeviceLabel ?? null,
+    uploaderKeyFingerprint: ref.uploaderKeyFingerprint ?? null,
+    uploaderSignedAt: ref.uploaderSignedAt ?? null,
+    uploaderUserId: ref.uploaderUserId ?? null,
+  };
+}
+
+function mapBlobInfoReference(
+  ref: ListBlobInfoResponse["rows"][number]["references"][number],
+): EngineBlobInfoDocumentReference {
+  return {
+    attachmentKind:
+      ref.attachmentKind === BlobInfoAttachmentKind.PENDING
+        ? "pending"
+        : "local",
+    blobId: ref.blobId ?? null,
+    byteLength: Number(ref.byteLength),
+    containerId: ref.containerId ?? null,
+    createdAt: ref.createdAt ?? null,
+    documentIcon: ref.documentIcon ?? null,
+    documentId: ref.documentId ?? null,
+    documentKind: ref.documentKind ?? null,
+    documentTitle: ref.documentTitle ?? null,
+    localId: ref.localId,
+    mimeType: ref.mimeType ?? null,
+    name: ref.name ?? null,
+    slotId: ref.slotId,
+    storageKey: ref.storageKey,
+    updatedAt: ref.updatedAt ?? null,
+    ...mapBlobInfoReferenceProvenance(ref),
+  };
+}
+
 function mapBlobInfoRow(
   row: ListBlobInfoResponse["rows"][number],
 ): EngineBlobInfoItem {
-  const references: EngineBlobInfoDocumentReference[] = row.references.map(
-    (ref) => ({
-      attachmentKind:
-        ref.attachmentKind === BlobInfoAttachmentKind.PENDING
-          ? "pending"
-          : "local",
-      blobId: ref.blobId ?? null,
-      byteLength: Number(ref.byteLength),
-      containerId: ref.containerId ?? null,
-      createdAt: ref.createdAt ?? null,
-      documentIcon: ref.documentIcon ?? null,
-      documentId: ref.documentId ?? null,
-      documentKind: ref.documentKind ?? null,
-      documentTitle: ref.documentTitle ?? null,
-      localId: ref.localId,
-      mimeType: ref.mimeType ?? null,
-      name: ref.name ?? null,
-      slotId: ref.slotId,
-      storageKey: ref.storageKey,
-      updatedAt: ref.updatedAt ?? null,
-    }),
-  );
   return {
+    attributionEvents: row.attributionEvents.map(
+      mapBlobVerifiedAttributionEvent,
+    ),
     blobId: row.blobId ?? null,
     byteLength: Number(row.byteLength),
     createdAt: row.createdAt ?? null,
@@ -219,9 +251,14 @@ function mapBlobInfoRow(
     name: row.name ?? null,
     organizationId: row.organizationId ?? null,
     referenceCount: Number(row.referenceCount),
-    references,
+    references: row.references.map(mapBlobInfoReference),
     storageKey: row.storageKey,
     updatedAt: row.updatedAt ?? null,
+    uploaderDeviceId: row.uploaderDeviceId ?? null,
+    uploaderDeviceLabel: row.uploaderDeviceLabel ?? null,
+    uploaderKeyFingerprint: row.uploaderKeyFingerprint ?? null,
+    uploaderSignedAt: row.uploaderSignedAt ?? null,
+    uploaderUserId: row.uploaderUserId ?? null,
   };
 }
 
@@ -242,6 +279,13 @@ function createCoreProtoMethods(
     getDatabaseCharacteristics() {
       return mapDatabaseCharacteristics(
         clients.system.getDatabaseCharacteristics({}),
+      );
+    },
+    listBlobAttribution(input) {
+      return mapListBlobAttributionResponse(
+        clients.blobs.listBlobAttribution(
+          buildListBlobAttributionRequest(input),
+        ),
       );
     },
     listBlobInfo(input) {
@@ -276,6 +320,13 @@ function createAsyncCoreProtoMethods(
     async getDatabaseCharacteristics() {
       return mapDatabaseCharacteristics(
         await clients.system.getDatabaseCharacteristics({}),
+      );
+    },
+    async listBlobAttribution(input) {
+      return mapListBlobAttributionResponse(
+        await clients.blobs.listBlobAttribution(
+          buildListBlobAttributionRequest(input),
+        ),
       );
     },
     async listBlobInfo(input) {

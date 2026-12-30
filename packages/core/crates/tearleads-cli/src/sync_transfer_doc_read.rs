@@ -178,7 +178,7 @@ where
             rng,
             &targets,
             DocumentBatchSyncOptions {
-                include_blobs: false,
+                attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
                 ignore_missing: false,
                 pull_only: true,
             },

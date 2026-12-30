@@ -29,13 +29,14 @@ Global flags (`--env production|staging|development`, `--identity <id>`,
 `--trace` / `TEARLEADS_TRACE=1`) and command-scoped flags (`--accept-terms` on
 `register`, `seed --roster`, and `seed-sync-refusals`; `--label <label>` on
 `login` and `register`; `--ephemeral` on online commands; `--key-stdin` and
-`--api-url <origin>` on online commands; `--offline` on `ls` and `backup`;
-`--org <id>` on `ls`, `backup`, and restore/export commands; `--name <folder>`
-on restore/export commands; `--key-file <path>` on `restore-keepass` and
-`export-keepass`; `--roster` and `--dataset-dir <dir>` on `seed`;
-`--dataset-dir <dir>` on `verify-seed`; `--no-password`, `--force`, and
-`--skip-remote` on `seed-sync-refusals`) are parsed and validated in
-[`args.rs`](src/args.rs) (validation in [`args_validate.rs`](src/args_validate.rs),
+`--api-url <origin>` on online commands; `--offline` on `ls`, `backup`, and
+`attribution`; `--org <id>` on `ls`, `backup`, `attribution`,
+`history verify`, and restore/export commands; `--json` on `attribution` and
+`history verify`; `--name <folder>` on restore/export commands;
+`--key-file <path>` on `restore-keepass` and `export-keepass`; `--roster` and
+`--dataset-dir <dir>` on `seed`; `--dataset-dir <dir>` on `verify-seed`;
+`--no-password`, `--force`, and `--skip-remote` on `seed-sync-refusals`) are
+parsed and validated in [`args.rs`](src/args.rs) (validation in [`args_validate.rs`](src/args_validate.rs),
 types in [`args_types.rs`](src/args_types.rs)):
 
 | Command | Role |
@@ -64,6 +65,8 @@ types in [`args_types.rs`](src/args_types.rs)):
 | `fs tree [path]` | Print recursive VFS directory tree (default `/`) |
 | `fs export <vfs-path> <dest-dir>` | Export a VFS subtree to disk with `0700` directories and `0600` files |
 | `fs update-note <folder-path> <file-name>` | Update an existing server-bound Markdown note in place from stdin |
+| `attribution <target> [--offline] [--org <id>] [--json]` | Inspect verified document, folder, blob, or storage-key provenance from local SQLite (or refresh verified metadata online without downloading blob bytes) |
+| `history verify <doc-target> [--org <id>] [--json]` | Re-verify every signed write header, Loro oplog span, `PeerClaim`, and authorizing policy/manifest chain from genesis |
 
 Passing `--ephemeral`, `--key-stdin`, or `--api-url` runs online commands
 against an ephemeral in-memory store (`NativeAccountStore::open_ephemeral`)

@@ -10,6 +10,7 @@ service EngineBlobService {
   rpc ReadBlob(ReadBlobRequest) returns (ReadBlobResponse);
   rpc DeleteBlob(DeleteBlobRequest) returns (DeleteBlobResponse);
   rpc ListBlobInfo(ListBlobInfoRequest) returns (ListBlobInfoResponse);
+  rpc ListBlobAttribution(ListBlobAttributionRequest) returns (ListBlobAttributionResponse);
 }
 
 // Optional stateless blob key override used when no session blob key is
@@ -83,6 +84,42 @@ enum BlobInfoAttachmentKind {
   BLOB_INFO_ATTACHMENT_KIND_PENDING = 2;
 }
 
+message BlobVerifiedAttributionEvent {
+  string blob_id = 1;
+  string event_hash = 2;
+  string document_id = 3;
+  optional string local_id = 4;
+  string slot_id = 5;
+  string binding_id = 6;
+  optional string previous_binding_id = 7;
+  string event_type = 8;
+  string binder_user_id = 9;
+  string binder_device_id = 10;
+  optional string binder_device_label = 11;
+  string binder_key_fingerprint = 12;
+  string binder_signed_at = 13;
+  optional string uploader_user_id = 14;
+  optional string uploader_device_id = 15;
+  optional string uploader_device_label = 16;
+  optional string uploader_key_fingerprint = 17;
+  optional string uploader_signed_at = 18;
+  optional string write_header_hash = 19;
+  string document_manifest_hash = 20;
+  optional string transparency_log_id = 21;
+  optional int64 transparency_tree_size = 22;
+  optional int64 transparency_leaf_index = 23;
+}
+
+message ListBlobAttributionRequest {
+  optional string blob_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string local_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message ListBlobAttributionResponse {
+  repeated BlobVerifiedAttributionEvent events = 1;
+}
+
 message BlobInfoReference {
   BlobInfoAttachmentKind attachment_kind = 1;
   optional string blob_id = 2;
@@ -99,6 +136,18 @@ message BlobInfoReference {
   string slot_id = 13;
   string storage_key = 14;
   optional string updated_at = 15;
+  optional string binding_id = 16;
+  optional string previous_binding_id = 17;
+  optional string binder_user_id = 18;
+  optional string binder_device_id = 19;
+  optional string binder_device_label = 20;
+  optional string binder_key_fingerprint = 21;
+  optional string binder_signed_at = 22;
+  optional string uploader_user_id = 23;
+  optional string uploader_device_id = 24;
+  optional string uploader_device_label = 25;
+  optional string uploader_key_fingerprint = 26;
+  optional string uploader_signed_at = 27;
 }
 
 message BlobInfoRow {
@@ -114,6 +163,12 @@ message BlobInfoRow {
   repeated BlobInfoReference references = 10;
   string storage_key = 11;
   optional string updated_at = 12;
+  optional string uploader_user_id = 13;
+  optional string uploader_device_id = 14;
+  optional string uploader_device_label = 15;
+  optional string uploader_key_fingerprint = 16;
+  optional string uploader_signed_at = 17;
+  repeated BlobVerifiedAttributionEvent attribution_events = 18;
 }
 
 message ListBlobInfoResponse {

@@ -12,6 +12,9 @@ export const EXPLORER_DOCUMENT_INFO_LABELS = {
   documentInfoAttachmentBlobColumn: "Blob",
   documentInfoAttachmentCountOne: "attachment",
   documentInfoAttachmentCountOther: "attachments",
+  documentInfoAttachmentHistoryHeading: "Verified Attachment Provenance",
+  documentInfoAttachmentHistoryHint:
+    "Cryptographically verified upload, bind, and replacement events, plus detaches performed on this device.",
   documentInfoAttachmentKindColumn: "State",
   documentInfoAttachmentNameColumn: "Name",
   documentInfoAttachmentsHeading: "Attachments & Blobs",
@@ -86,6 +89,9 @@ export const EXPLORER_DOCUMENT_INFO_LABELS = {
   documentInfoLastCommitRow: "Last Commit LSN",
   documentInfoLastRefusalRow: "Last Refusal",
   documentInfoLinksTab: "Links",
+  documentInfoLinkHistoryHeading: "Verified Link History",
+  documentInfoLinkHistoryHint:
+    "Signed folder placement and lifecycle events verified on this device.",
   documentInfoLinkedContainersRow: "Linked Containers",
   documentInfoLinkedManifestCountOne: "manifest",
   documentInfoLinkedManifestCountOther: "manifests",

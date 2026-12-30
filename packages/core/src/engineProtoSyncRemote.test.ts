@@ -20,6 +20,10 @@ import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { openNativeMemoryEngine } from "./native";
 import { createNativeCoreTransport } from "./nativeCore";
 import { createPqcClient } from "./pqcClient";
+import {
+  mapBlobVerifiedAttributionEvent,
+  mapVerifiedAccessEventAttribution,
+} from "./provenance/engineProvenanceMappers";
 import { TearleadsCoreError } from "./rpc";
 
 type FullSyncHost = EngineDomainMethods &
@@ -54,7 +58,7 @@ function runAllTenSliceSnapshots(engine: FullSyncHost): void {
 
   const rt = engine.getSliceSnapshot("runtime");
   expect(rt.slice).toBe("runtime");
-  expect(rt.state.tableCount).toBe(93);
+  expect(rt.state.tableCount).toBe(95);
 
   const ex = engine.getSliceSnapshot("explorer", {
     containerId: root,
@@ -97,7 +101,7 @@ function runAllTenSliceSnapshots(engine: FullSyncHost): void {
   expect(fav.state.containers).toHaveLength(1);
   expect(fav.state.documents).toHaveLength(1);
   expect(engine.getSliceSnapshot("contacts").state.contacts).toEqual([]);
-  expect(engine.getSliceSnapshot("system-monitor").state.tableCount).toBe(93);
+  expect(engine.getSliceSnapshot("system-monitor").state.tableCount).toBe(95);
 }
 
 function drainPendingHttp(engine: FullSyncHost): void {
@@ -112,29 +116,13 @@ function runSyncAndRemoteWorkflows(
   engine: FullSyncHost,
   keys: { readonly publicKeyBase64: string; readonly secretKeyBase64: string },
 ): void {
-  expect(() =>
-    engine.syncInit({
-      apiOrigin: "https://api.example",
-      appKind: "documents",
-      deviceId: "dev-sr",
-      loroLifetime: { policy: "countVisibleDeaths" },
-      userId: "alice",
-    }),
-  ).toThrow(TearleadsCoreError);
-
   const init = engine.syncInit({
     apiOrigin: "https://api.example",
     appKind: "documents",
     deviceId: "dev-sr",
-    loroLifetime: {
-      confirmedVisibleLifetimes: ["life-prior-visible"],
-      lifetimeId: "life-sr-1",
-      policy: "countVisibleDeaths",
-    },
     userId: "alice",
   });
   expect(init.lifecycle).toBe("active");
-  expect(init.retainedLoroVisibleLifetimes).toEqual([]);
   const sess = engine.syncSetSession({
     issuedAtMs: 1_775_044_800_000,
     loginWsTicket: { issuedAtMs: 1_775_044_800_000, ticket: "ws-sr" },
@@ -464,5 +452,39 @@ describe("EngineSliceService/GetSliceSnapshot, EngineSyncService, and EngineRemo
     } finally {
       for (const s of built.secrets) s.fill(0);
     }
+
+    expect(() =>
+      mapVerifiedAccessEventAttribution({
+        $typeName: "tearleads.engine.v1.VerifiedAccessEventAttribution",
+        detailJson: "{}",
+        epoch: 1n,
+        eventHash: "h1",
+        eventId: "e1",
+        eventType: "container.create",
+        objectId: "c1",
+        objectKind: "bogus",
+        organizationId: "o1",
+        signedAt: "2026-04-01T00:00:00Z",
+        signerDeviceId: "d1",
+        signerKeyFingerprint: "fp1",
+        signerUserId: "u1",
+      }),
+    ).toThrow(TearleadsCoreError);
+    expect(() =>
+      mapBlobVerifiedAttributionEvent({
+        $typeName: "tearleads.engine.v1.BlobVerifiedAttributionEvent",
+        binderDeviceId: "d1",
+        binderKeyFingerprint: "fp1",
+        binderSignedAt: "2026-04-01T00:00:00Z",
+        binderUserId: "u1",
+        bindingId: "b1",
+        blobId: "blob1",
+        documentId: "doc1",
+        documentManifestHash: "dmh1",
+        eventHash: "h1",
+        eventType: "attachment.bogus",
+        slotId: "s1",
+      }),
+    ).toThrow(TearleadsCoreError);
   });
 });

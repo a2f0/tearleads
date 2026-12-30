@@ -1,8 +1,8 @@
 //! Flag-scoping and global flag combination validation for [`crate::args`].
 
 use crate::args::{
-    Command, FLAG_ACCEPT_TERMS, FLAG_ALL, FLAG_ENV_SET, FLAG_FORCE, FLAG_INSPECT, FLAG_NO_BLOBS,
-    FLAG_NO_PASSWORD, FLAG_OFFLINE, FLAG_ROSTER, FLAG_SKIP_REMOTE, FlagValues,
+    Command, FLAG_ACCEPT_TERMS, FLAG_ALL, FLAG_ENV_SET, FLAG_FORCE, FLAG_INSPECT, FLAG_JSON,
+    FLAG_NO_BLOBS, FLAG_NO_PASSWORD, FLAG_OFFLINE, FLAG_ROSTER, FLAG_SKIP_REMOTE, FlagValues,
 };
 use crate::error::CliError;
 
@@ -37,9 +37,12 @@ fn validate_offline_flag(p: &FlagValues, command: &Command) -> Result<(), CliErr
     if !p.has(FLAG_OFFLINE) {
         return Ok(());
     }
-    if !matches!(command, Command::Backup { .. } | Command::Ls { .. }) {
+    if !matches!(
+        command,
+        Command::Backup { .. } | Command::Ls { .. } | Command::Attribution { .. }
+    ) {
         return Err(CliError::Usage(
-            "--offline is only supported on `backup` and `ls`".to_owned(),
+            "--offline is only supported on `backup`, `ls`, and `attribution`".to_owned(),
         ));
     }
     if p.global.ephemeral {
@@ -74,13 +77,15 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
                 | Command::Orgs
                 | Command::Ls { .. }
                 | Command::Backup { .. }
+                | Command::Attribution { .. }
+                | Command::History(_)
                 | Command::Seed { .. }
                 | Command::RestoreMatrixSecrets { .. }
                 | Command::RestoreKeepass { .. }
         )
     {
         return Err(CliError::Usage(
-            "--ephemeral is only supported on register, whoami, orgs, ls, backup, seed, restore-keepass, and restore-matrix-secrets"
+            "--ephemeral is only supported on register, whoami, orgs, ls, backup, attribution, history, seed, restore-keepass, and restore-matrix-secrets"
                 .to_owned(),
         ));
     }
@@ -92,6 +97,8 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
                 | Command::Orgs
                 | Command::Ls { .. }
                 | Command::Backup { .. }
+                | Command::Attribution { .. }
+                | Command::History(_)
                 | Command::Seed { .. }
                 | Command::VerifySeed { .. }
                 | Command::SeedSyncRefusals { .. }
@@ -102,7 +109,7 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
         )
     {
         return Err(CliError::Usage(
-            "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)"
+            "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, attribution, history, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)"
                 .to_owned(),
         ));
     }
@@ -111,6 +118,8 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
             command,
             Command::Ls { .. }
                 | Command::Backup { .. }
+                | Command::Attribution { .. }
+                | Command::History(_)
                 | Command::Seed { .. }
                 | Command::VerifySeed { .. }
                 | Command::SeedSyncRefusals { .. }
@@ -121,7 +130,7 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
         )
     {
         return Err(CliError::Usage(
-            "--org is only supported on ls, backup, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets"
+            "--org is only supported on ls, backup, attribution, history, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets"
                 .to_owned(),
         ));
     }
@@ -164,6 +173,11 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
     {
         return Err(CliError::Usage(
             "--key-file is only supported on `restore-keepass` and `export-keepass`".to_owned(),
+        ));
+    }
+    if p.has(FLAG_JSON) && !matches!(command, Command::Attribution { .. } | Command::History(_)) {
+        return Err(CliError::Usage(
+            "--json is only supported on `attribution` and `history verify`".to_owned(),
         ));
     }
     if p.has(FLAG_ALL) && !matches!(command, Command::Logout { .. }) {
@@ -274,6 +288,8 @@ fn validate_identity_flag(p: &FlagValues, command: &Command) -> Result<(), CliEr
             | Command::RestoreKeepass { .. }
             | Command::ExportKeepass { .. }
             | Command::Fs(_)
+            | Command::Attribution { .. }
+            | Command::History(_)
             | Command::Logout {
                 selector: None,
                 all: false,

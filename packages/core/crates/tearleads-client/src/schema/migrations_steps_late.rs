@@ -308,3 +308,18 @@ pub(super) fn step_39_drop_dormant_metadata_sweep_requests<S: StoragePort + ?Siz
         r#"DROP TABLE IF EXISTS "dormant_metadata_sweep_requests""#,
     )
 }
+
+pub(super) fn step_40_add_blob_and_container_verified_attribution<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    for table in [
+        &super::tables::BLOB_VERIFIED_ATTRIBUTION,
+        &super::tables::CONTAINER_VERIFIED_ATTRIBUTION,
+    ] {
+        exec_plain(storage, table.create_sql)?;
+        for &index_sql in table.indexes {
+            exec_plain(storage, index_sql)?;
+        }
+    }
+    Ok(())
+}

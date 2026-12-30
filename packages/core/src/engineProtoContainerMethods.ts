@@ -21,12 +21,14 @@ import {
   mapPurgeContainerResponse,
   mapRecoveryFolder,
 } from "./engineProtoContainerMappers";
+import { mapListContainerAttributionResponse } from "./provenance/engineProvenanceMappers";
 import type { AsyncifyMethods } from "./transport";
 
 export type EngineProtoContainerMethodKey =
   | "bootstrapLocalRootContainer"
   | "getContainer"
   | "listContainers"
+  | "listContainerAttribution"
   | "upsertContainer"
   | "setContainerPrimaryDocument"
   | "listRecoveryFolders"
@@ -72,6 +74,7 @@ function createContainerCrudProtoMethods(
   | "discardRecoveryFolder"
   | "getContainer"
   | "listContainers"
+  | "listContainerAttribution"
   | "listRecoveryFolders"
   | "setContainerPrimaryDocument"
   | "upsertContainer"
@@ -99,6 +102,13 @@ function createContainerCrudProtoMethods(
       return clients.containers
         .listContainers(organizationId !== undefined ? { organizationId } : {})
         .containers.map(mapContainerSummary);
+    },
+    listContainerAttribution(input) {
+      return mapListContainerAttributionResponse(
+        clients.containers.listContainerAttribution({
+          containerId: input.containerId,
+        }),
+      );
     },
     listRecoveryFolders(options) {
       return clients.containers
@@ -132,6 +142,7 @@ function createContainerMutationProtoMethods(
   | "discardRecoveryFolder"
   | "getContainer"
   | "listContainers"
+  | "listContainerAttribution"
   | "listRecoveryFolders"
   | "setContainerPrimaryDocument"
   | "upsertContainer"
@@ -231,6 +242,7 @@ function createAsyncContainerCrudProtoMethods(
   | "discardRecoveryFolder"
   | "getContainer"
   | "listContainers"
+  | "listContainerAttribution"
   | "listRecoveryFolders"
   | "setContainerPrimaryDocument"
   | "upsertContainer"
@@ -260,6 +272,13 @@ function createAsyncContainerCrudProtoMethods(
           organizationId !== undefined ? { organizationId } : {},
         )
       ).containers.map(mapContainerSummary);
+    },
+    async listContainerAttribution(input) {
+      return mapListContainerAttributionResponse(
+        await clients.containers.listContainerAttribution({
+          containerId: input.containerId,
+        }),
+      );
     },
     async listRecoveryFolders(options) {
       return (
@@ -297,6 +316,7 @@ function createAsyncContainerMutationProtoMethods(
   | "discardRecoveryFolder"
   | "getContainer"
   | "listContainers"
+  | "listContainerAttribution"
   | "listRecoveryFolders"
   | "setContainerPrimaryDocument"
   | "upsertContainer"

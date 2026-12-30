@@ -421,3 +421,77 @@ test("container info remote tabs show an unavailable state for local-only contai
   expect(view.getByText("Remote container info is unavailable.")).toBeTruthy();
   expect(view.queryByRole("button", { name: "Share" })).toBeNull();
 });
+
+test("container info attribution tab renders offline-first verified access events and metadata contributors", async () => {
+  const hydrated: Array<ReadonlyArray<string>> = [];
+  const grantEvent = {
+    detailJson:
+      '{"accessLevel":"write","subjectId":"user-bob","subjectType":"user"}',
+    epoch: 2,
+    eventHash: "cev-grant",
+    eventId: "ceid-grant",
+    eventType: "container.grant",
+    manifestHash: "cmh-2",
+    objectId: "container-1",
+    objectKind: "container" as const,
+    organizationId: "org-1",
+    previousManifestHash: "cmh-1",
+    signedAt: "2026-06-01T09:00:00.000Z",
+    signerDeviceId: "dev-alice",
+    signerDeviceLabel: "Alice Desktop",
+    signerKeyFingerprint: "fp-alice",
+    signerUserId: "user-alice",
+    transparencyLeafIndex: null,
+    transparencyLogId: null,
+    transparencyTreeSize: null,
+  };
+  const view = renderContainerInfoPanel({
+    loadContainerInfo: async () =>
+      createTestContainerInfo({
+        attribution: {
+          accessEvents: [grantEvent],
+          metadataContributors: [
+            {
+              opCount: 3,
+              writerKeyFingerprint: "fp-alice",
+              writerUserId: "user-alice",
+            },
+          ],
+          metadataSpans: [],
+        },
+        remoteInfo: null,
+      }),
+    online: false,
+    requestAttributionProfileHydration: (req) =>
+      hydrated.push(req.contributorUserIds),
+    resolveUserLabel: (id) =>
+      id === "user-alice" ? "Alice" : id === "user-bob" ? "Bob" : null,
+  });
+  await waitFor(() => expect(view.getByText("Local Details")).toBeTruthy());
+  fireEvent.click(view.getByRole("tab", { name: "Attribution" }));
+  expect(view.queryByText("Remote container info is unavailable.")).toBeNull();
+  expect(view.getByText("container.grant")).toBeTruthy();
+  expect(
+    view.getByText(
+      /user Bob \(write\) · Alice · Alice Desktop \(dev-alice\) · epoch 2/u,
+    ),
+  ).toBeTruthy();
+  expect(hydrated).toEqual([["user-alice", "user-bob"]]);
+  expect(view.getByText("3 ops")).toBeTruthy();
+  view.unmount();
+
+  const failed = renderContainerInfoPanel({
+    loadContainerInfo: async () =>
+      createTestContainerInfo({
+        attribution: null,
+        attributionUnavailable: true,
+        remoteInfo: null,
+      }),
+    online: false,
+  });
+  await waitFor(() => expect(failed.getByText("Local Details")).toBeTruthy());
+  fireEvent.click(failed.getByRole("tab", { name: "Attribution" }));
+  expect(
+    failed.getByText(EXPLORER_LABELS.containerInfoAttributionUnavailable),
+  ).toBeTruthy();
+});
