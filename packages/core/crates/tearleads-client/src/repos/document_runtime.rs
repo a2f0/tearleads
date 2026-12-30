@@ -6,9 +6,10 @@ use crate::ports::{SqlValue, StoragePort};
 
 pub use super::document_loro::{
     DocumentLoroIsolation, DocumentLoroWindow, LoroRuntimeAttemptInput, LoroWindowKind,
-    delete_document_loro_state, delete_own_loro_window, get_loro_isolation,
-    has_open_loro_window_for_lifetime, list_foreign_loro_windows, mark_loro_windows_not_counting,
-    record_loro_runtime_attempt, set_loro_isolation, write_loro_window,
+    delete_document_loro_state, delete_loro_windows_for_lifetime, delete_own_loro_window,
+    get_loro_isolation, has_open_loro_window_for_lifetime, list_foreign_loro_window_lifetimes,
+    list_foreign_loro_windows, mark_loro_windows_not_counting, record_loro_runtime_attempt,
+    set_loro_isolation, write_loro_window,
 };
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text, req_text,

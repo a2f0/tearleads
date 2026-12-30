@@ -347,3 +347,136 @@ pub(crate) fn partial_restore_error(err: &CliError, folder_name: &str) -> CliErr
         "{err} Delete the folder \"{folder_name}\" if it was created, then run the command again."
     ))
 }
+
+pub(crate) const MAX_STALE_USER_RETRIES: usize = 2;
+
+/// Returns the stale recipient `user_id` when `err` is `RecipientBehind(User(..))`
+/// (for example after another device pairs concurrently while CLI seeding runs).
+pub(crate) fn stale_recipient_user_id(err: &CliError) -> Option<String> {
+    use tearleads_engine::seed::SeedError;
+    use tearleads_engine::sync::SyncError;
+    use tearleads_engine::sync::recipient_checkpoints::Recipient;
+    match err {
+        CliError::Seed(SeedError::Sync(SyncError::RecipientBehind(Recipient::User(uid))))
+        | CliError::Sync(SyncError::RecipientBehind(Recipient::User(uid))) => Some(uid.clone()),
+        _ => None,
+    }
+}
+
+/// Refreshes the authenticated owner's own verified device chain and opened
+/// user key epochs after a concurrent device pairing or rotation.
+pub(crate) fn refresh_own_user_chain<S, H, K, C>(
+    sync: &mut CliSyncSession,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    derived: &DerivedIdentity,
+    own_user_id: &str,
+    now_iso: &str,
+) -> Result<(), CliError>
+where
+    S: tearleads_client::ports::StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: tearleads_client::ports::BulkCryptoPort + ?Sized,
+{
+    let synced = crate::online_sync_policy::sync_own_device_chain(
+        storage,
+        client,
+        derived,
+        own_user_id,
+        now_iso,
+    )?;
+    sync.executor
+        .register_synced_user_chain(&derived.keys.signing_public_key, &synced)?;
+    let opened = crate::online_sync_policy::open_own_device_keys(
+        storage,
+        client,
+        crypto,
+        derived,
+        own_user_id,
+        &synced,
+        &mut sync
+            .executor
+            .caller_keys_mut()
+            .user_secret_keys_by_fingerprint,
+    )?;
+    if opened.epoch1_secret_key.is_some() {
+        sync.own_epoch1_encryption_secret_key = opened.epoch1_secret_key;
+    }
+    if opened.latest_secret_key.is_some() {
+        sync.own_latest_encryption_secret_key = opened.latest_secret_key;
+    }
+    if let Some(target) = opened.latest_target {
+        sync.executor.register_user_target(target);
+    }
+    Ok(())
+}
+
+/// Refreshes a stale user's verified device chain (and the owner org's policy heads
+/// when `resync_org_policy` is true) before retrying an idempotent seed stage.
+pub(crate) fn refresh_stale_seed_user<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    store: &mut NativeAccountStore,
+    client: &mut SyncHttpClient<'_, H, K>,
+    account: &mut PersonalAccountContext,
+    derived: &DerivedIdentity,
+    stale_uid: &str,
+    resync_org_policy: bool,
+    now_iso: &str,
+) -> Result<(), CliError> {
+    let org_id = account.author.organization_id.clone();
+    let crypto = PureRustBulkCrypto;
+    if stale_uid == account.author.signer_user_id {
+        refresh_own_user_chain(
+            &mut account.sync,
+            store.db_mut(),
+            client,
+            &crypto,
+            derived,
+            stale_uid,
+            now_iso,
+        )?;
+    } else {
+        account
+            .sync
+            .refresh_user_chain(store.db_mut(), client, &org_id, stale_uid, now_iso)?;
+    }
+    if resync_org_policy {
+        crate::online_sync_orgs::sync_principal_and_unwrap(
+            &mut account.sync,
+            store.db_mut(),
+            client,
+            &org_id,
+            "organization",
+            &org_id,
+            now_iso,
+        )?;
+    }
+    let mut refresh_ids: Vec<String> = account
+        .containers
+        .iter()
+        .filter(|c| {
+            c.id == account.root_id
+                || (c.system_slot.is_some() && account.container_projections.contains_key(&c.id))
+        })
+        .map(|c| c.id.clone())
+        .collect();
+    if !refresh_ids.iter().any(|id| id == &account.root_id) {
+        refresh_ids.push(account.root_id.clone());
+    }
+    for cid in refresh_ids {
+        let verified = account.sync.executor.verify_and_unwrap_container(
+            store.db_mut(),
+            client,
+            &crypto,
+            &mut account.sync.held_citations,
+            &cid,
+            true,
+            now_iso,
+        )?;
+        let _ = account
+            .container_projections
+            .insert(cid, verified.projection);
+    }
+    Ok(())
+}

@@ -111,6 +111,7 @@ fn enable_native_sync_disable_and_reenable_restarts_cleanly() {
             user_id: String::new(),
             device_id: "d-reenable".to_owned(),
             transparency_trust_manifest_json: None,
+            loro_lifetime: None,
         },
     ));
     let _ = sync_set_session(handle, "u-reenable", "tok-reenable-0123456789");

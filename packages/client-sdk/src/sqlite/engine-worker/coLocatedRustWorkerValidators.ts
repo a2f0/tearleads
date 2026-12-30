@@ -133,6 +133,38 @@ function isValidSyncCredentials(credentials: unknown): boolean {
   );
 }
 
+function isNonEmptyStringArray(value: unknown): boolean {
+  return (
+    Array.isArray(value) && value.every((entry) => isNonEmptyString(entry))
+  );
+}
+
+function isValidSyncLoroLifetimeConfig(value: unknown): boolean {
+  if (value === undefined) {
+    return true;
+  }
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  const policy = prop(value, "policy");
+  if (
+    policy !== "disabled" &&
+    policy !== "isolateOnly" &&
+    policy !== "countVisibleDeaths"
+  ) {
+    return false;
+  }
+  const lifetimeId = prop(value, "lifetimeId");
+  if (policy === "countVisibleDeaths" && !isNonEmptyString(lifetimeId)) {
+    return false;
+  }
+  if (!isOptionalNonEmptyString(lifetimeId)) {
+    return false;
+  }
+  const confirmed = prop(value, "confirmedVisibleLifetimes");
+  return confirmed === undefined || isNonEmptyStringArray(confirmed);
+}
+
 function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
   const config = prop(obj, "config");
   const session = prop(obj, "session");
@@ -145,6 +177,7 @@ function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
     !isOptionalNonEmptyString(prop(config, "appKind")) ||
     !isNonEmptyString(configUserId) ||
     !isNonEmptyString(prop(config, "deviceId")) ||
+    !isValidSyncLoroLifetimeConfig(prop(config, "loroLifetime")) ||
     !isOptionalBoolean(prop(obj, "initialCrawl")) ||
     !isOptionalBoolean(prop(obj, "online"))
   ) {

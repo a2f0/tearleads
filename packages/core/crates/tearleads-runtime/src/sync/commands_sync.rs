@@ -80,6 +80,7 @@ pub(crate) fn cmd_sync_init(
             user_id,
             device_id,
         },
+        None,
     );
     if let Some(manifest) = manifest {
         rt.set_transparency_manifest(Some(manifest));

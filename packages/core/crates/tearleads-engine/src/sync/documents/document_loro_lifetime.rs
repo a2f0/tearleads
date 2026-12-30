@@ -1,13 +1,8 @@
 //! Explicit closed state machine for a process lifetime's Loro crash-window
-//! policy, open-window tracking, and ended-lifetime attribution context
+//! policy and open-window tracking
 //! (`formal/tla/document-sync/VoidUpdateProgress.tla`, `#3194`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
-
-use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::RepoError;
-use tearleads_client::repos::document_runtime::mark_loro_windows_not_counting;
-use tearleads_core::canonical::StringSet;
 
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 
@@ -20,13 +15,14 @@ static NEXT_LORO_LIFETIME_SEQ: AtomicU64 = AtomicU64::new(1);
 pub enum LoroWindowPolicy {
     /// CLI / hosts without lifetime-death attribution: open no read windows.
     Disabled,
-    /// Persistent host without hidden/clean-exit markers: open read windows
-    /// with `counts = false` so crashes isolate suspects without charging
-    /// attempts on user-ended deaths (`HiddenKill`).
+    /// Persistent host without positive visibility-marker attribution: opens
+    /// read windows with `counts = false` and never charges foreign rows on
+    /// claim, isolating suspects without charging `HiddenKill` exits.
     #[default]
     IsolateOnly,
-    /// Host supplying hidden/clean-exit markers (`note_ended_hidden_lifetime`):
-    /// visible single-update crashes count toward `MAX_LORO_RUNTIME_ATTEMPTS`.
+    /// Host supplying positive visibility markers (`confirmed_visible_lifetimes`)
+    /// reconciled atomically on `SyncInit`: confirmed visible single-update
+    /// deaths count toward `MAX_LORO_RUNTIME_ATTEMPTS`.
     CountVisibleDeaths,
 }
 
@@ -52,16 +48,6 @@ pub enum LoroLifetimeStatus {
         /// Active open window count (`>= 1`).
         open_windows: u32,
     },
-    /// Lifetime that has encountered a runtime failure; all subsequent windows
-    /// are non-counting (`counts = false`) for the rest of this process.
-    Failed {
-        /// Stable process/worker lifetime ID.
-        lifetime_id: String,
-        /// Monotonic window sequence counter.
-        next_window_seq: u64,
-        /// Active open window count.
-        open_windows: u32,
-    },
 }
 
 impl LoroLifetimeStatus {
@@ -70,9 +56,9 @@ impl LoroLifetimeStatus {
     pub fn lifetime_id(&self) -> Option<&str> {
         match self {
             Self::Unassigned => None,
-            Self::Idle { lifetime_id, .. }
-            | Self::Reading { lifetime_id, .. }
-            | Self::Failed { lifetime_id, .. } => Some(lifetime_id.as_str()),
+            Self::Idle { lifetime_id, .. } | Self::Reading { lifetime_id, .. } => {
+                Some(lifetime_id.as_str())
+            }
         }
     }
 }
@@ -83,7 +69,6 @@ pub(in crate::sync) enum LoroLifetimeEvent {
     Assign { lifetime_id: String },
     OpenWindow { now_ms: u64, allow_count: bool },
     CloseWindow,
-    MarkFailed { now_ms: u64 },
 }
 
 /// Borrowed descriptor of one active Loro window in a process lifetime.
@@ -93,8 +78,8 @@ pub struct LoroReadWindowScope<'a> {
     pub lifetime_id: &'a str,
     /// Unique window ID within `lifetime_id` stored in `document_loro_windows.window_id`.
     pub window_id: &'a str,
-    /// `true` when this lifetime has met no prior failure, has no other open
-    /// window, and the host policy permits counting visible deaths.
+    /// `true` when this lifetime has no other open window and the host policy
+    /// permits counting visible deaths.
     pub counts: bool,
 }
 
@@ -146,15 +131,6 @@ fn assign_lifetime_id(status: LoroLifetimeStatus, lifetime_id: String) -> LoroLi
             next_window_seq,
             open_windows,
         },
-        LoroLifetimeStatus::Failed {
-            next_window_seq,
-            open_windows,
-            ..
-        } => LoroLifetimeStatus::Failed {
-            lifetime_id,
-            next_window_seq,
-            open_windows,
-        },
     }
 }
 
@@ -167,46 +143,29 @@ fn open_lifetime_window(
     if policy == LoroWindowPolicy::Disabled {
         return (status, None);
     }
-    let (lifetime_id, next_window_seq, open_windows, failed) = match status {
-        LoroLifetimeStatus::Unassigned => (mint_fallback_lifetime_id(now_ms), 0, 0, false),
+    let (lifetime_id, next_window_seq, open_windows) = match status {
+        LoroLifetimeStatus::Unassigned => (mint_fallback_lifetime_id(now_ms), 0, 0),
         LoroLifetimeStatus::Idle {
             lifetime_id,
             next_window_seq,
-        } => (lifetime_id, next_window_seq, 0, false),
+        } => (lifetime_id, next_window_seq, 0),
         LoroLifetimeStatus::Reading {
             lifetime_id,
             next_window_seq,
             open_windows,
-        } => (lifetime_id, next_window_seq, open_windows, false),
-        LoroLifetimeStatus::Failed {
-            lifetime_id,
-            next_window_seq,
-            open_windows,
-        } => (lifetime_id, next_window_seq, open_windows, true),
+        } => (lifetime_id, next_window_seq, open_windows),
     };
     let seq = next_window_seq.saturating_add(1);
-    let counts = !failed
-        && open_windows == 0
-        && allow_count
-        && policy == LoroWindowPolicy::CountVisibleDeaths;
+    let counts = open_windows == 0 && allow_count && policy == LoroWindowPolicy::CountVisibleDeaths;
     let scope = OwnedLoroWindowScope {
         lifetime_id: lifetime_id.clone(),
         window_id: format!("w-{seq}"),
         counts,
     };
-    let next_open = open_windows.saturating_add(1);
-    let next = if failed {
-        LoroLifetimeStatus::Failed {
-            lifetime_id,
-            next_window_seq: seq,
-            open_windows: next_open,
-        }
-    } else {
-        LoroLifetimeStatus::Reading {
-            lifetime_id,
-            next_window_seq: seq,
-            open_windows: next_open,
-        }
+    let next = LoroLifetimeStatus::Reading {
+        lifetime_id,
+        next_window_seq: seq,
+        open_windows: open_windows.saturating_add(1),
     };
     (next, Some(scope))
 }
@@ -230,48 +189,7 @@ fn close_lifetime_window(status: LoroLifetimeStatus) -> LoroLifetimeStatus {
             next_window_seq,
             open_windows: open_windows - 1,
         },
-        LoroLifetimeStatus::Failed {
-            lifetime_id,
-            next_window_seq,
-            open_windows,
-        } => LoroLifetimeStatus::Failed {
-            lifetime_id,
-            next_window_seq,
-            open_windows: open_windows.saturating_sub(1),
-        },
         other => other,
-    }
-}
-
-fn mark_lifetime_failed(status: LoroLifetimeStatus, now_ms: u64) -> LoroLifetimeStatus {
-    match status {
-        LoroLifetimeStatus::Unassigned => LoroLifetimeStatus::Failed {
-            lifetime_id: mint_fallback_lifetime_id(now_ms),
-            next_window_seq: 0,
-            open_windows: 0,
-        },
-        LoroLifetimeStatus::Idle {
-            lifetime_id,
-            next_window_seq,
-        } => LoroLifetimeStatus::Failed {
-            lifetime_id,
-            next_window_seq,
-            open_windows: 0,
-        },
-        LoroLifetimeStatus::Reading {
-            lifetime_id,
-            next_window_seq,
-            open_windows,
-        }
-        | LoroLifetimeStatus::Failed {
-            lifetime_id,
-            next_window_seq,
-            open_windows,
-        } => LoroLifetimeStatus::Failed {
-            lifetime_id,
-            next_window_seq,
-            open_windows,
-        },
     }
 }
 
@@ -291,7 +209,6 @@ pub(in crate::sync) fn transition_loro_lifetime(
             allow_count,
         } => open_lifetime_window(status, policy, now_ms, allow_count),
         LoroLifetimeEvent::CloseWindow => (close_lifetime_window(status), None),
-        LoroLifetimeEvent::MarkFailed { now_ms } => (mark_lifetime_failed(status, now_ms), None),
     }
 }
 
@@ -300,8 +217,6 @@ pub(in crate::sync) fn transition_loro_lifetime(
 pub(in crate::sync) struct LoroLifetimeState {
     pub(in crate::sync) status: LoroLifetimeStatus,
     pub(in crate::sync) policy: LoroWindowPolicy,
-    pub(in crate::sync) ended_hidden_lifetimes: StringSet,
-    pub(in crate::sync) ended_failed_lifetimes: StringSet,
 }
 
 impl DefaultSyncLaneExecutor {
@@ -349,59 +264,12 @@ impl DefaultSyncLaneExecutor {
         self.loro_lifetime.policy
     }
 
-    /// Records that `lifetime_id` ended while the app was hidden (`HiddenKill`),
-    /// so claiming its orphaned windows discards them without counting or isolating.
-    pub fn note_ended_hidden_lifetime(&mut self, lifetime_id: impl Into<String>) {
-        let id = lifetime_id.into();
-        if !id.is_empty() {
-            let _ = self.loro_lifetime.ended_hidden_lifetimes.insert(id);
-        }
-    }
-
-    /// Records that `lifetime_id` had already met a runtime failure before ending
-    /// (`failedInLife`), so claiming its orphaned windows isolates instead of counting.
-    pub fn note_ended_failed_lifetime(&mut self, lifetime_id: impl Into<String>) {
-        let id = lifetime_id.into();
-        if !id.is_empty() {
-            let _ = self.loro_lifetime.ended_failed_lifetimes.insert(id);
-        }
-    }
-
-    /// Marks the current lifetime failed (`LoroLifetimeStatus::Failed`) and marks
-    /// any open durable windows of this lifetime non-counting.
-    ///
-    /// # Errors
-    /// Returns [`RepoError::Storage`].
-    pub fn mark_loro_lifetime_failed<S: StoragePort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        now_ms: u64,
-    ) -> Result<(), RepoError> {
-        let prev = std::mem::take(&mut self.loro_lifetime.status);
-        let (next, _) = transition_loro_lifetime(
-            prev,
-            self.loro_lifetime.policy,
-            LoroLifetimeEvent::MarkFailed { now_ms },
-        );
-        self.loro_lifetime.status = next;
-        if let Some(lid) = self.loro_lifetime.status.lifetime_id() {
-            let _ = mark_loro_windows_not_counting(storage, lid)?;
-        }
-        Ok(())
-    }
-
     pub(in crate::sync) fn carry_over_loro_lifetime_from(&mut self, prev: &Self) {
         self.loro_lifetime.policy = prev.loro_lifetime.policy;
         if matches!(self.loro_lifetime.status, LoroLifetimeStatus::Unassigned)
             && !matches!(prev.loro_lifetime.status, LoroLifetimeStatus::Unassigned)
         {
             self.loro_lifetime.status = prev.loro_lifetime.status.clone();
-        }
-        for id in &prev.loro_lifetime.ended_hidden_lifetimes {
-            let _ = self.loro_lifetime.ended_hidden_lifetimes.insert(id.clone());
-        }
-        for id in &prev.loro_lifetime.ended_failed_lifetimes {
-            let _ = self.loro_lifetime.ended_failed_lifetimes.insert(id.clone());
         }
     }
 

@@ -297,3 +297,170 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
     expect(calls[4]?.params).toEqual({ dbName: "/app-identity-other.db" });
   });
 });
+
+function installFakeLoroBrowserGlobals() {
+  const entries = new Map<string, string>();
+  const pageListeners = new Map<string, Set<() => void>>();
+  const docListeners = new Map<string, Set<() => void>>();
+  const fakeStorage = {
+    getItem: (k: string) => entries.get(k) ?? null,
+    key: (i: number) => Array.from(entries.keys())[i] ?? null,
+    get length() {
+      return entries.size;
+    },
+    removeItem: (k: string) => {
+      entries.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      entries.set(k, v);
+    },
+  };
+  const fakeDoc = {
+    addEventListener: (t: string, fn: () => void) => {
+      const s = docListeners.get(t) ?? new Set<() => void>();
+      s.add(fn);
+      docListeners.set(t, s);
+    },
+    removeEventListener: (t: string, fn: () => void) => {
+      docListeners.get(t)?.delete(fn);
+    },
+    visibilityState: "visible",
+  };
+  const origStorage = Reflect.get(globalThis, "localStorage");
+  const origDoc = Reflect.get(globalThis, "document");
+  const origAdd = globalThis.addEventListener;
+  const origRemove = globalThis.removeEventListener;
+  Reflect.set(globalThis, "localStorage", fakeStorage);
+  Reflect.set(globalThis, "document", fakeDoc);
+  globalThis.addEventListener = ((t: string, fn: () => void) => {
+    const s = pageListeners.get(t) ?? new Set<() => void>();
+    s.add(fn);
+    pageListeners.set(t, s);
+  }) as typeof globalThis.addEventListener;
+  globalThis.removeEventListener = ((t: string, fn: () => void) => {
+    pageListeners.get(t)?.delete(fn);
+  }) as typeof globalThis.removeEventListener;
+  return {
+    emitPageHide() {
+      for (const fn of [...(pageListeners.get("pagehide") ?? [])]) fn();
+    },
+    entries,
+    pageHideListenerCount() {
+      return pageListeners.get("pagehide")?.size ?? 0;
+    },
+    restore() {
+      Reflect.set(globalThis, "localStorage", origStorage);
+      Reflect.set(globalThis, "document", origDoc);
+      globalThis.addEventListener = origAdd;
+      globalThis.removeEventListener = origRemove;
+    },
+  };
+}
+
+describe("createElectrobunNativeEngineClient Loro visibility markers", () => {
+  test("sets positive visibility marker on syncStart, clears on close/delete, and preserves on server-closed reload", async () => {
+    const env = installFakeLoroBrowserGlobals();
+    const activeStatus = new Uint8Array([
+      0x0a, 0x09, 0x0a, 0x07, 0x08, 0x01, 0x20, 0x01, 0xa8, 0x01, 0x01,
+    ]);
+    try {
+      const pollHolder: { release: () => void } = {
+        release: () => undefined,
+      };
+      const makeBridge = () =>
+        makeStubBridge(
+          async (path, payload, options) => {
+            if (path === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
+              await new Promise<void>((resolve) => {
+                pollHolder.release = resolve;
+                options?.signal?.addEventListener("abort", () => resolve(), {
+                  once: true,
+                });
+              });
+              return { closed: true, epoch: 1, events: [] };
+            }
+            const method =
+              typeof payload === "object" && payload !== null
+                ? Reflect.get(payload, "method")
+                : null;
+            return method === "enableNativeSync"
+              ? { epoch: 1, ok: true }
+              : { ok: true };
+          },
+          async (_path, body) => {
+            const raw = new TextDecoder().decode(body);
+            return raw.includes("/SyncInit") || raw.includes("/SyncStep")
+              ? activeStatus.slice()
+              : new Uint8Array([0x0a, 0x00]);
+          },
+        );
+
+      const visibleKeys = () =>
+        Array.from(env.entries.keys()).filter((k) =>
+          k.startsWith("tearleads-loro-visible:"),
+        );
+
+      const cleanClient = await createElectrobunNativeEngineClient(
+        makeBridge(),
+        {
+          dbName: "electrobun-loro-clean",
+          key: "a".repeat(64),
+          persistence: "opfs-sahpool",
+          scopeKey: "scope-eb-clean",
+        },
+      );
+      expect(visibleKeys()).toEqual([]);
+      await cleanClient.dispatch({
+        config: {
+          apiOrigin: "https://api.example",
+          deviceId: "dev-eb",
+          userId: "u-eb",
+        },
+        method: "syncStart",
+      });
+      expect(visibleKeys()).toHaveLength(1);
+      await cleanClient.close();
+      expect(visibleKeys()).toEqual([]);
+
+      pollHolder.release = () => undefined;
+      const crashClient = await createElectrobunNativeEngineClient(
+        makeBridge(),
+        {
+          dbName: "electrobun-loro-crash",
+          key: "b".repeat(64),
+          persistence: "opfs-sahpool",
+          scopeKey: "scope-eb-crash",
+        },
+      );
+      await crashClient.dispatch({
+        config: {
+          apiOrigin: "https://api.example",
+          deviceId: "dev-eb",
+          userId: "u-eb",
+        },
+        method: "syncStart",
+      });
+      expect(visibleKeys()).toHaveLength(1);
+      pollHolder.release();
+      const deadline = Date.now() + 2000;
+      while (env.pageHideListenerCount() > 0) {
+        if (Date.now() >= deadline) {
+          throw new Error("Timed out waiting for server-closed crash detach.");
+        }
+        await Bun.sleep(5);
+      }
+      env.emitPageHide();
+      await crashClient.close();
+      expect(visibleKeys()).toHaveLength(1);
+
+      await deleteElectrobunNativeEngineDatabase(makeBridge(), {
+        dbName: "electrobun-loro-crash",
+        persistence: "opfs-sahpool",
+        scopeKey: "scope-eb-crash",
+      });
+      expect(visibleKeys()).toEqual([]);
+    } finally {
+      env.restore();
+    }
+  });
+});

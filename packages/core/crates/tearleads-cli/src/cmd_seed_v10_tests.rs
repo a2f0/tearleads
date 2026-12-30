@@ -377,3 +377,422 @@ fn verified_org_admins_for_group_checks_directory_head_and_founder() {
         assert!(err.contains(expected_msg), "unexpected error: {err}");
     }
 }
+
+mod concurrent_pairing_tests {
+    use std::cell::RefCell;
+
+    use serde_json::{Value, json};
+    use tearleads_client::ports::{
+        ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError,
+    };
+    use tearleads_core::envelope::dek::{DekRecipient, WrappedDek, wrap_dek};
+    use tearleads_core::hash::sha256_bytes;
+    use tearleads_core::identity::derive_identity_key_pairs;
+    use tearleads_core::keying::base64::encode_canonical_base64;
+    use tearleads_core::keying::device::envelopes::{
+        normalize_user_key_envelopes, user_key_envelopes_hash,
+    };
+    use tearleads_core::keying::device::state::UserDeviceState;
+    use tearleads_core::keying::limits::USER_DEVICE_STATE_SUITE;
+    use tearleads_core::keying::read_artifact;
+    use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
+    use tearleads_core::transparency::{UnsignedRootIdentityPop, sign_root_identity_pop};
+    use tearleads_engine::blobs::PureRustBulkCrypto;
+    use tearleads_engine::seed::SeedError;
+    use tearleads_engine::sync::crypto::{
+        compute_user_encryption_key_fingerprint, derive_user_encryption_key_pair,
+    };
+    use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
+    use tearleads_engine::sync::{artifact_from_json, hex_lower};
+    use tearleads_host::account_store::NativeAccountStore;
+    use tearleads_host::targets::TargetName;
+    use zeroize::Zeroizing;
+
+    use crate::cmd_seed_external_shares::{
+        ExternalShareOwnerRef, resolve_live_owner_for_external_share,
+    };
+    use crate::cmd_seed_roster::load_roster_recipient_checkpoints;
+    use crate::error::CliError;
+    use crate::io_ctx::DerivedIdentity;
+    use crate::online_sync_keys::CliSyncSession;
+    use crate::online_sync_mock_crypto::{DEVICE_ID, NOW, ORG_PERSONAL, USER_ID};
+    use crate::sync_transfer::{refresh_own_user_chain, stale_recipient_user_id};
+
+    const ORIGIN: &str = "http://127.0.0.1:3001";
+
+    struct FixedClock;
+    impl ClockPort for FixedClock {
+        fn now_ms(&self) -> u64 {
+            1_775_000_000_000
+        }
+    }
+
+    struct DynamicChainHttp {
+        chain: RefCell<Value>,
+        keys: RefCell<Value>,
+        identity: Value,
+    }
+    impl HttpPort for DynamicChainHttp {
+        fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
+            assert_eq!(request.method, HttpMethod::Get);
+            let body = if request
+                .url
+                .ends_with(&format!("/auth/device-states/{USER_ID}"))
+            {
+                serde_json::to_vec(&*self.chain.borrow()).unwrap()
+            } else if request.url.ends_with("/auth/device-state/keys") {
+                serde_json::to_vec(&*self.keys.borrow()).unwrap()
+            } else if request
+                .url
+                .ends_with(&format!("/auth/user-identity/{USER_ID}"))
+            {
+                serde_json::to_vec(&self.identity).unwrap()
+            } else {
+                return Err(PortError::Network(format!(
+                    "unexpected url: {}",
+                    request.url
+                )));
+            };
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![HttpHeader {
+                    name: "content-type".to_owned(),
+                    value: "application/json".to_owned(),
+                }],
+                body,
+            })
+        }
+    }
+
+    struct TwoVersionChainFixture {
+        owner_derived: DerivedIdentity,
+        http: DynamicChainHttp,
+        h1: String,
+        h2: String,
+        link_v1: Value,
+        link_v2: Value,
+        envs_v2: Value,
+    }
+
+    fn make_derived(seed: [u8; 32]) -> DerivedIdentity {
+        let keys = derive_identity_key_pairs(&seed).unwrap();
+        let signing_fingerprint = hex_lower(&sha256_bytes(&keys.signing_public_key));
+        DerivedIdentity {
+            normalized_phrase: Zeroizing::new(String::new()),
+            signing_fingerprint,
+            keys,
+        }
+    }
+
+    fn sign_state(mut state: Value, root_sk: &[u8]) -> (Value, String) {
+        let art = artifact_from_json(&state).unwrap();
+        let (bytes, hash) = read_artifact(Some(&art), "state", |v| {
+            let st = UserDeviceState::normalize(v)?;
+            Ok::<_, tearleads_core::keying::KeyingRefusal>((
+                st.signing_bytes()?,
+                hex_lower(&st.hash()?),
+            ))
+        })
+        .unwrap()
+        .unwrap();
+        let sig = ml_dsa87_sign(&bytes, root_sk, &[], &[], true).unwrap();
+        state
+            .as_object_mut()
+            .unwrap()
+            .insert("signature".to_owned(), json!(encode_canonical_base64(&sig)));
+        (state, hash)
+    }
+
+    fn hash_envs(envs: &Value) -> String {
+        let art = artifact_from_json(envs).unwrap();
+        read_artifact(Some(&art), "envs", |v| {
+            let norm = normalize_user_key_envelopes(v)?;
+            Ok::<_, tearleads_core::keying::KeyingRefusal>(hex_lower(&user_key_envelopes_hash(
+                &norm,
+            )?))
+        })
+        .unwrap()
+        .unwrap()
+    }
+
+    fn env_entry(kind: &str, dev_id: &Value, fp: &str, wrapped: &WrappedDek) -> Value {
+        json!({
+            "recipientKind": kind, "deviceId": dev_id, "recipientKeyFingerprint": fp,
+            "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
+            "wrappedKey": encode_canonical_base64(&wrapped.wrapped_key),
+        })
+    }
+
+    fn build_identity_payload(owner_derived: &DerivedIdentity, root_rec_fp: &str) -> Value {
+        let pop = UnsignedRootIdentityPop::from_root_keys(
+            USER_ID,
+            ORIGIN,
+            &owner_derived.keys.signing_public_key,
+            &owner_derived.keys.encapsulation_public_key,
+            NOW,
+        )
+        .and_then(|u| sign_root_identity_pop(u, &owner_derived.keys.signing_secret_key, &[], true))
+        .and_then(|s| s.to_canonical_json())
+        .unwrap();
+        json!({
+            "userId": USER_ID, "formatVersion": 1, "signingSuite": "ML-DSA-87",
+            "signingPublicKey": encode_canonical_base64(&owner_derived.keys.signing_public_key),
+            "signingKeyFingerprint": owner_derived.signing_fingerprint,
+            "encapsulationSuite": "ML-KEM-1024",
+            "encapsulationPublicKey": encode_canonical_base64(&owner_derived.keys.encapsulation_public_key),
+            "encapsulationKeyFingerprint": root_rec_fp,
+            "rootIdentityPop": serde_json::from_str::<Value>(&pop).unwrap(),
+        })
+    }
+
+    fn build_two_version_chain_fixture() -> TwoVersionChainFixture {
+        let owner_derived = make_derived([0x61_u8; 32]);
+        let root_sign_fp = owner_derived.signing_fingerprint.clone();
+        let root_rec_fp = hex_lower(&sha256_bytes(&owner_derived.keys.encapsulation_public_key));
+        let (dev1_pk, _) = ml_dsa87_keygen(&[0x62; 32]).unwrap();
+        let (dev1_kem, _) = ml_kem1024_keygen(&[0x63; 64]).unwrap();
+        let (dev2_pk, _) = ml_dsa87_keygen(&[0x64; 32]).unwrap();
+        let (dev2_kem, _) = ml_kem1024_keygen(&[0x65; 64]).unwrap();
+        let dev2_id = "33333333-3333-4333-8333-333333333333";
+        let ep1_secret = [0x66_u8; 32];
+        let ep1_pair = derive_user_encryption_key_pair(&ep1_secret).unwrap();
+        let user_enc_fp = compute_user_encryption_key_fingerprint(&ep1_secret).unwrap();
+        let wrap = |pk: &[u8], seed: u8| {
+            wrap_dek(
+                &ep1_secret,
+                &[DekRecipient {
+                    public_key: pk,
+                    encapsulation_seed: &[seed; 32],
+                }],
+            )
+            .unwrap()
+            .pop()
+            .unwrap()
+        };
+        let e1 = env_entry(
+            "device",
+            &json!(DEVICE_ID),
+            &hex_lower(&sha256_bytes(&dev1_kem)),
+            &wrap(&dev1_kem, 0x11),
+        );
+        let e2 = env_entry(
+            "device",
+            &json!(dev2_id),
+            &hex_lower(&sha256_bytes(&dev2_kem)),
+            &wrap(&dev2_kem, 0x12),
+        );
+        let er = env_entry(
+            "recovery",
+            &Value::Null,
+            &root_rec_fp,
+            &wrap(&owner_derived.keys.encapsulation_public_key, 0x13),
+        );
+        let (envs_v1, envs_v2) = (json!([e1.clone(), er.clone()]), json!([e1, e2, er]));
+        let dev_entry = |id: &str, pk: &[u8], kem: &[u8]| {
+            json!({
+                "deviceId": id, "signingKeyFingerprint": hex_lower(&sha256_bytes(pk)),
+                "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(kem)),
+                "addedAt": NOW, "encryptedLabel": Value::Null, "encryptedDescriptor": Value::Null,
+            })
+        };
+        let (d1, d2) = (
+            dev_entry(DEVICE_ID, &dev1_pk, &dev1_kem),
+            dev_entry(dev2_id, &dev2_pk, &dev2_kem),
+        );
+        let base = |ver: u32, prev: Value, devs: Value, envs: &Value| {
+            json!({
+                "suite": USER_DEVICE_STATE_SUITE, "userId": USER_ID, "version": ver,
+                "prevStateHash": prev, "keyEpoch": 1, "rootSigningKeyFingerprint": root_sign_fp,
+                "rootRecoveryKeyFingerprint": root_rec_fp, "userEncryptionKeyFingerprint": user_enc_fp,
+                "devices": devs, "keyEnvelopesHash": hash_envs(envs),
+                "sealedUserKeyringHash": Value::Null, "signedAt": NOW,
+                "signerKind": "root", "signerDeviceId": Value::Null, "signerKeyFingerprint": root_sign_fp,
+            })
+        };
+        let (s1, h1) = sign_state(
+            base(1, Value::Null, json!([d1.clone()]), &envs_v1),
+            &owner_derived.keys.signing_secret_key,
+        );
+        let (s2, h2) = sign_state(
+            base(2, json!(h1), json!([d1, d2]), &envs_v2),
+            &owner_derived.keys.signing_secret_key,
+        );
+        let link_v1 = json!({
+            "state": s1,
+            "addedDeviceKeys": [{ "deviceId": DEVICE_ID, "signingPublicKey": encode_canonical_base64(&dev1_pk), "encapsulationPublicKey": encode_canonical_base64(&dev1_kem) }],
+            "userEncryptionPublicKey": encode_canonical_base64(&ep1_pair.public_key),
+        });
+        let link_v2 = json!({
+            "state": s2,
+            "addedDeviceKeys": [{ "deviceId": dev2_id, "signingPublicKey": encode_canonical_base64(&dev2_pk), "encapsulationPublicKey": encode_canonical_base64(&dev2_kem) }],
+            "userEncryptionPublicKey": Value::Null,
+        });
+        let http = DynamicChainHttp {
+            chain: RefCell::new(
+                json!({ "head": { "version": 1, "stateHash": h1 }, "links": [link_v1] }),
+            ),
+            keys: RefCell::new(
+                json!({ "head": { "version": 1, "stateHash": h1 }, "keyEnvelopes": envs_v1, "sealedUserKeyring": Value::Null }),
+            ),
+            identity: build_identity_payload(&owner_derived, &root_rec_fp),
+        };
+        TwoVersionChainFixture {
+            owner_derived,
+            http,
+            h1,
+            h2,
+            link_v1,
+            link_v2,
+            envs_v2,
+        }
+    }
+
+    fn authed_client<'a>(
+        http: &'a mut DynamicChainHttp,
+        clock: &'a FixedClock,
+        uid: &str,
+        tok: &str,
+        ts: u64,
+    ) -> SyncHttpClient<'a, DynamicChainHttp, FixedClock> {
+        let mut c = SyncHttpClient::new(ORIGIN, http, clock).unwrap();
+        c.set_session(SessionContext {
+            user_id: uid.to_owned(),
+            token: tok.to_owned(),
+            issued_at_ms: ts,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+        c
+    }
+
+    fn assert_forged_root_rejected(
+        http: &mut DynamicChainHttp,
+        clock: &FixedClock,
+        owner_ref: ExternalShareOwnerRef<'_>,
+    ) {
+        let forged_derived = make_derived([0x99; 32]);
+        let forged_owner = ExternalShareOwnerRef {
+            derived: &forged_derived,
+            ..owner_ref
+        };
+        let mut forged_store =
+            NativeAccountStore::open_ephemeral(TargetName::Development, "peer-fp-2", 3).unwrap();
+        let mut forged_sync = CliSyncSession::empty_for_test();
+        let forged_res = {
+            let mut client = authed_client(http, clock, "peer-user", "tok-peer", 3);
+            resolve_live_owner_for_external_share(
+                forged_store.db_mut(),
+                &mut client,
+                &mut forged_sync,
+                "org-peer",
+                forged_owner,
+                NOW,
+            )
+        };
+        assert!(
+            forged_res.is_err(),
+            "mismatched pinned root key must reject server-served chain"
+        );
+        forged_store.close_now();
+    }
+
+    #[test]
+    fn concurrent_device_pairing_mid_seed_refreshes_owner_chain_and_avoids_stale_user_error() {
+        let mut fx = build_two_version_chain_fixture();
+        let clock = FixedClock;
+        let crypto = PureRustBulkCrypto;
+        let mut owner_store = NativeAccountStore::open_ephemeral(
+            TargetName::Development,
+            &fx.owner_derived.signing_fingerprint,
+            1,
+        )
+        .unwrap();
+        let mut owner_sync = {
+            let mut client = authed_client(&mut fx.http, &clock, USER_ID, "tok-1", 1);
+            CliSyncSession::bootstrap(
+                owner_store.db_mut(),
+                &mut client,
+                &crypto,
+                &fx.owner_derived,
+                USER_ID,
+                ORG_PERSONAL,
+                101,
+                NOW,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            owner_sync.member_encryption_targets(ORG_PERSONAL)[USER_ID].user_device_state_hash,
+            fx.h1
+        );
+
+        // Android pairs mid-seed, advancing the server's device chain to version 2 (`h2`).
+        *fx.http.chain.borrow_mut() = json!({
+            "head": { "version": 2, "stateHash": fx.h2 },
+            "links": [fx.link_v1, fx.link_v2],
+        });
+        *fx.http.keys.borrow_mut() = json!({
+            "head": { "version": 2, "stateHash": fx.h2 },
+            "keyEnvelopes": fx.envs_v2,
+            "sealedUserKeyring": Value::Null,
+        });
+
+        let mut peer_store =
+            NativeAccountStore::open_ephemeral(TargetName::Development, "peer-fp", 2).unwrap();
+        let mut peer_sync = CliSyncSession::empty_for_test();
+        let owner_ref = ExternalShareOwnerRef {
+            user_id: USER_ID,
+            organization_id: ORG_PERSONAL,
+            device_id: "root",
+            derived: &fx.owner_derived,
+        };
+        let (live_member, live_target) = {
+            let mut client = authed_client(&mut fx.http, &clock, "peer-user", "tok-peer", 2);
+            resolve_live_owner_for_external_share(
+                peer_store.db_mut(),
+                &mut client,
+                &mut peer_sync,
+                "org-peer",
+                owner_ref,
+                NOW,
+            )
+            .unwrap()
+        };
+        assert_eq!(live_member.user_device_state_hash, fx.h2);
+        assert_eq!(live_target.user_device_state_hash, fx.h2);
+
+        let checkpoints =
+            load_roster_recipient_checkpoints(peer_store.db_mut(), "org-peer").unwrap();
+        let stale_err = checkpoints.check_user(USER_ID, &fx.h1).unwrap_err();
+        assert_eq!(
+            stale_err.to_string(),
+            format!("the state held for user {USER_ID} is stale")
+        );
+        assert_eq!(
+            stale_recipient_user_id(&CliError::Seed(SeedError::Sync(stale_err))),
+            Some(USER_ID.to_owned())
+        );
+        checkpoints.check_target(&live_target).unwrap();
+
+        {
+            let mut client = authed_client(&mut fx.http, &clock, USER_ID, "tok-1", 1);
+            refresh_own_user_chain(
+                &mut owner_sync,
+                owner_store.db_mut(),
+                &mut client,
+                &crypto,
+                &fx.owner_derived,
+                USER_ID,
+                NOW,
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            owner_sync.member_encryption_targets(ORG_PERSONAL)[USER_ID].user_device_state_hash,
+            fx.h2
+        );
+        assert_forged_root_rejected(&mut fx.http, &clock, owner_ref);
+        owner_store.close_now();
+        peer_store.close_now();
+    }
+}

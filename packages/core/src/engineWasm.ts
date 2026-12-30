@@ -312,6 +312,7 @@ export {
 } from "./engineWasmState";
 export type {
   EngineWasmHostEffect,
+  EngineWasmLoroWindowPolicy,
   EngineWasmOrganizationMembership,
   EngineWasmPendingDocumentSync,
   EngineWasmRealtimeState,
@@ -324,6 +325,7 @@ export type {
   EngineWasmSyncLifecycle,
   EngineWasmSyncLoginWsTicket,
   EngineWasmSyncLogoutOptions,
+  EngineWasmSyncLoroLifetimeConfig,
   EngineWasmSyncMethods,
   EngineWasmSyncSessionInput,
   EngineWasmSyncStatus,

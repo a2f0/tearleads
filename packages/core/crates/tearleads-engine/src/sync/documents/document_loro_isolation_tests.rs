@@ -24,8 +24,8 @@ use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{create_document_with_peer_id, encode_version_vector, export_updates_since};
 use crate::editing::history::read_document_history_view;
 use crate::sync::document_loro_isolation::{
-    ClaimedOrphanSummary, LoroReadWindowScope, claim_foreign_loro_windows, open_loro_window,
-    read_isolating_page_limit,
+    ClaimForeignLoroWindowsInput, ClaimedOrphanSummary, LoroReadWindowScope, LoroWindowPolicy,
+    claim_foreign_loro_windows_with_policy, open_loro_window, read_isolating_page_limit,
 };
 use crate::sync::document_pull::{
     DOCUMENT_VERDICT_JUDGE, judge_and_apply_pulled_document_page_in_window,
@@ -149,8 +149,19 @@ pub(in crate::sync) fn claim_for(
     local_id: &str,
     life: &str,
 ) -> ClaimedOrphanSummary {
-    claim_foreign_loro_windows(db, APP, local_id, DOC_ID, life, DOCUMENT_VERDICT_JUDGE, NOW)
-        .unwrap()
+    claim_foreign_loro_windows_with_policy(
+        db,
+        &ClaimForeignLoroWindowsInput {
+            app_kind: APP,
+            local_id,
+            document_id: DOC_ID,
+            own_lifetime_id: life,
+            judge: DOCUMENT_VERDICT_JUDGE,
+            now_iso: NOW,
+            policy: LoroWindowPolicy::CountVisibleDeaths,
+        },
+    )
+    .unwrap()
 }
 
 pub(in crate::sync) fn record_attempt(

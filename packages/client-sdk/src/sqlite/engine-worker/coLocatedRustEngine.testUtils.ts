@@ -47,11 +47,12 @@ function encSleb(n: number): number[] {
 
 /**
  * Minimal valid WASM module matching the 6 `tearleads_engine_*` exports where
- * `tearleads_engine_proto_call` returns valid Protobuf `RpcResponse` payloads
- * on calls #1 (`InstallBlobKey`) and #2 (`GetVersion`), and traps via
- * `unreachable` on call #3.
+ * `tearleads_engine_proto_call` returns scripted `RpcResponse` frames on calls
+ * `0..responses.length - 1` and traps via `unreachable` on the next call.
  */
-export function buildTrappingEngineWasm(): WebAssembly.Module {
+export function buildScriptedTrappingEngineWasm(
+  responses: ReadonlyArray<Uint8Array>,
+): WebAssembly.Module {
   const encStr = (s: string) => [s.length, ...new TextEncoder().encode(s)];
   const sec = (id: number, body: number[]) => [
     id,
@@ -59,25 +60,6 @@ export function buildTrappingEngineWasm(): WebAssembly.Module {
     ...body,
   ];
   const fnBody = (body: number[]) => [...encUleb(body.length), ...body];
-
-  const wrapRpcPayload = (payload: number[]): number[] => [
-    0x0a,
-    ...encUleb(payload.length),
-    ...payload,
-  ];
-  // InstallBlobKeyResponse { installed = true } (field 1 varint = 1).
-  const installResp = wrapRpcPayload([0x08, 0x01]);
-  // GetVersionResponse { version = "0.1.0", schema_version = 25, table_count = 74, registered_kinds = ["note"] }.
-  const versionResp = wrapRpcPayload([
-    0x0a,
-    ...encStr("0.1.0"),
-    0x10,
-    25,
-    0x18,
-    74,
-    0x22,
-    ...encStr("note"),
-  ]);
 
   const typeSec = sec(
     1,
@@ -88,7 +70,6 @@ export function buildTrappingEngineWasm(): WebAssembly.Module {
   );
   const funcSec = sec(3, [6, 0, 1, 2, 3, 3, 3]);
   const memSec = sec(5, [1, 0x00, 1]);
-  // global 0: call count (mut i32 = 0); global 1: last result byte length (mut i32 = 0)
   const globalSec = sec(
     6,
     [2, 0x7f, 0x01, 0x41, 0x00, 0x0b, 0x7f, 0x01, 0x41, 0x00, 0x0b],
@@ -111,80 +92,71 @@ export function buildTrappingEngineWasm(): WebAssembly.Module {
     ]),
   ]);
 
-  const installPtr = 256;
-  const versionPtr = 288;
-  const fnAlloc = fnBody([0, 0x41, ...encSleb(1024), 0x0b]);
-  // Call #0 -> installResp; Call #1 -> versionResp; Call #2+ -> unreachable.
-  const fnCall = fnBody([
-    0,
-    0x23,
-    0x00,
-    0x45, // global.get 0 == 0
-    0x04,
-    0x7f,
-    0x41,
-    0x01,
-    0x24,
-    0x00, // global.set 0 = 1
-    0x41,
-    ...encSleb(installResp.length),
-    0x24,
-    0x01, // global.set 1 = installResp.length
-    0x41,
-    ...encSleb(installPtr),
-    0x05,
-    0x23,
+  const dataSegments: number[][] = [];
+  const offsets: number[] = [];
+  let cursor = 256;
+  for (const resp of responses) {
+    offsets.push(cursor);
+    dataSegments.push([
+      0x00,
+      0x41,
+      ...encSleb(cursor),
+      0x0b,
+      ...encUleb(resp.length),
+      ...resp,
+    ]);
+    cursor += resp.length + 8;
+  }
+  const versionStr = Array.from(new TextEncoder().encode("0.1.0"));
+  dataSegments.push([
     0x00,
     0x41,
-    0x01,
-    0x46, // global.get 0 == 1
-    0x04,
-    0x7f,
-    0x41,
-    0x02,
-    0x24,
-    0x00, // global.set 0 = 2
-    0x41,
-    ...encSleb(versionResp.length),
-    0x24,
-    0x01, // global.set 1 = versionResp.length
-    0x41,
-    ...encSleb(versionPtr),
-    0x05,
-    0x00, // unreachable
+    0x00,
     0x0b,
-    0x0b,
-    0x0b,
+    ...encUleb(versionStr.length),
+    ...versionStr,
   ]);
-  const fnFree = fnBody([0, 0x0b]);
-  const fnResLen = fnBody([0, 0x23, 0x01, 0x0b]);
-  const fnVerPtr = fnBody([0, 0x41, ...encSleb(versionPtr + 4), 0x0b]);
-  const fnVerLen = fnBody([0, 0x41, 5, 0x0b]);
+
+  const callInstrs: number[] = [0];
+  for (let idx = 0; idx < responses.length; idx += 1) {
+    const resp = responses[idx];
+    const ptr = offsets[idx];
+    if (!resp || ptr === undefined) continue;
+    callInstrs.push(
+      0x23,
+      0x00,
+      0x41,
+      ...encSleb(idx),
+      0x46,
+      0x04,
+      0x7f,
+      0x41,
+      ...encSleb(idx + 1),
+      0x24,
+      0x00,
+      0x41,
+      ...encSleb(resp.length),
+      0x24,
+      0x01,
+      0x41,
+      ...encSleb(ptr),
+      0x05,
+    );
+  }
+  callInstrs.push(0x00);
+  for (let idx = 0; idx < responses.length; idx += 1) callInstrs.push(0x0b);
+  callInstrs.push(0x0b);
 
   const codeSec = sec(10, [
     6,
-    ...fnAlloc,
-    ...fnCall,
-    ...fnFree,
-    ...fnResLen,
-    ...fnVerPtr,
-    ...fnVerLen,
+    ...fnBody([0, 0x41, ...encSleb(2048), 0x0b]),
+    ...fnBody(callInstrs),
+    ...fnBody([0, 0x0b]),
+    ...fnBody([0, 0x23, 0x01, 0x0b]),
+    ...fnBody([0, 0x41, 0x00, 0x0b]),
+    ...fnBody([0, 0x41, ...encSleb(versionStr.length), 0x0b]),
   ]);
-  const dataSec = sec(11, [
-    2,
-    0x00,
-    0x41,
-    ...encSleb(installPtr),
-    0x0b,
-    ...encUleb(installResp.length),
-    ...installResp,
-    0x00,
-    0x41,
-    ...encSleb(versionPtr),
-    0x0b,
-    ...encUleb(versionResp.length),
-    ...versionResp,
-  ]);
+  const dataSec = sec(11, [dataSegments.length, ...dataSegments.flat()]);
 
   return new WebAssembly.Module(
     new Uint8Array([
@@ -205,6 +177,30 @@ export function buildTrappingEngineWasm(): WebAssembly.Module {
       ...dataSec,
     ]),
   );
+}
+
+/**
+ * Minimal valid WASM module matching the 6 `tearleads_engine_*` exports where
+ * `tearleads_engine_proto_call` returns valid Protobuf `RpcResponse` payloads
+ * on calls #1 (`InstallBlobKey`) and #2 (`GetVersion`), and traps via
+ * `unreachable` on call #3.
+ */
+export function buildTrappingEngineWasm(): WebAssembly.Module {
+  const encStr = (s: string) => [s.length, ...new TextEncoder().encode(s)];
+  const wrapRpcPayload = (payload: number[]): Uint8Array =>
+    new Uint8Array([0x0a, ...encUleb(payload.length), ...payload]);
+  const installResp = wrapRpcPayload([0x08, 0x01]);
+  const versionResp = wrapRpcPayload([
+    0x0a,
+    ...encStr("0.1.0"),
+    0x10,
+    25,
+    0x18,
+    74,
+    0x22,
+    ...encStr("note"),
+  ]);
+  return buildScriptedTrappingEngineWasm([installResp, versionResp]);
 }
 
 export function createFakeDb(): CoLocatedSqliteDatabase {

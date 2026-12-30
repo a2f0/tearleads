@@ -7,35 +7,32 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
-    upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, get_trusted_user_identity_pin,
 };
 use tearleads_client::repos::org_identity_pins::get_org_observed_identity_pin;
 use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget,
 };
+use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::fetch_and_pin_user_identity_for_org;
-use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::device_chain::{
-    SyncUserDeviceChainParams, fetch_and_open_user_device_keys, sync_user_device_chain,
-    sync_user_device_chain_for_org,
+    SyncUserDeviceChainParams, sync_user_device_chain_for_org,
 };
 use tearleads_engine::sync::document_loro_isolation::LoroWindowPolicy;
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::executor::{DefaultSyncLaneExecutor, OrgTrustScope};
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, UserEncryptionTarget,
+    CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
-use tearleads_engine::sync::{SyncError, hex_lower};
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
+use crate::online_sync_policy::{open_own_device_keys, pin_self_identity, sync_own_device_chain};
 
 pub(crate) const DOCUMENTS_APP_KIND: &str = "documents";
 
@@ -132,75 +129,25 @@ impl CliSyncSession {
         K: ClockPort + ?Sized,
         C: BulkCryptoPort + ?Sized,
     {
-        let root_enc_fp = hex_lower(&sha256_bytes(&derived.keys.encapsulation_public_key));
-        let _ = upsert_trusted_user_identity_pin(
-            storage,
-            &TrustedUserIdentityPin {
-                identity_trust_domain: client.api_origin().to_owned(),
-                user_id: own_user_id.to_owned(),
-                format_version: 1,
-                signing_suite: "ML-DSA-87".to_owned(),
-                signing_public_key: encode_canonical_base64(&derived.keys.signing_public_key),
-                signing_key_fingerprint: derived.signing_fingerprint.clone(),
-                encapsulation_suite: "ML-KEM-1024".to_owned(),
-                encapsulation_public_key: encode_canonical_base64(
-                    &derived.keys.encapsulation_public_key,
-                ),
-                encapsulation_key_fingerprint: root_enc_fp.clone(),
-                first_seen_at: now_iso.to_owned(),
-                provenance: IdentityPinProvenance::SelfPin,
-            },
-        )?;
-
-        let synced = sync_user_device_chain(
-            storage,
-            client,
-            SyncUserDeviceChainParams {
-                user_id: own_user_id,
-                root_signing_public_key: &derived.keys.signing_public_key,
-                root_recovery_public_key: &derived.keys.encapsulation_public_key,
-                starting_chain: None,
-                now_iso,
-            },
-        )?;
+        let root_enc_fp =
+            pin_self_identity(storage, client.api_origin(), own_user_id, derived, now_iso)?;
+        let synced = sync_own_device_chain(storage, client, derived, own_user_id, now_iso)?;
 
         let mut user_sk_map = StringMap::new();
-        let mut own_epoch1_encryption_secret_key = None;
-        let mut own_latest_encryption_secret_key = None;
-        let mut own_latest_target: Option<UserEncryptionTarget> = None;
-        if let Some(head_state) = synced.advance.head.as_ref() {
-            let epochs = fetch_and_open_user_device_keys(
-                storage,
-                client,
-                crypto,
-                &synced.chain,
-                head_state,
-                &derived.keys.encapsulation_secret_key,
-            )?;
-            let mut latest: Option<(u32, Vec<u8>, Zeroizing<Vec<u8>>)> = None;
-            for (&epoch, secret) in &epochs.secrets_by_epoch {
-                let pair = derive_user_encryption_key_pair(secret)?;
-                let fp = hex_lower(&sha256_bytes(&pair.public_key));
-                if epoch == 1 {
-                    own_epoch1_encryption_secret_key = Some(pair.secret_key.clone());
-                }
-                let _ = user_sk_map.insert(fp, pair.secret_key.clone());
-                if latest.as_ref().is_none_or(|(e, _, _)| epoch >= *e) {
-                    latest = Some((epoch, pair.public_key, pair.secret_key));
-                }
-            }
-            if let Some((epoch, pk, sk)) = latest {
-                own_latest_encryption_secret_key = Some(sk);
-                let key_fingerprint = hex_lower(&sha256_bytes(&pk));
-                own_latest_target = Some(UserEncryptionTarget {
-                    user_id: own_user_id.to_owned(),
-                    user_device_state_hash: synced.checkpoint.state_hash.clone(),
-                    user_key_epoch: epoch,
-                    key_fingerprint,
-                    public_key: pk,
-                });
-            }
-        }
+        let opened = open_own_device_keys(
+            storage,
+            client,
+            crypto,
+            derived,
+            own_user_id,
+            &synced,
+            &mut user_sk_map,
+        )?;
+        let (own_epoch1_encryption_secret_key, own_latest_encryption_secret_key, own_latest_target) = (
+            opened.epoch1_secret_key,
+            opened.latest_secret_key,
+            opened.latest_target,
+        );
         let _ = user_sk_map.insert(root_enc_fp, derived.keys.encapsulation_secret_key.clone());
 
         let author = ContainerMutationAuthor {
@@ -258,6 +205,24 @@ impl CliSyncSession {
                 )
             })
             .collect()
+    }
+
+    /// Unconditionally refreshes `user_id`'s verified device chain from the API
+    /// (for example after another device pairs concurrently during a long CLI run).
+    pub(crate) fn refresh_user_chain<S, H, K>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        organization_id: &str,
+        user_id: &str,
+        now_iso: &str,
+    ) -> Result<(), CliError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+    {
+        self.sync_and_record_user_chain(storage, client, organization_id, user_id, now_iso)
     }
 
     /// Fetches and pins `user_id`'s root identity (org-scoped when unverified),

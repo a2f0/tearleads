@@ -589,7 +589,7 @@ fn assert_cli_client_refuses_proof(
     let tracer = crate::trace::Tracer::disabled();
     let mut http = StaticJsonHttp(serde_json::to_vec(body).unwrap());
     let err = if is_admin {
-        let mut admin_client = crate::cmd_seed::new_seed_admin_client_with_manifest(
+        let mut admin_client = crate::online_sync_policy::new_seed_admin_client_with_manifest(
             "http://127.0.0.1:3001",
             &mut http,
             &clock,

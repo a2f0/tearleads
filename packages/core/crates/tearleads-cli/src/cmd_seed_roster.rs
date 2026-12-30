@@ -24,7 +24,7 @@ use tearleads_engine::seed::roster::RosterProvisioningContext;
 use tearleads_engine::seed::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
 };
-use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_host::account_store::NativeAccountStore;
@@ -466,4 +466,31 @@ pub(crate) fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
             .take_deferred_error()
             .unwrap_or_else(|| CliError::from(err))),
     }
+}
+
+pub(crate) fn with_seed_admin_client<F, T, W>(
+    http_factory: &F,
+    api_origin: &str,
+    auth_session: &SessionContext,
+    tracer: &Tracer,
+    work: W,
+) -> Result<T, CliError>
+where
+    F: HttpPortFactory,
+    W: FnOnce(
+        &mut AdminHttpClient<'_, TracingHttpPort<F::Port>, NativeClock>,
+    ) -> Result<T, CliError>,
+{
+    let admin_clock = NativeClock;
+    let raw_admin_http = http_factory.create(api_origin)?;
+    let mut admin_http = TracingHttpPort::new(raw_admin_http, api_origin, tracer.clone());
+    let mut admin_client = crate::online_sync_policy::new_seed_admin_client_with_manifest(
+        api_origin,
+        &mut admin_http,
+        &admin_clock,
+        auth_session,
+        tracer,
+        crate::io_ctx::load_env_transparency_manifest()?,
+    )?;
+    work(&mut admin_client)
 }

@@ -1,13 +1,66 @@
 //! Batch lane admission, cancellation, and read-only peeking helpers for
 //! [`crate::sync::transport::coordinator_lanes::SyncLaneScheduler`].
 
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::sync::lane::{
-    SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent,
-    transition_sync_lane_request, transition_sync_lane_run,
+    LaneOrderKey, SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent,
+    compare_lane_order, transition_sync_lane_request, transition_sync_lane_run,
 };
 use tearleads_core::canonical::StringSet;
+use tearleads_core::keying::container::{
+    derive_organization_metadata_container_system_slot,
+    derive_organization_roster_profile_container_system_slot,
+};
 
 use crate::sync::transport::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
+
+/// Priority for data-root folder metadata (`parent_id: None`, non-reserved) so
+/// Explorer unblocks before any child folder or regular document download.
+pub const PRIORITY_ROOT_DATA_METADATA: f64 = 0.0;
+/// Priority for direct children of a root folder (top-level Explorer folders).
+pub const PRIORITY_TOP_LEVEL_METADATA: f64 = 0.2;
+/// Default priority for nested subfolder metadata (still strictly ahead of `DocumentSync` at `1.0`).
+pub const PRIORITY_NESTED_METADATA: f64 = 0.3;
+/// Priority for hidden reserved org-root metadata (`Organization Metadata`, `Roster Profiles`).
+pub const PRIORITY_RESERVED_ROOT_METADATA: f64 = 0.4;
+
+fn is_reserved_org_root_slot(organization_id: &str, system_slot: &str) -> bool {
+    derive_organization_metadata_container_system_slot(organization_id)
+        .is_ok_and(|slot| slot == system_slot)
+        || derive_organization_roster_profile_container_system_slot(organization_id)
+            .is_ok_and(|slot| slot == system_slot)
+}
+
+/// Computes the structural scheduling priority for a folder's `MetadataDocumentSync`
+/// lane so data roots hydrate first, followed by top-level folders, nested folders,
+/// and finally hidden reserved organization roots.
+#[must_use]
+pub fn metadata_sync_priority<S: StoragePort + ?Sized>(storage: &mut S, container_id: &str) -> f64 {
+    let Ok(Some(ctr)) = get_container(storage, container_id) else {
+        return PRIORITY_NESTED_METADATA;
+    };
+    let Some(parent_id) = ctr.parent_id.as_deref() else {
+        let reserved = ctr
+            .system_slot
+            .as_deref()
+            .is_some_and(|slot| is_reserved_org_root_slot(&ctr.organization_id, slot));
+        return if reserved {
+            PRIORITY_RESERVED_ROOT_METADATA
+        } else {
+            PRIORITY_ROOT_DATA_METADATA
+        };
+    };
+    if get_container(storage, parent_id)
+        .ok()
+        .flatten()
+        .is_some_and(|parent| parent.parent_id.is_none())
+    {
+        PRIORITY_TOP_LEVEL_METADATA
+    } else {
+        PRIORITY_NESTED_METADATA
+    }
+}
 
 impl SyncLaneScheduler {
     fn cancel_matching_lanes(&mut self, matches_kind: impl Fn(&SyncLaneKind) -> bool) {
@@ -135,8 +188,8 @@ impl SyncLaneScheduler {
     }
 
     /// Peeks up to `limit` distinct runnable `(is_metadata, local_id, document_id)`
-    /// tuples from `DocumentSync` and `MetadataDocumentSync` lanes (excluding
-    /// `exclude_doc_id`) without admitting or mutating them.
+    /// tuples from `MetadataDocumentSync` and `DocumentSync` lanes (excluding
+    /// `exclude_doc_id`) in scheduler priority order without admitting or mutating them.
     #[must_use]
     pub fn peek_ready_doc_lanes(
         &self,
@@ -149,13 +202,8 @@ impl SyncLaneScheduler {
         }
         #[allow(clippy::cast_precision_loss)]
         let now_f64 = now_ms as f64;
-        let mut seen = StringSet::new();
-        seen.insert(exclude_doc_id.to_owned());
-        let mut out = Vec::new();
+        let mut candidates = Vec::new();
         for lane in self.lanes.values() {
-            if out.len() >= limit {
-                break;
-            }
             if !matches!(lane.run, SyncLaneRun::Idle) {
                 continue;
             }
@@ -171,11 +219,11 @@ impl SyncLaneScheduler {
                 SyncLaneKind::DocumentSync {
                     local_id,
                     document_id,
-                } if !local_id.is_empty() => (false, local_id, document_id),
+                } if !local_id.is_empty() => (false, local_id.as_str(), document_id.as_str()),
                 SyncLaneKind::MetadataDocumentSync {
                     container_id,
                     document_id,
-                } => (true, container_id, document_id),
+                } => (true, container_id.as_str(), document_id.as_str()),
                 SyncLaneKind::DocumentSync { .. }
                 | SyncLaneKind::ContainerParent { .. }
                 | SyncLaneKind::ContainerDocuments { .. }
@@ -184,8 +232,35 @@ impl SyncLaneScheduler {
                 | SyncLaneKind::LocalIntents
                 | SyncLaneKind::AttachmentSync { .. } => continue,
             };
-            if !doc_id.is_empty() && seen.insert(doc_id.clone()) {
-                out.push((is_meta, local_id.clone(), doc_id.clone()));
+            if !doc_id.is_empty() {
+                candidates.push((lane, is_meta, local_id, doc_id));
+            }
+        }
+        candidates.sort_by(|(left, ..), (right, ..)| {
+            compare_lane_order(
+                LaneOrderKey {
+                    phase: left.kind.phase(),
+                    priority: left.priority,
+                    last_run_order: left.last_run_order,
+                    registration_index: left.registration_index,
+                },
+                LaneOrderKey {
+                    phase: right.kind.phase(),
+                    priority: right.priority,
+                    last_run_order: right.last_run_order,
+                    registration_index: right.registration_index,
+                },
+            )
+        });
+        let mut seen = StringSet::new();
+        seen.insert(exclude_doc_id.to_owned());
+        let mut out = Vec::new();
+        for (_, is_meta, local_id, doc_id) in candidates {
+            if out.len() >= limit {
+                break;
+            }
+            if seen.insert(doc_id.to_owned()) {
+                out.push((is_meta, local_id.to_owned(), doc_id.to_owned()));
             }
         }
         out
@@ -240,6 +315,23 @@ impl SyncLaneScheduler {
                 }
             })
             .collect()
+    }
+
+    /// Requests a container metadata sync with depth/root priority computed from `storage`.
+    pub fn request_prioritized_metadata_sync<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        container_id: String,
+        document_id: String,
+    ) {
+        let priority = metadata_sync_priority(storage, &container_id);
+        self.request_immediate(
+            SyncLaneKind::MetadataDocumentSync {
+                container_id,
+                document_id,
+            },
+            Some(priority),
+        );
     }
 
     /// Peeks up to `limit` distinct `document_id`s from runnable `DocumentSync`

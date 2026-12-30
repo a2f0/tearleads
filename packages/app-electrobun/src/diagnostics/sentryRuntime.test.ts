@@ -28,7 +28,8 @@ const mocks: Record<string, string> = {
     export function createNativeEngineIdentityKeys() { return {}; }
     export function parseNativeSyncPushBatch() { return { closed: true, epoch: 0, events: [] }; }
     export async function remoteEngineOpenParams() { return {}; }`,
-  "@tearleads/client-sdk/sqlite": `export const PERSISTENT_STORAGE_POLICY = "persistent";`,
+  "@tearleads/client-sdk/sqlite": `export const PERSISTENT_STORAGE_POLICY = "persistent";
+    export function clearLoroLifetimeMarkers() {}`,
   "@tearleads/diagnostics/browser": `export function createBrowserDiagnostics(config, consent) {
     const state = globalThis.fixture; state.created++;
     if (state.factoryThrow) throw new Error("Synthetic factory failure");

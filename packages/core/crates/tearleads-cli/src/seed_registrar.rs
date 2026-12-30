@@ -2,11 +2,7 @@
 //! into `tearleads-engine`'s `seed --roster` and `seed-sync-refusals` workflows.
 
 use tearleads_client::ports::ClockPort;
-use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
-};
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
 use tearleads_engine::auth::register::{
     ProvisionedSystemContainerSpec, RegisterUserInput, RegisterUserOutcome, RegisteredIdentity,
@@ -20,8 +16,6 @@ use tearleads_engine::sync::auth::{
     AuthenticateOptions, AuthenticatedSession, authenticate_with_signing_key, logout_session,
 };
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
-use tearleads_engine::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
-use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
@@ -35,6 +29,7 @@ use crate::error::CliError;
 use crate::io_ctx::{
     CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase, printable,
 };
+use crate::online_sync_policy::{pin_self_identity, sync_own_device_chain};
 use crate::trace::{Tracer, TracingHttpPort};
 
 /// Runs `work` inside a standalone authenticated session using an
@@ -337,37 +332,8 @@ where
     H: tearleads_client::ports::HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let root_enc_fp = hex_lower(&sha256_bytes(&derived.keys.encapsulation_public_key));
-    let _ = upsert_trusted_user_identity_pin(
-        storage,
-        &TrustedUserIdentityPin {
-            identity_trust_domain: client.api_origin().to_owned(),
-            user_id: user_id.to_owned(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&derived.keys.signing_public_key),
-            signing_key_fingerprint: derived.signing_fingerprint.clone(),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(
-                &derived.keys.encapsulation_public_key,
-            ),
-            encapsulation_key_fingerprint: root_enc_fp,
-            first_seen_at: now_iso.to_owned(),
-            provenance: IdentityPinProvenance::SelfPin,
-        },
-    )?;
-
-    let synced = sync_user_device_chain(
-        storage,
-        client,
-        SyncUserDeviceChainParams {
-            user_id,
-            root_signing_public_key: &derived.keys.signing_public_key,
-            root_recovery_public_key: &derived.keys.encapsulation_public_key,
-            starting_chain: None,
-            now_iso,
-        },
-    )?;
+    let _ = pin_self_identity(storage, client.api_origin(), user_id, derived, now_iso)?;
+    let synced = sync_own_device_chain(storage, client, derived, user_id, now_iso)?;
     let last_epoch = synced.advance.opened_key_epochs.last().ok_or_else(|| {
         SyncError::Protocol(format!(
             "member {user_id} device chain opened no user key epochs"
