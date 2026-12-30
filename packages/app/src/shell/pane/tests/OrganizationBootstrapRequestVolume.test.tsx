@@ -147,13 +147,15 @@ test(
         // read, and no PUT /auth/device-state. It also returns and persists the
         // founding v1 readModel snapshot (#3424), so known_organizations_ack
         // matches the local cursor with zero GET /read-model requests.
-        // Measured 8 in fast runs (~368 KB sent, ~21.3 KB received: register,
-        // verify, billing, memberships, parent-lanes, 1 document listing,
-        // create container, create document). Ceiling 15 equals the sum of
-        // per-route CI scheduling headroom below (+1 org-policy, +1 root
-        // projection, +2 extra listings, +3 document syncs on a slower runner).
+        // Measured 8 in fast runs (~386 KB sent including independent-root
+        // Roster Profiles Admins/Members grants and KEK wraps, ~21.3 KB
+        // received: register, verify, billing, memberships, parent-lanes, 1
+        // document listing, create container, create document). Ceiling 15
+        // equals the sum of per-route CI scheduling headroom below (+1
+        // org-policy, +1 root projection, +2 extra listings, +3 document syncs
+        // on a slower runner).
         total: 15,
-        bodyBytes: { request: 385_000, response: 24_500 },
+        bodyBytes: { request: 398_000, response: 24_500 },
         byRequest: {
           "GET /auth/device-states/:userId": 0,
           "PUT /auth/device-state": 0,
