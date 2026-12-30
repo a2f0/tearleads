@@ -15,6 +15,7 @@ use super::c2sp::{
 use super::checkpoint::{
     SignedTransparencyCheckpoint, WitnessCosignatureAlgorithm, verify_checkpoint_log_signature,
 };
+use super::envelope_parse::MAX_ENVELOPE_LOGS;
 use super::frame::{digest_from_hex, rfc6962_empty_tree_hash};
 use super::leaf::{MAX_TRANSPARENCY_SAFE_INT, TransparencyLeaf, TransparencyLeafKind};
 use super::leaf_validate::{validate_hex_digest, validate_key_segment};
@@ -344,18 +345,22 @@ pub struct TransparencyTrustManifest {
 }
 
 impl TransparencyTrustManifest {
-    /// Validates the entire manifest, enforcing unique `logId`s across the
-    /// global log and all org shards and production quorum policy (`f >= 1`).
+    /// Validates the entire manifest, enforcing unique `logId`s, bounded shard
+    /// count (`<= MAX_ENVELOPE_LOGS - 1`), and production quorum (`f >= 1`).
     ///
     /// # Errors
-    ///
-    /// Refuses with `invalid_domain`, `invalid_shape`, `duplicate_entry`,
-    /// `hash_mismatch`, `missing_dependency`, or `unauthorized`.
+    /// Refuses on invalid version, shape, duplicate `logId`, or weak quorum.
     pub fn validate(&self) -> KeyingResult<()> {
         if self.version != TRANSPARENCY_TRUST_MANIFEST_VERSION {
             return refuse(
                 KeyingVerificationCode::InvalidDomain,
                 "transparency trust manifest version is unsupported",
+            );
+        }
+        if self.org_shards.len() >= MAX_ENVELOPE_LOGS {
+            return refuse(
+                KeyingVerificationCode::InvalidShape,
+                "transparency trust manifest exceeds maximum 63 org shards (64 logs total)",
             );
         }
         self.global_log.validate()?;
@@ -405,7 +410,6 @@ impl TransparencyTrustManifest {
     /// Resolves a pinned log by `log_id`, failing closed on unknown IDs.
     ///
     /// # Errors
-    ///
     /// Refuses with `object_mismatch` when `log_id` is not pinned.
     pub fn resolve_trusted_log(&self, log_id: &str) -> KeyingResult<&TrustedTransparencyLog> {
         if self.global_log.log_id == log_id {
@@ -466,7 +470,6 @@ impl TransparencyTrustManifest {
     /// Returns the single authoritative log for `leaf`.
     ///
     /// # Errors
-    ///
     /// Refuses if `leaf` scope metadata is inconsistent.
     pub fn authoritative_log_for_leaf(
         &self,
@@ -475,13 +478,10 @@ impl TransparencyTrustManifest {
         self.authoritative_log_for_scope(leaf.kind(), leaf.organization_id())
     }
 
-    /// Verifies that `log_id` is pinned AND is the single authoritative log
-    /// permitted to serve `leaf` (blocking cross-log / pre-cutover replay).
+    /// Verifies that `log_id` is pinned and authoritative for `leaf`.
     ///
     /// # Errors
-    ///
-    /// Refuses with `object_mismatch` if `log_id` is unknown or not
-    /// authoritative for `leaf`.
+    /// Refuses with `object_mismatch` if `log_id` is unknown or non-authoritative.
     pub fn verify_leaf_log_binding(
         &self,
         log_id: &str,

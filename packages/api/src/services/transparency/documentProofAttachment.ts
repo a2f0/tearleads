@@ -64,14 +64,6 @@ function collectOrderedPurgePolicyRefs(
   return { historicalPolicyRefs, primaryPolicyRefs };
 }
 
-/**
- * Resolves a priority-budgeted Gate 3 transparency proof for
- * `POST /documents/{documentId}/purge` (`postCommit: true`) and
- * `GET /documents/{documentId}/purge` (`postCommit: false`), prioritizing
- * `purge_proof` -> terminal document manifest + authorizing container path ->
- * primary policy heads -> historical org policy payloads -> predecessor and
- * container manifest history up to `MAX_ENVELOPE_REQUIRED_LEAVES` (1,024).
- */
 function budgetDocumentPurgeLeafRefs(response: DocumentPurgeProofResponse) {
   const primaryManifests = uniqueOrderedStrings([
     response.documentManifest.manifestHash,
@@ -115,6 +107,14 @@ function budgetDocumentPurgeLeafRefs(response: DocumentPurgeProofResponse) {
   };
 }
 
+/**
+ * Resolves a priority-budgeted Gate 3 transparency proof for
+ * `POST /documents/{documentId}/purge` (`postCommit: true`) and
+ * `GET /documents/{documentId}/purge` (`postCommit: false`), prioritizing
+ * `purge_proof` -> terminal document manifest + authorizing container path ->
+ * primary policy heads -> historical org policy payloads -> predecessor and
+ * container manifest history up to `MAX_ENVELOPE_REQUIRED_LEAVES` (1,024).
+ */
 export async function resolveDocumentPurgeWithTransparencyProof(
   runtime: ApiServiceRuntime,
   response: DocumentPurgeProofResponse,
@@ -176,19 +176,6 @@ export async function resolveDocumentPurgeWithTransparencyProof(
     }
     throw error;
   }
-}
-
-export async function resolveDocumentPurgeTransparencyProof(
-  runtime: ApiServiceRuntime,
-  response: DocumentPurgeProofResponse,
-  options: TransparencyProofResolutionOptions = {},
-): Promise<TransparencyProofEnvelope | undefined> {
-  const { transparencyProof } = await resolveDocumentPurgeWithTransparencyProof(
-    runtime,
-    response,
-    options,
-  );
-  return transparencyProof;
 }
 
 /**

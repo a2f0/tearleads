@@ -191,7 +191,17 @@ pub(super) fn bundle_envelope_json(bundle: &LogProofBundle) -> Value {
     let incs: Vec<Value> = bundle
         .inclusions
         .iter()
-        .map(|inc| json!({ "leafHash": inc.leaf_hash, "leafIndex": inc.leaf_index, "auditPath": inc.audit_path }))
+        .map(|inc| {
+            let mut obj = json!({
+                "leafHash": inc.leaf_hash,
+                "leafIndex": inc.leaf_index,
+                "auditPath": inc.audit_path,
+            });
+            if let Some(canon) = &inc.canonical_leaf_json {
+                obj["canonicalLeafJson"] = json!(canon);
+            }
+            obj
+        })
         .collect();
     json!({
         "logs": [{

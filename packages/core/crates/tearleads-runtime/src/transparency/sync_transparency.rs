@@ -12,15 +12,16 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::document_attribution::TransparencyProofCoords;
-use tearleads_core::transparency::{TransparencyTrustManifest, parse_transparency_trust_manifest};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::transparency::{
-    ExtractedObligation, TransparencyFollowupMachine, VerifiedTransparencyEnforcement,
-    WireVerifyMeta, WireVerifyStep, prepare_transparency_request_dyn,
-    start_transparency_response_verify_dyn,
+    ExtractedObligation, VerifiedTransparencyEnforcement, WireVerifyMeta, WireVerifyStep,
+    prepare_transparency_request_dyn, start_transparency_response_verify_dyn,
 };
 
-use super::{parse_enforced_2xx_body, path_and_query_from_url};
+pub(crate) use super::{
+    InboundTransparencyOutcome, TransparencyFollowupOpState, parse_opt_transparency_manifest,
+};
+use super::{missing_flight_refusal, parse_enforced_2xx_body, path_and_query_from_url};
 
 use crate::auth::enrollment_retry::EnrollmentRetryEvent;
 use crate::auth::session_renewal::{RenewalFailure, SessionEvent};
@@ -33,46 +34,7 @@ use crate::remote::remote_tape::{
 };
 use crate::sync::sync_effects::PendingHttpOp;
 use crate::sync::sync_runtime::WasmSyncRuntime;
-use crate::sync::sync_state::DriverEvent;
-
-/// In-flight follow-up (`GET /transparency/logs/{logId}/proofs/...`) holding
-/// `original_op` and `original_response` until proof verification succeeds.
-#[derive(Debug)]
-pub(crate) struct TransparencyFollowupOpState {
-    pub(crate) request_id: u64,
-    pub(crate) original_op: Box<PendingHttpOp>,
-    pub(crate) original_response: HttpResponse,
-    pub(crate) machine: Box<TransparencyFollowupMachine>,
-}
-
-/// Outcome of inbound transparency enforcement before `finish_http_op`.
-pub(crate) enum InboundTransparencyOutcome {
-    /// Verified (or not a transparency-wired route); deliver normally.
-    Deliver {
-        op: PendingHttpOp,
-        response: Result<HttpResponse, PortError>,
-    },
-    /// Follow-up `/transparency/logs/...` sub-request scheduled; hold delivery.
-    FollowupScheduled,
-    /// Enforcement failed closed; operation already settled.
-    Failed(Option<Value>),
-}
-
-/// Parses an optional serialized `TransparencyTrustManifest` JSON payload.
-pub(crate) fn parse_opt_transparency_manifest(
-    raw: Option<&str>,
-) -> Result<Option<TransparencyTrustManifest>, (&'static str, String)> {
-    let Some(json_str) = raw.filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    let manifest = parse_transparency_trust_manifest(json_str).map_err(|refusal| {
-        (
-            "invalid_params",
-            format!("invalid transparencyTrustManifestJson: {refusal}"),
-        )
-    })?;
-    Ok(Some(manifest))
-}
+use crate::sync::sync_state::{DriverEvent, TakenHttpOp};
 
 impl WasmSyncRuntime {
     /// Records newly verified DEK inclusion coordinates in both the runtime
@@ -154,6 +116,7 @@ impl WasmSyncRuntime {
         ) {
             Ok(flight) => {
                 if let Some(flight) = flight {
+                    self.driver.mark_transparency_classified(request_id);
                     let _ = self.transparency_in_flight.insert(request_id, flight);
                 }
                 effects.push(HostEffect::SendHttp {
@@ -177,18 +140,22 @@ impl WasmSyncRuntime {
     pub(crate) fn enforce_inbound_transparency<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        op: PendingHttpOp,
+        taken: TakenHttpOp,
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) -> InboundTransparencyOutcome {
+        let TakenHttpOp {
+            op,
+            transparency_classified,
+        } = taken;
         if let PendingHttpOp::TransparencyFollowup(followup) = op {
             return self.advance_transparency_followup(host, *followup, response, effects);
         }
-        let (Some(flight), false, Some(manifest)) = (
-            self.transparency_in_flight.remove(&op.request_id()),
-            op.is_cancelled(),
-            self.engine.transparency_manifest_arc(),
-        ) else {
+        let flight = self.transparency_in_flight.remove(&op.request_id());
+        if op.is_cancelled() {
+            return InboundTransparencyOutcome::Deliver { op, response };
+        }
+        let Some(manifest) = self.engine.transparency_manifest_arc() else {
             return InboundTransparencyOutcome::Deliver { op, response };
         };
         let Ok(resp) = response else {
@@ -200,6 +167,22 @@ impl WasmSyncRuntime {
                 response: Ok(resp),
             };
         }
+        let Some(flight) = flight else {
+            if transparency_classified && !matches!(parse_enforced_2xx_body(&resp), Ok(None)) {
+                return InboundTransparencyOutcome::Failed(
+                    self.fail_http_op_with_transparency_error(
+                        host,
+                        op,
+                        missing_flight_refusal(),
+                        effects,
+                    ),
+                );
+            }
+            return InboundTransparencyOutcome::Deliver {
+                op,
+                response: Ok(resp),
+            };
+        };
         let parsed = match parse_enforced_2xx_body(&resp) {
             Ok(Some(v)) => v,
             Ok(None) => {
@@ -397,6 +380,14 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
         let workflow_id = Some(wf.workflow_id());
+        let committed = wf.server_may_have_committed();
+        if let RemoteWorkflowOpState::Tape(ref st) = wf {
+            clean_up_unfinished_run(host, &st.run, effects);
+            self.arm_unanswered_removal_rotation(host, &st.run.spec, committed, now_ms);
+        }
+        if committed && let Some(exec) = self.executor.as_mut() {
+            exec.clear_prefetched_doc_caches();
+        }
         let failure = if matches!(err, SyncError::TransparencySecurityViolation { .. }) {
             RenewalFailure::Final
         } else {
@@ -420,14 +411,11 @@ impl WasmSyncRuntime {
         let is_shared_rotation = self.shared_org_rotation.in_flight_workflow_id() == workflow_id;
         let result = match wf {
             RemoteWorkflowOpState::Tape(st) => {
-                clean_up_unfinished_run(host, &st.run, effects);
-                let committed = st.pending_request_mutating
-                    || self.clear_prefetched_doc_caches_if_committed(&st.run.completed);
                 let payload = encode_sync_error_payload(&err, committed);
                 Some(self.finish_tape_workflow(host, &st, false, payload, &[], effects))
             }
             RemoteWorkflowOpState::Answered(st) => {
-                let payload = encode_sync_error_payload(&err, st.server_may_have_committed());
+                let payload = encode_sync_error_payload(&err, committed);
                 Some(self.sensitive_workflow_results.finalize_result(
                     || self.driver.alloc_request_id(),
                     RemoteResultMeta {

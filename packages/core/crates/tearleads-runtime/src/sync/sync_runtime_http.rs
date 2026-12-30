@@ -11,6 +11,7 @@ use crate::sync::sync_background::DroppedHttpPump;
 use crate::sync::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync::sync_effects::PendingHttpOp;
 use crate::sync::sync_runtime::WasmSyncRuntime;
+use crate::sync::sync_state::TakenHttpOp;
 use crate::transparency::sync_transparency::InboundTransparencyOutcome;
 
 impl WasmSyncRuntime {
@@ -24,7 +25,7 @@ impl WasmSyncRuntime {
         let Some(response) = self.driver.hold_response(request_id, response) else {
             return (Vec::new(), None);
         };
-        let Some(op) = self.driver.take_matching_http(request_id) else {
+        let Some(taken) = self.driver.take_matching_http_for_delivery(request_id) else {
             let mut effects = Vec::new();
             if self.dropped_http_pump == DroppedHttpPump::Needed
                 && self.engine.lifecycle() == SyncEngineLifecycle::Active
@@ -36,7 +37,7 @@ impl WasmSyncRuntime {
         let mut effects = Vec::new();
         let first_id = self.driver.next_request_id();
         let mut workflow_result = self
-            .finish_http_op(host, sync_deps, op, response, &mut effects)
+            .finish_http_op(host, sync_deps, taken, response, &mut effects)
             .or_else(|| self.stop_refused_follow_up(host, first_id, &mut effects));
         if workflow_result.is_none() {
             workflow_result = self.finish_released_reads(host, sync_deps, &mut effects);
@@ -63,10 +64,10 @@ impl WasmSyncRuntime {
         sync_deps: &mut SyncHostDeps<'_>,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
-        while let Some((op, response)) = self.driver.take_released_response() {
+        while let Some((taken, response)) = self.driver.take_released_response() {
             let first_id = self.driver.next_request_id();
             let result = self
-                .finish_http_op(host, sync_deps, op, response, effects)
+                .finish_http_op(host, sync_deps, taken, response, effects)
                 .or_else(|| self.stop_refused_follow_up(host, first_id, effects));
             if result.is_some() {
                 return result;
@@ -79,10 +80,14 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         sync_deps: &mut SyncHostDeps<'_>,
-        op: PendingHttpOp,
+        taken: TakenHttpOp,
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
+        let TakenHttpOp {
+            op,
+            transparency_classified,
+        } = taken;
         let session_refused = self.note_session_refusal(op.request_id(), &response, host.now_ms());
         let renews_session = matches!(op.inner(), PendingHttpOp::RemoteWorkflow(wf)
             if self.session_renewal.in_flight_workflow_id() == Some(wf.workflow_id()));
@@ -104,7 +109,15 @@ impl WasmSyncRuntime {
         } else {
             op
         };
-        let (op, response) = match self.enforce_inbound_transparency(host, op, response, effects) {
+        let (op, response) = match self.enforce_inbound_transparency(
+            host,
+            TakenHttpOp {
+                op,
+                transparency_classified,
+            },
+            response,
+            effects,
+        ) {
             InboundTransparencyOutcome::Deliver { op, response } => (op, response),
             InboundTransparencyOutcome::FollowupScheduled => return None,
             InboundTransparencyOutcome::Failed(wf) => return wf,

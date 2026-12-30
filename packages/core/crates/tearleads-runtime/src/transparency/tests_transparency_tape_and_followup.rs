@@ -10,10 +10,11 @@ use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
+use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::read_artifact;
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, PurgeProofLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
-    TransparencyProofEnvelope, TransparencyVerificationPolicy,
+    TransparencyProofEnvelope, TransparencyVerificationPolicy, UserDeviceStateHeadLeaf,
 };
 use tearleads_engine::sync::artifact_from_json;
 use tearleads_engine::transparency::{
@@ -22,10 +23,15 @@ use tearleads_engine::transparency::{
 };
 
 use super::tests_proto_transparency::{LOG_ID, ProtoLogFixture, bundle_envelope_json};
+use crate::auth::tests_remote_pairing_fixtures::{
+    MockAuthServer, PERSONAL_ORG, RootKeys, TEST_USER_ID, answer_request, drive_workflow,
+    serve_request,
+};
 use crate::documents::tests_child_projection_fixtures::{
     build_container_fixture_impl, projection_batch,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
+use crate::org::tests_remote_unanswered_rotation::{Install, pending};
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
@@ -291,5 +297,309 @@ fn followup_401_session_refresh_preserves_server_may_have_committed() {
     assert_ne!(
         after_401["sessionStanding"], "usable",
         "401 on follow-up must still trigger session renewal; got {after_401}"
+    );
+}
+
+fn build_device_states_leaves(
+    fx: &mut ProtoLogFixture,
+    server: &MockAuthServer,
+) -> Vec<(usize, String)> {
+    let mut leaves = Vec::new();
+    for link in &server.links {
+        let state = &link["state"];
+        let art = artifact_from_json(state).unwrap();
+        let state_hash = read_artifact(Some(&art), "state", |v| {
+            let (st, _) = UserDeviceState::normalize_signed(v)?;
+            Ok(encode_lower_hex(&st.hash()?))
+        })
+        .unwrap()
+        .unwrap();
+        let leaf = TransparencyLeaf::UserDeviceStateHead(UserDeviceStateHeadLeaf {
+            user_id: state["userId"].as_str().unwrap().to_owned(),
+            device_state_version: state["version"].as_u64().unwrap(),
+            prev_hash: state["prevStateHash"].as_str().map(str::to_owned),
+            state_hash,
+            key_epoch: state["keyEpoch"].as_u64().unwrap(),
+            user_encryption_key_fingerprint: state["userEncryptionKeyFingerprint"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        });
+        let canon = tearleads_core::keying::canonical_text(leaf.draft()).unwrap();
+        let idx = fx.append(&leaf);
+        leaves.push((idx, canon));
+    }
+    leaves
+}
+
+fn attach_device_states_proof_from_leaves(
+    fx: &ProtoLogFixture,
+    leaves: &[(usize, String)],
+    prev_size: usize,
+    body: &mut Value,
+    now_iso: &str,
+    now_unix: u64,
+) -> u64 {
+    let indices: Vec<usize> = leaves.iter().map(|(i, _)| *i).collect();
+    let tree_size = indices.last().map_or(0, |idx| idx + 1);
+    let mut bundle = fx.bundle_indices(tree_size, prev_size, now_iso, now_unix - 5, &indices);
+    for (entry, (_, canon)) in bundle.inclusions.iter_mut().zip(leaves.iter()) {
+        entry.canonical_leaf_json = Some(canon.clone());
+    }
+    body["transparencyProof"] = bundle_envelope_json(&bundle);
+    u64::try_from(tree_size).unwrap()
+}
+
+/// Boots a tablet whose device chain lags behind `server`, installs a
+/// transparency manifest, expires its session, and advances `session_renewal`
+/// until `GET /auth/device-states/{TEST_USER_ID}` is in flight, then triggers
+/// `note_restore` mid-flight.
+fn start_session_renewal_to_device_states_then_restore(
+    seed: u8,
+) -> (MockAuthServer, Install, ProtoLogFixture, Value, u64) {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let mut laptop = Install::enroll(&mut server, &keys);
+    let phone = Install::enroll(&mut server, &keys);
+    let mut tablet = Install::enroll(&mut server, &keys);
+    let removed = laptop.start_removal(&keys, &phone.row().device_id);
+    let done = drive_workflow(&laptop.host, &mut laptop.state, &mut server, removed);
+    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+
+    let fx = ProtoLogFixture::new([seed; 32], [seed.wrapping_add(1); 32]);
+    tablet
+        .state
+        .sync
+        .as_mut()
+        .unwrap()
+        .set_transparency_manifest(Some(fx.manifest()));
+
+    // Trigger session expiry on a sync crawl HTTP request -> enters session_renewal.
+    let _ = call_ok(
+        &tablet.host,
+        &mut tablet.state,
+        "syncRequestCrawl",
+        &json!({}),
+    );
+    let step = call_ok(&tablet.host, &mut tablet.state, "syncStep", &json!({}));
+    let (first_req_id, _, _, _) =
+        find_http_effect(&step).unwrap_or_else(|| panic!("expected crawl HTTP request: {step}"));
+    let mut status = deliver_http_json(
+        &tablet.host,
+        &mut tablet.state,
+        first_req_id,
+        401,
+        &json!({ "code": "session_refresh_required", "error": "Session expired" }),
+    );
+    assert_eq!(status["sessionStanding"], "renewing", "{status}");
+
+    // Drive /auth/challenge and /auth/verify until GET /auth/device-states/{uid} is in flight.
+    let mut device_states_req_id = None;
+    for _ in 0..8 {
+        let req = pending(&status).expect("expected renewal HTTP request");
+        if req.url.contains("/auth/device-states/") {
+            device_states_req_id = Some(req.id);
+            break;
+        }
+        status = answer_request(
+            &tablet.host,
+            &mut tablet.state,
+            &mut server,
+            &status,
+            req.id,
+        );
+    }
+    let req_id = device_states_req_id
+        .unwrap_or_else(|| panic!("renewal never reached /auth/device-states/: {status}"));
+
+    // Database restore happens while session_renewal's GET /auth/device-states/ is in flight.
+    tablet.state.note_restore(&tablet.host);
+    (server, tablet, fx, status, req_id)
+}
+
+#[test]
+fn restore_mid_session_renewal_still_enforces_transparency_proof() {
+    // 1. Missing transparencyProof after restore must fail closed (never deliver unverified).
+    let (mut server, mut tablet, _fx, status, req_id) =
+        start_session_renewal_to_device_states_then_restore(0x55);
+    let (http_status, unsigned_body) = serve_request(&mut server, &status, req_id);
+    assert_eq!(http_status, 200);
+    let after_refusal =
+        deliver_http_json(&tablet.host, &mut tablet.state, req_id, 200, &unsigned_body);
+    assert!(
+        tablet
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .session_renewal
+            .in_flight_workflow_id()
+            .is_none(),
+        "mid-renewal restore must refuse missing transparencyProof instead of delivering: {after_refusal}"
+    );
+    assert!(
+        !after_refusal
+            .to_string()
+            .contains("/auth/device-state/keys"),
+        "refused renewal must not proceed to /auth/device-state/keys: {after_refusal}"
+    );
+
+    // 2. Valid transparencyProof after restore must verify, advance the pin, and proceed.
+    let (mut server_ok, mut tablet_ok, mut fx_ok, status_ok, req_id_ok) =
+        start_session_renewal_to_device_states_then_restore(0x65);
+    let now_ms = tablet_ok.host.now_ms();
+    let now_iso = format_epoch_ms_iso(now_ms);
+    let (http_status_ok, mut signed_body) = serve_request(&mut server_ok, &status_ok, req_id_ok);
+    assert_eq!(http_status_ok, 200);
+    let leaves_ok = build_device_states_leaves(&mut fx_ok, &server_ok);
+    let expected_tree_size = attach_device_states_proof_from_leaves(
+        &fx_ok,
+        &leaves_ok,
+        0,
+        &mut signed_body,
+        &now_iso,
+        now_ms / 1_000,
+    );
+    let after_ok = deliver_http_json(
+        &tablet_ok.host,
+        &mut tablet_ok.state,
+        req_id_ok,
+        200,
+        &signed_body,
+    );
+    assert!(
+        after_ok.to_string().contains("/auth/device-state/keys"),
+        "honest proof after mid-renewal restore must proceed to /auth/device-state/keys: {after_ok}"
+    );
+    let pin = get_transparency_log_pin(&mut HostStoragePort::new(&tablet_ok.host), LOG_ID)
+        .unwrap()
+        .expect("verified post-restore renewal must commit transparency log pin");
+    assert_eq!(
+        pin.latest_seen_checkpoint.unsigned.tree_size,
+        expected_tree_size
+    );
+}
+
+#[test]
+fn refused_proof_on_committed_remove_device_arms_followup_rotation() {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let phone = Install::enroll(&mut server, &keys);
+    let mut laptop = Install::enroll(&mut server, &keys);
+    let phone_id = phone.row().device_id;
+
+    let mut fx = ProtoLogFixture::new([0x71; 32], [0x72; 32]);
+    laptop
+        .state
+        .sync
+        .as_mut()
+        .unwrap()
+        .set_transparency_manifest(Some(fx.manifest()));
+
+    let mut status = call_ok(
+        &laptop.host,
+        &mut laptop.state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "removeDevice",
+            "userId": TEST_USER_ID,
+            "rootSigningPublicKeyBase64": keys.verify,
+            "rootRecoveryPublicKeyBase64": keys.encap,
+            "targetDeviceId": phone_id,
+            "organizationId": PERSONAL_ORG,
+            "actor": { "kind": "enrolledDevice" },
+        }),
+    );
+
+    let device_leaves = build_device_states_leaves(&mut fx, &server);
+    let mut known_size = 0usize;
+    let put_req_id = loop {
+        let req = pending(&status)
+            .unwrap_or_else(|| panic!("expected removeDevice HTTP request; status={status}"));
+        if req.method == "PUT" {
+            break req.id;
+        }
+        let (http_status, mut body) = serve_request(&mut server, &status, req.id);
+        assert_eq!(http_status, 200);
+        if req.url.contains("/auth/device-state") {
+            let now_ms = laptop.host.now_ms();
+            let now_iso = format_epoch_ms_iso(now_ms);
+            known_size = usize::try_from(attach_device_states_proof_from_leaves(
+                &fx,
+                &device_leaves,
+                known_size,
+                &mut body,
+                &now_iso,
+                now_ms / 1_000,
+            ))
+            .unwrap();
+        }
+        status = deliver_http_json(&laptop.host, &mut laptop.state, req.id, http_status, &body);
+    };
+
+    // Deliver 200 OK to PUT /auth/device-state WITHOUT transparencyProof.
+    let (put_status, unsigned_put_body) = serve_request(&mut server, &status, put_req_id);
+    assert_eq!(put_status, 200);
+    let refused = deliver_http_json(
+        &laptop.host,
+        &mut laptop.state,
+        put_req_id,
+        200,
+        &unsigned_put_body,
+    );
+    let wf = &refused["lastWorkflowResult"];
+    assert_eq!(wf["ok"], false, "{wf}");
+    assert_eq!(wf["operation"], "removeDevice", "{wf}");
+    assert_eq!(wf["errorCode"], "transparency_proof_refused", "{wf}");
+    assert_eq!(wf["serverMayHaveCommitted"], true, "{wf}");
+
+    let rt = laptop.state.sync.as_ref().unwrap();
+    assert!(
+        rt.personal_org_rotation
+            .due_at_ms_for(Some(TEST_USER_ID), true)
+            .is_some(),
+        "committed removeDevice with refused transparencyProof must arm personal_org_rotation"
+    );
+}
+
+#[test]
+fn refused_proof_on_mutating_request_clears_prefetched_doc_caches() {
+    let mut f = start_uncached_delete_to_mutation_step(0x81);
+    {
+        let exec = f
+            .state
+            .sync
+            .as_mut()
+            .unwrap()
+            .executor
+            .as_mut()
+            .expect("live executor");
+        exec.prime_verified_container_projection(CHILD_ID.to_owned(), json!({ "id": CHILD_ID }));
+        exec.prime_verified_doc_projection("doc-cached".to_owned(), json!({ "id": "doc-cached" }));
+    }
+
+    // Deliver 200 OK to POST /containers/{CHILD_ID}/delete WITHOUT transparencyProof.
+    let refused = deliver_http_json(
+        &f.host,
+        &mut f.state,
+        f.delete_req_id,
+        200,
+        &json!({ "containerId": CHILD_ID, "deleted": true }),
+    );
+    let wf = &refused["lastWorkflowResult"];
+    assert_eq!(wf["ok"], false, "{wf}");
+    assert_eq!(wf["operation"], "deleteContainer", "{wf}");
+    assert_eq!(wf["errorCode"], "transparency_proof_refused", "{wf}");
+    assert_eq!(wf["serverMayHaveCommitted"], true, "{wf}");
+
+    let exec = f.state.sync.as_ref().unwrap().executor.as_ref().unwrap();
+    assert!(
+        exec.cached_verified_container_projection(CHILD_ID)
+            .is_none(),
+        "mutating step with refused proof must clear prefetched container projection cache"
+    );
+    assert!(
+        exec.cached_verified_doc_projection("doc-cached").is_none(),
+        "mutating step with refused proof must clear prefetched doc projection cache"
     );
 }

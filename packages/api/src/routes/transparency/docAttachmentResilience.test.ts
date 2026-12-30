@@ -38,7 +38,7 @@ import {
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
-import { resolveDocumentPurgeTransparencyProof } from "../../services/transparency/documentProofAttachment";
+import { resolveDocumentPurgeWithTransparencyProof } from "../../services/transparency/documentProofAttachment";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import { enqueuePendingTransparencyLeaves } from "../../workflows/transparency/pendingQueue";
 import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
@@ -221,7 +221,7 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
     await expect503WithPublish(`/documents/${docAtt.id}/purge`, purgeReq, true);
   });
 
-  test("resolveDocumentPurgeTransparencyProof prioritizes purge_proof and primary manifests over >1,024 overflow history manifests", async () => {
+  test("resolveDocumentPurgeWithTransparencyProof prioritizes purge_proof and primary manifests over >1,024 overflow history manifests", async () => {
     const { app, provisioned, witness } =
       await createWitnessedTransparencyRouteApp("s6b-purge-ovf", 0xcd);
     const alice = await registerActorInTransparencyLog(app);
@@ -291,13 +291,14 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
         [provisioned.logId, provisioned.signingKey],
       ]),
     };
-    const envelope = await resolveDocumentPurgeTransparencyProof(runtime, {
-      ...purged,
-      documentContainerManifestHistory: extraManifests.map((row) => ({
-        ...purged.documentManifest,
-        manifestHash: row.manifestHash,
-      })),
-    });
+    const { transparencyProof: envelope } =
+      await resolveDocumentPurgeWithTransparencyProof(runtime, {
+        ...purged,
+        documentContainerManifestHistory: extraManifests.map((row) => ({
+          ...purged.documentManifest,
+          manifestHash: row.manifestHash,
+        })),
+      });
     await witnessCurrentFrontierForTest(
       provisioned,
       witness,

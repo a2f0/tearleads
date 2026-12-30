@@ -355,14 +355,6 @@ export async function resolveAttachmentMutationTransparencyProof(
   }
 }
 
-/**
- * Resolves a priority-budgeted Gate 3 transparency proof for
- * `GET /documents/{documentId}/attachments`: prioritizes
- * `attachment_binding_event` leaves (resolved & field-verified from
- * `transparency_log_entries` after draining any pending leaves) before
- * `documentManifestHash` `access_manifest_head` leaves up to
- * `MAX_ENVELOPE_REQUIRED_LEAVES` (1,024).
- */
 async function enrichOverflowAttachmentsWithPrevEventHash<
   T extends ListedAttachmentForProof,
 >(
@@ -396,6 +388,14 @@ async function enrichOverflowAttachmentsWithPrevEventHash<
   });
 }
 
+/**
+ * Resolves a priority-budgeted Gate 3 transparency proof for
+ * `GET /documents/{documentId}/attachments`: prioritizes
+ * `attachment_binding_event` leaves (resolved & field-verified from
+ * `transparency_log_entries` after draining any pending leaves) before
+ * `documentManifestHash` `access_manifest_head` leaves up to
+ * `MAX_ENVELOPE_REQUIRED_LEAVES` (1,024).
+ */
 export async function resolveAttachmentListWithTransparencyProof<
   T extends ListedAttachmentForProof,
 >(

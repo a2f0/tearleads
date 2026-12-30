@@ -248,10 +248,10 @@ pub fn parse_transparency_trust_manifest(json: &str) -> KeyingResult<Transparenc
             "transparency trust manifest.orgShards must be an object",
         );
     };
-    if raw_shards.entries().len() > MAX_ENVELOPE_LOGS {
+    if raw_shards.entries().len() >= MAX_ENVELOPE_LOGS {
         return refuse(
             KeyingVerificationCode::InvalidShape,
-            "transparency trust manifest.orgShards exceeds maximum cap of 64",
+            "transparency trust manifest.orgShards exceeds maximum cap of 63",
         );
     }
     let mut org_shards = BTreeMap::new();
@@ -417,5 +417,45 @@ mod tests {
             .replace("\"tier\":\"local\"", "\"tier\":\"prod\"")
             .replace("/v1/local", "/v1/prod");
         assert!(parse_transparency_trust_manifest(&bad_prod).is_err());
+    }
+
+    #[test]
+    fn refuses_64_org_shards_and_accepts_63_org_shards() {
+        let mut org_shards = BTreeMap::new();
+        for idx in 0..63_u8 {
+            let org_id = format!("org-{idx:02}");
+            let log_id = format!("transparency.tearleads.com/v1/local/shards/{org_id}");
+            let _ = org_shards.insert(org_id, sample_log(&log_id, idx.wrapping_add(0x40)));
+        }
+        let manifest_63 = TransparencyTrustManifest {
+            version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
+            tier: TransparencyDeploymentTier::Local,
+            global_log: sample_log("transparency.tearleads.com/v1/local", 0x10),
+            org_shards,
+        };
+        manifest_63.validate().unwrap();
+        let encoded_63 = serialize_transparency_trust_manifest(&manifest_63).unwrap();
+        assert_eq!(
+            parse_transparency_trust_manifest(&encoded_63).unwrap(),
+            manifest_63
+        );
+
+        let mut manifest_64 = manifest_63;
+        let _ = manifest_64.org_shards.insert(
+            "org-63".to_owned(),
+            sample_log("transparency.tearleads.com/v1/local/shards/org-63", 0x99),
+        );
+        assert!(manifest_64.validate().is_err());
+
+        let extra_shard_json = canonical_text(draft_trusted_log(
+            manifest_64.org_shards.get("org-63").unwrap(),
+        ))
+        .unwrap();
+        let encoded_64 = encoded_63.replacen(
+            "\"orgShards\":{",
+            &format!("\"orgShards\":{{\"org-63\":{extra_shard_json},"),
+            1,
+        );
+        assert!(parse_transparency_trust_manifest(&encoded_64).is_err());
     }
 }

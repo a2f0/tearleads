@@ -7,8 +7,10 @@ use serde_json::Value;
 use serde_json::json;
 use tearleads_client::execution::HostEffect;
 #[cfg(test)]
-use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
-use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
+use tearleads_client::ports::{HttpHeader, HttpMethod};
+use tearleads_client::ports::{
+    HttpResponse, PortError, WebSocketFrame, WebSocketPort, WebSocketState,
+};
 use tearleads_core::canonical::StringMap;
 #[cfg(test)]
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -433,4 +435,29 @@ impl PendingHttpOp {
             _ => None,
         }
     }
+}
+
+/// Closed state of one in-flight HTTP operation.
+#[derive(Debug)]
+pub(super) struct InFlightHttp {
+    pub(super) op: PendingHttpOp,
+    /// Held while an intent replay is open so committed rows cannot alter replay.
+    pub(super) held_response: Option<Result<HttpResponse, PortError>>,
+    /// `true` once `emit_send_http` classified this request as transparency-enforced.
+    pub(super) transparency_classified: bool,
+}
+
+impl InFlightHttp {
+    pub(super) fn into_taken(self) -> TakenHttpOp {
+        TakenHttpOp {
+            op: self.op,
+            transparency_classified: self.transparency_classified,
+        }
+    }
+}
+
+/// An in-flight HTTP op removed for delivery with its transparency classification.
+pub(crate) struct TakenHttpOp {
+    pub(crate) op: PendingHttpOp,
+    pub(crate) transparency_classified: bool,
 }

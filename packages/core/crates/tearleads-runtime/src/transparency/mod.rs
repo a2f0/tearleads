@@ -1,13 +1,40 @@
 use serde_json::Value;
-use tearleads_client::ports::HttpResponse;
+use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::transparency::{TransparencyTrustManifest, parse_transparency_trust_manifest};
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::transparency::TransparencyFollowupMachine;
+
+use crate::sync::sync_effects::PendingHttpOp;
 
 pub(crate) mod sync_transparency;
 #[cfg(test)]
 pub(crate) mod tests_proto_transparency;
 #[cfg(test)]
 mod tests_transparency_tape_and_followup;
+
+/// In-flight follow-up (`GET /transparency/logs/{logId}/proofs/...`) holding
+/// `original_op` and `original_response` until proof verification succeeds.
+#[derive(Debug)]
+pub(crate) struct TransparencyFollowupOpState {
+    pub(crate) request_id: u64,
+    pub(crate) original_op: Box<PendingHttpOp>,
+    pub(crate) original_response: HttpResponse,
+    pub(crate) machine: Box<TransparencyFollowupMachine>,
+}
+
+/// Outcome of inbound transparency enforcement before `finish_http_op`.
+pub(crate) enum InboundTransparencyOutcome {
+    /// Verified (or not a transparency-wired route); deliver normally.
+    Deliver {
+        op: PendingHttpOp,
+        response: Result<HttpResponse, PortError>,
+    },
+    /// Follow-up `/transparency/logs/...` sub-request scheduled; hold delivery.
+    FollowupScheduled,
+    /// Enforcement failed closed; operation already settled.
+    Failed(Option<Value>),
+}
 
 pub(super) fn path_and_query_from_url(url: &str) -> &str {
     if let Some((_, rest)) = url.split_once("://") {
@@ -54,4 +81,29 @@ pub(super) fn parse_enforced_2xx_body(resp: &HttpResponse) -> Result<Option<Valu
         };
     }
     Ok(Some(parsed))
+}
+
+/// Parses an optional serialized `TransparencyTrustManifest` JSON payload.
+pub(crate) fn parse_opt_transparency_manifest(
+    raw: Option<&str>,
+) -> Result<Option<TransparencyTrustManifest>, (&'static str, String)> {
+    let Some(json_str) = raw.filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let manifest = parse_transparency_trust_manifest(json_str).map_err(|refusal| {
+        (
+            "invalid_params",
+            format!("invalid transparencyTrustManifestJson: {refusal}"),
+        )
+    })?;
+    Ok(Some(manifest))
+}
+
+/// Fail-closed refusal when a transparency-classified 2xx response arrives
+/// without its captured in-flight verification context.
+pub(super) fn missing_flight_refusal() -> SyncError {
+    SyncError::TransparencyProofRefused(Box::new(KeyingRefusal::verification(
+        KeyingVerificationCode::MissingDependency,
+        "transparency in-flight verification context missing for enforced route",
+    )))
 }
