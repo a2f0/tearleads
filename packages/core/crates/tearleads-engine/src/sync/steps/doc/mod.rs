@@ -5,6 +5,7 @@ pub(in crate::sync) mod step_doc_finalize;
 pub(in crate::sync) mod step_doc_key_trust;
 pub(in crate::sync) mod step_doc_pull;
 pub(in crate::sync) mod step_doc_pull_apply;
+pub(in crate::sync) mod step_doc_pull_batch;
 pub(in crate::sync) mod step_doc_pull_dek;
 pub(in crate::sync) mod step_doc_purge;
 #[cfg(test)]

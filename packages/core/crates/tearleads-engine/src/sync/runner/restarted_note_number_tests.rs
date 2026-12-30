@@ -77,7 +77,8 @@ fn list_note(conn: &mut NativeSqliteConnection, random: u8) {
 /// The number under which the next edit of the note is written.
 fn writer_number(conn: &mut NativeSqliteConnection) -> u64 {
     assert!(get_document(conn, "documents", NOTE).unwrap().is_some());
-    resolve_document_peer_id_with_seed(conn, "documents", NOTE, Some(SEED), 1, "user-1").unwrap()
+    resolve_document_peer_id_with_seed(conn, "documents", NOTE, Some(SEED), 1, "user-1", None)
+        .unwrap()
 }
 
 /// Types `text` into the note as the app does.

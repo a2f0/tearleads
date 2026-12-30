@@ -33,9 +33,7 @@ use super::local_projection_queries::{
     CONTAINER_METADATA_MAP_KEY, ProjectionContainerNode, container_node_from_record,
     read_container_metadata_fields,
 };
-use super::session_types::{
-    CONTAINER_METADATA_APP_KIND, can_write_effective_access_level, normalize_icon_id,
-};
+use super::session_types::{CONTAINER_METADATA_APP_KIND, can_write_effective_access_level};
 
 pub(super) struct UpdatedMetaDoc {
     pub(super) before_vv: String,
@@ -121,6 +119,7 @@ pub(super) fn export_updated_meta_doc(
 pub(crate) struct MetadataEditSpec<'a> {
     pub(crate) container: &'a ContainerRecord,
     pub(crate) writer: &'a RecordWriter,
+    pub(crate) claim_signer: Option<&'a crate::sync::peer_claim::PeerClaimSigner>,
     pub(crate) now_iso: &'a str,
     pub(crate) savepoint_name: &'a str,
     pub(crate) sync_projection_fields: bool,
@@ -233,6 +232,21 @@ pub(crate) fn persist_container_metadata_edit<S: StoragePort + ?Sized>(
     }
     if !mutate(&map)? {
         return Ok(false);
+    }
+    if let (Some(signer), Some(salt), Some(doc_id)) = (
+        spec.claim_signer,
+        spec.writer.peer_salt.as_deref(),
+        container.metadata_document_id.as_deref(),
+    ) {
+        let _ = crate::sync::peer_claim::ensure_peer_claim_in_doc(
+            &reconstructed.doc,
+            rng,
+            spec.writer.peer_id,
+            doc_id,
+            salt,
+            signer,
+            now_iso,
+        )?;
     }
     let updated_meta = export_updated_meta_doc(container, &reconstructed.doc, before_vv)?;
     if !updated_meta.has_delta_ops {
@@ -367,12 +381,13 @@ pub fn refresh_container_projection_from_metadata<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`EditingError`] if container is missing, root, read-only, or name is empty.
-pub fn rename_container<S: StoragePort + ?Sized>(
+pub(super) fn rename_container_inner<S: StoragePort + ?Sized>(
     storage: &mut S,
     rng: &mut dyn RngPort,
     container_id: &str,
     name: &str,
     writer: &RecordWriter,
+    claim_signer: Option<&crate::sync::peer_claim::PeerClaimSigner>,
     now_iso: &str,
 ) -> Result<ProjectionContainerNode, EditingError> {
     let trimmed = name.trim();
@@ -410,69 +425,9 @@ pub fn rename_container<S: StoragePort + ?Sized>(
         &MetadataEditSpec {
             container: &container,
             writer,
+            claim_signer,
             now_iso,
             savepoint_name: "rename_container",
-            sync_projection_fields: true,
-        },
-        &mut mutate,
-    )?;
-    let updated = get_container(storage, container_id)?
-        .ok_or_else(|| EditingError::ContainerNotFound(container_id.to_owned()))?;
-    container_node_from_record(storage, &updated)
-}
-
-/// Sets or clears a container's icon slug in its encrypted `container-metadata`
-/// CRDT document, updates `containers.icon`, and queues a metadata outbox update.
-///
-/// # Errors
-/// Returns [`EditingError`] if container is missing or read-only.
-pub fn set_container_icon<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    rng: &mut dyn RngPort,
-    container_id: &str,
-    icon: Option<&str>,
-    writer: &RecordWriter,
-    now_iso: &str,
-) -> Result<ProjectionContainerNode, EditingError> {
-    let container = get_container(storage, container_id)?
-        .ok_or_else(|| EditingError::ContainerNotFound(container_id.to_owned()))?;
-    if !can_write_effective_access_level(&container.effective_access_level) {
-        return Err(EditingError::ReadOnlyAccess(container_id.to_owned()));
-    }
-    let normalized = normalize_icon_id(icon);
-    let current_icon = container.icon.clone();
-    let mut mutate = |map: &LoroMap| -> Result<bool, EditingError> {
-        let current = match map.get("icon") {
-            Some(ValueOrContainer::Value(LoroValue::String(s))) if !s.trim().is_empty() => {
-                Some((*s).clone())
-            }
-            _ => None,
-        };
-        if current == normalized && current_icon == normalized {
-            return Ok(false);
-        }
-        match &normalized {
-            Some(slug) => {
-                map.insert("icon", slug.as_str())
-                    .map_err(crate::crdt::EngineCrdtError::from)?;
-            }
-            None => {
-                if map.get("icon").is_some() {
-                    map.delete("icon")
-                        .map_err(crate::crdt::EngineCrdtError::from)?;
-                }
-            }
-        }
-        Ok(true)
-    };
-    let _ = persist_container_metadata_edit(
-        storage,
-        rng,
-        &MetadataEditSpec {
-            container: &container,
-            writer,
-            now_iso,
-            savepoint_name: "set_container_icon",
             sync_projection_fields: true,
         },
         &mut mutate,

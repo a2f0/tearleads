@@ -108,7 +108,7 @@ pub(super) fn build_sync_pull_response(
             .map_or(0, |pos| pos + 1);
         (processed, doc.updates.len())
     };
-    let limit = pull_page_limit(body);
+    let limit = pull_page_limit(srv, body);
     let (mut updates_out, next_cursor_idx) =
         select_pull_page_updates(&doc.updates, start_idx, end_idx, limit, client_vv);
     let has_more = next_cursor_idx.is_some();
@@ -174,13 +174,17 @@ fn read_pull_cursor(doc_id: &str, cursor: &str, held: usize) -> Option<(usize, u
     (bounds.0 < bounds.1 && bounds.1 <= held).then_some(bounds)
 }
 
-fn pull_page_limit(body: &Value) -> usize {
-    body.get("maxPageUpdates")
+fn pull_page_limit(srv: &SimServer, body: &Value) -> usize {
+    let base = body
+        .get("maxPageUpdates")
         .and_then(Value::as_u64)
         .and_then(|limit| usize::try_from(limit).ok())
         .map_or(MAX_PULL_PAGE_UPDATES, |limit| {
             limit.clamp(1, MAX_PULL_PAGE_UPDATES)
-        })
+        });
+    srv.faults
+        .force_pull_page_limit
+        .map_or(base, |forced| base.min(forced.max(1)))
 }
 
 fn corrupt_write_header_signature(update_wire: &mut Value) {

@@ -232,8 +232,14 @@ pub struct CreditedHistoryUpdate {
 /// upload that carried it (`DocumentHistoryVerifiedRange`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentHistoryVerifiedRange {
-    /// Attribution authority kind (`"direct"`).
+    /// Attribution authority kind (`"authored"`, `"relayed"`, or `"direct"`).
     pub authority_kind: &'static str,
+    /// Verified `PeerClaim` author device ID (empty when no `PeerClaim` verified).
+    pub author_device_id: String,
+    /// Verified `PeerClaim` author key fingerprint (empty when no `PeerClaim` verified).
+    pub author_key_fingerprint: String,
+    /// Verified `PeerClaim` author user ID (empty when no `PeerClaim` verified).
+    pub author_user_id: String,
     /// Server-recorded upload timestamp (unsigned).
     pub created_at: String,
     /// Exclusive end counter of the credited run.
@@ -269,6 +275,24 @@ pub struct DocumentHistoryVerifiedRange {
 pub fn credit_document_history_updates(
     updates: &[CreditedHistoryUpdate],
 ) -> Result<Vec<DocumentHistoryVerifiedRange>, EngineCrdtError> {
+    credit_document_history_updates_with_claims(updates, None)
+}
+
+/// Credits every operation of a raw history using optional verified `PeerClaim`
+/// authorship so `verifyHistory` matches the incremental SQLite attribution
+/// ledger (`"authored"`, `"relayed"`, or `"direct"`).
+///
+/// # Errors
+/// Returns [`EngineCrdtError`] if any update's version vectors fail to decode
+/// or are inverted.
+pub fn credit_document_history_updates_with_claims(
+    updates: &[CreditedHistoryUpdate],
+    peer_claims: Option<
+        &tearleads_core::canonical::StringMap<
+            tearleads_core::keying::document::SignedDocumentPeerClaim,
+        >,
+    >,
+) -> Result<Vec<DocumentHistoryVerifiedRange>, EngineCrdtError> {
     let mut incoming = Vec::with_capacity(updates.len());
     for update in updates {
         let spans = list_version_vector_spans(
@@ -286,10 +310,23 @@ pub fn credit_document_history_updates(
             transparency: TransparencyProofCoords::default(),
             spans: spans
                 .into_iter()
-                .map(|span| IncomingAttributionSpan {
-                    peer_id: span.peer_id,
-                    start_counter: span.start_counter,
-                    end_counter: span.end_counter,
+                .map(|span| {
+                    let peer_author = peer_claims
+                        .and_then(|claims| claims.get(&span.peer_id))
+                        .map(|claim| {
+                            crate::sync::peer_claim::verified_peer_author_for_claim(
+                                claim,
+                                &update.writer_user_id,
+                                &update.writer_device_id,
+                                &update.writer_key_fingerprint,
+                            )
+                        });
+                    IncomingAttributionSpan {
+                        peer_id: span.peer_id,
+                        start_counter: span.start_counter,
+                        end_counter: span.end_counter,
+                        peer_author,
+                    }
                 })
                 .collect(),
         });
@@ -300,6 +337,9 @@ pub fn credit_document_history_updates(
         .into_iter()
         .map(|row| DocumentHistoryVerifiedRange {
             authority_kind: row.authority_kind.as_str(),
+            author_device_id: row.author_device_id,
+            author_key_fingerprint: row.author_key_fingerprint,
+            author_user_id: row.author_user_id,
             created_at: row.server_created_at,
             end_counter: row.end_counter,
             peer_id: row.peer_id,

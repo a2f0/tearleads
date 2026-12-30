@@ -158,3 +158,18 @@ pub(super) fn register_root_signer_keys(
     }
     Ok(())
 }
+
+pub(super) fn is_skippable_best_effort_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus(http)
+            if http.status < 500 && !matches!(http.status, 401 | 408 | 429)
+    ) || matches!(
+        err,
+        SyncError::Keying(_)
+            | SyncError::Crypto(_)
+            | SyncError::Protocol(_)
+            | SyncError::EmptyDeviceChain
+            | SyncError::Core(_)
+    )
+}

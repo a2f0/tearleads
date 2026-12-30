@@ -161,10 +161,14 @@ pub const CANONICAL_LOCAL_SCHEMA_MIGRATIONS: &[LocalMigrationSpec] = &[
         version: 37,
         name: "add_transparency_log_pins",
     },
+    LocalMigrationSpec {
+        version: 38,
+        name: "add_peer_claim_attribution_and_device_labels",
+    },
 ];
 
-/// Highest local SQLite schema version supported by this build (`37`).
-pub const LOCAL_SCHEMA_LATEST_VERSION: u32 = 37;
+/// Highest local SQLite schema version supported by this build (`38`).
+pub const LOCAL_SCHEMA_LATEST_VERSION: u32 = 38;
 
 pub(super) fn exec_plain<S: StoragePort + ?Sized>(
     storage: &mut S,

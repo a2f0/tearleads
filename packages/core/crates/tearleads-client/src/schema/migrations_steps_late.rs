@@ -279,3 +279,23 @@ pub(super) fn step_37_add_transparency_log_pins<S: StoragePort + ?Sized>(
 ) -> Result<(), SchemaError> {
     exec_plain(storage, super::tables::TRANSPARENCY_LOG_PINS.create_sql)
 }
+
+pub(super) fn step_38_add_peer_claim_attribution_and_device_labels<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    if has_table(storage, "document_verified_attribution")? {
+        for column in [
+            "author_user_id",
+            "author_device_id",
+            "author_key_fingerprint",
+        ] {
+            add_column_if_missing(
+                storage,
+                "document_verified_attribution",
+                column,
+                "TEXT NOT NULL DEFAULT ''",
+            )?;
+        }
+    }
+    exec_plain(storage, super::tables::OWN_DEVICE_LABELS.create_sql)
+}

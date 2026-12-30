@@ -184,11 +184,14 @@ has not sent is outside it. So is an update the device has not pulled, which
   ([`credit_document_history_updates`](../../../packages/core/crates/tearleads-engine/src/editing/history_verify.rs)),
   in the shape of
   [edit-attribution](../../sync/advisory-op-spans.md#edit-attribution) ranges
-  but built on this device from verified write headers. Each credits a run of
-  one peer's counters to the first accepted update that carried it, with
-  `authorityKind` set to `direct`. An operation no range covers is not in the
-  server's history: this device has not sent it, or the server no longer
-  serves it. The result does not say which.
+  but built on this device from verified write headers and decrypted
+  `PeerClaim` bindings. Each credits a run of one peer's counters to the first
+  accepted update that carried it, with `authorityKind` set to `authored` when
+  a verified `PeerClaim` matches the uploader, `relayed` when a verified
+  `PeerClaim` names another authoring device or user (populating `author*`
+  alongside `writer*`), or `direct` when no verified `PeerClaim` is present. An
+  operation no range covers is not in the server's history: this device has not
+  sent it, or the server no longer serves it. The result does not say which.
 - `serverAhead`: the server's history holds operations the local one does
   not.
 - `voidUpdateCount`: served updates left out of the rebuild as

@@ -259,11 +259,7 @@ fn tbu_v19_backup_and_restore_roundtrips_document_verified_attribution() {
             signed_at: "2026-04-10T00:00:00.000Z".to_owned(),
             server_created_at: "2026-04-10T00:00:01.000Z".to_owned(),
             transparency: coords.clone(),
-            spans: vec![IncomingAttributionSpan {
-                peer_id: "42".to_owned(),
-                start_counter: 0,
-                end_counter: 5,
-            }],
+            spans: vec![IncomingAttributionSpan::plain("42".to_owned(), 0, 5)],
         },
         IncomingAttributionUpdate {
             update_id: "u-local-2".to_owned(),
@@ -274,11 +270,7 @@ fn tbu_v19_backup_and_restore_roundtrips_document_verified_attribution() {
             signed_at: String::new(),
             server_created_at: String::new(),
             transparency: TransparencyProofCoords::default(),
-            spans: vec![IncomingAttributionSpan {
-                peer_id: "42".to_owned(),
-                start_counter: 5,
-                end_counter: 8,
-            }],
+            spans: vec![IncomingAttributionSpan::plain("42".to_owned(), 5, 8)],
         },
     ];
     let _ =

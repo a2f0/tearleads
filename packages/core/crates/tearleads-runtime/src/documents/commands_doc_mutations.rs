@@ -429,6 +429,57 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
     }))
 }
 
+pub(crate) struct ReadDocumentCoreOutput {
+    pub(crate) document_kind: String,
+    pub(crate) text: String,
+    pub(crate) fields: Vec<(
+        String,
+        tearleads_engine::crdt::document_shape::RawFieldValue,
+    )>,
+    pub(crate) rows: Vec<tearleads_engine::crdt::document_shape::DocumentRow>,
+    pub(crate) attachments: Vec<DocumentAttachment>,
+    pub(crate) version_vector: String,
+}
+
+pub(crate) fn read_document_core<H: EngineHostCallbacks>(
+    host: &H,
+    local_id: &str,
+) -> Result<ReadDocumentCoreOutput, (&'static str, String)> {
+    let mut storage = HostStoragePort::new(host);
+    let Some(existing) =
+        tearleads_client::repos::documents::get_document(&mut storage, "documents", local_id)
+            .map_err(crate::cmd_errors::repo_err)?
+    else {
+        return Err(("not_found", format!("document '{local_id}' not found")));
+    };
+    if matches!(
+        existing.sync_failure,
+        DocumentSyncFailure::RemotelyPurged { .. }
+    ) {
+        return Err((
+            "document_remotely_purged",
+            format!("cannot read terminally purged document '{local_id}'"),
+        ));
+    }
+    let rec = tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage(
+        &mut storage,
+        "documents",
+        local_id,
+        1,
+    )
+    .map_err(crate::cmd_errors::crdt_err)?;
+    let doc = &rec.doc;
+    Ok(ReadDocumentCoreOutput {
+        document_kind: tearleads_engine::crdt::document_shape::read_document_kind(doc),
+        text: tearleads_engine::crdt::document_shape::read_document_text(doc),
+        fields: tearleads_engine::crdt::document_shape::read_raw_structured_fields(doc)
+            .into_sorted_vec(),
+        rows: tearleads_engine::crdt::document_shape::list_document_rows(doc),
+        attachments: tearleads_engine::crdt::document_shape::list_document_attachments(doc),
+        version_vector: tearleads_engine::crdt::encode_version_vector(doc),
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
     host: &H,

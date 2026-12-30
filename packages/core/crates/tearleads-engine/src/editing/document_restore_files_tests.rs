@@ -93,6 +93,9 @@ fn restore_old_file(
             }),
             author_user_id: "user-1",
             peer_id: 5,
+            peer_salt: None,
+            new_row_salt: None,
+            claim_signer: None,
             now_iso: NOW,
         },
     )

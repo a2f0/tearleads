@@ -30,9 +30,24 @@ export function getEditRangeKey(item: EditRangeItem): string {
 }
 
 function getEditRangeAuthorityLabel(item: EditRangeItem): string {
-  return item.authorityKind === "local_uncommitted"
-    ? EXPLORER_LABELS.documentInfoEditRangeAuthorityLocalUncommitted
-    : EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect;
+  switch (item.authorityKind) {
+    case "authored":
+      return EXPLORER_LABELS.documentInfoEditRangeAuthorityAuthored;
+    case "relayed":
+      return EXPLORER_LABELS.documentInfoEditRangeAuthorityRelayed;
+    case "local_uncommitted":
+      return EXPLORER_LABELS.documentInfoEditRangeAuthorityLocalUncommitted;
+    default:
+      return EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect;
+  }
+}
+
+function getClaimedAuthorIdentity(item: EditRangeItem) {
+  return {
+    writerKeyFingerprint:
+      item.authorKeyFingerprint ?? item.writerKeyFingerprint,
+    writerUserId: item.authorUserId ?? item.writerUserId,
+  };
 }
 
 /**
@@ -111,8 +126,55 @@ export function getEditRangeDetail(
     | undefined,
 ): ExplorerInfoRowDetail {
   const [peer, range, ops, upload, authority] = EDIT_RANGE_SECONDARY_COLUMNS;
+  const authorFields = item.authorUserId
+    ? [
+        {
+          id: "author",
+          label: EXPLORER_LABELS.infoRowDetailAuthorRow,
+          value: getExplorerAttributionWriterLabel(
+            getClaimedAuthorIdentity(item),
+            attributionUserLabelResolver,
+          ),
+        },
+        {
+          copyable: true,
+          id: "authorUserId",
+          label: EXPLORER_LABELS.infoRowDetailAuthorUserIdRow,
+          value: item.authorUserId,
+        },
+        ...(item.authorDeviceLabel
+          ? [
+              {
+                id: "authorDevice",
+                label: EXPLORER_LABELS.infoRowDetailAuthorDeviceRow,
+                value: item.authorDeviceLabel,
+              },
+            ]
+          : []),
+        ...(item.authorKeyFingerprint
+          ? [
+              {
+                copyable: true,
+                id: "authorKey",
+                label: EXPLORER_LABELS.infoRowDetailAuthorKeyRow,
+                value: item.authorKeyFingerprint,
+              },
+            ]
+          : []),
+      ]
+    : [];
+  const writerDeviceFields = item.writerDeviceLabel
+    ? [
+        {
+          id: "writerDevice",
+          label: EXPLORER_LABELS.infoRowDetailWriterDeviceRow,
+          value: item.writerDeviceLabel,
+        },
+      ]
+    : [];
   return {
     fields: [
+      ...authorFields,
       {
         id: "writer",
         label: EXPLORER_LABELS.documentInfoEditRangeWriterColumn,
@@ -127,6 +189,7 @@ export function getEditRangeDetail(
         label: EXPLORER_LABELS.infoRowDetailWriterUserIdRow,
         value: item.writerUserId,
       },
+      ...writerDeviceFields,
       {
         copyable: true,
         id: "writerKey",

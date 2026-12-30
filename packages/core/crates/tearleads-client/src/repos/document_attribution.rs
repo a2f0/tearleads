@@ -7,14 +7,15 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 pub use super::document_attribution_reducer::{
     AttributionAuthorityKind, AttributionReductionPlan, IncomingAttributionSpan,
     IncomingAttributionUpdate, LocalUncommittedAuthor, TransparencyProofCoords,
-    VerifiedAttributionSpan, apply_reduction_plan_in_memory, compare_peer_id_numeric,
-    reduce_verified_attribution_spans, reduce_verified_attribution_spans_with_baseline,
-    sort_attribution_spans,
+    VerifiedAttributionSpan, VerifiedPeerAuthor, apply_reduction_plan_in_memory,
+    compare_peer_id_numeric, reduce_verified_attribution_spans,
+    reduce_verified_attribution_spans_with_baseline, sort_attribution_spans,
 };
 use super::{RepoError, RowReader, exec_sql, opt_i64_bind, opt_text_bind, run_in_savepoint};
 
 const SELECT_ATTRIBUTION_SQL: &str = r#"SELECT peer_id, start_counter, end_counter, update_id,
-    receive_order, writer_user_id, writer_device_id, writer_key_fingerprint, authority_kind,
+    receive_order, writer_user_id, writer_device_id, writer_key_fingerprint,
+    author_user_id, author_device_id, author_key_fingerprint, authority_kind,
     signed_at, server_created_at, transparency_log_id, transparency_tree_size,
     transparency_leaf_index
 FROM "document_verified_attribution"
@@ -23,9 +24,10 @@ WHERE app_kind = ?1 AND local_id = ?2"#;
 const INSERT_ATTRIBUTION_SQL: &str = r#"INSERT INTO "document_verified_attribution" (
     app_kind, local_id, peer_id, start_counter, end_counter, update_id,
     receive_order, writer_user_id, writer_device_id, writer_key_fingerprint,
+    author_user_id, author_device_id, author_key_fingerprint,
     authority_kind, signed_at, server_created_at, transparency_log_id,
     transparency_tree_size, transparency_leaf_index
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"#;
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"#;
 
 fn decode_counter_i32(raw: i64, column: &'static str) -> Result<i32, RepoError> {
     i32::try_from(raw).map_err(|_| {
@@ -47,6 +49,9 @@ fn decode_attribution_row(row: &SqlRow) -> Result<VerifiedAttributionSpan, RepoE
     let writer_user_id = r.req_text("writer_user_id");
     let writer_device_id = r.req_text("writer_device_id");
     let writer_key_fingerprint = r.req_text("writer_key_fingerprint");
+    let author_user_id = r.opt_text("author_user_id").unwrap_or_default();
+    let author_device_id = r.opt_text("author_device_id").unwrap_or_default();
+    let author_key_fingerprint = r.opt_text("author_key_fingerprint").unwrap_or_default();
     let raw_authority = r.req_text("authority_kind");
     let signed_at = r.req_text("signed_at");
     let server_created_at = r.req_text("server_created_at");
@@ -78,6 +83,9 @@ fn decode_attribution_row(row: &SqlRow) -> Result<VerifiedAttributionSpan, RepoE
         writer_user_id,
         writer_device_id,
         writer_key_fingerprint,
+        author_user_id,
+        author_device_id,
+        author_key_fingerprint,
         authority_kind,
         signed_at,
         server_created_at,
@@ -101,6 +109,9 @@ fn encode_insert_bindings(
         SqlValue::Text(span.writer_user_id.clone()),
         SqlValue::Text(span.writer_device_id.clone()),
         SqlValue::Text(span.writer_key_fingerprint.clone()),
+        SqlValue::Text(span.author_user_id.clone()),
+        SqlValue::Text(span.author_device_id.clone()),
+        SqlValue::Text(span.author_key_fingerprint.clone()),
         SqlValue::Text(span.authority_kind.as_str().to_owned()),
         SqlValue::Text(span.signed_at.clone()),
         SqlValue::Text(span.server_created_at.clone()),
@@ -401,11 +412,7 @@ pub fn overlay_local_uncommitted_spans_with_baseline(
     let spans: Vec<IncomingAttributionSpan> = own_peer_frontiers
         .iter()
         .filter(|(peer, end)| !peer.is_empty() && *end > 0)
-        .map(|(peer, end)| IncomingAttributionSpan {
-            peer_id: peer.clone(),
-            start_counter: 0,
-            end_counter: *end,
-        })
+        .map(|(peer, end)| IncomingAttributionSpan::plain(peer.clone(), 0, *end))
         .collect();
 
     if spans.is_empty() {

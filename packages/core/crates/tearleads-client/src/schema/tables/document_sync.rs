@@ -168,8 +168,12 @@ const DOCUMENT_VOID_UPDATES: TableDefinition = TableDefinition {
 /// - `receive_order`: Monotonic per-document acceptance sequence (`>= 1` for
 ///   verified spans; `0` for provisional `local_uncommitted` spans).
 /// - `writer_user_id` / `writer_device_id` / `writer_key_fingerprint`: Verified
-///   signer identity from the authenticated `WriteHeader`.
-/// - `authority_kind`: Attribution authority (`direct` or `local_uncommitted`).
+///   uploader signer identity from the authenticated `WriteHeader`.
+/// - `author_user_id` / `author_device_id` / `author_key_fingerprint`: Verified
+///   cryptographic author identity from the embedded ML-DSA-87 `PeerClaim`
+///   (empty when no `PeerClaim` verified on this peer).
+/// - `authority_kind`: Attribution authority (`authored`, `relayed`, `direct`,
+///   or `local_uncommitted`).
 /// - `signed_at`: Writer-signed ISO-8601 timestamp from `WriteHeader.signedAt`.
 /// - `server_created_at`: Server-recorded upload timestamp (unsigned until
 ///   witnessed transparency timestamps supersede it).
@@ -191,6 +195,9 @@ const DOCUMENT_VERIFIED_ATTRIBUTION: TableDefinition = TableDefinition {
   "writer_user_id" TEXT NOT NULL,
   "writer_device_id" TEXT NOT NULL,
   "writer_key_fingerprint" TEXT NOT NULL,
+  "author_user_id" TEXT NOT NULL DEFAULT '',
+  "author_device_id" TEXT NOT NULL DEFAULT '',
+  "author_key_fingerprint" TEXT NOT NULL DEFAULT '',
   "authority_kind" TEXT NOT NULL,
   "signed_at" TEXT NOT NULL,
   "server_created_at" TEXT NOT NULL,

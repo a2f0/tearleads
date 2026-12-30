@@ -33,3 +33,4 @@ zeroize.workspace = true
 
 [dev-dependencies]
 bolero.workspace = true
+loro.workspace = true

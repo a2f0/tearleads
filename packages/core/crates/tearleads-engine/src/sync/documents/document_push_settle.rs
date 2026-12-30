@@ -122,6 +122,16 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
     let mut count = 0_u32;
     let mut committed_vvs: Vec<&str> = Vec::new();
     let mut verified_incoming = Vec::with_capacity(response.accepted_outgoing_update_ids.len());
+    let accepted_meta: Vec<&SentUpdateMeta> = response
+        .accepted_outgoing_update_ids
+        .iter()
+        .filter_map(|acc_id| sent_meta.iter().find(|m| m.update_id == *acc_id))
+        .collect();
+    let verified_claims = if accepted_meta.is_empty() {
+        None
+    } else {
+        resolve_push_peer_claims(tx, req, local_author, &accepted_meta)
+    };
     for acc_id in &response.accepted_outgoing_update_ids {
         if settle_queued_history_update(tx, req.app_kind, req.local_id, acc_id)? {
             count = count.saturating_add(1);
@@ -144,6 +154,7 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
                 writer_key_fingerprint: &meta.writer_key_fingerprint,
                 signed_at: &meta.signed_at,
                 server_created_at,
+                peer_claims: verified_claims.as_ref(),
             })?);
         }
     }
@@ -182,6 +193,53 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
         let _ = upsert_document(tx, &doc_row)?;
     }
     Ok(count)
+}
+
+#[inline(never)]
+fn resolve_push_peer_claims<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    req: &DocumentPushRequest<'_>,
+    local_author: &LocalUncommittedAuthor,
+    accepted_meta: &[&SentUpdateMeta],
+) -> Option<
+    tearleads_core::canonical::StringMap<tearleads_core::keying::document::SignedDocumentPeerClaim>,
+> {
+    let recon = super::tail_settlement::reconstruct_document_from_storage(
+        tx,
+        req.app_kind,
+        req.local_id,
+        1,
+    )
+    .ok()?;
+    let mut keys = crate::sync::WriterKeyMap::new();
+    if req.writer_public_key.len() == tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES
+        && !local_author.writer_user_id.is_empty()
+        && !local_author.writer_key_fingerprint.is_empty()
+    {
+        let _ = keys.insert(
+            super::document_sync_wire::WriterKeyIdentity::new(
+                &local_author.writer_user_id,
+                &local_author.writer_device_id,
+                &local_author.writer_key_fingerprint,
+            ),
+            req.writer_public_key.to_vec(),
+        );
+    }
+    if let Some(extra) = req.peer_signer_keys {
+        for (id, pk) in extra {
+            let _ = keys.insert(id.clone(), pk.clone());
+        }
+    }
+    let mut ranges = accepted_meta
+        .iter()
+        .map(|m| (m.partial_start_vv.as_str(), m.partial_end_vv.as_str()));
+    let verified = super::peer_claim::resolve_verified_peer_claims_for_ranges(
+        &recon.doc,
+        &req.frontier.document_id,
+        &mut ranges,
+        &keys,
+    );
+    (!verified.is_empty()).then_some(verified)
 }
 
 #[inline(never)]
@@ -328,6 +386,7 @@ mod tests {
             authorizing_container_path_refs: &json!([]),
             dependency_manifest_hashes: &[],
             content_key_bundle: None,
+            peer_signer_keys: None,
             writer_user_id: "alice",
             writer_device_id: "device:d1:h1",
             writer_public_key: &[],

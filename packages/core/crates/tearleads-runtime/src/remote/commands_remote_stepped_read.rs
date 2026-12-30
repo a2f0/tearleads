@@ -35,7 +35,7 @@ const KIND: &str = "remoteContainerMutation";
 /// What is read, and how far the read has come.
 pub(crate) enum SteppedRead {
     /// Verifies signed history and backfills verified attribution when matched.
-    DocumentHistory(VerifyDocumentHistoryStepMachine),
+    DocumentHistory(Box<VerifyDocumentHistoryStepMachine>),
     FolderAccess(Box<ReadFolderAccessStepMachine>),
     DocumentAccess(Box<ReadDocumentAccessStepMachine>),
 }

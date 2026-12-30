@@ -180,6 +180,7 @@ where
             writer_public_key: &author.signer_public_key,
             writer_secret_key: author.signer_secret_key.clone(),
             content_key_bundle: None,
+            peer_signer_keys: None,
             rekey_only_pass_count: 0,
             now_iso,
         },

@@ -37,8 +37,14 @@ pub(in crate::sync) mod document_sync_types;
 pub mod document_sync_wire;
 /// `WriteHeader` ML-DSA-87 signing and `POST /documents` creation ack validation.
 pub mod document_write;
+pub(in crate::sync) mod own_device_labels;
+/// Cryptographic peer-key binding (`PeerClaim`) and HKDF peer IDs.
+pub mod peer_claim;
+#[cfg(test)]
+mod peer_claim_tests;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
+pub(in crate::sync) mod record_writer;
 #[cfg(test)]
 pub(in crate::sync) mod served_organization_link_tests;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.

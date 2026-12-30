@@ -357,6 +357,15 @@ impl WasmSyncRuntime {
         match progress {
             Ok(VerifiedReadProgress::Get(path)) => Ok(VerifiedReadProgress::Get(path)),
             Ok(VerifiedReadProgress::Done(output)) => {
+                if let VerifiedReadResult::DeviceList(ref devices) = output {
+                    crate::sync::sync_stored_device::cache_device_list_labels(
+                        &mut storage,
+                        &api_origin,
+                        st.session_user_id.as_deref(),
+                        devices,
+                        &st.now_iso,
+                    );
+                }
                 if let VerifiedReadResult::UserIdentity(ref pin) = output
                     && pin.provenance >= IdentityPinProvenance::Link
                 {

@@ -380,6 +380,7 @@ where
     if !already_set {
         let writer = RecordWriter {
             peer_id,
+            peer_salt: None,
             new_row_salt: None,
         };
         let _ = set_container_primary_document(

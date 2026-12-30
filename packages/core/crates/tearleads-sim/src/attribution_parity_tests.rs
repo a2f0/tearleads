@@ -35,8 +35,8 @@ use crate::attribution_lost_ack_parity_tests::{SharedNoteWorld, setup_shared_not
 use crate::error::SimError;
 use crate::server_types::SimCommittedDocUpdate;
 
-/// Canonical 10-tuple comparing `document_verified_attribution` against `verifyHistory`.
-pub(crate) type ParityRow = [String; 10];
+/// Canonical 13-tuple comparing `document_verified_attribution` against `verifyHistory`.
+pub(crate) type ParityRow = [String; 13];
 
 pub(crate) fn ledger_to_parity(spans: &[VerifiedAttributionSpan]) -> Vec<ParityRow> {
     spans
@@ -51,6 +51,9 @@ pub(crate) fn ledger_to_parity(spans: &[VerifiedAttributionSpan]) -> Vec<ParityR
                 s.writer_user_id.clone(),
                 s.writer_device_id.clone(),
                 s.writer_key_fingerprint.clone(),
+                s.author_user_id.clone(),
+                s.author_device_id.clone(),
+                s.author_key_fingerprint.clone(),
                 s.authority_kind.as_str().to_owned(),
                 s.signed_at.clone(),
                 s.server_created_at.clone(),
@@ -61,6 +64,7 @@ pub(crate) fn ledger_to_parity(spans: &[VerifiedAttributionSpan]) -> Vec<ParityR
 
 pub(crate) fn verify_report_to_parity(report: &Value) -> Vec<ParityRow> {
     let f = |r: &Value, k: &str| r[k].as_str().unwrap().to_owned();
+    let opt = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
     report["ranges"]
         .as_array()
         .expect("verifyHistory ranges array")
@@ -74,6 +78,9 @@ pub(crate) fn verify_report_to_parity(report: &Value) -> Vec<ParityRow> {
                 f(r, "writerUserId"),
                 f(r, "writerDeviceId"),
                 f(r, "writerKeyFingerprint"),
+                opt(r, "authorUserId"),
+                opt(r, "authorDeviceId"),
+                opt(r, "authorKeyFingerprint"),
                 f(r, "authorityKind"),
                 f(r, "signedAt"),
                 f(r, "createdAt"),
@@ -133,14 +140,24 @@ fn read_offline_ledger(
         writer_device_id: signer_did,
         writer_key_fingerprint: signing_fp,
     };
-    let own_peer = tearleads_engine::sync::derive_record_peer_id(
-        &dev.peer_seed,
-        Some(dev.user_id()),
-        local_id,
-        None,
+    let peer_seed = dev.peer_seed.clone();
+    let user_id = dev.user_id().to_owned();
+    let db = dev.database()?;
+    let row = tearleads_client::repos::documents::get_document(db, APP_KIND, local_id)?;
+    let own_peer = tearleads_engine::sync::peer_claim::derive_peer_id_with_optional_key(
+        &tearleads_engine::sync::peer_claim::PeerIdDerivationInput {
+            runtime_seed: Some(&peer_seed),
+            base_peer_id: 1,
+            user_id: Some(&user_id),
+            app_kind: APP_KIND,
+            local_id,
+            document_id: row.as_ref().and_then(|r| r.document_id.as_deref()),
+            recovery_document_id: row.as_ref().and_then(|r| r.recovery_document_id.as_deref()),
+            peer_salt: row.as_ref().and_then(|r| r.peer_salt.as_deref()),
+            device_signing_public_key: Some(&keys.signing_public_key),
+        },
     )
     .ok();
-    let db = dev.database()?;
     Ok(read_document_attribution_ledger(
         db, APP_KIND, local_id, own_peer, &author,
     )?)
@@ -270,8 +287,10 @@ fn incremental_ledger_matches_verify_history_offline_reads_and_local_uncommitted
     assert_eq!(bob_offline.len(), 1);
     assert_eq!(
         bob_offline[0].authority_kind,
-        AttributionAuthorityKind::Direct
+        AttributionAuthorityKind::Authored
     );
+    assert_eq!(bob_offline[0].author_user_id, alice_uid);
+    assert_eq!(bob_offline[0].author_device_id, alice_laptop_did);
     assert_eq!(bob_offline[0].writer_user_id, alice_uid);
     assert_eq!(bob_offline[0].writer_device_id, alice_laptop_did);
 
@@ -318,7 +337,7 @@ fn incremental_ledger_matches_verify_history_offline_reads_and_local_uncommitted
     assert!(
         bob_persisted
             .iter()
-            .all(|s| s.authority_kind == AttributionAuthorityKind::Direct)
+            .all(|s| s.authority_kind == AttributionAuthorityKind::Authored)
     );
     let bob_own = bob_persisted
         .iter()
@@ -417,7 +436,9 @@ fn dishonest_api_post_void_valid_carrier_credited_and_forged_header_leaves_ledge
         .expect("Bob's valid update behind voided overclaim must be credited automatically");
     assert_eq!(bob_span.writer_user_id, bob_uid);
     assert_eq!(bob_span.writer_device_id, bob_device_id);
-    assert_eq!(bob_span.authority_kind, AttributionAuthorityKind::Direct);
+    assert_eq!(bob_span.authority_kind, AttributionAuthorityKind::Authored);
+    assert_eq!(bob_span.author_user_id, bob_uid);
+    assert_eq!(bob_span.author_device_id, bob_device_id);
 
     // `verifyHistory` on PHONE must match PHONE's incremental ledger identically and report 1 void.
     let verify_phone = run_verify_history(&mut world, PHONE, &doc_id, &doc_id)?;

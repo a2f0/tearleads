@@ -359,6 +359,7 @@ fn ensure_local_primary_document_metadata<S: StoragePort + ?Sized>(
         &MetadataEditSpec {
             container: &container,
             writer: &writer,
+            claim_signer: None,
             now_iso: timestamp_iso,
             savepoint_name: "seed_set_primary_doc",
             sync_projection_fields: false,

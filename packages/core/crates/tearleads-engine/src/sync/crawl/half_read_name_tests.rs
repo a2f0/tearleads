@@ -19,7 +19,7 @@ use crate::sync::documents::document_sync_types::{
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::doc::step_doc_pull_dek::{
-    PullPageContext, PulledDocScope, apply_pulled_page_and_next_frontier,
+    PullPageContext, PulledDocScope, PulledPageStepOutcome, apply_pulled_page_and_next_frontier,
 };
 use crate::sync::steps::doc::step_doc_verify::build_raw_pull_frontier;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
@@ -73,6 +73,7 @@ impl Name {
             is_first_page: next.is_some(),
             page_count: 0,
             held: crate::sync::trust::held_people::HeldPeople::default(),
+            warmed_claim_authors: false,
         };
         let mut deps = StepRuntimeDeps::<
             ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
@@ -97,14 +98,19 @@ impl Name {
             document_id: DOCUMENT,
             doc_projection: &self.projection,
         };
+        let empty_warmed = tearleads_core::canonical::StringSet::new();
         let following = apply_pulled_page_and_next_frontier(
             &mut deps,
             &doc,
             page,
             &RecoveredDocumentDeks::default(),
+            &empty_warmed,
         )
         .unwrap();
-        assert_eq!(following.is_some(), next.is_some());
+        assert_eq!(
+            matches!(following, PulledPageStepOutcome::NextPage(..)),
+            next.is_some()
+        );
     }
 
     /// A device with a new database that has read the first of two pages.

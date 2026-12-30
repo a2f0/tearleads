@@ -8,6 +8,7 @@ mod content_key_bundle_verification;
 mod content_key_keyring;
 pub mod header;
 mod js;
+pub mod peer_claim;
 pub mod peer_spans;
 
 pub use self::content_key_bridge::{
@@ -27,6 +28,14 @@ pub use self::content_key_keyring::{
     expected_sealed_keyring_bytes, sealed_keyring_part_bytes,
 };
 pub use self::js::{Held, ValueSet};
+pub use self::peer_claim::{
+    DOCUMENT_PEER_CLAIM_VERSION, DOCUMENT_PEER_ID_HKDF_SALT, DocumentPeerClaimPayload,
+    PEER_CLAIM_METADATA_KEY_PREFIX, SignedDocumentPeerClaim, classify_peer_claim_authority,
+    derive_peer_claim_peer_id, encode_document_peer_claim_signing_frame,
+    encode_signed_document_peer_claim, is_peer_claim_metadata_key,
+    parse_signed_document_peer_claim, peer_claim_metadata_key, sign_document_peer_claim,
+    verify_document_peer_claim,
+};
 pub use self::peer_spans::{
     CommittedDocumentPeer, DocumentPeerCounter, DocumentPeerFrontier, DocumentPeerOwner,
     DocumentPeerVerdict, DocumentPeerVerdictOutcome, DocumentUpdatePeers,

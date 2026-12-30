@@ -175,6 +175,7 @@ fn peer_relay_recovery_splits_recovery_and_live_peers() {
         "loc-split",
         PeerRefusalKind::DependencyUncommitted,
         &frontiers,
+        None,
         "2026-04-07T00:00:03.000Z",
     )
     .unwrap();
@@ -264,6 +265,7 @@ fn peer_rebase_splits_unrefused_recovery_peers_from_rebased_fresh_peer() {
             peer_id: "10".to_owned(),
             committed_end_counter: 0,
         }],
+        None,
         "2026-04-07T00:00:02.000Z",
     )
     .unwrap();

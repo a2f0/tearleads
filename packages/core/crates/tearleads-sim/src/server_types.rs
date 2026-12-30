@@ -54,6 +54,10 @@ pub struct FaultSchedule {
     /// Per-device count of next authenticated requests whose bearer token is expired on arrival
     /// (returning `401 session_refresh_required`).
     pub expire_next_session_requests: BTreeMap<String, u32>,
+    /// Optional server-side cap on updates returned per `POST /documents/:id/sync` pull page.
+    pub force_pull_page_limit: Option<usize>,
+    /// Per-user count of transient HTTP `503` responses injected on `GET /auth/user-identity/:id`.
+    pub transient_503_user_identity: BTreeMap<String, u32>,
 }
 
 /// Simulated container metadata stored on the server.

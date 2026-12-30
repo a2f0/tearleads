@@ -111,6 +111,7 @@ impl SimLaneExecutor {
                     writer_public_key: &self.identity.signing_public_key,
                     writer_secret_key: self.identity.signing_secret_key.clone(),
                     content_key_bundle: None,
+                    peer_signer_keys: Some(&self.trust.writer_public_keys),
                     rekey_only_pass_count: rekey_passes,
                     now_iso,
                 },
