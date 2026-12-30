@@ -10,8 +10,24 @@ device's update. The server now refuses that: past a peer's committed
 frontier, only its [peer owner](../glossary/sync.md#peer-owner) may write
 ([what the server checks](./advisory-op-spans.md#what-the-server-checks)).
 
-A writer derives a separate peer id for each document or container it writes,
-from a seed that never leaves its device, the signed-in user, and the record
+An enrolled device derives a cryptographically key-bound 64-bit peer id for
+each document via HKDF-SHA-256 over its ML-DSA-87 signing public key, the
+document's deterministic `documentId`, and a CSPRNG per-document `peer_salt`
+([`derive_peer_claim_peer_id`](../../packages/core/crates/tearleads-core/src/keying/document/peer_claim.rs)),
+and embeds an ML-DSA-87 signed `PeerClaim` at `metadata["peerClaim:<peerId>"]`
+inside the encrypted Loro document before committing edits (including on fresh
+peer rebases via
+[`plan_peer_refusal_recovery_with_claim`](../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs)).
+Readers verify the HKDF binding and ML-DSA-87 signature against the author's
+`UserDeviceState` chain history (falling back to oplog scanning if a
+collaborator overwrites or deletes the LWW metadata key), preventing a
+dishonest server or collaborating device from squatting on another device's
+peer id or replaying a `PeerClaim` across documents, while distinguishing
+`"authored"` uploads from `"relayed"` uploads cleanly.
+
+When no enrolled signing key is available (for example signed-out local drafts
+or pre-upgrade records), the writer falls back to deriving a peer id from a
+seed that never leaves its device, the signed-in user, and the record
 ([`getRuntimePeerSeed`](../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts)).
 Another member therefore cannot read a device's peer id on a document from that
 device's updates to other documents: it first sees the peer id in the device's

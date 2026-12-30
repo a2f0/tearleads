@@ -256,6 +256,15 @@ pub fn judge_and_apply_pulled_document_page<S: StoragePort + ?Sized, C: BulkCryp
     judge_and_apply_pulled_document_page_in_window(storage, crypto, response, input, None)
 }
 
+/// Outcome of judging a pulled page before transactional SQLite commit.
+pub(super) enum PulledPageApplyResult {
+    /// Page judged and committed to SQLite.
+    Applied(AppliedPullPageOutcome),
+    /// Decrypted updates contained `PeerClaim`s naming author user IDs whose
+    /// `UserDeviceState` chains have not been warmed yet.
+    NeedWarmClaimAuthors(Vec<String>),
+}
+
 /// Like [`judge_and_apply_pulled_document_page`], wrapping scratch-Loro
 /// judging and save in a durable `document_loro_windows` read window
 /// (`VoidUpdateProgress.tla`, `RecordBeforeImport`) when `window` is supplied.
@@ -272,6 +281,27 @@ pub fn judge_and_apply_pulled_document_page_in_window<
     input: &ApplyPulledPageInput<'_>,
     window: Option<LoroReadWindowScope<'_>>,
 ) -> Result<AppliedPullPageOutcome, SyncError> {
+    match try_judge_and_apply_pulled_document_page_in_window(
+        storage, crypto, response, input, window, None,
+    )? {
+        PulledPageApplyResult::Applied(outcome) => Ok(outcome),
+        PulledPageApplyResult::NeedWarmClaimAuthors(_) => {
+            Err(SyncError::protocol("unexpected claim author warmup"))
+        }
+    }
+}
+
+pub(super) fn try_judge_and_apply_pulled_document_page_in_window<
+    S: StoragePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+>(
+    storage: &mut S,
+    crypto: &C,
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+    window: Option<LoroReadWindowScope<'_>>,
+    warmed_users: Option<&tearleads_core::canonical::StringSet>,
+) -> Result<PulledPageApplyResult, SyncError> {
     if get_document_purge_checkpoint(storage, &response.document_id)?.is_some() {
         return Err(SyncError::Protocol(format!(
             "refusing pull page for terminally purged document {}",
@@ -342,8 +372,27 @@ pub fn judge_and_apply_pulled_document_page_in_window<
         }
     };
 
+    if let Some(warmed) = warmed_users
+        && !judged.accepted.is_empty()
+    {
+        let missing: Vec<String> = super::peer_claim::collect_all_missing_peer_claim_authors(
+            &judged.scratch,
+            &response.document_id,
+            input.writer_public_keys,
+        )
+        .into_iter()
+        .filter(|uid| !warmed.contains(uid.as_str()))
+        .collect();
+        if !missing.is_empty() {
+            if let Some(scope) = opened_window {
+                let _ = close_loro_window(storage, input.app_kind, input.local_id, scope);
+            }
+            return Ok(PulledPageApplyResult::NeedWarmClaimAuthors(missing));
+        }
+    }
+
     match commit_pulled_page_to_storage(storage, response, input, &judged, opened_window) {
-        Ok(outcome) => Ok(outcome),
+        Ok(outcome) => Ok(PulledPageApplyResult::Applied(outcome)),
         Err(err) => {
             if let Some(scope) = opened_window {
                 let _ = close_loro_window(storage, input.app_kind, input.local_id, scope);
@@ -368,11 +417,7 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
         .map(|u| u.partial_end_vv.as_str())
         .collect();
     let voided_ids: Vec<_> = judged.voids.iter().map(|v| v.update_id.clone()).collect();
-    let processed_ids: Vec<_> = accepted_ids
-        .iter()
-        .chain(voided_ids.iter())
-        .cloned()
-        .collect();
+    let processed_ids: Vec<_> = accepted_ids.iter().chain(&voided_ids).cloned().collect();
     let preempted: Vec<_> = judged
         .preemptions
         .iter()

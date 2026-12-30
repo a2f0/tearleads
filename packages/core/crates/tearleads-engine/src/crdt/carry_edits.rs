@@ -103,9 +103,21 @@ pub(crate) fn carry_edits(target: &LoroDoc, edits: &DiffBatch) -> Result<(), Eng
                 }
             }
             Diff::Map(delta) => {
+                let is_root_metadata = matches!(
+                    &here,
+                    ContainerID::Root {
+                        name,
+                        container_type: ContainerType::Map,
+                    } if name.as_str() == super::document_shape::DOCUMENT_METADATA_MAP_KEY
+                );
                 let map = target.try_get_map(here).ok_or_else(missing)?;
                 if !map.is_deleted() {
                     for (key, value) in &delta.updated {
+                        if is_root_metadata
+                            && tearleads_core::keying::document::is_peer_claim_metadata_key(key)
+                        {
+                            continue;
+                        }
                         carry_into_map(&map, key, value.as_ref(), &mut made)?;
                     }
                 }

@@ -7,8 +7,10 @@ use std::collections::HashMap;
 use tearleads_client::repos::document_attribution::{
     LocalUncommittedAuthor, VerifiedAttributionSpan,
 };
-use tearleads_core::canonical::{StringSet, compare_canonical_strings};
+use tearleads_client::repos::own_device_labels::list_own_device_labels;
+use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::document::canonical_peer_owner_device_id;
 use tearleads_engine::editing::{
     DOCUMENTS_APP_KIND, DocumentAttributionInterval, summarize_document_contributors,
     writer_by_peer_id,
@@ -17,6 +19,7 @@ use tearleads_engine::sync::document_attribution::{
     read_attribution_baseline_spans, read_document_attribution_ledger,
 };
 use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::peer_claim::format_own_device_label;
 use tearleads_proto::engine::v1::{
     DocumentBlameContributor, DocumentVerifiedAttributionSpan, ListDocumentAttributionRequest,
     ListDocumentAttributionResponse, PeerWriterAttribution,
@@ -78,6 +81,11 @@ pub(crate) fn read_runtime_document_attribution_spans<H: EngineHostCallbacks>(
 
 /// Projects SQLite [`VerifiedAttributionSpan`] rows into the counter intervals
 /// consumed by Rust blame, contributor, and peer-writer summarizers.
+///
+/// Uses [`VerifiedAttributionSpan::effective_author_user_id`] /
+/// [`VerifiedAttributionSpan::effective_author_key_fingerprint`] so `"relayed"`
+/// spans credit the cryptographically verified `PeerClaim` author rather than
+/// the relaying uploader.
 #[must_use]
 pub(crate) fn spans_to_attribution_intervals(
     spans: &[VerifiedAttributionSpan],
@@ -88,18 +96,73 @@ pub(crate) fn spans_to_attribution_intervals(
             peer_id: span.peer_id.clone(),
             start_counter: span.start_counter,
             end_counter: span.end_counter,
-            writer_user_id: span.writer_user_id.clone(),
-            writer_key_fingerprint: span.writer_key_fingerprint.clone(),
+            writer_user_id: span.effective_author_user_id().to_owned(),
+            writer_key_fingerprint: span.effective_author_key_fingerprint().to_owned(),
             authority_kind: span.authority_kind.as_str().to_owned(),
         })
         .collect()
+}
+
+pub(crate) fn load_own_device_label_map<H: EngineHostCallbacks>(
+    host: &H,
+    state: &WasmEngineState,
+) -> (String, StringMap<String>) {
+    let Some(sync) = state.sync.as_ref() else {
+        return (String::new(), StringMap::new());
+    };
+    let cfg = sync.engine.config();
+    if cfg.api_origin.is_empty() || cfg.user_id.is_empty() {
+        return (String::new(), StringMap::new());
+    }
+    let mut storage = HostStoragePort::new(host);
+    let Ok(records) = list_own_device_labels(&mut storage, &cfg.api_origin, &cfg.user_id) else {
+        return (cfg.user_id.clone(), StringMap::new());
+    };
+    let mut labels = StringMap::new();
+    for (device_id, rec) in records {
+        if let Some(formatted) = format_own_device_label(&rec) {
+            let _ = labels.insert(device_id, formatted);
+        }
+    }
+    (cfg.user_id.clone(), labels)
+}
+
+fn resolve_device_label(
+    user_id: &str,
+    device_id: &str,
+    own_user_id: &str,
+    device_labels: &StringMap<String>,
+) -> Option<String> {
+    if user_id.is_empty() || device_id.is_empty() || user_id != own_user_id {
+        return None;
+    }
+    let canonical = canonical_peer_owner_device_id(device_id);
+    device_labels.get(canonical).cloned()
+}
+
+fn non_empty_opt(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
 }
 
 /// Encodes one SQLite [`VerifiedAttributionSpan`] into its Protobuf wire form.
 #[must_use]
 pub(crate) fn encode_verified_attribution_span_proto(
     span: VerifiedAttributionSpan,
+    own_user_id: &str,
+    device_labels: &StringMap<String>,
 ) -> DocumentVerifiedAttributionSpan {
+    let writer_device_label = resolve_device_label(
+        &span.writer_user_id,
+        &span.writer_device_id,
+        own_user_id,
+        device_labels,
+    );
+    let author_device_label = resolve_device_label(
+        &span.author_user_id,
+        &span.author_device_id,
+        own_user_id,
+        device_labels,
+    );
     DocumentVerifiedAttributionSpan {
         peer_id: span.peer_id,
         start_counter: span.start_counter,
@@ -115,6 +178,11 @@ pub(crate) fn encode_verified_attribution_span_proto(
         transparency_log_id: span.transparency.log_id,
         transparency_tree_size: span.transparency.tree_size,
         transparency_leaf_index: span.transparency.leaf_index,
+        author_user_id: non_empty_opt(span.author_user_id),
+        author_device_id: non_empty_opt(span.author_device_id),
+        author_key_fingerprint: non_empty_opt(span.author_key_fingerprint),
+        author_device_label,
+        writer_device_label,
     }
 }
 
@@ -204,10 +272,11 @@ pub(crate) fn read_document_slice_attribution_proto<H: EngineHostCallbacks>(
         .map_err(EngineProtoError::from_cmd_err)?;
     let intervals = spans_to_attribution_intervals(&ctx.spans);
     let peer_writers = encode_peer_writers_proto(&intervals, &ctx.baseline_peers);
+    let (own_user_id, device_labels) = load_own_device_label_map(host, state);
     let proto_spans = ctx
         .spans
         .into_iter()
-        .map(encode_verified_attribution_span_proto)
+        .map(|span| encode_verified_attribution_span_proto(span, &own_user_id, &device_labels))
         .collect();
     Ok(DocumentSliceAttributionProto {
         spans: proto_spans,
@@ -235,10 +304,11 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
         })
         .collect();
     let peer_writers = encode_peer_writers_proto(&intervals, &attr.baseline_peers);
+    let (own_user_id, device_labels) = load_own_device_label_map(ctx.host, ctx.state);
     let proto_spans = attr
         .spans
         .into_iter()
-        .map(encode_verified_attribution_span_proto)
+        .map(|span| encode_verified_attribution_span_proto(span, &own_user_id, &device_labels))
         .collect();
     Ok(ListDocumentAttributionResponse {
         local_id: local_id.to_owned(),

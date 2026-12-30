@@ -38,7 +38,8 @@
     "add_document_sync_reconcile_lost_ops",
     "add_container_signed_access",
     "add_document_verified_attribution",
-    "add_transparency_log_pins"
+    "add_transparency_log_pins",
+    "add_peer_claim_attribution_and_device_labels"
   ],
   "tables": [
     {
@@ -3789,7 +3790,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Verified\nsigner identity from the authenticated `WriteHeader`."
+          "description": "Verified\nuploader signer identity from the authenticated `WriteHeader`."
         },
         {
           "name": "writer_device_id",
@@ -3799,7 +3800,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Verified\nsigner identity from the authenticated `WriteHeader`."
+          "description": "Verified\nuploader signer identity from the authenticated `WriteHeader`."
         },
         {
           "name": "writer_key_fingerprint",
@@ -3809,7 +3810,37 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Verified\nsigner identity from the authenticated `WriteHeader`."
+          "description": "Verified\nuploader signer identity from the authenticated `WriteHeader`."
+        },
+        {
+          "name": "author_user_id",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified\ncryptographic author identity from the embedded ML-DSA-87 `PeerClaim`\n(empty when no `PeerClaim` verified on this peer)."
+        },
+        {
+          "name": "author_device_id",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified\ncryptographic author identity from the embedded ML-DSA-87 `PeerClaim`\n(empty when no `PeerClaim` verified on this peer)."
+        },
+        {
+          "name": "author_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified\ncryptographic author identity from the embedded ML-DSA-87 `PeerClaim`\n(empty when no `PeerClaim` verified on this peer)."
         },
         {
           "name": "authority_kind",
@@ -3819,7 +3850,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Attribution authority (`direct` or `local_uncommitted`)."
+          "description": "Attribution authority (`authored`, `relayed`, `direct`,\nor `local_uncommitted`)."
         },
         {
           "name": "signed_at",
@@ -3889,7 +3920,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"document_verified_attribution\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"peer_id\" TEXT NOT NULL,\n  \"start_counter\" INTEGER NOT NULL,\n  \"end_counter\" INTEGER NOT NULL,\n  \"update_id\" TEXT NOT NULL,\n  \"receive_order\" INTEGER NOT NULL,\n  \"writer_user_id\" TEXT NOT NULL,\n  \"writer_device_id\" TEXT NOT NULL,\n  \"writer_key_fingerprint\" TEXT NOT NULL,\n  \"authority_kind\" TEXT NOT NULL,\n  \"signed_at\" TEXT NOT NULL,\n  \"server_created_at\" TEXT NOT NULL,\n  \"transparency_log_id\" TEXT,\n  \"transparency_tree_size\" INTEGER,\n  \"transparency_leaf_index\" INTEGER,\n  PRIMARY KEY (\"app_kind\", \"local_id\", \"peer_id\", \"start_counter\")\n)"
+        "CREATE TABLE IF NOT EXISTS \"document_verified_attribution\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"peer_id\" TEXT NOT NULL,\n  \"start_counter\" INTEGER NOT NULL,\n  \"end_counter\" INTEGER NOT NULL,\n  \"update_id\" TEXT NOT NULL,\n  \"receive_order\" INTEGER NOT NULL,\n  \"writer_user_id\" TEXT NOT NULL,\n  \"writer_device_id\" TEXT NOT NULL,\n  \"writer_key_fingerprint\" TEXT NOT NULL,\n  \"author_user_id\" TEXT NOT NULL DEFAULT '',\n  \"author_device_id\" TEXT NOT NULL DEFAULT '',\n  \"author_key_fingerprint\" TEXT NOT NULL DEFAULT '',\n  \"authority_kind\" TEXT NOT NULL,\n  \"signed_at\" TEXT NOT NULL,\n  \"server_created_at\" TEXT NOT NULL,\n  \"transparency_log_id\" TEXT,\n  \"transparency_tree_size\" INTEGER,\n  \"transparency_leaf_index\" INTEGER,\n  PRIMARY KEY (\"app_kind\", \"local_id\", \"peer_id\", \"start_counter\")\n)"
       ]
     },
     {
@@ -6705,6 +6736,92 @@
       "checks": [],
       "ddl": [
         "CREATE TABLE IF NOT EXISTS \"organization_sync_resume_resets\" (\n  \"organization_id\" TEXT NOT NULL PRIMARY KEY,\n  \"resume_nonce\" TEXT NOT NULL\n)"
+      ]
+    },
+    {
+      "name": "own_device_labels",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs",
+      "description": "Device-local cache of decrypted device labels and descriptors from the\nsigned-in user's own verified `UserDeviceState` chain (`#4643` Phase 2b).\n\nLabels and descriptors are encrypted under the user's private `epoch_secret`\nand are never exported in `.tbu` backups (regenerated automatically from\n`UserDeviceState` + `user_device_enrollments.key_epoch_secrets`).",
+      "columns": [
+        {
+          "name": "identity_trust_domain",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical API origin / identity trust domain."
+        },
+        {
+          "name": "user_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Authenticated user ID owning the device chain."
+        },
+        {
+          "name": "device_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical lowercase 36-character device UUID."
+        },
+        {
+          "name": "label",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Decrypted user-assigned device label, if set."
+        },
+        {
+          "name": "descriptor_json",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Decrypted canonical `UserDeviceDescriptor` JSON, if set."
+        },
+        {
+          "name": "updated_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "ISO-8601 timestamp when this cache entry was refreshed."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "own_device_labels_identity_trust_domain_user_id_device_id_pk",
+          "columns": [
+            "identity_trust_domain",
+            "user_id",
+            "device_id"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"own_device_labels\" (\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"device_id\" TEXT NOT NULL,\n  \"label\" TEXT,\n  \"descriptor_json\" TEXT,\n  \"updated_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"identity_trust_domain\", \"user_id\", \"device_id\")\n)"
       ]
     },
     {

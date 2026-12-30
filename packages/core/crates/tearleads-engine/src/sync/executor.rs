@@ -334,6 +334,8 @@ impl DefaultSyncLaneExecutor {
         app_kind: &str,
         local_id: &str,
     ) -> Result<u64, SyncError> {
+        let claim_pk = super::peer_claim::PeerClaimSigner::from_mutation_author(&self.author)
+            .map(|_| self.author.signer_public_key.as_slice());
         resolve_document_peer_id_with_seed(
             storage,
             app_kind,
@@ -341,6 +343,7 @@ impl DefaultSyncLaneExecutor {
             self.runtime_peer_seed(),
             self.peer_id,
             &self.author.signer_user_id,
+            claim_pk,
         )
     }
 

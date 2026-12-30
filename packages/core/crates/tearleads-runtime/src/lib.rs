@@ -306,6 +306,8 @@ mod tests_proto_org;
 #[cfg(test)]
 mod tests_proto_org_typed;
 #[cfg(test)]
+mod tests_proto_peer_claim;
+#[cfg(test)]
 mod tests_proto_queries;
 #[cfg(test)]
 mod tests_proto_query_contacts;

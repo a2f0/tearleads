@@ -113,7 +113,8 @@ pub use history_diff::{
 pub use history_verify::{
     CreditedHistoryUpdate, DocumentFoundingUpdate, DocumentHistoryVerifiedRange,
     HistoryComparisonOutcome, HistoryVerificationVerdict, ScratchHistoryVerification,
-    compare_local_and_signed_docs, credit_document_history_updates, read_founding_update,
+    compare_local_and_signed_docs, credit_document_history_updates,
+    credit_document_history_updates_with_claims, read_founding_update,
     read_local_founding_update_from_storage, verify_remote_history_against_local,
     verify_update_sequence_in_scratch,
 };

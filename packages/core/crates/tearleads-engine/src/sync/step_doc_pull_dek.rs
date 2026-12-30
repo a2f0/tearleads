@@ -2,7 +2,6 @@
 //! helpers for [`super::step_doc_pull::DrainPullPagesStep`].
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::verdicts::get_document_sync_progress;
 use zeroize::Zeroizing;
 
@@ -11,14 +10,16 @@ pub(super) mod key_pin;
 
 use crate::materializer::DocumentMaterializationInput;
 
+pub(super) use self::key_pin::ensure_verified_document_placeholder_projection;
 use self::key_pin::persist_content_key_bundle_if_current_or_newer;
 
 use super::SyncError;
-use super::containers::container_roles::{names_another_document, require_signed_name};
 use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::device_keys::EpochSecretMap;
 use super::document_loro_isolation::{OwnedLoroWindowScope, next_pull_page_frontier};
-use super::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page_in_window};
+use super::document_pull::{
+    ApplyPulledPageInput, PulledPageApplyResult, try_judge_and_apply_pulled_document_page_in_window,
+};
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_stale_heal_support::{collect_document_container_keks, req_field};
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
@@ -62,66 +63,6 @@ pub(super) enum DekRecoveryNeed {
         page: Box<PullPageContext>,
         deks: RecoveredDocumentDeks,
     },
-}
-
-pub(super) fn ensure_verified_document_placeholder_projection<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-    doc_projection: &Value,
-    now_iso: &str,
-) -> Result<bool, SyncError> {
-    if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-        // The folder was corrected, and its own document is asked for next.
-        if names_another_document(doc_projection, local_id, document_id) {
-            return Ok(false);
-        }
-        require_signed_name(app_kind, local_id, document_id, doc_projection)?;
-        return Ok(true);
-    }
-    if super::executor_doc_adopt_move::is_superseded_doc_row(
-        storage,
-        app_kind,
-        local_id,
-        document_id,
-    )? {
-        return Ok(false);
-    }
-    if tearleads_client::repos::documents::get_document_projection(storage, local_id)?.is_some() {
-        return Ok(true);
-    }
-    let container_id = doc_projection
-        .pointer("/documentManifest/state/linkedContainerIds")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| {
-            tearleads_client::repos::documents::list_document_container_links(storage, document_id)
-                .ok()
-                .and_then(|links| links.into_iter().next())
-        });
-    let organization_id = doc_projection
-        .pointer("/documentManifest/state/organizationId")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    tearleads_client::repos::documents::upsert_document_projection(
-        storage,
-        &tearleads_client::repos::documents::DocumentProjectionRecord {
-            local_id: local_id.to_owned(),
-            document_id: Some(document_id.to_owned()),
-            container_id,
-            organization_id,
-            document_kind: "note".to_owned(),
-            icon: None,
-            title: String::new(),
-            updated_at: now_iso.to_owned(),
-        },
-        "",
-        None,
-    )?;
-    Ok(true)
 }
 
 pub(super) struct CurrentProjectionDek<'a> {
@@ -319,12 +260,22 @@ pub(super) struct PulledDocScope<'a> {
     pub(super) doc_projection: &'a Value,
 }
 
+pub(super) enum PulledPageStepOutcome {
+    Done,
+    NextPage(Box<(DocumentPullFrontier, DocumentPullFrontier, u32)>),
+    NeedWarmClaimAuthors {
+        page: Box<PullPageContext>,
+        missing_users: Vec<String>,
+    },
+}
+
 pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     doc: &PulledDocScope<'_>,
-    mut page: PullPageContext,
+    page: PullPageContext,
     recovered_deks: &RecoveredDocumentDeks,
-) -> Result<Option<(DocumentPullFrontier, DocumentPullFrontier, u32)>, SyncError> {
+    warmed_users: &tearleads_core::canonical::StringSet,
+) -> Result<PulledPageStepOutcome, SyncError> {
     let (app_kind, local_id, document_id, doc_projection) = (
         doc.app_kind,
         doc.local_id,
@@ -367,7 +318,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     let writer_public_keys = page
         .held
         .effective_signers_for_org(deps.exec, Some(&organization_id));
-    let applied_res = judge_and_apply_pulled_document_page_in_window(
+    let applied_res = try_judge_and_apply_pulled_document_page_in_window(
         deps.storage,
         deps.crypto,
         &page.response,
@@ -392,38 +343,61 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
             now_iso: deps.env.now_iso,
         },
         window_scope.as_ref().map(OwnedLoroWindowScope::as_ref),
+        Some(warmed_users),
     );
     drop(writer_public_keys);
     if window_scope.is_some() {
         deps.exec.end_loro_window();
     }
-    let applied = applied_res?;
-    page.held.store_vouched(deps, &vouched)?;
-    if let Some(bundle) = doc_projection.get("contentKeyBundle")
-        && persist_content_key_bundle_if_current_or_newer(deps.storage, app_kind, local_id, bundle)?
+    let applied = match applied_res? {
+        PulledPageApplyResult::Applied(outcome) => outcome,
+        PulledPageApplyResult::NeedWarmClaimAuthors(missing_users) => {
+            return Ok(PulledPageStepOutcome::NeedWarmClaimAuthors {
+                page: Box::new(page),
+                missing_users,
+            });
+        }
+    };
+    finish_pulled_page_step(deps, doc, page, &vouched, applied)
+}
+
+fn finish_pulled_page_step<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    doc: &PulledDocScope<'_>,
+    mut page: PullPageContext,
+    vouched: &VouchedUsers,
+    applied: super::document_sync_types::AppliedPullPageOutcome,
+) -> Result<PulledPageStepOutcome, SyncError> {
+    page.held.store_vouched(deps, vouched)?;
+    if let Some(bundle) = doc.doc_projection.get("contentKeyBundle")
+        && persist_content_key_bundle_if_current_or_newer(
+            deps.storage,
+            doc.app_kind,
+            doc.local_id,
+            bundle,
+        )?
     {
-        // Evict any stale cached projection so follow-up writes pick up the
-        // newly verified epoch or post-restore replacement key.
-        deps.exec.remove_verified_doc_projection(document_id);
+        deps.exec.remove_verified_doc_projection(doc.document_id);
     }
     deps.exec.stats_mut().incr_pull_page();
-    if !applied.has_more {
-        return Ok(None);
-    }
-    let Some(next_cursor) = page.response.pull_page.next_cursor else {
-        return Ok(None);
+    let Some(next_cursor) = applied
+        .has_more
+        .then_some(page.response.pull_page.next_cursor)
+        .flatten()
+    else {
+        return Ok(PulledPageStepOutcome::Done);
     };
-    next_pull_page_frontier(
+    let next = next_pull_page_frontier(
         deps.storage,
-        app_kind,
-        local_id,
-        document_id,
+        doc.app_kind,
+        doc.local_id,
+        doc.document_id,
         page.base_frontier,
         page.page_count,
         applied.frontier_version_vector,
         next_cursor,
-    )
-    .map(Some)
+    )?;
+    Ok(PulledPageStepOutcome::NextPage(Box::new(next)))
 }
 
 /// Explicit committed-frontier capture state for [`DrainPullPagesStep`].

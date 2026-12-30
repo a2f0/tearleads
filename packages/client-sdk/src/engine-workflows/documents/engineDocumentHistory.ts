@@ -9,10 +9,12 @@ import type {
   DocumentHistory,
   DocumentHistoryChange,
   DocumentHistoryStop,
+  DocumentHistoryVerifiedRange,
   DocumentHistoryVersion,
   DocumentHistoryView,
 } from "../../client";
 import type { EngineClient } from "../../engine";
+import { isPlainRecord, readRecordField } from "../engineRemoteWorkflowMatch";
 import { mapEngineDocumentRow } from "./engineDocumentRow";
 
 const EMPTY_HISTORY_CHANGE: DocumentHistoryChange = {
@@ -292,4 +294,93 @@ export async function listEngineDocumentFinalVoidUpdateIds(
     );
   }
   return response.updateIds;
+}
+
+export function parseEngineHistoryVersion(
+  value: unknown,
+): DocumentHistoryVersion | null {
+  if (!Array.isArray(value)) return null;
+  const entries: Array<{ readonly counter: number; readonly peerId: string }> =
+    [];
+  for (const item of value) {
+    if (!isPlainRecord(item)) return null;
+    const peerId = readRecordField(item, "peerId");
+    const counter = readRecordField(item, "counter");
+    if (typeof peerId !== "string" || typeof counter !== "number") return null;
+    entries.push({ counter, peerId });
+  }
+  return entries;
+}
+
+function optionalStringField(
+  item: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = readRecordField(item, key);
+  return typeof value === "string" ? value : undefined;
+}
+
+function parseVerifiedRangeItem(
+  item: unknown,
+): DocumentHistoryVerifiedRange | null {
+  if (!isPlainRecord(item)) return null;
+  const authorityKind = readRecordField(item, "authorityKind");
+  const createdAt = readRecordField(item, "createdAt");
+  const endCounter = readRecordField(item, "endCounter");
+  const peerId = readRecordField(item, "peerId");
+  const signedAt = readRecordField(item, "signedAt");
+  const startCounter = readRecordField(item, "startCounter");
+  const updateId = readRecordField(item, "updateId");
+  const writerKeyFingerprint = readRecordField(item, "writerKeyFingerprint");
+  const writerUserId = readRecordField(item, "writerUserId");
+  if (
+    (authorityKind !== "authored" &&
+      authorityKind !== "relayed" &&
+      authorityKind !== "direct") ||
+    typeof createdAt !== "string" ||
+    typeof endCounter !== "number" ||
+    typeof peerId !== "string" ||
+    typeof signedAt !== "string" ||
+    typeof startCounter !== "number" ||
+    typeof updateId !== "string" ||
+    typeof writerKeyFingerprint !== "string" ||
+    typeof writerUserId !== "string"
+  ) {
+    return null;
+  }
+  const authorDeviceId = optionalStringField(item, "authorDeviceId");
+  const authorKeyFingerprint = optionalStringField(
+    item,
+    "authorKeyFingerprint",
+  );
+  const authorUserId = optionalStringField(item, "authorUserId");
+  const writerDeviceId = optionalStringField(item, "writerDeviceId");
+  return {
+    authorityKind,
+    ...(authorDeviceId !== undefined ? { authorDeviceId } : {}),
+    ...(authorKeyFingerprint !== undefined ? { authorKeyFingerprint } : {}),
+    ...(authorUserId !== undefined ? { authorUserId } : {}),
+    createdAt,
+    endCounter,
+    peerId,
+    signedAt,
+    startCounter,
+    updateId,
+    ...(writerDeviceId !== undefined ? { writerDeviceId } : {}),
+    writerKeyFingerprint,
+    writerUserId,
+  };
+}
+
+export function parseEngineDocumentHistoryVerifiedRanges(
+  value: unknown,
+): ReadonlyArray<DocumentHistoryVerifiedRange> | null {
+  if (!Array.isArray(value)) return null;
+  const ranges: DocumentHistoryVerifiedRange[] = [];
+  for (const item of value) {
+    const parsed = parseVerifiedRangeItem(item);
+    if (parsed === null) return null;
+    ranges.push(parsed);
+  }
+  return ranges;
 }

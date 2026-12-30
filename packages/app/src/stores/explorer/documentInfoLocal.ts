@@ -119,7 +119,14 @@ export interface LocalEngineDocumentInfo {
 function normalizeBlameAuthorityKind(
   value: string | null,
 ): DocumentAttributionAuthorityKind | null {
-  if (value === "direct" || value === "local_uncommitted") return value;
+  if (
+    value === "authored" ||
+    value === "relayed" ||
+    value === "direct" ||
+    value === "local_uncommitted"
+  ) {
+    return value;
+  }
   return null;
 }
 

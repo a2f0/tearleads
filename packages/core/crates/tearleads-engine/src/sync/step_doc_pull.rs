@@ -291,17 +291,17 @@ impl DrainPullPagesStep {
                         *page,
                         self.verify.as_deref().map(|v| &v.held),
                     )?;
-                    self.dispatch_dek_need(deps, need)
+                    self.dispatch_dek_need(deps, need, warmed_users)
                 }
             },
             PullPhase::HydrateKeksForCurrentDek { state, sub } => {
-                self.step_hydrate_current_keks(deps, state, sub, incoming)
+                self.step_hydrate_current_keks(deps, state, sub, incoming, warmed_users)
             }
             PullPhase::HydrateKeksForDekLog { state, sub } => Ok(self
                 .step_hydrate_log_keks(deps, state, sub, incoming)?
                 .map(SyncStepProgress::NeedHttp)),
             PullPhase::FetchDekLog { state, sub } => {
-                self.step_fetch_dek_log(deps, state, sub, incoming)
+                self.step_fetch_dek_log(deps, state, sub, incoming, warmed_users)
             }
             PullPhase::AwaitNextPage {
                 base_frontier,

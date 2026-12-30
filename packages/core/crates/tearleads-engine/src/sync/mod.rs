@@ -219,6 +219,11 @@ mod organization_admins_tests;
 mod origin;
 #[cfg(test)]
 mod outdated_folder_replay_tests;
+mod own_device_labels;
+/// Cryptographic peer-key binding (`PeerClaim`) and HKDF peer IDs.
+pub mod peer_claim;
+#[cfg(test)]
+mod peer_claim_tests;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
 mod people_with_newer_keys;
@@ -467,10 +472,7 @@ pub mod refused_moves;
 mod writer_key_map;
 pub use self::executor_authz::build_document_write_authorizations_for_updates;
 pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
-pub use self::executor_doc_pull::{
-    RecordWriter, derive_record_peer_id, draw_new_row_salt, new_record_writer,
-    resolve_record_writer,
-};
+mod record_writer;
 #[cfg(test)]
 pub(crate) use self::executor_keys::persist_verified_container_path_checkpoints;
 pub(crate) use self::executor_peer_collect::collect_missing_projection_signer_users;
@@ -486,6 +488,10 @@ pub use self::primitives::{
 pub use self::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_authority_and_resolver,
     sync_principal_policy_with_resolver,
+};
+pub use self::record_writer::{
+    RecordWriter, derive_record_peer_id, draw_new_row_salt, new_record_writer,
+    new_record_writer_for_signer, resolve_record_writer, resolve_record_writer_for_signer,
 };
 pub use self::served_organization::check_known_organization;
 pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};

@@ -140,6 +140,11 @@ message DocumentVerifiedAttributionSpan {
   optional string transparency_log_id = 12;
   optional int64 transparency_tree_size = 13;
   optional int64 transparency_leaf_index = 14;
+  optional string author_user_id = 15;
+  optional string author_device_id = 16;
+  optional string author_key_fingerprint = 17;
+  optional string author_device_label = 18;
+  optional string writer_device_label = 19;
 }
 
 message ListDocumentAttributionRequest {

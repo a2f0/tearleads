@@ -156,6 +156,7 @@ fn metadata_tail_rows_preserved_by_primary_doc_container_load_and_recovery()
         Some("srv-2"),
         &RecordWriter {
             peer_id: 801,
+            peer_salt: None,
             new_row_salt: None,
         },
         "2026-04-01T00:05:00Z",

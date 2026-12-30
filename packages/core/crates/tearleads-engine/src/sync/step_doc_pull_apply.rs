@@ -23,8 +23,8 @@ use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_pull::{DrainPullPagesStep, PullPhase};
 use super::step_doc_pull_dek::{
     CommittedFrontierState, DekRecoveryNeed, DekRecoveryState, PullPageContext, PulledDocScope,
-    apply_pulled_page_and_next_frontier, begin_dek_recovery, continue_dek_after_current_kek_logs,
-    finalize_dek_log_recovery,
+    PulledPageStepOutcome, apply_pulled_page_and_next_frontier, begin_dek_recovery,
+    continue_dek_after_current_kek_logs, finalize_dek_log_recovery,
 };
 use super::step_doc_verify::verify_pulled_page_and_next_frontier;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
@@ -156,7 +156,7 @@ impl DrainPullPagesStep {
             *page,
             verify_held,
         )?;
-        self.dispatch_dek_need(deps, need)
+        self.dispatch_dek_need(deps, need, warmed_users)
     }
 
     pub(super) fn step_hydrate_current_keks<P: StepPorts>(
@@ -165,6 +165,7 @@ impl DrainPullPagesStep {
         mut state: Box<DekRecoveryState>,
         mut sub: Box<HydrateContainerKeksStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         match sub.step(deps, incoming) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
@@ -181,7 +182,7 @@ impl DrainPullPagesStep {
             &self.doc_projection,
             *state,
         )?;
-        self.dispatch_dek_need(deps, need)
+        self.dispatch_dek_need(deps, need, warmed_users)
     }
 
     pub(super) fn step_hydrate_log_keks<P: StepPorts>(
@@ -219,6 +220,7 @@ impl DrainPullPagesStep {
         state: Box<DekRecoveryState>,
         mut sub: Box<KeyLogFetchStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         match sub.step(deps, incoming)? {
             SyncStepProgress::NeedHttp(req) => {
@@ -233,7 +235,7 @@ impl DrainPullPagesStep {
                     *state,
                     &log_epochs,
                 )?;
-                self.apply_and_step(deps, page, &recovered_deks)
+                self.apply_and_step(deps, page, &recovered_deks, warmed_users)
             }
         }
     }
@@ -242,6 +244,7 @@ impl DrainPullPagesStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         need: DekRecoveryNeed,
+        warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         match need {
             DekRecoveryNeed::NeedCurrentKekLogs(state) => {
@@ -279,7 +282,9 @@ impl DrainPullPagesStep {
                 };
                 Ok(None)
             }
-            DekRecoveryNeed::Ready { page, deks } => self.apply_and_step(deps, *page, &deks),
+            DekRecoveryNeed::Ready { page, deks } => {
+                self.apply_and_step(deps, *page, &deks, warmed_users)
+            }
         }
     }
 
@@ -289,6 +294,7 @@ impl DrainPullPagesStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         page: PullPageContext,
         recovered_deks: &RecoveredDocumentDeks,
+        warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         let doc = PulledDocScope {
             app_kind: &self.app_kind,
@@ -299,7 +305,26 @@ impl DrainPullPagesStep {
         let next = if let Some(ref mut verify) = self.verify {
             verify_pulled_page_and_next_frontier(verify, deps, &doc, page, recovered_deks)?
         } else {
-            apply_pulled_page_and_next_frontier(deps, &doc, page, recovered_deks)?
+            match apply_pulled_page_and_next_frontier(
+                deps,
+                &doc,
+                page,
+                recovered_deks,
+                warmed_users,
+            )? {
+                PulledPageStepOutcome::Done => None,
+                PulledPageStepOutcome::NextPage(next) => Some(*next),
+                PulledPageStepOutcome::NeedWarmClaimAuthors {
+                    page,
+                    missing_users,
+                } => {
+                    let org_id = projection_org_id(&self.doc_projection);
+                    let warmup =
+                        PeerChainWarmupStep::new_in(org_id, missing_users, warmed_users).holding();
+                    self.phase = PullPhase::WarmPagePeers { page, warmup };
+                    return Ok(None);
+                }
+            }
         };
         if let Some((base_frontier, next_frontier, page_count)) = next {
             self.pulled_multiple_pages = true;
@@ -448,24 +473,7 @@ pub(super) fn build_batch_pull_http_request<P: StepPorts>(
     Ok(Some((req, expected_extras)))
 }
 
-pub(super) fn apply_recovery_frontier_override(
-    frontier: &mut DocumentPullFrontier,
-    sent_cursor: &mut Option<String>,
-    recovery_start_vvs: &[String],
-) -> Result<(), SyncError> {
-    if let Some(ref local_vv) = frontier.local_version_vector {
-        let mut all_vvs: Vec<&str> = Vec::with_capacity(1 + recovery_start_vvs.len());
-        all_vvs.push(local_vv.as_str());
-        for vv in recovery_start_vvs {
-            all_vvs.push(vv.as_str());
-        }
-        let lowered = crate::crdt::minimum_version_vectors(&all_vvs)?;
-        frontier.local_version_vector = Some(lowered);
-    }
-    frontier.processed_through_update_id = None;
-    *sent_cursor = None;
-    Ok(())
-}
+pub(super) use super::executor_doc_pull::apply_recovery_frontier_override;
 
 pub(super) fn build_pull_page_request<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,

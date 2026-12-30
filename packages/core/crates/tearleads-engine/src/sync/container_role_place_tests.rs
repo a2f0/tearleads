@@ -69,6 +69,7 @@ fn a_name_given_here_does_not_prove_the_first_listing() {
         "Salaries",
         &RecordWriter {
             peer_id: 7,
+            peer_salt: None,
             new_row_salt: None,
         },
         NOW,

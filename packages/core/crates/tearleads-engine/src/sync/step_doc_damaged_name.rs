@@ -81,7 +81,14 @@ fn replace_stored_history<P: StepPorts>(
     let old_peer = deps
         .exec
         .peer_id_for_document(deps.storage, app_kind, local_id)?;
-    let (new_salt, new_peer) = sample_fresh_peer_salt_for_step(deps, signed, old_peer, local_id)?;
+    let (new_salt, new_peer) = sample_fresh_peer_salt_for_step(
+        deps,
+        signed,
+        old_peer,
+        app_kind,
+        local_id,
+        Some(document_id),
+    )?;
     let revision = get_history_checkpoint(deps.storage, app_kind, local_id)?.map(|c| c.revision);
     let queued = list_queued_history_updates(deps.storage, app_kind, local_id)?;
     let mut replaced = list_history_tail_updates(deps.storage, app_kind, local_id)?;
@@ -211,7 +218,14 @@ impl DocumentSyncStepMachine {
         if read.is_incomplete() || !self.holds_signed_name() {
             return Err(damage);
         }
-        let incoming_attr = build_verified_incoming_updates_from_credited(&read.credited)?;
+        let signers = read.held.effective_signers_for_org(deps.exec, None);
+        let verified_claims = super::peer_claim::resolve_all_verified_peer_claims_in_doc(
+            &read.signed,
+            &self.document_id,
+            &signers,
+        );
+        let incoming_attr =
+            build_verified_incoming_updates_from_credited(&read.credited, Some(&verified_claims))?;
         if !replace_stored_history(deps, name, &read.signed, &incoming_attr, &write_shown)? {
             return Err(damage);
         }

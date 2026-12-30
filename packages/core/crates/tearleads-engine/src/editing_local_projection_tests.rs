@@ -31,6 +31,7 @@ use crate::test_support::{TempTestDir, TestRng, note_projection, open_chacha_db}
 
 const WRITER: RecordWriter = RecordWriter {
     peer_id: 601,
+    peer_salt: None,
     new_row_salt: None,
 };
 

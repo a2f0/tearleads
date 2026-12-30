@@ -20,9 +20,7 @@ use tearleads_engine::materializer::ProjectionSliceChanges;
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_doc_mutations::verify_attachment_blobs_raw;
-use crate::commands_documents::{
-    auto_enqueue_document_sync, has_durable_attachment_work, resolve_record_writer,
-};
+use crate::commands_documents::{auto_enqueue_document_sync, has_durable_attachment_work};
 #[cfg(test)]
 pub(crate) use crate::commands_sessions_history::{
     cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
@@ -142,18 +140,23 @@ pub(crate) fn open_document_session_core<H: EngineHostCallbacks>(
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let writer = resolve_record_writer(
+    let claim_signer =
+        crate::sync_stored_device::resolve_active_peer_claim_signer(&mut storage, state, user_id);
+    let writer = crate::sync_stored_device::resolve_record_writer_for_signer(
         &mut storage,
         &mut rng,
         input.app_kind,
         input.local_id,
+        input.document_id.as_deref(),
         input.runtime_seed,
         user_id,
+        claim_signer.as_ref().map(|s| s.public_key.as_slice()),
     )?;
     let existed_before = writer.new_row_salt.is_none();
 
     let mut options = OpenDocumentSessionOptions::new(input.local_id, writer.peer_id, now_iso);
     options.peer_salt = writer.new_row_salt;
+    options.peer_claim_signer = claim_signer;
     input.app_kind.clone_into(&mut options.app_kind);
     options.document_id = input.document_id;
     options.container_id = input.container_id;

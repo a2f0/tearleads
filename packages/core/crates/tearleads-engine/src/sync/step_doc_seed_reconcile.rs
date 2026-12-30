@@ -319,8 +319,16 @@ impl DocumentSyncStepMachine {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         }
-        let replacement_attribution =
-            build_verified_incoming_updates_from_credited(&verify.credited)?;
+        let signers = verify.held.effective_signers_for_org(deps.exec, None);
+        let verified_claims = super::super::peer_claim::resolve_all_verified_peer_claims_in_doc(
+            &verify.signed,
+            &self.document_id,
+            &signers,
+        );
+        let replacement_attribution = build_verified_incoming_updates_from_credited(
+            &verify.credited,
+            Some(&verified_claims),
+        )?;
         self.apply_adopted_seed_reconcile(
             deps,
             &verify.signed,
@@ -363,8 +371,14 @@ impl DocumentSyncStepMachine {
         {
             (None, old_peer)
         } else {
-            let (salt, peer) =
-                sample_fresh_peer_salt_for_step(deps, signed, old_peer, &self.local_id)?;
+            let (salt, peer) = sample_fresh_peer_salt_for_step(
+                deps,
+                signed,
+                old_peer,
+                &self.app_kind,
+                &self.local_id,
+                Some(&self.document_id),
+            )?;
             (Some(salt), peer)
         };
         let working = build_reconciled_working_doc(

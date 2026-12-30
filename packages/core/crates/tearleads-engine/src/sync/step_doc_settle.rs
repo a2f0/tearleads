@@ -399,6 +399,8 @@ impl DocumentSyncStepMachine {
                 kind,
                 peer_frontiers,
             } => {
+                let claim_signer =
+                    super::peer_claim::PeerClaimSigner::from_mutation_author(deps.exec.author());
                 if self.budget.rebase_retries < MAX_PEER_REBASE_RETRIES
                     && apply_peer_refusal_recovery(
                         deps.storage,
@@ -410,6 +412,7 @@ impl DocumentSyncStepMachine {
                         &self.local_id,
                         kind,
                         &peer_frontiers,
+                        claim_signer.as_ref(),
                         deps.env.now_iso,
                     )?
                 {

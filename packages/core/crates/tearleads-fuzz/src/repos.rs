@@ -121,3 +121,82 @@ fn fuzz_repository_enum_parsers_and_lane_keys_round_trip() {
         );
     });
 }
+
+#[test]
+fn fuzz_verified_attribution_reducer_preserves_authored_relayed_invariants() {
+    use tearleads_client::repos::document_attribution::{
+        AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
+        TransparencyProofCoords, VerifiedPeerAuthor, reduce_verified_attribution_spans,
+    };
+
+    bolero::check!()
+        .with_type::<Vec<(u8, u8, u8, u8, u8)>>()
+        .for_each(|ops| {
+            let incoming: Vec<IncomingAttributionUpdate> = ops
+                .iter()
+                .take(12)
+                .enumerate()
+                .map(|(idx, &(peer_b, s_b, len_b, writer_b, auth_b))| {
+                    let start = i32::from(s_b % 32);
+                    let end = start + i32::from(len_b % 16) + 1;
+                    let writer = format!("user-{}", writer_b % 4);
+                    let peer_author = match auth_b % 3 {
+                        0 => Some(VerifiedPeerAuthor {
+                            author_user_id: writer.clone(),
+                            author_device_id: format!("dev-{writer}"),
+                            author_key_fingerprint: format!("fp-{writer}"),
+                            authority_kind: AttributionAuthorityKind::Authored,
+                        }),
+                        1 => Some(VerifiedPeerAuthor {
+                            author_user_id: format!("author-{}", writer_b.wrapping_add(1) % 4),
+                            author_device_id: "dev-author".to_owned(),
+                            author_key_fingerprint: "fp-author".to_owned(),
+                            authority_kind: AttributionAuthorityKind::Relayed,
+                        }),
+                        _ => None,
+                    };
+                    IncomingAttributionUpdate {
+                        update_id: format!("u-{idx}"),
+                        writer_user_id: writer.clone(),
+                        writer_device_id: format!("dev-{writer}"),
+                        writer_key_fingerprint: format!("fp-{writer}"),
+                        authority_kind: AttributionAuthorityKind::Direct,
+                        signed_at: "2026-04-12T00:00:00Z".to_owned(),
+                        server_created_at: "2026-04-12T00:00:01Z".to_owned(),
+                        transparency: TransparencyProofCoords::default(),
+                        spans: vec![IncomingAttributionSpan {
+                            peer_id: (peer_b % 3 + 1).to_string(),
+                            start_counter: start,
+                            end_counter: end,
+                            peer_author,
+                        }],
+                    }
+                })
+                .collect();
+
+            let plan = reduce_verified_attribution_spans(&[], &incoming);
+            let mut sorted = plan.insert_rows;
+            sorted.sort_by(|a, b| {
+                a.peer_id
+                    .cmp(&b.peer_id)
+                    .then_with(|| a.start_counter.cmp(&b.start_counter))
+            });
+            for pair in sorted.windows(2) {
+                if let [a, b] = pair
+                    && a.peer_id == b.peer_id
+                {
+                    assert!(
+                        a.end_counter <= b.start_counter,
+                        "reduced spans for peer {} must be disjoint and sorted: {a:?} vs {b:?}",
+                        a.peer_id
+                    );
+                }
+            }
+            for span in &sorted {
+                assert!(span.start_counter < span.end_counter);
+                if span.authority_kind == AttributionAuthorityKind::Relayed {
+                    assert_ne!(span.author_user_id, "");
+                }
+            }
+        });
+}

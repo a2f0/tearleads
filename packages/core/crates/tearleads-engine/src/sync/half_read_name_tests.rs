@@ -16,7 +16,7 @@ use super::projections_wire::HeldProjectionCitations;
 use super::served_organization_tests::fixtures::NOW;
 use super::served_organization_tests::{DOCUMENT, FOLDER, HOME, document_in};
 use super::step_doc_pull_dek::{
-    PullPageContext, PulledDocScope, apply_pulled_page_and_next_frontier,
+    PullPageContext, PulledDocScope, PulledPageStepOutcome, apply_pulled_page_and_next_frontier,
 };
 use super::step_doc_verify::build_raw_pull_frontier;
 use super::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
@@ -95,14 +95,19 @@ impl Name {
             document_id: DOCUMENT,
             doc_projection: &self.projection,
         };
+        let empty_warmed = tearleads_core::canonical::StringSet::new();
         let following = apply_pulled_page_and_next_frontier(
             &mut deps,
             &doc,
             page,
             &RecoveredDocumentDeks::default(),
+            &empty_warmed,
         )
         .unwrap();
-        assert_eq!(following.is_some(), next.is_some());
+        assert_eq!(
+            matches!(following, PulledPageStepOutcome::NextPage(..)),
+            next.is_some()
+        );
     }
 
     /// A device with a new database that has read the first of two pages.

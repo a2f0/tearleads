@@ -62,6 +62,8 @@ pub struct DocumentPushRequest<'a> {
     pub writer_public_key: &'a [u8],
     /// Writer ML-DSA-87 secret key (`4,896` bytes).
     pub writer_secret_key: Zeroizing<Vec<u8>>,
+    /// Optional verified signer key map used to verify relayed `PeerClaim`s on push-ack.
+    pub peer_signer_keys: Option<&'a super::WriterKeyMap>,
     /// Optional `contentKeyBundle` request payload when rotating/opening epoch.
     pub content_key_bundle: Option<&'a Value>,
     /// Current consecutive rekey-only pass counter on this lane.

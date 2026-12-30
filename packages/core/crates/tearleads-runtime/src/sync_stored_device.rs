@@ -137,3 +137,93 @@ impl WasmSyncRuntime {
         }
     }
 }
+
+/// Resolves the active enrolled ML-DSA-87 [`PeerClaimSigner`] for `user_id`
+/// from the live sync executor or offline SQLite `user_device_enrollments`.
+pub(crate) fn resolve_active_peer_claim_signer<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    state: &crate::session_state::WasmEngineState,
+    user_id: Option<&str>,
+) -> Option<tearleads_engine::sync::peer_claim::PeerClaimSigner> {
+    if let Some(exec) = state.sync.as_ref().and_then(|rt| rt.executor.as_ref())
+        && let Some(signer) =
+            tearleads_engine::sync::peer_claim::PeerClaimSigner::from_mutation_author(exec.author())
+        && user_id.is_none_or(|uid| uid == signer.user_id)
+    {
+        return Some(signer);
+    }
+    let sync = state.sync.as_ref()?;
+    let uid = user_id.unwrap_or(sync.engine.config().user_id.as_str());
+    if uid.is_empty() {
+        return None;
+    }
+    let row = get_user_device_enrollment(storage, &sync.engine.config().api_origin, uid)
+        .ok()
+        .flatten()?;
+    if row.status != DeviceEnrollmentStatus::Enrolled {
+        return None;
+    }
+    let enrolled =
+        tearleads_engine::auth::enrolled_signer::EnrolledSigner::from_enrollment(&row).ok()?;
+    tearleads_engine::sync::peer_claim::PeerClaimSigner::from_enrolled_signer(uid, &enrolled)
+}
+
+/// Resolves the per-document [`RecordWriter`], deriving HKDF peer IDs when an
+/// enrolled ML-DSA-87 public key is supplied.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_record_writer_for_signer<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    rng: &mut crate::host_bridge::HostRng<'_, H>,
+    app_kind: &str,
+    local_id: &str,
+    document_id_hint: Option<&str>,
+    runtime_seed: &str,
+    user_id: Option<&str>,
+    device_signing_public_key: Option<&[u8]>,
+) -> Result<tearleads_engine::sync::RecordWriter, (&'static str, String)> {
+    tearleads_engine::sync::resolve_record_writer_for_signer(
+        storage,
+        rng,
+        app_kind,
+        local_id,
+        document_id_hint,
+        runtime_seed,
+        user_id,
+        device_signing_public_key,
+    )
+    .map_err(crate::cmd_errors::sync_err)
+}
+
+/// Persists decrypted device labels and descriptors returned by `listDevices`
+/// into the device-local `own_device_labels` SQLite cache.
+pub(crate) fn cache_device_list_labels<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    api_origin: &str,
+    user_id: Option<&str>,
+    devices: &[tearleads_engine::auth::device_management::UserDeviceSummary],
+    now_iso: &str,
+) {
+    let Some(uid) = user_id.filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let records: Vec<tearleads_client::repos::own_device_labels::OwnDeviceLabelRecord> = devices
+        .iter()
+        .filter(|d| d.label.is_some() || d.descriptor.is_some())
+        .map(
+            |d| tearleads_client::repos::own_device_labels::OwnDeviceLabelRecord {
+                identity_trust_domain: api_origin.to_owned(),
+                user_id: uid.to_owned(),
+                device_id: d.device_id.clone(),
+                label: d.label.clone(),
+                descriptor_json: d.descriptor.as_ref().map(|desc| {
+                    crate::commands_remote_auth_devices::descriptor_json(Some(desc)).to_string()
+                }),
+                updated_at: now_iso.to_owned(),
+            },
+        )
+        .collect();
+    if !records.is_empty() {
+        let _ =
+            tearleads_client::repos::own_device_labels::upsert_own_device_labels(storage, &records);
+    }
+}

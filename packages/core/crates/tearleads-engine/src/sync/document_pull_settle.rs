@@ -150,6 +150,11 @@ pub(super) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?Sized>(
         },
     )?;
     if !judged.accepted.is_empty() {
+        let verified_claims = super::peer_claim::resolve_all_verified_peer_claims_in_doc(
+            &judged.scratch,
+            &response.document_id,
+            input.writer_public_keys,
+        );
         let mut incoming = Vec::with_capacity(judged.accepted.len());
         for acc in &judged.accepted {
             incoming.push(build_verified_incoming_update(&VerifiedSpanUpdateInput {
@@ -161,6 +166,7 @@ pub(super) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?Sized>(
                 writer_key_fingerprint: &acc.verified_header.writer_key_fingerprint,
                 signed_at: &acc.verified_header.signed_at,
                 server_created_at: &acc.created_at,
+                peer_claims: Some(&verified_claims),
             })?);
         }
         let _ = record_document_verified_attribution_in_tx(

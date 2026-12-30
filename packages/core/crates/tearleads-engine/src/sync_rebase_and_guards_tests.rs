@@ -272,6 +272,7 @@ fn cross_document_push_settlement_refuses_rebind() {
         writer_public_key: &pub_k,
         writer_secret_key: Zeroizing::new(priv_k),
         content_key_bundle: None,
+        peer_signer_keys: None,
         rekey_only_pass_count: 0,
         now_iso: "2026-04-01T00:00:01.000Z",
     };

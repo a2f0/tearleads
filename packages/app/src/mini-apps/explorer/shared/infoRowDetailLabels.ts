@@ -1,6 +1,10 @@
 /** Get Info's row detail: a table row in full, in place of its table. */
 export const EXPLORER_INFO_ROW_DETAIL_LABELS = {
   infoRowDetailAttachmentTitle: "Attachment",
+  infoRowDetailAuthorDeviceRow: "Author Device",
+  infoRowDetailAuthorKeyRow: "Author Key",
+  infoRowDetailAuthorRow: "Author",
+  infoRowDetailAuthorUserIdRow: "Author User ID",
   infoRowDetailBackAction: "Back to List",
   infoRowDetailBindingRow: "Binding",
   infoRowDetailContainerIdRow: "Container ID",
@@ -19,6 +23,7 @@ export const EXPLORER_INFO_ROW_DETAIL_LABELS = {
   infoRowDetailUploadSignedRow: "Signed by Writer",
   infoRowDetailUploadStoredRow: "Stored by Server",
   infoRowDetailWatermarkIdRow: "Watermark ID",
+  infoRowDetailWriterDeviceRow: "Writer Device",
   infoRowDetailWriterKeyRow: "Writer Key",
   infoRowDetailWriterUserIdRow: "Writer User ID",
 } as const;
