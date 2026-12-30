@@ -333,7 +333,9 @@ fn parse_historical_checkpoint(
     })
 }
 
-fn parse_content_keys(r: &CanonicalObject<'_>) -> KeyingResult<BTreeMap<u64, String>> {
+fn parse_content_keys(
+    r: &CanonicalObject<'_>,
+) -> KeyingResult<BTreeMap<u64, zeroize::Zeroizing<String>>> {
     let Some(CanonicalJson::Object(raw_keys_obj)) = r.get("contentKeys") else {
         return refuse(
             KeyingVerificationCode::InvalidShape,
@@ -367,7 +369,7 @@ fn parse_content_keys(r: &CanonicalObject<'_>) -> KeyingResult<BTreeMap<u64, Str
             );
         };
         if content_keys
-            .insert(epoch, b64.as_ref().to_owned())
+            .insert(epoch, zeroize::Zeroizing::new(b64.as_ref().to_owned()))
             .is_some()
         {
             return refuse(

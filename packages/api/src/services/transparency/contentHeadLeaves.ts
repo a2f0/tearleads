@@ -63,13 +63,18 @@ function contentHeadKey(
   return `${organizationId}:${documentId}:${writeHeaderHash}`;
 }
 
-async function queryContentHeadLeafRows(
+async function queryCommittedContentHeadRows(
   db: ApiDatabase,
   logId: string,
   objectKeys: readonly string[],
   headerHashes: readonly string[],
-): Promise<readonly { readonly canonicalLeafJson: string }[]> {
-  const committedRows = await db
+): Promise<
+  readonly {
+    readonly canonicalLeafJson: string;
+    readonly lineageHash: string;
+  }[]
+> {
+  return db
     .select({
       canonicalLeafJson: transparencyLogEntries.canonicalLeafJson,
       lineageHash: transparencyLogEntries.lineageHash,
@@ -83,12 +88,16 @@ async function queryContentHeadLeafRows(
         inArray(transparencyLogEntries.lineageHash, headerHashes),
       ),
     );
-  const foundHashes = new Set(committedRows.map((row) => row.lineageHash));
-  const missingHashes = headerHashes.filter((hash) => !foundHashes.has(hash));
-  if (missingHashes.length === 0) {
-    return committedRows;
-  }
-  const pendingRows = await db
+}
+
+async function queryPendingQueueContentHeadRows(
+  db: ApiDatabase,
+  logId: string,
+  status: "pending" | "quarantined",
+  objectKeys: readonly string[],
+  missingHashes: readonly string[],
+): Promise<readonly { readonly canonicalLeafJson: string }[]> {
+  return db
     .select({
       canonicalLeafJson: transparencyLogPendingLeaves.canonicalLeafJson,
     })
@@ -96,11 +105,7 @@ async function queryContentHeadLeafRows(
     .where(
       and(
         eq(transparencyLogPendingLeaves.logId, logId),
-        inArray(transparencyLogPendingLeaves.status, [
-          "pending",
-          "sequenced",
-          "quarantined",
-        ]),
+        eq(transparencyLogPendingLeaves.status, status),
         eq(transparencyLogPendingLeaves.leafKind, "document_content_head"),
         inArray(transparencyLogPendingLeaves.objectKey, objectKeys),
         inArray(
@@ -110,7 +115,87 @@ async function queryContentHeadLeafRows(
       ),
     )
     .limit(missingHashes.length * 2);
-  return [...committedRows, ...pendingRows];
+}
+
+function recordFoundContentHeadHashes(
+  rows: readonly { readonly canonicalLeafJson: string }[],
+  foundHashes: Set<string>,
+): void {
+  for (const row of rows) {
+    const leaf = parseContentHeadRow(row.canonicalLeafJson);
+    if (leaf) {
+      foundHashes.add(leaf.writeHeaderHash);
+    }
+  }
+}
+
+async function queryContentHeadLeafRows(
+  db: ApiDatabase,
+  logId: string,
+  objectKeys: readonly string[],
+  headerHashes: readonly string[],
+): Promise<readonly { readonly canonicalLeafJson: string }[]> {
+  const committedRows = await queryCommittedContentHeadRows(
+    db,
+    logId,
+    objectKeys,
+    headerHashes,
+  );
+  const foundHashes = new Set(committedRows.map((row) => row.lineageHash));
+  const missingAfterCommitted = headerHashes.filter(
+    (hash) => !foundHashes.has(hash),
+  );
+  if (missingAfterCommitted.length === 0) {
+    return committedRows;
+  }
+
+  // Query pending and quarantined separately so PostgreSQL uses the partial
+  // (log_id, object_key, pending_seq) indexes without scanning sequenced rows.
+  const pendingRows = await queryPendingQueueContentHeadRows(
+    db,
+    logId,
+    "pending",
+    objectKeys,
+    missingAfterCommitted,
+  );
+  recordFoundContentHeadHashes(pendingRows, foundHashes);
+  const missingAfterPending = missingAfterCommitted.filter(
+    (hash) => !foundHashes.has(hash),
+  );
+  if (missingAfterPending.length === 0) {
+    return [...committedRows, ...pendingRows];
+  }
+
+  const quarantinedRows = await queryPendingQueueContentHeadRows(
+    db,
+    logId,
+    "quarantined",
+    objectKeys,
+    missingAfterPending,
+  );
+  recordFoundContentHeadHashes(quarantinedRows, foundHashes);
+  const stillMissing = missingAfterPending.filter(
+    (hash) => !foundHashes.has(hash),
+  );
+  if (stillMissing.length === 0) {
+    return [...committedRows, ...pendingRows, ...quarantinedRows];
+  }
+
+  // Close the concurrent sequencing race: if a leaf transitioned from
+  // pending -> sequenced into transparency_log_entries between the first read
+  // and the pending-queue lookup, re-check transparency_log_entries directly.
+  const recheckedCommitted = await queryCommittedContentHeadRows(
+    db,
+    logId,
+    objectKeys,
+    stillMissing,
+  );
+  return [
+    ...committedRows,
+    ...pendingRows,
+    ...quarantinedRows,
+    ...recheckedCommitted,
+  ];
 }
 
 /**

@@ -372,7 +372,10 @@ pub(super) fn build_provenance_bundle_for_export(
     } = input;
     let mut content_keys = BTreeMap::new();
     for (&epoch, dek) in deks {
-        let _ = content_keys.insert(u64::from(epoch), encode_canonical_base64(&**dek));
+        let _ = content_keys.insert(
+            u64::from(epoch),
+            zeroize::Zeroizing::new(encode_canonical_base64(&**dek)),
+        );
     }
     let mut logs = Vec::new();
     for (log_id, witnessed) in witnessed_by_log {

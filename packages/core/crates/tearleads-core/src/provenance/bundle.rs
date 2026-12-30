@@ -2,6 +2,9 @@
 //! cryptographic/transparency reports.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use zeroize::Zeroizing;
 
 use crate::keying::KeyingResult;
 use crate::keying::enums::ManagedPrincipalKind;
@@ -68,7 +71,7 @@ pub struct ProvenanceContentHead {
 
 /// One ordered decrypted Loro update plus its signed `WriteHeader` and
 /// transparency `document_content_head` commitment.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProvenanceUpdateEntry {
     /// Server-assigned update UUID.
     pub update_id: String,
@@ -92,6 +95,22 @@ pub struct ProvenanceUpdateEntry {
     pub content_head: ProvenanceContentHead,
 }
 
+impl fmt::Debug for ProvenanceUpdateEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProvenanceUpdateEntry")
+            .field("update_id", &self.update_id)
+            .field("sequence", &self.sequence)
+            .field("created_at", &self.created_at)
+            .field(
+                "plaintext_base64",
+                &format_args!("<redacted {} chars>", self.plaintext_base64.len()),
+            )
+            .field("plaintext_hash", &self.plaintext_hash)
+            .field("content_head", &self.content_head)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Optional historical witnessed checkpoint bound to the bundle's latest
 /// witnessed checkpoint by an RFC 9162 consistency proof for tighter inclusion
 /// upper-bound and causal lower-bound timestamps.
@@ -106,7 +125,7 @@ pub struct ProvenanceHistoricalCheckpoint {
 }
 
 /// Self-contained `.tlproof` v1 provenance archive for one document.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProvenanceBundle {
     /// Trust domain / API origin (`identityTrustDomain` for `root_identity_pop`).
     pub api_origin: String,
@@ -133,7 +152,7 @@ pub struct ProvenanceBundle {
     /// positive `contentKeyEpoch`, cryptographically verified against each
     /// bundle's `contentKeyCommitment` so offline verifiers can authenticate
     /// keyed `plaintextHash` HMACs over plaintext Loro updates.
-    pub content_keys: BTreeMap<u64, String>,
+    pub content_keys: BTreeMap<u64, Zeroizing<String>>,
     /// Ordered updates from genesis in strictly ascending `sequence` order.
     pub updates: Vec<ProvenanceUpdateEntry>,
     /// Optional earlier witnessed checkpoints with RFC 9162 consistency proofs.
@@ -141,6 +160,31 @@ pub struct ProvenanceBundle {
     /// Unified multi-log Gate 3 transparency proof envelope proving strict
     /// inclusion of every cited artifact directly in `witnessedCheckpoint`.
     pub transparency_proof: TransparencyProofEnvelope,
+}
+
+impl fmt::Debug for ProvenanceBundle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProvenanceBundle")
+            .field("api_origin", &self.api_origin)
+            .field("document_id", &self.document_id)
+            .field("organization_id", &self.organization_id)
+            .field("exported_at", &self.exported_at)
+            .field("user_identities_len", &self.user_identities.len())
+            .field("principal_policies_len", &self.principal_policies.len())
+            .field("container_manifests_len", &self.container_manifests.len())
+            .field("document_manifests_len", &self.document_manifests.len())
+            .field("content_key_bundles_len", &self.content_key_bundles.len())
+            .field(
+                "content_keys",
+                &format_args!("<redacted {} epoch key(s)>", self.content_keys.len()),
+            )
+            .field("updates_len", &self.updates.len())
+            .field(
+                "historical_checkpoints_len",
+                &self.historical_checkpoints.len(),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 /// Policy options controlling `.tlproof` verification.
@@ -200,7 +244,7 @@ pub struct VerifiedProvenanceSigner {
 }
 
 /// Verified per-update cryptographic & witnessed-transparency result.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedUpdateCrypto {
     /// Update UUID.
     pub update_id: String,
@@ -241,6 +285,28 @@ pub struct VerifiedUpdateCrypto {
     /// Tightest authenticated witnessed STH quorum timestamp (Unix seconds)
     /// proving this update existed no later than this time.
     pub witnessed_upper_bound_unix_seconds: u64,
+}
+
+impl fmt::Debug for VerifiedUpdateCrypto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VerifiedUpdateCrypto")
+            .field("update_id", &self.update_id)
+            .field("sequence", &self.sequence)
+            .field(
+                "plaintext_bytes",
+                &format_args!("<redacted {} bytes>", self.plaintext_bytes.len()),
+            )
+            .field("write_header_hash", &self.write_header_hash)
+            .field("writer_user_id", &self.writer_user_id)
+            .field("content_key_epoch", &self.content_key_epoch)
+            .field("transparency_log_id", &self.transparency_log_id)
+            .field("transparency_leaf_index", &self.transparency_leaf_index)
+            .field(
+                "witnessed_upper_bound_unix_seconds",
+                &self.witnessed_upper_bound_unix_seconds,
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 /// Verified transparency log summary inside [`VerifiedCoreProvenance`].

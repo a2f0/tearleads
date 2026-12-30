@@ -163,7 +163,7 @@ pub fn serialize_provenance_bundle(bundle: &ProvenanceBundle) -> KeyingResult<St
     let mut content_key_entries: Vec<(Cow<'static, str>, Draft<'static>)> =
         Vec::with_capacity(bundle.content_keys.len());
     for (epoch, b64) in &bundle.content_keys {
-        content_key_entries.push((Cow::Owned(epoch.to_string()), b64.clone().into()));
+        content_key_entries.push((Cow::Owned(epoch.to_string()), (**b64).clone().into()));
     }
     let tp_json =
         crate::transparency::encode_transparency_proof_envelope_json(&bundle.transparency_proof)?;

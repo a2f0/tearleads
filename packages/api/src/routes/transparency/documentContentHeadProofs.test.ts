@@ -14,7 +14,7 @@ import {
   isDocumentSyncResponse,
   isQueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { buildBind } from "../../../test/helpers/blobAttachmentKit";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
@@ -331,12 +331,22 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
       leaf.leafHash,
     );
 
-    // Sequencing race regression test: if a document_content_head row is not
-    // yet visible in transparency_log_entries when the first query runs and
-    // transitions from "pending" to "sequenced" before the second query runs,
-    // loadContentHeadsByUpdateIds must still find it instead of silently
-    // dropping contentHead.
+    // Sequencing race regression test: if a leaf is absent from
+    // transparency_log_entries on the initial read and transitions to committed
+    // ("sequenced") before the pending fallback runs, the committed re-check
+    // recovers it without scanning sequenced rows.
     const objectKey = `content:${orgId}:${documentId}`;
+    const [committedEntry] = await db
+      .select()
+      .from(transparencyLogEntries)
+      .where(
+        and(
+          eq(transparencyLogEntries.logId, provisioned.logId),
+          eq(transparencyLogEntries.objectKey, objectKey),
+        ),
+      );
+    expect(committedEntry).toBeDefined();
+    if (!committedEntry) return;
     await db
       .delete(transparencyLogEntries)
       .where(
@@ -345,24 +355,70 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
           eq(transparencyLogEntries.objectKey, objectKey),
         ),
       );
-    await db
-      .update(transparencyLogPendingLeaves)
-      .set({ status: "sequenced" })
-      .where(
-        and(
-          eq(transparencyLogPendingLeaves.logId, provisioned.logId),
-          eq(transparencyLogPendingLeaves.objectKey, objectKey),
-        ),
-      );
+    let simulatedRace = false;
+    let selectCall = 0;
+    const raceDb = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop !== "select") return Reflect.get(target, prop, receiver);
+        return (...args: Parameters<typeof db.select>) => {
+          selectCall += 1;
+          const builder = target.select(...args);
+          if (selectCall !== 3) return builder;
+          const origFrom = builder.from.bind(builder);
+          builder.from = ((...fa: Parameters<typeof origFrom>) => {
+            const q = origFrom(...fa);
+            const origWhere = q.where.bind(q);
+            q.where = ((...wa: Parameters<typeof origWhere>) => {
+              const wq = origWhere(...wa);
+              const origLimit = wq.limit.bind(wq);
+              wq.limit = ((...la: Parameters<typeof origLimit>) => {
+                simulatedRace = true;
+                return db
+                  .insert(transparencyLogEntries)
+                  .values(committedEntry)
+                  .then(() => origLimit(...la)) as ReturnType<typeof origLimit>;
+              }) as typeof wq.limit;
+              return wq;
+            }) as typeof q.where;
+            return q;
+          }) as typeof builder.from;
+          return builder;
+        };
+      },
+    });
     const loadedDuringRace = await loadContentHeadsByUpdateIds(
-      db,
+      raceDb,
       provisioned.logId,
       [updateId],
     );
+    expect(simulatedRace).toBe(true);
     expect(loadedDuringRace.byUpdateId.get(updateId)?.writeHeaderHash).toBe(
       headerHash,
     );
     expect(loadedDuringRace.leaves).toHaveLength(1);
+
+    // Verify PostgreSQL uses partial pending/quarantined indexes (zero Seq Scan).
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL enable_seqscan = off`);
+      const cases = [
+        [
+          "pending",
+          /transparency_log_pending_leaves_(object_pending|drain)_idx/,
+        ],
+        ["quarantined", /transparency_log_pending_leaves_quarantined_idx/],
+      ] as const;
+      for (const [status, pattern] of cases) {
+        const plan = JSON.stringify(
+          await tx.execute(
+            sql`EXPLAIN (FORMAT JSON) SELECT canonical_leaf_json FROM transparency_log_pending_leaves
+              WHERE log_id = ${provisioned.logId} AND status = ${status} AND leaf_kind = 'document_content_head'
+                AND object_key = ${objectKey} AND (canonical_leaf_json::jsonb ->> 'writeHeaderHash') = ${headerHash} LIMIT 2`,
+          ),
+        );
+        expect(plan).not.toContain('"Seq Scan"');
+        expect(pattern.test(plan)).toBe(true);
+      }
+    });
   });
 
   test("attachment bind with documentSync publishes realtime events and returns 503 if post-commit content-head enrichment fails", async () => {

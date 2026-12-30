@@ -228,3 +228,16 @@ fn assert_4_of_4_upper_bound(
         honest_main_ts
     );
 }
+
+#[test]
+fn provenance_bundle_debug_redacts_content_keys_and_plaintext_updates() {
+    let f = build_valid_fixture(false, false);
+    let dek_b64 = f.bundle.content_keys.get(&1).expect("epoch 1 dek");
+    let update_b64 = &f.bundle.updates[0].plaintext_base64;
+    let bundle_dbg = format!("{:?}", f.bundle);
+    let update_dbg = format!("{:?}", f.bundle.updates[0]);
+    assert!(bundle_dbg.contains("<redacted 1 epoch key(s)>"));
+    assert!(!bundle_dbg.contains(dek_b64.as_str()));
+    assert!(update_dbg.contains("<redacted "));
+    assert!(!update_dbg.contains(update_b64.as_str()));
+}

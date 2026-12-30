@@ -31,7 +31,7 @@ pub(super) struct VerifiedContentKeyEpoch {
 }
 
 pub(super) struct ContentKeyVerifyContext<'a> {
-    pub(super) content_keys: &'a BTreeMap<u64, String>,
+    pub(super) content_keys: &'a BTreeMap<u64, Zeroizing<String>>,
     pub(super) expected_org_id: &'a str,
     pub(super) expected_doc_id: &'a str,
     pub(super) index: &'a VerifiedSignerIndex,
@@ -40,7 +40,7 @@ pub(super) struct ContentKeyVerifyContext<'a> {
 }
 
 fn decode_verified_epoch_dek(
-    content_keys: &BTreeMap<u64, String>,
+    content_keys: &BTreeMap<u64, Zeroizing<String>>,
     expected_doc_id: &str,
     epoch: u64,
     expected_commitment: &str,

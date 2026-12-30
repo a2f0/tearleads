@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use zeroize::Zeroizing;
+
 use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash};
 use tearleads_core::encode_lower_hex;
 use tearleads_core::hash::sha256_bytes;
@@ -580,46 +582,30 @@ fn build_ckb_epochs_part(
     ctr_manifest_hash: &str,
     empty_epoch1_rotated_to_epoch2: bool,
     leaves: &mut Vec<TransparencyLeaf>,
-) -> (u64, [u8; 32], Vec<String>, BTreeMap<u64, String>) {
-    let dek1 = [0x88_u8; 32];
-    let dek2 = [0x99_u8; 32];
+) -> (u64, [u8; 32], Vec<String>, BTreeMap<u64, Zeroizing<String>>) {
+    let (dek1, dek2) = ([0x88_u8; 32], [0x99_u8; 32]);
+    let mut mk = |dek: &[u8; 32], epoch: u64, prev: Option<&str>| {
+        let (json, hash, leaf) = build_ckb_part(&CkbPartInput {
+            keys,
+            dek,
+            alpha_signer_id,
+            epoch,
+            prev_ckb_hash: prev,
+            manifest_hash: doc_manifest_hash,
+            ctr_manifest_hash,
+        });
+        leaves.push(leaf);
+        (json, hash)
+    };
+    let mut ck = BTreeMap::new();
     if empty_epoch1_rotated_to_epoch2 {
-        let (ckb1_json, ckb1_hash, ckb1_leaf) = build_ckb_part(&CkbPartInput {
-            keys,
-            dek: &dek1,
-            alpha_signer_id,
-            epoch: 1,
-            prev_ckb_hash: None,
-            manifest_hash: doc_manifest_hash,
-            ctr_manifest_hash,
-        });
-        let (ckb2_json, _, ckb2_leaf) = build_ckb_part(&CkbPartInput {
-            keys,
-            dek: &dek2,
-            alpha_signer_id,
-            epoch: 2,
-            prev_ckb_hash: Some(&ckb1_hash),
-            manifest_hash: doc_manifest_hash,
-            ctr_manifest_hash,
-        });
-        leaves.push(ckb1_leaf);
-        leaves.push(ckb2_leaf);
-        let mut ck = BTreeMap::new();
-        let _ = ck.insert(2_u64, encode_canonical_base64(&dek2));
+        let (ckb1_json, ckb1_hash) = mk(&dek1, 1, None);
+        let (ckb2_json, _) = mk(&dek2, 2, Some(&ckb1_hash));
+        let _ = ck.insert(2_u64, Zeroizing::new(encode_canonical_base64(&dek2)));
         (2_u64, dek2, vec![ckb1_json, ckb2_json], ck)
     } else {
-        let (ckb1_json, _, ckb1_leaf) = build_ckb_part(&CkbPartInput {
-            keys,
-            dek: &dek2,
-            alpha_signer_id,
-            epoch: 1,
-            prev_ckb_hash: None,
-            manifest_hash: doc_manifest_hash,
-            ctr_manifest_hash,
-        });
-        leaves.push(ckb1_leaf);
-        let mut ck = BTreeMap::new();
-        let _ = ck.insert(1_u64, encode_canonical_base64(&dek2));
+        let (ckb1_json, _) = mk(&dek2, 1, None);
+        let _ = ck.insert(1_u64, Zeroizing::new(encode_canonical_base64(&dek2)));
         (1_u64, dek2, vec![ckb1_json], ck)
     }
 }

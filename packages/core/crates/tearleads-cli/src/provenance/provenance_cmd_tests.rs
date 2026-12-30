@@ -606,7 +606,10 @@ fn build_cli_tlproof_fixture() -> (String, String) {
     let transparency_proof = build_cli_transparency_proof(&keys, &leaves);
     let (manifest, manifest_json) = build_cli_trust_manifest(&keys);
     let mut content_keys = BTreeMap::new();
-    let _ = content_keys.insert(1_u64, encode_canonical_base64(&dek));
+    let _ = content_keys.insert(
+        1_u64,
+        zeroize::Zeroizing::new(encode_canonical_base64(&dek)),
+    );
     let bundle = ProvenanceBundle {
         api_origin: API_ORIGIN.to_owned(),
         document_id: DOC_ID.to_owned(),
