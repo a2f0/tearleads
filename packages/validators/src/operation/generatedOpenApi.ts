@@ -2406,6 +2406,8 @@ export type components = {
             documentManifestHash: string;
             /** @description Binding this one replaced, or null. */
             previousBindingId: string | null;
+            /** @description Predecessor slot event hash committed as `prevHash` on the binding's transparency leaf (null on initial bind), attached on >1,024-leaf overflow items so clients can verify inclusion via `/proofs/inclusion`. */
+            previousEventHash?: string | null;
             slotId: string;
             /** @description Key targets the blob's write was authorized against. Its `targets` are omitted when its `blobKeyTargetHash` equals `blobKekTargets.blobKeyTargetHash`; the reader refills them from `blobKekTargets.targets` and re-hashes them. */
             writeAuthorization: {
@@ -5331,6 +5333,8 @@ export type components = {
             /** @description Opaque read grant bound to the caller, an object they can read, and this head; it is not verification evidence. */
             grant: string;
             head: components["schemas"]["ReferencedPrincipalStateResponse"];
+            /** @description Optional predecessor policy state hash (`prevStateHash`) attached on >1,024-leaf overflow heads so clients can verify inclusion via `/proofs/inclusion`. */
+            previousStateHash?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -5505,6 +5509,7 @@ export type components = {
             organization: components["schemas"]["PrincipalPolicyHistorySourceResponse"] | null;
             organizationPayloads: ({
                 payload: components["schemas"]["PrincipalStatePayloadResponse"];
+                previousStateHash?: string | null;
                 reference: components["schemas"]["ReferencedPrincipalStateResponse"];
             } & {
                 [key: string]: unknown;
@@ -5518,6 +5523,7 @@ export type components = {
             organization: components["schemas"]["PrincipalPolicyHistorySourceResponse"] | null;
             organizationPayloads: ({
                 payload: components["schemas"]["PrincipalStatePayloadResponse"] | null;
+                previousStateHash?: string | null;
                 reference: components["schemas"]["ReferencedPrincipalStateResponse"];
             } & {
                 [key: string]: unknown;
@@ -5769,6 +5775,8 @@ export type components = {
             documentManifestHash: string;
             /** @description Binding this one replaced, or null. */
             previousBindingId: string | null;
+            /** @description Predecessor slot event hash committed as `prevHash` on the binding's transparency leaf (null on initial bind), attached on >1,024-leaf overflow items so clients can verify inclusion via `/proofs/inclusion`. */
+            previousEventHash?: string | null;
             slotId: string;
             /** @description Key targets the blob's write was authorized against. Its `targets` are omitted when its `blobKeyTargetHash` equals `blobKekTargets.blobKeyTargetHash`; the reader refills them from `blobKekTargets.targets` and re-hashes them. */
             writeAuthorization: {

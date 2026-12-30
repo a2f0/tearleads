@@ -337,4 +337,85 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
     expect(included.has(expectedDocManifestHash)).toBe(true);
     invariant(envelope, "expected overflow envelope");
   });
+
+  test("attachment bind carrying an already-persisted documentSync.contentKeyBundle still proves the DEK leaf", async () => {
+    const { app, provisioned, witness } =
+      await createWitnessedTransparencyRouteApp("s6b-bind-dek-retry", 0xcf);
+    const alice = await registerActorInTransparencyLog(app);
+    const root = await bootstrapRoot(alice);
+    const docReq = await createDocumentRequest({ owner: alice, root });
+    const createRes = await app.request("/documents", {
+      body: JSON.stringify(docReq),
+      headers: transparencyAuthHeaders(alice.token, undefined, true),
+      method: "POST",
+    });
+    expect(createRes.status).toBe(200);
+    const doc = withDocumentMutationArtifacts(docReq, await createRes.json());
+    const sync = await createSignedDocumentSyncRequest({
+      created: doc,
+      includeContentKeyBundle: true,
+      owner: alice,
+      root,
+    });
+    const firstUpdate = sync.request.outgoingUpdates[0];
+    invariant(firstUpdate, "expected signed initial document update");
+    const blobId = crypto.randomUUID();
+    const baseRuntime = createServiceTestRuntime();
+    const staged = await stageBlobEnvelopeFixture(baseRuntime, {
+      blobId,
+      owner: alice,
+    });
+    const bind = await buildBind({
+      blobId,
+      document: doc,
+      owner: alice,
+      root,
+      slotId: "retry-dek-slot",
+      stagedBlob: { sha256: staged.sha256, stageId: staged.stageId },
+    });
+    const reqWithCarriedDek = {
+      ...bind.request,
+      documentSync: {
+        ...sync.request,
+        localVersionVector: firstUpdate.partialEndVersionVector,
+      },
+    };
+    const withKeyApp = createRouteApp({
+      runtime: {
+        ...baseRuntime,
+        transparencyLogId: provisioned.logId,
+        transparencySigningKeys: new Map([
+          [provisioned.logId, provisioned.signingKey],
+        ]),
+      },
+    });
+    const bindRes = await withKeyApp.request(
+      `/blobs/${blobId}/attachment-bindings`,
+      {
+        body: JSON.stringify(reqWithCarriedDek),
+        headers: transparencyAuthHeaders(alice.token, undefined, true),
+        method: "POST",
+      },
+    );
+    expect(bindRes.status, await bindRes.clone().text()).toBe(200);
+    const bindBody = (await bindRes.json()) as {
+      readonly transparencyProof?: Parameters<
+        typeof verifyProofEnvelopeInRust
+      >[0]["envelope"];
+    };
+    const bundle = await verifyProofEnvelopeInRust({
+      envelope: bindBody.transparencyProof,
+      minInclusions: 2,
+      provisioned,
+      witness,
+    });
+    const leafKinds = bundle.inclusions.map((inc) => {
+      const parsed = JSON.parse(inc.canonicalLeafJson ?? "{}") as {
+        readonly leafKind?: string;
+      };
+      return parsed.leafKind;
+    });
+    expect(leafKinds).toContain("attachment_binding_event");
+    expect(leafKinds).toContain("document_content_key_bundle");
+  });
 });

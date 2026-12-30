@@ -215,7 +215,7 @@ impl WasmSyncRuntime {
         expired_at_ms: Option<u64>,
         pick: fn(&TapeRun) -> Option<u64>,
     ) -> Option<Box<TapeWorkflowOpState>> {
-        let op = self.driver.take_http_where(|op| {
+        let op = self.take_http_op_where(|op| {
             let PendingHttpOp::RemoteWorkflow(wf) = op.inner() else {
                 return false;
             };
@@ -252,11 +252,10 @@ impl WasmSyncRuntime {
             return delivered;
         }
         // Defense in depth: never leave a follow-up HTTP request queued after interruption.
-        self.driver
-            .take_http_where(|op| {
-                matches!(op.inner(), PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
-            })
-            .and_then(|op| cancel_workflow(host, op, CancelReason::Stopped, effects))
+        self.take_http_op_where(|op| {
+            matches!(op.inner(), PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
+        })
+        .and_then(|op| cancel_workflow(host, op, CancelReason::Stopped, effects))
     }
 
     pub(crate) fn expire_exclusive_tape<H: EngineHostCallbacks>(

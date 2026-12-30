@@ -21,7 +21,7 @@ import { createDatabaseWorkflowService } from "../databaseWorkflowService";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   resolveDocumentPullBatchWithIsolation,
-  resolveDocumentPurgeTransparencyProof,
+  resolveDocumentPurgeWithTransparencyProof,
 } from "../transparency/documentProofAttachment";
 import { resolveRuntimeActiveTransparencyLogId } from "../transparency/proofAttachment";
 
@@ -145,12 +145,11 @@ export async function getDocumentPurgeProof(
     runtime.db,
     workflowInput,
   );
-  const transparencyProof = await resolveDocumentPurgeTransparencyProof(
-    runtime,
-    response,
-    { knownCheckpoints },
-  );
+  const { policyEvidence, transparencyProof } =
+    await resolveDocumentPurgeWithTransparencyProof(runtime, response, {
+      knownCheckpoints,
+    });
   return transparencyProof === undefined
-    ? response
-    : { ...response, transparencyProof };
+    ? { ...response, policyEvidence }
+    : { ...response, policyEvidence, transparencyProof };
 }

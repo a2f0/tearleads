@@ -254,14 +254,17 @@ export async function bindBlobAttachment(
     sessionId: workflowInput.sessionId,
     userId: workflowInput.userId,
   };
+  const documentContentKeyEpoch =
+    result.createdDocumentContentKeyEpoch ??
+    workflowInput.request.documentSync?.contentKeyBundle?.contentKeyEpoch;
   return finalizeAttachmentMutation(runtime, {
     attachmentLeaf: result.attachmentTransparencyLeaf,
     containerRekeys: result.containerRekeys,
-    ...(result.createdDocumentContentKeyEpoch === undefined
+    ...(documentContentKeyEpoch === undefined
       ? {}
       : {
           createdDocumentDekRef: {
-            contentKeyEpoch: result.createdDocumentContentKeyEpoch,
+            contentKeyEpoch: documentContentKeyEpoch,
             documentId: result.response.documentId,
           },
         }),

@@ -17,7 +17,7 @@ import {
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
 import type { TransparencyDrainGuard } from "../../workflows/transparency/proofEnvelope";
 import type { ApiServiceRuntime } from "../runtime";
-import { resolveAttachmentListTransparencyProof } from "../transparency/attachmentProofAttachment";
+import { resolveAttachmentListWithTransparencyProof } from "../transparency/attachmentProofAttachment";
 import {
   resolveRuntimeActiveTransparencyLogId,
   TransparencyProofServiceError,
@@ -55,14 +55,15 @@ export async function listDocumentAttachments(
     runtime.db,
     workflowInput,
   );
-  const transparencyProof = await resolveAttachmentListTransparencyProof(
-    runtime,
-    { attachments: response.attachments, documentId: input.documentId },
-    { knownCheckpoints },
-  );
+  const { attachments, transparencyProof } =
+    await resolveAttachmentListWithTransparencyProof(
+      runtime,
+      { attachments: response.attachments, documentId: input.documentId },
+      { knownCheckpoints },
+    );
   return transparencyProof === undefined
-    ? response
-    : { ...response, transparencyProof };
+    ? { ...response, attachments: [...attachments] }
+    : { ...response, attachments: [...attachments], transparencyProof };
 }
 
 function mergeMapEntries<K, V>(target: Map<K, V>, source: ReadonlyMap<K, V>) {

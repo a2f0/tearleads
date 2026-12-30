@@ -21,9 +21,14 @@ import {
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import {
+  type ListedAttachmentForProof,
+  resolveAttachmentListWithTransparencyProof,
+} from "../../services/transparency/attachmentProofAttachment";
+import {
   resolveContainerManifestTransparencyProof,
-  resolveWriterProjectionBatchTransparencyProof,
+  resolveWriterProjectionBatchWithTransparencyProof,
 } from "../../services/transparency/objectProofAttachment";
+import { computeAttachmentSlotIdHash } from "../../workflows/transparency/activeLog";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import { enqueuePendingTransparencyLeaves } from "../../workflows/transparency/pendingQueue";
 import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
@@ -238,9 +243,10 @@ describe("Gate 3 Slice 6a overflow leaf-budget priority", () => {
     expect(containerHashes.has(expectedDekHash)).toBe(true);
     expect(containerHashes.has(expectedRootManifestHash)).toBe(true);
 
-    // 2. resolveWriterProjectionBatchTransparencyProof retains purge + DEK +
-    //    primary manifest ahead of >1,024 historical organizationPayloads.
-    const batchEnv = await resolveWriterProjectionBatchTransparencyProof(
+    // 2. resolveWriterProjectionBatchWithTransparencyProof retains purge + DEK +
+    //    primary manifest ahead of >1,024 historical organizationPayloads and
+    //    attaches `previousStateHash` onto overflow policy entries.
+    const batchResult = await resolveWriterProjectionBatchWithTransparencyProof(
       runtime,
       {
         containerDeletions: [
@@ -283,7 +289,7 @@ describe("Gate 3 Slice 6a overflow leaf-budget priority", () => {
       },
     );
     const batchBundle = await verifyProofEnvelopeInRust({
-      envelope: batchEnv,
+      envelope: batchResult.transparencyProof,
       minInclusions: MAX_ENVELOPE_REQUIRED_LEAVES,
       provisioned,
       witness,
@@ -293,5 +299,142 @@ describe("Gate 3 Slice 6a overflow leaf-budget priority", () => {
     expect(batchHashes.has(expectedPurgeHash)).toBe(true);
     expect(batchHashes.has(expectedDekHash)).toBe(true);
     expect(batchHashes.has(expectedRootManifestHash)).toBe(true);
+    const enrichedOrgPayloads =
+      batchResult.policyEvidenceByOrganization[org.organizationId]
+        ?.organizationPayloads ?? [];
+    const lastOverflowRow = historicalPolicyRows.at(-1);
+    const lastEnriched = enrichedOrgPayloads.at(-1);
+    expect(lastEnriched?.previousStateHash).toBe(
+      lastOverflowRow?.prevStateHash,
+    );
+    expect(enrichedOrgPayloads[0]?.previousStateHash).toBeUndefined();
+
+    // 3. resolveAttachmentListWithTransparencyProof proves first 1,024 inline
+    //    and attaches `previousEventHash` onto >1,024 overflow attachments
+    //    (including replacement binds and post-detach re-binds).
+    const attDocId = crypto.randomUUID();
+    const attDocMh = root.bundle.manifestHash;
+    const totalAtts = MAX_ENVELOPE_REQUIRED_LEAVES + 2;
+    const attLeaves = [];
+    const listedAttachments: ListedAttachmentForProof[] = [];
+    for (let i = 0; i < totalAtts; i += 1) {
+      const slotId = `ovf-slot-${i}`;
+      const slotIdHash = computeAttachmentSlotIdHash(
+        org.organizationId,
+        attDocId,
+        slotId,
+      );
+      const bindingId = crypto.randomUUID();
+      const blobId = crypto.randomUUID();
+      const isReplacement = i === MAX_ENVELOPE_REQUIRED_LEAVES;
+      const isPostDetachRebind = i === MAX_ENVELOPE_REQUIRED_LEAVES + 1;
+      const priorBindId = isReplacement ? crypto.randomUUID() : null;
+      let prevEventHash: string | null = null;
+      if (isReplacement || isPostDetachRebind) {
+        const priorBindEv = digestTag(`ovf-att-prior-bind-${attDocId}-${i}`);
+        const priorBindingUuid = priorBindId ?? crypto.randomUUID();
+        const priorBlobId = crypto.randomUUID();
+        attLeaves.push({
+          bindingId: priorBindingUuid,
+          blobId: priorBlobId,
+          documentId: attDocId,
+          documentManifestHash: attDocMh,
+          eventHash: priorBindEv,
+          eventType: "attachment.bind" as const,
+          leafKind: "attachment_binding_event" as const,
+          organizationId: org.organizationId,
+          prevHash: null,
+          previousBindingId: null,
+          slotIdHash,
+        });
+        if (isPostDetachRebind) {
+          const detachEv = digestTag(`ovf-att-detach-${attDocId}-${i}`);
+          attLeaves.push({
+            bindingId: priorBindingUuid,
+            blobId: priorBlobId,
+            documentId: attDocId,
+            documentManifestHash: attDocMh,
+            eventHash: detachEv,
+            eventType: "attachment.detach" as const,
+            leafKind: "attachment_binding_event" as const,
+            organizationId: org.organizationId,
+            prevHash: priorBindEv,
+            previousBindingId: null,
+            slotIdHash,
+          });
+          prevEventHash = detachEv;
+        } else {
+          prevEventHash = priorBindEv;
+        }
+      }
+      const eventHash = digestTag(`ovf-att-ev-${attDocId}-${i}`);
+      attLeaves.push({
+        bindingId,
+        blobId,
+        documentId: attDocId,
+        documentManifestHash: attDocMh,
+        eventHash,
+        eventType: "attachment.bind" as const,
+        leafKind: "attachment_binding_event" as const,
+        organizationId: org.organizationId,
+        prevHash: prevEventHash,
+        previousBindingId: priorBindId,
+        slotIdHash,
+      });
+      listedAttachments.push({
+        bindingEvent: { body: {}, event: {}, eventHash },
+        bindingId,
+        blobId,
+        blobKekTargets: {
+          activeBindingIds: [bindingId],
+          blobAccessManifestHash: digestTag(`bam-${i}`),
+          blobId,
+          blobKeyTargetHash: digestTag(`bkt-${i}`),
+          documentManifestHashes: [attDocMh],
+          linkedContainerKeyEpochIds: [],
+          linkedContainerManifestHashes: [],
+          organizationId: org.organizationId,
+          targets: [],
+        },
+        documentManifestHash: attDocMh,
+        previousBindingId: priorBindId,
+        slotId,
+      });
+    }
+    await enqueuePendingTransparencyLeaves(db, {
+      leaves: attLeaves,
+      logId: provisioned.logId,
+    });
+    const attResult = await resolveAttachmentListWithTransparencyProof(
+      runtime,
+      { attachments: listedAttachments, documentId: attDocId },
+    );
+    expect(attResult.transparencyProof?.logs[0]?.inclusions).toHaveLength(
+      MAX_ENVELOPE_REQUIRED_LEAVES,
+    );
+    expect(attResult.attachments).toHaveLength(totalAtts);
+    expect(
+      Reflect.get(attResult.attachments[0] ?? {}, "previousEventHash"),
+    ).toBeUndefined();
+    expect(
+      Reflect.get(
+        attResult.attachments[MAX_ENVELOPE_REQUIRED_LEAVES] ?? {},
+        "previousEventHash",
+      ),
+    ).toBe(
+      digestTag(
+        `ovf-att-prior-bind-${attDocId}-${MAX_ENVELOPE_REQUIRED_LEAVES}`,
+      ),
+    );
+    expect(
+      Reflect.get(
+        attResult.attachments[MAX_ENVELOPE_REQUIRED_LEAVES + 1] ?? {},
+        "previousEventHash",
+      ),
+    ).toBe(
+      digestTag(
+        `ovf-att-detach-${attDocId}-${MAX_ENVELOPE_REQUIRED_LEAVES + 1}`,
+      ),
+    );
   });
 });

@@ -17,7 +17,7 @@ import {
   resolveCommittedLeafHashesOrThrow,
   uniqueOrderedStrings,
 } from "./objectLeafLoaders";
-import { resolveWriterProjectionBatchTransparencyProof } from "./objectProofAttachment";
+import { resolveWriterProjectionBatchWithTransparencyProof } from "./objectProofAttachment";
 import {
   loadAccessManifestLeavesByHash,
   loadPrincipalPolicyLeaves,
@@ -417,8 +417,8 @@ export async function resolveBatchProjectionWithIsolation<
     });
     const proofInputs = input.extractProofInputs(wire);
     try {
-      const transparencyProof =
-        await resolveWriterProjectionBatchTransparencyProof(
+      const { policyEvidenceByOrganization, transparencyProof } =
+        await resolveWriterProjectionBatchWithTransparencyProof(
           input.runtime,
           {
             ...proofInputs,
@@ -431,8 +431,8 @@ export async function resolveBatchProjectionWithIsolation<
           { knownCheckpoints: input.knownCheckpoints },
         );
       return transparencyProof === undefined
-        ? wire
-        : { ...wire, transparencyProof };
+        ? { ...wire, policyEvidenceByOrganization }
+        : { ...wire, policyEvidenceByOrganization, transparencyProof };
     } catch (error) {
       if (
         attempt > 0 ||

@@ -229,6 +229,16 @@ pub(super) fn push_principal_policy_leaf(
     head_or_state: &Value,
     leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
+    push_principal_policy_leaf_with_prev(out, org_id, head_or_state, None, leaf_index)
+}
+
+pub(super) fn push_principal_policy_leaf_with_prev(
+    out: &mut ExtractedObligation,
+    org_id: &str,
+    head_or_state: &Value,
+    explicit_prev: Option<&str>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
+) -> Result<(), SyncError> {
     let principal_type = match req_str(head_or_state, "principalType")? {
         "organization" => ManagedPrincipalKind::Organization,
         "group" => ManagedPrincipalKind::Group,
@@ -241,7 +251,7 @@ pub(super) fn push_principal_policy_leaf(
     let key_fingerprint = req_str(head_or_state, "keyFingerprint")?.to_owned();
     let prev_hash = resolve_prev_hash(
         TransparencyLeafKind::PrincipalPolicyHead,
-        opt_str(head_or_state, "prevStateHash"),
+        explicit_prev.or_else(|| opt_str(head_or_state, "prevStateHash")),
         policy_version == 1,
         &state_hash,
         leaf_index,
@@ -268,15 +278,28 @@ pub(super) fn push_policy_evidence_leaves(
     include_groups: bool,
     leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
-    if let Some(org_head) = evidence.get("organization").and_then(|o| o.get("head"))
+    if let Some(org_src) = evidence.get("organization").filter(|v| v.is_object())
+        && let Some(org_head) = org_src.get("head")
         && !org_head.is_null()
     {
-        push_principal_policy_leaf(out, org_id, org_head, leaf_index)?;
+        push_principal_policy_leaf_with_prev(
+            out,
+            org_id,
+            org_head,
+            opt_str(org_src, "previousStateHash"),
+            leaf_index,
+        )?;
     }
     if include_groups && let Some(groups) = evidence.get("groups").and_then(Value::as_array) {
         for group in groups {
             if let Some(head) = group.get("head") {
-                push_principal_policy_leaf(out, org_id, head, leaf_index)?;
+                push_principal_policy_leaf_with_prev(
+                    out,
+                    org_id,
+                    head,
+                    opt_str(group, "previousStateHash"),
+                    leaf_index,
+                )?;
             }
         }
     }
@@ -286,7 +309,13 @@ pub(super) fn push_policy_evidence_leaves(
     {
         for payload in payloads {
             if let Some(reference) = payload.get("reference") {
-                push_principal_policy_leaf(out, org_id, reference, leaf_index)?;
+                push_principal_policy_leaf_with_prev(
+                    out,
+                    org_id,
+                    reference,
+                    opt_str(payload, "previousStateHash"),
+                    leaf_index,
+                )?;
             }
         }
     }

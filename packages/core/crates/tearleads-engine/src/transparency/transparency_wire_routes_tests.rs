@@ -15,9 +15,11 @@ use tearleads_core::keying::document::document_content_key_bundle_hash;
 use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode, read_artifact};
 use tearleads_core::transparency::{
-    AccessManifestHeadLeaf, DocumentContentKeyBundleLeaf, MAX_ENVELOPE_INCLUSIONS,
-    PrincipalPolicyHeadLeaf, PurgeProofLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
+    AccessManifestHeadLeaf, AttachmentBindingEventLeaf, DocumentContentKeyBundleLeaf,
+    MAX_ENVELOPE_INCLUSIONS, PrincipalPolicyHeadLeaf, PurgeProofLeaf,
+    TransparencyAttachmentEventType, TransparencyLeaf, TransparencyManifestObjectKind,
     TransparencyProofEnvelope, TransparencyTrustManifest, UserDeviceStateHeadLeaf,
+    compute_attachment_slot_id_hash,
 };
 
 use super::transparency_enforce_tests::{
@@ -546,13 +548,53 @@ fn policy_commit_enforces_container_mutation_manifest_head_fail_closed() {
     ));
 }
 
+fn drive_overflow_inclusions(
+    fx: &EngineLogFixture,
+    manifest: &Arc<TransparencyTrustManifest>,
+    method: HttpMethod,
+    path: &str,
+    resp: &Value,
+    overflow_indices: std::ops::Range<usize>,
+) -> usize {
+    let total = fx.tree_size();
+    let proofs: Vec<_> = overflow_indices
+        .map(|i| fx.inclusion_proof_hex(total, i))
+        .collect();
+    let mut db = open_db();
+    let mut req = HttpRequest {
+        method,
+        url: format!("{API_ORIGIN}{path}"),
+        headers: Vec::new(),
+        body: Vec::new(),
+    };
+    let flight = prepare_transparency_request_dyn(&mut db, manifest, &mut req, path, None)
+        .unwrap()
+        .unwrap();
+    let mut step =
+        start_transparency_response_verify_dyn(&mut db, Arc::clone(manifest), flight, resp, meta())
+            .unwrap();
+    let mut fetched = 0_usize;
+    while let WireVerifyStep::NeedFollowup { request, machine } = step {
+        let (lh, li, audit) = proofs
+            .iter()
+            .find(|(lh, _, _)| request.url.contains(lh))
+            .expect("expected overflow inclusion query");
+        fetched += 1;
+        let body = json!({
+            "logId": GLOBAL_LOG, "treeSize": total, "leafHash": lh,
+            "leafIndex": li, "auditPath": audit,
+        });
+        step = machine.advance(&mut db, &json_resp(200, &body)).unwrap();
+    }
+    assert!(matches!(step, WireVerifyStep::Complete { .. }));
+    fetched
+}
+
 #[test]
 fn container_mutation_overflow_1025_manifests_verifies_via_inclusion_followup() {
     let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x41; 32], "wit-1", [0x42; 32]);
     let manifest = Arc::new(make_manifest(&fx, None));
-    let total = MAX_ENVELOPE_INCLUSIONS + 1;
-    let primary_prev = h("primary-ep1");
-    let primary_mh = h("primary-ep2");
+    let (primary_prev, primary_mh) = (h("primary-ep1"), h("primary-ep2"));
     let _ = fx.append(&make_manifest_leaf(
         TransparencyManifestObjectKind::Container,
         "ctr-primary",
@@ -563,9 +605,11 @@ fn container_mutation_overflow_1025_manifests_verifies_via_inclusion_followup() 
     ));
     let mut rekeys = Vec::with_capacity(MAX_ENVELOPE_INCLUSIONS);
     for i in 0..MAX_ENVELOPE_INCLUSIONS {
-        let cid = format!("ctr-desc-{i}");
-        let prev = h(&format!("desc-prev-{i}"));
-        let mh = h(&format!("desc-mh-{i}"));
+        let (cid, prev, mh) = (
+            format!("ctr-desc-{i}"),
+            h(&format!("desc-prev-{i}")),
+            h(&format!("desc-mh-{i}")),
+        );
         let _ = fx.append(&make_manifest_leaf(
             TransparencyManifestObjectKind::Container,
             &cid,
@@ -588,42 +632,154 @@ fn container_mutation_overflow_1025_manifests_verifies_via_inclusion_followup() 
         "containerRekeys": rekeys,
         "transparencyProof": proof_json(&fx, &inline),
     });
-
-    let mut db = open_db();
-    let mut req = HttpRequest {
-        method: HttpMethod::Post,
-        url: format!("{API_ORIGIN}/containers/ctr-primary/rekey"),
-        headers: Vec::new(),
-        body: Vec::new(),
-    };
-    let flight = prepare_transparency_request_dyn(
-        &mut db,
+    let fetched = drive_overflow_inclusions(
+        &fx,
         &manifest,
-        &mut req,
+        HttpMethod::Post,
         "/containers/ctr-primary/rekey",
-        None,
-    )
-    .unwrap()
-    .unwrap();
-    let mut step = start_transparency_response_verify_dyn(
-        &mut db,
-        Arc::clone(&manifest),
-        flight,
         &resp,
-        meta(),
-    )
-    .unwrap();
-    let mut fetched = 0_usize;
-    while let WireVerifyStep::NeedFollowup { request, machine } = step {
-        let (lh, li, path) = fx.inclusion_proof_hex(total, MAX_ENVELOPE_INCLUSIONS);
-        assert!(request.url.contains(&lh));
-        fetched += 1;
-        let body = json!({
-            "logId": GLOBAL_LOG, "treeSize": total, "leafHash": lh,
-            "leafIndex": li, "auditPath": path,
-        });
-        step = machine.advance(&mut db, &json_resp(200, &body)).unwrap();
-    }
+        MAX_ENVELOPE_INCLUSIONS..(MAX_ENVELOPE_INCLUSIONS + 1),
+    );
     assert_eq!(fetched, 1);
-    assert!(matches!(step, WireVerifyStep::Complete { .. }));
+}
+
+#[test]
+fn attachment_list_overflow_verifies_replacement_and_post_detach_rebind_via_followup() {
+    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x45; 32], "wit-1", [0x46; 32]);
+    let manifest = Arc::new(make_manifest(&fx, None));
+    let doc_mh = h("att-doc-mh");
+    let mut items = Vec::with_capacity(MAX_ENVELOPE_INCLUSIONS + 2);
+    let mut push_item =
+        |idx: usize, prev_bind: Option<&str>, prev_ev: Option<String>, emit_prev: bool| {
+            let (slot, blob, bind, ev_hash) = (
+                format!("slot-{idx}"),
+                format!("blob-{idx}"),
+                format!("bind-{idx}"),
+                h(&format!("ev-{idx}")),
+            );
+            let _ = fx.append(&TransparencyLeaf::AttachmentBindingEvent(
+                AttachmentBindingEventLeaf {
+                    organization_id: "org-1".to_owned(),
+                    document_id: "doc-1".to_owned(),
+                    slot_id_hash: compute_attachment_slot_id_hash("org-1", "doc-1", &slot).unwrap(),
+                    blob_id: blob.clone(),
+                    binding_id: bind.clone(),
+                    previous_binding_id: prev_bind.map(str::to_owned),
+                    event_type: TransparencyAttachmentEventType::Bind,
+                    prev_hash: prev_ev.clone(),
+                    event_hash: ev_hash.clone(),
+                    document_manifest_hash: doc_mh.clone(),
+                },
+            ));
+            let mut obj = json!({
+                "slotId": slot, "blobId": blob, "bindingId": bind,
+                "previousBindingId": prev_bind, "documentManifestHash": doc_mh,
+                "blobKekTargets": { "organizationId": "org-1" },
+                "bindingEvent": { "eventHash": ev_hash },
+            });
+            if emit_prev {
+                obj["previousEventHash"] = prev_ev.map_or(Value::Null, Value::String);
+            }
+            items.push(obj);
+        };
+    for i in 0..MAX_ENVELOPE_INCLUSIONS {
+        push_item(i, None, None, false);
+    }
+    push_item(
+        MAX_ENVELOPE_INCLUSIONS,
+        Some("bind-old"),
+        Some(h("ev-old")),
+        true,
+    );
+    push_item(
+        MAX_ENVELOPE_INCLUSIONS + 1,
+        None,
+        Some(h("ev-detach")),
+        true,
+    );
+
+    let inline: Vec<usize> = (0..MAX_ENVELOPE_INCLUSIONS).collect();
+    let resp = json!({ "attachments": items, "transparencyProof": proof_json(&fx, &inline) });
+    let path = "/documents/doc-1/attachments";
+    let fetched = drive_overflow_inclusions(
+        &fx,
+        &manifest,
+        HttpMethod::Get,
+        path,
+        &resp,
+        MAX_ENVELOPE_INCLUSIONS..(MAX_ENVELOPE_INCLUSIONS + 2),
+    );
+    assert_eq!(fetched, 2);
+
+    let mut missing_hint = resp;
+    missing_hint["attachments"][MAX_ENVELOPE_INCLUSIONS + 1]
+        .as_object_mut()
+        .unwrap()
+        .remove("previousEventHash");
+    assert!(matches!(
+        verify_single_response(&manifest, HttpMethod::Get, path, None, &missing_hint).unwrap_err(),
+        SyncError::TransparencyProofRefused(_)
+    ));
+}
+
+#[test]
+fn policy_evidence_v2_overflow_verifies_via_inclusion_followup_and_refuses_missing_hint() {
+    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x47; 32], "wit-1", [0x48; 32]);
+    let manifest = Arc::new(make_manifest(&fx, None));
+    let mut payloads = Vec::with_capacity(MAX_ENVELOPE_INCLUSIONS + 1);
+    let mut prev = h("org-v1");
+    for i in 0..=MAX_ENVELOPE_INCLUSIONS {
+        let version = u64::try_from(i + 2).unwrap();
+        let sh = h(&format!("org-v{version}"));
+        let _ = fx.append(&make_policy_leaf(
+            "org-1",
+            ManagedPrincipalKind::Organization,
+            "org-1",
+            version,
+            Some(prev.clone()),
+            &sh,
+        ));
+        let mut entry = json!({
+            "reference": {
+                "principalType": "organization", "principalId": "org-1",
+                "version": version, "stateHash": sh, "keyEpoch": 1, "keyFingerprint": h("pk-fp"),
+            },
+            "payload": Value::Null,
+        });
+        if i == MAX_ENVELOPE_INCLUSIONS {
+            entry["previousStateHash"] = json!(prev);
+        }
+        payloads.push(entry);
+        prev = sh;
+    }
+    let inline: Vec<usize> = (0..MAX_ENVELOPE_INCLUSIONS).collect();
+    let resp = json!({
+        "bundles": {},
+        "policyEvidenceByOrganization": {
+            "org-1": { "organization": Value::Null, "groups": [], "organizationPayloads": payloads },
+        },
+        "results": [],
+        "transparencyProof": proof_json(&fx, &inline),
+    });
+    let path = "/containers/writer-projections/query";
+    let fetched = drive_overflow_inclusions(
+        &fx,
+        &manifest,
+        HttpMethod::Post,
+        path,
+        &resp,
+        MAX_ENVELOPE_INCLUSIONS..(MAX_ENVELOPE_INCLUSIONS + 1),
+    );
+    assert_eq!(fetched, 1);
+
+    let mut missing_hint = resp;
+    missing_hint["policyEvidenceByOrganization"]["org-1"]["organizationPayloads"]
+        [MAX_ENVELOPE_INCLUSIONS]
+        .as_object_mut()
+        .unwrap()
+        .remove("previousStateHash");
+    assert!(matches!(
+        verify_single_response(&manifest, HttpMethod::Post, path, None, &missing_hint).unwrap_err(),
+        SyncError::TransparencyProofRefused(_)
+    ));
 }

@@ -262,6 +262,8 @@ pub(super) fn extract_attachment_bind(
             event_type: TransparencyAttachmentEventType::Bind,
             event_hash: req_str(resp_body, "eventHash")?,
             document_manifest_hash: req_str(resp_body, "documentManifestHash")?,
+            prev_hint: AttachmentPrevHint::Absent,
+            allow_inline_initial_bind_default: true,
         },
         leaf_index,
     )?;
@@ -303,6 +305,8 @@ pub(super) fn extract_attachment_detach(
             event_type: TransparencyAttachmentEventType::Detach,
             event_hash: &event_hash,
             document_manifest_hash: doc_manifest_hash,
+            prev_hint: AttachmentPrevHint::Absent,
+            allow_inline_initial_bind_default: false,
         },
         leaf_index,
     )?;
@@ -328,6 +332,16 @@ pub(super) fn extract_attachment_list(
             .get("bindingEvent")
             .and_then(|e| opt_str(e, "eventHash"))
             .ok_or_else(|| shape_refusal("attachment list item missing bindingEvent.eventHash"))?;
+        let prev_hint = match item.get("previousEventHash") {
+            Some(Value::Null) => AttachmentPrevHint::GenesisNull,
+            Some(Value::String(s)) if !s.is_empty() => AttachmentPrevHint::Hash(s.as_str()),
+            Some(_) => {
+                return Err(shape_refusal(
+                    "attachment list item has invalid previousEventHash",
+                ));
+            }
+            None => AttachmentPrevHint::Absent,
+        };
         push_attachment_leaf(
             out,
             &AttachmentLeafInput {
@@ -340,11 +354,19 @@ pub(super) fn extract_attachment_list(
                 event_type: TransparencyAttachmentEventType::Bind,
                 event_hash,
                 document_manifest_hash: req_str(item, "documentManifestHash")?,
+                prev_hint,
+                allow_inline_initial_bind_default: false,
             },
             leaf_index,
         )?;
     }
     Ok(())
+}
+
+enum AttachmentPrevHint<'a> {
+    Absent,
+    GenesisNull,
+    Hash(&'a str),
 }
 
 struct AttachmentLeafInput<'a> {
@@ -357,6 +379,8 @@ struct AttachmentLeafInput<'a> {
     event_type: TransparencyAttachmentEventType,
     event_hash: &'a str,
     document_manifest_hash: &'a str,
+    prev_hint: AttachmentPrevHint<'a>,
+    allow_inline_initial_bind_default: bool,
 }
 
 fn push_attachment_leaf(
@@ -379,17 +403,23 @@ fn push_attachment_leaf(
         input.event_hash,
     ) {
         Some(prev) => prev.map(str::to_owned),
-        None if input.previous_binding_id.is_none()
-            && input.event_type == TransparencyAttachmentEventType::Bind =>
-        {
-            None
-        }
-        None => {
-            return Err(proof_refusal(KeyingRefusal::verification(
-                KeyingVerificationCode::MissingDependency,
-                "transparencyProof missing verified canonicalLeafJson for attachment event",
-            )));
-        }
+        None => match input.prev_hint {
+            AttachmentPrevHint::Hash(h) => Some(h.to_owned()),
+            AttachmentPrevHint::GenesisNull => None,
+            AttachmentPrevHint::Absent
+                if input.allow_inline_initial_bind_default
+                    && input.previous_binding_id.is_none()
+                    && input.event_type == TransparencyAttachmentEventType::Bind =>
+            {
+                None
+            }
+            AttachmentPrevHint::Absent => {
+                return Err(proof_refusal(KeyingRefusal::verification(
+                    KeyingVerificationCode::MissingDependency,
+                    "transparencyProof missing verified canonicalLeafJson or previousEventHash for attachment event",
+                )));
+            }
+        },
     };
     let _ = out.push_leaf(TransparencyLeaf::AttachmentBindingEvent(
         AttachmentBindingEventLeaf {

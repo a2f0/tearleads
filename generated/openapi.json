@@ -511,6 +511,20 @@
             ],
             "description": "Binding this one replaced, or null."
           },
+          "previousEventHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Predecessor slot event hash committed as `prevHash` on the binding's transparency leaf (null on initial bind), attached on >1,024-leaf overflow items so clients can verify inclusion via `/proofs/inclusion`."
+          },
           "slotId": {
             "type": "string"
           },
@@ -11236,6 +11250,20 @@
             "minLength": 1,
             "type": "string",
             "description": "Opaque read grant bound to the caller, an object they can read, and this head; it is not verification evidence."
+          },
+          "previousStateHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional predecessor policy state hash (`prevStateHash`) attached on >1,024-leaf overflow heads so clients can verify inclusion via `/proofs/inclusion`."
           }
         },
         "required": [
@@ -11797,6 +11825,19 @@
                 },
                 "payload": {
                   "$ref": "#/components/schemas/PrincipalStatePayloadResponse"
+                },
+                "previousStateHash": {
+                  "anyOf": [
+                    {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "pattern": "^[0-9a-f]+$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -11846,6 +11887,19 @@
                   "anyOf": [
                     {
                       "$ref": "#/components/schemas/PrincipalStatePayloadResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "previousStateHash": {
+                  "anyOf": [
+                    {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "pattern": "^[0-9a-f]+$",
+                      "type": "string"
                     },
                     {
                       "type": "null"
@@ -12748,6 +12802,20 @@
               }
             ],
             "description": "Binding this one replaced, or null."
+          },
+          "previousEventHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Predecessor slot event hash committed as `prevHash` on the binding's transparency leaf (null on initial bind), attached on >1,024-leaf overflow items so clients can verify inclusion via `/proofs/inclusion`."
           },
           "slotId": {
             "type": "string"

@@ -89,6 +89,17 @@ pub(crate) fn cancel_workflow<H: EngineHostCallbacks>(
 }
 
 impl WasmSyncRuntime {
+    /// Removes the first matching in-flight HTTP operation and evicts any
+    /// captured `transparency_in_flight` request state bound to it.
+    pub(crate) fn take_http_op_where(
+        &mut self,
+        pred: impl FnMut(&PendingHttpOp) -> bool,
+    ) -> Option<PendingHttpOp> {
+        let op = self.driver.take_http_where(pred)?;
+        let _ = self.transparency_in_flight.remove(&op.request_id());
+        Some(op)
+    }
+
     /// Stops an operation that wants another request while the session waits for
     /// its renewal, since the server would refuse it. `first_id` is the first
     /// request ID this turn could have handed out.
@@ -103,6 +114,7 @@ impl WasmSyncRuntime {
             first_id,
             effects,
         )?;
+        let _ = self.transparency_in_flight.remove(&op.request_id());
         if !self.claim_cancelled_policy_history_slot(&op, Some(effects)) {
             return None;
         }

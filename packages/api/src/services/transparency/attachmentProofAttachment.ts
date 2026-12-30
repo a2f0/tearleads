@@ -363,18 +363,57 @@ export async function resolveAttachmentMutationTransparencyProof(
  * `documentManifestHash` `access_manifest_head` leaves up to
  * `MAX_ENVELOPE_REQUIRED_LEAVES` (1,024).
  */
-export async function resolveAttachmentListTransparencyProof(
+async function enrichOverflowAttachmentsWithPrevEventHash<
+  T extends ListedAttachmentForProof,
+>(
+  runtime: ApiServiceRuntime,
+  activeLogId: string,
+  documentId: string,
+  overflowSlice: readonly T[],
+  drainGuard: TransparencyDrainGuard,
+): Promise<T[]> {
+  const expectedByKey = new Map<string, ExpectedAttachmentBindLeaf>();
+  for (const attachment of overflowSlice) {
+    const expected = buildExpectedAttachmentBindLeaf(documentId, attachment);
+    const key = expectedAttachmentKey(expected.objectKey, expected.eventHash);
+    if (!expectedByKey.has(key)) expectedByKey.set(key, expected);
+  }
+  const matched = await loadMatchedAttachmentBindLeaves(
+    runtime,
+    activeLogId,
+    [...expectedByKey.values()],
+    false,
+    drainGuard,
+  );
+  return overflowSlice.map((attachment) => {
+    const expected = buildExpectedAttachmentBindLeaf(documentId, attachment);
+    const leaf = matched.get(
+      expectedAttachmentKey(expected.objectKey, expected.eventHash),
+    );
+    return leaf?.leafKind === "attachment_binding_event"
+      ? { ...attachment, previousEventHash: leaf.prevHash }
+      : attachment;
+  });
+}
+
+export async function resolveAttachmentListWithTransparencyProof<
+  T extends ListedAttachmentForProof,
+>(
   runtime: ApiServiceRuntime,
   input: {
-    readonly attachments: readonly ListedAttachmentForProof[];
+    readonly attachments: readonly T[];
     readonly documentId: string;
   },
   options: TransparencyProofResolutionOptions = {},
-): Promise<TransparencyProofEnvelope | undefined> {
+): Promise<{
+  readonly attachments: readonly T[];
+  readonly transparencyProof?: TransparencyProofEnvelope | undefined;
+}> {
   const activeLogId = resolveRuntimeActiveTransparencyLogId(runtime);
   if (activeLogId === null || input.attachments.length === 0) {
-    return undefined;
+    return { attachments: input.attachments };
   }
+  const drainGuard: TransparencyDrainGuard = { drained: false };
   const budgetedAttachments = input.attachments.slice(
     0,
     MAX_ENVELOPE_REQUIRED_LEAVES,
@@ -402,6 +441,7 @@ export async function resolveAttachmentListTransparencyProof(
     activeLogId,
     expectedBindings,
     false,
+    drainGuard,
   );
   const bindingLeaves = expectedBindings.flatMap((item) => {
     const leaf = matched.get(
@@ -413,9 +453,23 @@ export async function resolveAttachmentListTransparencyProof(
     runtime.db,
     manifestHashes,
   );
-  return resolveServiceTransparencyProof(
+  const transparencyProof = await resolveServiceTransparencyProof(
     runtime,
     [...bindingLeaves, ...manifestLeaves],
     options,
   );
+  if (input.attachments.length <= MAX_ENVELOPE_REQUIRED_LEAVES) {
+    return { attachments: input.attachments, transparencyProof };
+  }
+  const enrichedOverflow = await enrichOverflowAttachmentsWithPrevEventHash(
+    runtime,
+    activeLogId,
+    input.documentId,
+    input.attachments.slice(MAX_ENVELOPE_REQUIRED_LEAVES),
+    drainGuard,
+  );
+  return {
+    attachments: [...budgetedAttachments, ...enrichedOverflow],
+    transparencyProof,
+  };
 }
