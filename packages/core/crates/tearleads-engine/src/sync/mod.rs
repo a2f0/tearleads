@@ -69,6 +69,7 @@ pub(crate) use self::trust::{held_people_fixtures, recite_test_fixtures, unread_
 #[cfg(test)]
 pub(crate) use self::crawl::refused_folder::explain_refused_folder;
 pub(crate) use self::deletions::purge_claim::fetch_and_commit_claim;
+pub(crate) use self::deletions::purge_types::FetchPurgeClaimContext;
 pub use self::runner::executor_authz::build_document_write_authorizations_for_updates;
 pub use self::runner::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
 pub use self::runner::executor_doc_pull::{

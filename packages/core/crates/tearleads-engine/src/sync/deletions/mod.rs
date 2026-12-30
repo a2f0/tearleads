@@ -13,6 +13,7 @@ pub mod purge_selection;
 pub(in crate::sync) mod purge_settle;
 pub(in crate::sync) mod purge_signers;
 pub(in crate::sync) mod purge_standing;
+pub(in crate::sync) mod purge_types;
 #[cfg(test)]
 pub(in crate::sync) mod purge_world;
 #[cfg(test)]

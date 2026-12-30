@@ -22,6 +22,9 @@ use tearleads_core::canonical::StringSet;
 use crate::sync::SyncError;
 use crate::sync::deletions::purge::CommittedDocumentPurge;
 pub(in crate::sync) use crate::sync::deletions::purge_settle::settle_document_reported_gone;
+pub(in crate::sync) use crate::sync::deletions::purge_types::{
+    PurgeFolderCheck, PurgeGoneDocument,
+};
 use crate::sync::documents::document_link_set_bundle::parse_doc_link_state;
 use crate::sync::mutations::{is_trash_container, is_trash_slot};
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
@@ -304,20 +307,17 @@ impl ExpectedPurgePlacement {
         Ok(id)
     }
 
-    /// Whether `folder` is still in the selection by its own signed path. This
+    /// Whether `check.folder_id` is still in the selection by its own signed path. This
     /// decides for what has no signed links: a document that was never sent. A
     /// selected folder that was never sent has no signed path and is in its place.
-    /// `was_sent` is `None` if this device has no row of the folder any more.
-    #[allow(clippy::too_many_arguments)]
+    /// `check.was_sent` is `None` if this device has no row of the folder any more.
     pub(in crate::sync) fn holds_folder<S, H, K>(
         &self,
         exec: &mut DefaultSyncLaneExecutor,
         storage: &mut S,
         client: &mut SyncHttpClient<'_, H, K>,
         held: &mut HeldProjectionCitations,
-        folder: &str,
-        was_sent: Option<bool>,
-        now_iso: &str,
+        check: PurgeFolderCheck<'_>,
     ) -> Result<bool, SyncError>
     where
         S: StoragePort + ?Sized,
@@ -325,14 +325,21 @@ impl ExpectedPurgePlacement {
         K: ClockPort + ?Sized,
     {
         match decide_folder_purge_hold(
-            was_sent,
-            self.root.as_ref().is_some_and(|(root, _)| root == folder),
+            check.was_sent,
+            self.root
+                .as_ref()
+                .is_some_and(|(root, _)| root == check.folder_id),
         ) {
             FolderPurgeHoldCheck::Refuse => Ok(false),
             FolderPurgeHoldCheck::AllowUnsentRoot => Ok(true),
             FolderPurgeHoldCheck::VerifySignedProjection => {
                 let current = fetch_and_verify_container_projection(
-                    exec, storage, client, held, folder, now_iso,
+                    exec,
+                    storage,
+                    client,
+                    held,
+                    check.folder_id,
+                    check.now_iso,
                 )?;
                 Ok(self.holds_projection(&current))
             }
@@ -377,7 +384,17 @@ impl ExpectedPurgePlacement {
                 let Some(root) = root_id else {
                     return Ok(false);
                 };
-                self.holds_folder(exec, storage, client, held, root, root_was_sent, now_iso)
+                self.holds_folder(
+                    exec,
+                    storage,
+                    client,
+                    held,
+                    PurgeFolderCheck {
+                        folder_id: root,
+                        was_sent: root_was_sent,
+                        now_iso,
+                    },
+                )
             }
         }
     }
