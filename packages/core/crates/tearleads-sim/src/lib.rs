@@ -92,6 +92,7 @@ pub mod server_org_read_model;
 pub mod server_projections;
 pub mod server_types;
 pub mod server_ws;
+pub mod transparency;
 
 mod server_access;
 mod server_discovery;
@@ -124,3 +125,7 @@ pub use server_http::{SIM_API_ORIGIN, SIM_R2_ORIGIN, SimHttpPort};
 pub use server_types::{FaultSchedule, SimAuditLog, SimServer};
 pub use server_verify::parse_wal_lsn;
 pub use server_ws::SimWebSocketPort;
+pub use transparency::{
+    SIM_TRANSPARENCY_LOG_ID, SimTransparencyAudit, SimTransparencyConfig, SimTransparencyLog,
+    TransparencyFault, TransparencyFaultRule,
+};
