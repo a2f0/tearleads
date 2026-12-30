@@ -332,6 +332,7 @@ private struct ColdStartBackgroundSyncRequest: Encodable {
     let authToken: String
     let issuedAtMs: UInt64
     let credentialsProtoBase64: String
+    let transparencyTrustManifestJson: String?
     let budgetMs: UInt64
     let initialCrawl: Bool
     let waitForRealtimeAck: Bool
@@ -351,6 +352,7 @@ func encodeBackgroundSyncColdStartRequest(
         authToken: profile.authToken,
         issuedAtMs: profile.issuedAtMs,
         credentialsProtoBase64: profile.credentialsProtoBase64,
+        transparencyTrustManifestJson: profile.transparencyTrustManifestJson,
         budgetMs: budgetMs,
         initialCrawl: taskKind.shouldCrawl,
         waitForRealtimeAck: false

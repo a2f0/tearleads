@@ -32,6 +32,9 @@ for (const tier of ["staging", "production"]) {
       call.startsWith("docker build"),
     );
     expect(result.calls[dockerBuild]).toContain("--platform linux/amd64");
+    expect(result.calls[dockerBuild]).toContain(
+      "--build-arg BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON",
+    );
     expect(result.calls.indexOf("workspace")).toBeGreaterThanOrEqual(0);
     expect(result.calls.indexOf("workspace")).toBeLessThan(dockerBuild);
     expect(result.context).toContain(

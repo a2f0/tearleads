@@ -26,12 +26,14 @@ import type {
 } from "./engineClientTypes";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 import {
+  applyHostTransparencyTrustManifest,
   createNativeSyncState,
   createOptionalTransportSyncRunner,
   type EngineInvalidationBatcher,
   extractCommandSyncStatus,
   type NativeSyncPushEvent,
   type NativeSyncTransportSource,
+  normalizeHostTransparencyTrustManifest,
 } from "./engineTransportSyncHelpers";
 
 /**
@@ -76,6 +78,11 @@ export interface CreateRemoteEngineTransportOptions {
   readonly allowLocalSeeding?: boolean | undefined;
   /** Optional host positive visibility marker config enabling `LoroWindowPolicy::CountVisibleDeaths`. */
   readonly loroLifetime?: RemoteEngineLoroLifetimeOptions | undefined;
+  /**
+   * Optional host-pinned Gate 3 transparency trust manifest JSON applied to
+   * every `syncStart` dispatched through this transport.
+   */
+  readonly transparencyTrustManifestJson?: string | undefined;
 }
 
 const DEFAULT_CLOSE_TIMEOUT_MS = 5000;
@@ -264,11 +271,25 @@ function createSerializedCommandRunner(
   };
 }
 
+function validateRemoteTransportOptions(
+  options: CreateRemoteEngineTransportOptions,
+): string | undefined {
+  if (options.syncNetwork && options.nativeSyncTransport) {
+    throw new Error(
+      "createRemoteEngineTransport cannot configure both syncNetwork and nativeSyncTransport.",
+    );
+  }
+  return normalizeHostTransparencyTrustManifest(
+    options.transparencyTrustManifestJson,
+  );
+}
+
 function createRemoteCommandExecutor(input: {
   readonly allowLocalSeeding: boolean | undefined;
   readonly batcher: EngineInvalidationBatcher;
   readonly engine: AsyncEngineHost;
   readonly hooks: NativeSyncDispatchHooks | undefined;
+  readonly hostManifest: string | undefined;
   readonly isClosed: () => boolean;
   readonly loroLifetime: ReturnType<typeof createRemoteLoroHostLifetimeTracker>;
   readonly pushHub: CoLocatedRustPushEventHub;
@@ -278,7 +299,11 @@ function createRemoteCommandExecutor(input: {
   return (command) =>
     input.runSerialized(() => {
       assertLocalSeedingAllowed(command.method, input.allowLocalSeeding);
-      return runWithLoroLifetime(input.loroLifetime, command, (enriched) =>
+      const pinned = applyHostTransparencyTrustManifest(
+        command,
+        input.hostManifest,
+      );
+      return runWithLoroLifetime(input.loroLifetime, pinned, (enriched) =>
         executeRemoteCommand(
           input.engine,
           enriched,
@@ -302,11 +327,7 @@ export function createRemoteEngineTransport(
   channel: RemoteEngineChannel,
   options: CreateRemoteEngineTransportOptions = {},
 ): EngineTransport {
-  if (options.syncNetwork && options.nativeSyncTransport) {
-    throw new Error(
-      "createRemoteEngineTransport cannot configure both syncNetwork and nativeSyncTransport.",
-    );
-  }
+  const hostManifest = validateRemoteTransportOptions(options);
   const pushHub = new CoLocatedRustPushEventHub({});
   const batcher: EngineInvalidationBatcher = { pendingSlices: null };
   const closeTimeoutMs = resolveCloseTimeoutMs(options.closeTimeoutMs);
@@ -369,6 +390,7 @@ export function createRemoteEngineTransport(
       batcher,
       engine,
       hooks: nativeSync.hooks,
+      hostManifest,
       isClosed,
       loroLifetime,
       pushHub,

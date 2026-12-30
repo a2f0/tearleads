@@ -340,3 +340,21 @@ test("useEngineLiveSync gives a removed device no signer, even with the root key
   ]);
   view.unmount();
 });
+
+test("useEngineLiveSync forwards transparencyTrustManifestJson into syncStart config", async () => {
+  const manifest = '{"version":1,"tier":"staging"}';
+  const { baseInput, dispatched } = makeLiveSyncFixture({});
+  const view = render(
+    <LiveSyncHarness
+      input={{ ...baseInput, transparencyTrustManifestJson: manifest }}
+    />,
+  );
+  await waitFor(() => {
+    expect(dispatched[0]?.method).toBe("syncStart");
+  });
+  const startCmd = dispatched[0];
+  if (startCmd?.method === "syncStart") {
+    expect(startCmd.config.transparencyTrustManifestJson).toBe(manifest);
+  }
+  view.unmount();
+});

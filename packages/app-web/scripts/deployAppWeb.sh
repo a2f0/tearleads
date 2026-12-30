@@ -71,8 +71,10 @@ build_app_web() {
   fi
 
   echo "Building $label..."
+  bun --no-env-file --config=/dev/null "$REPO_ROOT/packages/core/scripts/validateTransparencyManifestEnv.ts" "$TIER"
   (cd "$APP_WEB_DIR" && unset SENTRY_AUTH_TOKEN && \
     export BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING="$show_test_system_warning" && \
+    export BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON="${BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON:-}" && \
     NODE_ENV=production \
     APP_WEB_TIER="$TIER" \
     BUN_PUBLIC_APP_VARIANT="$variant" \

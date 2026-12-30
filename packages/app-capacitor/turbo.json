@@ -26,6 +26,7 @@
       "outputs": []
     },
     "build": {
+      "env": ["VITE_TRANSPARENCY_TRUST_MANIFEST_JSON"],
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/package.json",
@@ -74,7 +75,8 @@
         "$TURBO_ROOT$/packages/metrics/wrangler.jsonc",
         "$TURBO_ROOT$/packages/api/wrangler.jsonc",
         "$TURBO_ROOT$/packages/app-web/wrangler.*.jsonc",
-        "$TURBO_ROOT$/packages/app-web/scripts/**"
+        "$TURBO_ROOT$/packages/app-web/scripts/**",
+        "$TURBO_ROOT$/packages/core/scripts/validateTransparencyManifestEnv.ts"
       ]
     }
   }

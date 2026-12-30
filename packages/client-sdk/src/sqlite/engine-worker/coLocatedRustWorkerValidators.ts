@@ -177,6 +177,7 @@ function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
     !isOptionalNonEmptyString(prop(config, "appKind")) ||
     !isNonEmptyString(configUserId) ||
     !isNonEmptyString(prop(config, "deviceId")) ||
+    !isOptionalNonEmptyString(prop(config, "transparencyTrustManifestJson")) ||
     !isValidSyncLoroLifetimeConfig(prop(config, "loroLifetime")) ||
     !isOptionalBoolean(prop(obj, "initialCrawl")) ||
     !isOptionalBoolean(prop(obj, "online"))

@@ -5,6 +5,10 @@ import type { EngineWaitReason } from "../sqlite/engine-worker/engineWaitNotice"
 import type { CoLocatedEngineOpenOptions } from "../sqlite/engine-worker/protocol";
 import { createEngineClient } from "./engineClient";
 import type { EngineClient, EngineTransport } from "./engineClientTypes";
+import {
+  applyHostTransparencyTrustManifest,
+  normalizeHostTransparencyTrustManifest,
+} from "./engineTransportSyncHelpers";
 
 export interface CreateWorkerEngineTransportOptions {
   /**
@@ -18,6 +22,11 @@ export interface CreateWorkerEngineTransportOptions {
    * across individual view unmounts.
    */
   readonly closeCoordinatorOnClose?: boolean;
+  /**
+   * Optional host-pinned Gate 3 transparency trust manifest JSON applied to
+   * every `syncStart` dispatched through this transport.
+   */
+  readonly transparencyTrustManifestJson?: string | undefined;
 }
 
 /**
@@ -29,6 +38,9 @@ export function createWorkerEngineTransport(
   options: CreateWorkerEngineTransportOptions = {},
 ): EngineTransport {
   const closeCoordinatorOnClose = options.closeCoordinatorOnClose ?? false;
+  const hostTransparencyManifest = normalizeHostTransparencyTrustManifest(
+    options.transparencyTrustManifestJson,
+  );
   return {
     close() {
       return closeCoordinatorOnClose ? coordinator.close() : undefined;
@@ -38,7 +50,9 @@ export function createWorkerEngineTransport(
     },
     async execute(command) {
       assertLocalSeedingAllowed(command.method, options.allowLocalSeeding);
-      return coordinator.execute(command);
+      return coordinator.execute(
+        applyHostTransparencyTrustManifest(command, hostTransparencyManifest),
+      );
     },
     subscribePushEvents(handlers) {
       return coordinator.subscribePushEvents(handlers);
@@ -70,6 +84,7 @@ export function createBrowserRustEngineClient(options: {
   readonly persistence?: CoLocatedEngineOpenOptions["persistence"] | undefined;
   readonly runtimePeerSeed?: string | undefined;
   readonly scopeKey: string;
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly workerUrl?: string | URL | undefined;
 }): EngineClient {
   const coordinator = createBrowserRustEngineCoordinator({
@@ -100,6 +115,12 @@ export function createBrowserRustEngineClient(options: {
         ? { allowLocalSeeding: true }
         : {}),
       closeCoordinatorOnClose: true,
+      ...(options.transparencyTrustManifestJson !== undefined
+        ? {
+            transparencyTrustManifestJson:
+              options.transparencyTrustManifestJson,
+          }
+        : {}),
     }),
   );
 }

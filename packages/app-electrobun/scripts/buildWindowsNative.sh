@@ -12,16 +12,27 @@ case "$1" in
     CHANNEL=canary
     export BUN_PUBLIC_API_BASE_URL=https://api-staging.tearleads.com
     export BUN_PUBLIC_WS_URL=wss://api-staging.tearleads.com/events
+    if [[ -n "${TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON:-}" ]]; then
+      export BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON="$TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON"
+    else
+      unset BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON
+    fi
     ;;
   production)
     CHANNEL=stable
     export BUN_PUBLIC_API_BASE_URL=https://api.tearleads.com
     export BUN_PUBLIC_WS_URL=wss://api.tearleads.com/events
+    if [[ -n "${TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON:-}" ]]; then
+      export BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON="$TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON"
+    else
+      unset BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON
+    fi
     ;;
   *) echo "Unknown release tier: $1" >&2; exit 1 ;;
 esac
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO_ROOT"
+bun --no-env-file --config=/dev/null packages/core/scripts/validateTransparencyManifestEnv.ts "$1"
 bunx turbo run build --filter='app-electrobun^...'
 # Hutch invokes tar with native Windows paths. Git Bash's GNU tar treats the
 # drive letter as a remote host, so prefer Windows' bundled bsdtar for packaging.

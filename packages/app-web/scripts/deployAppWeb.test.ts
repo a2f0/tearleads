@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { deployFixture, writeFixtureFile } from "./deployAppWeb.testUtils";
+import {
+  deployFixture,
+  testTransparencyManifestJson,
+  writeFixtureFile,
+} from "./deployAppWeb.testUtils";
 import { PRODUCTION_URL_TAGS, STAGING_ROBOTS_META } from "./injectTierMeta";
 
 test.each(["staging", "production"] as const)(
@@ -88,6 +92,13 @@ test.each(["staging", "production"] as const)(
         ).rejects.toThrow();
       }
       const calls = await readFile(fixture.log, "utf8");
+      const expectedManifest = testTransparencyManifestJson(tier);
+      expect(calls).toContain(
+        `manifest|app|${wranglerTier}|${expectedManifest}`,
+      );
+      expect(calls).toContain(
+        `manifest|demo|${wranglerTier}|${expectedManifest}`,
+      );
       const callLines = calls.trim().split("\n");
       expect(callLines).toContain(
         `warning|app|${wranglerTier}|${tier === "staging" ? "true" : "false"}`,
@@ -231,21 +242,34 @@ test.each([
 );
 
 test.each([
-  ["staging", "missing-team-id"],
-  ["production", "lowercase-team-id"],
-  ["production", "short-team-id"],
+  [
+    "staging",
+    "missing-team-id",
+    "TEAM_ID must be the 10-character Apple team ID that signs com.tearleads.staging.app",
+  ],
+  [
+    "production",
+    "lowercase-team-id",
+    "TEAM_ID must be the 10-character Apple team ID that signs com.tearleads.app",
+  ],
+  [
+    "production",
+    "short-team-id",
+    "TEAM_ID must be the 10-character Apple team ID that signs com.tearleads.app",
+  ],
+  [
+    "production",
+    "bad-manifest",
+    'Invalid BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON: transparency trust manifest tier must be "prod"',
+  ],
 ] as const)(
   "%s %s stops the deploy before anything is built",
-  async (tier, failure) => {
+  async (tier, failure, expectedError) => {
     const fixture = await deployFixture(tier, failure);
     try {
       const result = fixture.run();
       expect(result.exitCode).not.toBe(0);
-      expect(result.stderr.toString()).toContain(
-        `TEAM_ID must be the 10-character Apple team ID that signs ${
-          tier === "staging" ? "com.tearleads.staging.app" : "com.tearleads.app"
-        }`,
-      );
+      expect(result.stderr.toString()).toContain(expectedError);
       expect(await Bun.file(fixture.log).exists()).toBe(false);
     } finally {
       await fixture.cleanup();

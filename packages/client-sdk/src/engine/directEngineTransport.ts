@@ -17,10 +17,12 @@ import type {
 } from "./engineClientTypes";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 import {
+  applyHostTransparencyTrustManifest,
   createSerializedSyncQueueRunner,
   createTransportSyncRunner,
   type EngineInvalidationBatcher,
   extractCommandSyncStatus,
+  normalizeHostTransparencyTrustManifest,
 } from "./engineTransportSyncHelpers";
 
 export interface CreateDirectEngineTransportOptions {
@@ -42,6 +44,11 @@ export interface CreateDirectEngineTransportOptions {
   readonly deleteDatabase?: (() => Promise<void> | void) | undefined;
   /** Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`, `seedLocalSyncRefusals`). Defaults to `false`. */
   readonly allowLocalSeeding?: boolean | undefined;
+  /**
+   * Optional host-pinned Gate 3 transparency trust manifest JSON applied to
+   * every `syncStart` dispatched through this transport.
+   */
+  readonly transparencyTrustManifestJson?: string | undefined;
 }
 
 async function executeDirectCommand(
@@ -105,6 +112,9 @@ export function createDirectEngineTransport(
   host: DirectEngineHost,
   options: CreateDirectEngineTransportOptions = {},
 ): EngineTransport {
+  const hostTransparencyManifest = normalizeHostTransparencyTrustManifest(
+    options.transparencyTrustManifestJson,
+  );
   const pushHub = new CoLocatedRustPushEventHub({});
   const batcher: EngineInvalidationBatcher = { pendingSlices: null };
   const closeHostOnClose = options.closeHostOnClose ?? false;
@@ -179,7 +189,7 @@ export function createDirectEngineTransport(
         assertLocalSeedingAllowed(command.method, options.allowLocalSeeding);
         return executeDirectCommand(
           host,
-          command,
+          applyHostTransparencyTrustManifest(command, hostTransparencyManifest),
           pushHub,
           batcher,
           syncRunner,

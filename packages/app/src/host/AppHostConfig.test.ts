@@ -225,3 +225,23 @@ test("showTestSystemWarning defaults to false and respects opt-in and overrides"
       .showTestSystemWarning,
   ).toBe(false);
 });
+
+test("resolveAppHostRuntimeConfig trims transparencyTrustManifestJson and collapses blanks", () => {
+  const manifest = '{"version":1,"tier":"staging"}';
+  expect(
+    resolveAppHostRuntimeConfig({
+      apiBaseUrl: "https://api-staging.tearleads.com",
+      transparencyTrustManifestJson: `  ${manifest}\n`,
+    }),
+  ).toEqual({
+    apiBaseUrl: "https://api-staging.tearleads.com",
+    transparencyTrustManifestJson: manifest,
+    wsUrl: "wss://api-staging.tearleads.com/events",
+  });
+  expect(
+    resolveAppHostRuntimeConfig({
+      apiBaseUrl: "https://api-staging.tearleads.com",
+      transparencyTrustManifestJson: "   ",
+    }).transparencyTrustManifestJson,
+  ).toBeUndefined();
+});

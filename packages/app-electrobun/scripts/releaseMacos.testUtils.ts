@@ -79,6 +79,9 @@ export async function runMacosRelease(
         join(packageDir, "scripts", name),
       );
     }
+    const sourceRoot = join(import.meta.dirname, "../../..");
+    symlinkSync(join(sourceRoot, "packages/core"), join(root, "packages/core"));
+    symlinkSync(join(sourceRoot, "node_modules"), join(root, "node_modules"));
     await write("bin/git", gitStub);
     symlinkSync(process.execPath, join(root, "bin/bun"));
     await write("bin/uname", '#!/bin/sh\necho "Darwin arm64"');

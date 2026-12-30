@@ -200,3 +200,18 @@ for (const failure of [
     expect(result.published).toEqual(result.previous);
   });
 }
+
+test("macOS refuses a malformed or cross-tier transparency manifest before building or publishing", async () => {
+  const result = await runMacosRelease(["upload", "production"], "", {
+    BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON:
+      '{"version":1,"tier":"staging","globalLog":{"logId":"x"}}',
+  });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr).toContain(
+    "Invalid BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON",
+  );
+  expect(result.calls).not.toContain("icons");
+  expect(result.calls.some((call) => call.startsWith("build "))).toBe(false);
+  expect(result.calls.some((call) => call.startsWith("upload "))).toBe(false);
+  expect(result.published).toEqual(result.previous);
+});

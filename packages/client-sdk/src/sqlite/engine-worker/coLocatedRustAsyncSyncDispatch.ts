@@ -44,12 +44,16 @@ function normalizeActiveSyncConfig(config: {
   readonly apiOrigin: string;
   readonly appKind?: string | undefined;
   readonly deviceId: string;
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly userId: string;
 }): ActiveRustSyncConfigKey {
   return {
     apiOrigin: config.apiOrigin,
     appKind: config.appKind ?? "documents",
     deviceId: config.deviceId,
+    ...(config.transparencyTrustManifestJson !== undefined
+      ? { transparencyTrustManifestJson: config.transparencyTrustManifestJson }
+      : {}),
     userId: config.userId,
   };
 }

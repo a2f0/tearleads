@@ -21,6 +21,7 @@ internal data class BackgroundSyncProfile(
     val signingFingerprint: String,
     val sqliteKey: String,
     val userId: String,
+    val transparencyTrustManifestJson: String? = null,
 ) {
     fun validate() {
         val required = listOf(
@@ -44,6 +45,12 @@ internal data class BackgroundSyncProfile(
                 )
             }
         }
+        if (transparencyTrustManifestJson != null && transparencyTrustManifestJson.trim().isEmpty()) {
+            throw TearleadsEngineStorageException(
+                true,
+                "Background sync profile transparencyTrustManifestJson must be non-empty when set.",
+            )
+        }
         val sqlKey = deriveNativeSqliteKey(sqliteKey)
         sqlKey.fill(0)
         val blobKey = deriveNativeSqliteKey(blobKeyBase64)
@@ -66,8 +73,8 @@ internal data class BackgroundSyncProfile(
         }
     }
 
-    fun toJsonBytes(): ByteArray =
-        JSONObject()
+    fun toJsonBytes(): ByteArray {
+        val json = JSONObject()
             .put("apiOrigin", apiOrigin)
             .put("appKind", appKind)
             .put("authToken", authToken)
@@ -80,8 +87,11 @@ internal data class BackgroundSyncProfile(
             .put("signingFingerprint", signingFingerprint)
             .put("sqliteKey", sqliteKey)
             .put("userId", userId)
-            .toString()
-            .toByteArray(Charsets.UTF_8)
+        if (transparencyTrustManifestJson != null) {
+            json.put("transparencyTrustManifestJson", transparencyTrustManifestJson)
+        }
+        return json.toString().toByteArray(Charsets.UTF_8)
+    }
 
     companion object {
         fun fromJson(rawJson: String): BackgroundSyncProfile {
@@ -95,6 +105,15 @@ internal data class BackgroundSyncProfile(
                 )
             }
             fun req(name: String): String = obj.optString(name, "")
+            val manifestRaw = obj.opt("transparencyTrustManifestJson")
+            val transparencyTrustManifestJson = when {
+                manifestRaw == null || manifestRaw === JSONObject.NULL -> null
+                manifestRaw is String -> manifestRaw
+                else -> throw TearleadsEngineStorageException(
+                    true,
+                    "Background sync profile transparencyTrustManifestJson must be a string.",
+                )
+            }
             val profile = BackgroundSyncProfile(
                 apiOrigin = req("apiOrigin"),
                 appKind = req("appKind"),
@@ -108,6 +127,7 @@ internal data class BackgroundSyncProfile(
                 signingFingerprint = req("signingFingerprint"),
                 sqliteKey = req("sqliteKey"),
                 userId = req("userId"),
+                transparencyTrustManifestJson = transparencyTrustManifestJson,
             )
             profile.validate()
             return profile
@@ -129,7 +149,7 @@ internal class BackgroundSyncStore(
     private val keystore: TearleadsNativeKeystore = TearleadsNativeKeystore(),
 ) {
     companion object {
-        const val ENVELOPE_VERSION = 1
+        const val ENVELOPE_VERSION = 2
         // Aligned with TearleadsNativeKeystore.MAX_PLAINTEXT_BYTES (64 KiB)
         // plus base64 + JSON envelope overhead.
         const val MAX_PLAINTEXT_BYTES = TearleadsNativeKeystore.MAX_PLAINTEXT_BYTES

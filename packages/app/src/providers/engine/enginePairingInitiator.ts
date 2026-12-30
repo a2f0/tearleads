@@ -40,6 +40,7 @@ export async function openEphemeralPairingEngineClient(
     key: EPHEMERAL_PAIRING_KEY,
     persistence: "memory",
     scopeKey: `device-pairing-${nonce}`,
+    transparencyTrustManifestJson: hostConfig.transparencyTrustManifestJson,
   });
   try {
     await client.dispatch({ method: "migrateSchema" });

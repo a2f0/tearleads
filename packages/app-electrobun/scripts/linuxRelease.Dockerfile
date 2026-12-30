@@ -30,9 +30,11 @@ RUN chmod -R a+rX /workspace
 RUN bun install --frozen-lockfile
 ARG RELEASE_TIER
 ARG BUILD_GIT_SHA
-# The DSNs are public renderer configuration; no upload credentials enter Docker.
+# The DSNs and transparency trust manifest are public renderer configuration;
+# no upload or signing credentials enter Docker.
 ARG SENTRY_ELECTROBUN_PRODUCTION_DSN
 ARG SENTRY_ELECTROBUN_STAGING_DSN
+ARG BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON
 # Reuse the platform-independent WASM bundles built on the host while requiring
 # the linux/amd64 native shared library produced by rust-builder above.
 ENV TEARLEADS_CORE_USE_PREBUILT_WASM=1
