@@ -8,6 +8,13 @@ import {
 
 export type ReleaseManifestTier = "prod" | "staging";
 
+/**
+ * Maximum UTF-8 byte length permitted for a release-bundled trust manifest so
+ * mobile background-sync profile storage (Android 64 KiB sealed profile limit,
+ * iOS 128 KiB envelope limit) always has headroom for credentials and metadata.
+ */
+export const MAX_RELEASE_MANIFEST_BYTES = 48 * 1024;
+
 let cachedClientPromise: Promise<TransparencyServiceClient> | undefined;
 
 async function getTransparencyClient(): Promise<TransparencyServiceClient> {
@@ -40,6 +47,10 @@ export async function validateTransparencyManifestJson(
 ): Promise<string | null> {
   const trimmed = (raw ?? "").trim();
   if (trimmed.length === 0) return null;
+  const byteLength = Buffer.byteLength(trimmed, "utf8");
+  if (byteLength > MAX_RELEASE_MANIFEST_BYTES) {
+    return `exceeds ${MAX_RELEASE_MANIFEST_BYTES}-byte release manifest limit (got ${byteLength} bytes)`;
+  }
   const client = await getTransparencyClient();
   const response = client.validateTransparencyTrustManifest({
     manifestJson: trimmed,

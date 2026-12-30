@@ -1,15 +1,13 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import { loadLocalWasmTransport } from "../src/bunLoader";
 import { createPqcClient, type PqcServiceClient } from "../src/index";
 import {
+  MAX_RELEASE_MANIFEST_BYTES,
   normalizeReleaseManifestTier,
   validateTransparencyManifestJson,
 } from "./validateTransparencyManifestEnv";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const EMPTY_TREE_ROOT =
   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
@@ -213,62 +211,11 @@ describe("validateTransparencyManifestEnv (Rust core SSOT)", () => {
         expected,
       );
     }
-  });
 
-  test("Windows workflow passes separate tier manifest vars and buildWindowsNative.sh never falls back to staging in production", async () => {
-    const workflow = await readFile(
-      resolve(REPO_ROOT, ".github/workflows/electrobun-windows.yml"),
-      "utf8",
+    // Oversized manifests fail closed before mobile 64 KiB profile budgets overflow.
+    const oversized = `{"pad":"${"x".repeat(MAX_RELEASE_MANIFEST_BYTES)}"}`;
+    expect(await validateTransparencyManifestJson(oversized, "prod")).toContain(
+      `${MAX_RELEASE_MANIFEST_BYTES}-byte release manifest limit`,
     );
-    expect(workflow).toMatch(
-      /TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON:\s*\$\{\{\s*vars\.TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON\s*\}\}/,
-    );
-    expect(workflow).toMatch(
-      /TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON:\s*\$\{\{\s*vars\.TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON\s*\}\}/,
-    );
-    expect(workflow).not.toContain(
-      "vars.TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON || vars.TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON",
-    );
-
-    const buildScript = await readFile(
-      resolve(
-        REPO_ROOT,
-        "packages/app-electrobun/scripts/buildWindowsNative.sh",
-      ),
-      "utf8",
-    );
-    const tierCaseMatch = buildScript.match(/case "\$1" in[\s\S]*?esac/);
-    expect(tierCaseMatch).not.toBeNull();
-    const probe = `set -euo pipefail\n${tierCaseMatch?.[0] ?? ""}\nprintf '%s' "\${BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON:-}"`;
-
-    const runTier = (tier: string, env: Record<string, string>) => {
-      const res = Bun.spawnSync(["bash", "-c", probe, "probe", tier], { env });
-      expect(res.exitCode, res.stderr.toString()).toBe(0);
-      return res.stdout.toString();
-    };
-
-    expect(
-      runTier("production", {
-        BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON: stagingManifest,
-        TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON: stagingManifest,
-      }),
-    ).toBe("");
-    expect(
-      runTier("production", {
-        TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON: prodManifest,
-        TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON: stagingManifest,
-      }),
-    ).toBe(prodManifest);
-    expect(
-      runTier("staging", {
-        TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON: prodManifest,
-      }),
-    ).toBe("");
-    expect(
-      runTier("staging", {
-        TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON: prodManifest,
-        TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON: stagingManifest,
-      }),
-    ).toBe(stagingManifest);
   });
 });

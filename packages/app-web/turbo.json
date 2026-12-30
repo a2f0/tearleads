@@ -30,7 +30,7 @@
         "$TURBO_ROOT$/packages/app/package.json",
         "$TURBO_ROOT$/scripts/lib/withBuildInfoEnv.sh",
         "$TURBO_ROOT$/scripts/lib/packageVersions.ts",
-        "$TURBO_ROOT$/scripts/lib/validateTransparencyManifestEnv.ts"
+        "$TURBO_ROOT$/packages/core/scripts/validateTransparencyManifestEnv.ts"
       ]
     },
     "build": {
