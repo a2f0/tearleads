@@ -246,6 +246,69 @@ fn record_pin_delta_handles_edges_sync_error_display_and_stale_replay_overrides(
 }
 
 #[test]
+fn record_pin_delta_preserves_sibling_shard_updates_when_another_log_expires() {
+    use tearleads_core::transparency::TransparencyTrustManifest;
+
+    let mut global_log = ProtoLogFixture::new([0x21; 32], [0x22; 32]);
+    let shard_id = "transparency.tearleads.com/v1/local/shards/org-s1";
+    let mut shard_log = ProtoLogFixture::new([0x23; 32], [0x24; 32]);
+    let mut manifest: TransparencyTrustManifest = global_log.manifest();
+    let mut shard_trusted = shard_log.manifest().global_log;
+    shard_trusted.log_id = shard_id.to_owned();
+    let _ = manifest
+        .org_shards
+        .insert("org-s1".to_owned(), shard_trusted);
+
+    let now_unix = 1_760_000_000u64;
+    let t0 = format_epoch_ms_iso(now_unix * 1_000);
+    let global_fresh_before = pin_from_fixture(&mut global_log, now_unix - 30, &t0, None, false);
+    let mut global_bumped = global_fresh_before.clone();
+    global_bumped.updated_at = format_epoch_ms_iso((now_unix + 5) * 1_000);
+
+    // Case A: global log expires in this op while org shard becomes degraded in the same response.
+    let shard_degraded =
+        pin_from_fixture(&mut shard_log, now_unix - 3_600, &t0, Some(shard_id), false);
+    let wf_global_expired = serde_json::json!({
+        "ok": false,
+        "errorCode": "transparency_witness_freshness_expired",
+        "error": format!("transparency witness freshness expired: {LOG_ID} (90000s > 24h)"),
+    });
+    let mut tracker = TransparencyFreshnessTracker::default();
+    tracker.note_expired_workflow_result(&wf_global_expired);
+    tracker.record_pin_delta(
+        &manifest,
+        std::slice::from_ref(&global_fresh_before),
+        &[global_bumped.clone(), shard_degraded],
+        now_unix,
+        None,
+    );
+    assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
+    assert_eq!(tracker.degraded_log_ids(), vec![shard_id]);
+    // Once global recovers, status must reflect the degraded shard (not falsely Verified).
+    tracker.record_verified(&verified_with(&[(LOG_ID, false)]));
+    assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Degraded);
+    assert_eq!(tracker.degraded_log_ids(), vec![shard_id]);
+
+    // Case B: previously expired org shard recovers in the same op where global log expires.
+    let shard_fresh = pin_from_fixture(&mut shard_log, now_unix - 30, &t0, Some(shard_id), false);
+    tracker.clear();
+    tracker.record_expired(&format!("{shard_id} (90000s > 24h)"));
+    tracker.note_expired_workflow_result(&wf_global_expired);
+    tracker.record_pin_delta(
+        &manifest,
+        std::slice::from_ref(&global_fresh_before),
+        &[global_bumped, shard_fresh],
+        now_unix,
+        None,
+    );
+    assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
+    // Once global recovers, shard must already be cleared -> Verified (not stuck Expired).
+    tracker.record_verified(&verified_with(&[(LOG_ID, false)]));
+    assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Verified);
+    assert_eq!(tracker.freshness_error(), None);
+}
+
+#[test]
 fn sync_status_reports_disabled_without_manifest() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     let init = init_runtime(&mut h, None)?;
@@ -591,7 +654,7 @@ fn sync_init_handover_preserves_freshness_for_same_origin_user_and_resets_on_cha
             app_kind: Some("notes".to_owned()),
             user_id: "u-other".to_owned(),
             device_id: "d-other".to_owned(),
-            transparency_trust_manifest_json: Some(manifest_json),
+            transparency_trust_manifest_json: Some(manifest_json.clone()),
             loro_lifetime: None,
         },
     )?;
@@ -601,6 +664,110 @@ fn sync_init_handover_preserves_freshness_for_same_origin_user_and_resets_on_cha
             .ok_or("missing status")?
             .transparency_freshness_status,
         i32::from(ProtoTransparencyFreshnessStatus::Verified)
+    );
+
+    // 4. Same user + same manifest + DIFFERENT api_origin must NOT carry Degraded state.
+    let _ = init_runtime(&mut h, Some(manifest_json.clone()))?;
+    h.state
+        .sync
+        .as_mut()
+        .unwrap()
+        .transparency_freshness
+        .record_verified(&verified_with(&[(LOG_ID, true)]));
+    let s_other_origin: SyncInitResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncInit",
+        &SyncInitRequest {
+            api_origin: "https://other-api.example".to_owned(),
+            app_kind: Some("notes".to_owned()),
+            user_id: "u-self".to_owned(),
+            device_id: "d-self".to_owned(),
+            transparency_trust_manifest_json: Some(manifest_json),
+            loro_lifetime: None,
+        },
+    )?;
+    assert_eq!(
+        s_other_origin
+            .status
+            .ok_or("missing status")?
+            .transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Verified)
+    );
+    Ok(())
+}
+
+#[test]
+fn background_enrollment_workflow_expiry_updates_sync_status_via_deliver_workflow() -> TestRes<()> {
+    use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
+    use zeroize::Zeroizing;
+
+    use crate::auth::commands_remote_auth_enroll::{OpenEnrollment, SignInEnrollment};
+    use crate::auth::enrollment_retry::EnrollmentRetryEvent;
+
+    let mut h = ProtoHarness::open_migrated()?;
+    let mut log = ProtoLogFixture::new([0x37; 32], [0x38; 32]);
+    let manifest_json = serialize_transparency_trust_manifest(&log.manifest()).unwrap();
+    let _ = init_runtime(&mut h, Some(manifest_json))?;
+    let now_ms = set_test_session(&mut h, "tok-bg-wf")?;
+    let now_unix = now_ms / 1_000;
+    let now_iso = format_epoch_ms_iso(now_ms);
+
+    // Seed a fresh pin first so we prove the background workflow expiry transitions
+    // from Verified -> Expired even when deliver_workflow returns None.
+    let (s_fresh, _, _, _) =
+        deliver_peer_identity(&mut h, &mut log, "u-bg-1", 0x47, 0, now_unix - 30, &now_iso)?;
+    assert_eq!(
+        s_fresh.transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Verified)
+    );
+
+    // Start a real remote workflow and route its completion through the background
+    // `enrollment_retry` branch of `deliver_workflow` (which discards the result and
+    // returns `None` to `sync_runtime_http`).
+    let (mut body, leaf, fp) = build_verified_user_identity("u-bg-2", 0x48, &now_iso);
+    let idx = log.append(&leaf);
+    body["transparencyProof"] =
+        bundle_envelope_json(&log.bundle(idx + 1, 1, &now_iso, now_unix - 90_000, idx));
+    let (req_id, _) = start_import_user(&mut h, "u-bg-2", &fp)?;
+    {
+        let rt = h.state.sync.as_mut().unwrap();
+        let wf_id = *rt
+            .driver
+            .active_foreground_workflow_ids()
+            .first()
+            .ok_or("expected active workflow id")?;
+        let empty_keys = RootKeyMaterial {
+            recovery_public_key: vec![0xaa],
+            recovery_secret_key: Zeroizing::new(vec![0xbb]),
+            signing_public_key: vec![0xcc],
+            signing_secret_key: Zeroizing::new(vec![0xdd]),
+        };
+        rt.enrollment_retry
+            .apply(EnrollmentRetryEvent::SignedIn(SignInEnrollment::Open {
+                enrollment: Box::new(OpenEnrollment {
+                    user_id: "u-self".to_owned(),
+                    root_keys: empty_keys,
+                    descriptor: None,
+                }),
+                now_ms,
+            }));
+        rt.enrollment_retry
+            .apply(EnrollmentRetryEvent::Started { workflow_id: wf_id });
+    }
+    let delivered = deliver_json(&mut h, req_id, &body)?;
+    let status = delivered.status.ok_or("missing bg status")?;
+    assert!(
+        status.last_workflow_result.is_none(),
+        "background enrollment_retry branch must return None to caller"
+    );
+    assert_eq!(
+        status.transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Expired)
+    );
+    assert!(
+        status
+            .transparency_freshness_error
+            .as_deref()
+            .is_some_and(|msg| msg.contains(LOG_ID))
     );
     Ok(())
 }
