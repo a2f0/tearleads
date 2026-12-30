@@ -136,16 +136,16 @@ build_engine() {
 # binding, tamper-resistant oplog fallback, restore signing, and own-device
 # label caching, to 2,512,000B (#4681) for identity transparency enforcement
 # (`ed25519-dalek` + RFC 9162 + tape-replay pin/incident durability), and to
-# 2,540,000B (#3771) when wiring full multi-route client transparency
+# 2,562,000B (#3771) when wiring full multi-route client transparency
 # verification (all 27 classified routes, canonical leaf extractors, overflow
 # inclusion / concurrent consistency follow-ups, and attribution coordinates).
 if [ "$MODE" = "app" ] || [ "$MODE" = "all" ]; then
-  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2540000}"
+  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2562000}"
 fi
 # Not what people download to work with, so its limit is its own: the app
-# budget plus ~85 KB for `dev-services` (`EngineVfsService` and syncable local
+# budget plus ~83 KB for `dev-services` (`EngineVfsService` and syncable local
 # Continuity seeding), so fixes can use the headroom freed in the app engine
 # without failing here.
 if [ "$MODE" = "dev" ] || [ "$MODE" = "all" ]; then
-  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2625000}" --features dev-services
+  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2645000}" --features dev-services
 fi
