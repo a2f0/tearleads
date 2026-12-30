@@ -27,7 +27,8 @@ use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::ROOT_ID as LIVE_ROOT;
 use crate::remote::tests_remote_reset::{enroll_test_device, pin_founder};
 use crate::sync::tests_live_sync::{
-    DEV_ID, ORG_ID as LIVE_ORG, USER_ID, setup_authed_engine, start_authed_engine,
+    DEV_ID, ORG_ID as LIVE_ORG, USER_ID, acknowledge_open_ws, setup_authed_engine,
+    start_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
     LiveActor, deliver_http_json, find_http_effect, know_founder,
@@ -233,6 +234,7 @@ pub(crate) fn engine_without_own_pin(
     let member = LiveActor::new(7, declared, USER_ID, DEV_ID);
     let founder = LiveActor::new(91, BOBS_ORG, "user-bob", "device-bob");
     install_credentials_with_extra_signer(&host, &mut state, &member, &founder);
+    acknowledge_open_ws(&host, &mut state);
     know_founder(&host, BOBS_ORG, "user-bob");
     upsert_container(
         &mut HostStoragePort::new(&host),

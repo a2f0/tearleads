@@ -19,6 +19,12 @@ use crate::sync::sync_state::DriverEvent;
 #[path = "tests_asked_people.rs"]
 mod tests;
 
+#[must_use]
+enum WsTicketApplyOutcome {
+    Connected,
+    Failed,
+}
+
 impl WasmSyncRuntime {
     /// Tells the executor whether the server announces changes now and snapshots
     /// live key-epoch hints. Only something that is about to write starts with
@@ -32,8 +38,9 @@ impl WasmSyncRuntime {
         }
     }
 
-    pub(crate) fn try_start_realtime_connect(
+    pub(crate) fn try_start_realtime_connect<H: EngineHostCallbacks>(
         &mut self,
+        host: &H,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
@@ -69,7 +76,12 @@ impl WasmSyncRuntime {
             return;
         }
         self.engine.replace_session_snapshot(updated_session);
-        self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects);
+        if matches!(
+            self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects),
+            WsTicketApplyOutcome::Failed
+        ) {
+            self.on_realtime_connect_attempt_failed(host, now_ms);
+        }
     }
 
     pub(crate) fn finish_mint_ws_ticket<H: EngineHostCallbacks>(
@@ -95,9 +107,10 @@ impl WasmSyncRuntime {
         let updated_session = client.session().cloned();
         drop(client);
         self.engine.replace_session_snapshot(updated_session);
-        let connect_failed =
-            self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects);
-        if connect_failed {
+        if matches!(
+            self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects),
+            WsTicketApplyOutcome::Failed
+        ) {
             self.on_realtime_connect_attempt_failed(host, now_ms);
         }
     }
@@ -108,7 +121,7 @@ impl WasmSyncRuntime {
         ticket_res: Result<String, tearleads_engine::sync::SyncError>,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
-    ) -> bool {
+    ) -> WsTicketApplyOutcome {
         let outcome = match ticket_res {
             Ok(ticket) => {
                 let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
@@ -130,11 +143,11 @@ impl WasmSyncRuntime {
         match outcome {
             Ok(_) => {
                 self.engine.clear_lane_failure("realtime:connect");
-                false
+                WsTicketApplyOutcome::Connected
             }
             Err(err) => {
                 self.engine.record_lane_failure("realtime:connect", &err);
-                true
+                WsTicketApplyOutcome::Failed
             }
         }
     }

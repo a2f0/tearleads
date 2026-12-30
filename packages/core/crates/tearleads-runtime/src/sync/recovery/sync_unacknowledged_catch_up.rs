@@ -2,11 +2,13 @@
 //! acknowledged realtime connection (`DiscoveryLaneResumption.tla`:
 //! `PollUnacknowledged`, `tearleads_client::sync::reconciliation::transition_unacknowledged_catch_up`).
 
+use tearleads_client::ports::StoragePort;
 use tearleads_client::sync::reconciliation::{
     UnacknowledgedCatchUpEffect, UnacknowledgedCatchUpEvent, UnacknowledgedCatchUpState,
     transition_unacknowledged_catch_up,
 };
-use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::coordinator::{AdmittedLane, SyncEngineLifecycle};
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync::recovery::sync_root_membership::{ParentLaneAdmittedEntry, ParentLaneSlotKind};
@@ -21,20 +23,20 @@ pub(crate) const UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS: u64 = 60_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UnacknowledgedCatchUpDriver {
     state: UnacknowledgedCatchUpState,
-    armed: bool,
     due_at_ms: Option<u64>,
     next_run_id: u64,
-    active_crawl_id: Option<u64>,
+    /// `(crawl_id, run_id)` once the current `Running` sweep has been bound to
+    /// an admitted root parent-lane crawl (`root_crawl_id`).
+    active_crawl: Option<(u64, u64)>,
 }
 
 impl Default for UnacknowledgedCatchUpDriver {
     fn default() -> Self {
         Self {
             state: UnacknowledgedCatchUpState::Stopped,
-            armed: false,
             due_at_ms: None,
             next_run_id: 1,
-            active_crawl_id: None,
+            active_crawl: None,
         }
     }
 }
@@ -44,9 +46,8 @@ impl UnacknowledgedCatchUpDriver {
         let (next, _) =
             transition_unacknowledged_catch_up(self.state, UnacknowledgedCatchUpEvent::Stop);
         self.state = next;
-        self.armed = false;
         self.due_at_ms = None;
-        self.active_crawl_id = None;
+        self.active_crawl = None;
     }
 
     pub(crate) const fn due_at_ms(&self) -> Option<u64> {
@@ -86,18 +87,11 @@ impl UnacknowledgedCatchUpDriver {
         }
         effect
     }
-
-    fn ensure_started(&mut self, eligible: bool, now_ms: u64) {
-        if matches!(self.state, UnacknowledgedCatchUpState::Stopped) {
-            let _ = self.apply(UnacknowledgedCatchUpEvent::Start { eligible }, now_ms);
-        }
-    }
 }
 
 impl WasmSyncRuntime {
     pub(crate) fn is_unacknowledged_catch_up_eligible(&self) -> bool {
-        self.unacknowledged_catch_up.armed
-            && self.online
+        self.online
             && self.engine.lifecycle() == SyncEngineLifecycle::Active
             && self.engine.session().is_some()
             && self.executor.is_some()
@@ -109,14 +103,15 @@ impl WasmSyncRuntime {
         self.unacknowledged_catch_up.due_at_ms()
     }
 
-    /// Re-evaluates eligibility (e.g. online/offline, renewal pause/resume,
-    /// realtime ack/close) without resetting an already-armed 60-second timer.
+    /// Re-evaluates eligibility (e.g. credentials installed, online/offline,
+    /// renewal pause/resume, realtime ack/close) without resetting an
+    /// already-armed 60-second timer.
     pub(crate) fn evaluate_unacknowledged_catch_up(&mut self, now_ms: u64) {
         let eligible = self.is_unacknowledged_catch_up_eligible();
         if !eligible {
             if let UnacknowledgedCatchUpState::Running { run_id } =
                 self.unacknowledged_catch_up.state
-                && self.unacknowledged_catch_up.active_crawl_id.is_none()
+                && self.unacknowledged_catch_up.active_crawl.is_none()
             {
                 let _ = self.unacknowledged_catch_up.apply(
                     UnacknowledgedCatchUpEvent::SweepSettled {
@@ -133,32 +128,23 @@ impl WasmSyncRuntime {
             );
             return;
         }
-        if matches!(
+        let event = if matches!(
             self.unacknowledged_catch_up.state,
             UnacknowledgedCatchUpState::Stopped
         ) {
-            self.unacknowledged_catch_up.ensure_started(true, now_ms);
+            UnacknowledgedCatchUpEvent::Start { eligible: true }
         } else {
-            let _ = self.unacknowledged_catch_up.apply(
-                UnacknowledgedCatchUpEvent::Evaluate { eligible: true },
-                now_ms,
-            );
-        }
-    }
-
-    /// Arms periodic polling once the initial connect attempt has resolved
-    /// (whether acknowledged or failed) and reconciles the timer state.
-    pub(crate) fn arm_and_evaluate_unacknowledged_catch_up(&mut self, now_ms: u64) {
-        self.unacknowledged_catch_up.armed = true;
-        self.evaluate_unacknowledged_catch_up(now_ms);
+            UnacknowledgedCatchUpEvent::Evaluate { eligible: true }
+        };
+        let _ = self.unacknowledged_catch_up.apply(event, now_ms);
     }
 
     /// Schedules deferred discovery recovery when credentials are installed on
-    /// an unacknowledged online session, or runs immediate recovery and arms
-    /// periodic polling when already acknowledged.
-    pub(crate) fn schedule_discovery_recovery_on_credentials<
-        S: tearleads_client::ports::StoragePort + ?Sized,
-    >(
+    /// an unacknowledged online session (still arming the 60-second catch-up
+    /// deadline so a hung first socket without `known_containers_ack` cannot
+    /// stall recovery), or runs immediate recovery when already acknowledged or
+    /// offline.
+    pub(crate) fn schedule_discovery_recovery_on_credentials<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
         now_ms: u64,
@@ -171,14 +157,12 @@ impl WasmSyncRuntime {
         } else {
             self.pending_ack_discovery_recovery = false;
             self.enqueue_durable_discovery_syncs(storage);
-            if self.is_realtime_acknowledged() {
-                self.arm_and_evaluate_unacknowledged_catch_up(now_ms);
-            }
         }
+        self.evaluate_unacknowledged_catch_up(now_ms);
     }
 
     /// Handles a failed realtime connect/ticket attempt or unacknowledged
-    /// close: runs deferred startup discovery once, then arms and evaluates the
+    /// close: releases deferred startup discovery once, then reconciles the
     /// 60-second periodic catch-up timer without resetting an existing deadline
     /// across flapping reconnect failures.
     pub(crate) fn on_realtime_connect_attempt_failed<H: EngineHostCallbacks>(
@@ -190,11 +174,12 @@ impl WasmSyncRuntime {
             let mut storage = HostStoragePort::new(host);
             self.enqueue_durable_discovery_syncs(&mut storage);
         }
-        self.arm_and_evaluate_unacknowledged_catch_up(now_ms);
+        self.evaluate_unacknowledged_catch_up(now_ms);
     }
 
     /// Fires the periodic watermarked catch-up sweep once the 60-second
-    /// deadline has elapsed while online and unacknowledged.
+    /// deadline has elapsed while online and unacknowledged, also releasing
+    /// deferred startup discovery if the first socket hung without an ack.
     pub(crate) fn poll_unacknowledged_catch_up<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -213,17 +198,22 @@ impl WasmSyncRuntime {
             now_ms,
         );
         if effect == UnacknowledgedCatchUpEffect::Run {
-            self.unacknowledged_catch_up.active_crawl_id = None;
+            self.unacknowledged_catch_up.active_crawl = None;
+            if std::mem::take(&mut self.pending_ack_discovery_recovery) {
+                let mut storage = HostStoragePort::new(host);
+                self.enqueue_durable_discovery_syncs(&mut storage);
+            }
             self.engine.request_container_crawl(None);
             self.enqueue_owed_document_lanes(host);
         }
     }
 
     /// Records that a root parent-lane batch was admitted (`root_crawl_id`),
-    /// or settles an unadmitted catch-up run when `active_lanes` is empty.
+    /// or settles an unadmitted catch-up run when `active_lanes` omitted a
+    /// root lane from `batch_admitted`.
     pub(crate) fn note_batch_root_crawl_started(
         &mut self,
-        parent_id: Option<&str>,
+        batch_admitted: &[(AdmittedLane, Option<String>)],
         active_lanes: &[ParentLaneAdmittedEntry],
         now_ms: u64,
     ) {
@@ -233,13 +223,32 @@ impl WasmSyncRuntime {
         });
         if let Some(crawl_id) = root_crawl_id {
             self.note_root_crawl_started(crawl_id, now_ms);
-        } else if parent_id.is_none() {
+        } else if batch_admitted.iter().any(|(_, pid)| pid.is_none()) {
+            self.settle_unadmitted_unacknowledged_catch_up(now_ms);
+        }
+    }
+
+    /// Releases extra admitted parent-lane scheduler tokens (the primary lane
+    /// at index 0 is failed by `start_parent_lane`'s caller) and settles any
+    /// unadmitted `Running` catch-up sweep if any lane in `batch_admitted` was
+    /// `"root"`.
+    pub(crate) fn on_unbuilt_parent_batch_failed(
+        &mut self,
+        batch_admitted: &[(AdmittedLane, Option<String>)],
+        now_ms: u64,
+        err: &(&'static str, String),
+    ) {
+        let sync_err = SyncError::Protocol(format!("{}: {}", err.0, err.1));
+        for (extra, _) in batch_admitted.iter().skip(1) {
+            self.fail_live_lane(&extra.key, extra.token, now_ms, &sync_err);
+        }
+        if batch_admitted.iter().any(|(_, pid)| pid.is_none()) {
             self.settle_unadmitted_unacknowledged_catch_up(now_ms);
         }
     }
 
     /// Releases an unadmitted `Running` catch-up sweep if a root parent lane
-    /// returned early or errored before acquiring a `root_crawl_id`.
+    /// returned early before acquiring a `root_crawl_id`.
     pub(crate) fn on_parent_lane_not_admitted(&mut self, parent_id: Option<&str>, now_ms: u64) {
         if parent_id.is_none() {
             self.settle_unadmitted_unacknowledged_catch_up(now_ms);
@@ -249,10 +258,10 @@ impl WasmSyncRuntime {
     fn note_root_crawl_started(&mut self, crawl_id: u64, now_ms: u64) {
         match self.unacknowledged_catch_up.state {
             UnacknowledgedCatchUpState::Stopped => {}
-            UnacknowledgedCatchUpState::Running { .. }
-                if self.unacknowledged_catch_up.active_crawl_id.is_none() =>
+            UnacknowledgedCatchUpState::Running { run_id }
+                if self.unacknowledged_catch_up.active_crawl.is_none() =>
             {
-                self.unacknowledged_catch_up.active_crawl_id = Some(crawl_id);
+                self.unacknowledged_catch_up.active_crawl = Some((crawl_id, run_id));
             }
             UnacknowledgedCatchUpState::Idle
             | UnacknowledgedCatchUpState::Scheduled
@@ -261,27 +270,28 @@ impl WasmSyncRuntime {
                 let _ = self
                     .unacknowledged_catch_up
                     .apply(UnacknowledgedCatchUpEvent::SweepStarted { run_id }, now_ms);
-                self.unacknowledged_catch_up.active_crawl_id = Some(crawl_id);
+                self.unacknowledged_catch_up.active_crawl = Some((crawl_id, run_id));
             }
         }
     }
 
     pub(crate) fn note_root_crawl_settled(&mut self, crawl_id: u64, now_ms: u64) {
-        if self.unacknowledged_catch_up.active_crawl_id != Some(crawl_id) {
+        let Some((active_id, run_id)) = self.unacknowledged_catch_up.active_crawl else {
+            return;
+        };
+        if active_id != crawl_id {
             return;
         }
-        self.unacknowledged_catch_up.active_crawl_id = None;
-        if let UnacknowledgedCatchUpState::Running { run_id } = self.unacknowledged_catch_up.state {
-            let eligible = self.is_unacknowledged_catch_up_eligible();
-            let _ = self.unacknowledged_catch_up.apply(
-                UnacknowledgedCatchUpEvent::SweepSettled { eligible, run_id },
-                now_ms,
-            );
-        }
+        self.unacknowledged_catch_up.active_crawl = None;
+        let eligible = self.is_unacknowledged_catch_up_eligible();
+        let _ = self.unacknowledged_catch_up.apply(
+            UnacknowledgedCatchUpEvent::SweepSettled { eligible, run_id },
+            now_ms,
+        );
     }
 
     fn settle_unadmitted_unacknowledged_catch_up(&mut self, now_ms: u64) {
-        if self.unacknowledged_catch_up.active_crawl_id.is_some() {
+        if self.unacknowledged_catch_up.active_crawl.is_some() {
             return;
         }
         if let UnacknowledgedCatchUpState::Running { run_id } = self.unacknowledged_catch_up.state {

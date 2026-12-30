@@ -16,7 +16,7 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::intents::tests_intent_undo_after_send::{assert_next_is_a_read, lose_the_answer};
-use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
+use crate::sync::tests_live_sync::{ORG_ID, setup_acknowledged_engine};
 use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
 use crate::test_host::NativeCallbackHost;
 
@@ -86,7 +86,7 @@ fn assert_settled_under(host: &NativeCallbackHost, parent_id: &str) {
 
 /// A folder that is moved from the root to `TEAM`, with the answer lost.
 fn folder_move_without_an_answer() -> (NativeCallbackHost, WasmEngineState) {
-    let (host, mut state, actor) = setup_authed_engine(true);
+    let (host, mut state, actor) = setup_acknowledged_engine();
     seed_root_moved_team(&host, &mut state);
     let mut rng = HostRng::new(&host);
     let root = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, &actor);
@@ -155,7 +155,7 @@ fn a_folder_move_without_an_answer_that_is_cancelled_is_checked_on_the_server() 
 
 /// A folder that this device moves to `TEAM`, where the server has it already.
 fn folder_that_the_server_has_in_team() -> (NativeCallbackHost, WasmEngineState, Value) {
-    let (host, mut state, actor) = setup_authed_engine(true);
+    let (host, mut state, actor) = setup_acknowledged_engine();
     seed_root_moved_team(&host, &mut state);
     let mut rng = HostRng::new(&host);
     let root = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, &actor);
@@ -323,7 +323,7 @@ fn a_cancelled_folder_move_that_cannot_be_checked_stays_and_is_checked_again() {
 #[test]
 fn a_refused_onward_folder_move_does_not_revert_to_stale_source_after_lost_answer() {
     const DEEP: &str = "20000000-0000-4000-8000-0000000000a3";
-    let (host, mut state, actor) = setup_authed_engine(true);
+    let (host, mut state, actor) = setup_acknowledged_engine();
     seed_root_moved_team(&host, &mut state);
     upsert_synced_ctr(&host, &mut state, DEEP, Some(ROOT_ID), "Deep", None);
     let mut rng = HostRng::new(&host);
@@ -375,7 +375,7 @@ fn assert_parked_for_crawl(
 #[test]
 fn a_cancelled_folder_move_whose_server_parent_is_missing_locally_stays_parked_and_crawls() {
     const UNKNOWN_PARENT: &str = "20000000-0000-4000-8000-0000000000a9";
-    let (host, mut state, actor) = setup_authed_engine(true);
+    let (host, mut state, actor) = setup_acknowledged_engine();
     seed_root_moved_team(&host, &mut state);
     let mut rng = HostRng::new(&host);
     let root = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, &actor);

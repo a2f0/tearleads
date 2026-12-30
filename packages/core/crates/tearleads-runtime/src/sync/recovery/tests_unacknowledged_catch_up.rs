@@ -1,10 +1,14 @@
 //! Protobuf-dispatched runtime tests for periodic 60-second unacknowledged
-//! watermarked catch-up (`DiscoveryLaneResumption.tla`: `PollUnacknowledged`,
-//! `UnacknowledgedStartCoversMovedLanes`).
+//! watermarked catch-up (`DiscoveryLaneResumption.tla`: `PollUnacknowledged`),
+//! owed document-lane listing, and hung-socket startup recovery.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::watermarks::{
+    DocumentLaneRevalidation, request_document_lane_revalidations,
+};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_proto::engine::v1::host_effect::Effect;
@@ -21,7 +25,7 @@ use tearleads_proto::engine::v1::{
 
 use super::UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS;
 use crate::documents::tests_moved_note_place::nothing_listed;
-use crate::host_bridge::EngineHostCallbacks as _;
+use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
 use crate::queries::tests_query_ops::call_ok;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{NativeCallbackHost, call_proto};
@@ -33,7 +37,9 @@ struct CatchUpHarness {
     state: WasmEngineState,
     active_timer: Option<(u64, u64)>,
     allow_ws: bool,
+    allow_ws_ack: bool,
     parent_lane_queries: usize,
+    document_lane_queries: Vec<String>,
     ws_ticket_requests: usize,
 }
 
@@ -95,9 +101,44 @@ impl CatchUpHarness {
             state,
             active_timer: None,
             allow_ws,
+            allow_ws_ack: true,
             parent_lane_queries: 0,
+            document_lane_queries: Vec::new(),
             ws_ticket_requests: 0,
         }
+    }
+
+    fn seed_owed_container(&self, container_id: &str) {
+        let now_iso = "2026-04-07T00:00:00.000Z";
+        let mut storage = HostStoragePort::new(&self.host);
+        upsert_container(
+            &mut storage,
+            &ContainerRecord {
+                id: container_id.to_owned(),
+                organization_id: "org-1".to_owned(),
+                parent_id: None,
+                metadata_document_id: None,
+                system_slot: None,
+                display_name: None,
+                icon: None,
+                effective_access_level: "admin".to_owned(),
+                root_lane_member: true,
+                local_created_at: now_iso.to_owned(),
+                local_updated_at: now_iso.to_owned(),
+                server_created_at: Some(now_iso.to_owned()),
+                server_updated_at: Some(now_iso.to_owned()),
+            },
+        )
+        .unwrap();
+        request_document_lane_revalidations(
+            &mut storage,
+            &[DocumentLaneRevalidation {
+                container_id: container_id.to_owned(),
+                revision: "rev-1".to_owned(),
+                requested_at: now_iso.to_owned(),
+            }],
+        )
+        .unwrap();
     }
 
     fn wakeup_ms(&self) -> Option<u64> {
@@ -261,6 +302,9 @@ impl CatchUpHarness {
                         queue.push(st);
                     }
                     Some(Effect::SendWebSocket(ws)) => {
+                        if !self.allow_ws_ack {
+                            continue;
+                        }
                         let Some(WsFrame::Text(text)) = ws.frame.as_ref() else {
                             continue;
                         };
@@ -300,6 +344,15 @@ impl CatchUpHarness {
             "/containers/parent-lanes/query" => {
                 self.parent_lane_queries += 1;
                 let parsed: Value = serde_json::from_slice(body_bytes).unwrap();
+                (200, nothing_listed(&parsed))
+            }
+            "/containers/documents/query" => {
+                let parsed: Value = serde_json::from_slice(body_bytes).unwrap();
+                for lane in parsed["lanes"].as_array().into_iter().flatten() {
+                    if let Some(cid) = lane["containerId"].as_str() {
+                        self.document_lane_queries.push(cid.to_owned());
+                    }
+                }
                 (200, nothing_listed(&parsed))
             }
             _ => (200, json!({})),
@@ -553,5 +606,95 @@ fn ws_close_before_ack_starts_catch_up_and_401_renewal_pauses_then_resumes() {
     assert_eq!(
         h.wakeup_ms(),
         Some(t_renew + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
+    );
+}
+
+#[test]
+fn hung_first_ws_without_ack_releases_deferred_discovery_and_polls_owed_lanes_at_60s() {
+    let mut h = CatchUpHarness::new(true);
+    h.allow_ws_ack = false;
+    h.seed_owed_container("ctr-hung-owed");
+    let t0 = h.host.now_ms();
+
+    // First socket opens and sends `known_containers`, but the server never sends
+    // `known_containers_ack`. Deferred discovery stays held while waiting for ack,
+    // yet the 60s catch-up deadline is armed so the session cannot stall forever.
+    let initial = h.step();
+    h.drive(initial);
+    assert!(
+        h.state
+            .sync
+            .as_ref()
+            .unwrap()
+            .pending_ack_discovery_recovery
+    );
+    assert_eq!(h.parent_lane_queries, 0);
+    assert_eq!(h.document_lane_queries, Vec::<String>::new());
+    assert_eq!(
+        h.wakeup_ms(),
+        Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
+    );
+
+    h.advance_and_drive_to(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS - 1);
+    assert!(
+        h.state
+            .sync
+            .as_ref()
+            .unwrap()
+            .pending_ack_discovery_recovery
+    );
+    assert_eq!(h.parent_lane_queries, 0);
+    assert_eq!(h.document_lane_queries, Vec::<String>::new());
+
+    // At +60s, catch-up fires, releases deferred discovery, crawls the root
+    // parent lane, and lists the owed container document lane.
+    h.advance_and_drive_to(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
+    assert!(
+        !h.state
+            .sync
+            .as_ref()
+            .unwrap()
+            .pending_ack_discovery_recovery
+    );
+    assert_eq!(h.parent_lane_queries, 1);
+    assert!(
+        h.document_lane_queries
+            .iter()
+            .any(|cid| cid == "ctr-hung-owed"),
+        "expected owed container document lane to be listed, got {:?}",
+        h.document_lane_queries
+    );
+    assert_eq!(
+        h.wakeup_ms(),
+        Some(t0 + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
+    );
+}
+
+#[test]
+fn periodic_60s_sweep_lists_owed_document_lane_after_initial_recovery() {
+    let mut h = CatchUpHarness::new(false);
+    let t0 = h.host.now_ms();
+    let initial = h.step();
+    h.drive(initial);
+    assert!(
+        !h.state
+            .sync
+            .as_ref()
+            .unwrap()
+            .pending_ack_discovery_recovery
+    );
+    assert_eq!(h.document_lane_queries, Vec::<String>::new());
+
+    // Seed a durable owed document lane AFTER startup recovery already ran; the
+    // 60s periodic sweep must enqueue and list it via `enqueue_owed_document_lanes`.
+    h.seed_owed_container("ctr-periodic-owed");
+    h.advance_and_drive_to(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
+    assert_eq!(h.parent_lane_queries, 1);
+    assert!(
+        h.document_lane_queries
+            .iter()
+            .any(|cid| cid == "ctr-periodic-owed"),
+        "expected periodic sweep to list owed lane, got {:?}",
+        h.document_lane_queries
     );
 }

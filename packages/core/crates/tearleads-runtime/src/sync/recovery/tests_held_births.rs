@@ -17,7 +17,9 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_i
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_http_slots::timer;
-use crate::sync::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
+use crate::sync::tests_live_sync::{
+    DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_acknowledged_engine,
+};
 use crate::sync::tests_live_sync_fixtures::{
     LiveActor, call_ok, deliver_http_json, find_http_effect,
 };
@@ -26,7 +28,7 @@ use crate::test_host::NativeCallbackHost;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 fn setup() -> (NativeCallbackHost, WasmEngineState, LiveActor) {
-    let (host, mut state, actor) = setup_authed_engine(true);
+    let (host, mut state, actor) = setup_acknowledged_engine();
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     (host, state, actor)
 }

@@ -8,6 +8,7 @@
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
 
+use crate::documents::tests_moved_note_place::nothing_listed;
 use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync_fixtures::{
@@ -35,6 +36,58 @@ pub(crate) fn setup_authed_engine(
     let host = NativeCallbackHost::open_memory().unwrap();
     let actor = LiveActor::new(7, ORG_ID, USER_ID, DEV_ID);
     let state = start_authed_engine(&host, &actor, install_creds);
+    (host, state, actor)
+}
+
+/// Completes the initial `known_containers` acknowledgement on an open
+/// `DeclaringInitial` test socket and settles its empty initial root crawl so
+/// tests exercising long-lived timers/backoffs run as an acknowledged session.
+pub(crate) fn acknowledge_open_ws(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    let decl_id = match state
+        .sync
+        .as_ref()
+        .expect("sync runtime")
+        .engine
+        .realtime()
+        .connection_state()
+    {
+        tearleads_engine::sync::realtime::RealtimeConnectionState::DeclaringInitial {
+            declaration_id,
+            ..
+        } => declaration_id.clone(),
+        other => panic!("expected DeclaringInitial realtime state, got {other:?}"),
+    };
+    let ack = json!({
+        "type": "known_containers_ack",
+        "declarationId": decl_id,
+        "containerIds": [],
+    });
+    let mut step = call_ok(
+        host,
+        state,
+        "syncOnWsFrame",
+        &json!({ "text": serde_json::to_string(&ack).unwrap() }),
+    );
+    assert_eq!(step["realtimeState"], "acknowledged", "{step}");
+    for _ in 0..8 {
+        let Some((req_id, _, url, body)) = find_http_effect(&step) else {
+            return;
+        };
+        let reply = if url.ends_with("/organization-memberships") {
+            json!({ "memberships": [], "revision": "rev-0" })
+        } else if url.ends_with("/containers/parent-lanes/query") {
+            nothing_listed(&body)
+        } else {
+            panic!("unexpected initial ack request: {url}");
+        };
+        step = deliver_http_json(host, state, req_id, 200, &reply);
+    }
+    panic!("initial ack did not settle: {step}");
+}
+
+pub(crate) fn setup_acknowledged_engine() -> (NativeCallbackHost, WasmEngineState, LiveActor) {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    acknowledge_open_ws(&host, &mut state);
     (host, state, actor)
 }
 

@@ -108,7 +108,7 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let idle = |rt: &Self| rt.admits_background(BackgroundPass::Other, None, now_ms);
-        self.try_start_realtime_connect(now_ms, effects);
+        self.try_start_realtime_connect(host, now_ms, effects);
         if !idle(self) {
             return;
         }

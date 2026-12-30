@@ -290,7 +290,7 @@ impl WasmSyncRuntime {
     fn build_active_parent_lanes<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        batch_admitted: Vec<(AdmittedLane, Option<String>)>,
+        batch_admitted: &[(AdmittedLane, Option<String>)],
     ) -> Result<BuiltParentLaneBatch, (&'static str, String)> {
         let mut rng = HostRng::new(host);
         let revalidation_revision =
@@ -356,13 +356,13 @@ impl WasmSyncRuntime {
             }
             active_lanes.push(ParentLaneAdmittedEntry {
                 kind: ParentLaneSlotKind::Admitted {
-                    admitted_key: lane_admitted.key,
+                    admitted_key: lane_admitted.key.clone(),
                     admitted_token: lane_admitted.token,
                     root_crawl_id,
                 },
                 started_refresh_epoch: refresh_epoch,
                 entry: ParentLaneBatchEntry::new(
-                    pid,
+                    pid.clone(),
                     lane_id,
                     watermark,
                     revalidation_revision.clone(),
@@ -433,9 +433,11 @@ impl WasmSyncRuntime {
             lanes: mut active_lanes,
             root_membership,
         } = self
-            .build_active_parent_lanes(host, batch_admitted)
-            .inspect_err(|_| self.on_parent_lane_not_admitted(parent_id, now_ms))?;
-        self.note_batch_root_crawl_started(parent_id, &active_lanes, now_ms);
+            .build_active_parent_lanes(host, &batch_admitted)
+            .inspect_err(|err| {
+                self.on_unbuilt_parent_batch_failed(&batch_admitted, now_ms, err);
+            })?;
+        self.note_batch_root_crawl_started(&batch_admitted, &active_lanes, now_ms);
         if active_lanes.is_empty() {
             return Ok(LaneStartOutcome::Settled);
         }

@@ -181,7 +181,7 @@ impl WasmSyncRuntime {
                 let app_kind = self.engine.config().app_kind.clone();
                 self.enqueue_unhydrated_attachments(&mut ack_storage, &app_kind);
             }
-            self.arm_and_evaluate_unacknowledged_catch_up(host.now_ms());
+            self.evaluate_unacknowledged_catch_up(host.now_ms());
         }
         let mut slices = Vec::new();
         if rt_effects.crawl_root_lane || !rt_effects.reconcile_container_ids.is_empty() {
