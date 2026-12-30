@@ -60,6 +60,10 @@ test("the Explorer item list switches between small rows, large rows, and a grid
     const table = page.getByRole("table", { name: ITEMS_LABEL });
     const firstRow = table.locator("tbody tr.explorer-item-table-row").first();
     await expect(firstRow).toBeVisible({ timeout: 30_000 });
+    await expect(firstRow.locator(".mini-app-item-icon").first()).toHaveCSS(
+      "pointer-events",
+      "none",
+    );
     const small = await rowGeometry(firstRow);
 
     // Large rows: the shared 96px pitch and an 80px square visual.

@@ -18,6 +18,7 @@
     var(--document-avatar-size) *
     var(--document-avatar-glyph-ratio)
   );
+  pointer-events: none;
 }
 
 /* Pixel sizes match virtualized row/list visual slots across both shells. */

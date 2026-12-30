@@ -169,3 +169,55 @@ test("a PDF blob previews inline at a fixed height in its detail", async ({
   expect(pages.width).toBeCloseTo(widget.width, 0);
   expect(pages.height).toBeCloseTo(widget.height - toolbar.height, 0);
 });
+
+// Clicking a button whose visual swaps asynchronously (e.g. a file-type icon
+// replaced by a freshly drawn thumbnail between mousedown and mouseup) must
+// still fire click on the button instead of dropping it on the detached
+// mousedown target.
+async function clickWhileVisualSwaps(page: Page, visual: Locator) {
+  const box = await boxOf(visual);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await visual.evaluate((container) => {
+    const replacement = document.createElement("span");
+    replacement.style.display = "block";
+    replacement.style.width = "100%";
+    replacement.style.height = "100%";
+    container.replaceChildren(replacement);
+  });
+  await page.mouse.up();
+}
+
+test("clicking a thumbnail button still opens it if the visual swaps mid-press", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await attachThumbnailToNewNote(page);
+
+  const noteTile = page.getByRole("button", { name: "Open thumbnail.svg" });
+  await expect(
+    noteTile.locator(".note-document-attachment-thumb-image"),
+  ).toBeVisible();
+  await clickWhileVisualSwaps(
+    page,
+    noteTile.locator(".note-document-attachment-thumb"),
+  );
+  await expect(page.getByRole("dialog")).toBeVisible();
+
+  await page.goto("/app/explorer/blobs");
+  const button = page
+    .getByRole("table", { name: "Blob Browser" })
+    .locator("tbody tr")
+    .filter({ hasText: "thumbnail.svg" })
+    .getByRole("button")
+    .first();
+  await expect(
+    button.locator(".explorer-blob-browser-thumb-image"),
+  ).toBeVisible();
+
+  await clickWhileVisualSwaps(page, button.locator(".mini-app-item-thumb"));
+
+  await expect(
+    page.getByRole("table", { name: "Document Links" }),
+  ).toBeVisible();
+});

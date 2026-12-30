@@ -105,11 +105,14 @@
 }
 
 /* Every item-view glyph (document, folder, blob type, shared-with-me) shares
-   the theme-derived foreground and opacity. */
+   the theme-derived foreground and opacity. Decorative visuals ignore pointer
+   events so an async swap from fallback icon to rendered thumbnail between
+   mousedown and mouseup never detaches the mousedown target and drops click. */
 .mini-app-item-icon {
   flex: 0 0 auto;
   color: var(--mini-app-item-icon-color);
   opacity: var(--mini-app-item-icon-opacity);
+  pointer-events: none;
 }
 
 /* Regular (`rows`) view and inline item references (folder columns, sidebar
@@ -143,6 +146,7 @@
   flex: 0 0 auto;
   object-fit: cover;
   border: var(--border);
+  pointer-events: none;
 }
 
 .mini-app-item-thumb-image--inline {
@@ -174,6 +178,7 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
 }
 
 /* Large rows. MINI_APP_LARGE_ROW_HEIGHT (96px) budgets the large-row square
