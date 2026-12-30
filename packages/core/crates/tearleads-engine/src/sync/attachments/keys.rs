@@ -16,7 +16,9 @@ use zeroize::Zeroizing;
 
 use super::super::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64};
 use super::super::crypto_kek::derive_container_kek_wrapping_key_pair;
+use super::super::ids::{BlobId, ContainerId, DocumentId, OrganizationId};
 use super::super::{SyncError, artifact_from_json, hex_lower};
+use super::wire_types::BlobWrappedKeyTarget;
 
 /// Wire suite for ML-KEM-1024 blob content-key wraps.
 pub const BLOB_CONTENT_KEY_KEM_WRAP_SUITE: &str =
@@ -72,25 +74,56 @@ pub fn compute_blob_target_hash(targets: &[BlobContentKeyTargetRef]) -> Result<S
     Ok(hex_lower(&digest))
 }
 
+/// Typed inputs for computing a v1 `blobAccessManifestHash` via `tearleads-core`.
+#[derive(Debug, Clone, Copy)]
+pub struct BlobAccessManifestInput<'a> {
+    /// Target blob ID.
+    pub blob_id: BlobId<'a>,
+    /// Owning organization ID.
+    pub organization_id: OrganizationId<'a>,
+    /// Active binding IDs bound to this blob.
+    pub active_binding_ids: &'a [String],
+    /// Document link-set manifest hashes referencing this blob.
+    pub document_manifest_hashes: &'a [String],
+    /// Linked container manifest hashes.
+    pub linked_container_manifest_hashes: &'a [String],
+    /// Linked container key epoch IDs.
+    pub linked_container_key_epoch_ids: &'a [String],
+    /// Canonical `blobKeyTargetHash`.
+    pub blob_key_target_hash: &'a str,
+}
+
 /// Computes `computeBlobAccessManifestHash` via `tearleads-core`.
 ///
 /// # Errors
 /// Returns [`SyncError`] if manifest fields are invalid.
-pub fn compute_blob_access_manifest_hash(manifest_json: &Value) -> Result<String, SyncError> {
-    let art = artifact_from_json(manifest_json)?;
+pub fn compute_blob_access_manifest_hash(
+    input: &BlobAccessManifestInput<'_>,
+) -> Result<String, SyncError> {
+    let manifest_json = crate::json_obj! {
+        "version": 1,
+        "blobId": input.blob_id.as_str(),
+        "organizationId": input.organization_id.as_str(),
+        "activeBindingIds": input.active_binding_ids,
+        "documentManifestHashes": input.document_manifest_hashes,
+        "linkedContainerManifestHashes": input.linked_container_manifest_hashes,
+        "linkedContainerKeyEpochIds": input.linked_container_key_epoch_ids,
+        "blobKeyTargetHash": input.blob_key_target_hash,
+    };
+    let art = artifact_from_json(&manifest_json)?;
     let digest = read_artifact(Some(&art), "blobAccessManifest", blob_access_manifest_hash)??;
     Ok(hex_lower(&digest))
 }
 
 fn blob_kem_wrap_aad(
-    blob_id: &str,
+    blob_id: BlobId<'_>,
     content_key_epoch: u32,
-    container_id: &str,
+    container_id: ContainerId<'_>,
     container_key_epoch_id: &str,
     container_pk_fingerprint: &str,
 ) -> Result<Vec<u8>, SyncError> {
     let payload = canonical_obj(vec![
-        ("containerId", CanonicalJson::from(container_id)),
+        ("containerId", CanonicalJson::from(container_id.as_str())),
         (
             "containerKeyEpochId",
             CanonicalJson::from(container_key_epoch_id),
@@ -103,7 +136,7 @@ fn blob_kem_wrap_aad(
             "contentKeyEpoch",
             canonical_u64(u64::from(content_key_epoch))?,
         ),
-        ("objectId", CanonicalJson::from(blob_id)),
+        ("objectId", CanonicalJson::from(blob_id.as_str())),
         (
             "suite",
             CanonicalJson::from(BLOB_CONTENT_KEY_KEM_WRAP_SUITE),
@@ -143,9 +176,9 @@ pub fn wrap_blob_content_key_targets<R: RngPort + ?Sized>(
         }
         let pk_fp = hex_lower(&sha256_bytes(pk));
         let aad = blob_kem_wrap_aad(
-            blob_id,
+            BlobId::new(blob_id),
             content_key_epoch,
-            &target.container_id,
+            ContainerId::new(&target.container_id),
             &target.container_key_epoch_id,
             &pk_fp,
         )?;
@@ -176,34 +209,39 @@ pub fn wrap_blob_content_key_targets<R: RngPort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError::Crypto`] if no matching target unwraps or targets conflict.
 pub fn unwrap_blob_content_key_from_targets(
-    blob_id: &str,
+    blob_id: BlobId<'_>,
     content_key_epoch: u32,
     expected_binding_id: &str,
-    expected_document_id: &str,
-    targets: &[Value],
+    expected_document_id: DocumentId<'_>,
+    targets: &[BlobWrappedKeyTarget],
     container_keks_by_epoch_id: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
     let mut unwrapped_key: Option<Zeroizing<[u8; 32]>> = None;
     let mut saw_matching_binding = false;
     for entry in targets {
-        if entry.get("bindingId").and_then(Value::as_str) != Some(expected_binding_id)
-            || entry.get("documentId").and_then(Value::as_str) != Some(expected_document_id)
+        if entry.binding_id != expected_binding_id
+            || entry.document_id != expected_document_id.as_str()
         {
             continue;
         }
         saw_matching_binding = true;
         let (Some(cid), Some(epoch_id)) = (
-            entry.get("containerId").and_then(Value::as_str),
-            entry.get("containerKeyEpochId").and_then(Value::as_str),
+            entry.container_id.as_deref(),
+            entry.container_key_epoch_id.as_deref(),
         ) else {
             continue;
         };
         let Some(kek) = container_keks_by_epoch_id.get(epoch_id) else {
             continue;
         };
-        let Ok(candidate) =
-            unwrap_single_blob_target(blob_id, content_key_epoch, cid, epoch_id, kek, entry)
-        else {
+        let Ok(candidate) = unwrap_single_blob_target(
+            blob_id,
+            content_key_epoch,
+            ContainerId::new(cid),
+            epoch_id,
+            kek,
+            entry,
+        ) else {
             continue;
         };
         if let Some(ref existing) = unwrapped_key {
@@ -225,27 +263,23 @@ pub fn unwrap_blob_content_key_from_targets(
 }
 
 fn unwrap_single_blob_target(
-    blob_id: &str,
+    blob_id: BlobId<'_>,
     content_key_epoch: u32,
-    container_id: &str,
+    container_id: ContainerId<'_>,
     container_key_epoch_id: &str,
     kek: &[u8; 32],
-    entry: &Value,
+    entry: &BlobWrappedKeyTarget,
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
     let wk_b64 = entry
-        .get("wrappedKey")
-        .and_then(Value::as_str)
+        .wrapped_key
+        .as_deref()
         .ok_or_else(|| SyncError::crypto("blob target missing wrappedKey"))?;
-    let meta = entry
-        .get("wrappingMetadata")
-        .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::crypto("blob target missing wrappingMetadata"))?;
-    if meta.get("suite").and_then(Value::as_str) != Some(BLOB_CONTENT_KEY_KEM_WRAP_SUITE) {
+    if entry.suite.as_deref() != Some(BLOB_CONTENT_KEY_KEM_WRAP_SUITE) {
         return Err(SyncError::crypto("unexpected blob wrap suite"));
     }
-    let kem_b64 = meta
-        .get("kemCipherText")
-        .and_then(Value::as_str)
+    let kem_b64 = entry
+        .kem_ciphertext
+        .as_deref()
         .ok_or_else(|| SyncError::crypto("blob target missing kemCipherText"))?;
     let (Some(wk), Some(kem_ct)) = (
         decode_canonical_base64(wk_b64),
@@ -253,7 +287,7 @@ fn unwrap_single_blob_target(
     ) else {
         return Err(SyncError::crypto("invalid base64 in blob content-key wrap"));
     };
-    let kp = derive_container_kek_wrapping_key_pair(container_id, kek)?;
+    let kp = derive_container_kek_wrapping_key_pair(container_id.as_str(), kek)?;
     let pk_fp = hex_lower(&sha256_bytes(&kp.public_key));
     let aad = blob_kem_wrap_aad(
         blob_id,

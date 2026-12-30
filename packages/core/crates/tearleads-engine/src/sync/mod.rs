@@ -4,6 +4,8 @@
 
 /// Attachment blob v2 encryption, multipart staging, binding/detach, and hydration.
 pub mod attachments;
+/// Zero-cost borrowed ID and cryptographic hash newtypes shared across sync modules.
+pub mod ids;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
 /// Writer-projection batch queries and KEK/DEK log pagination.

@@ -12,8 +12,8 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::attachments::{
-    AttachmentUploadInput, AttachmentUploadOutcome, VerifiedDocumentBindVersion,
-    upload_and_bind_document_attachment,
+    AttachmentUploadInput, AttachmentUploadOutcome, AttachmentUploadPorts,
+    VerifiedDocumentBindVersion, upload_and_bind_document_attachment,
 };
 use crate::sync::hex_lower;
 use crate::test_support::{
@@ -172,11 +172,7 @@ fn resumable_multipart_upload_and_409_access_stale_reuses_stage_without_reupload
     let access_v1 = fx.access(&"1".repeat(64), &"a".repeat(64));
     let access_v2 = fx.access(&"2".repeat(64), &"b".repeat(64));
     let outcome = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client, &mut store, &crypto, &mut rng),
         AttachmentUploadInput {
             pending,
             document_id: "doc-1",
@@ -278,11 +274,7 @@ fn multipart_resume_skips_completed_parts_handles_500_404_and_abandonment() {
     )]);
     let mut client_500 = authed_client(&mut http_500, &clock);
     let err = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client_500,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client_500, &mut store, &crypto, &mut rng),
         make_input(pending.clone()),
         |_c| unreachable!(),
         |_c, _| unreachable!(),
@@ -342,11 +334,7 @@ fn multipart_resume_skips_completed_parts_handles_500_404_and_abandonment() {
     let mut client_res = authed_client(&mut http_res, &clock);
     let mut ver_calls = 0_u32;
     let abandoned = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client_res,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client_res, &mut store, &crypto, &mut rng),
         make_input(pending.clone()),
         |_c| unreachable!(),
         |_c, force| {
@@ -391,11 +379,7 @@ fn multipart_resume_skips_completed_parts_handles_500_404_and_abandonment() {
     let mut client_lie = authed_client(&mut http_lie, &clock);
     assert!(
         upload_and_bind_document_attachment(
-            &mut db,
-            &mut client_lie,
-            &mut store,
-            &crypto,
-            &mut rng,
+            AttachmentUploadPorts::new(&mut db, &mut client_lie, &mut store, &crypto, &mut rng),
             make_input(pending.clone()),
             |_c| unreachable!(),
             |_c, _| unreachable!(),
@@ -426,11 +410,7 @@ fn multipart_resume_skips_completed_parts_handles_500_404_and_abandonment() {
     ]);
     let mut client_adopt = authed_client(&mut http_adopt, &clock);
     let adopted = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client_adopt,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client_adopt, &mut store, &crypto, &mut rng),
         make_input(pending.clone()),
         |_c| unreachable!(),
         |_c, _| unreachable!(),
@@ -457,11 +437,7 @@ fn multipart_resume_skips_completed_parts_handles_500_404_and_abandonment() {
     ]);
     let mut client_404 = authed_client(&mut http_404, &clock);
     let rec = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client_404,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client_404, &mut store, &crypto, &mut rng),
         make_input(pending),
         |_c| unreachable!(),
         |_c, _| unreachable!(),

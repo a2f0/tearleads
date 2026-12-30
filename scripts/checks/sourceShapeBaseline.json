@@ -171,10 +171,7 @@
     "packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct.rs": 1,
     "packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct_renewal.rs": 2,
     "packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_served_folder.rs": 9,
-    "packages/core/crates/tearleads-engine/src/sync/attachments/keys.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/attachments/upload_bind.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/attachments/verify.rs": 2,
-    "packages/core/crates/tearleads-engine/src/sync/attachments/verify_anchor.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/crawl/cancelled_moves.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/crawl/cited_paths.rs": 18,
     "packages/core/crates/tearleads-engine/src/sync/crawl/cited_paths_floors.rs": 13,
@@ -675,21 +672,6 @@
     },
     "packages/core/crates/tearleads-engine/src/seed/verify_owner.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/attachments/detach.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/attachments/upload.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/attachments/upload_bind.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/attachments/upload_stage.rs": {
-      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/sync/crawl/containers.rs": {
       "rustTooManyArguments": 1

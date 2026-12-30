@@ -209,12 +209,13 @@ fn bob_gets_no_key_of_an_attachment() {
             continue;
         };
         let targets = bound["contentKeyBundle"]["targets"].as_array().unwrap();
+        let parsed_targets = crate::sync::attachments::parse_blob_wrapped_key_targets(targets);
         let opened = unwrap_blob_content_key_from_targets(
-            bound["body"]["blobId"].as_str().unwrap(),
+            crate::sync::ids::BlobId::new(bound["body"]["blobId"].as_str().unwrap()),
             1,
             targets[0]["bindingId"].as_str().unwrap(),
-            DOCUMENT,
-            targets,
+            crate::sync::ids::DocumentId::new(DOCUMENT),
+            &parsed_targets,
             &case.bobs_keys,
         );
         assert!(opened.is_err(), "{label}: Bob opens the file's key");

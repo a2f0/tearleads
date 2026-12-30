@@ -14,12 +14,14 @@ use crate::blobs::BlobStorePort;
 
 use super::super::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use super::super::http::SyncHttpClient;
+use super::super::ids::{BlobId, DocumentId};
 use super::super::{SyncError, hex_lower};
 use super::envelope::decrypt_blob_v2_bytes;
 use super::keys::unwrap_blob_content_key_from_targets;
 use super::local_files::{HeldSlots, missing_blob_binding_key, store_downloaded_file};
 use super::verify::{AttachmentBindingVerifyInput, verify_attachment_binding_and_write_header};
 use super::wire_http::{download_encrypted_blob_bytes, list_document_attachments};
+use super::wire_parse::{parse_blob_target_refs, parse_blob_wrapped_key_targets};
 use super::wire_types::BlobAttachmentSummaryWire;
 
 /// Slot metadata from the document's Loro content used during hydration.
@@ -149,6 +151,12 @@ where
 {
     let mut input = input;
     let bindings = list_document_attachments(storage, client, input.document_id)?;
+    let mut ports = HydratePorts {
+        storage,
+        client,
+        blob_store,
+        crypto,
+    };
     let mut results = Vec::new();
     for slot in input.slots {
         let Some(binding) = bindings.iter().find(|b| b.slot_id == slot.slot_id) else {
@@ -163,28 +171,32 @@ where
             continue;
         }
         let binding_auth = resolve_authorization(&binding.document_manifest_hash)?;
-        if let Some(hydrated) = hydrate_one_slot(
-            storage,
-            client,
-            blob_store,
-            crypto,
-            slot,
-            binding,
-            &binding_auth,
-            &mut input,
-        )? {
+        if let Some(hydrated) =
+            hydrate_one_slot(&mut ports, slot, binding, &binding_auth, &mut input)?
+        {
             results.push(hydrated);
         }
     }
     Ok(results)
 }
 
-#[allow(clippy::too_many_arguments)]
+struct HydratePorts<
+    'a,
+    'c,
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+> {
+    storage: &'a mut S,
+    client: &'a mut SyncHttpClient<'c, H, K>,
+    blob_store: &'a mut B,
+    crypto: &'a C,
+}
+
 fn hydrate_one_slot<S, H, K, B, C>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    blob_store: &mut B,
-    crypto: &C,
+    ports: &mut HydratePorts<'_, '_, S, H, K, B, C>,
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
     document_authorization: &DocumentWriteAuthorizationEvidence,
@@ -215,7 +227,7 @@ where
             signer_public_keys: input.signer_public_keys,
         })?;
     let (_desc, encrypted_bytes) =
-        download_encrypted_blob_bytes(client, &binding.blob_id, slot.max_encrypted_bytes)?;
+        download_encrypted_blob_bytes(ports.client, &binding.blob_id, slot.max_encrypted_bytes)?;
     let actual_ct_sha = hex_lower(&sha256_bytes(&encrypted_bytes));
     if binding
         .write_header
@@ -227,7 +239,7 @@ where
             "attachment writeHeader ciphertextHash does not match downloaded blob",
         ));
     }
-    let plaintext = decrypt_verified_binding_bytes(crypto, binding, input, &encrypted_bytes)?;
+    let plaintext = decrypt_verified_binding_bytes(ports.crypto, binding, input, &encrypted_bytes)?;
     let content_sha256 = hex_lower(&sha256_bytes(&plaintext));
     let intent_mismatch = content_sha256 != slot.content_sha256;
     if intent_mismatch && input.held_slots.contains_key(&slot.slot_id) {
@@ -241,8 +253,8 @@ where
     let storage_key = format!("blob-{}", binding.blob_id);
     let held_key = input.held_slots.get(&slot.slot_id).map(|(k, _)| k.as_str());
     store_downloaded_file(
-        storage,
-        blob_store,
+        ports.storage,
+        ports.blob_store,
         held_key,
         &AttachmentBlobProjectionRecord {
             local_id: input.local_id.to_owned(),
@@ -258,7 +270,7 @@ where
         &plaintext,
     )?;
     crate::sync::provenance::blob_records::record_verified_wire_binding(
-        storage,
+        ports.storage,
         binding,
         input.document_id,
         Some(input.local_id),
@@ -300,46 +312,20 @@ pub(crate) fn decrypt_verified_binding_bytes<C: BulkCryptoPort + ?Sized>(
         .get("targets")
         .and_then(Value::as_array)
         .ok_or_else(|| SyncError::crypto("contentKeyBundle missing targets"))?;
-    let mut target_refs = Vec::with_capacity(targets_arr.len());
-    for entry in targets_arr {
-        let obj = entry
-            .as_object()
-            .ok_or_else(|| SyncError::crypto("contentKeyBundle target must be object"))?;
-        let req_str = |k: &str| {
-            obj.get(k)
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| SyncError::Crypto(format!("contentKeyBundle target missing {k}")))
-        };
-        let ep_u64 = obj
-            .get("containerKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| {
-                SyncError::crypto("contentKeyBundle target invalid containerKeyEpoch")
-            })?;
-        target_refs.push(super::keys::BlobContentKeyTargetRef {
-            binding_id: req_str("bindingId")?.to_owned(),
-            document_id: req_str("documentId")?.to_owned(),
-            container_id: req_str("containerId")?.to_owned(),
-            container_manifest_hash: req_str("containerManifestHash")?.to_owned(),
-            container_key_epoch_id: req_str("containerKeyEpochId")?.to_owned(),
-            container_key_epoch: u32::try_from(ep_u64)
-                .map_err(|_| SyncError::crypto("containerKeyEpoch exceeds u32"))?,
-        });
-    }
+    let target_refs = parse_blob_target_refs(targets_arr, "contentKeyBundle")?;
     if super::keys::compute_blob_target_hash(&target_refs)? != claimed_target_hash {
         return Err(SyncError::Crypto(
             "attachment contentKeyBundle targetHash or epoch disagreed with verified targets"
                 .to_owned(),
         ));
     }
+    let wrapped_targets = parse_blob_wrapped_key_targets(targets_arr);
     let blob_dek = unwrap_blob_content_key_from_targets(
-        &binding.blob_id,
+        BlobId::new(&binding.blob_id),
         binding.content_key_epoch,
         &binding.binding_id,
-        input.document_id,
-        targets_arr,
+        DocumentId::new(input.document_id),
+        &wrapped_targets,
         input.container_keks_by_epoch_id,
     )?;
     decrypt_blob_v2_bytes(

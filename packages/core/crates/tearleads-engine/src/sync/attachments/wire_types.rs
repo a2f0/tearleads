@@ -3,12 +3,68 @@
 
 use serde_json::Value;
 
+use tearleads_core::canonical::StringSet;
+
 use super::super::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use super::super::{SyncError, WriterKeyMap};
+use super::keys::BlobContentKeyTargetRef;
 use super::verify::{
     AttachmentBindingVerifyInput, VerifiedBlobKekProjection,
     verify_attachment_binding_and_write_header,
 };
+
+/// Parsed wire representation of a `blobKekTargets` or `writeAuthorization`
+/// JSON projection before cryptographic hash and membership verification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobKekTargetsWire {
+    /// Claimed blob ID.
+    pub blob_id: String,
+    /// Claimed owning organization ID.
+    pub organization_id: String,
+    /// Claimed active binding IDs.
+    pub active_binding_ids: Vec<String>,
+    /// Claimed document manifest hashes.
+    pub document_manifest_hashes: Vec<String>,
+    /// Claimed linked container manifest hashes.
+    pub linked_container_manifest_hashes: Vec<String>,
+    /// Claimed linked container key epoch IDs.
+    pub linked_container_key_epoch_ids: Vec<String>,
+    /// Claimed `blobKeyTargetHash`.
+    pub claimed_target_hash: String,
+    /// Claimed `blobAccessManifestHash`.
+    pub claimed_manifest_hash: String,
+    /// Parsed target reference tuples.
+    pub targets: Vec<BlobContentKeyTargetRef>,
+}
+
+/// Parsed wire entry from `contentKeyBundle.targets` for ML-KEM-1024 blob DEK
+/// unwrapping. Optional envelope fields preserve partial-entry skipping when
+/// another accessible container target unwraps cleanly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobWrappedKeyTarget {
+    /// Binding identifier.
+    pub binding_id: String,
+    /// Document identifier.
+    pub document_id: String,
+    /// Target container identifier, if present.
+    pub container_id: Option<String>,
+    /// Target container key epoch ID, if present.
+    pub container_key_epoch_id: Option<String>,
+    /// Canonical base64 wrapped DEK, if present.
+    pub wrapped_key: Option<String>,
+    /// Wrapping suite string, if present.
+    pub suite: Option<String>,
+    /// Canonical base64 ML-KEM-1024 ciphertext, if present.
+    pub kem_ciphertext: Option<String>,
+}
+
+/// Verified document-manifest anchor fields extracted from
+/// [`DocumentWriteAuthorizationEvidence::document_manifest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct DocumentManifestAnchor {
+    pub(super) manifest_hash: Option<String>,
+    pub(super) linked_container_ids: StringSet,
+}
 
 /// Maximum `firstParts` descriptors carried on `POST /blobs/stages/multipart`.
 pub const MAX_MULTIPART_FIRST_PARTS: usize = 4;

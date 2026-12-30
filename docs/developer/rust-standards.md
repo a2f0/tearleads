@@ -342,8 +342,10 @@ especially `tearleads-engine` and `tearleads-runtime`:
     unverified `&Value` parameter into a context-struct field does not count
     as trust-boundary progress and must be rejected in review.
   - Prefer concrete, non-generic newtypes for identifiers and hashes
-    (`DocumentId`, `OrganizationId`, `ManifestHash`) over raw `&str` when
-    multiple IDs travel together.
+    (`DocumentId`, `OrganizationId`, `ContainerId`, `BlobId`, `ManifestHash`
+    in
+    [`tearleads-engine/src/sync/ids.rs`](../../packages/core/crates/tearleads-engine/src/sync/ids.rs))
+    over raw `&str` when multiple IDs travel together.
   - Avoid adding `serde::Deserialize` derives or generic `impl AsRef<str>`
     monomorphization bloat to WASM-linked crates (`tearleads-engine`,
     `tearleads-runtime`); protect the gzip ceilings in

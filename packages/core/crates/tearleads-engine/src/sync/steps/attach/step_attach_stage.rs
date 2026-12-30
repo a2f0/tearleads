@@ -15,11 +15,11 @@ use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::encode_version_vector;
 
 use crate::sync::attachments::{
-    AttachmentAccessMaterial, AttachmentEventSigner, BlobEncryptionPlan,
-    MAX_MULTIPART_BLOB_PART_BYTES, MAX_MULTIPART_FIRST_PARTS, MultipartFirstPartRequest,
-    MultipartPartUploadGrantWire, MultipartStageStatusWire, PreparedBindEnvelope,
-    VerifiedDocumentBindVersion, build_signed_bind_envelope, ensure_persisted_upload_identity,
-    is_part_grant_fresh, prepare_blob_encryption,
+    AttachmentAccessMaterial, AttachmentEventSigner, BindEnvelopeInput, BlobEncryptionPlan,
+    MAX_MULTIPART_BLOB_PART_BYTES, MAX_MULTIPART_FIRST_PARTS, MultipartPartUploadGrantWire,
+    MultipartStageStatusWire, PreparedBindEnvelope, VerifiedDocumentBindVersion,
+    build_signed_bind_envelope, ensure_persisted_upload_identity, is_part_grant_fresh,
+    prepare_blob_encryption, prepare_first_stage_parts,
 };
 use crate::sync::documents::document_pull::read_sendable_processed_cursor;
 use crate::sync::documents::document_write::random_uuid_v4;
@@ -276,26 +276,17 @@ pub(in crate::sync) fn build_initiate_stage_request<P: StepPorts>(
             "multipart stage initiation requires 1..={MAX_MULTIPART_FIRST_PARTS} firstParts"
         )));
     }
-    let mut first_reqs = Vec::with_capacity(first_count);
-    {
+    let first_reqs = {
         let source = SliceBlobSource(&active.raw_plain);
-        for idx in 0..first_count {
-            let part_num = u32::try_from(idx + 1).unwrap_or(1);
-            let bytes = active.plan.encrypt_transport_part_cached(
-                deps.crypto,
-                &source,
-                idx,
-                &mut active.last_encrypted_chunk,
-            )?;
-            let md5 = md5_base64(&bytes);
-            first_reqs.push(MultipartFirstPartRequest {
-                part_number: part_num,
-                byte_length: bytes.len(),
-                content_md5: md5.clone(),
-            });
-            active.prepared_first_parts.push((part_num, bytes, md5));
-        }
-    }
+        prepare_first_stage_parts(
+            deps.crypto,
+            &active.plan,
+            &source,
+            first_count,
+            &mut active.prepared_first_parts,
+            &mut active.last_encrypted_chunk,
+        )?
+    };
     let parts_json: Vec<Value> = first_reqs
         .iter()
         .map(|p| {
@@ -457,17 +448,19 @@ pub(in crate::sync) fn build_signed_bind_http_request<P: StepPorts>(
     let signer = attachment_event_signer(deps.exec.author());
     let prepared = build_signed_bind_envelope(
         deps.rng,
-        &signer,
-        &active.access,
-        &active.plan,
-        &active.content_key,
-        &binding_id,
-        &event_id,
-        document_id,
-        &active.pending.slot_id,
-        active.kind.expected_binding_id(),
-        &stage_id,
-        deps.env.now_iso,
+        &BindEnvelopeInput {
+            signer: &signer,
+            access: &active.access,
+            plan: &active.plan,
+            content_key: &active.content_key,
+            binding_id: &binding_id,
+            event_id: &event_id,
+            document_id: crate::sync::ids::DocumentId::new(document_id),
+            slot_id: &active.pending.slot_id,
+            expected_binding_id: active.kind.expected_binding_id(),
+            stage_id: &stage_id,
+            signed_at: deps.env.now_iso,
+        },
     )?;
     let mut req_map = prepared.base_body.clone();
     req_map.insert(

@@ -13,32 +13,21 @@ use tearleads_core::keying::enums::{AccessEventType, AccessObjectKind};
 use tearleads_core::keying::read_artifact;
 use tearleads_core::pqc::ml_dsa87_verify;
 
+use super::super::ids::{DocumentId, ManifestHash};
 use super::super::{SyncError, artifact_from_json, hex_lower};
 use super::envelope::BlobEncryptionPlan;
 use super::keys::BlobContentKeyTargetRef;
 use super::verify::VerifiedBlobKekProjection;
-use super::wire_types::BlobAttachmentSummaryWire;
+use super::wire_types::{BlobAttachmentSummaryWire, DocumentManifestAnchor};
 
 pub(super) fn assert_write_targets_anchored_to_document_manifest<'a>(
-    document_manifest: &Value,
+    anchor: &DocumentManifestAnchor,
     write_targets: &'a VerifiedBlobKekProjection,
-    document_id: &str,
-    document_manifest_hash: &str,
+    document_id: DocumentId<'_>,
+    document_manifest_hash: ManifestHash<'_>,
 ) -> Result<Vec<&'a BlobContentKeyTargetRef>, SyncError> {
-    let anchored_doc_hash = document_manifest
-        .get("manifestHash")
-        .and_then(Value::as_str);
-    let anchored_containers: StringSet = document_manifest
-        .get("state")
-        .and_then(|s| s.get("linkedContainerIds"))
-        .and_then(Value::as_array)
-        .map(|arr| {
-            tearleads_core::canonical::StringSet::from_iter(
-                arr.iter().filter_map(Value::as_str).map(str::to_owned),
-            )
-        })
-        .unwrap_or_default();
-    let has_anchored_manifest = anchored_doc_hash == Some(document_manifest_hash)
+    let anchored_doc_hash = anchor.manifest_hash.as_deref();
+    let has_anchored_manifest = anchored_doc_hash == Some(document_manifest_hash.as_str())
         && anchored_doc_hash.is_some_and(|h| {
             write_targets
                 .document_manifest_hashes
@@ -48,12 +37,14 @@ pub(super) fn assert_write_targets_anchored_to_document_manifest<'a>(
     let doc_targets: Vec<&BlobContentKeyTargetRef> = write_targets
         .targets
         .iter()
-        .filter(|t| t.document_id == document_id)
+        .filter(|t| t.document_id == document_id.as_str())
         .collect();
     let all_doc_targets_anchored = !doc_targets.is_empty()
-        && doc_targets
-            .iter()
-            .all(|t| anchored_containers.contains(t.container_id.as_str()));
+        && doc_targets.iter().all(|t| {
+            anchor
+                .linked_container_ids
+                .contains(t.container_id.as_str())
+        });
     if !has_anchored_manifest || !all_doc_targets_anchored {
         return Err(SyncError::Crypto(
             "attachment blob writeAuthorization is not anchored to a verified document manifest and linked container"
@@ -64,8 +55,8 @@ pub(super) fn assert_write_targets_anchored_to_document_manifest<'a>(
 }
 
 pub(super) fn assert_write_header_deps_anchored(
-    doc_auth_json: &Value,
-    write_header: &Value,
+    container_manifest_chains: &[Vec<String>],
+    header_deps: &[&str],
     anchored_targets: &[&BlobContentKeyTargetRef],
 ) -> Result<(), SyncError> {
     let anchored_leaf_hashes: StringSet = tearleads_core::canonical::StringSet::from_iter(
@@ -74,47 +65,17 @@ pub(super) fn assert_write_header_deps_anchored(
             .map(|t| t.container_manifest_hash.clone()),
     );
     let mut allowed_hashes = anchored_leaf_hashes.clone();
-    let containers = doc_auth_json
-        .get("containers")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    if let Some(chains) = doc_auth_json.get("chains").and_then(Value::as_array) {
-        for chain in chains {
-            let idxs: Vec<usize> = chain
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()))
-                .collect();
-            let leaf_hash = idxs
-                .last()
-                .and_then(|&i| containers.get(i))
-                .and_then(|c| c.get("manifestHash"))
-                .and_then(Value::as_str);
-            if leaf_hash.is_some_and(|h| anchored_leaf_hashes.contains(h)) {
-                for &idx in &idxs {
-                    if let Some(h) = containers
-                        .get(idx)
-                        .and_then(|c| c.get("manifestHash"))
-                        .and_then(Value::as_str)
-                    {
-                        allowed_hashes.insert(h.to_owned());
-                    }
-                }
+    for chain in container_manifest_chains {
+        if chain
+            .last()
+            .is_some_and(|h| anchored_leaf_hashes.contains(h.as_str()))
+        {
+            for hash in chain {
+                allowed_hashes.insert(hash.clone());
             }
         }
     }
-    let deps = write_header
-        .get("dependencyManifestHashes")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    if deps.is_empty()
-        || !deps
-            .iter()
-            .all(|d| d.as_str().is_some_and(|h| allowed_hashes.contains(h)))
-    {
+    if header_deps.is_empty() || !header_deps.iter().all(|h| allowed_hashes.contains(h)) {
         return Err(SyncError::crypto(
             "attachment blob writeHeader cites an unanchored container manifest",
         ));

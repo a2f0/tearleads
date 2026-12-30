@@ -16,15 +16,16 @@ use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::SyncError;
 use crate::sync::attachments::{
-    AttachmentUploadInput, BlobWriteHeaderSignInput, DocumentAttachmentSlotIntent,
-    HydrateAttachmentsInput, hydrate_document_attachments, prepare_blob_encryption,
-    reconcile_removed_attachment_slots, sign_blob_attachment_write_header,
+    AttachmentUploadInput, AttachmentUploadPorts, BlobWriteHeaderSignInput, DetachReconcileInput,
+    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, hydrate_document_attachments,
+    prepare_blob_encryption, reconcile_removed_attachment_slots, sign_blob_attachment_write_header,
     upload_and_bind_document_attachment,
 };
 use crate::sync::document_sync_wire::{
     DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
 };
 use crate::sync::hex_lower;
+use crate::sync::ids::DocumentId;
 use crate::test_support::{
     AttachmentTestFixture, FixedClock, TempTestDir, TestRng, build_signed_attachment_summary_json,
     open_chacha_db, raw_resp, staged_pending_attachment,
@@ -122,11 +123,7 @@ fn already_bound_adoption_rejects_wrong_signer_and_corrupted_ml_dsa87_signature(
     ]);
     let mut client_wrong = authed_client(&mut http_wrong_key, &clock);
     let err_wrong = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client_wrong,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client_wrong, &mut store, &crypto, &mut rng),
         make_upload_input(pending.clone(), "doc-sec", &owner_fx),
         |_c| unreachable!(),
         |_c, _| unreachable!(),
@@ -155,11 +152,7 @@ fn already_bound_adoption_rejects_wrong_signer_and_corrupted_ml_dsa87_signature(
     ]);
     let mut client_bad_sig = authed_client(&mut http_bad_sig, &clock);
     let err_sig = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client_bad_sig,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client_bad_sig, &mut store, &crypto, &mut rng),
         make_upload_input(pending.clone(), "doc-sec", &owner_fx),
         |_c| unreachable!(),
         |_c, _| unreachable!(),
@@ -186,11 +179,7 @@ fn already_bound_adoption_rejects_wrong_signer_and_corrupted_ml_dsa87_signature(
     ]);
     let mut client_bad_ev = authed_client(&mut http_bad_ev, &clock);
     let err_ev = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client_bad_ev,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client_bad_ev, &mut store, &crypto, &mut rng),
         make_upload_input(pending, "doc-sec", &owner_fx),
         |_c| unreachable!(),
         |_c, _| unreachable!(),
@@ -445,17 +434,20 @@ fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
     let mut wrong_org_access = fx.access(&"2".repeat(64), &"c".repeat(64));
     wrong_org_access.organization_id = "org-hijacked".to_owned();
     let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
+    let signer = fx.signer();
     let err_org = reconcile_removed_attachment_slots(
         &mut db,
         &mut client_org,
         &mut rng,
-        "doc-det-org",
-        "vv-1",
-        None,
+        DetachReconcileInput::new(
+            DocumentId::new("doc-det-org"),
+            "vv-1",
+            None,
+            &signer,
+            fx.access(&doc_mh, &"b".repeat(64)),
+            "2026-04-01T00:00:20.000Z",
+        ),
         &mut states_org,
-        &fx.signer(),
-        fx.access(&doc_mh, &"b".repeat(64)),
-        "2026-04-01T00:00:20.000Z",
         |_c| Ok(wrong_org_access.clone()),
     )
     .unwrap_err();
@@ -483,13 +475,15 @@ fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
         &mut db,
         &mut client_ex,
         &mut rng,
-        "doc-det-ex",
-        "vv-1",
-        None,
+        DetachReconcileInput::new(
+            DocumentId::new("doc-det-ex"),
+            "vv-1",
+            None,
+            &signer,
+            fx.access(&doc_mh, &"b".repeat(64)),
+            "2026-04-01T00:00:20.000Z",
+        ),
         &mut states_ex,
-        &fx.signer(),
-        fx.access(&doc_mh, &"b".repeat(64)),
-        "2026-04-01T00:00:20.000Z",
         |_c| Ok(next_acc.clone()),
     )
     .unwrap_err();

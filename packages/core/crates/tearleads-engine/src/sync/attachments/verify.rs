@@ -12,15 +12,22 @@ use super::super::cited_paths::{
     build_authorization_json_for_dependencies, read_dependency_hash_strs,
 };
 use super::super::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
+use super::super::ids::{BlobId, DocumentId, ManifestHash, OrganizationId};
 use super::super::{
     SyncError, artifact_from_json, artifact_undefined, hex_lower, verify_obligations,
 };
 use super::keys::{
-    BlobContentKeyTargetRef, compute_blob_access_manifest_hash, compute_blob_target_hash,
+    BlobAccessManifestInput, BlobContentKeyTargetRef, compute_blob_access_manifest_hash,
+    compute_blob_target_hash,
 };
 use super::verify_anchor::{
     assert_write_header_deps_anchored, assert_write_targets_anchored_to_document_manifest,
 };
+use super::wire_parse::{
+    parse_blob_kek_targets_wire, parse_container_manifest_chains, parse_document_manifest_anchor,
+    parse_signer_identity_from_json,
+};
+use super::wire_types::BlobKekTargetsWire;
 
 /// Verified blob KEK target projection (`VerifiedBlobKekTargets` parity).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,106 +72,69 @@ impl VerifiedBlobKekProjection {
     }
 }
 
-/// Verifies a `BlobKekTargets` JSON object (`verifiedBlobKekTargetsForBinding` parity).
+/// Verifies a parsed [`BlobKekTargetsWire`] projection (`verifiedBlobKekTargetsForBinding` parity).
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] if hashes, membership, or set consistency fail.
 pub fn verify_blob_kek_targets_projection(
-    projection: &Value,
-    expected_blob_id: &str,
-    expected_organization_id: &str,
-    required_binding: Option<(&str, &str)>,
+    wire: &BlobKekTargetsWire,
+    expected_blob_id: BlobId<'_>,
+    expected_organization_id: OrganizationId<'_>,
+    required_binding: Option<(&str, DocumentId<'_>)>,
 ) -> Result<VerifiedBlobKekProjection, SyncError> {
-    let obj = projection
-        .as_object()
-        .ok_or_else(|| SyncError::crypto("blobKekTargets must be JSON object"))?;
-    let blob_id = req_str(obj, "blobId")?;
-    let organization_id = req_str(obj, "organizationId")?;
-    if blob_id != expected_blob_id || organization_id != expected_organization_id {
+    if wire.blob_id != expected_blob_id.as_str()
+        || wire.organization_id != expected_organization_id.as_str()
+    {
         return Err(SyncError::crypto(
             "blobKekTargets blobId or organizationId mismatch",
         ));
     }
-    let active_binding_ids = req_str_vec(obj, "activeBindingIds")?;
-    let document_manifest_hashes = req_str_vec(obj, "documentManifestHashes")?;
-    let linked_cm = req_str_vec(obj, "linkedContainerManifestHashes")?;
-    let linked_ke = req_str_vec(obj, "linkedContainerKeyEpochIds")?;
-    let claimed_target_hash = req_str(obj, "blobKeyTargetHash")?;
-    let claimed_manifest_hash = req_str(obj, "blobAccessManifestHash")?;
-    let targets = parse_blob_kek_targets_array(obj)?;
-    if compute_blob_target_hash(&targets)? != claimed_target_hash {
+    if compute_blob_target_hash(&wire.targets)? != wire.claimed_target_hash {
         return Err(SyncError::crypto(
             "blobKekTargets blobKeyTargetHash mismatch",
         ));
     }
     if let Some((bind_id, doc_id)) = required_binding
-        && (!active_binding_ids.iter().any(|b| b == bind_id)
-            || !targets
+        && (!wire.active_binding_ids.iter().any(|b| b == bind_id)
+            || !wire
+                .targets
                 .iter()
-                .any(|t| t.binding_id == bind_id && t.document_id == doc_id))
+                .any(|t| t.binding_id == bind_id && t.document_id == doc_id.as_str()))
     {
         return Err(SyncError::crypto(
             "attachment binding is absent from blobKekTargets",
         ));
     }
-    assert_target_sets_match(&targets, &linked_cm, &linked_ke)?;
-    let manifest_json = crate::json_obj! {
-        "version": 1,
-        "blobId": blob_id,
-        "organizationId": organization_id,
-        "activeBindingIds": &active_binding_ids,
-        "documentManifestHashes": &document_manifest_hashes,
-        "linkedContainerManifestHashes": &linked_cm,
-        "linkedContainerKeyEpochIds": &linked_ke,
-        "blobKeyTargetHash": claimed_target_hash,
-    };
-    if compute_blob_access_manifest_hash(&manifest_json)? != claimed_manifest_hash {
+    assert_target_sets_match(
+        &wire.targets,
+        &wire.linked_container_manifest_hashes,
+        &wire.linked_container_key_epoch_ids,
+    )?;
+    let computed_manifest_hash = compute_blob_access_manifest_hash(&BlobAccessManifestInput {
+        blob_id: BlobId::new(&wire.blob_id),
+        organization_id: OrganizationId::new(&wire.organization_id),
+        active_binding_ids: &wire.active_binding_ids,
+        document_manifest_hashes: &wire.document_manifest_hashes,
+        linked_container_manifest_hashes: &wire.linked_container_manifest_hashes,
+        linked_container_key_epoch_ids: &wire.linked_container_key_epoch_ids,
+        blob_key_target_hash: &wire.claimed_target_hash,
+    })?;
+    if computed_manifest_hash != wire.claimed_manifest_hash {
         return Err(SyncError::crypto(
             "blobKekTargets blobAccessManifestHash mismatch",
         ));
     }
     Ok(VerifiedBlobKekProjection {
-        blob_id: blob_id.to_owned(),
-        organization_id: organization_id.to_owned(),
-        active_binding_ids,
-        document_manifest_hashes,
-        linked_container_manifest_hashes: linked_cm,
-        linked_container_key_epoch_ids: linked_ke,
-        targets,
-        blob_key_target_hash: claimed_target_hash.to_owned(),
-        blob_access_manifest_hash: claimed_manifest_hash.to_owned(),
+        blob_id: wire.blob_id.clone(),
+        organization_id: wire.organization_id.clone(),
+        active_binding_ids: wire.active_binding_ids.clone(),
+        document_manifest_hashes: wire.document_manifest_hashes.clone(),
+        linked_container_manifest_hashes: wire.linked_container_manifest_hashes.clone(),
+        linked_container_key_epoch_ids: wire.linked_container_key_epoch_ids.clone(),
+        targets: wire.targets.clone(),
+        blob_key_target_hash: wire.claimed_target_hash.clone(),
+        blob_access_manifest_hash: wire.claimed_manifest_hash.clone(),
     })
-}
-
-#[inline(never)]
-fn parse_blob_kek_targets_array(
-    obj: &serde_json::Map<String, Value>,
-) -> Result<Vec<BlobContentKeyTargetRef>, SyncError> {
-    let raw_targets = obj
-        .get("targets")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::crypto("blobKekTargets missing targets array"))?;
-    let mut targets = Vec::with_capacity(raw_targets.len());
-    for entry in raw_targets {
-        let t = entry
-            .as_object()
-            .ok_or_else(|| SyncError::crypto("blob KEK target must be object"))?;
-        let ep_u64 = t
-            .get("containerKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::crypto("blob KEK target invalid containerKeyEpoch"))?;
-        targets.push(BlobContentKeyTargetRef {
-            binding_id: req_str(t, "bindingId")?.to_owned(),
-            document_id: req_str(t, "documentId")?.to_owned(),
-            container_id: req_str(t, "containerId")?.to_owned(),
-            container_manifest_hash: req_str(t, "containerManifestHash")?.to_owned(),
-            container_key_epoch_id: req_str(t, "containerKeyEpochId")?.to_owned(),
-            container_key_epoch: u32::try_from(ep_u64)
-                .map_err(|_| SyncError::crypto("containerKeyEpoch exceeds u32"))?,
-        });
-    }
-    Ok(targets)
 }
 
 #[inline(never)]
@@ -238,18 +208,18 @@ pub fn verify_attachment_binding_and_write_header(
     input: &AttachmentBindingVerifyInput<'_>,
 ) -> Result<VerifiedBlobKekProjection, SyncError> {
     verify_signed_attachment_bind_event(input)?;
+    let blob_id = BlobId::new(input.blob_id);
+    let org_id = OrganizationId::new(input.organization_id);
+    let doc_id = DocumentId::new(input.document_id);
+    let current_wire = parse_blob_kek_targets_wire(input.blob_kek_targets)?;
     let _current_targets = verify_blob_kek_targets_projection(
-        input.blob_kek_targets,
-        input.blob_id,
-        input.organization_id,
-        Some((input.binding_id, input.document_id)),
+        &current_wire,
+        blob_id,
+        org_id,
+        Some((input.binding_id, doc_id)),
     )?;
-    let write_targets = verify_blob_kek_targets_projection(
-        input.write_authorization,
-        input.blob_id,
-        input.organization_id,
-        None,
-    )?;
+    let write_wire = parse_blob_kek_targets_wire(input.write_authorization)?;
+    let write_targets = verify_blob_kek_targets_projection(&write_wire, blob_id, org_id, None)?;
     verify_signed_blob_write_header(input, &write_targets)?;
     Ok(write_targets)
 }
@@ -269,11 +239,11 @@ fn verify_signed_attachment_bind_event(
         .get("body")
         .ok_or_else(|| SyncError::crypto("bindingEvent missing body"))?;
     let claimed_event_hash = req_str(bundle, "eventHash")?;
-    let signer_pk = resolve_identity_pk(
+    let signer_identity = parse_signer_identity_from_json(
         event,
         ("signerUserId", "signerDeviceId", "signerKeyFingerprint"),
-        input.signer_public_keys,
     )?;
+    let signer_pk = resolve_identity_pk(&signer_identity, input.signer_public_keys)?;
     let event_deps = read_dependency_hash_strs(event);
     let doc_auth_json = build_authorization_json_for_dependencies(
         input.document_authorization,
@@ -353,16 +323,17 @@ fn verify_signed_blob_write_header(
             "blob writeHeader contentKeyEpoch disagrees with contentKeyBundle",
         ));
     }
-    let writer_pk = resolve_identity_pk(
+    let writer_identity = parse_signer_identity_from_json(
         input.write_header,
         ("writerUserId", "writerDeviceId", "writerKeyFingerprint"),
-        input.signer_public_keys,
     )?;
+    let writer_pk = resolve_identity_pk(&writer_identity, input.signer_public_keys)?;
+    let doc_anchor = parse_document_manifest_anchor(input.document_authorization);
     let anchored_targets = assert_write_targets_anchored_to_document_manifest(
-        &input.document_authorization.document_manifest,
+        &doc_anchor,
         write_targets,
-        input.document_id,
-        input.document_manifest_hash,
+        DocumentId::new(input.document_id),
+        ManifestHash::new(input.document_manifest_hash),
     )?;
     let header_deps = read_dependency_hash_strs(input.write_header);
     let doc_auth_json = build_authorization_json_for_dependencies(
@@ -370,7 +341,8 @@ fn verify_signed_blob_write_header(
         &header_deps,
         None,
     )?;
-    assert_write_header_deps_anchored(&doc_auth_json, input.write_header, &anchored_targets)?;
+    let container_manifest_chains = parse_container_manifest_chains(&doc_auth_json);
+    assert_write_header_deps_anchored(&container_manifest_chains, &header_deps, &anchored_targets)?;
     let blob_auth_json = crate::json_obj! {
         "blobKekTargets": write_targets.to_evidence_json(),
     };
@@ -418,23 +390,13 @@ fn verify_signed_blob_write_header(
 }
 
 pub(in crate::sync) fn resolve_identity_pk<'a>(
-    obj: &Value,
-    fields: (&str, &str, &str),
+    identity: &WriterKeyIdentity,
     keys: &'a super::super::WriterKeyMap,
 ) -> Result<&'a [u8], SyncError> {
-    let uid = obj
-        .get(fields.0)
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {}", fields.0)))?;
-    let did = obj
-        .get(fields.1)
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {}", fields.1)))?;
-    let fp = obj
-        .get(fields.2)
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {}", fields.2)))?;
-    keys.get(&WriterKeyIdentity::new(uid, did, fp))
+    let uid = identity.writer_user_id.as_str();
+    let did = identity.writer_device_id.as_str();
+    let fp = identity.writer_key_fingerprint.as_str();
+    keys.get(identity)
         .or_else(|| match parse_artifact_signer(did) {
             ArtifactSigner::Device { .. } => None,
             ArtifactSigner::Root => keys.get(&WriterKeyIdentity::new(uid, "root", fp)),
@@ -451,22 +413,4 @@ fn req_str<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Result<&'a
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| SyncError::Crypto(format!("attachment payload missing {key}")))
-}
-
-#[inline(never)]
-fn req_str_vec(obj: &serde_json::Map<String, Value>, key: &str) -> Result<Vec<String>, SyncError> {
-    let arr = obj
-        .get(key)
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Crypto(format!("attachment payload missing array {key}")))?;
-    arr.iter()
-        .map(|v| {
-            v.as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .ok_or_else(|| {
-                    SyncError::Crypto(format!("attachment {key} must be non-empty strings"))
-                })
-        })
-        .collect()
 }

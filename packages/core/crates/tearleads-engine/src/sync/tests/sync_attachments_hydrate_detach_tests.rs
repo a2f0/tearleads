@@ -10,13 +10,15 @@ use zeroize::Zeroizing;
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::attachments::{
-    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, hydrate_document_attachments,
-    prepare_blob_encryption, reconcile_removed_attachment_slots, rejected_binding_key,
+    DetachReconcileInput, DocumentAttachmentSlotIntent, HydrateAttachmentsInput,
+    hydrate_document_attachments, prepare_blob_encryption, reconcile_removed_attachment_slots,
+    rejected_binding_key,
 };
 use crate::sync::document_sync_wire::{
     DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
 };
 use crate::sync::hex_lower;
+use crate::sync::ids::DocumentId;
 use crate::test_support::{
     AttachmentTestFixture, FixedClock, TempTestDir, TestRng, build_signed_attachment_summary_json,
     open_chacha_db, raw_resp,
@@ -337,17 +339,20 @@ fn removed_slot_detach_handles_settled_stale_retry_and_document_changed_refusal(
 
     let access_v1 = fx.access(&doc_manifest, &ctr_mh);
     let access_v2 = fx.access(&"2".repeat(64), &"c".repeat(64));
+    let signer = fx.signer();
     let report = reconcile_removed_attachment_slots(
         &mut db,
         &mut client,
         &mut rng,
-        "doc-det-1",
-        "vv-10",
-        None,
+        DetachReconcileInput::new(
+            DocumentId::new("doc-det-1"),
+            "vv-10",
+            None,
+            &signer,
+            access_v1,
+            "2026-04-01T00:00:20.000Z",
+        ),
         &mut states,
-        &fx.signer(),
-        access_v1,
-        "2026-04-01T00:00:20.000Z",
         |_c| Ok(access_v2.clone()),
     )
     .unwrap();
@@ -445,17 +450,20 @@ fn removed_slot_detach_skips_already_refused_slot_without_reposting() {
         },
     );
     let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
+    let signer = fx.signer();
     let report = reconcile_removed_attachment_slots(
         &mut db,
         &mut client,
         &mut rng,
-        "doc-det-skip",
-        "vv-10",
-        None,
+        DetachReconcileInput::new(
+            DocumentId::new("doc-det-skip"),
+            "vv-10",
+            None,
+            &signer,
+            fx.access(&doc_mh, &"b".repeat(64)),
+            "2026-04-01T00:00:20.000Z",
+        ),
         &mut states,
-        &fx.signer(),
-        fx.access(&doc_mh, &"b".repeat(64)),
-        "2026-04-01T00:00:20.000Z",
         |_c| unreachable!(),
     )
     .unwrap();

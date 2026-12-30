@@ -16,14 +16,18 @@ use crate::blobs::{BlobStorePort, SliceBlobSource};
 use super::super::document_write::random_uuid_v4;
 use super::super::folder_key_currency::FolderPublicKey;
 use super::super::http::SyncHttpClient;
+use super::super::ids::DocumentId;
 use super::super::{SyncError, hex_lower};
 use super::envelope::{BlobEncryptionPlan, prepare_blob_encryption};
 use super::keys::BlobContentKeyTargetRef;
 use super::sign::AttachmentEventSigner;
 use super::upload_bind::{
-    BindLoopOutcome, bind_with_document_version_retries, build_signed_bind_envelope,
+    AttachmentUploadPorts, BindEnvelopeInput, BindLoopOutcome, bind_with_document_version_retries,
+    build_signed_bind_envelope,
 };
-use super::upload_stage::{StageAttempt, ensure_persisted_upload_identity, stage_multipart_plan};
+use super::upload_stage::{
+    StageAttempt, StagePorts, StageRequest, ensure_persisted_upload_identity, stage_multipart_plan,
+};
 use super::wire_types::BlobAttachmentBindAck;
 
 /// Maximum `409 attachment_access_state_stale` refreshes per upload or detach (`bindAtDocumentVersion.ts`).
@@ -148,13 +152,8 @@ pub enum AttachmentUploadOutcome {
 ///
 /// # Errors
 /// Returns [`SyncError`] on missing local blob bytes, crypto/HTTP failure, or ack mismatch.
-#[allow(clippy::too_many_arguments)]
 pub fn upload_and_bind_document_attachment<S, H, K, B, C, R, FAccess, FVer>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    blob_store: &mut B,
-    crypto: &C,
-    rng: &mut R,
+    ports: AttachmentUploadPorts<'_, '_, S, H, K, B, C, R>,
     mut input: AttachmentUploadInput<'_>,
     mut refresh_access: FAccess,
     mut resolve_version: FVer,
@@ -172,6 +171,13 @@ where
         bool,
     ) -> Result<Option<VerifiedDocumentBindVersion>, SyncError>,
 {
+    let AttachmentUploadPorts {
+        storage,
+        client,
+        blob_store,
+        crypto,
+        rng,
+    } = ports;
     let raw_plain = Zeroizing::new(
         blob_store
             .read_blob(&input.pending.storage_key)
@@ -198,15 +204,19 @@ where
         &source,
     )?;
     let (stage_id, parts_uploaded) = match stage_multipart_plan(
-        storage,
-        client,
-        crypto,
-        rng,
-        &mut input.pending,
-        input.document_id,
-        input.signer.signer_public_key,
-        &plan,
-        &source,
+        StagePorts {
+            storage,
+            client,
+            crypto,
+            rng,
+        },
+        StageRequest {
+            pending: &mut input.pending,
+            document_id: DocumentId::new(input.document_id),
+            signer_public_key: input.signer.signer_public_key,
+            plan: &plan,
+            source: &source,
+        },
     )? {
         StageAttempt::Staged {
             stage_id,
@@ -247,27 +257,32 @@ where
         client,
         rng,
         &input,
-        &plan,
-        &identity.content_key,
-        &plaintext_sha256,
-        stage_id,
-        parts_uploaded,
+        StagedPromotion {
+            plan: &plan,
+            content_key: &identity.content_key,
+            plaintext_sha256: &plaintext_sha256,
+            stage_id,
+            parts_uploaded,
+        },
         &mut refresh_access,
         &mut resolve_version,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+struct StagedPromotion<'a> {
+    plan: &'a BlobEncryptionPlan,
+    content_key: &'a [u8; 32],
+    plaintext_sha256: &'a str,
+    stage_id: String,
+    parts_uploaded: usize,
+}
+
 fn promote_staged_attachment<S, H, K, R, FAccess, FVer>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     input: &AttachmentUploadInput<'_>,
-    plan: &BlobEncryptionPlan,
-    content_key: &[u8; 32],
-    plaintext_sha256: &str,
-    stage_id: String,
-    parts_uploaded: usize,
+    staged: StagedPromotion<'_>,
     refresh_access: &mut FAccess,
     resolve_version: &mut FVer,
 ) -> Result<AttachmentUploadOutcome, SyncError>
@@ -282,6 +297,13 @@ where
         bool,
     ) -> Result<Option<VerifiedDocumentBindVersion>, SyncError>,
 {
+    let StagedPromotion {
+        plan,
+        content_key,
+        plaintext_sha256,
+        stage_id,
+        parts_uploaded,
+    } = staged;
     let staged_org_id = input.initial_access.organization_id.clone();
     let mut access = input.initial_access.clone();
     let binding_id = random_uuid_v4(rng)?;
@@ -296,17 +318,19 @@ where
         let event_id = random_uuid_v4(rng)?;
         let prepared_bind = build_signed_bind_envelope(
             rng,
-            &input.signer,
-            &access,
-            plan,
-            content_key,
-            &binding_id,
-            &event_id,
-            input.document_id,
-            &input.pending.slot_id,
-            input.expected_binding_id,
-            &stage_id,
-            input.now_iso,
+            &BindEnvelopeInput {
+                signer: &input.signer,
+                access: &access,
+                plan,
+                content_key,
+                binding_id: &binding_id,
+                event_id: &event_id,
+                document_id: DocumentId::new(input.document_id),
+                slot_id: &input.pending.slot_id,
+                expected_binding_id: input.expected_binding_id,
+                stage_id: &stage_id,
+                signed_at: input.now_iso,
+            },
         )?;
         let carried = if access_refreshes == 0 {
             input.carried_document_sync.as_ref()

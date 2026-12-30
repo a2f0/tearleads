@@ -17,51 +17,12 @@ use tearleads_core::keying::KeyingVerificationCode;
 use crate::sync::crawl::cited_paths::container_path_entry_from_bundle;
 use crate::sync::deletions::purge::DocumentPurgeLocalMode;
 use crate::sync::deletions::purge_standing::{contradiction, identity_of};
+pub use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::mutations::author::{
     GroupPrincipalPolicyRef, derive_container_manifest_from_state,
 };
 use crate::sync::runner::executor_authz::extract_verified_container_path_json;
 use crate::sync::{SyncError, WriterKeyMap, is_sha256_hex};
-
-/// Borrowed server document identifier (`documentId`), distinct from
-/// [`OrganizationId`] at compile time with zero runtime overhead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(transparent)]
-pub struct DocumentId<'a>(&'a str);
-
-impl<'a> DocumentId<'a> {
-    /// Wraps a document identifier slice.
-    #[must_use]
-    pub const fn new(id: &'a str) -> Self {
-        Self(id)
-    }
-
-    /// Returns the underlying document identifier string slice.
-    #[must_use]
-    pub const fn as_str(self) -> &'a str {
-        self.0
-    }
-}
-
-/// Borrowed organization identifier (`organizationId`), distinct from
-/// [`DocumentId`] at compile time with zero runtime overhead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(transparent)]
-pub struct OrganizationId<'a>(&'a str);
-
-impl<'a> OrganizationId<'a> {
-    /// Wraps an organization identifier slice.
-    #[must_use]
-    pub const fn new(id: &'a str) -> Self {
-        Self(id)
-    }
-
-    /// Returns the underlying organization identifier string slice.
-    #[must_use]
-    pub const fn as_str(self) -> &'a str {
-        self.0
-    }
-}
 
 /// Verified container-path JSON array (`[{ manifestHash, state, ... }]`)
 /// produced either from a verified writer projection inside `tearleads-engine`
