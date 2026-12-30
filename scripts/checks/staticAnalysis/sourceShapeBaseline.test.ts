@@ -310,7 +310,7 @@ test("directory file counts cap flat folders at 60 and ratchet baselines downwar
   expect(repo.scan("--staged")).toMatchObject({
     code: 1,
     output: expect.stringContaining(
-      "src/flat: directory file count baseline is no longer needed; current count is 60 under the default 60 limit",
+      "src/flat: directory file count baseline is no longer needed; current count is 60 within the default 60-file limit",
     ),
   });
   const shrunk = repo.commit();

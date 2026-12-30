@@ -529,7 +529,7 @@ function findDirectoryFileCountViolation(
     }
     if (currentCount <= directoryFileLimit) {
       return {
-        detail: `directory file count baseline is no longer needed; current count is ${currentCount} under the default ${directoryFileLimit} limit`,
+        detail: `directory file count baseline is no longer needed; current count is ${currentCount} within the default ${directoryFileLimit}-file limit`,
         filePath: dirPath,
       };
     }
@@ -603,13 +603,13 @@ violations.push(
 
 if (violations.length > 0) {
   console.error(
-    "error source-shape: source-shape budgets, suppressions, or barrel facades exceeded the approved baseline.",
+    "error source-shape: source-shape budgets, directory file counts, suppressions, or barrel facades exceeded the approved baseline.",
   );
   for (const violation of violations) {
     console.error(`  ${violation.filePath}: ${violation.detail}`);
   }
   console.error(
-    "Remove the new suppression/barrel, split the code, or update the baseline intentionally with reviewer context.",
+    "Remove the new suppression/barrel, split files or move files into feature subfolders, or update the baseline intentionally with reviewer context.",
   );
   process.exit(1);
 }

@@ -183,7 +183,13 @@ are likewise capped at 60 direct non-excluded tracked files (`directoryFileCount
 in
 [`scripts/checks/sourceShapeBaseline.json`](../../scripts/checks/sourceShapeBaseline.json)
 ratchets legacy grab-bag folders downward to exact counts and fails if a folder
-grows past its allowance or omits a reduction). Intentional
+grows past its allowance or omits a reduction). Because GitHub does not require
+up-to-date branches before merge, two concurrent PRs adding or removing files in
+the same baselined (or 59–60 file) directory can merge cleanly yet leave an
+out-of-date count on `main`: verify merged with fresh `main` when changing
+`directoryFileCounts` or landing near the 60-file boundary, and fix `main`
+forward by splitting files or refreshing the exact count if concurrent merges
+collide. Intentional
 holistic exceptions:
 [`packages/client-sdk/src/index.ts`](../../packages/client-sdk/src/index.ts),
 [`scripts/architecture/subsystems.ts`](../../scripts/architecture/subsystems.ts),
