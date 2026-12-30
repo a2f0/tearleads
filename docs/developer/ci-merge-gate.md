@@ -251,10 +251,17 @@ older code and stays noisy when PRs regenerate lockfiles or specs):
   days (`git blame --porcelain` on the parent commit). Fixes to older bugs or
   regenerated artifacts do not count as recent regressions.
 - **Non-generated PR diff size (`median <= 800`, `p90 <= 2,500` lines)**:
-  additions plus deletions across hand-authored files only, excluding lockfiles,
+  additions plus deletions across hand-authored files only, excluding lockfiles
+  (`bun.lock`, `mise.lock`, `Cargo.lock`, `Gemfile.lock`),
   [`generated/`](../../generated/),
-  [`packages/core/src/generated/`](../../packages/core/src/generated/), Drizzle
-  migrations/snapshots, [`packages/metrics/data/`](../../packages/metrics/data/),
+  [`packages/core/src/generated/`](../../packages/core/src/generated/),
+  [`generatedNativeAbi.ts`](../../packages/core/src/generatedNativeAbi.ts),
+  [`tearleads_native.h`](../../packages/core/include/tearleads_native.h),
+  Drizzle migrations/snapshots,
+  collector-generated metrics data (`codebaseLines.json`, `apiSurface.json`,
+  `codeHealth.json`, `formalVerification.json` under
+  [`packages/metrics/data/`](../../packages/metrics/data/), keeping
+  hand-curated `milestones.json` counted),
   [`packages/performance/results/`](../../packages/performance/results/),
   `test-timings.json`, `e2e-timings.json`, Lean/keying vectors,
   `project.pbxproj`, and static ratchet baselines. Keeping non-generated diffs

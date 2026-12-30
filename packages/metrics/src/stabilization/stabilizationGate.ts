@@ -12,6 +12,9 @@
  *    ratchet baselines, and recorded benchmark/metrics data).
  */
 
+import { nearestRank } from "../codeHealthStatic";
+import { isExcludedMetricsPath } from "../tokeiParser";
+
 export const DEFAULT_STABILIZATION_GATE_THRESHOLDS = {
   windowDays: 14,
   regressionLookbackDays: 14,
@@ -37,10 +40,14 @@ export interface StabilizationGateCliOptions
   readonly strict: boolean;
 }
 
-export interface BlameTarget {
-  readonly path: string;
+export interface LineRange {
   readonly startLine: number;
   readonly endLine: number;
+}
+
+export interface FileBlameTargets {
+  readonly path: string;
+  readonly ranges: readonly LineRange[];
 }
 
 export interface MeasuredCommit {
@@ -83,11 +90,14 @@ const GENERATED_DIFF_PATTERNS: readonly RegExp[] = [
   /^bun\.lock$/u,
   /^mise\.lock$/u,
   /^packages\/core\/Cargo\.lock$/u,
+  /^packages\/app-capacitor\/Gemfile\.lock$/u,
   /^generated\//u,
   /^docs\/openapi\.json$/u,
   /^docs\/database\/(?:postgres|sqlite)\.json$/u,
   /^packages\/validators\/src\/operation\/generatedOpenApi\.ts$/u,
   /^packages\/core\/src\/generated\//u,
+  /^packages\/core\/src\/generatedNativeAbi\.ts$/u,
+  /^packages\/core\/include\/tearleads_native\.h$/u,
   /^packages\/api-shared\/drizzle\/[^/]+\.sql$/u,
   /^packages\/api-shared\/drizzle\/meta\/[^/]+\.json$/u,
   /^formal\/lean\/vectors\/[^/]+\.json$/u,
@@ -107,7 +117,10 @@ const HUNK_HEADER_PATTERN = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u;
 
 export function isGeneratedDiffPath(filePath: string): boolean {
   const normalized = filePath.replaceAll("\\", "/").replace(/^\.\//u, "");
-  return GENERATED_DIFF_PATTERNS.some((pattern) => pattern.test(normalized));
+  return (
+    isExcludedMetricsPath(normalized) ||
+    GENERATED_DIFF_PATTERNS.some((pattern) => pattern.test(normalized))
+  );
 }
 
 export function isFixSubject(subject: string): boolean {
@@ -158,7 +171,7 @@ export function parseNumstatNonGeneratedLines(numstatOutput: string): {
   return { totalLines, nonGeneratedLines };
 }
 
-function parseHunkTarget(path: string, line: string): BlameTarget | null {
+function parseHunkRange(line: string): LineRange | null {
   const match = HUNK_HEADER_PATTERN.exec(line);
   if (!match) return null;
   const oldStart = Number.parseInt(match[1] ?? "0", 10);
@@ -171,7 +184,6 @@ function parseHunkTarget(path: string, line: string): BlameTarget | null {
     return null;
   }
   return {
-    path,
     startLine: oldStart,
     endLine: oldCount > 0 ? oldStart + oldCount - 1 : oldStart,
   };
@@ -184,28 +196,48 @@ function parseDiffHeaderPath(line: string): string | null {
 }
 
 /**
- * Parses `git show --unified=0 --format=` output into parent-file line ranges
- * to blame. Newly created files (`--- /dev/null`) and generated files are
- * skipped; pure-insertion hunks (`oldCount === 0`) blame the adjacent parent
- * line (`oldStart`) when `oldStart > 0`.
+ * Parses `git show --unified=0 --src-prefix=a/ --dst-prefix=b/ --no-ext-diff`
+ * output into per-file parent line ranges to blame, covering every hunk with
+ * no silent truncation.
+ *
+ * File headers (`--- a/...`) are recognized only inside the header block
+ * between `diff --git ` and the first `@@ ` hunk so deleted lines starting
+ * with `-- ` (e.g. SQL or Lean comments rendered as `--- ...`) never reset the
+ * active file path. Newly created files (`--- /dev/null`) and generated files
+ * are skipped; pure-insertion hunks (`oldCount === 0`) blame the adjacent
+ * parent line (`oldStart`) when `oldStart > 0`.
  */
 export function parseDiffBlameTargets(
   unifiedZeroDiff: string,
-  maxTargets = 25,
-): BlameTarget[] {
-  const targets: BlameTarget[] = [];
+): FileBlameTargets[] {
+  const byPath = new Map<string, LineRange[]>();
   let currentPath: string | null = null;
+  let inHeader = true;
+
   for (const line of unifiedZeroDiff.split("\n")) {
-    if (targets.length >= maxTargets) break;
-    if (line.startsWith("--- ")) {
+    if (line.startsWith("diff --git ")) {
+      currentPath = null;
+      inHeader = true;
+      continue;
+    }
+    if (inHeader && line.startsWith("--- ")) {
       currentPath = parseDiffHeaderPath(line);
       continue;
     }
+    if (!line.startsWith("@@ ")) continue;
+    inHeader = false;
     if (currentPath === null) continue;
-    const target = parseHunkTarget(currentPath, line);
-    if (target) targets.push(target);
+    const range = parseHunkRange(line);
+    if (!range) continue;
+    const existing = byPath.get(currentPath);
+    if (existing) {
+      existing.push(range);
+    } else {
+      byPath.set(currentPath, [range]);
+    }
   }
-  return targets;
+
+  return [...byPath.entries()].map(([path, ranges]) => ({ path, ranges }));
 }
 
 export function parseBlameCommitterTimes(porcelainOutput: string): number[] {
@@ -236,15 +268,11 @@ export function hasRecentRegressionLine(
 
 export function percentile(
   values: readonly number[],
-  fraction: number,
+  pct: number,
 ): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((left, right) => left - right);
-  const index = Math.min(
-    sorted.length - 1,
-    Math.max(0, Math.floor(sorted.length * fraction)),
-  );
-  return sorted[index] ?? null;
+  return nearestRank(sorted, pct);
 }
 
 function formatPercent(value: number | null): string {
@@ -284,10 +312,10 @@ export function evaluateStabilizationGate(params: {
   const nonGeneratedLineCounts = inWindow.map(
     (commit) => commit.nonGeneratedLinesChanged,
   );
-  const medianTotalLines = percentile(totalLineCounts, 0.5);
-  const p90TotalLines = percentile(totalLineCounts, 0.9);
-  const medianNonGeneratedLines = percentile(nonGeneratedLineCounts, 0.5);
-  const p90NonGeneratedLines = percentile(nonGeneratedLineCounts, 0.9);
+  const medianTotalLines = percentile(totalLineCounts, 50);
+  const p90TotalLines = percentile(totalLineCounts, 90);
+  const medianNonGeneratedLines = percentile(nonGeneratedLineCounts, 50);
+  const p90NonGeneratedLines = percentile(nonGeneratedLineCounts, 90);
 
   const checks: StabilizationGateCheck[] = [
     {
@@ -359,8 +387,13 @@ export function formatStabilizationGateReport(
   return lines.join("\n");
 }
 
+function parseStrictNumber(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return Number.NaN;
+  return Number(raw);
+}
+
 function parsePositiveInt(flag: string, raw: string | undefined): number {
-  const parsed = raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
+  const parsed = parseStrictNumber(raw);
   if (!Number.isInteger(parsed) || parsed <= 0) {
     throw new Error(`${flag} requires a positive integer`);
   }
@@ -368,7 +401,7 @@ function parsePositiveInt(flag: string, raw: string | undefined): number {
 }
 
 function parseUnitRate(flag: string, raw: string | undefined): number {
-  const parsed = raw === undefined ? Number.NaN : Number.parseFloat(raw);
+  const parsed = parseStrictNumber(raw);
   if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
     throw new Error(`${flag} requires a number between 0 and 1`);
   }

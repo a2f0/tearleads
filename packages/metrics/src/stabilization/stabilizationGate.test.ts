@@ -20,13 +20,32 @@ import {
   resolveNumstatPath,
 } from "./stabilizationGate";
 
+function cleanGitEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith("GIT_")) {
+      env[key] = value;
+    }
+  }
+  return { ...env, ...extra };
+}
+
 describe("isGeneratedDiffPath", () => {
   test("classifies lockfiles, generated artifacts, and baselines as generated", () => {
     expect(isGeneratedDiffPath("bun.lock")).toBe(true);
     expect(isGeneratedDiffPath("packages/core/Cargo.lock")).toBe(true);
+    expect(isGeneratedDiffPath("packages/app-capacitor/Gemfile.lock")).toBe(
+      true,
+    );
     expect(isGeneratedDiffPath("generated/openapi.json")).toBe(true);
     expect(
       isGeneratedDiffPath("packages/core/src/generated/sync_types_pb.ts"),
+    ).toBe(true);
+    expect(isGeneratedDiffPath("packages/core/src/generatedNativeAbi.ts")).toBe(
+      true,
+    );
+    expect(
+      isGeneratedDiffPath("packages/core/include/tearleads_native.h"),
     ).toBe(true);
     expect(
       isGeneratedDiffPath("packages/api-shared/drizzle/0001_init.sql"),
@@ -34,6 +53,9 @@ describe("isGeneratedDiffPath", () => {
     expect(isGeneratedDiffPath("packages/app/test-timings.json")).toBe(true);
     expect(isGeneratedDiffPath("packages/metrics/data/codeHealth.json")).toBe(
       true,
+    );
+    expect(isGeneratedDiffPath("packages/metrics/data/milestones.json")).toBe(
+      false,
     );
     expect(isGeneratedDiffPath("scripts/checks/duplicationBaseline.json")).toBe(
       true,
@@ -77,21 +99,24 @@ describe("parseNumstatNonGeneratedLines", () => {
 });
 
 describe("parseDiffBlameTargets & blame matching", () => {
-  test("extracts modified/deleted ranges and adjacent insertion lines, skipping new and generated files", () => {
+  test("groups hunks per file, ignores deleted `-- ` lines, and skips new or generated files", () => {
     const diff = [
+      "diff --git a/packages/app/src/newFile.ts b/packages/app/src/newFile.ts",
       "--- /dev/null",
       "+++ b/packages/app/src/newFile.ts",
       "@@ -0,0 +1,5 @@",
       "+export const x = 1;",
+      "diff --git a/generated/openapi.json b/generated/openapi.json",
       "--- a/generated/openapi.json",
       "+++ b/generated/openapi.json",
       "@@ -10,2 +10,2 @@",
       "-old",
       "+new",
-      "--- a/packages/app/src/existing.ts",
-      "+++ b/packages/app/src/existing.ts",
+      "diff --git a/formal/lean/Proof.lean b/formal/lean/Proof.lean",
+      "--- a/formal/lean/Proof.lean",
+      "+++ b/formal/lean/Proof.lean",
       "@@ -14,3 +14,2 @@",
-      "-a",
+      "--- deleted Lean comment starting with double dash",
       "-b",
       "-c",
       "@@ -42,0 +41,2 @@",
@@ -99,9 +124,32 @@ describe("parseDiffBlameTargets & blame matching", () => {
     ].join("\n");
 
     expect(parseDiffBlameTargets(diff)).toEqual([
-      { path: "packages/app/src/existing.ts", startLine: 14, endLine: 16 },
-      { path: "packages/app/src/existing.ts", startLine: 42, endLine: 42 },
+      {
+        path: "formal/lean/Proof.lean",
+        ranges: [
+          { startLine: 14, endLine: 16 },
+          { startLine: 42, endLine: 42 },
+        ],
+      },
     ]);
+  });
+
+  test("retains every hunk beyond 25 without truncating later hunks", () => {
+    const hunks = Array.from({ length: 30 }, (_, index) => {
+      const line = (index + 1) * 10;
+      return `@@ -${line},1 +${line},1 @@\n-old ${line}\n+new ${line}`;
+    });
+    const diff = [
+      "diff --git a/src/many.ts b/src/many.ts",
+      "--- a/src/many.ts",
+      "+++ b/src/many.ts",
+      ...hunks,
+    ].join("\n");
+
+    const parsed = parseDiffBlameTargets(diff);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]?.ranges).toHaveLength(30);
+    expect(parsed[0]?.ranges.at(-1)).toEqual({ startLine: 300, endLine: 300 });
   });
 
   test("evaluates committer-time lookback bounds accurately", () => {
@@ -190,7 +238,7 @@ describe("evaluateStabilizationGate", () => {
         subject: index < 3 ? `fix(core): reg ${index}` : `feat(core): ${index}`,
         isFix: index < 3,
         isRecentRegression: index < 3,
-        nonGeneratedLinesChanged: index === 9 ? 3_200 : 950,
+        nonGeneratedLinesChanged: index >= 8 ? 3_200 : 950,
       }),
     );
 
@@ -209,10 +257,11 @@ describe("evaluateStabilizationGate", () => {
     expect(formatStabilizationGateReport(report)).toContain(": HOLD");
   });
 
-  test("computes percentiles cleanly", () => {
-    expect(percentile([], 0.5)).toBeNull();
-    expect(percentile([100, 10, 50, 20, 40], 0.5)).toBe(40);
-    expect(percentile([100, 10, 50, 20, 40], 0.9)).toBe(100);
+  test("computes nearest-rank percentiles accurately", () => {
+    expect(percentile([], 50)).toBeNull();
+    expect(percentile([100, 10, 50, 20, 40], 50)).toBe(40);
+    // 10 items: rank ceil(0.9 * 10) = 9th smallest, not the 10th (maximum).
+    expect(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 999], 90)).toBe(9);
   });
 });
 
@@ -256,9 +305,16 @@ describe("parseStabilizationGateArgs", () => {
     });
   });
 
-  test("rejects invalid flags and bounds", () => {
+  test("rejects invalid flags, trailing junk, floats for integer flags, and out-of-range values", () => {
     expect(() => parseStabilizationGateArgs(["--bogus"])).toThrow();
     expect(() => parseStabilizationGateArgs(["--window-days", "0"])).toThrow();
+    expect(() =>
+      parseStabilizationGateArgs(["--window-days", "14abc"]),
+    ).toThrow();
+    expect(() => parseStabilizationGateArgs(["--min-prs", "2.5"])).toThrow();
+    expect(() =>
+      parseStabilizationGateArgs(["--max-regression-rate", "0.2xyz"]),
+    ).toThrow();
     expect(() =>
       parseStabilizationGateArgs(["--max-regression-rate", "1.5"]),
     ).toThrow();
@@ -266,18 +322,25 @@ describe("parseStabilizationGateArgs", () => {
 });
 
 describe("measureStabilizationGate (real git fixture)", () => {
-  test("distinguishes recent 14d regressions from older bug fixes and ignores generated diffs", () => {
+  test("catches >25th-hunk regressions, ignores pure renames and older/generated fixes, and resists diff.noprefix", () => {
     const repo = mkdtempSync(join(tmpdir(), "tearleads-stab-gate-"));
     try {
-      const gitEnv = (epoch: number) => ({
-        ...process.env,
-        GIT_AUTHOR_NAME: "Test",
-        GIT_AUTHOR_EMAIL: "test@example.com",
-        GIT_COMMITTER_NAME: "Test",
-        GIT_COMMITTER_EMAIL: "test@example.com",
-        GIT_AUTHOR_DATE: `${epoch} +0000`,
-        GIT_COMMITTER_DATE: `${epoch} +0000`,
-      });
+      const gitRun = (args: readonly string[], epoch?: number) =>
+        execFileSync("git", [...args], {
+          cwd: repo,
+          env: cleanGitEnv(
+            epoch === undefined
+              ? {}
+              : {
+                  GIT_AUTHOR_NAME: "Test",
+                  GIT_AUTHOR_EMAIL: "test@example.com",
+                  GIT_COMMITTER_NAME: "Test",
+                  GIT_COMMITTER_EMAIL: "test@example.com",
+                  GIT_AUTHOR_DATE: `${epoch} +0000`,
+                  GIT_COMMITTER_DATE: `${epoch} +0000`,
+                },
+          ),
+        });
       const commitFile = (
         relPath: string,
         content: string,
@@ -287,51 +350,75 @@ describe("measureStabilizationGate (real git fixture)", () => {
         const abs = join(repo, relPath);
         mkdirSync(dirname(abs), { recursive: true });
         writeFileSync(abs, content, "utf8");
-        execFileSync("git", ["add", relPath], { cwd: repo });
-        execFileSync("git", ["commit", "--no-gpg-sign", "-m", message], {
-          cwd: repo,
-          env: gitEnv(epoch),
-        });
+        gitRun(["add", relPath]);
+        gitRun(["commit", "--no-gpg-sign", "-m", message], epoch);
       };
 
-      execFileSync("git", ["init", "-q"], { cwd: repo });
+      gitRun(["init", "-q"]);
+      gitRun(["config", "core.hooksPath", "/dev/null"]);
+      // Simulate a developer with diff.noprefix = true to prove the tool is unaffected.
+      gitRun(["config", "diff.noprefix", "true"]);
 
       const baseEpoch = 1_767_000_000;
       const day = 86_400;
 
-      // 30 days ago: legacy code
+      // 30 days ago: 60-line legacy file (every even line editable)
+      const legacyLines = Array.from(
+        { length: 60 },
+        (_, i) => `export const v${i} = ${i};`,
+      );
       commitFile(
-        "src/old.ts",
-        "export const a = 1;\n",
-        "feat: add old",
+        "src/legacy.ts",
+        `${legacyLines.join("\n")}\n`,
+        "feat: add legacy file",
         baseEpoch - 30 * day,
       );
-      // 5 days ago: recent feature code
+      // 5 days ago: recent feature file + 1 recent line at bottom of src/legacy.ts
       commitFile(
         "src/recent.ts",
         "export const b = 1;\nexport const c = 2;\n",
-        "feat: add recent",
+        "feat: add recent file",
         baseEpoch - 5 * day,
       );
-      // 3 days ago: fix touching only 30-day-old code -> NOT a recent regression
+      const withRecentTail = [...legacyLines, "export const recentTail = 1;"];
       commitFile(
-        "src/old.ts",
-        "export const a = 2;\n",
-        "fix: correct legacy constant",
+        "src/legacy.ts",
+        `${withRecentTail.join("\n")}\n`,
+        "feat: append recent tail",
+        baseEpoch - 4 * day,
+      );
+      // 3 days ago: fix touching only 30-day-old line -> NOT a recent regression
+      const editedOld = [...withRecentTail];
+      editedOld[0] = "export const v0 = 999;";
+      commitFile(
+        "src/legacy.ts",
+        `${editedOld.join("\n")}\n`,
+        "fix: correct legacy v0",
         baseEpoch - 3 * day,
       );
-      // 2 days ago: fix touching only generated output -> NOT a recent regression, 0 non-gen lines
+      // 2 days ago: pure rename of recent file -> NOT a recent regression
+      gitRun(["mv", "src/recent.ts", "src/recentMoved.ts"]);
+      gitRun(
+        ["commit", "--no-gpg-sign", "-m", "fix: move recent module"],
+        baseEpoch - 2 * day,
+      );
+      // 2 days ago: fix touching only generated output -> NOT a recent regression
       commitFile(
         "generated/openapi.json",
         `${'{"line":1}\n'.repeat(40)}`,
         "fix: regenerate openapi",
-        baseEpoch - 2 * day,
+        baseEpoch - 2 * day + 60,
       );
-      // 1 day ago: fix modifying 5-day-old line -> IS a recent regression
+      // 1 day ago: fix with 27 separate hunks where ONLY the 27th hunk edits recentTail -> IS a recent regression
+      const editedMany = [...editedOld];
+      for (let i = 2; i <= 52; i += 2) {
+        editedMany[i] = `export const v${i} = ${i + 100};`;
+      }
+      editedMany[60] = "export const recentTail = 2;";
       commitFile(
-        "src/recent.ts",
-        "export const b = 99;\nexport const c = 2;\n",
-        "fix: patch recent regression",
+        "src/legacy.ts",
+        `${editedMany.join("\n")}\n`,
+        "fix: update many lines including recent tail",
         baseEpoch - 1 * day,
       );
 
@@ -341,19 +428,16 @@ describe("measureStabilizationGate (real git fixture)", () => {
         strict: false,
         windowDays: 14,
         regressionLookbackDays: 14,
-        minPrs: 4,
-        maxRecentRegressionRate: 0.3,
+        minPrs: 6,
+        maxRecentRegressionRate: 0.25,
         maxMedianNonGeneratedLines: 50,
         maxP90NonGeneratedLines: 100,
       });
 
-      expect(report.totalPrs).toBe(4);
-      expect(report.fixPrs).toBe(3);
+      expect(report.totalPrs).toBe(6);
+      expect(report.fixPrs).toBe(4);
       expect(report.recentRegressionPrs).toBe(1);
-      expect(report.recentRegressionRate).toBeCloseTo(0.25);
-      expect(report.medianNonGeneratedLines).toBe(2);
-      expect(report.p90NonGeneratedLines).toBe(2);
-      expect(report.p90TotalLines).toBe(40);
+      expect(report.recentRegressionRate).toBeCloseTo(1 / 6);
       expect(report.passed).toBe(true);
     } finally {
       rmSync(repo, { recursive: true, force: true });

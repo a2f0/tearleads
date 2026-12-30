@@ -5,6 +5,7 @@
  * and generated-path exclusions for PR diff sizes.
  */
 
+import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -12,6 +13,7 @@ import {
   formatStabilizationGateReport,
   hasRecentRegressionLine,
   isFixSubject,
+  type LineRange,
   type MeasuredCommit,
   parseBlameCommitterTimes,
   parseDiffBlameTargets,
@@ -20,13 +22,28 @@ import {
   type StabilizationGateCliOptions,
   type StabilizationGateReport,
 } from "../src/stabilization/stabilizationGate";
-import { runCommand } from "./gitHistory";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const defaultRepoRoot = resolve(scriptDir, "..", "..", "..");
+const BLAME_RANGES_PER_INVOCATION = 50;
+
+function sanitizedGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith("GIT_")) {
+      env[key] = value;
+    }
+  }
+  return env;
+}
 
 function git(repoRoot: string, args: readonly string[]): string {
-  return runCommand("git", args, repoRoot);
+  return execFileSync("git", [...args], {
+    cwd: repoRoot,
+    env: sanitizedGitEnv(),
+    encoding: "utf8",
+    maxBuffer: 64 * 1_024 * 1_024,
+  });
 }
 
 function hasParentCommit(repoRoot: string, sha: string): boolean {
@@ -36,6 +53,38 @@ function hasParentCommit(repoRoot: string, sha: string): boolean {
   } catch {
     return false;
   }
+}
+
+function blameFileRanges(
+  repoRoot: string,
+  parentRef: string,
+  path: string,
+  ranges: readonly LineRange[],
+): number[] {
+  const timestamps: number[] = [];
+  for (
+    let offset = 0;
+    offset < ranges.length;
+    offset += BLAME_RANGES_PER_INVOCATION
+  ) {
+    const batch = ranges.slice(offset, offset + BLAME_RANGES_PER_INVOCATION);
+    const lineArgs = batch.flatMap((range) => [
+      "-L",
+      `${range.startLine},${range.endLine}`,
+    ]);
+    const blame = git(repoRoot, [
+      "-c",
+      "core.quotepath=false",
+      "blame",
+      "--porcelain",
+      ...lineArgs,
+      parentRef,
+      "--",
+      path,
+    ]);
+    timestamps.push(...parseBlameCommitterTimes(blame));
+  }
+  return timestamps;
 }
 
 function detectRecentRegression(
@@ -51,33 +100,22 @@ function detectRecentRegression(
     "show",
     "--unified=0",
     "--no-color",
-    "--no-renames",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--find-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
     "--format=",
     sha,
   ]);
-  const targets = parseDiffBlameTargets(diff);
-  for (const target of targets) {
-    try {
-      const blame = git(repoRoot, [
-        "blame",
-        "--porcelain",
-        "-L",
-        `${target.startLine},${target.endLine}`,
-        `${sha}^`,
-        "--",
-        target.path,
-      ]);
-      if (
-        hasRecentRegressionLine(
-          committedAtUnixSeconds,
-          parseBlameCommitterTimes(blame),
-          lookbackDays,
-        )
-      ) {
-        return true;
-      }
-    } catch {
-      // Skip paths that cannot be blamed on the parent (e.g. mode/rename edge).
+  const fileTargets = parseDiffBlameTargets(diff);
+  const parentRef = `${sha}^`;
+  for (const { path, ranges } of fileTargets) {
+    const blamedTimes = blameFileRanges(repoRoot, parentRef, path, ranges);
+    if (
+      hasRecentRegressionLine(committedAtUnixSeconds, blamedTimes, lookbackDays)
+    ) {
+      return true;
     }
   }
   return false;
@@ -113,7 +151,15 @@ export function measureStabilizationGate(
     if (!sha || !Number.isFinite(committedAtUnixSeconds)) continue;
     const subject = subjectParts.join("\t");
     const isFix = isFixSubject(subject);
-    const numstat = git(repoRoot, ["show", "--numstat", "--format=", sha]);
+    const numstat = git(repoRoot, [
+      "-c",
+      "core.quotepath=false",
+      "show",
+      "--numstat",
+      "--find-renames",
+      "--format=",
+      sha,
+    ]);
     const { totalLines, nonGeneratedLines } =
       parseNumstatNonGeneratedLines(numstat);
     const isRecentRegression =
