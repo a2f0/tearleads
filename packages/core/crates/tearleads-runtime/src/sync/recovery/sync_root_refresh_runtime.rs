@@ -359,6 +359,7 @@ impl WasmSyncRuntime {
                 false,
                 now_ms,
             );
+            self.note_root_crawl_settled(crawl_id, now_ms);
         }
         self.on_parent_lane_failed(lane.entry.parent_id.as_deref(), lane.started_refresh_epoch);
         if lane.started_refresh_epoch < self.root_refresh_epoch

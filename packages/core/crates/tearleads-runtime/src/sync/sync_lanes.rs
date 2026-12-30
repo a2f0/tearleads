@@ -406,6 +406,7 @@ impl WasmSyncRuntime {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
             self.engine.settle_lane(&admitted.key, admitted.token);
+            self.on_parent_lane_not_admitted(parent_id, now_ms);
             return Ok(LaneStartOutcome::Settled);
         }
 
@@ -431,7 +432,10 @@ impl WasmSyncRuntime {
         let BuiltParentLaneBatch {
             lanes: mut active_lanes,
             root_membership,
-        } = self.build_active_parent_lanes(host, batch_admitted)?;
+        } = self
+            .build_active_parent_lanes(host, batch_admitted)
+            .inspect_err(|_| self.on_parent_lane_not_admitted(parent_id, now_ms))?;
+        self.note_batch_root_crawl_started(parent_id, &active_lanes, now_ms);
         if active_lanes.is_empty() {
             return Ok(LaneStartOutcome::Settled);
         }
