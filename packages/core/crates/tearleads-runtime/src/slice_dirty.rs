@@ -8,8 +8,6 @@ use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(test)]
 use crate::documents::commands_sessions::dirty_slices_for_session_command;
-#[cfg(test)]
-use crate::org::commands_remote_org_local::dirty_slices_for_policy_journal_command;
 
 /// The keys for documents whose access or folders changed, beside a canonical
 /// key. `documents` is not expanded there, and a contact shows its access too.
@@ -274,9 +272,6 @@ pub(crate) fn dirty_slices_for_command(
             SliceId::SyncQueues,
             SliceId::SystemMonitor,
         ],
-        "abandonPolicyJournal" | "discardUnreadablePolicyJournal" => {
-            dirty_slices_for_policy_journal_command(method, result)
-        }
         "deleteDocument" => vec![
             SliceId::Explorer,
             SliceId::DocumentSession,

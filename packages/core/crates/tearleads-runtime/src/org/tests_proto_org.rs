@@ -33,6 +33,7 @@ use tearleads_viewmodels::slice::SliceId;
 
 use crate::containers::tests_proto_containers::{TestRes, boot_root};
 use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
+use crate::test_host::save_note_proto;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 fn org_rpc(op: &str) -> String {
@@ -253,6 +254,14 @@ fn org_service_incidents_enrollment_and_usage() -> TestRes<()> {
     )?;
     assert!(enrollment.enrollment.is_none());
 
+    save_note_proto(
+        &h.host,
+        &mut h.state,
+        "doc-usage-1",
+        "root-inc",
+        "seed-usage-1",
+        "hello usage",
+    );
     let usage: MeasureOrgDeviceDataUsageResponse = h.call(
         &org_rpc("MeasureOrgDeviceDataUsage"),
         &MeasureOrgDeviceDataUsageRequest {
@@ -260,7 +269,13 @@ fn org_service_incidents_enrollment_and_usage() -> TestRes<()> {
         },
     )?;
     assert_eq!(usage.organization_id, "org-1");
-    assert!(usage.documents.is_some());
+    assert!(
+        usage
+            .documents
+            .as_ref()
+            .is_some_and(|d| d.document_count >= 1)
+    );
+    assert!(usage.total_byte_length > 0);
     assert!(usage.blobs.is_some());
     Ok(())
 }
@@ -316,6 +331,18 @@ fn org_service_policy_journal_status_abandon_and_discard() -> TestRes<()> {
         },
     )?;
     assert!(!abandoned.abandoned);
+
+    let discard_err = h.expect_err_message(
+        &org_rpc("DiscardUnreadablePolicyJournal"),
+        &DiscardUnreadablePolicyJournalRequest {
+            scope: Some(scope.clone()),
+            signing_public_key: pub_key.clone(),
+            expected_record_id: "rec-1".to_owned(),
+            acknowledge_unknown_outcome: false,
+        },
+        ErrorCode::InvalidArgument,
+    )?;
+    assert!(discard_err.contains("[policy_journal_error]"));
 
     let discarded: DiscardUnreadablePolicyJournalResponse = h.call(
         &org_rpc("DiscardUnreadablePolicyJournal"),

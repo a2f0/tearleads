@@ -33,10 +33,6 @@ use crate::{
         cmd_get_device_enrollment, cmd_list_local_sync_notices, cmd_list_org_sync_pauses,
         cmd_list_security_incidents, cmd_record_security_incident, cmd_set_org_sync_pause,
     },
-    org::commands_remote_org_local::{
-        cmd_abandon_policy_journal, cmd_discard_unreadable_policy_journal,
-        cmd_get_policy_journal_status, cmd_measure_org_device_data_usage,
-    },
     queries::commands_pending_writes::json::cmd_list_pending_writes,
     remote::commands_remote::{
         cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
@@ -166,10 +162,6 @@ fn dispatch_host_param_method<H: EngineHostCallbacks>(
         "getBoundUserId" => cmd_get_bound_user_id,
         "setIdentityAccountBinding" => cmd_set_identity_account_binding,
         "listPendingWrites" => cmd_list_pending_writes,
-        "measureOrgDeviceDataUsage" => cmd_measure_org_device_data_usage,
-        "getPolicyJournalStatus" => cmd_get_policy_journal_status,
-        "abandonPolicyJournal" => cmd_abandon_policy_journal,
-        "discardUnreadablePolicyJournal" => cmd_discard_unreadable_policy_journal,
         "listSecurityIncidents" => cmd_list_security_incidents,
         "recordSecurityIncident" => cmd_record_security_incident,
         "getDeviceEnrollment" => cmd_get_device_enrollment,

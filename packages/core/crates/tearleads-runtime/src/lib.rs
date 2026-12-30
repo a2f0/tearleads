@@ -39,6 +39,8 @@ mod test_host;
 #[cfg(test)]
 mod test_host_proto;
 #[cfg(test)]
+mod test_host_sync;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_proto_dispatch;
