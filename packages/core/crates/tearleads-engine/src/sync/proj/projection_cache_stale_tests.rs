@@ -18,13 +18,13 @@ use crate::sync::mutations::{
     ContainerCreatePlan, build_metadata_document_create_plan, rebase_container_writer_projection,
     replay_container_move_intent,
 };
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_at,
 };
-use crate::sync_container_stale_projection_helpers::{
+use crate::sync::tests::sync_container_stale_projection_helpers::{
     NOW, World, assert_refused, folder_in, rekeyed,
 };
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, signer_keys_for,
     status_resp,
 };

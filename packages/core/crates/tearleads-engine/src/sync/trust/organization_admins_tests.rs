@@ -24,18 +24,18 @@ use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
 };
 use crate::admin::policy_types::{PrincipalHeadRef, SignedPrincipalPolicyOutput};
-use crate::admin_group_commit_fixtures::SIGNED_AT;
-use crate::admin_policy_tests::snapshot_from_output;
-use crate::admin_roster_vouching_fixtures::{
+use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
+use crate::admin::tests::admin_policy_tests::snapshot_from_output;
+use crate::admin::tests::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, EVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN, RosterUser,
     init_group,
 };
-use crate::sync_container_query_helpers::encode_container_query_response;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, ack_from_mutation_request,
     authed_mock_client,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 use crate::sync::folders::folder_key_currency::new_document::extract_target_container;

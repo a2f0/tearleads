@@ -21,10 +21,10 @@ use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, make_session, pin_fixture_root_identity,
 };
-use crate::sync_transport_tests::{ScriptedHttp, json_resp};
+use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TestRng};
 
 const ORIGIN: &str = "https://api.tearleads.test";

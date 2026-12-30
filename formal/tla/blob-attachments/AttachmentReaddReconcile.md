@@ -61,7 +61,7 @@ after the detach, and settle on a live document that holds a staged re-add.
 The Rust engine and WASM runtime regressions in
 [`wave8b_more_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/trust/wave8b_more_tests.rs),
 [`step_attach_recover_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_recover_tests.rs),
-[`sync_attachments_hydrate_detach_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_hydrate_detach_tests.rs),
+[`sync_attachments_hydrate_detach_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_hydrate_detach_tests.rs),
 and
 [`tests_live_sync_attach.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/tests_live_sync_attach.rs)
 cover listing bindings before uploading a requeued pending row, recovering

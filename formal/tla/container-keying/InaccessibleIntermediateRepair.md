@@ -98,7 +98,7 @@ currency check. The API tests
 and
 [`carriedRekeyCapPolicyAndLinks.test.ts`](../../../packages/api/src/routes/containers/carriedRekeyCapPolicyAndLinks.test.ts),
 alongside the Rust engine tests
-[`sync_container_carried_rekeys_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_container_carried_rekeys_tests.rs)
+[`sync_container_carried_rekeys_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_container_carried_rekeys_tests.rs)
 and
-[`sync_container_repair_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_container_repair_tests.rs),
+[`sync_container_repair_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_container_repair_tests.rs),
 exercise both sides with real keys.

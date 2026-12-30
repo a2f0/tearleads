@@ -12,8 +12,8 @@ use crate::sync::document_link_set::{DocumentLinkSetOp, mutate_document_link_set
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync_container_query_helpers::encode_document_query_response;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
 };
 use crate::test_support::FixedClock;

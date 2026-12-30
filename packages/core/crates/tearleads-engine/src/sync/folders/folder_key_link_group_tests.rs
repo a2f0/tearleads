@@ -7,16 +7,16 @@ use std::cell::Cell;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 
-use crate::admin_group_commit_fixtures::SIGNED_AT;
+use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };
-use crate::sync_container_stale_projection_helpers::{folder_in, rekeyed};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_stale_projection_helpers::{folder_in, rekeyed};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use super::server_fixture::Server;

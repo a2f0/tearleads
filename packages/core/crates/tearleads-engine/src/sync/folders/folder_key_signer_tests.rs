@@ -3,9 +3,9 @@
 //! the other. The signer is judged first, when the served document is accepted.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_stale_projection_helpers::NOW;
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor};
+use crate::sync::tests::sync_container_query_helpers::share_container_at;
+use crate::sync::tests::sync_container_stale_projection_helpers::NOW;
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor};
 use crate::test_support::{TestRng, seed_founder};
 
 use super::fixture::{Removed, SUB};

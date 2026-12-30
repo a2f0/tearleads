@@ -10,13 +10,13 @@ use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::admin_group_commit_fixtures::{BOB, ORG, SIGNED_AT};
+use crate::admin::tests::admin_group_commit_fixtures::{BOB, ORG, SIGNED_AT};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
-use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+use crate::sync::tests::sync_transport_tests::json_resp;
 
 use crate::sync::SyncError;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;

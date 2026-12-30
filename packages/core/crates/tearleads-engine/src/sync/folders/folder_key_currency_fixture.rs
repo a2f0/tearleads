@@ -26,9 +26,9 @@ use crate::crdt::{
     import_update_slice,
 };
 use crate::sync::mutations::{build_container_parent_wrap, rebase_container_writer_projection};
-use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, signer_keys_for};
+use crate::sync::tests::sync_container_query_helpers::share_container_at;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, signer_keys_for};
 use crate::test_support::{TestRng, seed_container, seed_founder};
 
 use super::new_document::FolderForNewDocument;

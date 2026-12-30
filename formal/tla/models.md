@@ -137,7 +137,7 @@ signed historical epoch membership), and
 (current epochs required for writes). The API and Rust engine
 [`ancestorRotationRecovery.test.ts`](../../packages/api/src/routes/documents/ancestorRotationRecovery.test.ts)
 and
-[`sync_container_repair_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync_container_repair_tests.rs)
+[`sync_container_repair_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync/tests/sync_container_repair_tests.rs)
 tests exercise those seams with signed manifests; the engine test also uses
 actual encrypted keys. The model abstracts cryptography and authorization; the
 signed-history tampering tests cover that boundary in the implementation.

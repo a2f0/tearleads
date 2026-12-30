@@ -107,9 +107,9 @@ remove or rename the attachment slot while the seeder's bind is in flight (so
 the seeder pulls the concurrent edit and abandons the bind cleanly), and land
 an unrelated peer edit that refuses the first bind so the seeder pulls past it
 and binds without re-staging. The Rust engine attachment upload regressions in
-[`sync_attachments_upload_edge_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_upload_edge_tests.rs)
+[`sync_attachments_upload_edge_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_upload_edge_tests.rs)
 and
-[`sync_attachments_upload_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_upload_tests.rs)
+[`sync_attachments_upload_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_upload_tests.rs)
 cover bounded `attachment_document_changed` retry exhaustion while retaining
 the pending row, stage resumption without re-uploading completed parts, and
 abandoning the bind cleanly when the re-check returns no version.

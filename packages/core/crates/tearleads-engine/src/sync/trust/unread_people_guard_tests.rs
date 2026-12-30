@@ -5,13 +5,13 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
 use tearleads_core::hash::sha256_bytes;
 
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::SplitMixRng;
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
     pin_fixture_root_identity, sign_device_state,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 
 use super::{at_her_device, needs_keys_for, private_folder, shared};
 use crate::sync::mutations::UserEncryptionTarget;
@@ -173,7 +173,7 @@ fn a_bad_signature_with_a_stray_signer_reads_nobody() {
 fn target_has_named_state_checks_chain_version_order_and_missing_epoch() {
     use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
     use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+    use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
     use tearleads_core::canonical::StringMap;
 
     let dana = build_device_chain_fixture();
@@ -287,16 +287,16 @@ fn more_than_one_projection_batch_of_unread_signers_is_chunked() {
 /// cached projection still matches the local checkpoint.
 #[test]
 fn batch_fetch_falls_back_when_stale_cached_extra_is_omitted() {
-    use crate::admin_group_commit_fixtures::SIGNED_AT;
+    use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
     use crate::sync::executor_trust::{
         fetch_and_verify_container_projection, fetch_and_verify_container_projections_batch,
     };
     use crate::sync::mutations::ContainerShareRecipient;
     use crate::sync::projections_wire::HeldProjectionCitations;
-    use crate::sync_container_query_helpers::{
+    use crate::sync::tests::sync_container_query_helpers::{
         encode_container_query_response, share_container_to,
     };
-    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+    use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
 
     let dana = build_device_chain_fixture();
     let mut here = Here::new();
@@ -392,8 +392,8 @@ fn batch_fetch_falls_back_when_stale_cached_extra_is_omitted() {
 fn batch_fetch_skips_refetch_after_mid_chunk_cache_eviction() {
     use crate::sync::executor_trust::fetch_and_verify_container_projections_batch;
     use crate::sync::projections_wire::HeldProjectionCitations;
-    use crate::sync_container_query_helpers::encode_container_query_response;
-    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+    use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+    use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
 
     let mut here = Here::new();
     let moved = private_folder(&here.alice);

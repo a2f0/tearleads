@@ -467,3 +467,6 @@ where
         self.inner.write_byte_source(storage_key, &encrypted_source)
     }
 }
+
+#[cfg(test)]
+mod blobs_tests;

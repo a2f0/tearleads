@@ -4,9 +4,9 @@
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::WRITE_ACCESS_DENIED_REFUSAL_CODE;
 
-use crate::sync_container_query_helpers::encode_document_query_response;
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::status_resp;
+use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::status_resp;
 
 use crate::sync::SyncError;
 use crate::sync::keys::content_key_signer_fixture::{DOC, link_document};

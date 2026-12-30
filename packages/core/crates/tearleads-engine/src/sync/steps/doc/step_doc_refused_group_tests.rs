@@ -11,7 +11,7 @@ use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::canonical::StringMap;
 
-use crate::admin_group_commit_fixtures::{ADMINS, ORG, Organization, SIGNED_AT};
+use crate::admin::tests::admin_group_commit_fixtures::{ADMINS, ORG, Organization, SIGNED_AT};
 use crate::blobs::MemoryBlobStore;
 use crate::sync::SyncError;
 use crate::sync::documents::document_link_set_authority::groups_without_author;
@@ -27,11 +27,13 @@ use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
 use crate::sync::steps::step_machine_repair_tests::{
     seed_queued_doc, seed_typed_places_from_projection,
 };
-use crate::sync::trust::served_organization_tests::{DOCUMENT, document_in};
-use crate::sync_container_query_helpers::{encode_document_query_response, share_container_to};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_document_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, signer_keys_for, status_resp,
 };
+use crate::sync::trust::served_organization_tests::{DOCUMENT, document_in};
 
 pub(in crate::sync) const LOCAL: &str = "local-doc";
 const EDIT_ID: &str = "11111111-2222-4333-8444-5555555555c0";

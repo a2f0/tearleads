@@ -10,9 +10,9 @@ use serde_json::Value;
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::share_container_to;
-use crate::sync_container_stale_projection_helpers::{NOW, World};
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, authed_mock_client};
+use crate::sync::tests::sync_container_query_helpers::share_container_to;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World};
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, authed_mock_client};
 use crate::test_support::{FixedClock, TestRng};
 
 use super::{Mode, StagedRepairTree, Trace, build_staged_repair_tree_from, make_repair_http};

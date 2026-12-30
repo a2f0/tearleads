@@ -7,16 +7,16 @@ use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest};
 use tearleads_core::canonical::StringMap;
 
 use crate::admin::policy_types::{PrincipalHeadRef, SignedPrincipalPolicyOutput};
-use crate::admin_group_commit_fixtures::SIGNED_AT;
-use crate::admin_roster_vouching_fixtures::{
+use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
+use crate::admin::tests::admin_roster_vouching_fixtures::{
     ADMIN_GRP, MEMBER_GRP, MockRosterHttp, ORG_ID, add_member, init_group,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, share_container_at, share_container_to,
 };
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan,
 };
 use crate::test_support::{TestRng, open_chacha_db};

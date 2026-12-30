@@ -15,12 +15,12 @@ use crate::admin::policy_mutations_ops::{InitialGroupPolicyInput, build_initial_
 use crate::admin::policy_types::{
     MemberEncryptionTarget, PrincipalProjectionEntry, PrincipalSigner,
 };
-use crate::admin_policy_history_tests::wire_state;
+use crate::admin::tests::admin_policy_history_tests::wire_state;
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, decode_enrollment_keys, decode_key_epoch_secrets,
 };
 use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
-use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
+use crate::auth::tests::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto::derive_user_encryption_key_pair;
@@ -35,8 +35,8 @@ use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::step_self_keys::SelfKeyEpochRefreshStep;
 use crate::sync::steps::policy::step_policy_warmup::{GroupPolicyWarmupStep, PolicyWarmupSubPhase};
-use crate::sync_container_test_helpers::make_group_policy;
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_container_test_helpers::make_group_policy;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 const ORIGIN: &str = "https://api.tearleads.test";

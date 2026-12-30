@@ -5,11 +5,11 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::encode_document_query_response;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, status_resp,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 
 use crate::sync::SyncError;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;

@@ -15,13 +15,13 @@ use crate::sync::documents::served_organization_link_tests::Link;
 use crate::sync::held_people_fixtures::{Person, two_danas};
 use crate::sync::mutations::ContainerCreatePlan;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, World, document_in};
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_at,
 };
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan, status_resp,
 };
+use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, World, document_in};
 use crate::test_support::{AttachmentPlace, FixedClock, TestRng};
 
 use super::{

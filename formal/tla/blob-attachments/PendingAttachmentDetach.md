@@ -30,7 +30,7 @@ strongly fair across repeated crashes. It does not promise progress while
 permanently offline. Negative controls independently omit the durable marker and
 the open-store map update. The Rust engine and WASM runtime regressions in
 [`tests_live_sync_attach.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/tests_live_sync_attach.rs),
-[`sync_attachments_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_security_tests.rs),
+[`sync_attachments_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_security_tests.rs),
 and
 [`executor_policy_detach_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_policy_detach_tests.rs)
 cover preserving concurrent pending-slot replacements on bind settlement,

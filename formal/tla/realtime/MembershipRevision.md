@@ -51,6 +51,6 @@ first is then overwritten by the older list.
 Hints lost while a socket stays open, failed reads, the client's own pause
 and leave-request writes, and more than one socket or session are outside the
 model. Reconnect revision matching and mismatch refreshes are covered by
-[`sync_memberships_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_memberships_tests.rs)
+[`sync_memberships_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_memberships_tests.rs)
 and
 [`realtimeGateway.membershipsRevision.test.ts`](../../../packages/api/src/realtime/realtimeGateway.membershipsRevision.test.ts).

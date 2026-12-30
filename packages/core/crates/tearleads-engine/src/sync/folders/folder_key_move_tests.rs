@@ -9,8 +9,8 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::{
     MovedContainerOutcome, move_container, rebase_container_writer_projection,
 };
-use crate::sync_container_stale_projection_helpers::{NOW, folder_in};
-use crate::sync_container_test_helpers::signer_keys_for;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
+use crate::sync::tests::sync_container_test_helpers::signer_keys_for;
 use crate::test_support::TestRng;
 
 use super::fixture::{Removed, SUB};
@@ -152,8 +152,8 @@ fn move_replay_rechecks_place_when_accept_held_refreshes_destination() {
     use tearleads_client::repos::typed_places::has_held_place;
 
     use crate::sync::mutations::workflows_move_recite::move_container_for_replay;
-    use crate::sync_container_query_helpers::share_container_at;
-    use crate::sync_container_test_helpers::SplitMixRng;
+    use crate::sync::tests::sync_container_query_helpers::share_container_at;
+    use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 
     let mut case = Removed::new();
     let home = case.world.other.writer_projection.clone();

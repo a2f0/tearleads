@@ -10,7 +10,9 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode as Code};
 
 use super::{FolderDeletions, ProvenDeletions};
-use crate::admin_roster_vouching_fixtures::{ALICE, CAROL, EVE, MEMBER_GRP as TEAM, ORG_ID as ORG};
+use crate::admin::tests::admin_roster_vouching_fixtures::{
+    ALICE, CAROL, EVE, MEMBER_GRP as TEAM, ORG_ID as ORG,
+};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::deletions::purge_world::{
@@ -19,13 +21,13 @@ use crate::sync::deletions::purge_world::{
 use crate::sync::deletions::purge_world_people::remove_carol;
 use crate::sync::proj::projections_citations::UsedHeldCitations;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync_container_query_helpers::encode_container_query_response;
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for,
 };
-use crate::sync_folder_deletion_helpers::{encode_deletions, sign_deletion};
+use crate::sync::tests::sync_folder_deletion_helpers::{encode_deletions, sign_deletion};
 use crate::test_support::{FixedClock, TestRng, seed_founder};
 
 const QUERY: &str = "/containers/writer-projections/query";

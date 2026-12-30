@@ -27,19 +27,19 @@ use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::mutations::ContainerCreatePlan;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response, share_container_at,
+};
+use crate::sync::tests::sync_container_test_helpers::{
+    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
+    make_system_folder_plan, signer_keys_for, status_resp,
+};
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::sync::trust::served_organization_rule_tests::forget_removed_folders;
 use crate::sync::trust::served_organization_tests::fixtures::{NOW, STRANGER};
 use crate::sync::trust::served_organization_tests::{
     DOCUMENT, FOLDER, FOREIGN, HOME, World, document_in,
 };
-use crate::sync_container_query_helpers::{
-    encode_container_query_response, encode_document_query_response, share_container_at,
-};
-use crate::sync_container_test_helpers::{
-    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
-    make_system_folder_plan, signer_keys_for, status_resp,
-};
-use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng, raw_resp, seed_container};
 
 #[path = "document_link_set_own_folder_tests.rs"]

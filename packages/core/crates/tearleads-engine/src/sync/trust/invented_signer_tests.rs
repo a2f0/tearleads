@@ -10,13 +10,15 @@ use tearleads_core::keying::KeyingVerificationCode;
 use zeroize::Zeroizing;
 
 use crate::admin::group_commit::GroupCommitChange;
-use crate::admin_group_commit_fixtures::{ALICE, BOB, ORG, SIGNED_AT, TEAM};
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
-use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
-use crate::sync_container_test_helpers::{
+use crate::admin::tests::admin_group_commit_fixtures::{ALICE, BOB, ORG, SIGNED_AT, TEAM};
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::{assert_refused, folder_in};
+use crate::sync::tests::sync_container_test_helpers::{
     SplitMixRng, UserActor, authed_mock_client, make_root_plan, signer_keys_for,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use crate::sync::SyncError;

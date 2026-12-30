@@ -12,7 +12,7 @@ use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::held_people_fixtures::has_seen_other_devices;
 use crate::sync::realtime::AnnouncedOrganization;
 use crate::sync::steps::repair::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, device_chain_fixture_for, pin_fixture_root_identity,
 };
 

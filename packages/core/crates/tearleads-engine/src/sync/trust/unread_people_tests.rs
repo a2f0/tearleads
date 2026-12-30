@@ -10,20 +10,22 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
+use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT};
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::move_container;
 use crate::sync::crypto::derive_user_encryption_key_pair;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
 };
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
     device_chain_fixture_for, pin_fixture_root_identity,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{TestRng, seed_container};
 
 use crate::sync::mutations::{

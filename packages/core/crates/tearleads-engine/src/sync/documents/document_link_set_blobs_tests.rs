@@ -14,8 +14,8 @@ use crate::sync::attachments::{
 };
 use crate::sync::documents::served_organization_link_tests::Link;
 use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
+use crate::sync::tests::sync_container_test_helpers::{make_root_plan, status_resp};
 use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, World};
-use crate::sync_container_test_helpers::{make_root_plan, status_resp};
 use crate::test_support::{AttachmentPlace, TestRng, blob_kek_targets_json};
 
 #[path = "document_link_set_blobs_signers_tests.rs"]

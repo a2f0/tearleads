@@ -276,7 +276,7 @@ mod tests {
     use super::super::workflows_delete_tests::{SIGNED_AT, World, read, sent};
     use super::delete_container_on_server;
     use crate::sync::projections_wire::HeldProjectionCitations;
-    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+    use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
     use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
     /// A single deletion refuses and preserves the local folder when it left its required ancestor.

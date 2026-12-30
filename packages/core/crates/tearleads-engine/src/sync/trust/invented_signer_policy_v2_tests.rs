@@ -20,13 +20,15 @@ use crate::admin::policy_mutations::{
     build_initial_group_policy, build_initial_organization_policy,
     build_set_group_container_grant_policy,
 };
-use crate::admin_group_commit_fixtures::{ADMINS, BOB, MEMBERS, ORG, SIGNED_AT};
-use crate::admin_policy_history_tests::wire_state;
-use crate::admin_policy_tests::snapshot_from_output;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
-use crate::sync_container_stale_projection_helpers::assert_refused;
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
-use crate::sync_transport_tests::json_resp;
+use crate::admin::tests::admin_group_commit_fixtures::{ADMINS, BOB, MEMBERS, ORG, SIGNED_AT};
+use crate::admin::tests::admin_policy_history_tests::wire_state;
+use crate::admin::tests::admin_policy_tests::snapshot_from_output;
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::assert_refused;
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use crate::sync::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};

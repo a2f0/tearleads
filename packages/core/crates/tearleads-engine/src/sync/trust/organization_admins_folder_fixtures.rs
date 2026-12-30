@@ -17,17 +17,17 @@ use crate::admin::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, PrincipalSigner,
     SignedPrincipalPolicyOutput, encode_organization_authority_descriptor,
 };
-use crate::admin_group_commit_fixtures::SIGNED_AT;
-use crate::admin_policy_tests::snapshot_from_output;
-use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORG_ID, RosterUser};
+use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
+use crate::admin::tests::admin_policy_tests::snapshot_from_output;
+use crate::admin::tests::admin_roster_vouching_fixtures::{NOW_ISO, ORG_ID, RosterUser};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use crate::sync::SyncError;

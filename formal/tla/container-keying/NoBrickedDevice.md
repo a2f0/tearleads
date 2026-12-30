@@ -157,9 +157,9 @@ API integration tests:
   drives `assert_cited_ancestors_do_not_regress` and
   `assert_container_heads_descend_from_floors` over ancestor-citation
   non-regression and rollback refusals.
-- [`sync_container_group_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_container_group_history_tests.rs)
+- [`sync_container_group_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_container_group_history_tests.rs)
   verifies historical group-policy authorization across group rotations, while
-  [`admin_policy_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_tests.rs)
+  [`admin_policy_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_history_tests.rs)
   checks paged public and projection policy history plus organization directory
   payload verification. The real API + SDK counterpart is
   [`packages/api/src/routes/principals/historicalPolicyProjection.test.ts`](../../../packages/api/src/routes/principals/historicalPolicyProjection.test.ts).

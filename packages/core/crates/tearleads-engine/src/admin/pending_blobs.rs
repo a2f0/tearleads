@@ -183,8 +183,8 @@ pub(crate) fn parse_pending_blob_deletions_page(
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
-    use crate::admin_org_read_model_tests::{ORG_ID, admin_client};
-    use crate::sync_transport_tests::{ScriptedHttp, json_resp};
+    use crate::admin::tests::admin_org_read_model_tests::{ORG_ID, admin_client};
+    use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
     use crate::test_support::FixedClock;
 
     #[test]

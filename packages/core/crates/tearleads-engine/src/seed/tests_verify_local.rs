@@ -20,7 +20,9 @@ use crate::sync::document_sync_wire::{
     DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
 };
 use crate::sync::hex_lower;
-use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client, status_resp};
+use crate::sync::tests::sync_container_test_helpers::{
+    DynamicMockHttp, authed_mock_client, status_resp,
+};
 use crate::test_support::{
     AttachmentTestFixture, FixedClock, TempTestDir, TestRng, build_signed_attachment_summary_json,
     open_chacha_db, raw_resp, seed_container,

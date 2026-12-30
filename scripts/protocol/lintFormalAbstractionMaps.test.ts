@@ -362,7 +362,7 @@ test("Rust production sources support lifetimes, nested comments, and exclude te
   ).toBe(true);
   expect(
     isProductionSourcePath(
-      "packages/core/crates/tearleads-engine/src/sync_realtime_tests.rs",
+      "packages/core/crates/tearleads-engine/src/sync/tests/sync_realtime_tests.rs",
     ),
   ).toBe(false);
   expect(

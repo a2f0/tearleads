@@ -18,7 +18,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{create_document, decode_base64, import_updates};
 use crate::sync::hex_lower;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
     make_root_plan, signer_keys_for, status_resp,
 };

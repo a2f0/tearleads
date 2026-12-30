@@ -17,8 +17,8 @@ use tearleads_client::repos::documents::{
 use tearleads_core::hash::sha256_bytes;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync_container_query_helpers::encode_document_query_response;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
 };
 use crate::test_support::make_bind_ack_from_request;

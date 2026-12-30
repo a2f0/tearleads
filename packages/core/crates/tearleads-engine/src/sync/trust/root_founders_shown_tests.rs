@@ -5,7 +5,7 @@ use tearleads_client::repos::containers::list_all_containers;
 use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::sync_container_stale_projection_helpers::assert_refused;
+use crate::sync::tests::sync_container_stale_projection_helpers::assert_refused;
 use crate::test_support::seed_container;
 
 use super::{CLUB, Device, FAILURES, NOTES, ORG_ID, OTHER_ORG, PLANS, Policies, WORK};

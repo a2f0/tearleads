@@ -50,9 +50,9 @@ id before the response installs it, and let seed settlement clear a signal
 raised after submission; both break `PeerEditIsPulled`. The implementation
 regressions are in
 [`tests_delete_cleanup.rs`](../../../packages/core/crates/tearleads-runtime/src/documents/tests_delete_cleanup.rs),
-[`sync_document_flow_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_document_flow_tests.rs),
+[`sync_document_flow_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_document_flow_tests.rs),
 and
-[`sync_document_guards_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_document_guards_tests.rs).
+[`sync_document_guards_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_document_guards_tests.rs).
 
 A document whose first update waits for its only attachment's bind maps onto the
 same actions: `upload_and_bind_document_attachment` carries that update on
@@ -60,7 +60,7 @@ same actions: `upload_and_bind_document_attachment` carries that update on
 bind's acknowledgement names it (`RequireSeedAcknowledgement`), and a refused
 carry binds plainly so the row syncs as an ordinary update (`SubmitPlain`,
 `SyncQueuedRow`). The tests are in
-[`sync_attachments_upload_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_upload_tests.rs).
+[`sync_attachments_upload_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_upload_tests.rs).
 
 The durable read and its continuation are separate actions. Purge can happen
 before, during, or after them. The no-create guarantee covers a purge visible to

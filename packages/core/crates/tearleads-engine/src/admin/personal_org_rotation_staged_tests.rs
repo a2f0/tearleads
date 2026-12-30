@@ -10,10 +10,10 @@ use crate::sync::http::SessionContext;
 use crate::sync::mutations::{ContainerMutationPlanHead, MAX_ROTATION_CONTAINER_REKEYS};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, make_ctx, signer_keys_for, status_resp,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;

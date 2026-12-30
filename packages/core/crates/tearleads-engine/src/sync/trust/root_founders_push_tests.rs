@@ -9,7 +9,7 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::admin_group_commit_fixtures::SIGNED_AT;
+use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
@@ -22,15 +22,15 @@ use crate::sync::step_recipient_refresh_fixtures::CLOCK;
 use crate::sync::steps::step_machine_repair_tests::{
     seed_queued_doc, seed_typed_places_from_projection,
 };
-use crate::sync::trust::organization_admins_folder_fixtures::{LOCAL, accepted, served};
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_document_query_response, share_container_to, sign_second_link,
 };
-use crate::sync_container_stale_projection_helpers::assert_refused;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_stale_projection_helpers::assert_refused;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::sync::trust::organization_admins_folder_fixtures::{LOCAL, accepted, served};
 use crate::test_support::TestRng;
 
 use super::{Device, ORG_ID, PLANS, Policies, Server, WORK, document_in};

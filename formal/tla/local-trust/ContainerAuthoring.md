@@ -47,5 +47,5 @@ The second (`CheckAcknowledgedHead = FALSE`, control
 `ack-accepts-unsigned-head`) accepts a response without comparing its hashes:
 the client still pins its own plan, but now records as committed a head the
 server says it did not commit, violating `AcknowledgedCheckpointIsSigned`.
-[`sync_container_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_container_security_tests.rs)
+[`sync_container_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_container_security_tests.rs)
 covers the same mismatches against signed plans.

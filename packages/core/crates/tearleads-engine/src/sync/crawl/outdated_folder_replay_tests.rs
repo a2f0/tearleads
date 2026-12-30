@@ -11,9 +11,11 @@ use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, Local
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{CreateChildContainerInput, create_child_container, move_container};
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_at};
-use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_at,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, status_resp,
 };
 use crate::test_support::{FixedClock, TestRng, seed_container};
