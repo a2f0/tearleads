@@ -79,7 +79,8 @@ pub(crate) fn start_container_mutation_decoded_raw<H: EngineHostCallbacks>(
             app_kind,
         } => {
             let check = VerifyDocumentHistoryStepMachine::new(app_kind, local_id, document_id);
-            require_sync(state)?.start_stepped_read(host, SteppedRead::DocumentHistory(check))
+            require_sync(state)?
+                .start_stepped_read(host, SteppedRead::DocumentHistory(Box::new(check)))
         }
         DecodedRemoteContainerMutation::ReadFolderAccess { container_id } => {
             let read = Box::new(ReadFolderAccessStepMachine::new(container_id));
@@ -132,7 +133,7 @@ pub(crate) fn start_auth_spec_raw<H: EngineHostCallbacks>(
         return require_sync(state)?.start_verified_read(
             host,
             VerifiedReadRequest::Auth(Box::new(parsed)),
-            resolved_now_iso,
+            &resolved_now_iso,
         );
     }
     let spec = RemoteTapeSpec::AuthWorkflow(Box::new(parsed));
@@ -169,7 +170,7 @@ pub(crate) fn start_org_workflow_decoded_raw<H: EngineHostCallbacks>(
                 return require_sync(state)?.start_verified_read(
                     host,
                     VerifiedReadRequest::Org(parsed),
-                    resolved_now_iso,
+                    &resolved_now_iso,
                 );
             }
             start_tape_spec_raw(
@@ -230,6 +231,7 @@ impl WasmSyncRuntime {
         clock: &'a FixedClock,
     ) -> Result<SyncHttpClient<'a, StepHttpPort, FixedClock>, SyncError> {
         let mut client = SyncHttpClient::new(&self.engine.config().api_origin, http, clock)?;
+        client.set_transparency_manifest(self.transparency_manifest().cloned());
         if let Some(session) = self.engine.session() {
             client.set_session(session.clone())?;
         }
@@ -311,6 +313,7 @@ impl WasmSyncRuntime {
             completed: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
             recite_snapshots: Vec::new(),
+            transparency_snapshots: Vec::new(),
             initial_held_citations,
             pinned_projections,
             hinted_user_key_epochs: self.hinted_user_key_epochs.clone(),

@@ -6,16 +6,13 @@ use loro::PeerID;
 use serde_json::{Map, Value};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::documents::{get_document, touch_or_upsert_document};
-use tearleads_client::repos::history::append_remote_history_updates_idempotent;
 use tearleads_client::repos::verdicts::{
     RecordedDocumentVoid, get_document_sync_progress, list_recorded_import_voids,
 };
-use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use crate::crdt::{encode_version_vector, export_full_history_snapshot, satisfies_version_vector};
-use crate::materializer::{DocumentMaterializationInput, materialize_pulled_document_projections};
+use crate::crdt::{export_full_history_snapshot, satisfies_version_vector};
+use crate::materializer::DocumentMaterializationInput;
 
 pub use crate::sync::documents::document_loro_isolation::LoroReadWindowScope;
 use crate::sync::documents::document_loro_isolation::{
@@ -23,13 +20,9 @@ use crate::sync::documents::document_loro_isolation::{
 };
 pub use crate::sync::documents::document_pull_judge::DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES;
 use crate::sync::documents::document_pull_judge::{
-    JudgePageContext, JudgedPullPage, judge_pulled_updates_on_scratch,
+    JudgePageContext, judge_pulled_updates_on_scratch,
 };
-use crate::sync::documents::document_pull_settle::{
-    PulledPageSettleContext, build_pull_page_position, build_remote_tail_rows,
-    build_updated_document_row, settle_matching_queued_updates_by_content,
-    settle_pulled_verdicts_and_loro_window,
-};
+use crate::sync::documents::document_pull_settle::commit_pulled_page_to_storage;
 pub use crate::sync::documents::document_sync_types::{
     AppliedPullPageOutcome, DocumentPullBatchResult,
 };
@@ -42,8 +35,6 @@ pub use crate::sync::documents::document_sync_wire::{
 };
 use crate::sync::documents::tail_settlement::reconstruct_document_from_storage;
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
-use crate::sync::runner::executor_doc_adopt_move::is_superseded_doc_row;
-use crate::sync::steps::doc::step_doc_finalize::lost_ops::maybe_mark_reconcile_lost_ops;
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::{SyncError, validate_path_segment};
 use crate::transparency::VerifiedTransparencyCoordsCache;
@@ -271,9 +262,13 @@ pub fn judge_and_apply_pulled_document_page<S: StoragePort + ?Sized, C: BulkCryp
     judge_and_apply_pulled_document_page_in_window(storage, crypto, response, input, None)
 }
 
-/// Like [`judge_and_apply_pulled_document_page`], wrapping scratch-Loro
-/// judging and save in a durable `document_loro_windows` read window
-/// (`VoidUpdateProgress.tla`, `RecordBeforeImport`) when `window` is supplied.
+pub(in crate::sync) enum PulledPageApplyResult {
+    Applied(AppliedPullPageOutcome),
+    NeedWarmClaimAuthors(Vec<String>),
+}
+
+/// Like [`judge_and_apply_pulled_document_page`], wrapped in a durable
+/// `document_loro_windows` read window when `window` is supplied.
 ///
 /// # Errors
 /// As for [`judge_and_apply_pulled_document_page`].
@@ -308,6 +303,34 @@ pub fn judge_and_apply_pulled_document_page_with_transparency<
     window: Option<LoroReadWindowScope<'_>>,
     transparency_coords: Option<&VerifiedTransparencyCoordsCache>,
 ) -> Result<AppliedPullPageOutcome, SyncError> {
+    match try_judge_and_apply_pulled_document_page_in_window(
+        storage,
+        crypto,
+        response,
+        input,
+        window,
+        None,
+        transparency_coords,
+    )? {
+        PulledPageApplyResult::Applied(outcome) => Ok(outcome),
+        PulledPageApplyResult::NeedWarmClaimAuthors(_) => {
+            Err(SyncError::protocol("unexpected claim author warmup"))
+        }
+    }
+}
+
+pub(in crate::sync) fn try_judge_and_apply_pulled_document_page_in_window<
+    S: StoragePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+>(
+    storage: &mut S,
+    crypto: &C,
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+    window: Option<LoroReadWindowScope<'_>>,
+    claim_warmup: Option<(Option<&str>, &tearleads_core::canonical::StringSet)>,
+    transparency_coords: Option<&VerifiedTransparencyCoordsCache>,
+) -> Result<PulledPageApplyResult, SyncError> {
     if get_document_purge_checkpoint(storage, &response.document_id)?.is_some() {
         return Err(SyncError::Protocol(format!(
             "refusing pull page for terminally purged document {}",
@@ -378,6 +401,22 @@ pub fn judge_and_apply_pulled_document_page_with_transparency<
         }
     };
 
+    if let Some((org_id, warmed)) = claim_warmup {
+        let missing = super::document_pull_settle::collect_unwarmed_claim_authors(
+            &judged,
+            &response.document_id,
+            input.writer_public_keys,
+            org_id,
+            warmed,
+        );
+        if !missing.is_empty() {
+            if let Some(scope) = opened_window {
+                let _ = close_loro_window(storage, input.app_kind, input.local_id, scope);
+            }
+            return Ok(PulledPageApplyResult::NeedWarmClaimAuthors(missing));
+        }
+    }
+
     match commit_pulled_page_to_storage(
         storage,
         response,
@@ -386,7 +425,7 @@ pub fn judge_and_apply_pulled_document_page_with_transparency<
         opened_window,
         transparency_coords,
     ) {
-        Ok(outcome) => Ok(outcome),
+        Ok(outcome) => Ok(PulledPageApplyResult::Applied(outcome)),
         Err(err) => {
             if let Some(scope) = opened_window {
                 let _ = close_loro_window(storage, input.app_kind, input.local_id, scope);
@@ -394,106 +433,4 @@ pub fn judge_and_apply_pulled_document_page_with_transparency<
             Err(err)
         }
     }
-}
-
-fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    response: &DocumentSyncResponseWire,
-    input: &ApplyPulledPageInput<'_>,
-    judged: &JudgedPullPage,
-    opened_window: Option<LoroReadWindowScope<'_>>,
-    transparency_coords: Option<&VerifiedTransparencyCoordsCache>,
-) -> Result<AppliedPullPageOutcome, SyncError> {
-    let final_frontier = encode_version_vector(&judged.scratch);
-    let accepted_ids: Vec<_> = judged.accepted.iter().map(|u| u.id.clone()).collect();
-    let end_vvs: Vec<_> = judged
-        .accepted
-        .iter()
-        .map(|u| u.partial_end_vv.as_str())
-        .collect();
-    let voided_ids: Vec<_> = judged.voids.iter().map(|v| v.update_id.clone()).collect();
-    let processed_ids: Vec<_> = accepted_ids
-        .iter()
-        .chain(voided_ids.iter())
-        .cloned()
-        .collect();
-    let preempted: Vec<_> = judged
-        .preemptions
-        .iter()
-        .map(|p| p.update_id.clone())
-        .collect();
-    let has_incomplete = response.pull_page.has_more || !judged.deferred_ids.is_empty();
-    let tail_rows = build_remote_tail_rows(input, judged);
-    let pull_pos = build_pull_page_position(response, input, !judged.deferred_ids.is_empty());
-
-    let committed = run_in_savepoint(storage, "apply_pulled_page", |tx| {
-        let existing = get_document(tx, input.app_kind, input.local_id)?;
-        if existing.is_none()
-            && is_superseded_doc_row(tx, input.app_kind, input.local_id, &response.document_id)?
-        {
-            if let Some(scope) = opened_window {
-                let _ = close_loro_window(tx, input.app_kind, input.local_id, scope)?;
-            }
-            return Ok(false);
-        }
-        if let Some(bound_id) = existing.as_ref().and_then(|d| d.document_id.as_deref())
-            && bound_id != response.document_id
-        {
-            return Err(RepoError::InvalidInput(format!(
-                "refusing pull response for document {} against local row bound to {bound_id}",
-                response.document_id
-            )));
-        }
-        let prev_progress = get_document_sync_progress(tx, input.app_kind, input.local_id)?;
-        let restored = existing.as_ref().is_some_and(|d| d.restored_from_backup);
-        append_remote_history_updates_idempotent(tx, &tail_rows)?;
-        settle_matching_queued_updates_by_content(tx, input, judged)?;
-        let doc_row = build_updated_document_row(
-            existing,
-            response,
-            input,
-            &final_frontier,
-            &end_vvs,
-            judged.deferred_ids.is_empty(),
-        )?;
-        let _ = touch_or_upsert_document(tx, &doc_row)?;
-        settle_pulled_verdicts_and_loro_window(
-            tx,
-            &PulledPageSettleContext {
-                response,
-                input,
-                judged,
-                accepted_ids: &accepted_ids,
-                processed_ids: &processed_ids,
-                pull_pos: &pull_pos,
-                has_incomplete,
-                transparency_coords,
-            },
-            opened_window,
-        )?;
-        maybe_mark_reconcile_lost_ops(
-            tx,
-            input,
-            response,
-            prev_progress.as_ref(),
-            restored,
-            judged.deferred_ids.is_empty(),
-        )?;
-        if let Some(proj_meta) = input.projection_metadata {
-            let _ = materialize_pulled_document_projections(tx, &judged.scratch, proj_meta)?;
-        }
-        Ok(true)
-    })?;
-    if !committed {
-        return Ok(AppliedPullPageOutcome::default());
-    }
-
-    Ok(AppliedPullPageOutcome {
-        accepted_update_ids: accepted_ids,
-        voided_update_ids: voided_ids,
-        deferred_update_ids: judged.deferred_ids.clone(),
-        preempted_update_ids: preempted,
-        frontier_version_vector: final_frontier,
-        has_more: has_incomplete,
-    })
 }

@@ -222,6 +222,7 @@ fn push_from_device_a(
             writer_public_key: pub_a,
             writer_secret_key: Zeroizing::new(priv_a.to_vec()),
             content_key_bundle: None,
+            peer_signer_keys: None,
             rekey_only_pass_count: 0,
             now_iso: "2026-04-01T00:00:01.000Z",
         },

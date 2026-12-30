@@ -6,7 +6,13 @@ use std::cmp::Ordering;
 /// Attribution authority kind stored in `document_verified_attribution.authority_kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AttributionAuthorityKind {
-    /// Earliest accepted signed upload whose verified `WriteHeader` carried this span.
+    /// Verified `WriteHeader` plus verified `PeerClaim` matching the uploading device.
+    Authored,
+    /// Verified `WriteHeader` carrying a peer whose verified `PeerClaim` belongs
+    /// to a different user, sibling device, or key (preserving both author and relayer).
+    Relayed,
+    /// Earliest accepted signed upload whose verified `WriteHeader` carried this span
+    /// without a verified `PeerClaim` (legacy, root-only, or pre-claim history).
     Direct,
     /// Unsynced local edit authored under this device's own peer ID(s).
     LocalUncommitted,
@@ -17,6 +23,8 @@ impl AttributionAuthorityKind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Authored => "authored",
+            Self::Relayed => "relayed",
             Self::Direct => "direct",
             Self::LocalUncommitted => "local_uncommitted",
         }
@@ -26,6 +34,8 @@ impl AttributionAuthorityKind {
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value {
+            "authored" => Some(Self::Authored),
+            "relayed" => Some(Self::Relayed),
             "direct" => Some(Self::Direct),
             "local_uncommitted" => Some(Self::LocalUncommitted),
             _ => None,
@@ -35,8 +45,21 @@ impl AttributionAuthorityKind {
     /// Returns `true` for cryptographically verified server-committed spans.
     #[must_use]
     pub const fn is_verified(self) -> bool {
-        matches!(self, Self::Direct)
+        matches!(self, Self::Authored | Self::Relayed | Self::Direct)
     }
+}
+
+/// Cryptographically verified `PeerClaim` author bound to one Loro peer span.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedPeerAuthor {
+    /// Verified `PeerClaim` author user ID.
+    pub author_user_id: String,
+    /// Verified `PeerClaim` author device signer name (`device:<uuid>:<state_hash>` or `"root"`).
+    pub author_device_id: String,
+    /// Verified `PeerClaim` author ML-DSA-87 public-key fingerprint.
+    pub author_key_fingerprint: String,
+    /// Classified authority (`Authored` when matching `WriteHeader`, `Relayed` otherwise).
+    pub authority_kind: AttributionAuthorityKind,
 }
 
 /// Optional #3771 Gate 3 transparency log inclusion coordinates reserved on
@@ -65,13 +88,19 @@ pub struct VerifiedAttributionSpan {
     pub update_id: String,
     /// Monotonic per-document acceptance order (`>= 1` for verified; `0` for `local_uncommitted`).
     pub receive_order: i64,
-    /// Verified signer user ID.
+    /// Verified `WriteHeader` uploader user ID.
     pub writer_user_id: String,
-    /// Verified signer device ID.
+    /// Verified `WriteHeader` uploader device ID.
     pub writer_device_id: String,
-    /// Verified signer ML-DSA-87 public-key fingerprint.
+    /// Verified `WriteHeader` uploader ML-DSA-87 public-key fingerprint.
     pub writer_key_fingerprint: String,
-    /// Authority kind (`direct` or `local_uncommitted`).
+    /// Verified `PeerClaim` author user ID (empty when no `PeerClaim` verified).
+    pub author_user_id: String,
+    /// Verified `PeerClaim` author device ID (empty when no `PeerClaim` verified).
+    pub author_device_id: String,
+    /// Verified `PeerClaim` author ML-DSA-87 public-key fingerprint (empty when no `PeerClaim` verified).
+    pub author_key_fingerprint: String,
+    /// Authority kind (`authored`, `relayed`, `direct`, or `local_uncommitted`).
     pub authority_kind: AttributionAuthorityKind,
     /// Writer-signed ISO-8601 timestamp from `WriteHeader.signedAt`.
     pub signed_at: String,
@@ -90,6 +119,21 @@ pub struct IncomingAttributionSpan {
     pub start_counter: i32,
     /// Exclusive end counter (`> start_counter`).
     pub end_counter: i32,
+    /// Optional verified `PeerClaim` author resolved for `peer_id`.
+    pub peer_author: Option<VerifiedPeerAuthor>,
+}
+
+impl IncomingAttributionSpan {
+    /// Constructs a span with no verified `PeerClaim` override.
+    #[must_use]
+    pub fn plain(peer_id: String, start_counter: i32, end_counter: i32) -> Self {
+        Self {
+            peer_id,
+            start_counter,
+            end_counter,
+            peer_author: None,
+        }
+    }
 }
 
 /// One accepted update (or provisional local edit batch) fed into

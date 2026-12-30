@@ -20,8 +20,8 @@ use super::device_chain_read::{
 use crate::sync::device_chain::FetchedDeviceChainPages;
 use crate::sync::device_chain_step::{DeviceChainPager, same_chain_checkpoint};
 use crate::sync::verified_read::{
-    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, as_contradiction,
-    take_read_response,
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep,
+    as_contradiction, take_read_response,
 };
 use crate::sync::vouched_users::of_devices;
 use crate::sync::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
@@ -226,13 +226,17 @@ fn check_head_user(resp: &Value, user_id: &str) -> Result<(), SyncError> {
 impl VerifiedReadStep for DeviceChainReadStep {
     type Output = Option<VerifiedDeviceChainSnapshot>;
 
-    fn step<S: StoragePort + ?Sized>(
+    fn step_with_tape<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
-        incoming: Option<Result<Value, SyncError>>,
+        call: VerifiedReadCall<'_>,
     ) -> Result<VerifiedReadProgress<Self::Output>, SyncError> {
+        let VerifiedReadCall {
+            api_origin,
+            now_iso,
+            incoming,
+            ..
+        } = call;
         let Some((checkpoint, mut pager)) = self.pages.take() else {
             validate_path_segment(&self.user_id, "userId")?;
             verify_root_identity_pin(

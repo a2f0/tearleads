@@ -10,8 +10,9 @@ use tearleads_client::repos::transparency_pins::{ExpectedTransparencyPin, Transp
 use tearleads_core::keying::KeyingRefusal;
 use tearleads_core::transparency::{
     ExpectedLogPinAnchor, KnownLogCheckpoint, TransparencyFreshnessStatus, TransparencyLeaf,
-    TransparencyLeafKind, TransparencyManifestObjectKind, TransparencyProofEnvelope,
-    TransparencyTrustManifest, TransparencyVerificationPolicy, VerifiedLeafInclusion,
+    TransparencyLeafKind, TransparencyManifestObjectKind, TransparencyPinAnchor,
+    TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
+    UnwitnessedCheckpointQueue, VerifiedLeafInclusion,
 };
 use thiserror::Error;
 
@@ -53,15 +54,42 @@ pub struct CapturedTransparencyPins {
 }
 
 impl CapturedTransparencyPins {
-    pub(super) fn insert_log(
-        &mut self,
-        log_id: String,
-        cas: ExpectedTransparencyPin,
-        anchor: ExpectedLogPinAnchor,
-        known: KnownLogCheckpoint,
-    ) {
-        let _ = self.logs.insert(log_id, CapturedLogPin { cas, anchor });
-        self.known_checkpoints.push(known);
+    pub(super) fn insert_pin_row(&mut self, log_id: &str, pin: Option<&TransparencyLogPin>) {
+        let cas = ExpectedTransparencyPin::from_pin(pin);
+        let (seen, witnessed, unwitnessed_queue, seen_tree_size, witnessed_tree_size) = match pin {
+            Some(existing) => (
+                Some(TransparencyPinAnchor::from_checkpoint(
+                    &existing.latest_seen_checkpoint,
+                )),
+                existing
+                    .latest_witnessed_checkpoint
+                    .as_ref()
+                    .map(TransparencyPinAnchor::from_checkpoint),
+                existing.unwitnessed_checkpoints.clone(),
+                existing.latest_seen_checkpoint.unsigned.tree_size,
+                existing
+                    .latest_witnessed_checkpoint
+                    .as_ref()
+                    .map_or(0, |wit| wit.unsigned.tree_size),
+            ),
+            None => (None, None, UnwitnessedCheckpointQueue::default(), 0, 0),
+        };
+        let _ = self.logs.insert(
+            log_id.to_owned(),
+            CapturedLogPin {
+                cas,
+                anchor: ExpectedLogPinAnchor {
+                    seen,
+                    witnessed,
+                    unwitnessed_queue,
+                },
+            },
+        );
+        self.known_checkpoints.push(KnownLogCheckpoint {
+            log_id: log_id.to_owned(),
+            seen_tree_size,
+            witnessed_tree_size,
+        });
     }
 
     /// Returns whether `log_id` was captured before the request.
@@ -247,7 +275,7 @@ impl TransparencyEnforcementError {
     }
 }
 
-struct StorageRef<'a, S: StoragePort + ?Sized>(&'a mut S);
+pub(super) struct StorageRef<'a, S: StoragePort + ?Sized>(pub(super) &'a mut S);
 
 impl<S: StoragePort + ?Sized> StoragePort for StorageRef<'_, S> {
     fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {

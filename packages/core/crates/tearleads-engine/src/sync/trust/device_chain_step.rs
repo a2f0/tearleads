@@ -138,8 +138,8 @@ fn verify_root_identity_pin<S: StoragePort + ?Sized>(
 }
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use crate::sync::transport::verified_read::{
-    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, as_certain_contradiction,
-    as_contradiction, take_read_response,
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep,
+    as_certain_contradiction, as_contradiction, take_read_response,
 };
 
 /// Whose chain to read, and from where.
@@ -474,18 +474,16 @@ impl DeviceChainSyncStep {
 impl VerifiedReadStep for DeviceChainSyncStep {
     type Output = SyncedUserDeviceChain;
 
-    fn step<S: StoragePort + ?Sized>(
+    fn step_with_tape<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
-        incoming: Option<Result<Value, SyncError>>,
+        call: VerifiedReadCall<'_>,
     ) -> Result<VerifiedReadProgress<Self::Output>, SyncError> {
-        let _ = self.has_no_chain(incoming.as_ref())?;
-        match self.fetch(storage, api_origin, incoming)? {
+        let _ = self.has_no_chain(call.incoming.as_ref())?;
+        match self.fetch(storage, call.api_origin, call.incoming)? {
             VerifiedReadProgress::Get(path) => Ok(VerifiedReadProgress::Get(path)),
             VerifiedReadProgress::Done((prep, pages)) => self
-                .verify(storage, api_origin, now_iso, prep, pages)
+                .verify(storage, call.api_origin, call.now_iso, prep, pages)
                 .map(VerifiedReadProgress::Done),
         }
     }

@@ -12,7 +12,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 pub use super::document_attribution_types::{
     AttributionAuthorityKind, AttributionReductionPlan, IncomingAttributionSpan,
     IncomingAttributionUpdate, LocalUncommittedAuthor, TransparencyProofCoords,
-    VerifiedAttributionSpan, compare_peer_id_numeric, sort_attribution_spans,
+    VerifiedAttributionSpan, VerifiedPeerAuthor, compare_peer_id_numeric, sort_attribution_spans,
 };
 
 fn uncovered_intervals(covered: &[(i32, i32)], span: (i32, i32)) -> Vec<(i32, i32)> {
@@ -112,13 +112,32 @@ fn coalesce_uncommitted_for_peer(rows: &mut Vec<VerifiedAttributionSpan>) {
 
 fn build_span_row(
     update: &IncomingAttributionUpdate,
-    peer_id: &str,
+    span: &IncomingAttributionSpan,
     start_counter: i32,
     end_counter: i32,
     receive_order: i64,
 ) -> VerifiedAttributionSpan {
+    let (author_user_id, author_device_id, author_key_fingerprint, authority_kind) =
+        if update.authority_kind.is_verified()
+            && let Some(ref pa) = span.peer_author
+            && pa.authority_kind.is_verified()
+        {
+            (
+                pa.author_user_id.clone(),
+                pa.author_device_id.clone(),
+                pa.author_key_fingerprint.clone(),
+                pa.authority_kind,
+            )
+        } else {
+            (
+                String::new(),
+                String::new(),
+                String::new(),
+                update.authority_kind,
+            )
+        };
     VerifiedAttributionSpan {
-        peer_id: peer_id.to_owned(),
+        peer_id: span.peer_id.clone(),
         start_counter,
         end_counter,
         update_id: update.update_id.clone(),
@@ -126,7 +145,10 @@ fn build_span_row(
         writer_user_id: update.writer_user_id.clone(),
         writer_device_id: update.writer_device_id.clone(),
         writer_key_fingerprint: update.writer_key_fingerprint.clone(),
-        authority_kind: update.authority_kind,
+        author_user_id,
+        author_device_id,
+        author_key_fingerprint,
+        authority_kind,
         signed_at: update.signed_at.clone(),
         server_created_at: update.server_created_at.clone(),
         transparency: update.transparency.clone(),
@@ -356,13 +378,9 @@ fn apply_verified_update(state: &mut ReductionState, update: &IncomingAttributio
             state.next_receive_order
         });
         for (gap_start, gap_end) in gaps {
-            state.new_verified_rows.push(build_span_row(
-                update,
-                &span.peer_id,
-                gap_start,
-                gap_end,
-                order,
-            ));
+            state
+                .new_verified_rows
+                .push(build_span_row(update, span, gap_start, gap_end, order));
             if let Some(uncommitted) = state.uncommitted_by_peer.get_mut(&span.peer_id)
                 && subtract_from_uncommitted(uncommitted, (gap_start, gap_end))
             {
@@ -404,7 +422,7 @@ fn apply_uncommitted_update(state: &mut ReductionState, update: &IncomingAttribu
             push_map_vec(
                 &mut state.uncommitted_by_peer,
                 &span.peer_id,
-                build_span_row(update, &span.peer_id, gap_start, gap_end, 0),
+                build_span_row(update, span, gap_start, gap_end, 0),
             );
         }
         state.touched_uncommitted_peers.insert(span.peer_id.clone());

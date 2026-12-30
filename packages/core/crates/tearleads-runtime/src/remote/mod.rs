@@ -14,6 +14,7 @@ pub(crate) mod remote_operations;
 pub(crate) mod remote_secrets;
 pub(crate) mod remote_tape;
 pub(crate) mod remote_tape_codec;
+pub(crate) mod remote_tape_transparency;
 #[cfg(test)]
 pub(crate) mod tests_answered_workflows;
 #[cfg(test)]

@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
+use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::document::document_content_key_bundle_hash;
 use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
@@ -123,6 +124,19 @@ pub(super) fn compute_signed_bundle_hash(signed_bundle: &Value) -> Result<String
     let digest = read_artifact(Some(&art), "signedBundle", document_content_key_bundle_hash)
         .map_err(|err| shape_refusal(&err.to_string()))?
         .map_err(proof_refusal)?;
+    Ok(hex_lower(&digest))
+}
+
+pub(super) fn compute_user_device_state_hash_from_value(
+    state: &Value,
+) -> Result<String, SyncError> {
+    let art = artifact_from_json(state)?;
+    let digest = read_artifact(Some(&art), "userDeviceState", |val| {
+        let (normalized, _) = UserDeviceState::normalize_signed(val)?;
+        normalized.hash()
+    })
+    .map_err(|err| shape_refusal(&err.to_string()))?
+    .map_err(proof_refusal)?;
     Ok(hex_lower(&digest))
 }
 

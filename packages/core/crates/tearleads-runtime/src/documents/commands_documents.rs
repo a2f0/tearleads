@@ -16,19 +16,20 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_engine::crdt::document_shape::{
-    DocumentAttachment, DocumentRow, RawFieldValue, initialize_document_kind,
-    list_document_attachments, list_document_rows, read_document_kind, read_document_text,
-    read_raw_structured_fields,
+    DocumentAttachment, initialize_document_kind, list_document_attachments,
 };
 use tearleads_engine::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
 use tearleads_engine::editing::{DOCUMENTS_APP_KIND, resolve_export_base_version};
 use tearleads_engine::materializer::DocumentMaterializationSummary;
+use tearleads_engine::sync;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::document_write::random_uuid_v4;
+use tearleads_engine::sync::peer_claim::{
+    ensure_peer_claim_in_doc, resolve_peer_claim_document_id,
+};
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
-use tearleads_engine::sync::{self, derive_record_peer_id as engine_derive_record_peer_id};
 use zeroize::Zeroize as _;
 
 #[cfg(test)]
@@ -42,36 +43,6 @@ use crate::documents::commands_doc_mutations::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
-
-/// Derives the CRDT peer ID using the exact `recordPeerSeed` JSON array layout
-/// from `packages/client-sdk/src/data/sync/crdtPeerSeed.ts`:
-/// `JSON.stringify([runtimeSeed, userId ?? "", recordId, ...optionalPeerSalt])`.
-///
-/// The `runtimeSeed` never enters SQLite or `.tbu` backups, keeping distinct
-/// devices, tabs, and users on non-colliding CRDT peer IDs while honoring any
-/// record-scoped `peer_salt` already persisted in `documents.peer_salt`.
-pub(crate) fn derive_record_peer_id(
-    runtime_seed: &str,
-    user_id: Option<&str>,
-    local_id: &str,
-    peer_salt: Option<&str>,
-) -> Result<u64, (&'static str, String)> {
-    engine_derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)
-        .map_err(crate::cmd_errors::crdt_err)
-}
-
-/// The writer number for an edit that may create the record's row.
-pub(crate) fn resolve_record_writer<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    rng: &mut HostRng<'_, H>,
-    app_kind: &str,
-    local_id: &str,
-    runtime_seed: &str,
-    user_id: Option<&str>,
-) -> Result<sync::RecordWriter, (&'static str, String)> {
-    sync::resolve_record_writer(storage, rng, app_kind, local_id, runtime_seed, user_id)
-        .map_err(crate::cmd_errors::sync_err)
-}
 
 fn load_or_init_document<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -229,6 +200,86 @@ fn ensure_no_unsaved_session_edits(
     Ok(())
 }
 
+struct PreparedSaveDoc {
+    doc: LoroDoc,
+    start_vv_b64: Option<String>,
+    new_row_salt: Option<String>,
+    update_b64: String,
+    end_vv_b64: String,
+}
+
+fn prepare_saved_doc_payload<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    rng: &mut HostRng<'_, H>,
+    state: &WasmEngineState,
+    input: &SaveDocumentCoreInput<'_>,
+    existing: Option<&DocumentRecord>,
+    user_id: Option<&str>,
+    now_iso: &str,
+) -> Result<PreparedSaveDoc, (&'static str, String)> {
+    let claim_signer =
+        crate::sync::sync_stored_device::resolve_active_peer_claim_signer(storage, state, user_id);
+    let writer = crate::sync::sync_stored_device::resolve_record_writer_for_signer(
+        storage,
+        rng,
+        &sync::RecordWriterScope {
+            app_kind: DOCUMENTS_APP_KIND,
+            local_id: input.local_id,
+            document_id_hint: input.document_id,
+            runtime_seed: input.runtime_seed,
+            user_id,
+            device_signing_public_key: claim_signer.as_ref().map(|s| s.public_key.as_slice()),
+        },
+    )?;
+    let (doc, start_vv_b64) = load_or_init_document(
+        storage,
+        input.local_id,
+        input.document_kind,
+        writer.peer_id,
+        existing,
+    )?;
+    apply_document_mutations_core(
+        &doc,
+        &SaveDocumentMutations {
+            text: input.text,
+            fields: input.fields,
+            rows: input.rows,
+            attachments: input.attachments,
+            user_id: input.user_id.unwrap_or("local"),
+        },
+        now_iso,
+    )?;
+    let scope_doc_id = resolve_peer_claim_document_id(
+        DOCUMENTS_APP_KIND,
+        input.local_id,
+        input
+            .document_id
+            .or_else(|| existing.and_then(|d| d.document_id.as_deref())),
+        existing.and_then(|d| d.recovery_document_id.as_deref()),
+    );
+    if let (Some(signer), Some(salt), Some(doc_id)) = (
+        claim_signer.as_ref(),
+        writer.peer_salt.as_deref(),
+        scope_doc_id.as_deref(),
+    ) && ensure_peer_claim_in_doc(&doc, rng, writer.peer_id, doc_id, salt, signer, now_iso)
+        .map_err(crate::cmd_errors::sync_err)?
+    {
+        doc.commit();
+    }
+    let mut update_bytes =
+        export_updates_since(&doc, start_vv_b64.as_deref()).map_err(crate::cmd_errors::crdt_err)?;
+    let update_b64 = encode_base64(&update_bytes);
+    update_bytes.zeroize();
+    let end_vv_b64 = encode_version_vector(&doc);
+    Ok(PreparedSaveDoc {
+        doc,
+        start_vv_b64,
+        new_row_salt: writer.new_row_salt,
+        update_b64,
+        end_vv_b64,
+    })
+}
+
 pub(crate) fn save_document_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -245,37 +296,21 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
     let existing = load_existing_editable_document(&mut storage, input.local_id)?;
-    let writer = resolve_record_writer(
+    let PreparedSaveDoc {
+        doc,
+        start_vv_b64,
+        new_row_salt,
+        update_b64,
+        end_vv_b64,
+    } = prepare_saved_doc_payload(
         &mut storage,
         &mut rng,
-        DOCUMENTS_APP_KIND,
-        input.local_id,
-        input.runtime_seed,
-        user_id,
-    )?;
-    let (doc, start_vv_b64) = load_or_init_document(
-        &mut storage,
-        input.local_id,
-        input.document_kind,
-        writer.peer_id,
+        state,
+        input,
         existing.as_ref(),
-    )?;
-    apply_document_mutations_core(
-        &doc,
-        &SaveDocumentMutations {
-            text: input.text,
-            fields: input.fields,
-            rows: input.rows,
-            attachments: input.attachments,
-            user_id: input.user_id.unwrap_or("local"),
-        },
+        user_id,
         &now_iso,
     )?;
-    let mut update_bytes =
-        export_updates_since(&doc, start_vv_b64.as_deref()).map_err(crate::cmd_errors::crdt_err)?;
-    let update_b64 = encode_base64(&update_bytes);
-    update_bytes.zeroize();
-    let end_vv_b64 = encode_version_vector(&doc);
     let update_id = random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?;
     let place = resolve_save_place(
         &mut storage,
@@ -289,7 +324,7 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
         input.document_id.map(str::to_owned),
         input.effective_access_level,
         existing.as_ref(),
-        writer.new_row_salt,
+        new_row_salt,
         &end_vv_b64,
         &now_iso,
     );
@@ -430,46 +465,6 @@ pub(crate) fn auto_enqueue_document_sync<H: EngineHostCallbacks>(
     }
 }
 
-pub(crate) struct ReadDocumentCoreOutput {
-    pub(crate) document_kind: String,
-    pub(crate) text: String,
-    pub(crate) fields: Vec<(String, RawFieldValue)>,
-    pub(crate) rows: Vec<DocumentRow>,
-    pub(crate) attachments: Vec<DocumentAttachment>,
-    pub(crate) version_vector: String,
-}
-
-pub(crate) fn read_document_core<H: EngineHostCallbacks>(
-    host: &H,
-    local_id: &str,
-) -> Result<ReadDocumentCoreOutput, (&'static str, String)> {
-    let mut storage = HostStoragePort::new(host);
-    let Some(existing) =
-        get_document(&mut storage, "documents", local_id).map_err(crate::cmd_errors::repo_err)?
-    else {
-        return Err(("not_found", format!("document '{local_id}' not found")));
-    };
-    if matches!(
-        existing.sync_failure,
-        DocumentSyncFailure::RemotelyPurged { .. }
-    ) {
-        return Err((
-            "document_remotely_purged",
-            format!("cannot read terminally purged document '{local_id}'"),
-        ));
-    }
-    let rec = reconstruct_document_from_storage(&mut storage, "documents", local_id, 1)
-        .map_err(crate::cmd_errors::crdt_err)?;
-    let doc = &rec.doc;
-    Ok(ReadDocumentCoreOutput {
-        document_kind: read_document_kind(doc),
-        text: read_document_text(doc),
-        fields: read_raw_structured_fields(doc).into_sorted_vec(),
-        rows: list_document_rows(doc),
-        attachments: list_document_attachments(doc),
-        version_vector: encode_version_vector(doc),
-    })
-}
-
+pub(crate) use crate::documents::commands_doc_mutations::read_document_core;
 #[cfg(test)]
 pub(crate) use crate::documents::commands_doc_mutations::{cmd_list_documents, cmd_read_document};

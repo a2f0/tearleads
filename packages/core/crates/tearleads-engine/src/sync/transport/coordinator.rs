@@ -43,7 +43,6 @@ use crate::sync::transport::realtime::RealtimeController;
 /// Top-level imperative Tearleads sync engine coordinator.
 pub struct SyncEngine {
     pub(in crate::sync) config: SyncEngineConfig,
-    pub(in crate::sync) transparency_trust_manifest: Option<Arc<TransparencyTrustManifest>>,
     pub(in crate::sync) lifecycle: SyncEngineLifecycle,
     pub(in crate::sync) session: Option<SessionContext>,
     pub(in crate::sync) held_citations: HeldProjectionCitations,
@@ -58,6 +57,7 @@ pub struct SyncEngine {
     pub(in crate::sync) attachment_repair_document_ids: StringSet,
     pub(in crate::sync) restoration_pace: RestorationPace,
     pub(in crate::sync) tree_ready: bool,
+    pub(in crate::sync) transparency_manifest: Option<Arc<TransparencyTrustManifest>>,
 }
 
 impl SyncEngine {
@@ -66,7 +66,6 @@ impl SyncEngine {
     pub fn new(config: SyncEngineConfig) -> Self {
         Self {
             config,
-            transparency_trust_manifest: None,
             lifecycle: SyncEngineLifecycle::Active,
             session: None,
             held_citations: HeldProjectionCitations::default(),
@@ -81,6 +80,7 @@ impl SyncEngine {
             attachment_repair_document_ids: StringSet::new(),
             restoration_pace: RestorationPace::default(),
             tree_ready: false,
+            transparency_manifest: None,
         }
     }
 

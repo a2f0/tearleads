@@ -177,7 +177,13 @@ fn record_adoption_read_error_and_retry<S: StoragePort + ?Sized>(
         )?;
         return Ok(ContainerCreateReplayOutcome::RetryWithBackoff);
     }
-    if matches!(err, SyncError::Keying(_) | SyncError::Crypto(_)) {
+    if matches!(
+        err,
+        SyncError::Keying(_)
+            | SyncError::Crypto(_)
+            | SyncError::TransparencyProofRefused(_)
+            | SyncError::TransparencySecurityViolation(_)
+    ) {
         record_keying_security_incident(
             storage,
             Some(api_origin),

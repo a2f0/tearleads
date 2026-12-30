@@ -36,6 +36,8 @@ mod app_scenario_tests;
 #[cfg(test)]
 mod app_slice_tests;
 #[cfg(test)]
+mod attribution;
+#[cfg(test)]
 mod attribution_lost_ack_parity_tests;
 #[cfg(test)]
 mod attribution_parity_tests;

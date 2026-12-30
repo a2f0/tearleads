@@ -184,6 +184,19 @@ impl SelfKeyEpochRefreshStep {
         let head_epoch = usize::try_from(f64_to_u64(synced.chain.head_key_epoch)?).unwrap_or(0);
         let stored_secrets =
             decode_key_epoch_secrets(&state.enrollment.key_epoch_secrets).unwrap_or_default();
+        if let Some(head_state) = synced.advance.head.as_ref() {
+            let secret_refs: Vec<&[u8; 32]> =
+                stored_secrets.iter().map(std::ops::Deref::deref).collect();
+            let _ = crate::sync::documents::peer_claim::cache_own_device_labels_from_entries(
+                deps.storage,
+                deps.crypto,
+                deps.env.api_origin,
+                &state.user_id,
+                &head_state.devices,
+                &secret_refs,
+                deps.env.now_iso,
+            );
+        }
         let head_fp = &synced.chain.head_user_encryption_key_fingerprint;
         if stored_secrets.len() >= head_epoch
             && deps
@@ -226,6 +239,18 @@ impl SelfKeyEpochRefreshStep {
             deps.env.now_iso,
         )?;
         let _ = save_user_device_enrollment(deps.storage, &updated, false)?;
+        if let Some(head_state) = state.synced.advance.head.as_ref() {
+            let secret_refs: Vec<&[u8; 32]> = secrets.iter().collect();
+            let _ = crate::sync::documents::peer_claim::cache_own_device_labels_from_entries(
+                deps.storage,
+                deps.crypto,
+                deps.env.api_origin,
+                &state.user_id,
+                &head_state.devices,
+                &secret_refs,
+                deps.env.now_iso,
+            );
+        }
         install_user_key_epochs_into_executor(
             deps.exec,
             &state.user_id,

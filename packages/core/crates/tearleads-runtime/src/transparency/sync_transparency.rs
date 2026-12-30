@@ -7,13 +7,11 @@
 //! any response body reaches step machines or replay tapes.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::document_attribution::TransparencyProofCoords;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{TransparencyTrustManifest, parse_transparency_trust_manifest};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::transparency::{
@@ -21,6 +19,8 @@ use tearleads_engine::transparency::{
     WireVerifyMeta, WireVerifyStep, prepare_transparency_request_dyn,
     start_transparency_response_verify_dyn,
 };
+
+use super::{parse_enforced_2xx_body, path_and_query_from_url};
 
 use crate::auth::enrollment_retry::EnrollmentRetryEvent;
 use crate::auth::session_renewal::{RenewalFailure, SessionEvent};
@@ -61,7 +61,7 @@ pub(crate) enum InboundTransparencyOutcome {
 /// Parses an optional serialized `TransparencyTrustManifest` JSON payload.
 pub(crate) fn parse_opt_transparency_manifest(
     raw: Option<&str>,
-) -> Result<Option<Arc<TransparencyTrustManifest>>, (&'static str, String)> {
+) -> Result<Option<TransparencyTrustManifest>, (&'static str, String)> {
     let Some(json_str) = raw.filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
@@ -71,15 +71,7 @@ pub(crate) fn parse_opt_transparency_manifest(
             format!("invalid transparencyTrustManifestJson: {refusal}"),
         )
     })?;
-    Ok(Some(Arc::new(manifest)))
-}
-
-fn path_and_query_from_url(url: &str) -> &str {
-    if let Some((_, rest)) = url.split_once("://") {
-        rest.find('/').map_or("/", |idx| &rest[idx..])
-    } else {
-        url
-    }
+    Ok(Some(manifest))
 }
 
 impl WasmSyncRuntime {
@@ -136,7 +128,15 @@ impl WasmSyncRuntime {
         mut request: HttpRequest,
         effects: &mut Vec<HostEffect>,
     ) {
-        let Some(manifest) = self.engine.transparency_manifest().cloned() else {
+        let has_gate_header = request.headers.iter().any(|h| {
+            h.name.eq_ignore_ascii_case(
+                tearleads_engine::transparency::KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER,
+            )
+        });
+        let Some(manifest) = (!has_gate_header)
+            .then(|| self.engine.transparency_manifest_arc())
+            .flatten()
+        else {
             effects.push(HostEffect::SendHttp {
                 request_id,
                 request,
@@ -152,14 +152,10 @@ impl WasmSyncRuntime {
             &path_and_query,
             None,
         ) {
-            Ok(Some(flight)) => {
-                let _ = self.transparency_in_flight.insert(request_id, flight);
-                effects.push(HostEffect::SendHttp {
-                    request_id,
-                    request,
-                });
-            }
-            Ok(None) => {
+            Ok(flight) => {
+                if let Some(flight) = flight {
+                    let _ = self.transparency_in_flight.insert(request_id, flight);
+                }
                 effects.push(HostEffect::SendHttp {
                     request_id,
                     request,
@@ -188,14 +184,11 @@ impl WasmSyncRuntime {
         if let PendingHttpOp::TransparencyFollowup(followup) = op {
             return self.advance_transparency_followup(host, *followup, response, effects);
         }
-        let flight = self.transparency_in_flight.remove(&op.request_id());
-        let Some(flight) = flight else {
-            return InboundTransparencyOutcome::Deliver { op, response };
-        };
-        if op.is_cancelled() {
-            return InboundTransparencyOutcome::Deliver { op, response };
-        }
-        let Some(manifest) = self.engine.transparency_manifest().cloned() else {
+        let (Some(flight), false, Some(manifest)) = (
+            self.transparency_in_flight.remove(&op.request_id()),
+            op.is_cancelled(),
+            self.engine.transparency_manifest_arc(),
+        ) else {
             return InboundTransparencyOutcome::Deliver { op, response };
         };
         let Ok(resp) = response else {
@@ -207,38 +200,20 @@ impl WasmSyncRuntime {
                 response: Ok(resp),
             };
         }
-        if resp.body.is_empty() {
-            let refusal =
-                SyncError::TransparencyProofRefused(Box::new(KeyingRefusal::verification(
-                    KeyingVerificationCode::MissingDependency,
-                    "empty 2xx response on transparency-enforced route omitted transparencyProof",
-                )));
-            let wf = self.fail_http_op_with_transparency_error(host, op, refusal, effects);
-            return InboundTransparencyOutcome::Failed(wf);
-        }
-        let parsed: Value = match serde_json::from_slice(&resp.body) {
-            Ok(v) => v,
+        let parsed = match parse_enforced_2xx_body(&resp) {
+            Ok(Some(v)) => v,
+            Ok(None) => {
+                return InboundTransparencyOutcome::Deliver {
+                    op,
+                    response: Ok(resp),
+                };
+            }
             Err(err) => {
-                let refusal =
-                    SyncError::TransparencyProofRefused(Box::new(KeyingRefusal::verification(
-                        KeyingVerificationCode::InvalidShape,
-                        format!("transparency-wired response is not valid JSON: {err}"),
-                    )));
-                let wf = self.fail_http_op_with_transparency_error(host, op, refusal, effects);
-                return InboundTransparencyOutcome::Failed(wf);
+                return InboundTransparencyOutcome::Failed(
+                    self.fail_http_op_with_transparency_error(host, op, err, effects),
+                );
             }
         };
-        // Preparation-pending 202s carry retry metadata, not domain state or a
-        // transparencyProof; deliver them directly so the retry scheduler polls.
-        if resp.status == 202
-            && parsed.get("code").and_then(Value::as_str)
-                == Some("principal_history_preparation_pending")
-        {
-            return InboundTransparencyOutcome::Deliver {
-                op,
-                response: Ok(resp),
-            };
-        }
         let now_ms = host.now_ms();
         let meta = WireVerifyMeta {
             api_origin: self.engine.config().api_origin.clone(),
@@ -269,10 +244,10 @@ impl WasmSyncRuntime {
         }
         let sub_resp = match response {
             Ok(r) => r,
-            Err(port_err) => {
+            Err(err) => {
                 return InboundTransparencyOutcome::Deliver {
                     op: original_op,
-                    response: Err(port_err),
+                    response: Err(err),
                 };
             }
         };
@@ -325,10 +300,9 @@ impl WasmSyncRuntime {
                 });
                 InboundTransparencyOutcome::FollowupScheduled
             }
-            Err(err) => {
-                let wf = self.fail_http_op_with_transparency_error(host, original_op, err, effects);
-                InboundTransparencyOutcome::Failed(wf)
-            }
+            Err(err) => InboundTransparencyOutcome::Failed(
+                self.fail_http_op_with_transparency_error(host, original_op, err, effects),
+            ),
         }
     }
 

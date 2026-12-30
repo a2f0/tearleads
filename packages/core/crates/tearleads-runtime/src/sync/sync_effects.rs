@@ -90,6 +90,7 @@ pub(crate) struct IntentReplayOpState {
     pub(crate) completed: Vec<RecordedHttpStep>,
     pub(crate) rng_tape: Zeroizing<Vec<u8>>,
     pub(crate) recite_snapshots: Vec<tearleads_client::ports::ReciteCandidateSnapshot>,
+    pub(crate) transparency_snapshots: Vec<tearleads_client::ports::TransparencyTapeSnapshot>,
     pub(crate) pending_request_digest: [u8; 32],
     pub(crate) pending_request_mutating: bool,
     pub(crate) initial_held_citations: Box<HeldProjectionCitations>,

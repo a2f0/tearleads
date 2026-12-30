@@ -101,6 +101,7 @@ pub(in crate::sync) struct PushLoopBudget {
 }
 
 pub(in crate::sync) struct PendingPushMeta {
+    pub(in crate::sync) organization_id: String,
     pub(in crate::sync) push_frontier: DocumentPullFrontier,
     pub(in crate::sync) base_projection_epoch: u32,
     pub(in crate::sync) base_projection_commitment: String,
@@ -306,6 +307,7 @@ fn encrypt_and_build_push_request<P: StepPorts>(
         writer_public_key: &author.signer_public_key,
         writer_secret_key: author.signer_secret_key.clone(),
         content_key_bundle: healed.as_ref().map(|h| &h.request_bundle),
+        peer_signer_keys: None,
         rekey_only_pass_count: rekey_passes,
         now_iso: deps.env.now_iso,
     };
@@ -338,6 +340,7 @@ fn encrypt_and_build_push_request<P: StepPorts>(
         .map(|w| w.partial_start_version_vector.clone())
         .collect();
     let meta = PendingPushMeta {
+        organization_id: doc_org_id,
         push_frontier,
         base_projection_epoch,
         base_projection_commitment,
@@ -361,10 +364,13 @@ pub(in crate::sync) fn settle_push_http_response<P: StepPorts>(
 ) -> Result<DocumentPushOutcome, SyncError> {
     let empty_val = Value::Null;
     let author = deps.exec.author();
+    let org_signers = deps.exec.signers_for_org(
+        (!meta.organization_id.is_empty()).then_some(meta.organization_id.as_str()),
+    );
     let settle_req = DocumentPushRequest {
         app_kind,
         local_id,
-        organization_id: "",
+        organization_id: &meta.organization_id,
         frontier: &meta.push_frontier,
         current_dek: Zeroizing::new([0_u8; 32]),
         authorizing_container_path_refs: &empty_val,
@@ -373,6 +379,7 @@ pub(in crate::sync) fn settle_push_http_response<P: StepPorts>(
         writer_device_id: &author.signer_device_id,
         writer_public_key: &author.signer_public_key,
         writer_secret_key: Zeroizing::new(Vec::new()),
+        peer_signer_keys: Some(org_signers.as_ref()),
         content_key_bundle: None,
         rekey_only_pass_count: rekey_passes,
         now_iso: deps.env.now_iso,

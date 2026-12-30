@@ -81,7 +81,9 @@ pub(crate) fn cmd_sync_init(
             device_id,
         },
     );
-    rt.engine.set_transparency_manifest(manifest);
+    if let Some(manifest) = manifest {
+        rt.set_transparency_manifest(Some(manifest));
+    }
     Ok(rt.status_json(&[]))
 }
 

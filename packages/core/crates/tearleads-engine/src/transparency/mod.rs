@@ -19,10 +19,11 @@ mod wire_followup;
 mod wire_verify;
 
 pub use enforce::{
-    capture_all_manifest_transparency_pins, capture_all_manifest_transparency_pins_dyn,
-    capture_expected_transparency_pins, capture_expected_transparency_pins_dyn,
-    enforce_transparency_proof_and_commit, enforce_transparency_proof_dyn,
-    enforce_transparency_proof_with_commit,
+    CapturedPinRows, capture_all_manifest_transparency_pins,
+    capture_all_manifest_transparency_pins_dyn, capture_expected_transparency_pins,
+    capture_expected_transparency_pins_dyn, capture_expected_transparency_pins_with_rows,
+    capture_transparency_pins_from_snapshot, enforce_transparency_proof_and_commit,
+    enforce_transparency_proof_dyn, enforce_transparency_proof_with_commit,
 };
 pub use extract::{ExtractedObligation, extract_transparency_obligation};
 pub use route::{
@@ -46,7 +47,7 @@ mod transparency_enforce_concurrency_tests;
 #[cfg(test)]
 mod transparency_enforce_evidence_tests;
 #[cfg(test)]
-mod transparency_enforce_tests;
+pub(crate) mod transparency_enforce_tests;
 #[cfg(test)]
 mod transparency_wire_followup_tests;
 #[cfg(test)]

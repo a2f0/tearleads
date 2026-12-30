@@ -6,7 +6,12 @@
 //! queue with atomic dual-pin CAS, rollback refusal, and equal-`treeSize`
 //! `(logRoot, mapRoot)` equivocation refusal.
 
-use tearleads_core::transparency::{SignedTransparencyCheckpoint, UnwitnessedCheckpointQueue};
+use std::collections::BTreeMap;
+
+use tearleads_core::transparency::{
+    MAX_WITNESS_COSIGNATURES, SignedTransparencyCheckpoint, UnwitnessedCheckpointQueue,
+    WitnessCosignature,
+};
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
@@ -171,42 +176,165 @@ pub fn advance_transparency_log_pin_cas_in_tx<S: StoragePort + ?Sized>(
             "transparency log pin for {log_id} advanced concurrently; re-verify consistency against durable pin"
         ))),
         TransparencyPinAdvanceDecision::Commit(next_pin) => {
-            let seen_json = next_pin
-                .latest_seen_checkpoint
-                .to_canonical_json()
-                .map_err(|err| RepoError::InvalidInput(err.to_string()))?;
-            let witnessed_json = next_pin
-                .latest_witnessed_checkpoint
-                .as_ref()
-                .map(SignedTransparencyCheckpoint::to_canonical_json)
-                .transpose()
-                .map_err(|err| RepoError::InvalidInput(err.to_string()))?;
-            let queue_json =
-                encode_unwitnessed_checkpoint_queue_json(&next_pin.unwitnessed_checkpoints)
-                    .map_err(RepoError::invalid_input)?;
-
-            let _ = exec_sql(
-                tx,
-                r#"INSERT INTO "transparency_log_pins"
-                     (log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
-                      unwitnessed_checkpoints_json, updated_at)
-                   VALUES (?1, ?2, ?3, ?4, ?5)
-                   ON CONFLICT (log_id) DO UPDATE SET
-                     latest_seen_checkpoint_json = excluded.latest_seen_checkpoint_json,
-                     latest_witnessed_checkpoint_json = excluded.latest_witnessed_checkpoint_json,
-                     unwitnessed_checkpoints_json = excluded.unwitnessed_checkpoints_json,
-                     updated_at = excluded.updated_at"#,
-                vec![
-                    SqlValue::Text(next_pin.log_id.clone()),
-                    SqlValue::Text(seen_json),
-                    opt_text_bind(witnessed_json.as_deref()),
-                    SqlValue::Text(queue_json),
-                    SqlValue::Text(next_pin.updated_at.clone()),
-                ],
-            )?;
+            write_transparency_log_pin_in_tx(tx, &next_pin)?;
             Ok(*next_pin)
         }
     }
+}
+
+fn write_transparency_log_pin_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    pin: &TransparencyLogPin,
+) -> Result<(), RepoError> {
+    let seen_json = pin
+        .latest_seen_checkpoint
+        .to_canonical_json()
+        .map_err(|err| RepoError::InvalidInput(err.to_string()))?;
+    let witnessed_json = pin
+        .latest_witnessed_checkpoint
+        .as_ref()
+        .map(SignedTransparencyCheckpoint::to_canonical_json)
+        .transpose()
+        .map_err(|err| RepoError::InvalidInput(err.to_string()))?;
+    let queue_json = encode_unwitnessed_checkpoint_queue_json(&pin.unwitnessed_checkpoints)
+        .map_err(RepoError::invalid_input)?;
+
+    let _ = exec_sql(
+        tx,
+        r#"INSERT INTO "transparency_log_pins"
+             (log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
+              unwitnessed_checkpoints_json, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5)
+           ON CONFLICT (log_id) DO UPDATE SET
+             latest_seen_checkpoint_json = excluded.latest_seen_checkpoint_json,
+             latest_witnessed_checkpoint_json = excluded.latest_witnessed_checkpoint_json,
+             unwitnessed_checkpoints_json = excluded.unwitnessed_checkpoints_json,
+             updated_at = excluded.updated_at"#,
+        vec![
+            SqlValue::Text(pin.log_id.clone()),
+            SqlValue::Text(seen_json),
+            opt_text_bind(witnessed_json.as_deref()),
+            SqlValue::Text(queue_json),
+            SqlValue::Text(pin.updated_at.clone()),
+        ],
+    )?;
+    Ok(())
+}
+
+fn merge_equal_witnessed_checkpoint(
+    existing: &SignedTransparencyCheckpoint,
+    verified: &SignedTransparencyCheckpoint,
+) -> SignedTransparencyCheckpoint {
+    if existing.unsigned.log_id != verified.unsigned.log_id
+        || existing.unsigned.tree_size != verified.unsigned.tree_size
+        || existing.unsigned.log_root != verified.unsigned.log_root
+        || existing.unsigned.map_root != verified.unsigned.map_root
+    {
+        return existing.clone();
+    }
+    let mut by_witness: BTreeMap<&str, &WitnessCosignature> = BTreeMap::new();
+    for cosig in existing
+        .witness_cosignatures
+        .iter()
+        .chain(verified.witness_cosignatures.iter())
+    {
+        by_witness
+            .entry(cosig.witness_id.as_str())
+            .and_modify(|cur| {
+                if cosig.timestamp_unix_seconds > cur.timestamp_unix_seconds {
+                    *cur = cosig;
+                }
+            })
+            .or_insert(cosig);
+    }
+    let mut merged_cosigs: Vec<WitnessCosignature> = by_witness.into_values().cloned().collect();
+    if merged_cosigs.len() > MAX_WITNESS_COSIGNATURES {
+        merged_cosigs.sort_by(|a, b| {
+            b.timestamp_unix_seconds
+                .cmp(&a.timestamp_unix_seconds)
+                .then_with(|| a.witness_id.cmp(&b.witness_id))
+        });
+        merged_cosigs.truncate(MAX_WITNESS_COSIGNATURES);
+        merged_cosigs.sort_by(|a, b| a.witness_id.cmp(&b.witness_id));
+    }
+    let mut out = existing.clone();
+    out.witness_cosignatures = merged_cosigs;
+    out
+}
+
+/// Monotonically persists an already-verified [`TransparencyLogPin`] into
+/// durable SQLite outside a rolled-back outer workflow savepoint. Never
+/// downgrades a newer live pin or relaxes `unwitnessed_checkpoints` `firstSeen`
+/// timestamps, and merges refreshed witness cosignatures at equal checkpoints
+/// whose roots match.
+///
+/// # Errors
+/// Returns [`RepoError`] on malformed pin fields or SQLite storage failure.
+pub fn merge_verified_transparency_log_pin_monotonic<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    verified: &TransparencyLogPin,
+) -> Result<(), RepoError> {
+    validate_transparency_log_pin_fields(
+        &verified.log_id,
+        &verified.latest_seen_checkpoint,
+        verified.latest_witnessed_checkpoint.as_ref(),
+        &verified.unwitnessed_checkpoints,
+        &verified.updated_at,
+    )
+    .map_err(RepoError::invalid_input)?;
+    run_in_savepoint(storage, "merge_verified_transparency_pin", |tx| {
+        let Some(existing) = get_transparency_log_pin(tx, &verified.log_id)? else {
+            return write_transparency_log_pin_in_tx(tx, verified);
+        };
+        let next_seen = if verified.latest_seen_checkpoint.unsigned.tree_size
+            > existing.latest_seen_checkpoint.unsigned.tree_size
+        {
+            verified.latest_seen_checkpoint.clone()
+        } else {
+            existing.latest_seen_checkpoint.clone()
+        };
+        let next_witnessed = match (
+            existing.latest_witnessed_checkpoint.as_ref(),
+            verified.latest_witnessed_checkpoint.as_ref(),
+        ) {
+            (Some(ex), Some(ver)) if ver.unsigned.tree_size > ex.unsigned.tree_size => {
+                Some(ver.clone())
+            }
+            (Some(ex), Some(ver)) if ver.unsigned.tree_size == ex.unsigned.tree_size => {
+                Some(merge_equal_witnessed_checkpoint(ex, ver))
+            }
+            (None, Some(ver)) => Some(ver.clone()),
+            (ex, _) => ex.cloned(),
+        };
+        let next_wit_size = next_witnessed
+            .as_ref()
+            .map_or(0, |cp| cp.unsigned.tree_size);
+        let mut next_queue = existing.unwitnessed_checkpoints.clone();
+        next_queue.prune_witnessed(next_wit_size);
+        for entry in verified.unwitnessed_checkpoints.entries() {
+            next_queue.record(
+                entry.tree_size,
+                next_wit_size,
+                entry.first_seen_unix_seconds,
+            );
+        }
+        let next_updated = if verified.updated_at > existing.updated_at {
+            verified.updated_at.clone()
+        } else {
+            existing.updated_at.clone()
+        };
+        let merged = TransparencyLogPin {
+            log_id: existing.log_id.clone(),
+            latest_seen_checkpoint: next_seen,
+            latest_witnessed_checkpoint: next_witnessed,
+            unwitnessed_checkpoints: next_queue,
+            updated_at: next_updated,
+        };
+        if merged != existing {
+            write_transparency_log_pin_in_tx(tx, &merged)?;
+        }
+        Ok(())
+    })
 }
 
 /// Atomically verifies CAS preconditions, equivocation, and monotonicity inside

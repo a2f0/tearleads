@@ -11,17 +11,20 @@ use tearleads_engine::editing::{
     CreateChildContainerResult, EditingError, EnsureSystemContainerInput,
     EnsureSystemContainerResult, MoveContainerResult, ProjectionContainerNode,
     cancel_container_move, create_child_container, discard_blocked_container_create,
-    ensure_system_container, move_container, rename_container, set_container_icon,
-    set_container_primary_document,
+    ensure_system_container_with_signer, move_container, rename_container_with_signer,
+    set_container_icon_with_signer, set_container_primary_document_with_signer,
 };
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
-use tearleads_engine::sync::{RecordWriter, SyncError};
+use tearleads_engine::sync::peer_claim::PeerClaimSigner;
+use tearleads_engine::sync::{RecordWriter, RecordWriterScope, SyncError};
 
-use crate::documents::commands_documents::resolve_record_writer;
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 use crate::sync::intents::sync_refused_moves::clear_refused_move_for_state;
+use crate::sync::sync_stored_device::{
+    resolve_active_peer_claim_signer, resolve_record_writer_for_signer,
+};
 
 #[cfg(test)]
 #[path = "commands_container_mutations_json.rs"]
@@ -57,21 +60,40 @@ pub(crate) fn auto_enqueue_local_intents(state: &mut WasmEngineState) {
     }
 }
 
+#[inline(never)]
 fn resolve_metadata_writer<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     rng: &mut HostRng<'_, H>,
+    state: &WasmEngineState,
     runtime_seed: &str,
     user_id: Option<&str>,
     container_id: &str,
-) -> Result<RecordWriter, (&'static str, String)> {
-    resolve_record_writer(
+) -> Result<(RecordWriter, Option<PeerClaimSigner>), (&'static str, String)> {
+    let resolved_user = user_id.or_else(|| {
+        state
+            .sync
+            .as_ref()
+            .map(|rt| rt.engine.config().user_id.as_str())
+            .filter(|s| !s.is_empty())
+    });
+    let claim_signer = resolve_active_peer_claim_signer(storage, state, resolved_user);
+    let doc_id_hint = get_container(storage, container_id)
+        .ok()
+        .flatten()
+        .and_then(|c| c.metadata_document_id);
+    let writer = resolve_record_writer_for_signer(
         storage,
         rng,
-        CONTAINER_METADATA_APP_KIND,
-        container_id,
-        runtime_seed,
-        user_id,
-    )
+        &RecordWriterScope {
+            app_kind: CONTAINER_METADATA_APP_KIND,
+            local_id: container_id,
+            document_id_hint: doc_id_hint.as_deref(),
+            runtime_seed,
+            user_id: resolved_user,
+            device_signing_public_key: claim_signer.as_ref().map(|s| s.public_key.as_slice()),
+        },
+    )?;
+    Ok((writer, claim_signer))
 }
 
 /// Container metadata CRDT mutation applied by [`edit_container_metadata_core`].
@@ -108,8 +130,17 @@ pub(crate) fn ensure_system_container_core<H: EngineHostCallbacks>(
 ) -> Result<EnsureSystemContainerResult, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let res = ensure_system_container(&mut storage, &mut rng, input)
-        .map_err(|e| map_editing_error(&e))?;
+    let resolved_user = input.user_id.or_else(|| {
+        state
+            .sync
+            .as_ref()
+            .map(|rt| rt.engine.config().user_id.as_str())
+            .filter(|s| !s.is_empty())
+    });
+    let claim_signer = resolve_active_peer_claim_signer(&mut storage, state, resolved_user);
+    let res =
+        ensure_system_container_with_signer(&mut storage, &mut rng, input, claim_signer.as_ref())
+            .map_err(|e| map_editing_error(&e))?;
     if res.intent_enqueued || res.documents_moved {
         auto_enqueue_local_intents(state);
     }
@@ -138,33 +169,44 @@ pub(crate) fn edit_container_metadata_core<H: EngineHostCallbacks>(
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let writer =
-        resolve_metadata_writer(&mut storage, &mut rng, runtime_seed, user_id, container_id)?;
+    let (writer, claim_signer) = resolve_metadata_writer(
+        &mut storage,
+        &mut rng,
+        state,
+        runtime_seed,
+        user_id,
+        container_id,
+    )?;
     let result = match edit {
-        ContainerMetadataEdit::Rename(name) => rename_container(
+        ContainerMetadataEdit::Rename(name) => rename_container_with_signer(
             &mut storage,
             &mut rng,
             container_id,
             name,
             &writer,
+            claim_signer.as_ref(),
             &now_iso,
         ),
-        ContainerMetadataEdit::SetIcon(icon) => set_container_icon(
+        ContainerMetadataEdit::SetIcon(icon) => set_container_icon_with_signer(
             &mut storage,
             &mut rng,
             container_id,
             icon,
             &writer,
+            claim_signer.as_ref(),
             &now_iso,
         ),
-        ContainerMetadataEdit::SetPrimaryDocument(doc_id) => set_container_primary_document(
-            &mut storage,
-            &mut rng,
-            container_id,
-            doc_id,
-            &writer,
-            &now_iso,
-        ),
+        ContainerMetadataEdit::SetPrimaryDocument(doc_id) => {
+            set_container_primary_document_with_signer(
+                &mut storage,
+                &mut rng,
+                container_id,
+                doc_id,
+                &writer,
+                claim_signer.as_ref(),
+                &now_iso,
+            )
+        }
     };
     let node = match result {
         Ok(node) => node,

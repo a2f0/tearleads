@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::transparency::TransparencyTrustManifest;
 use tearleads_engine::auth::PrimedBootstrapProjections;
 use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
 use tearleads_engine::sync::coordinator::{SyncEngine, SyncEngineConfig};
@@ -360,6 +361,24 @@ impl WasmSyncRuntime {
 
     pub(crate) fn take_primary_doc_cache_dirty(&mut self) -> bool {
         std::mem::take(&mut self.primary_doc_cache_dirty)
+    }
+
+    pub(crate) fn transparency_manifest(&self) -> Option<&TransparencyTrustManifest> {
+        self.engine.transparency_manifest().or_else(|| {
+            self.executor
+                .as_ref()
+                .and_then(DefaultSyncLaneExecutor::transparency_manifest)
+        })
+    }
+
+    pub(crate) fn set_transparency_manifest(
+        &mut self,
+        manifest: Option<TransparencyTrustManifest>,
+    ) {
+        self.engine.set_transparency_manifest(manifest.clone());
+        if let Some(executor) = self.executor.as_mut() {
+            executor.set_transparency_manifest(manifest);
+        }
     }
 
     pub(crate) fn request_container_crawl(&mut self, parent_id: Option<String>) {

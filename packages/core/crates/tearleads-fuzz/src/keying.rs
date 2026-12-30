@@ -294,3 +294,30 @@ fn fuzz_keying_artifact_verifiers_arbitrary_json_and_notes() {
         .with_type::<(String, Vec<String>, u8, Vec<u8>)>()
         .for_each(check_keying_artifact_verifiers);
 }
+
+#[test]
+fn fuzz_document_peer_claim_parser_and_hkdf_derivation() {
+    use tearleads_core::keying::document::peer_claim::{
+        derive_peer_claim_peer_id, encode_signed_document_peer_claim,
+        parse_signed_document_peer_claim,
+    };
+
+    bolero::check!()
+        .with_type::<(String, String, String, Vec<u8>)>()
+        .for_each(|(raw_json, doc_id, salt, key_bytes)| {
+            if let Ok(parsed) = parse_signed_document_peer_claim(raw_json) {
+                let reencoded = encode_signed_document_peer_claim(&parsed)
+                    .expect("parsed signed peer claim must re-encode cleanly");
+                let reparsed = parse_signed_document_peer_claim(&reencoded)
+                    .expect("re-encoded peer claim must re-parse cleanly");
+                assert_eq!(parsed, reparsed);
+            }
+            if let Ok(peer_id) = derive_peer_claim_peer_id(key_bytes, doc_id, salt) {
+                assert_ne!(peer_id, 0, "HKDF peer_id must never be 0");
+                assert_eq!(
+                    derive_peer_claim_peer_id(key_bytes, doc_id, salt).unwrap(),
+                    peer_id
+                );
+            }
+        });
+}

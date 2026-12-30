@@ -8,7 +8,7 @@
 use std::fmt;
 
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, TransparencyTapeSnapshot};
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::sync::SyncError;
@@ -106,6 +106,7 @@ pub(crate) struct OrganizationCheckRun {
     pub(crate) now_ms: u64,
     pub(crate) now_iso: String,
     answers: Vec<RecordedHttpStep>,
+    transparency_snapshots: Vec<TransparencyTapeSnapshot>,
     settled: usize,
     /// Trust epoch when the first of `answers` was asked for.
     asked_at_epoch: u64,
@@ -129,6 +130,7 @@ impl OrganizationCheckRun {
             now_ms,
             now_iso,
             answers: Vec::new(),
+            transparency_snapshots: Vec::new(),
             settled: 0,
             asked_at_epoch,
             restarts: 0,
@@ -178,6 +180,7 @@ impl WasmSyncRuntime {
             now_ms,
             now_iso: format_epoch_ms_iso(now_ms),
             answers: Vec::new(),
+            transparency_snapshots: Vec::new(),
             settled: 0,
             asked_at_epoch: self.trust_epoch(),
             restarts: 0,
@@ -305,7 +308,10 @@ impl WasmSyncRuntime {
         loop {
             let clock = FixedClock(host.now_ms());
             let mut storage = HostStoragePort::new(host);
-            let mut http = StepHttpPort::answered(std::mem::take(&mut run.answers));
+            let mut http = StepHttpPort::answered_with_transparency(
+                std::mem::take(&mut run.answers),
+                std::mem::take(&mut run.transparency_snapshots),
+            );
             let report = self
                 .build_step_sync_client(&mut http, &clock)
                 .and_then(|client| match run.check {
@@ -323,8 +329,9 @@ impl WasmSyncRuntime {
                     refusals: vec![(run.organization_id.clone(), err)],
                     ..CheckReport::default()
                 });
-            let (answers, wanted) = http.into_answers();
+            let (answers, transparency_snapshots, wanted) = http.into_answers_with_transparency();
             run.answers = answers;
+            run.transparency_snapshots = transparency_snapshots;
             if report.settled > 0 {
                 run.settled += report.settled;
                 let slice = match run.check {
@@ -358,6 +365,7 @@ impl WasmSyncRuntime {
             {
                 run.restarts += 1;
                 run.answers.clear();
+                run.transparency_snapshots.clear();
                 run.asked_at_epoch = self.trust_epoch();
                 continue;
             }
@@ -474,6 +482,8 @@ impl WasmSyncRuntime {
                     occurrence_count: 1,
                 },
             );
+        } else if matches!(err, SyncError::TransparencySecurityViolation(_)) {
+            // Incident already recorded durably by enforce_transparency_proof_with_commit.
         } else {
             return;
         }

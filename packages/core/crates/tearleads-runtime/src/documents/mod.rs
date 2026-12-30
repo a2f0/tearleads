@@ -41,6 +41,8 @@ pub(crate) mod tests_proto_blame_oplog;
 #[cfg(test)]
 pub(crate) mod tests_proto_documents;
 #[cfg(test)]
+pub(crate) mod tests_proto_peer_claim;
+#[cfg(test)]
 pub(crate) mod tests_proto_session_versions;
 #[cfg(test)]
 pub(crate) mod tests_proto_sessions;

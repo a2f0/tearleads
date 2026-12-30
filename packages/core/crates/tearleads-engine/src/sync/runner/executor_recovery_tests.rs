@@ -321,6 +321,7 @@ fn peer_relay_recovery_preserves_queued_local_edits_on_reconstruction() {
             peer_id: "10".to_owned(),
             committed_end_counter: 0,
         }],
+        None,
         "2026-04-07T00:00:02.000Z",
     )
     .unwrap();

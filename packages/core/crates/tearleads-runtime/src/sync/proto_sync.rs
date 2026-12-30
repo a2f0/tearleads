@@ -62,7 +62,9 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
                 device_id,
             },
         );
-        rt.engine.set_transparency_manifest(manifest);
+        if let Some(manifest) = manifest {
+            rt.set_transparency_manifest(Some(manifest));
+        }
         let status = status_after_credential_change(self.state)?;
         Ok(SyncInitResponse { status })
     }

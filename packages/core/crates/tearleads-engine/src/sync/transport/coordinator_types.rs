@@ -31,21 +31,28 @@ impl super::coordinator::SyncEngine {
     #[must_use]
     pub fn with_transparency_manifest(
         mut self,
-        manifest: Option<Arc<TransparencyTrustManifest>>,
+        manifest: Option<TransparencyTrustManifest>,
     ) -> Self {
-        self.transparency_trust_manifest = manifest;
+        self.set_transparency_manifest(manifest);
         self
     }
 
-    /// Replaces the optional Gate 3 [`TransparencyTrustManifest`].
-    pub fn set_transparency_manifest(&mut self, manifest: Option<Arc<TransparencyTrustManifest>>) {
-        self.transparency_trust_manifest = manifest;
+    /// Configures the transparency trust manifest propagated to HTTP clients
+    /// and sync lane executors owned by this engine.
+    pub fn set_transparency_manifest(&mut self, manifest: Option<TransparencyTrustManifest>) {
+        self.transparency_manifest = manifest.map(Arc::new);
     }
 
-    /// Configured Gate 3 [`TransparencyTrustManifest`], if enabled.
+    /// Returns the configured transparency trust manifest, if online enforcement is enabled.
     #[must_use]
-    pub fn transparency_manifest(&self) -> Option<&Arc<TransparencyTrustManifest>> {
-        self.transparency_trust_manifest.as_ref()
+    pub fn transparency_manifest(&self) -> Option<&TransparencyTrustManifest> {
+        self.transparency_manifest.as_deref()
+    }
+
+    /// Shared `Arc` handle to the configured transparency trust manifest.
+    #[must_use]
+    pub fn transparency_manifest_arc(&self) -> Option<Arc<TransparencyTrustManifest>> {
+        self.transparency_manifest.clone()
     }
 }
 

@@ -3,8 +3,6 @@
 //! `202` preparation retry, and error-classification logic to
 //! [`crate::sync::http::SyncHttpClient`].
 
-use std::sync::Arc;
-
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpMethod, HttpPort, StoragePort};
 use tearleads_core::transparency::TransparencyTrustManifest;
@@ -170,13 +168,13 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> AdminHttpClient<'a, H, K> 
     }
 
     /// Installs or clears the optional Gate 3 [`TransparencyTrustManifest`].
-    pub fn set_transparency_manifest(&mut self, manifest: Option<Arc<TransparencyTrustManifest>>) {
+    pub fn set_transparency_manifest(&mut self, manifest: Option<TransparencyTrustManifest>) {
         self.inner.set_transparency_manifest(manifest);
     }
 
     /// Configured Gate 3 [`TransparencyTrustManifest`], if enabled.
     #[must_use]
-    pub fn transparency_manifest(&self) -> Option<&Arc<TransparencyTrustManifest>> {
+    pub fn transparency_manifest(&self) -> Option<&TransparencyTrustManifest> {
         self.inner.transparency_manifest()
     }
 

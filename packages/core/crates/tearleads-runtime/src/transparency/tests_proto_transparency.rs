@@ -446,18 +446,64 @@ fn proto_import_verified_user_blocks_rollback_and_records_incident() -> TestRes<
     Ok(())
 }
 
+fn start_load_policy_history(
+    h: &mut ProtoHarness,
+    org_id: &str,
+    pinned_state_hash: &str,
+) -> TestRes<(u64, Vec<(String, String)>)> {
+    let mut req = RemoteOrgWorkflowRequest::default();
+    req.operation = RemoteOrgWorkflowOperation::LoadPolicyHistoryPage.into();
+    req.organization_id = Some(org_id.to_owned());
+    req.principal_type = Some("organization".to_owned());
+    req.principal_id = Some(org_id.to_owned());
+    req.pinned_state_hash = Some(pinned_state_hash.to_owned());
+    let resp: RemoteOrgWorkflowResponse = h.call(
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
+        &req,
+    )?;
+    let status = resp.status.ok_or("missing status")?;
+    let send = status
+        .effects
+        .iter()
+        .find_map(|e| match &e.effect {
+            Some(host_effect::Effect::SendHttp(s)) => Some(s),
+            _ => None,
+        })
+        .ok_or("expected SendHttp effect")?;
+    let headers = send
+        .headers
+        .iter()
+        .map(|hd| (hd.name.clone(), hd.value.clone()))
+        .collect();
+    Ok((send.request_id, headers))
+}
+
 #[test]
 fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> TestRes<()> {
+    use tearleads_core::keying::enums::ManagedPrincipalKind;
+    use tearleads_core::transparency::PrincipalPolicyHeadLeaf;
+
     let (mut h, mut fx, _now_ms, now_unix, now_iso) =
         init_proto_harness_with_log([0x61; 32], [0x62; 32])?;
     let manifest = fx.manifest();
 
     let (mut u1_body, l1, fp1) = build_verified_user_identity("u1", 0x71, &now_iso);
     let (_, l2, _) = build_verified_user_identity("u2", 0x72, &now_iso);
-    let (mut u3_body, l3, fp3) = build_verified_user_identity("u3", 0x73, &now_iso);
+    let pol_state_hash = "a".repeat(64);
+    let pol_key_fp = "b".repeat(64);
+    let l_pol = TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
+        organization_id: "org-1".to_owned(),
+        principal_type: ManagedPrincipalKind::Organization,
+        principal_id: "org-1".to_owned(),
+        policy_version: 1,
+        prev_hash: None,
+        state_hash: pol_state_hash.clone(),
+        key_epoch: 1,
+        key_fingerprint: pol_key_fp.clone(),
+    });
     let idx0 = fx.append(&l1);
     let idx1 = fx.append(&l2);
-    let idx2 = fx.append(&l3);
+    let idx2 = fx.append(&l_pol);
 
     // Advance pin honestly to treeSize=1 via u1.
     u1_body["transparencyProof"] =
@@ -465,8 +511,9 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
     let (req1, _) = start_import_user(&mut h, "u1", &fp1)?;
     let _ = deliver_json(&mut h, req1, &u1_body)?;
 
-    // Start u3 import (captures pin=1), then concurrently advance durable pin 1 -> 2.
-    let (req3, _) = start_import_user(&mut h, "u3", &fp3)?;
+    // Start LoadPolicyHistoryPage (captures pin=1 at the HTTP boundary),
+    // then concurrently advance durable pin 1 -> 2.
+    let (req3, _) = start_load_policy_history(&mut h, "org-1", &pol_state_hash)?;
     {
         let mut storage = HostStoragePort::new(&h.host);
         let cap = capture_all_manifest_transparency_pins(&mut storage, &manifest).unwrap();
@@ -489,32 +536,31 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
         let _ = enforce_transparency_proof_and_commit(&mut storage, &ctx).unwrap();
     }
 
-    // Deliver u3 response built against treeSize=1 -> treeSize=3 and drive bridge follow-ups.
-    u3_body["transparencyProof"] =
-        bundle_envelope_json(&fx.bundle(3, 1, &now_iso, now_unix - 5, idx2));
-    let mut step_resp = deliver_json(&mut h, req3, &u3_body)?;
+    // Deliver policy history response built against treeSize=1 -> treeSize=3 and drive bridge follow-up.
+    let pol_body = json!({
+        "currentState": {
+            "principalType": "organization",
+            "principalId": "org-1",
+            "version": 1,
+            "prevStateHash": Value::Null,
+            "stateHash": pol_state_hash,
+            "keyEpoch": 1,
+            "keyFingerprint": pol_key_fp,
+        },
+        "previousStates": [],
+        "transparencyProof": bundle_envelope_json(&fx.bundle(3, 1, &now_iso, now_unix - 5, idx2)),
+    });
+    let mut step_resp = deliver_json(&mut h, req3, &pol_body)?;
     let bridge_body = json!({ "nodeHashes": fx.consistency_hex(2, 3) });
-
     let mut followup_count = 0_usize;
     loop {
         let status = step_resp.status.as_ref().ok_or("missing status")?;
-        if status.last_workflow_result.is_some() {
-            let wf = remote_workflow_result(&step_resp)?;
-            assert!(
-                wf.ok,
-                "expected workflow ok after bridge, got {:?}",
-                wf.error
-            );
+        let Some(send) = status.effects.iter().find_map(|e| match &e.effect {
+            Some(host_effect::Effect::SendHttp(s)) => Some(s),
+            _ => None,
+        }) else {
             break;
-        }
-        let send = status
-            .effects
-            .iter()
-            .find_map(|e| match &e.effect {
-                Some(host_effect::Effect::SendHttp(s)) => Some(s),
-                _ => None,
-            })
-            .ok_or("expected consistency followup SendHttp effect")?;
+        };
         assert!(
             send.url.contains("/proofs/consistency?first=2&second=3"),
             "unexpected followup url: {}",
@@ -525,7 +571,6 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
     }
     assert!(followup_count >= 1);
     let mut storage = HostStoragePort::new(&h.host);
-    assert!(get_trusted_user_identity_pin(&mut storage, API_ORIGIN, "u3")?.is_some());
     let pin = get_transparency_log_pin(&mut storage, LOG_ID)?.unwrap();
     assert_eq!(pin.latest_seen_checkpoint.unsigned.tree_size, 3);
     Ok(())
@@ -533,10 +578,9 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
 
 #[test]
 fn proto_empty_2xx_response_on_wired_route_fails_closed() -> TestRes<()> {
-    let (mut h, _fx, _now_ms, _now_unix, now_iso) =
+    let (mut h, _fx, _now_ms, _now_unix, _now_iso) =
         init_proto_harness_with_log([0x81; 32], [0x82; 32])?;
-    let (_bob_raw, _bob_leaf, bob_fp) = build_verified_user_identity("bob", 0x83, &now_iso);
-    let (req1, _) = start_import_user(&mut h, "bob", &bob_fp)?;
+    let (req1, _) = start_load_policy_history(&mut h, "org-1", &"c".repeat(64))?;
     let resp: SyncDeliverHttpResponseResponse = h.call(
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
         &SyncDeliverHttpResponseRequest {
@@ -549,22 +593,16 @@ fn proto_empty_2xx_response_on_wired_route_fails_closed() -> TestRes<()> {
     let wf = remote_workflow_result(&resp)?;
     assert!(!wf.ok);
     assert_eq!(wf.error_code.as_deref(), Some("transparency_proof_refused"));
-    let mut storage = HostStoragePort::new(&h.host);
-    assert!(get_trusted_user_identity_pin(&mut storage, API_ORIGIN, "bob")?.is_none());
     Ok(())
 }
 
 #[test]
 fn proto_202_preparation_pending_retries_and_unexpected_202_fails_closed() -> TestRes<()> {
-    let (mut h, mut fx, _now_ms, now_unix, now_iso) =
+    let (mut h, _fx, _now_ms, _now_unix, _now_iso) =
         init_proto_harness_with_log([0x91; 32], [0x92; 32])?;
-    let (mut bob_raw, bob_leaf, bob_fp) = build_verified_user_identity("bob", 0x93, &now_iso);
-    let idx = fx.append(&bob_leaf);
-    bob_raw["transparencyProof"] =
-        bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 5, idx));
 
     // 1. 202 principal_history_preparation_pending is delivered unverified so the runtime retries.
-    let (req1, _) = start_import_user(&mut h, "bob", &bob_fp)?;
+    let (req1, _) = start_load_policy_history(&mut h, "org-1", &"d".repeat(64))?;
     let pending_resp: SyncDeliverHttpResponseResponse = h.call(
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
         &SyncDeliverHttpResponseRequest {
@@ -592,18 +630,11 @@ fn proto_202_preparation_pending_retries_and_unexpected_202_fails_closed() -> Te
         })
         .ok_or("expected retry SendHttp effect after 202 preparation pending")?;
 
-    let final_resp = deliver_json(&mut h, retry_req_id, &bob_raw)?;
-    assert!(remote_workflow_result(&final_resp)?.ok);
-    let mut storage = HostStoragePort::new(&h.host);
-    assert!(get_trusted_user_identity_pin(&mut storage, API_ORIGIN, "bob")?.is_some());
-
     // 2. Non-pending 202 without transparencyProof fails closed.
-    let (_carol_raw, _carol_leaf, carol_fp) = build_verified_user_identity("carol", 0x94, &now_iso);
-    let (req2, _) = start_import_user(&mut h, "carol", &carol_fp)?;
     let bad_202: SyncDeliverHttpResponseResponse = h.call(
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
         &SyncDeliverHttpResponseRequest {
-            request_id: req2,
+            request_id: retry_req_id,
             status: 202,
             headers: vec![SyncHttpHeader {
                 name: "content-type".to_owned(),

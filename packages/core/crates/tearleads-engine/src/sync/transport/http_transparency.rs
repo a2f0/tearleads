@@ -62,15 +62,23 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> std::fmt::Debug for SyncHttpCl
 }
 
 impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
-    /// Installs or clears the optional Gate 3 [`TransparencyTrustManifest`].
-    pub fn set_transparency_manifest(&mut self, manifest: Option<Arc<TransparencyTrustManifest>>) {
+    /// Configures the transparency trust manifest enforced on online sync/auth reads.
+    pub fn set_transparency_manifest(&mut self, manifest: Option<TransparencyTrustManifest>) {
+        self.transparency_manifest = manifest.map(Arc::new);
+    }
+
+    /// Installs or clears the shared `Arc` Gate 3 [`TransparencyTrustManifest`].
+    pub(crate) fn set_transparency_manifest_arc(
+        &mut self,
+        manifest: Option<Arc<TransparencyTrustManifest>>,
+    ) {
         self.transparency_manifest = manifest;
     }
 
-    /// Returns the configured [`TransparencyTrustManifest`], if enabled.
+    /// Returns the configured transparency trust manifest, if online enforcement is enabled.
     #[must_use]
-    pub fn transparency_manifest(&self) -> Option<&Arc<TransparencyTrustManifest>> {
-        self.transparency_manifest.as_ref()
+    pub fn transparency_manifest(&self) -> Option<&TransparencyTrustManifest> {
+        self.transparency_manifest.as_deref()
     }
 
     /// Verified DEK inclusion coordinate cache populated from enforced responses.
@@ -100,6 +108,12 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
         let Some(manifest) = self.transparency_manifest.clone() else {
             return self.send_step_http_request(&request);
         };
+        if request.headers.iter().any(|h| {
+            h.name
+                .eq_ignore_ascii_case(crate::transparency::KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER)
+        }) {
+            return self.send_step_http_request(&request);
+        }
         let path_and_query = path_and_query_from_url(&request.url).to_owned();
         let in_flight = prepare_transparency_request_dyn(
             storage,
@@ -251,6 +265,20 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
         let Some(manifest) = self.transparency_manifest.clone() else {
             return self.send_json_with_prep_retry(method, path_and_query, body, authenticated);
         };
+        // Tape/answered replays run inside `WasmSyncRuntime`, whose HTTP
+        // boundary (`emit_send_http` / `enforce_inbound_transparency`) attaches
+        // `X-Tearleads-Known-Checkpoints` after tape digesting and enforces
+        // proofs outside the tape savepoint so replay digests never diverge.
+        if let Some(tape) = self.http_mut().take_transparency_tape() {
+            self.http_mut().restore_transparency_tape(tape);
+            return self.send_json_with_headers_raw(
+                method,
+                path_and_query,
+                body,
+                authenticated,
+                &[],
+            );
+        }
         let encoded_body = match body {
             Some(val) => serde_json::to_vec(val).map_err(|err| {
                 SyncError::Protocol(format!("failed to encode request JSON: {err}"))

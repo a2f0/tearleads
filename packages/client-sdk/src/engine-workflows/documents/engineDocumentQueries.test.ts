@@ -5,7 +5,11 @@ import type {
   EngineClientCommand,
   EngineClientCommandResult,
 } from "../../engine";
-import { listEngineDocumentFinalVoidUpdateIds } from "./engineDocumentHistory";
+import {
+  listEngineDocumentFinalVoidUpdateIds,
+  parseEngineDocumentHistoryVerifiedRanges,
+  parseEngineHistoryVersion,
+} from "./engineDocumentHistory";
 import {
   createEngineDocumentQueries,
   loadEngineDocumentSummary,
@@ -247,4 +251,67 @@ test("listEngineDocumentFinalVoidUpdateIds returns updateIds and throws on unexp
   await expect(
     listEngineDocumentFinalVoidUpdateIds(wrongKindClient, "doc-1"),
   ).rejects.toThrow("Unexpected engine response kind");
+});
+
+test("parseEngineHistoryVersion accepts valid frontiers and rejects malformed entries", () => {
+  expect(
+    parseEngineHistoryVersion([
+      { counter: 4, peerId: "101" },
+      { counter: 12, peerId: "202" },
+    ]),
+  ).toEqual([
+    { counter: 4, peerId: "101" },
+    { counter: 12, peerId: "202" },
+  ]);
+  expect(parseEngineHistoryVersion([])).toEqual([]);
+  expect(parseEngineHistoryVersion("not-an-array")).toBeNull();
+  expect(parseEngineHistoryVersion([null])).toBeNull();
+  expect(
+    parseEngineHistoryVersion([{ counter: "4", peerId: "101" }]),
+  ).toBeNull();
+  expect(parseEngineHistoryVersion([{ counter: 4, peerId: 101 }])).toBeNull();
+});
+
+test("parseEngineDocumentHistoryVerifiedRanges validates authorityKind, optional author fields, and malformed items", () => {
+  const baseRange = {
+    authorityKind: "direct" as const,
+    createdAt: "2026-04-10T00:00:00.000Z",
+    endCounter: 5,
+    peerId: "11",
+    signedAt: "2026-04-10T00:00:00.000Z",
+    startCounter: 0,
+    updateId: "upd-1",
+    writerKeyFingerprint: "fp-1",
+    writerUserId: "user-1",
+  };
+  const relayedRange = {
+    ...baseRange,
+    authorDeviceId: "device:d1:h1",
+    authorKeyFingerprint: "fp-author",
+    authorUserId: "user-author",
+    authorityKind: "relayed" as const,
+    writerDeviceId: "device:d2:h2",
+  };
+  expect(
+    parseEngineDocumentHistoryVerifiedRanges([baseRange, relayedRange]),
+  ).toEqual([baseRange, relayedRange]);
+  expect(parseEngineDocumentHistoryVerifiedRanges("bad")).toBeNull();
+  expect(parseEngineDocumentHistoryVerifiedRanges([null])).toBeNull();
+  expect(
+    parseEngineDocumentHistoryVerifiedRanges([
+      { ...baseRange, authorityKind: "local_uncommitted" },
+    ]),
+  ).toBeNull();
+  expect(
+    parseEngineDocumentHistoryVerifiedRanges([
+      { ...baseRange, endCounter: "5" },
+    ]),
+  ).toBeNull();
+  // Non-string optional fields are omitted rather than leaking raw values.
+  const stripped = parseEngineDocumentHistoryVerifiedRanges([
+    { ...baseRange, authorUserId: 123, writerDeviceId: null },
+  ]);
+  expect(stripped).toEqual([baseRange]);
+  expect(stripped?.[0]).not.toHaveProperty("authorUserId");
+  expect(stripped?.[0]).not.toHaveProperty("writerDeviceId");
 });

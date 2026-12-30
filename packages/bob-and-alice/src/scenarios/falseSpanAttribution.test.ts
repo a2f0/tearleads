@@ -400,7 +400,7 @@ test("local attribution ledger ignores void overclaims, credits Bob's later vali
       );
       expect(upload).toBeDefined();
       if (upload && stop.committedAt !== null) {
-        expect(upload.authorityKind).toBe("direct");
+        expect(upload.authorityKind).toBe("authored");
         expect(
           stop.committedAt - Date.parse(upload.serverCreatedAt),
         ).toBeLessThan(CLOCK_AHEAD_NOTICE_MS);

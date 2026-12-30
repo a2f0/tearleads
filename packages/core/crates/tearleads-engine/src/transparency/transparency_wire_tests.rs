@@ -208,7 +208,7 @@ pub(crate) fn make_authed_client<'a>(
             login_ws_ticket: None,
         })
         .unwrap();
-    client.set_transparency_manifest(Some(manifest));
+    client.set_transparency_manifest_arc(Some(manifest));
     client
 }
 
@@ -519,6 +519,7 @@ fn honest_wire_flow_advances_pins_and_populates_attribution_coords() {
         authorizing_container_path_refs: &json!([]),
         dependency_manifest_hashes: &[],
         content_key_bundle: Some(&req_bundle),
+        peer_signer_keys: None,
         writer_user_id: "alice",
         writer_device_id: &writer_device_id,
         writer_public_key: &writer_verify_key,

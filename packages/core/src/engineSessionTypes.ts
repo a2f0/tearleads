@@ -180,7 +180,7 @@ export interface EngineCloseDocumentSessionResult {
 }
 
 export type EngineDocumentAttributionAuthorityKind =
-  "direct" | "local_uncommitted";
+  "authored" | "relayed" | "direct" | "local_uncommitted";
 
 export interface EngineDocumentVerifiedAttributionSpan {
   readonly peerId: string;
@@ -191,6 +191,11 @@ export interface EngineDocumentVerifiedAttributionSpan {
   readonly writerUserId: string;
   readonly writerDeviceId: string;
   readonly writerKeyFingerprint: string;
+  readonly writerDeviceLabel?: string | null;
+  readonly authorUserId?: string | null;
+  readonly authorDeviceId?: string | null;
+  readonly authorKeyFingerprint?: string | null;
+  readonly authorDeviceLabel?: string | null;
   readonly authorityKind: EngineDocumentAttributionAuthorityKind;
   readonly signedAt: string;
   readonly serverCreatedAt: string;

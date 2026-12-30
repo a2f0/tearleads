@@ -23,11 +23,7 @@ fn direct_update(
         transparency: TransparencyProofCoords::default(),
         spans: spans
             .into_iter()
-            .map(|(p, s, e)| IncomingAttributionSpan {
-                peer_id: p.to_owned(),
-                start_counter: s,
-                end_counter: e,
-            })
+            .map(|(p, s, e)| IncomingAttributionSpan::plain(p.to_owned(), s, e))
             .collect(),
     }
 }
@@ -48,11 +44,7 @@ fn local_update(
         transparency: TransparencyProofCoords::default(),
         spans: spans
             .into_iter()
-            .map(|(p, s, e)| IncomingAttributionSpan {
-                peer_id: p.to_owned(),
-                start_counter: s,
-                end_counter: e,
-            })
+            .map(|(p, s, e)| IncomingAttributionSpan::plain(p.to_owned(), s, e))
             .collect(),
     }
 }
@@ -182,11 +174,7 @@ fn overlay_local_uncommitted_synthesizes_gaps_and_hydrates_blank_author() {
         signed_at: String::new(),
         server_created_at: String::new(),
         transparency: TransparencyProofCoords::default(),
-        spans: vec![IncomingAttributionSpan {
-            peer_id: "7".to_owned(),
-            start_counter: 4,
-            end_counter: 6,
-        }],
+        spans: vec![IncomingAttributionSpan::plain("7".to_owned(), 4, 6)],
     };
     let plan = reduce_verified_attribution_spans(&[], &[verified, blank_local]);
     let persisted = apply_reduction_plan_in_memory(&[], &plan);
@@ -242,11 +230,7 @@ fn overlay_local_uncommitted_synthesizes_gaps_and_hydrates_blank_author() {
 
 #[test]
 fn baseline_blocks_pre_ledger_overlap_and_backfills_blank_server_created_at() {
-    let baseline = vec![IncomingAttributionSpan {
-        peer_id: "10".to_owned(),
-        start_counter: 0,
-        end_counter: 5,
-    }];
+    let baseline = vec![IncomingAttributionSpan::plain("10".to_owned(), 0, 5)];
     let overlapping = direct_update("u-later", "mallory", "dev-m", vec![("10", 0, 8)]);
     let plan = reduce_verified_attribution_spans_with_baseline(&[], &baseline, &[overlapping]);
     let rows = apply_reduction_plan_in_memory(&[], &plan);
@@ -327,4 +311,60 @@ fn baseline_blocks_pre_ledger_overlap_and_backfills_blank_server_created_at() {
     };
     let p3 = reduce_verified_attribution_spans(&s2, &[other_coords]);
     assert!(p3.is_empty());
+}
+
+#[test]
+fn authored_and_relayed_spans_in_one_update_preserve_author_and_relayer() {
+    let update = IncomingAttributionUpdate {
+        update_id: "u-mixed".to_owned(),
+        writer_user_id: "alice".to_owned(),
+        writer_device_id: "dev-alice".to_owned(),
+        writer_key_fingerprint: "fp-alice".to_owned(),
+        authority_kind: AttributionAuthorityKind::Direct,
+        signed_at: "2026-04-10T00:00:00.000Z".to_owned(),
+        server_created_at: "2026-04-10T00:00:01.000Z".to_owned(),
+        transparency: TransparencyProofCoords::default(),
+        spans: vec![
+            IncomingAttributionSpan {
+                peer_id: "10".to_owned(),
+                start_counter: 0,
+                end_counter: 3,
+                peer_author: Some(VerifiedPeerAuthor {
+                    author_user_id: "bob".to_owned(),
+                    author_device_id: "dev-bob".to_owned(),
+                    author_key_fingerprint: "fp-bob".to_owned(),
+                    authority_kind: AttributionAuthorityKind::Relayed,
+                }),
+            },
+            IncomingAttributionSpan {
+                peer_id: "20".to_owned(),
+                start_counter: 0,
+                end_counter: 2,
+                peer_author: Some(VerifiedPeerAuthor {
+                    author_user_id: "alice".to_owned(),
+                    author_device_id: "dev-alice".to_owned(),
+                    author_key_fingerprint: "fp-alice".to_owned(),
+                    authority_kind: AttributionAuthorityKind::Authored,
+                }),
+            },
+            IncomingAttributionSpan::plain("30".to_owned(), 0, 1),
+        ],
+    };
+    let plan = reduce_verified_attribution_spans(&[], &[update]);
+    let rows = apply_reduction_plan_in_memory(&[], &plan);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].authority_kind, AttributionAuthorityKind::Relayed);
+    assert_eq!(rows[0].writer_user_id, "alice");
+    assert_eq!(rows[0].author_user_id, "bob");
+    assert_eq!(rows[0].receive_order, 1);
+
+    assert_eq!(rows[1].authority_kind, AttributionAuthorityKind::Authored);
+    assert_eq!(rows[1].writer_user_id, "alice");
+    assert_eq!(rows[1].author_user_id, "alice");
+    assert_eq!(rows[1].receive_order, 1);
+
+    assert_eq!(rows[2].authority_kind, AttributionAuthorityKind::Direct);
+    assert_eq!(rows[2].writer_user_id, "alice");
+    assert_eq!(rows[2].author_user_id, "");
+    assert_eq!(rows[2].receive_order, 1);
 }

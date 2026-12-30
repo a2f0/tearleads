@@ -19,7 +19,7 @@ use tearleads_engine::editing::{RestoreDocumentPayload, RestoreDocumentRow};
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::containers::commands_container_mutations::auto_enqueue_local_intents;
-use crate::documents::commands_documents::{auto_enqueue_document_sync, derive_record_peer_id};
+use crate::documents::commands_documents::auto_enqueue_document_sync;
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
@@ -310,14 +310,36 @@ pub(crate) fn restore_document_content_core<H: EngineHostCallbacks>(
             ),
         ));
     }
-    let author_user_id = author_user_id.or(user_id).unwrap_or("local");
+    let resolved_user_id = user_id.or_else(|| {
+        state
+            .sync
+            .as_ref()
+            .map(|rt| rt.engine.config().user_id.as_str())
+            .filter(|s| !s.is_empty())
+    });
+    let author_user_id = author_user_id.or(resolved_user_id).unwrap_or("local");
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
     let existing = get_document(&mut storage, DOCUMENTS_APP_KIND, local_id)
         .map_err(crate::cmd_errors::repo_err)?;
-    let peer_salt = existing.as_ref().and_then(|d| d.peer_salt.as_deref());
-    let peer_id = derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)?;
+    let claim_signer = crate::sync::sync_stored_device::resolve_active_peer_claim_signer(
+        &mut storage,
+        state,
+        resolved_user_id,
+    );
+    let writer = crate::sync::sync_stored_device::resolve_record_writer_for_signer(
+        &mut storage,
+        &mut rng,
+        &tearleads_engine::sync::RecordWriterScope {
+            app_kind: DOCUMENTS_APP_KIND,
+            local_id,
+            document_id_hint: existing.as_ref().and_then(|d| d.document_id.as_deref()),
+            runtime_seed,
+            user_id: resolved_user_id,
+            device_signing_public_key: claim_signer.as_ref().map(|s| s.public_key.as_slice()),
+        },
+    )?;
 
     let mut blobs = state
         .blob_encryption
@@ -333,7 +355,10 @@ pub(crate) fn restore_document_content_core<H: EngineHostCallbacks>(
             local_id,
             source,
             author_user_id,
-            peer_id,
+            peer_id: writer.peer_id,
+            peer_salt: writer.peer_salt.as_deref(),
+            new_row_salt: writer.new_row_salt.as_deref(),
+            claim_signer: claim_signer.as_ref(),
             now_iso: &now_iso,
         },
     )

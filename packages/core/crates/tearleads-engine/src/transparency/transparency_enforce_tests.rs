@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::ports::{SqlQuery, SqlValue};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::transparency_pins::{
     get_transparency_log_pin, list_transparency_log_pins,

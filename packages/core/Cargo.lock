@@ -2508,6 +2508,7 @@ name = "tearleads-sim"
 version = "0.1.0"
 dependencies = [
  "bolero",
+ "loro",
  "serde_json",
  "tearleads-client",
  "tearleads-core",

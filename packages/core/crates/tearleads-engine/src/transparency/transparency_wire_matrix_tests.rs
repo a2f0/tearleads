@@ -25,6 +25,8 @@ use crate::transparency::WireVerifyStep;
 struct AllRoutesFixture {
     manifest: Arc<TransparencyTrustManifest>,
     id_resp: Value,
+    dev_user_id: String,
+    dev_state: Value,
     dev_sh: String,
     org_sh: String,
     ctr_mh: String,
@@ -38,17 +40,54 @@ struct AllRoutesFixture {
     all_proof: Value,
 }
 
+fn make_signed_device_state(user_id: &str) -> (Value, String) {
+    let state = json!({
+        "suite": "tearleads.user-device-state.ml-dsa87-ml-kem1024.v1",
+        "userId": user_id,
+        "version": 1,
+        "prevStateHash": Value::Null,
+        "keyEpoch": 1,
+        "rootSigningKeyFingerprint": h("root-sign-fp"),
+        "rootRecoveryKeyFingerprint": h("root-rec-fp"),
+        "userEncryptionKeyFingerprint": h("uek-1"),
+        "devices": [{
+            "deviceId": "11111111-1111-4111-8111-111111111111",
+            "signingKeyFingerprint": h("dev-sign-fp"),
+            "encapsulationKeyFingerprint": h("dev-enc-fp"),
+            "addedAt": "2026-12-29T12:00:00.000Z",
+            "encryptedLabel": Value::Null,
+            "encryptedDescriptor": Value::Null,
+        }],
+        "keyEnvelopesHash": h("env-hash"),
+        "sealedUserKeyringHash": Value::Null,
+        "signedAt": "2026-12-29T12:00:00.000Z",
+        "signerKind": "root",
+        "signerDeviceId": Value::Null,
+        "signerKeyFingerprint": h("root-sign-fp"),
+        "signature": "AAAA",
+    });
+    let art = crate::sync::artifact_from_json(&state).unwrap();
+    let digest = tearleads_core::keying::read_artifact(Some(&art), "userDeviceState", |val| {
+        let (normalized, _) =
+            tearleads_core::keying::device::state::UserDeviceState::normalize_signed(val)?;
+        normalized.hash()
+    })
+    .unwrap()
+    .unwrap();
+    (state, crate::sync::hex_lower(&digest))
+}
+
 fn append_core_leaves(
     fx: &mut EngineLogFixture,
     pop_leaf: &TransparencyLeaf,
-    (dev_sh, org_sh, ctr_mh, doc_mh): (&str, &str, &str, &str),
+    (dev_uid, dev_sh, org_sh, ctr_mh, doc_mh): (&str, &str, &str, &str, &str),
     (dek_bh, del_ev_hash): (String, String),
 ) -> Vec<usize> {
     vec![
         fx.append(pop_leaf),
         fx.append(&TransparencyLeaf::UserDeviceStateHead(
             UserDeviceStateHeadLeaf {
-                user_id: "alice".to_owned(),
+                user_id: dev_uid.to_owned(),
                 device_state_version: 1,
                 prev_hash: None,
                 state_hash: dev_sh.to_owned(),
@@ -152,7 +191,9 @@ fn build_all_routes_fixture() -> AllRoutesFixture {
     let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x51; 32], "wit-1", [0x52; 32]);
     let manifest = Arc::new(make_manifest(&fx, None));
     let (id_resp, pop_leaf) = build_user_identity_payload("alice", [0x53; 32]);
-    let (dev_sh, org_sh) = (h("dev-sh-1"), h("org-sh-1"));
+    let dev_user_id = "22222222-2222-4222-8222-222222222222".to_owned();
+    let (dev_state, dev_sh) = make_signed_device_state(&dev_user_id);
+    let org_sh = h("org-sh-1");
     let (ctr_mh, doc_mh, slot_mh) = (h("ctr-mh-1"), h("doc-mh-1"), h("slot-mh-1"));
     let (dek_sb, dek_bh) = make_signed_dek_bundle("doc-1", "org-1", 1, &doc_mh, &h("comm-1"));
     let (del_ev, del_ev_hash) = make_signed_access_event(
@@ -169,7 +210,7 @@ fn build_all_routes_fixture() -> AllRoutesFixture {
     let mut idxs = append_core_leaves(
         &mut fx,
         &pop_leaf,
-        (&dev_sh, &org_sh, &ctr_mh, &doc_mh),
+        (&dev_user_id, &dev_sh, &org_sh, &ctr_mh, &doc_mh),
         (dek_bh, del_ev_hash),
     );
     idxs.extend(append_attachment_leaves(
@@ -182,6 +223,8 @@ fn build_all_routes_fixture() -> AllRoutesFixture {
     AllRoutesFixture {
         manifest,
         id_resp,
+        dev_user_id,
+        dev_state,
         dev_sh,
         org_sh,
         ctr_mh,
@@ -216,10 +259,7 @@ fn server_shaped_extractors_cover_auth_and_policy_routes() {
         "principalType": "organization", "principalId": "org-1",
         "version": 1, "stateHash": f.org_sh, "keyEpoch": 1, "keyFingerprint": h("pk-fp"),
     });
-    let dev_state = json!({
-        "userId": "alice", "version": 1, "prevStateHash": Value::Null,
-        "stateHash": f.dev_sh, "keyEpoch": 1, "userEncryptionKeyFingerprint": h("uek-1"),
-    });
+    let dev_path = format!("/auth/device-states/{}", f.dev_user_id);
     assert_all_complete(
         &f.manifest,
         vec![
@@ -231,22 +271,36 @@ fn server_shaped_extractors_cover_auth_and_policy_routes() {
             ),
             (
                 HttpMethod::Get,
-                "/auth/device-states/alice",
+                &dev_path,
                 None,
-                json!({ "links": [{ "state": dev_state }], "transparencyProof": f.all_proof }),
+                json!({
+                    "head": { "userId": f.dev_user_id, "version": 1, "stateHash": f.dev_sh },
+                    "links": [{ "state": f.dev_state }],
+                    "transparencyProof": f.all_proof,
+                }),
+            ),
+            (
+                HttpMethod::Get,
+                &dev_path,
+                None,
+                json!({
+                    "head": { "userId": f.dev_user_id, "version": 1, "stateHash": f.dev_sh },
+                    "links": [],
+                    "transparencyProof": f.all_proof,
+                }),
             ),
             (
                 HttpMethod::Put,
                 "/auth/device-state",
-                Some(json!({ "link": { "state": dev_state } })),
-                json!({ "head": { "userId": "alice", "stateHash": f.dev_sh }, "transparencyProof": f.all_proof }),
+                Some(json!({ "link": { "state": f.dev_state } })),
+                json!({ "head": { "userId": f.dev_user_id, "stateHash": f.dev_sh }, "transparencyProof": f.all_proof }),
             ),
             (
                 HttpMethod::Get,
                 "/auth/device-state/keys",
                 None,
                 json!({
-                    "head": { "userId": "alice", "version": 1, "stateHash": f.dev_sh },
+                    "head": { "userId": f.dev_user_id, "version": 1, "stateHash": f.dev_sh },
                     "sealedUserKeyring": { "keyEpoch": 1, "userEncryptionKeyFingerprint": h("uek-1") },
                     "transparencyProof": f.all_proof,
                 }),

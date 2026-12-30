@@ -6,9 +6,9 @@ use tearleads_core::transparency::{
 };
 
 use super::extract::{
-    CompactLeafObligation, ExtractedObligation, opt_str, push_device_state_leaf_from_state,
-    push_policy_evidence_leaves, push_principal_policy_leaf, push_root_identity_pop_leaf, req_str,
-    req_u64, resolve_prev_hash, shape_refusal,
+    CompactLeafObligation, ExtractedObligation, compute_user_device_state_hash_from_value, opt_str,
+    push_device_state_leaf_from_state, push_policy_evidence_leaves, push_principal_policy_leaf,
+    push_root_identity_pop_leaf, req_str, req_u64, resolve_prev_hash, shape_refusal,
 };
 use super::extract_containers::{collect_req_prev_manifest_hashes, push_container_manifest_head};
 use super::route::{TransparencyRouteKind, path_segment};
@@ -26,6 +26,7 @@ fn push_full_principal_state_or_lineage(
     } else {
         state
             .get("externalAuthority")
+            .filter(|ext| opt_str(ext, "principalType") == Some("organization"))
             .and_then(|ext| opt_str(ext, "principalId"))
     };
     if let Some(org_id) = org_id {
@@ -114,12 +115,28 @@ fn extract_auth_route(
             push_root_identity_pop_leaf(out, pop)?;
         }
         TransparencyRouteKind::AuthDeviceStateChain => {
+            let mut covered_hashes = std::collections::BTreeSet::new();
             if let Some(links) = resp_body.get("links").and_then(Value::as_array) {
                 for link in links {
-                    if let Some(state) = link.get("state") {
-                        let state_hash = req_str(state, "stateHash")?;
-                        push_device_state_leaf_from_state(out, state, state_hash)?;
-                    }
+                    let state = link
+                        .get("state")
+                        .ok_or_else(|| shape_refusal("device-states link missing state"))?;
+                    let state_hash = compute_user_device_state_hash_from_value(state)?;
+                    push_device_state_leaf_from_state(out, state, &state_hash)?;
+                    let _ = covered_hashes.insert(state_hash);
+                }
+            }
+            if let Some(head) = resp_body.get("head").filter(|v| v.is_object()) {
+                let state_hash = req_str(head, "stateHash")?;
+                if !covered_hashes.contains(state_hash) {
+                    out.push_compact(CompactLeafObligation {
+                        leaf_kind: TransparencyLeafKind::UserDeviceStateHead,
+                        object_kind: None,
+                        object_id: opt_str(head, "userId").map(str::to_owned),
+                        organization_id: None,
+                        lineage_hash: state_hash.to_owned(),
+                    });
+                    out.required_scopes.push(TransparencyLogScope::Global);
                 }
             }
         }

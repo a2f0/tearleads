@@ -242,26 +242,38 @@ where
     let bearer_token = client.session().map(|s| s.token.clone());
     let mut incoming: Option<Result<HttpResponse, PortError>> = None;
     loop {
+        let step_now_iso = if incoming.is_some() {
+            client.answered_now_iso(now_iso)
+        } else {
+            std::borrow::Cow::Borrowed(now_iso)
+        };
         let env = StepHttpEnv {
             api_origin: &api_origin,
             bearer_token: bearer_token.as_deref(),
             now_ms: client.answered_at_ms(),
-            now_iso,
+            now_iso: step_now_iso.as_ref(),
         };
         let next = {
             let mut blob_ref = blob_store.as_deref_mut().map(BlobStoreRef);
-            let mut deps = StepRuntimeDeps::<BlockingPorts<S, C, R>> {
-                exec,
-                storage,
-                blob_store: blob_ref.as_mut().map(|b| b as &mut dyn BlobStorePort),
-                crypto,
-                rng,
-                held_citations,
-                editing_sessions: None,
-                env,
+            let prev_tape = exec.swap_transparency_tape(client.http_mut().take_transparency_tape());
+            let step_res = {
+                let mut deps = StepRuntimeDeps::<BlockingPorts<S, C, R>> {
+                    exec,
+                    storage,
+                    blob_store: blob_ref.as_mut().map(|b| b as &mut dyn BlobStorePort),
+                    crypto,
+                    rng,
+                    held_citations,
+                    editing_sessions: None,
+                    env,
+                };
+                let mut tape_ref = HttpTapeRef(client.http_mut());
+                step(&mut deps, incoming.take(), &mut tape_ref)
             };
-            let mut tape_ref = HttpTapeRef(client.http_mut());
-            step(&mut deps, incoming.take(), &mut tape_ref)?
+            if let Some(updated_tape) = exec.swap_transparency_tape(prev_tape) {
+                client.http_mut().restore_transparency_tape(updated_tape);
+            }
+            step_res?
         };
         match next {
             Some(request) => {

@@ -257,7 +257,9 @@ fn verify_history_backfill_preserves_queued_local_uncommitted_spans() -> Result<
         &doc_id,
     )?;
     assert!(persisted.iter().any(|s| {
-        s.writer_user_id == alice_uid && s.authority_kind == AttributionAuthorityKind::Direct
+        s.writer_user_id == alice_uid
+            && s.author_user_id == alice_uid
+            && s.authority_kind == AttributionAuthorityKind::Authored
     }));
     assert!(persisted.iter().any(|s| {
         s.writer_user_id == bob_uid

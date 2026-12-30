@@ -85,7 +85,14 @@ fn replace_stored_history<P: StepPorts>(
     let old_peer = deps
         .exec
         .peer_id_for_document(deps.storage, app_kind, local_id)?;
-    let (new_salt, new_peer) = sample_fresh_peer_salt_for_step(deps, signed, old_peer, local_id)?;
+    let (new_salt, new_peer) = sample_fresh_peer_salt_for_step(
+        deps,
+        signed,
+        old_peer,
+        app_kind,
+        local_id,
+        Some(document_id),
+    )?;
     let revision = get_history_checkpoint(deps.storage, app_kind, local_id)?.map(|c| c.revision);
     let queued = list_queued_history_updates(deps.storage, app_kind, local_id)?;
     let mut replaced = list_history_tail_updates(deps.storage, app_kind, local_id)?;
@@ -103,6 +110,13 @@ fn replace_stored_history<P: StepPorts>(
             .map_err(EngineCrdtError::from)?;
         write_again(signed)?;
         if signed.oplog_vv() != signed_ops {
+            crate::sync::documents::peer_claim::ensure_step_peer_claim(
+                deps,
+                signed,
+                new_peer,
+                document_id,
+                Some(&new_salt),
+            )?;
             unsent = Zeroizing::new(export_updates_since(signed, Some(&signed_vv))?);
         }
         replaced.extend(queued);
@@ -215,7 +229,20 @@ impl DocumentSyncStepMachine {
         if read.is_incomplete() || !self.holds_signed_name() {
             return Err(damage);
         }
-        let incoming_attr = build_verified_incoming_updates_from_credited(&read.credited)?;
+        let org_id = self
+            .doc_projection
+            .as_ref()
+            .and_then(crate::sync::runner::executor::projection_org_id);
+        let signers = read.held.effective_signers_for_org(deps.exec, org_id);
+        let verified_claims =
+            crate::sync::documents::peer_claim::resolve_verified_peer_claims_for_credited(
+                &read.signed,
+                &self.document_id,
+                &read.credited,
+                &signers,
+            );
+        let incoming_attr =
+            build_verified_incoming_updates_from_credited(&read.credited, Some(&verified_claims))?;
         if !replace_stored_history(deps, name, &read.signed, &incoming_attr, &write_shown)? {
             return Err(damage);
         }
