@@ -1,7 +1,3 @@
-import {
-  transparencyLogEntries,
-  transparencyLogs,
-} from "@tearleads/api-shared/schema";
 import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
 import type {
   AccessManifestBundleWireResponse,
@@ -9,10 +5,15 @@ import type {
   ProjectionPolicyEvidenceWireResponse,
   TransparencyProofEnvelope,
 } from "@tearleads/validators/response";
-import { and, eq, inArray, lt } from "drizzle-orm";
+import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import { projectionPolicyReferences } from "../../workflows/principals/projectionPolicyReferences";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
+import {
+  resolveCommittedTransparencyLeafHashes,
+  resolveTransparencySigningKey,
+} from "../../workflows/transparency/proofEnvelope";
+import { TransparencyLogError } from "../../workflows/transparency/readLog";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   type DocumentContentKeyEpochRef,
@@ -139,12 +140,6 @@ async function resolveCommittedLeafSets(
   };
   const activeLogId = resolveRuntimeActiveTransparencyLogId(runtime);
   if (activeLogId === null) return empty;
-  const [log] = await runtime.db
-    .select({ signedTreeSize: transparencyLogs.signedTreeSize })
-    .from(transparencyLogs)
-    .where(eq(transparencyLogs.logId, activeLogId))
-    .limit(1);
-  if (!log || log.signedTreeSize <= 0) return empty;
 
   const [purgeLeaves, dekLeaves, policyLeaves, manifestLeaves] =
     await Promise.all([
@@ -179,23 +174,31 @@ async function resolveCommittedLeafSets(
   ]);
   if (prepared.length === 0) return empty;
 
-  const committedRows = await runtime.db
-    .select({ leafHash: transparencyLogEntries.leafHash })
-    .from(transparencyLogEntries)
-    .where(
-      and(
-        eq(transparencyLogEntries.logId, activeLogId),
-        lt(transparencyLogEntries.leafIndex, log.signedTreeSize),
-        inArray(
-          transparencyLogEntries.leafHash,
-          uniqueOrderedStrings(prepared.map((entry) => entry.leafHash)),
+  let committedHashes: ReadonlySet<string>;
+  try {
+    committedHashes = await resolveCommittedTransparencyLeafHashes({
+      db: runtime.db,
+      logId: activeLogId,
+      reportFailure:
+        runtime.reportTransparencyFailure ?? reportBackgroundFailure,
+      requiredLeafHashes: prepared.map((entry) => entry.leafHash),
+      signingKey: () =>
+        resolveTransparencySigningKey(
+          activeLogId,
+          runtime.transparencySigningKeys,
         ),
-      ),
-    );
-  return partitionProvableLeafSets(
-    prepared,
-    new Set(committedRows.map((row) => row.leafHash)),
-  );
+    });
+  } catch (error) {
+    if (error instanceof TransparencyLogError) {
+      throw new TransparencyProofServiceError(
+        error.message,
+        error.status === 404 ? 503 : error.status,
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+  return partitionProvableLeafSets(prepared, committedHashes);
 }
 
 function isOrganizationEvidenceProvable(
