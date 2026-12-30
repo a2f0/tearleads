@@ -267,38 +267,6 @@ const DORMANT_CONTAINER_METADATA: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
-/// Durable request for a post-access-restoration crawl and sweep. Attempt state
-/// enforces exponential backoff and a bounded retry budget across restarts.
-///
-/// Columns:
-/// - `organization_id`: Organization to sweep: one that still has `dormantContainerMetadata`
-///   rows when the request is made.
-/// - `requester_user_id`: Signed-in user who requested the sweep; each user runs their own.
-/// - `generation`: Request counter: 1 at first, raised by each new request, which also
-///   resets the attempts. Claims and completion match it, so a stale run
-///   cannot settle a newer request.
-/// - `attempt_count`: Attempts claimed for this generation. Retries back off exponentially
-///   from one minute up to 15 minutes; at 5 the request is retired and the
-///   metadata stays dormant.
-/// - `last_attempted_at`: ISO-8601 time of the latest claimed attempt; null before the first.
-/// - `requested_at`: ISO-8601 time of the latest request.
-const DORMANT_METADATA_SWEEP_REQUESTS: TableDefinition = TableDefinition {
-    name: "dormant_metadata_sweep_requests",
-    kind: TableKind::Table,
-    category: TableCategory::ClientSdk,
-    create_sql: r#"CREATE TABLE IF NOT EXISTS "dormant_metadata_sweep_requests" (
-  "organization_id" TEXT NOT NULL,
-  "requester_user_id" TEXT NOT NULL,
-  "generation" INTEGER NOT NULL DEFAULT 1,
-  "attempt_count" INTEGER NOT NULL DEFAULT 0,
-  "last_attempted_at" TEXT,
-  "requested_at" TEXT NOT NULL,
-  PRIMARY KEY ("organization_id", "requester_user_id")
-)"#,
-    indexes: &[],
-    required_columns: &[],
-};
-
 /// Organizations a held folder was re-homed away from by its own owner's signed
 /// create, or by the recovery of a purged organization. That recovery also records the
 /// organization under its own id, which covers the folders this device did not hold. A
@@ -405,7 +373,6 @@ pub(super) const TABLES: &[TableDefinition] = &[
     REFUTED_CONTAINER_ROLES,
     CONTAINERS,
     DORMANT_CONTAINER_METADATA,
-    DORMANT_METADATA_SWEEP_REQUESTS,
     PERSONAL_ROOT_PROOFS,
     SUPERSEDED_CONTAINER_BINDINGS,
     VERIFIED_SESSION_ROOTS,
