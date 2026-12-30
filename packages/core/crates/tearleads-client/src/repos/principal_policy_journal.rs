@@ -3,6 +3,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
+use super::row_reader::RowReader;
 use super::typed_places::encode_json_string_array;
 use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
 
@@ -134,14 +135,15 @@ pub fn get_principal_mutation_journal<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
-    let table = "principal_mutation_journal";
-    Ok(Some(PrincipalMutationJournalRow {
-        scope_id: req_text(row, table, "scope_id")?,
-        organization_id: req_text(row, table, "organization_id")?,
-        identity_bundle_format: req_i64(row, table, "identity_bundle_format")?,
-        serialized_request: req_text(row, table, "serialized_request")?,
-        signature: req_text(row, table, "signature")?,
-    }))
+    let mut r = RowReader::new(row, "principal_mutation_journal");
+    let rec = PrincipalMutationJournalRow {
+        scope_id: r.req_text("scope_id"),
+        organization_id: r.req_text("organization_id"),
+        identity_bundle_format: r.req_i64("identity_bundle_format"),
+        serialized_request: r.req_text("serialized_request"),
+        signature: r.req_text("signature"),
+    };
+    r.finish(rec).map(Some)
 }
 
 /// Atomically claims `principal_mutation_journal` for `row.scope_id`. Refuses

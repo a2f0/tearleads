@@ -51,7 +51,7 @@ impl GroupKeyRefusalRecord {
 }
 
 pub(super) fn sort_refusals(refusals: &mut [GroupKeyRefusalRecord]) {
-    refusals.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    tearleads_core::canonical::sort_stable_by(refusals, |a, b| a.sort_key().cmp(&b.sort_key()));
 }
 
 /// Outcome of one shared-organization rotation workflow run.

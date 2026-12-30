@@ -17,6 +17,7 @@ use super::extract_containers::push_batch_bundles_and_policies;
 use super::route::path_segment;
 use crate::sync::SyncError;
 
+#[inline(never)]
 pub(super) fn extract_document_writer_projections(
     out: &mut ExtractedObligation,
     resp_body: &Value,
@@ -37,6 +38,7 @@ pub(super) fn extract_document_writer_projections(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_document_create_link(
     out: &mut ExtractedObligation,
     path_and_query: &str,
@@ -105,6 +107,7 @@ fn push_dek_bundle_array(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_document_sync(
     out: &mut ExtractedObligation,
     req_body: Option<&Value>,
@@ -125,6 +128,7 @@ pub(super) fn extract_document_sync(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_document_pulls(
     out: &mut ExtractedObligation,
     resp_body: &Value,
@@ -186,6 +190,7 @@ pub(super) fn extract_document_dek_log(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_document_purge(
     out: &mut ExtractedObligation,
     resp_body: &Value,
@@ -243,6 +248,7 @@ pub(super) fn extract_document_purge(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_attachment_bind(
     out: &mut ExtractedObligation,
     req_body: Option<&Value>,
@@ -281,6 +287,7 @@ pub(super) fn extract_attachment_bind(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_attachment_detach(
     out: &mut ExtractedObligation,
     req_body: Option<&Value>,
@@ -317,6 +324,7 @@ pub(super) fn extract_attachment_detach(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_attachment_list(
     out: &mut ExtractedObligation,
     doc_id: &str,

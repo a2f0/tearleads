@@ -174,9 +174,25 @@ pub(crate) fn exec_sql<S: StoragePort + ?Sized>(
     })?)
 }
 
+struct RepoStorageDyn<'a, S: StoragePort + ?Sized>(&'a mut S);
+
+impl<S: StoragePort + ?Sized> StoragePort for RepoStorageDyn<'_, S> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        self.0.exec(query)
+    }
+
+    fn exec_many(&mut self, sql: &str, batch: &[Vec<SqlValue>]) -> Result<u64, PortError> {
+        self.0.exec_many(sql, batch)
+    }
+
+    fn exec_batch(&mut self, queries: &[SqlQuery]) -> Result<Vec<SqlQueryResult>, PortError> {
+        self.0.exec_batch(queries)
+    }
+}
+
 #[inline(never)]
-fn rollback_and_release_repo_savepoint<S: StoragePort + ?Sized>(
-    storage: &mut S,
+fn rollback_and_release_repo_savepoint(
+    storage: &mut dyn StoragePort,
     savepoint_name: &str,
 ) -> Result<(), PortError> {
     let rb = storage.exec(&SqlQuery {
@@ -191,8 +207,8 @@ fn rollback_and_release_repo_savepoint<S: StoragePort + ?Sized>(
 }
 
 #[inline(never)]
-fn begin_repo_savepoint<S: StoragePort + ?Sized>(
-    storage: &mut S,
+fn begin_repo_savepoint(
+    storage: &mut dyn StoragePort,
     savepoint_name: &str,
 ) -> Result<(), RepoError> {
     if savepoint_name.is_empty()
@@ -213,8 +229,8 @@ fn is_savepoint_aborted_by_sqlite(err: &PortError) -> bool {
 }
 
 #[inline(never)]
-fn release_repo_savepoint<S: StoragePort + ?Sized>(
-    storage: &mut S,
+fn release_repo_savepoint(
+    storage: &mut dyn StoragePort,
     savepoint_name: &str,
 ) -> Result<(), RepoError> {
     if let Err(release_err) = exec_sql(
@@ -237,8 +253,8 @@ fn release_repo_savepoint<S: StoragePort + ?Sized>(
 }
 
 #[inline(never)]
-fn abort_repo_savepoint<S: StoragePort + ?Sized>(
-    storage: &mut S,
+fn abort_repo_savepoint(
+    storage: &mut dyn StoragePort,
     savepoint_name: &str,
     err: RepoError,
 ) -> RepoError {
@@ -273,13 +289,17 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, RepoError>,
 {
-    begin_repo_savepoint(storage, savepoint_name)?;
+    begin_repo_savepoint(&mut RepoStorageDyn(storage), savepoint_name)?;
     match operation(storage) {
         Ok(val) => {
-            release_repo_savepoint(storage, savepoint_name)?;
+            release_repo_savepoint(&mut RepoStorageDyn(storage), savepoint_name)?;
             Ok(val)
         }
-        Err(err) => Err(abort_repo_savepoint(storage, savepoint_name, err)),
+        Err(err) => Err(abort_repo_savepoint(
+            &mut RepoStorageDyn(storage),
+            savepoint_name,
+            err,
+        )),
     }
 }
 

@@ -6,8 +6,6 @@
 //! up to [`MAX_PARALLEL_GROUP_READS`] (`4`) concurrent requests, bounded by the
 //! caller's available foreground HTTP slot budget.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, StoragePort};
 use tearleads_core::transparency::TransparencyTrustManifest;
@@ -66,7 +64,7 @@ pub(super) struct InFlightGroupRead {
 
 pub(super) struct ParallelGroupReads {
     pub(super) reads: GroupReads,
-    in_flight: BTreeMap<ParallelReadSlotId, InFlightGroupRead>,
+    in_flight: Vec<(ParallelReadSlotId, InFlightGroupRead)>,
     admins_in_flight: Option<ParallelReadSlotId>,
 }
 
@@ -74,7 +72,7 @@ impl ParallelGroupReads {
     const fn new(reads: GroupReads) -> Self {
         Self {
             reads,
-            in_flight: BTreeMap::new(),
+            in_flight: Vec::new(),
             admins_in_flight: None,
         }
     }
@@ -104,8 +102,9 @@ impl PolicyHistoryPageReadStep {
         match &self.phase {
             Phase::ParallelGroups(parallel) => parallel
                 .in_flight
-                .get(&slot_id)
-                .map(|entry| entry.step.request_headers())
+                .iter()
+                .find(|(id, _)| *id == slot_id)
+                .map(|(_, entry)| entry.step.request_headers())
                 .unwrap_or_default(),
             _ => self.request_headers(),
         }
@@ -307,7 +306,7 @@ impl PolicyHistoryPageReadStep {
                 max_new_slots,
             );
         };
-        let Some(mut flight) = parallel.in_flight.remove(&slot_id) else {
+        let Some(pos) = parallel.in_flight.iter().position(|(id, _)| *id == slot_id) else {
             self.phase = Phase::ParallelGroups(parallel);
             return Ok(PolicyHistoryParallelProgress::Waiting {
                 dispatch: Vec::new(),
@@ -315,6 +314,7 @@ impl PolicyHistoryPageReadStep {
                 reset_siblings: false,
             });
         };
+        let (_, mut flight) = parallel.in_flight.swap_remove(pos);
         let was_admins = parallel.admins_in_flight == Some(slot_id);
         if was_admins {
             parallel.admins_in_flight = None;
@@ -353,7 +353,7 @@ impl PolicyHistoryPageReadStep {
             Ok(VerifiedReadProgress::Get(path)) => {
                 let next_slot = self.alloc_parallel_slot();
                 flight.route = GroupRoute::of(&path);
-                let _ = parallel.in_flight.insert(next_slot, flight);
+                parallel.in_flight.push((next_slot, flight));
                 if was_admins {
                     parallel.admins_in_flight = Some(next_slot);
                 }
@@ -442,14 +442,14 @@ impl PolicyHistoryPageReadStep {
                 Ok(VerifiedReadProgress::Get(path)) => {
                     let slot_id = self.alloc_parallel_slot();
                     let route = GroupRoute::of(&path);
-                    let _ = parallel.in_flight.insert(
+                    parallel.in_flight.push((
                         slot_id,
                         InFlightGroupRead {
                             read: next,
                             step,
                             route,
                         },
-                    );
+                    ));
                     if is_admins {
                         parallel.admins_in_flight = Some(slot_id);
                     }

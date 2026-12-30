@@ -7,6 +7,7 @@ use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::document_attribution::TransparencyProofCoords;
 use tearleads_client::repos::transparency_pins::{ExpectedTransparencyPin, TransparencyLogPin};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingRefusal;
 use tearleads_core::transparency::{
     ExpectedLogPinAnchor, KnownLogCheckpoint, TransparencyFreshnessStatus, TransparencyLeaf,
@@ -49,7 +50,7 @@ pub struct CapturedLogPin {
 /// construct divergent CAS/anchor pairs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CapturedTransparencyPins {
-    logs: BTreeMap<String, CapturedLogPin>,
+    logs: StringMap<CapturedLogPin>,
     known_checkpoints: Vec<KnownLogCheckpoint>,
 }
 
@@ -367,17 +368,21 @@ impl CompactLeafObligation {
 
 const MAX_COORD_CACHE_ENTRIES: usize = 512;
 
+fn coord_cache_key(document_id: &str, content_key_epoch: u32) -> String {
+    format!("{}:{document_id}:{content_key_epoch}", document_id.len())
+}
+
 /// Bounded in-memory cache mapping verified `(document_id, content_key_epoch)`
 /// pairs to committed transparency log inclusion coordinates for
 /// `document_verified_attribution`.
 #[derive(Debug, Default, Clone)]
 pub struct VerifiedTransparencyCoordsCache {
-    by_doc_epoch: BTreeMap<(String, u32), TransparencyProofCoords>,
-    insertion_order: VecDeque<(String, u32)>,
+    by_doc_epoch: StringMap<TransparencyProofCoords>,
+    insertion_order: VecDeque<String>,
 }
 
 impl VerifiedTransparencyCoordsCache {
-    fn insert_coord(&mut self, key: (String, u32), coords: TransparencyProofCoords) {
+    fn insert_coord(&mut self, key: String, coords: TransparencyProofCoords) {
         if !self.by_doc_epoch.contains_key(&key) {
             while self.by_doc_epoch.len() >= MAX_COORD_CACHE_ENTRIES {
                 let Some(oldest) = self.insertion_order.pop_front() else {
@@ -412,7 +417,7 @@ impl VerifiedTransparencyCoordsCache {
                 })
                 .or_else(|| overflow_coords.get(leaf_hash).cloned());
             if let Some(coords) = coords {
-                self.insert_coord((doc_id.clone(), *epoch), coords);
+                self.insert_coord(coord_cache_key(doc_id, *epoch), coords);
             }
         }
     }
@@ -425,7 +430,7 @@ impl VerifiedTransparencyCoordsCache {
         content_key_epoch: u32,
     ) -> TransparencyProofCoords {
         self.by_doc_epoch
-            .get(&(document_id.to_owned(), content_key_epoch))
+            .get(&coord_cache_key(document_id, content_key_epoch))
             .cloned()
             .unwrap_or_default()
     }

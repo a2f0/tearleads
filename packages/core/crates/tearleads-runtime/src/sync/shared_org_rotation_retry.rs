@@ -3,7 +3,7 @@
 //! latest refused groups per organization for the `system-monitor` `ViewModel`
 //! slice.
 
-use std::collections::{BTreeMap, BTreeSet};
+use tearleads_core::canonical::{StringMap, StringSet};
 
 #[path = "shared_org_rotation_drive.rs"]
 mod drive;
@@ -39,14 +39,14 @@ pub(crate) struct SharedOrgRotationRetry {
     owner_user_id: Option<String>,
     connected: bool,
     phase: SharedRotationPhase,
-    orgs: BTreeMap<String, OrgRotationSlot>,
+    orgs: StringMap<OrgRotationSlot>,
     /// Per-org `CheckWanted` timestamps received before `MembershipsUpdated`
     /// populates `orgs` (e.g. initial read-model sync beating memberships).
-    pending_wanted: BTreeMap<String, u64>,
+    pending_wanted: StringMap<u64>,
     timing: SharedKeyRotationTimingMs,
 }
 
-fn has_any_refusals(orgs: &BTreeMap<String, OrgRotationSlot>) -> bool {
+fn has_any_refusals(orgs: &StringMap<OrgRotationSlot>) -> bool {
     orgs.values().any(|slot| !slot.refusals.is_empty())
 }
 
@@ -182,11 +182,11 @@ fn apply_memberships_updated(
     if state.owner_user_id.as_deref() != Some(user_id.as_str()) {
         fx = reset_for_owner(&mut state, Some(user_id));
     }
-    let active: BTreeSet<String> = active_org_ids.into_iter().collect();
+    let active: StringSet = active_org_ids.into_iter().collect();
     let removed: Vec<String> = state
         .orgs
         .keys()
-        .filter(|org_id| !active.contains(*org_id))
+        .filter(|org_id| !active.contains(org_id))
         .cloned()
         .collect();
     for org_id in removed {
@@ -214,11 +214,16 @@ fn apply_memberships_updated(
     };
     for org_id in active {
         let wanted_at = pending_wanted.get(&org_id).copied();
-        let slot = state.orgs.entry(org_id).or_insert_with(|| OrgRotationSlot {
-            schedule: initial_schedule,
-            ..OrgRotationSlot::default()
-        });
-        if let Some(at_ms) = wanted_at {
+        if !state.orgs.contains_key(&org_id) {
+            let _ = state.orgs.insert(
+                org_id.clone(),
+                OrgRotationSlot {
+                    schedule: initial_schedule,
+                    ..OrgRotationSlot::default()
+                },
+            );
+        }
+        if let (Some(at_ms), Some(slot)) = (wanted_at, state.orgs.get_mut(&org_id)) {
             slot.schedule.mark_wanted(at_ms);
         }
     }
@@ -280,7 +285,7 @@ pub(crate) fn transition_shared_org_rotation(
             if !state.connected {
                 state.connected = true;
                 let at_ms = now_ms.saturating_add(state.timing.after_connect);
-                for slot in state.orgs.values_mut() {
+                for slot in state.orgs.values_mut_unordered() {
                     slot.schedule.mark_wanted(at_ms);
                 }
             }
@@ -304,15 +309,15 @@ pub(crate) fn transition_shared_org_rotation(
                     if let Some(slot) = state.orgs.get_mut(&org_id) {
                         slot.schedule.mark_wanted(now_ms);
                     } else if state.orgs.is_empty() {
-                        state
-                            .pending_wanted
-                            .entry(org_id)
-                            .and_modify(|at| *at = (*at).min(now_ms))
-                            .or_insert(now_ms);
+                        if let Some(at) = state.pending_wanted.get_mut(&org_id) {
+                            *at = (*at).min(now_ms);
+                        } else {
+                            let _ = state.pending_wanted.insert(org_id, now_ms);
+                        }
                     }
                 }
                 None => {
-                    for slot in state.orgs.values_mut() {
+                    for slot in state.orgs.values_mut_unordered() {
                         slot.schedule.mark_wanted(now_ms);
                     }
                 }

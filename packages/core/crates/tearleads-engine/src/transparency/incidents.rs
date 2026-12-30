@@ -216,8 +216,9 @@ fn build_violation_evidence(
     evidence
 }
 
-pub(super) fn record_security_violation<S: StoragePort + ?Sized>(
-    storage: &mut S,
+#[inline(never)]
+pub(super) fn record_security_violation(
+    storage: &mut dyn StoragePort,
     ctx: &TransparencyEnforcementContext<'_>,
     log_id: &str,
     refusal: KeyingRefusal,

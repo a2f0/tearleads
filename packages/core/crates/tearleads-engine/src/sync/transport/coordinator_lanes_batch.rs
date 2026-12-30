@@ -236,7 +236,7 @@ impl SyncLaneScheduler {
                 candidates.push((lane, is_meta, local_id, doc_id));
             }
         }
-        candidates.sort_by(|(left, ..), (right, ..)| {
+        tearleads_core::canonical::sort_stable_by(&mut candidates, |(left, ..), (right, ..)| {
             compare_lane_order(
                 LaneOrderKey {
                     phase: left.kind.phase(),

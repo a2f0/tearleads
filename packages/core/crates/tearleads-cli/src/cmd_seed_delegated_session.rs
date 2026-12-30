@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use tearleads_core::canonical::StringMap;
+
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_client::repos::org_read_model::{
@@ -47,7 +49,7 @@ struct CoAdminOrgState {
     organization_policy: CurrentPrincipalPolicySnapshot,
     admin_group_policy: CurrentPrincipalPolicySnapshot,
     member_group_policy: CurrentPrincipalPolicySnapshot,
-    existing_custom_groups: BTreeMap<String, CurrentPrincipalPolicySnapshot>,
+    existing_custom_groups: StringMap<CurrentPrincipalPolicySnapshot>,
     directory_users: Vec<OrgDirectoryUserRow>,
     group_members: Vec<OrgGroupMemberRow>,
     existing_grants: Vec<OrgContainerGrantRow>,
@@ -232,7 +234,7 @@ fn unwrap_co_admin_target_containers<H: HttpPort + ?Sized, K: ClockPort + ?Sized
     crypto: PureRustBulkCrypto,
     scope: &DelegatedGrantsScope<'_>,
     admin_user_id: &str,
-    existing_custom_groups: &BTreeMap<String, CurrentPrincipalPolicySnapshot>,
+    existing_custom_groups: &StringMap<CurrentPrincipalPolicySnapshot>,
     tasks: &[PendingDelegatedGrant],
     now_iso: &str,
 ) -> Result<BTreeMap<String, Value>, CliError> {

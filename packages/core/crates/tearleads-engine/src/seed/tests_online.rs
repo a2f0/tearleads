@@ -98,7 +98,8 @@ pub(super) fn make_roster_ctx<'a>(
         owner_enc_target,
     );
     org_policy.payload_ciphertext = org_desc_ct;
-    let existing_custom = BTreeMap::from([("Family".to_owned(), family_snap)]);
+    let existing_custom =
+        tearleads_core::canonical::StringMap::from([("Family".to_owned(), family_snap)]);
     RosterProvisioningContext {
         organization_id: "org-1",
         identity_trust_domain: "tearleads.test",
@@ -131,7 +132,7 @@ pub(super) fn make_roster_ctx<'a>(
         existing_custom_groups: existing_custom,
         directory_users: Vec::new(),
         group_members: Vec::new(),
-        known_member_targets: BTreeMap::new(),
+        known_member_targets: tearleads_core::canonical::StringMap::new(),
         roster_profile_container_id: "ctr-roster",
         group_metadata_key: Some(group_metadata_key),
         signed_at: "2026-04-01T00:00:00.000Z",

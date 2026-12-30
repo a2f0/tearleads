@@ -11,6 +11,7 @@ use super::leaf::MAX_TRANSPARENCY_SAFE_INT;
 use super::manifest::{GenesisSnapshotAnchor, TrustedTransparencyLog};
 use super::witness::VerifiedWitnessQuorum;
 use super::{Digest, MAX_INCLUSION_PATH_LEN, Refusal, RefusalCode};
+use crate::canonical::StringMap;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
 
 /// Compact `(treeSize, logRoot, mapRoot)` anchor for a pinned checkpoint or
@@ -414,14 +415,14 @@ pub(super) fn parse_expected_anchors(
 
 pub(super) fn index_inclusions(
     inclusions: &[TransparencyInclusionProofEntry],
-) -> KeyingResult<BTreeMap<&str, (u64, Vec<Digest>)>> {
+) -> KeyingResult<StringMap<(u64, Vec<Digest>)>> {
     if inclusions.len() > MAX_ENVELOPE_INCLUSIONS {
         return refuse(
             KeyingVerificationCode::InvalidShape,
             "transparency log proof bundle.inclusions exceeds maximum cap",
         );
     }
-    let mut map = BTreeMap::new();
+    let mut map = StringMap::new();
     for entry in inclusions {
         if digest_from_hex(&entry.leaf_hash).is_none() {
             return refuse(
@@ -441,7 +442,7 @@ pub(super) fn index_inclusions(
             "transparency inclusion auditPath",
         )?;
         if map
-            .insert(entry.leaf_hash.as_str(), (entry.leaf_index, audit_path))
+            .insert(entry.leaf_hash.clone(), (entry.leaf_index, audit_path))
             .is_some()
         {
             return refuse(
