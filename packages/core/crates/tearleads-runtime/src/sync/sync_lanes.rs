@@ -291,6 +291,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         batch_admitted: &[(AdmittedLane, Option<String>)],
+        settled_mask: &mut u32,
     ) -> Result<BuiltParentLaneBatch, (&'static str, String)> {
         let mut rng = HostRng::new(host);
         let revalidation_revision =
@@ -302,27 +303,27 @@ impl WasmSyncRuntime {
         let paused_org_ids = self.engine.paused_organization_ids();
         let mut root_membership: Option<WasmRootMembershipState> = None;
         let mut append_ids_only_lane = false;
-        for (lane_admitted, pid) in batch_admitted {
+        for (idx, (lane_admitted, pid)) in batch_admitted.iter().enumerate() {
             if let Some(p) = pid.as_deref() {
-                if self
+                let blocked = self
                     .engine
                     .is_container_org_blocked(&mut storage, p)
-                    .map_err(crate::cmd_errors::sync_err)?
-                {
-                    self.engine
-                        .park_lane(lane_admitted.key.clone(), lane_admitted.kind.clone());
+                    .map_err(crate::cmd_errors::sync_err)?;
+                let tombstoned = !blocked
+                    && get_container_tombstone(&mut storage, p)
+                        .map_err(crate::cmd_errors::repo_err)?
+                        .is_some_and(|t| !t.cleared);
+                if blocked || tombstoned {
+                    if blocked {
+                        self.engine
+                            .park_lane(lane_admitted.key.clone(), lane_admitted.kind.clone());
+                    }
                     self.on_parent_lane_failed(Some(p), refresh_epoch);
                     self.engine
                         .settle_lane(&lane_admitted.key, lane_admitted.token);
-                    continue;
-                }
-                if get_container_tombstone(&mut storage, p)
-                    .map_err(crate::cmd_errors::repo_err)?
-                    .is_some_and(|t| !t.cleared)
-                {
-                    self.on_parent_lane_failed(Some(p), refresh_epoch);
-                    self.engine
-                        .settle_lane(&lane_admitted.key, lane_admitted.token);
+                    if idx < 32 {
+                        *settled_mask |= 1_u32 << idx;
+                    }
                     continue;
                 }
             }
@@ -336,9 +337,6 @@ impl WasmSyncRuntime {
             let lane_id = pid
                 .as_deref()
                 .map_or_else(|| "root".to_owned(), |p| format!("parent:{p}"));
-            let root_crawl_id = pid
-                .is_none()
-                .then(|| self.engine.realtime_mut().record_reconnect_crawl_started());
             if pid.is_none() {
                 let pairing = if watermark.is_some() {
                     RootSweepPairing::WarmPairedIds
@@ -358,7 +356,7 @@ impl WasmSyncRuntime {
                 kind: ParentLaneSlotKind::Admitted {
                     admitted_key: lane_admitted.key.clone(),
                     admitted_token: lane_admitted.token,
-                    root_crawl_id,
+                    root_crawl_id: None,
                 },
                 started_refresh_epoch: refresh_epoch,
                 entry: ParentLaneBatchEntry::new(
@@ -429,15 +427,16 @@ impl WasmSyncRuntime {
             }
         }
 
+        let mut settled_mask = 0_u32;
         let BuiltParentLaneBatch {
             lanes: mut active_lanes,
             root_membership,
         } = self
-            .build_active_parent_lanes(host, &batch_admitted)
+            .build_active_parent_lanes(host, &batch_admitted, &mut settled_mask)
             .inspect_err(|err| {
-                self.on_unbuilt_parent_batch_failed(&batch_admitted, now_ms, err);
+                self.on_unbuilt_parent_batch_failed(&batch_admitted, settled_mask, now_ms, err);
             })?;
-        self.note_batch_root_crawl_started(&batch_admitted, &active_lanes, now_ms);
+        self.note_batch_root_crawl_started(&batch_admitted, &mut active_lanes, now_ms);
         if active_lanes.is_empty() {
             return Ok(LaneStartOutcome::Settled);
         }

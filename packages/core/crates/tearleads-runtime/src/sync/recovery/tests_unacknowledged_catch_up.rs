@@ -38,6 +38,7 @@ struct CatchUpHarness {
     active_timer: Option<(u64, u64)>,
     allow_ws: bool,
     allow_ws_ack: bool,
+    fail_parent_lanes: bool,
     parent_lane_queries: usize,
     document_lane_queries: Vec<String>,
     ws_ticket_requests: usize,
@@ -102,6 +103,7 @@ impl CatchUpHarness {
             active_timer: None,
             allow_ws,
             allow_ws_ack: true,
+            fail_parent_lanes: false,
             parent_lane_queries: 0,
             document_lane_queries: Vec::new(),
             ws_ticket_requests: 0,
@@ -165,113 +167,100 @@ impl CatchUpHarness {
         }
     }
 
-    fn step(&mut self) -> SyncStatus {
-        let resp: SyncStepResponse = call_proto(
+    fn call_sync<Req, Resp>(
+        &mut self,
+        rpc: &str,
+        req: &Req,
+        extract: impl FnOnce(Resp) -> Option<SyncStatus>,
+    ) -> SyncStatus
+    where
+        Req: tearleads_proto::Message,
+        Resp: tearleads_proto::Message + Default,
+    {
+        let resp: Resp = call_proto(
             &self.host,
             &mut self.state,
-            &format!("{SYNC_SVC}/SyncStep"),
-            &SyncStepRequest {},
+            &format!("{SYNC_SVC}/{rpc}"),
+            req,
         )
         .unwrap();
-        let status = resp.status.unwrap();
+        let status = extract(resp).unwrap();
         self.record_timer(&status);
         status
+    }
+
+    fn step(&mut self) -> SyncStatus {
+        self.call_sync("SyncStep", &SyncStepRequest {}, |r: SyncStepResponse| {
+            r.status
+        })
     }
 
     fn fire_timer(&mut self, timer_id: u64) -> SyncStatus {
         if self.active_timer.is_some_and(|(id, _)| id == timer_id) {
             self.active_timer = None;
         }
-        let resp: SyncOnTimerResponse = call_proto(
-            &self.host,
-            &mut self.state,
-            &format!("{SYNC_SVC}/SyncOnTimer"),
+        self.call_sync(
+            "SyncOnTimer",
             &SyncOnTimerRequest { timer_id },
+            |r: SyncOnTimerResponse| r.status,
         )
-        .unwrap();
-        let status = resp.status.unwrap();
-        self.record_timer(&status);
-        status
     }
 
     fn deliver_json(&mut self, request_id: u64, http_status: u32, body: &Value) -> SyncStatus {
-        let resp: SyncDeliverHttpResponseResponse = call_proto(
-            &self.host,
-            &mut self.state,
-            &format!("{SYNC_SVC}/SyncDeliverHttpResponse"),
-            &SyncDeliverHttpResponseRequest {
-                request_id,
-                status: http_status,
-                headers: vec![SyncHttpHeader {
-                    name: "content-type".to_owned(),
-                    value: "application/json".to_owned(),
-                }],
-                body: serde_json::to_vec(body).unwrap(),
-            },
+        let req = SyncDeliverHttpResponseRequest {
+            request_id,
+            status: http_status,
+            headers: vec![SyncHttpHeader {
+                name: "content-type".to_owned(),
+                value: "application/json".to_owned(),
+            }],
+            body: serde_json::to_vec(body).unwrap(),
+        };
+        self.call_sync(
+            "SyncDeliverHttpResponse",
+            &req,
+            |r: SyncDeliverHttpResponseResponse| r.status,
         )
-        .unwrap();
-        let status = resp.status.unwrap();
-        self.record_timer(&status);
-        status
     }
 
     fn close_ws(&mut self) -> SyncStatus {
-        let resp: SyncOnWsCloseResponse = call_proto(
-            &self.host,
-            &mut self.state,
-            &format!("{SYNC_SVC}/SyncOnWsClose"),
+        self.call_sync(
+            "SyncOnWsClose",
             &SyncOnWsCloseRequest { code: Some(1006) },
+            |r: SyncOnWsCloseResponse| r.status,
         )
-        .unwrap();
-        let status = resp.status.unwrap();
-        self.record_timer(&status);
-        status
     }
 
     fn set_online(&mut self, online: bool) -> SyncStatus {
-        let resp: SyncSetOnlineResponse = call_proto(
-            &self.host,
-            &mut self.state,
-            &format!("{SYNC_SVC}/SyncSetOnline"),
+        self.call_sync(
+            "SyncSetOnline",
             &SyncSetOnlineRequest { online },
+            |r: SyncSetOnlineResponse| r.status,
         )
-        .unwrap();
-        let status = resp.status.unwrap();
-        self.record_timer(&status);
-        status
     }
 
     fn refresh_root(&mut self) -> SyncStatus {
-        let resp: SyncRefreshRootLaneResponse = call_proto(
-            &self.host,
-            &mut self.state,
-            &format!("{SYNC_SVC}/SyncRefreshRootLane"),
-            &SyncRefreshRootLaneRequest {
-                confirm_root_child_listing: false,
-                include_active_root_child_lane: false,
-                organization_id: None,
-                clear_principal_policy_caches: false,
-            },
+        let req = SyncRefreshRootLaneRequest {
+            confirm_root_child_listing: false,
+            include_active_root_child_lane: false,
+            organization_id: None,
+            clear_principal_policy_caches: false,
+        };
+        self.call_sync(
+            "SyncRefreshRootLane",
+            &req,
+            |r: SyncRefreshRootLaneResponse| r.status,
         )
-        .unwrap();
-        let status = resp.status.unwrap();
-        self.record_timer(&status);
-        status
     }
 
     fn logout(&mut self) -> SyncStatus {
-        let resp: SyncLogoutResponse = call_proto(
-            &self.host,
-            &mut self.state,
-            &format!("{SYNC_SVC}/SyncLogout"),
+        self.call_sync(
+            "SyncLogout",
             &SyncLogoutRequest {
                 revoke_session: Some(false),
             },
+            |r: SyncLogoutResponse| r.status,
         )
-        .unwrap();
-        let status = resp.status.unwrap();
-        self.record_timer(&status);
-        status
     }
 
     /// Drives all HTTP/WS effects until idle at the current simulated timestamp.
@@ -343,8 +332,12 @@ impl CatchUpHarness {
             }
             "/containers/parent-lanes/query" => {
                 self.parent_lane_queries += 1;
-                let parsed: Value = serde_json::from_slice(body_bytes).unwrap();
-                (200, nothing_listed(&parsed))
+                if self.fail_parent_lanes {
+                    (500, json!({ "error": "server unavailable" }))
+                } else {
+                    let parsed: Value = serde_json::from_slice(body_bytes).unwrap();
+                    (200, nothing_listed(&parsed))
+                }
             }
             "/containers/documents/query" => {
                 let parsed: Value = serde_json::from_slice(body_bytes).unwrap();
@@ -696,5 +689,106 @@ fn periodic_60s_sweep_lists_owed_document_lane_after_initial_recovery() {
             .any(|cid| cid == "ctr-periodic-owed"),
         "expected periodic sweep to list owed lane, got {:?}",
         h.document_lane_queries
+    );
+}
+
+#[test]
+fn non_200_offline_parked_and_batch_build_error_all_rearm_catch_up() {
+    // 1. A failed periodic crawl (HTTP 500) settles and re-arms at +60s.
+    let mut h = CatchUpHarness::new(false);
+    let t0 = h.host.now_ms();
+    let initial = h.step();
+    h.drive(initial);
+    h.fail_parent_lanes = true;
+    h.advance_and_drive_to(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
+    assert_eq!(h.parent_lane_queries, 1);
+    assert_eq!(
+        h.wakeup_ms(),
+        Some(t0 + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
+    );
+
+    // 2. Going offline mid-sweep (while parent-lanes/query is in flight), then
+    // back online, settles the interrupted crawl and re-arms at +60s.
+    h.fail_parent_lanes = false;
+    let mut h_off = CatchUpHarness::new(false);
+    let t_off0 = h_off.host.now_ms();
+    let init_off = h_off.step();
+    h_off.drive(init_off);
+    h_off.advance_and_drive_to(t_off0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS - 1);
+    h_off.host.advance_ms(1);
+    let (timer_id, _) = h_off.active_timer.expect("60s timer armed");
+    let mid_sweep = h_off.fire_timer(timer_id);
+    assert!(
+        mid_sweep.effects.iter().any(|fx| matches!(
+            fx.effect.as_ref(),
+            Some(Effect::SendHttp(http)) if http.url.ends_with("/containers/parent-lanes/query")
+        )),
+        "expected in-flight root crawl"
+    );
+    assert_eq!(h_off.wakeup_ms(), None);
+    let _ = h_off.set_online(false);
+    assert_eq!(h_off.wakeup_ms(), None);
+    let t_back = h_off.host.now_ms();
+    let back = h_off.set_online(true);
+    h_off.drive(back);
+    assert_eq!(
+        h_off.wakeup_ms(),
+        Some(t_back + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
+    );
+
+    // 3. Unadmitted root crawl (pauses unreadable) and mid-batch build errors
+    // both settle AwaitingCrawl and avoid failing already-settled paused lanes.
+    let rt = h_off.state.sync.as_mut().unwrap();
+    let now = h_off.host.now_ms();
+    rt.unacknowledged_catch_up.phase = super::CatchUpPhase::AwaitingCrawl { run_id: 77 };
+    rt.on_parent_lane_not_admitted(None, now);
+    assert_eq!(
+        rt.unacknowledged_catch_up_wakeup_ms(),
+        Some(now + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
+    );
+
+    rt.engine
+        .request_container_crawl(Some("ctr-prim".to_owned()));
+    rt.engine
+        .request_container_crawl(Some("ctr-paused".to_owned()));
+    rt.engine.request_container_crawl(None);
+    let admitted = rt
+        .engine
+        .scheduler_mut()
+        .admit_ready_container_parents(now, 3);
+    assert_eq!(admitted.len(), 3);
+    let batch: Vec<_> = admitted
+        .into_iter()
+        .map(|lane| {
+            let pid = match &lane.kind {
+                tearleads_engine::sync::coordinator::SyncLaneKind::ContainerParent {
+                    parent_id,
+                } => parent_id.clone(),
+                other => panic!("unexpected lane {other:?}"),
+            };
+            (lane, pid)
+        })
+        .collect();
+    // Mark index 1 (paused extra) as already settled via bit 1; index 2 ("root") stays unsettled.
+    let paused_key = batch[1].0.key.clone();
+    rt.engine.settle_lane(&batch[1].0.key, batch[1].0.token);
+    rt.unacknowledged_catch_up.phase = super::CatchUpPhase::AwaitingCrawl { run_id: 88 };
+    rt.on_unbuilt_parent_batch_failed(
+        &batch,
+        1_u32 << 1,
+        now,
+        &("repo_error", "simulated sqlite error".to_owned()),
+    );
+    assert_eq!(
+        rt.unacknowledged_catch_up_wakeup_ms(),
+        Some(now + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
+    );
+    assert!(
+        rt.engine.lane_errors().all(|(k, _)| k != paused_key),
+        "already-settled paused lane must not record a false lane failure"
+    );
+    assert!(
+        rt.engine.lane_errors().any(|(k, _)| k == batch[2].0.key),
+        "unsettled extra lane must be failed and released"
     );
 }
