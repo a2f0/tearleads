@@ -1,12 +1,7 @@
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
-import {
-  MAX_ENVELOPE_REQUIRED_LEAVES,
-  resolveCommittedTransparencyLeafHashes,
-  resolveTransparencySigningKey,
-} from "../../workflows/transparency/proofEnvelope";
-import { TransparencyLogError } from "../../workflows/transparency/readLog";
+import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   buildExpectedAttachmentBindLeaf,
@@ -14,13 +9,15 @@ import {
   type ListedAttachmentForProof,
   loadMatchedAttachmentBindLeaves,
 } from "./attachmentProofAttachment";
-import { uniqueOrderedStrings } from "./objectLeafLoaders";
+import {
+  resolveCommittedLeafHashesOrThrow,
+  uniqueOrderedStrings,
+} from "./objectLeafLoaders";
 import {
   loadAccessManifestLeavesByHash,
   resolveRuntimeActiveTransparencyLogId,
   resolveServiceTransparencyProof,
   type TransparencyProofResolutionOptions,
-  TransparencyProofServiceError,
 } from "./proofAttachment";
 
 async function resolveCommittedManifestLeavesByHash(
@@ -48,27 +45,11 @@ async function resolveCommittedManifestLeavesByHash(
     });
   }
   if (prepared.length === 0) return new Map();
-  let committedHashes: ReadonlySet<string>;
-  try {
-    committedHashes = await resolveCommittedTransparencyLeafHashes({
-      db: runtime.db,
-      logId,
-      reportFailure:
-        runtime.reportTransparencyFailure ?? reportBackgroundFailure,
-      requiredLeafHashes: prepared.map((entry) => entry.leafHash),
-      signingKey: () =>
-        resolveTransparencySigningKey(logId, runtime.transparencySigningKeys),
-    });
-  } catch (error) {
-    if (error instanceof TransparencyLogError) {
-      throw new TransparencyProofServiceError(
-        error.message,
-        error.status === 404 ? 503 : error.status,
-        { cause: error },
-      );
-    }
-    throw error;
-  }
+  const committedHashes = await resolveCommittedLeafHashesOrThrow(
+    runtime,
+    logId,
+    prepared.map((entry) => entry.leafHash),
+  );
   return new Map(
     prepared
       .filter((entry) => committedHashes.has(entry.leafHash))
@@ -79,9 +60,9 @@ async function resolveCommittedManifestLeavesByHash(
 /**
  * Filters a recoverable-attachments page to rows whose `attachment_binding_event`
  * and `documentManifestHash` leaves are committed in the active log frontier,
- * dropping only unprovable/quarantined rows while preserving HTTP `503` for
- * unwitnessed logs or in-flight pending leaves so healthy detached files remain
- * recoverable.
+ * reporting omitted rows via `runtime.reportTransparencyFailure` while
+ * preserving HTTP `503` for unwitnessed logs or in-flight pending leaves so
+ * healthy detached files remain recoverable.
  */
 export async function filterProvableRecoverableAttachments<
   TAttachment extends ListedAttachmentForProof,
@@ -127,21 +108,30 @@ export async function filterProvableRecoverableAttachments<
   const bindingSurviving = paired.filter((entry) =>
     matchedBindings.has(entry.key),
   );
-  if (bindingSurviving.length === 0) {
-    return {
-      attachments: [],
-      bindingLeavesByKey: new Map(),
-      manifestLeavesByHash: new Map(),
-    };
-  }
-  const committedManifests = await resolveCommittedManifestLeavesByHash(
-    runtime,
-    activeLogId,
-    bindingSurviving.map((entry) => entry.attachment.documentManifestHash),
-  );
+  const committedManifests =
+    bindingSurviving.length === 0
+      ? new Map<string, CanonicalTransparencyLeaf>()
+      : await resolveCommittedManifestLeavesByHash(
+          runtime,
+          activeLogId,
+          bindingSurviving.map(
+            (entry) => entry.attachment.documentManifestHash,
+          ),
+        );
   const provable = bindingSurviving.filter((entry) =>
     committedManifests.has(entry.attachment.documentManifestHash),
   );
+  const omittedCount = paired.length - provable.length;
+  if (omittedCount > 0) {
+    const reportFailure =
+      runtime.reportTransparencyFailure ?? reportBackgroundFailure;
+    reportFailure(
+      new Error(
+        `Omitted ${omittedCount} unprovable recoverable attachment row(s) on '${activeLogId}' for document ${input.documentId}`,
+      ),
+      "transparency.sequence",
+    );
+  }
   return {
     attachments: provable.map((entry) => entry.attachment),
     bindingLeavesByKey: matchedBindings,

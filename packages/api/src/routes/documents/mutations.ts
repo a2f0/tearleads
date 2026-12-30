@@ -156,12 +156,8 @@ async function respondWithDocumentCreate(
       origin,
       publish: input.publish,
     });
-    // Broadcast only when this sync inserted new content. An idempotent retry
-    // re-acknowledges updates that already exist (they stay in the response's
-    // acceptedOutgoingUpdateIds for the caller's own reconciliation), but
-    // inserts nothing new, so re-pinging peers would be a redundant pull. The
-    // updates were already broadcast when first inserted; a peer that missed
-    // that hint recovers on its next reconcile, per the lossy-hint contract.
+    // A seeded create stands in for the first sync, so it carries that sync's
+    // update hint; peers learn of the new document from it.
     if (insertedUpdateIds.length > 0) {
       await publishDocumentUpdateCreatedEvent({
         containerIds: linkedContainerIds,

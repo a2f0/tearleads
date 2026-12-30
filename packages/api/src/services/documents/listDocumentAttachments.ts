@@ -1,3 +1,4 @@
+import { MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE } from "@tearleads/validators/operation";
 import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
 import type {
   ListDocumentAttachmentsResponse,
@@ -15,7 +16,10 @@ import {
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
 import type { ApiServiceRuntime } from "../runtime";
 import { resolveAttachmentListTransparencyProof } from "../transparency/attachmentProofAttachment";
-import { resolveRuntimeActiveTransparencyLogId } from "../transparency/proofAttachment";
+import {
+  resolveRuntimeActiveTransparencyLogId,
+  TransparencyProofServiceError,
+} from "../transparency/proofAttachment";
 import {
   assembleFilteredAttachmentListProof,
   filterProvableRecoverableAttachments,
@@ -58,6 +62,22 @@ export async function listDocumentAttachments(
     : { ...response, transparencyProof };
 }
 
+function mergeMapEntries<K, V>(target: Map<K, V>, source: ReadonlyMap<K, V>) {
+  for (const [key, value] of source) {
+    target.set(key, value);
+  }
+}
+
+function appendUpToLimit<T>(
+  target: T[],
+  source: readonly T[],
+  limit: number,
+): void {
+  const remaining = limit - target.length;
+  if (remaining <= 0) return;
+  target.push(...source.slice(0, remaining));
+}
+
 export async function listRecoverableDocumentAttachments(
   runtime: ApiServiceRuntime,
   input: ListRecoverableDocumentAttachmentsInput,
@@ -70,36 +90,39 @@ export async function listRecoverableDocumentAttachments(
     );
   }
 
+  const requestedLimit = Math.min(
+    MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
+    Math.max(
+      1,
+      Math.trunc(
+        workflowInput.limit ?? MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
+      ),
+    ),
+  );
   const collected: RecoverableBlobAttachmentSummary[] = [];
   const bindingLeavesByKey = new Map<string, CanonicalTransparencyLeaf>();
   const manifestLeavesByHash = new Map<string, CanonicalTransparencyLeaf>();
   let afterBindingId = workflowInput.afterBindingId;
   let beforeDetachedAt = workflowInput.beforeDetachedAt;
-  let pageLimit = 0;
+  let exhausted = true;
 
   for (let scan = 0; scan < MAX_RECOVERABLE_ISOLATION_SCANS; scan += 1) {
     const page = await runListRecoverableDocumentAttachmentsPage(runtime.db, {
       ...workflowInput,
       afterBindingId,
       beforeDetachedAt,
+      limit: MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
     });
-    pageLimit = page.pageLimit;
+    exhausted = page.exhausted;
     const filtered = await filterProvableRecoverableAttachments(runtime, {
       attachments: page.attachments,
       documentId: input.documentId,
     });
-    for (const [key, leaf] of filtered.bindingLeavesByKey) {
-      bindingLeavesByKey.set(key, leaf);
-    }
-    for (const [hash, leaf] of filtered.manifestLeavesByHash) {
-      manifestLeavesByHash.set(hash, leaf);
-    }
-    for (const attachment of filtered.attachments) {
-      collected.push(attachment);
-      if (collected.length >= pageLimit) break;
-    }
+    mergeMapEntries(bindingLeavesByKey, filtered.bindingLeavesByKey);
+    mergeMapEntries(manifestLeavesByHash, filtered.manifestLeavesByHash);
+    appendUpToLimit(collected, filtered.attachments, requestedLimit);
     if (
-      collected.length >= pageLimit ||
+      collected.length >= requestedLimit ||
       page.exhausted ||
       page.nextCursor === undefined
     ) {
@@ -107,6 +130,13 @@ export async function listRecoverableDocumentAttachments(
     }
     afterBindingId = page.nextCursor.afterBindingId;
     beforeDetachedAt = page.nextCursor.beforeDetachedAt;
+  }
+
+  if (collected.length === 0 && !exhausted) {
+    throw new TransparencyProofServiceError(
+      "Recoverable attachments scan exhausted before finding provable entries",
+      503,
+    );
   }
 
   const transparencyProof = await assembleFilteredAttachmentListProof(

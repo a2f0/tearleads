@@ -7,20 +7,15 @@ import {
   type QueryDocumentPullsResponse,
   type TransparencyProofEnvelope,
 } from "@tearleads/validators/response";
-import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
-import {
-  MAX_ENVELOPE_REQUIRED_LEAVES,
-  resolveCommittedTransparencyLeafHashes,
-  resolveTransparencySigningKey,
-} from "../../workflows/transparency/proofEnvelope";
-import { TransparencyLogError } from "../../workflows/transparency/readLog";
+import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   type DocumentContentKeyEpochRef,
   dekRefKey,
   loadDocumentContentKeyBundleLeaves,
+  resolveCommittedLeafHashesOrThrow,
   uniqueOrderedStrings,
 } from "./objectLeafLoaders";
 import {
@@ -215,30 +210,11 @@ async function resolveCommittedPullDekKeys(
   if (prepared.length === 0) {
     return new Set();
   }
-  let committedHashes: ReadonlySet<string>;
-  try {
-    committedHashes = await resolveCommittedTransparencyLeafHashes({
-      db: runtime.db,
-      logId: activeLogId,
-      reportFailure:
-        runtime.reportTransparencyFailure ?? reportBackgroundFailure,
-      requiredLeafHashes: prepared.map((entry) => entry.leafHash),
-      signingKey: () =>
-        resolveTransparencySigningKey(
-          activeLogId,
-          runtime.transparencySigningKeys,
-        ),
-    });
-  } catch (error) {
-    if (error instanceof TransparencyLogError) {
-      throw new TransparencyProofServiceError(
-        error.message,
-        error.status === 404 ? 503 : error.status,
-        { cause: error },
-      );
-    }
-    throw error;
-  }
+  const committedHashes = await resolveCommittedLeafHashesOrThrow(
+    runtime,
+    activeLogId,
+    prepared.map((entry) => entry.leafHash),
+  );
   return new Set(
     prepared
       .filter((entry) => committedHashes.has(entry.leafHash))
