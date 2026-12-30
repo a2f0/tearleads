@@ -25,23 +25,28 @@ pub(crate) enum RuntimeTransparencyFreshness {
     Expired,
 }
 
-/// Pure, per-`logId` tracker for degraded (`15m..24h`) and expired (`>24h`)
-/// transparency witness freshness across sync requests.
+/// Pure, closed per-`logId` tracker for degraded (`15m..24h`) and expired
+/// (`>24h`) transparency witness freshness across sync requests.
 ///
-/// Uses small sorted `Vec`s (at most 64 logs per manifest) instead of
-/// `BTreeMap`/`BTreeSet` to avoid extra WASM monomorphization overhead.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+/// Every transition enforces mutual exclusion between `degraded_log_ids` and
+/// `expired_by_log_id` so a log is never simultaneously degraded and expired,
+/// using small sorted `Vec`s (at most 64 logs per manifest) to avoid extra
+/// WASM monomorphization overhead.
+#[derive(Debug, Default)]
 pub(crate) struct TransparencyFreshnessTracker {
     degraded_log_ids: Vec<String>,
     expired_by_log_id: Vec<(String, String)>,
     unattributed_expired_error: Option<String>,
+    pending_expired_lane_error: Option<String>,
 }
 
-const EXPIRED_PREFIX: &str = "transparency witness freshness expired on ";
+/// Matches `SyncError::TransparencyWitnessFreshnessExpired`'s `Display` prefix
+/// (`packages/core/crates/tearleads-engine/src/sync/transport/error.rs`).
+const EXPIRED_DISPLAY_PREFIX: &str = "transparency witness freshness expired: ";
 
 fn extract_expired_log_id(message: &str) -> Option<&str> {
     let stripped = message
-        .strip_prefix(EXPIRED_PREFIX)
+        .strip_prefix(EXPIRED_DISPLAY_PREFIX)
         .unwrap_or(message)
         .trim();
     let (log_id, _) = stripped.split_once(" (")?;
@@ -71,6 +76,14 @@ fn kth_freshest_timestamp(cosigs: &[WitnessCosignature], k: usize) -> Option<u64
     None
 }
 
+#[cfg(test)]
+pub(crate) fn kth_freshest_timestamp_for_test(
+    cosigs: &[WitnessCosignature],
+    k: usize,
+) -> Option<u64> {
+    kth_freshest_timestamp(cosigs, k)
+}
+
 impl TransparencyFreshnessTracker {
     fn remove_expired(&mut self, log_id: &str) {
         self.expired_by_log_id.retain(|(id, _)| id != log_id);
@@ -88,11 +101,14 @@ impl TransparencyFreshnessTracker {
         self.degraded_log_ids.insert(pos, log_id.to_owned());
     }
 
+    #[inline(never)]
     fn remove_degraded(&mut self, log_id: &str) {
         self.degraded_log_ids.retain(|id| id != log_id);
     }
 
+    #[inline(never)]
     fn upsert_expired(&mut self, log_id: &str, message: String) {
+        self.remove_degraded(log_id);
         let mut pos = 0;
         for (id, existing) in &mut self.expired_by_log_id {
             match id.as_str().cmp(log_id) {
@@ -114,14 +130,11 @@ impl TransparencyFreshnessTracker {
         match status {
             TransparencyFreshnessStatus::Fresh { .. } => self.remove_degraded(log_id),
             TransparencyFreshnessStatus::Degraded { .. } => self.insert_degraded(log_id),
-            TransparencyFreshnessStatus::Expired {
-                effective_lag_seconds,
-                ..
-            } => {
-                self.upsert_expired(
-                    log_id,
-                    format!("{EXPIRED_PREFIX}{log_id} ({effective_lag_seconds}s > 24h)"),
-                );
+            TransparencyFreshnessStatus::Expired { .. } => {
+                let mut msg = String::from(EXPIRED_DISPLAY_PREFIX);
+                msg.push_str(log_id);
+                msg.push_str(" (> 24h)");
+                self.upsert_expired(log_id, msg);
             }
         }
     }
@@ -137,9 +150,21 @@ impl TransparencyFreshnessTracker {
         }
     }
 
+    /// Records a fail-closed `>24h` expiry reported by a background sync lane
+    /// (`fail_live_lane`), stashing it so a trailing `record_pin_delta` call
+    /// cannot downgrade it when SQLite retained fresher cosignatures at the
+    /// same `treeSize`.
+    #[inline(never)]
+    pub(crate) fn note_expired_lane_error(&mut self, message: &str) {
+        self.pending_expired_lane_error = Some(message.to_owned());
+        self.record_expired(message);
+    }
+
     /// Evaluates witness freshness for any `transparency_log_pins` row that
     /// changed during an engine-gated HTTP response (`transparency_gate`),
-    /// plus any `transparency_witness_freshness_expired` workflow result.
+    /// then applies any explicit `transparency_witness_freshness_expired`
+    /// workflow or background-lane refusal so stale-cosignature replays never
+    /// downgrade `Expired` back to `Verified`/`Degraded`.
     #[inline(never)]
     pub(crate) fn record_pin_delta(
         &mut self,
@@ -172,6 +197,9 @@ impl TransparencyFreshnessTracker {
             self.unattributed_expired_error = None;
             self.record_log_freshness(&pin.log_id, status);
         }
+        if let Some(msg) = self.pending_expired_lane_error.take() {
+            self.record_expired(&msg);
+        }
         if let Some(val) = result
             && val.get("ok").and_then(Value::as_bool) == Some(false)
             && val.get("errorCode").and_then(Value::as_str)
@@ -185,7 +213,8 @@ impl TransparencyFreshnessTracker {
         }
     }
 
-    /// Records a fail-closed `>24h` witness freshness expiration refusal.
+    /// Records a fail-closed `>24h` witness freshness expiration refusal,
+    /// atomically replacing any prior `Degraded` state for that `logId`.
     #[inline(never)]
     pub(crate) fn record_expired(&mut self, message: &str) {
         if let Some(log_id) = extract_expired_log_id(message) {
@@ -200,6 +229,7 @@ impl TransparencyFreshnessTracker {
         self.degraded_log_ids.clear();
         self.expired_by_log_id.clear();
         self.unattributed_expired_error = None;
+        self.pending_expired_lane_error = None;
     }
 
     /// Evaluates the closed aggregate freshness state for `SyncStatus`.
@@ -217,7 +247,8 @@ impl TransparencyFreshnessTracker {
         RuntimeTransparencyFreshness::Verified
     }
 
-    /// Sorted list of `logId`s currently in the `(15m, 24h]` degraded window.
+    /// Sorted list of `logId`s currently in the `(15m, 24h]` degraded window
+    /// (never includes logs currently in `Expired`).
     #[must_use]
     pub(crate) fn degraded_log_ids(&self) -> Vec<String> {
         self.degraded_log_ids.clone()
@@ -230,106 +261,5 @@ impl TransparencyFreshnessTracker {
             .first()
             .map(|(_, msg)| msg.as_str())
             .or(self.unattributed_expired_error.as_deref())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use tearleads_core::transparency::{
-        TransparencyFreshnessStatus, WitnessCosignature, WitnessCosignatureAlgorithm,
-    };
-    use tearleads_engine::transparency::VerifiedTransparencyEnforcement;
-
-    use super::{
-        RuntimeTransparencyFreshness, TransparencyFreshnessTracker, kth_freshest_timestamp,
-    };
-
-    #[test]
-    fn kth_freshest_timestamp_handles_unsorted_duplicates_and_bounds() {
-        let mk = |ts| WitnessCosignature {
-            witness_id: "w".to_owned(),
-            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            timestamp_unix_seconds: ts,
-            signature: String::new(),
-        };
-        let cosigs = vec![mk(100), mk(300), mk(200), mk(200)];
-        assert_eq!(kth_freshest_timestamp(&cosigs, 0), None);
-        assert_eq!(kth_freshest_timestamp(&cosigs, 1), Some(300));
-        assert_eq!(kth_freshest_timestamp(&cosigs, 2), Some(200));
-        assert_eq!(kth_freshest_timestamp(&cosigs, 3), Some(200));
-        assert_eq!(kth_freshest_timestamp(&cosigs, 4), Some(100));
-        assert_eq!(kth_freshest_timestamp(&cosigs, 5), None);
-    }
-
-    fn verified_with(entries: &[(&str, bool)]) -> VerifiedTransparencyEnforcement {
-        let mut freshness = BTreeMap::new();
-        let mut degraded_log_ids = Vec::new();
-        for &(log_id, degraded) in entries {
-            let status = if degraded {
-                TransparencyFreshnessStatus::Degraded {
-                    effective_lag_seconds: 1_800,
-                    quorum_age_seconds: 1_800,
-                    unwitnessed_age_seconds: None,
-                }
-            } else {
-                TransparencyFreshnessStatus::Fresh {
-                    effective_lag_seconds: 30,
-                    quorum_age_seconds: 30,
-                    unwitnessed_age_seconds: None,
-                }
-            };
-            let _ = freshness.insert(log_id.to_owned(), status);
-            if degraded {
-                degraded_log_ids.push(log_id.to_owned());
-            }
-        }
-        VerifiedTransparencyEnforcement {
-            pins: BTreeMap::new(),
-            freshness,
-            degraded_log_ids,
-            verified_leaves: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn tracks_per_log_degraded_and_expired_transitions_independently() {
-        let mut tracker = TransparencyFreshnessTracker::default();
-        assert_eq!(
-            tracker.status(false),
-            RuntimeTransparencyFreshness::Disabled
-        );
-        assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Verified);
-
-        tracker.record_verified(&verified_with(&[("log/global", true)]));
-        assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Degraded);
-        assert_eq!(tracker.degraded_log_ids(), vec!["log/global"]);
-
-        // Fresh org shard must NOT clear a degraded global log.
-        tracker.record_verified(&verified_with(&[("log/shard-a", false)]));
-        assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Degraded);
-        assert_eq!(tracker.degraded_log_ids(), vec!["log/global"]);
-
-        // Expiration on global log escalates to Expired.
-        let exp_msg = "log/global (90000s > 24h)";
-        tracker.record_expired(exp_msg);
-        assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
-        assert_eq!(tracker.freshness_error(), Some(exp_msg));
-
-        // Fresh shard-a still does NOT clear expired global log.
-        tracker.record_verified(&verified_with(&[("log/shard-a", false)]));
-        assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
-
-        // Fresh global log clears both expired and degraded states.
-        tracker.record_verified(&verified_with(&[("log/global", false)]));
-        assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Verified);
-        assert_eq!(tracker.degraded_log_ids(), Vec::<String>::new());
-        assert_eq!(tracker.freshness_error(), None);
-
-        // Logout clears everything.
-        tracker.record_expired(exp_msg);
-        tracker.clear();
-        assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Verified);
     }
 }

@@ -225,28 +225,62 @@ test("recoveries are listed once each, most urgent first", () => {
   expect(listSecurityIncidentRecoveries([])).toEqual([]);
 });
 
-test("transparency.* incidents provide tailored rollback, equivocation, and proof refusal guidance", () => {
-  const rollback = getSecurityIncidentGuidance({
-    code: "rollback",
-    objectKind: "unknown",
-    operation: "transparency.user_identity",
-  });
-  expect(rollback.title).toBe("Transparency log went backwards");
-  expect(rollback.recovery).toBe("restore");
+test("engine-recorded transparency incidents provide tailored rollback, equivocation, and proof refusal guidance", () => {
+  const logEvidence = { logId: "transparency.tearleads.com/v1/prod" };
+  const cases = [
+    [
+      {
+        code: "rollback" as const,
+        evidenceHashes: logEvidence,
+        objectKind: "unknown" as const,
+        operation: "sync.user_identity",
+      },
+      "Transparency log went backwards",
+      "restore",
+    ],
+    [
+      {
+        code: "equivocation" as const,
+        evidenceHashes: logEvidence,
+        objectKind: "unknown" as const,
+        operation: "auth.user_identity",
+      },
+      "Conflicting transparency log history",
+      "restore",
+    ],
+    [
+      {
+        code: "rollback" as const,
+        evidenceHashes: logEvidence,
+        objectKind: "unknown" as const,
+        operation: "organization.group.rotate",
+      },
+      "Transparency log went backwards",
+      "restore",
+    ],
+    [
+      {
+        code: "hash_mismatch" as const,
+        objectKind: "unknown" as const,
+        operation: "sync.policy",
+      },
+      "Transparency proof refused",
+      "report",
+    ],
+    [
+      {
+        code: "rollback" as const,
+        objectKind: "document" as const,
+        operation: "sync.documents",
+      },
+      "Rollback",
+      "restore",
+    ],
+  ] as const;
 
-  const equivocation = getSecurityIncidentGuidance({
-    code: "equivocation",
-    objectKind: "unknown",
-    operation: "transparency.sync",
-  });
-  expect(equivocation.title).toBe("Conflicting transparency log history");
-  expect(equivocation.recovery).toBe("restore");
-
-  const refused = getSecurityIncidentGuidance({
-    code: "hash_mismatch",
-    objectKind: "unknown",
-    operation: "transparency.policy_history",
-  });
-  expect(refused.title).toBe("Transparency proof refused");
-  expect(refused.recovery).toBe("report");
+  for (const [incident, title, recovery] of cases) {
+    const guidance = getSecurityIncidentGuidance(incident);
+    expect(guidance.title).toBe(title);
+    expect(guidance.recovery).toBe(recovery);
+  }
 });

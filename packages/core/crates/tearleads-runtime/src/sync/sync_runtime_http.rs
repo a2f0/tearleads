@@ -15,6 +15,17 @@ use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_state::TakenHttpOp;
 use crate::transparency::sync_transparency::InboundTransparencyOutcome;
 
+#[inline]
+const fn tracks_transparency_pins(op: &PendingHttpOp) -> bool {
+    !matches!(
+        op,
+        PendingHttpOp::MintWsTicket { .. }
+            | PendingHttpOp::Logout { .. }
+            | PendingHttpOp::TransparencyFollowup(_)
+            | PendingHttpOp::RefreshOrganizationMemberships { .. }
+    )
+}
+
 impl WasmSyncRuntime {
     pub(crate) fn deliver_http<H: EngineHostCallbacks>(
         &mut self,
@@ -123,7 +134,11 @@ impl WasmSyncRuntime {
             InboundTransparencyOutcome::FollowupScheduled => return None,
             InboundTransparencyOutcome::Failed(wf) => return wf,
         };
-        let manifest = self.engine.transparency_manifest_arc();
+        let manifest = if tracks_transparency_pins(&op) {
+            self.engine.transparency_manifest_arc()
+        } else {
+            None
+        };
         let before_pins = manifest
             .as_ref()
             .and_then(|_| list_transparency_log_pins(&mut HostStoragePort::new(host)).ok());
@@ -173,16 +188,27 @@ impl WasmSyncRuntime {
             PendingHttpOp::Logout { .. } | PendingHttpOp::TransparencyFollowup(_) => None,
         };
         if let (Some(manifest), Some(before_pins)) = (manifest, before_pins) {
-            let after_pins =
-                list_transparency_log_pins(&mut HostStoragePort::new(host)).unwrap_or_default();
-            self.transparency_freshness.record_pin_delta(
-                &manifest,
-                &before_pins,
-                &after_pins,
-                host.now_ms() / 1_000,
-                result.as_ref(),
-            );
+            self.finish_transparency_pin_delta(host, &manifest, &before_pins, result.as_ref());
         }
         result
+    }
+
+    #[inline]
+    fn finish_transparency_pin_delta<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        manifest: &tearleads_core::transparency::TransparencyTrustManifest,
+        before_pins: &[tearleads_client::repos::transparency_pins::TransparencyLogPin],
+        result: Option<&Value>,
+    ) {
+        let after_pins =
+            list_transparency_log_pins(&mut HostStoragePort::new(host)).unwrap_or_default();
+        self.transparency_freshness.record_pin_delta(
+            manifest,
+            before_pins,
+            &after_pins,
+            host.now_ms() / 1_000,
+            result,
+        );
     }
 }
