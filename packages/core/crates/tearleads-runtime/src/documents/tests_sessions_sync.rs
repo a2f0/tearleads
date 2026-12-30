@@ -15,9 +15,9 @@ use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::{
     NativeCallbackHost, apply_session_action_proto, apply_session_edit_proto, call_proto,
-    call_proto_err, close_session_proto, install_blob_key_proto, list_slice_revisions_proto,
-    open_new_session_proto, open_session_proto, open_session_req, queue_attachment_sync_proto,
-    save_doc_proto_req, save_document_proto, set_text_edit, setup_migrated_host, sync_step_proto,
+    call_proto_err, close_session_proto, install_blob_key_proto, open_new_session_proto,
+    open_session_proto, open_session_req, queue_attachment_sync_proto, save_doc_proto_req,
+    save_document_proto, set_text_edit, setup_migrated_host, slice_rev, sync_step_proto,
     upsert_child_container_proto, upsert_container_proto,
 };
 
@@ -134,7 +134,7 @@ fn assert_noop_session_ops_do_not_persist(
     local_id: &str,
     unchanged_text: &str,
 ) {
-    let revs_before = list_slice_revisions_proto(host, state);
+    let rev_before = slice_rev(host, state, "explorer");
     for action in [
         pb::DocumentSessionAction::Flush,
         pb::DocumentSessionAction::SettleDeferredInitialUpdate,
@@ -155,8 +155,7 @@ fn assert_noop_session_ops_do_not_persist(
         .persisted,
         Some(false)
     );
-    let revs_after = list_slice_revisions_proto(host, state);
-    assert_eq!(revs_before.get(1), revs_after.get(1));
+    assert_eq!(slice_rev(host, state, "explorer"), rev_before);
 }
 
 #[test]

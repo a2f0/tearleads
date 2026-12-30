@@ -15,9 +15,9 @@ use crate::host_bridge::HostStoragePort;
 use crate::test_host::{
     apply_session_edit_proto, assert_proto_cmd_err_tag, attachment_input_proto, call_proto_err,
     close_session_proto, install_blob_key_proto, open_new_session_proto, open_session_proto,
-    open_session_req, purge_container_proto, save_doc_proto_req, save_document_proto,
-    set_text_edit, setup_migrated_host, upsert_child_container_proto, upsert_container_proto,
-    write_blob_proto,
+    open_session_req, purge_container_proto, read_blob_proto, save_doc_proto_req,
+    save_document_proto, set_text_edit, setup_migrated_host, upsert_child_container_proto,
+    upsert_container_proto, write_blob_proto,
 };
 
 #[test]
@@ -106,7 +106,7 @@ fn wasm_unsaved_edits_refuse_a_close_and_outlive_the_deletion_of_another_folder(
 }
 
 #[test]
-fn wasm_session_attachment_storage_key_verifies_blob_and_prevents_pending_download()
+fn wasm_attachment_verifies_blob_and_prevents_pending_download()
 -> Result<(), Box<dyn std::error::Error>> {
     let (host, mut state) = setup_migrated_host();
     install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "att-test");
@@ -116,7 +116,7 @@ fn wasm_session_attachment_storage_key_verifies_blob_and_prevents_pending_downlo
     let sha = hex_lower(&PureRustBulkCrypto.sha256(payload));
     write_blob_proto(&host, &mut state, "blob-k1", payload);
 
-    // Mismatched SHA-256 on SaveDocument is refused with integrity_error before touching the CRDT doc!
+    // Mismatched SHA-256 on SaveDocument is refused with integrity_error before persisting anything.
     let mut bad_save = save_doc_proto_req(
         "doc-bad-sha",
         "seed-att",
@@ -142,6 +142,14 @@ fn wasm_session_attachment_storage_key_verifies_blob_and_prevents_pending_downlo
         ErrorCode::InvalidArgument,
         "integrity_error",
     );
+    {
+        let mut storage = HostStoragePort::new(&host);
+        assert!(get_document(&mut storage, "documents", "doc-bad-sha")?.is_none());
+        assert_eq!(
+            list_attachment_blob_projections(&mut storage, "doc-bad-sha")?.len(),
+            0
+        );
+    }
 
     let mut open_req = open_session_req("doc-att", "seed-att", Some("ctr-att"), true);
     open_req.document_id = Some("srv-att-1".to_owned());
@@ -168,6 +176,10 @@ fn wasm_session_attachment_storage_key_verifies_blob_and_prevents_pending_downlo
     assert_eq!(ok_add.attachments.len(), 1);
 
     let expected_key = local_file_key(&sha);
+    assert_eq!(
+        read_blob_proto(&host, &mut state, &expected_key).as_deref(),
+        Some(payload.as_slice())
+    );
     let mut storage = HostStoragePort::new(&host);
     let projections = list_attachment_blob_projections(&mut storage, "doc-att")?;
     assert_eq!(projections.len(), 1);
