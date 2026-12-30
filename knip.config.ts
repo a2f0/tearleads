@@ -13,6 +13,14 @@ const rootToolingWorkspace = {
   ignoreBinaries: ["pwsh", "shellcheck", "tokei"],
 };
 
+const apiOperatorScripts = [
+  "scripts/blobGc.ts",
+  "scripts/ensureTransparencyLog.ts",
+  "scripts/exportTransparencyManifest.ts",
+  "scripts/stripeSeatSync.ts",
+  "scripts/workerDefines.ts",
+] as const;
+
 const baseConfig = {
   ...strictConfigDefaults,
   workspaces: {
@@ -38,10 +46,7 @@ const baseConfig = {
         "test/helpers/hibernationControlWorker.ts",
         // Spawned live Hono + PGlite + WebSocket parity server for Rust host tests.
         "test/helpers/rustLiveApiParityServer.ts",
-        "scripts/blobGc.ts",
-        "scripts/ensureTransparencyLog.ts",
-        "scripts/stripeSeatSync.ts",
-        "scripts/workerDefines.ts",
+        ...apiOperatorScripts,
       ],
       project: ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"],
     },
@@ -284,10 +289,7 @@ const productionConfig = {
         "src/worker/stubs/*.ts!",
         // Published by scripts/deployApiMaintenance.sh from its own config.
         "src/worker/maintenanceModeWorker.ts!",
-        "scripts/blobGc.ts!",
-        "scripts/ensureTransparencyLog.ts!",
-        "scripts/stripeSeatSync.ts!",
-        "scripts/workerDefines.ts!",
+        ...apiOperatorScripts.map((entry) => `${entry}!`),
       ],
       project: [
         ...productionProject,
