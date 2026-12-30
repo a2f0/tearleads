@@ -15,11 +15,11 @@ use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 pub(crate) use crate::test_host_proto::{
-    SeedFolderNote, assert_proto_cmd_err_tag, attachment_input_proto, call_proto, call_proto_err,
-    call_proto_raw, delete_document_proto, deliver_http_json_proto, find_send_http_effect,
-    install_blob_key_proto, last_remote_workflow_result, read_blob_proto, save_doc_proto_req,
-    save_note_proto, set_org_sync_pause_proto, sync_step_proto, upsert_and_save_note_proto,
-    upsert_container_proto, write_blob_proto,
+    SeedFolderNote, assert_proto_cmd_err_tag, assert_proto_err_tag, attachment_input_proto,
+    call_proto, call_proto_err, call_proto_raw, delete_document_proto, deliver_http_json_proto,
+    find_send_http_effect, install_blob_key_proto, last_remote_workflow_result, read_blob_proto,
+    save_doc_proto_req, save_note_proto, set_org_sync_pause_proto, sync_step_proto,
+    upsert_and_save_note_proto, upsert_container_proto, write_blob_proto,
 };
 
 pub(crate) struct NativeCallbackHost {

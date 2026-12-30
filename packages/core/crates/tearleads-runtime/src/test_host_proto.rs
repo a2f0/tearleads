@@ -284,7 +284,7 @@ pub(crate) fn delete_document_proto(
     .expect("deleteDocument proto RPC")
 }
 
-/// Saves a note document via `EngineDocumentService/SaveDocument`.
+/// Builds a `SaveDocumentRequest` for `EngineDocumentService/SaveDocument` tests.
 pub(crate) fn save_doc_proto_req(
     local_id: &str,
     runtime_peer_seed: &str,

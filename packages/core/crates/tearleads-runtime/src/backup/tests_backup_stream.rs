@@ -9,7 +9,7 @@ use tearleads_viewmodels::slice::SliceId;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
     NativeCallbackHost, assert_proto_cmd_err_tag, attachment_input_proto, call_proto,
-    call_proto_err, install_blob_key_proto, read_blob_proto, save_doc_proto_req, save_note_proto,
+    install_blob_key_proto, read_blob_proto, save_doc_proto_req, save_note_proto,
     setup_migrated_host, upsert_container_proto, write_blob_proto,
 };
 
@@ -136,13 +136,14 @@ fn export_all_chunks(
     state: &mut WasmEngineState,
     password: &str,
 ) -> (Vec<Vec<u8>>, u64) {
-    let rejected = call_proto_err(
+    assert_proto_cmd_err_tag(
         host,
         state,
         M_BEGIN_EXPORT,
         &export_req(None, false, Some(true), None, None),
+        ErrorCode::InvalidArgument,
+        "invalid_params",
     );
-    assert_eq!(rejected.code, i32::from(ErrorCode::InvalidArgument));
     assert_proto_cmd_err_tag(
         host,
         state,
@@ -270,7 +271,7 @@ fn streaming_encrypted_backup_round_trip_restores_data_bumps_all_slices_and_clea
     let restore_id = begin_restore.session_id;
 
     // Out-of-order chunkIndex must be rejected.
-    let bad_idx = call_proto_err(
+    assert_proto_cmd_err_tag(
         &dst_host,
         &mut dst_state,
         M_APPEND_CHUNK,
@@ -279,8 +280,9 @@ fn streaming_encrypted_backup_round_trip_restores_data_bumps_all_slices_and_clea
             chunk_index: Some(5),
             data: chunks[0].clone(),
         },
+        ErrorCode::InvalidArgument,
+        "invalid_params",
     );
-    assert_eq!(bad_idx.code, i32::from(ErrorCode::InvalidArgument));
 
     for (idx, chunk) in chunks.iter().enumerate() {
         let idx_u32 = u32::try_from(idx).unwrap();
@@ -368,7 +370,7 @@ fn abort_and_clear_session_remove_staged_backup_chunks_and_validate_total_bytes(
     .unwrap();
     let rest_id = rest.session_id;
     let _ = append_chunk(&host, &mut state, &rest_id, None, b"short");
-    let mismatch = call_proto_err(
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
         M_FINISH_RESTORE,
@@ -376,8 +378,9 @@ fn abort_and_clear_session_remove_staged_backup_chunks_and_validate_total_bytes(
             session_id: rest_id.clone(),
             password: None,
         },
+        ErrorCode::InvalidArgument,
+        "invalid_params",
     );
-    assert_eq!(mismatch.code, i32::from(ErrorCode::InvalidArgument));
     assert!(state.backup_sessions.sessions.contains_key(&rest_id));
     assert!(abort_session(&host, &mut state, &rest_id));
     assert!(!state.backup_sessions.sessions.contains_key(&rest_id));
@@ -417,20 +420,22 @@ fn migrate_schema_sweeps_orphaned_backup_stream_chunks_and_enforces_size_cap() {
     let (host, mut state) = seed_host_with_blob(&[0x78_u8; 32]);
 
     // Combining password + allowUnencrypted: true and exceeding 4 GiB cap are rejected.
-    let conflict = call_proto_err(
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
         M_BEGIN_EXPORT,
         &export_req(Some("pw"), true, None, None, None),
+        ErrorCode::InvalidArgument,
+        "invalid_params",
     );
-    assert_eq!(conflict.code, i32::from(ErrorCode::InvalidArgument));
-    let too_big = call_proto_err(
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
         M_BEGIN_RESTORE,
         &restore_req(None, true, Some(5_000_000_000)),
+        ErrorCode::InvalidArgument,
+        "invalid_params",
     );
-    assert_eq!(too_big.code, i32::from(ErrorCode::InvalidArgument));
 
     // Stage export and restore chunks (including idempotent retry of chunk 0), then simulate crash.
     let _: pb::BeginBackupExportResponse = call_proto(

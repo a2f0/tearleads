@@ -5,9 +5,9 @@ use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::ErrorCode;
 
 use crate::test_host::{
-    assert_proto_cmd_err_tag, call_proto, call_proto_err, deliver_http_json_proto,
-    find_send_http_effect, init_sync_session, last_remote_workflow_result, save_doc_proto_req,
-    setup_migrated_host, sync_step_proto,
+    assert_proto_cmd_err_tag, assert_proto_err_tag, call_proto, call_proto_err,
+    deliver_http_json_proto, find_send_http_effect, init_sync_session, last_remote_workflow_result,
+    save_doc_proto_req, setup_migrated_host, sync_step_proto,
 };
 
 #[test]
@@ -135,13 +135,21 @@ fn awaiting_parent_listing_releases_on_empty_parent_page_and_guards_inflight_cre
     assert!(promoted.promoted && promoted.intent_enqueued);
 
     // awaiting_parent_listing is an active sync wait, NOT a blocked/discardable create.
-    let _discard_waiting = call_proto_err(
+    let discard_waiting = call_proto_err(
         &host,
         &mut state,
         "tearleads.engine.v1.EngineContainerService/DiscardBlockedContainerCreate",
         &pb::DiscardBlockedContainerCreateRequest {
             container_id: contacts_id.clone(),
         },
+    );
+    assert_proto_err_tag(&discard_waiting, ErrorCode::Internal, "repo_error");
+    assert!(
+        discard_waiting
+            .message
+            .contains("is not blocked or errored"),
+        "unexpected discard error: {}",
+        discard_waiting.message
     );
 
     // First syncStep must crawl ROOT_ID's parent lane before posting create.
