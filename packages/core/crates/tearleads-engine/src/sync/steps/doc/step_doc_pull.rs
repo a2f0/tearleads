@@ -11,12 +11,10 @@ use crate::sync::crawl::containers::container_roles::require_signed_name;
 use crate::sync::documents::document_loro_isolation::claim_foreign_loro_windows_for_exec;
 use crate::sync::documents::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
-use crate::sync::runner::executor_doc::MAX_STATE_STALE_RETRIES;
 use crate::sync::runner::executor_doc_purge::build_current_frontier;
 use crate::sync::runner::executor_peer_warmup::PeerChainWarmupStep;
 use crate::sync::steps::doc::step_doc_pull_apply::{
-    PrimaryBatchOutcome, apply_recovery_frontier_override, build_batch_pull_http_request,
-    build_pull_page_request, decode_batch_pull_results,
+    apply_recovery_frontier_override, build_pull_page_request,
 };
 use crate::sync::steps::doc::step_doc_pull_dek::{
     CommittedFrontierState, DekRecoveryState, PullPageContext, begin_dek_recovery,
@@ -24,8 +22,7 @@ use crate::sync::steps::doc::step_doc_pull_dek::{
 use crate::sync::steps::doc::step_doc_verify::{VerifyScratchState, build_raw_pull_frontier};
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::step_http::{
-    StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
-    require_incoming_response,
+    StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response,
 };
 use crate::sync::steps::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep};
 use crate::sync::trust::held_people::HeldPeople;
@@ -52,6 +49,10 @@ pub(in crate::sync) enum PullPhase {
     PreparePage(Box<PullPageContext>),
     WarmPagePeers {
         page: Box<PullPageContext>,
+        warmup: PeerChainWarmupStep,
+        is_claim_authors: bool,
+    },
+    WarmVerifyClaimAuthors {
         warmup: PeerChainWarmupStep,
     },
     HydrateKeksForCurrentDek {
@@ -82,6 +83,7 @@ pub(in crate::sync) struct DrainPullPagesStep {
     extra_pull_targets: Vec<(String, String, String)>,
     recovery_start_vvs: Vec<String>,
     pub(in crate::sync) verify: Option<Box<VerifyScratchState>>,
+    pub(in crate::sync) warmed_claim_users: StringSet,
     pub(in crate::sync) committed_frontier: CommittedFrontierState,
     pub(in crate::sync) pulled_multiple_pages: bool,
     pub(in crate::sync) refetched_projection: bool,
@@ -113,6 +115,7 @@ impl DrainPullPagesStep {
             extra_pull_targets: Vec::new(),
             recovery_start_vvs: Vec::new(),
             verify: None,
+            warmed_claim_users: StringSet::new(),
             committed_frontier: CommittedFrontierState::Passive,
             pulled_multiple_pages: false,
             refetched_projection: false,
@@ -180,6 +183,7 @@ impl DrainPullPagesStep {
             extra_pull_targets: Vec::new(),
             recovery_start_vvs: Vec::new(),
             verify: None,
+            warmed_claim_users: StringSet::new(),
             committed_frontier: CommittedFrontierState::Passive,
             pulled_multiple_pages: false,
             refetched_projection: false,
@@ -190,6 +194,7 @@ impl DrainPullPagesStep {
                 is_first_page: true,
                 page_count: 0,
                 held: HeldPeople::default(),
+                warmed_claim_authors: false,
             })),
         }
     }
@@ -265,6 +270,25 @@ impl DrainPullPagesStep {
         }
     }
 
+    fn take_vouched_claim_held<P: StepPorts>(
+        &self,
+        deps: &StepRuntimeDeps<'_, P>,
+        mut warmup: PeerChainWarmupStep,
+    ) -> HeldPeople {
+        let mut claim_held = warmup.take_held();
+        if let Some(org_id) = crate::sync::runner::executor::projection_org_id(&self.doc_projection)
+        {
+            claim_held.retain_vouched_for_document(
+                &self.doc_projection,
+                org_id,
+                deps.exec.group_policies(),
+            );
+            claim_held
+        } else {
+            HeldPeople::default()
+        }
+    }
+
     fn step_page_phase<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -277,23 +301,57 @@ impl DrainPullPagesStep {
             PullPhase::WarmPagePeers {
                 mut page,
                 mut warmup,
-            } => match warmup.step(deps, incoming, warmed_users)? {
-                SyncStepProgress::NeedHttp(req) => {
-                    self.phase = PullPhase::WarmPagePeers { page, warmup };
-                    Ok(Some(SyncStepProgress::NeedHttp(req)))
+                is_claim_authors,
+            } => {
+                let step_res = if is_claim_authors {
+                    warmup.step(deps, incoming, &mut self.warmed_claim_users)?
+                } else {
+                    warmup.step(deps, incoming, warmed_users)?
+                };
+                match step_res {
+                    SyncStepProgress::NeedHttp(req) => {
+                        self.phase = PullPhase::WarmPagePeers {
+                            page,
+                            warmup,
+                            is_claim_authors,
+                        };
+                        Ok(Some(SyncStepProgress::NeedHttp(req)))
+                    }
+                    SyncStepProgress::Done(()) => {
+                        let held = if is_claim_authors {
+                            self.take_vouched_claim_held(deps, warmup)
+                        } else {
+                            warmup.take_held()
+                        };
+                        page.held.extend(held);
+                        let need = begin_dek_recovery(
+                            deps,
+                            &self.document_id,
+                            &self.doc_projection,
+                            *page,
+                            self.verify.as_deref().map(|v| &v.held),
+                        )?;
+                        self.dispatch_dek_need(deps, need)
+                    }
                 }
-                SyncStepProgress::Done(()) => {
-                    page.held.extend(warmup.take_held());
-                    let need = begin_dek_recovery(
-                        deps,
-                        &self.document_id,
-                        &self.doc_projection,
-                        *page,
-                        self.verify.as_deref().map(|v| &v.held),
-                    )?;
-                    self.dispatch_dek_need(deps, need)
+            }
+            PullPhase::WarmVerifyClaimAuthors { mut warmup } => {
+                match warmup.step(deps, incoming, &mut self.warmed_claim_users)? {
+                    SyncStepProgress::NeedHttp(req) => {
+                        self.phase = PullPhase::WarmVerifyClaimAuthors { warmup };
+                        Ok(Some(SyncStepProgress::NeedHttp(req)))
+                    }
+                    SyncStepProgress::Done(()) => {
+                        let claim_held = self.take_vouched_claim_held(deps, warmup);
+                        if let Some(verify) = self.verify.as_mut() {
+                            verify.held.extend(claim_held);
+                        }
+                        Ok(Some(SyncStepProgress::Done(std::mem::take(
+                            &mut self.doc_projection,
+                        ))))
+                    }
                 }
-            },
+            }
             PullPhase::HydrateKeksForCurrentDek { state, sub } => {
                 self.step_hydrate_current_keks(deps, state, sub, incoming)
             }
@@ -317,28 +375,6 @@ impl DrainPullPagesStep {
                 Ok(None)
             }
         }
-    }
-
-    fn build_batch_pull_request<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        stale_attempt: u32,
-        frontier: &DocumentPullFrontier,
-        sent_cursor: Option<String>,
-        extra_targets: Vec<(String, String, String)>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        let Some((req, expected_extras)) =
-            build_batch_pull_http_request(deps, &self.document_id, frontier, extra_targets)?
-        else {
-            return Ok(None);
-        };
-        self.phase = PullPhase::AwaitBatchPull {
-            stale_attempt,
-            frontier: frontier.clone(),
-            sent_cursor,
-            expected_extras,
-        };
-        Ok(Some(req))
     }
 
     fn start_first_pull<P: StepPorts>(
@@ -408,6 +444,7 @@ impl DrainPullPagesStep {
                     is_first_page: true,
                     page_count: 0,
                     held: HeldPeople::default(),
+                    warmed_claim_authors: false,
                 }));
                 return Ok(None);
             }
@@ -431,60 +468,5 @@ impl DrainPullPagesStep {
             sent_cursor,
         };
         Ok(Some(req))
-    }
-
-    fn handle_batch_pull_response<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        stale_attempt: u32,
-        frontier: DocumentPullFrontier,
-        sent_cursor: Option<String>,
-        expected_extras: &StringMap<(Option<String>, u32)>,
-        raw: Result<HttpResponse, PortError>,
-    ) -> Result<(), SyncError> {
-        let resp_val = decode_step_json_response(raw)?;
-        let (primary_outcome, cached_extras) = decode_batch_pull_results(
-            &resp_val,
-            &frontier.document_id,
-            frontier.content_key_epoch,
-            expected_extras,
-        )?;
-        for (did, cursor, epoch, resp) in cached_extras {
-            deps.exec
-                .insert_prefetched_doc_pull(did, cursor, epoch, resp);
-        }
-        match primary_outcome {
-            PrimaryBatchOutcome::Sync(response) => {
-                self.phase = PullPhase::PreparePage(Box::new(PullPageContext {
-                    base_frontier: frontier,
-                    sent_cursor,
-                    response: *response,
-                    is_first_page: true,
-                    page_count: 0,
-                    held: HeldPeople::default(),
-                }));
-                Ok(())
-            }
-            PrimaryBatchOutcome::Deferred => {
-                self.phase = PullPhase::StartFirstPull { stale_attempt };
-                Ok(())
-            }
-            PrimaryBatchOutcome::Stale if stale_attempt < MAX_STATE_STALE_RETRIES => {
-                self.phase = PullPhase::RefreshStaleProjection {
-                    next_stale_attempt: stale_attempt.saturating_add(1),
-                    sub: Box::new(FetchVerifiedProjectionStep::document(
-                        self.document_id.clone(),
-                    )),
-                };
-                Ok(())
-            }
-            PrimaryBatchOutcome::Stale => Err(SyncError::http_status(
-                409,
-                Some("document_sync_state_stale".to_owned()),
-                "document sync state stale".to_owned(),
-                None,
-                None,
-            )),
-        }
     }
 }

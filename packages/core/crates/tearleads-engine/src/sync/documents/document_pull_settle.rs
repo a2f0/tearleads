@@ -150,6 +150,16 @@ pub(in crate::sync) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?
         },
     )?;
     if !judged.accepted.is_empty() {
+        let mut ranges = judged
+            .accepted
+            .iter()
+            .map(|acc| (acc.partial_start_vv.as_str(), acc.partial_end_vv.as_str()));
+        let verified_claims = super::peer_claim::resolve_verified_peer_claims_for_ranges(
+            &judged.scratch,
+            &response.document_id,
+            &mut ranges,
+            input.writer_public_keys,
+        );
         let mut incoming = Vec::with_capacity(judged.accepted.len());
         for acc in &judged.accepted {
             incoming.push(build_verified_incoming_update(&VerifiedSpanUpdateInput {
@@ -161,6 +171,7 @@ pub(in crate::sync) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?
                 writer_key_fingerprint: &acc.verified_header.writer_key_fingerprint,
                 signed_at: &acc.verified_header.signed_at,
                 server_created_at: &acc.created_at,
+                peer_claims: Some(&verified_claims),
             })?);
         }
         let _ = record_document_verified_attribution_in_tx(
@@ -276,4 +287,29 @@ pub(in crate::sync) fn build_pull_page_position(
         through_update_count: p.through_update_count,
         through_update_id: p.through_update_id.clone(),
     }
+}
+
+pub(in crate::sync) fn collect_unwarmed_claim_authors(
+    judged: &JudgedPullPage,
+    document_id: &str,
+    writer_public_keys: &crate::sync::WriterKeyMap,
+    org_id: Option<&str>,
+    warmed: &tearleads_core::canonical::StringSet,
+) -> Vec<String> {
+    if judged.accepted.is_empty() {
+        return Vec::new();
+    }
+    let mut ranges = judged
+        .accepted
+        .iter()
+        .map(|u| (u.partial_start_vv.as_str(), u.partial_end_vv.as_str()));
+    super::peer_claim::collect_missing_peer_claim_authors_for_ranges(
+        &judged.scratch,
+        document_id,
+        &mut ranges,
+        writer_public_keys,
+    )
+    .into_iter()
+    .filter(|uid| !warmed.contains(&crate::sync::runner::executor::scoped_user_key(org_id, uid)))
+    .collect()
 }

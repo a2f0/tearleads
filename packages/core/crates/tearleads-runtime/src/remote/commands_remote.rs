@@ -79,7 +79,8 @@ pub(crate) fn start_container_mutation_decoded_raw<H: EngineHostCallbacks>(
             app_kind,
         } => {
             let check = VerifyDocumentHistoryStepMachine::new(app_kind, local_id, document_id);
-            require_sync(state)?.start_stepped_read(host, SteppedRead::DocumentHistory(check))
+            require_sync(state)?
+                .start_stepped_read(host, SteppedRead::DocumentHistory(Box::new(check)))
         }
         DecodedRemoteContainerMutation::ReadFolderAccess { container_id } => {
             let read = Box::new(ReadFolderAccessStepMachine::new(container_id));

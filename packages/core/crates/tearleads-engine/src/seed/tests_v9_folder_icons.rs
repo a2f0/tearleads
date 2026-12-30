@@ -79,6 +79,7 @@ fn local_seed_preserves_customised_folder_icon_and_primary_document_and_verifies
         Some(&health_doc_id),
         &RecordWriter {
             peer_id: 84,
+            peer_salt: None,
             new_row_salt: None,
         },
         "2026-04-02T00:00:00.000Z",
@@ -185,6 +186,7 @@ fn local_seed_folder_icon_survives_rename_and_projection_refresh() {
     let mom_id = seed_folder_id(&key, &family_id, "Mom").unwrap();
     let writer = RecordWriter {
         peer_id: 86,
+        peer_salt: None,
         new_row_salt: None,
     };
     let mut rng = TestRng(86);
@@ -260,6 +262,7 @@ fn local_seed_v8_backfilled_icon_survives_rename() {
     let _ = h.seed(&mut source, &input);
     let writer = RecordWriter {
         peer_id: 87,
+        peer_salt: None,
         new_row_salt: None,
     };
     let mut rng = TestRng(87);

@@ -300,8 +300,40 @@ const ORGANIZATION_OBSERVED_IDENTITY_PINS: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Device-local cache of decrypted device labels and descriptors from the
+/// signed-in user's own verified `UserDeviceState` chain (`#4643` Phase 2b).
+///
+/// Labels and descriptors are encrypted under the user's private `epoch_secret`
+/// and are never exported in `.tbu` backups (regenerated automatically from
+/// `UserDeviceState` + `user_device_enrollments.key_epoch_secrets`).
+///
+/// Columns:
+/// - `identity_trust_domain`: Canonical API origin / identity trust domain.
+/// - `user_id`: Authenticated user ID owning the device chain.
+/// - `device_id`: Canonical lowercase 36-character device UUID.
+/// - `label`: Decrypted user-assigned device label, if set.
+/// - `descriptor_json`: Decrypted canonical `UserDeviceDescriptor` JSON, if set.
+/// - `updated_at`: ISO-8601 timestamp when this cache entry was refreshed.
+pub(in crate::schema) const OWN_DEVICE_LABELS: TableDefinition = TableDefinition {
+    name: "own_device_labels",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "own_device_labels" (
+  "identity_trust_domain" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL,
+  "device_id" TEXT NOT NULL,
+  "label" TEXT,
+  "descriptor_json" TEXT,
+  "updated_at" TEXT NOT NULL,
+  PRIMARY KEY ("identity_trust_domain", "user_id", "device_id")
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
     ORGANIZATION_OBSERVED_IDENTITY_PINS,
+    OWN_DEVICE_LABELS,
     PENDING_PERSONAL_ORG_ROTATIONS,
     SECURITY_INCIDENTS,
     TRUSTED_USER_IDENTITY_PINS,

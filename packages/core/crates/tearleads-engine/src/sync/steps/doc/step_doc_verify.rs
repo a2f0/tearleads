@@ -30,10 +30,12 @@ use crate::sync::runner::executor_authz::build_document_write_authorizations_for
 use crate::sync::runner::executor_doc_purge::{pull_frontier_expectations, read_bundle_epoch};
 use crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep;
 use crate::sync::steps::doc::step_doc_pull_dek::{PullPageContext, PulledDocScope};
-pub(in crate::sync) use crate::sync::steps::doc::step_doc_verify_report::VerifyStopReason;
 use crate::sync::steps::doc::step_doc_verify_report::{
     VerifyHistoryReportInput, append_credited_page_updates, build_verify_history_report,
     local_author_from_mutation_author,
+};
+pub(in crate::sync) use crate::sync::steps::doc::step_doc_verify_report::{
+    VerifyStopReason, advance_verify_cursor_after_page,
 };
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
@@ -59,11 +61,11 @@ pub(in crate::sync) struct VerifyScratchState {
     /// The cursor that the page was asked for with.
     pub(in crate::sync) page_cursor: Option<String>,
     /// Distinct pagination cursors already advanced to (detects repeated-cursor loops).
-    seen_cursors: StringSet,
+    pub(super) seen_cursors: StringSet,
     /// Consecutive empty pages returned with `hasMore: true`.
-    empty_page_streak: u32,
+    pub(super) empty_page_streak: u32,
     /// The updates that are judged, of pages of which others were put off.
-    judged_ids: StringSet,
+    pub(super) judged_ids: StringSet,
     /// Vouched newcomers carried across pages of this verification pass.
     pub(in crate::sync) held: HeldPeople,
     pub(in crate::sync) credited: Vec<CreditedHistoryUpdate>,
@@ -265,60 +267,6 @@ pub(in crate::sync) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
     ))
 }
 
-pub(in crate::sync) fn advance_verify_cursor_after_page(
-    state: &mut VerifyScratchState,
-    page: PullPageContext,
-    deferred_ids: &[String],
-    judged_count: usize,
-) -> Option<(DocumentPullFrontier, DocumentPullFrontier, u32)> {
-    if deferred_ids.is_empty() {
-        let Some(next_cursor) = page.response.pull_page.next_cursor else {
-            state.page_cursor = None;
-            return None;
-        };
-        if !state.seen_cursors.insert(next_cursor.clone()) {
-            state.stop_reason = Some(VerifyStopReason::Rejected);
-            return None;
-        }
-        if judged_count == 0 {
-            state.empty_page_streak = state.empty_page_streak.saturating_add(1);
-            if state.empty_page_streak >= MAX_CONSECUTIVE_EMPTY_VERIFY_PAGES {
-                state.stop_reason = Some(VerifyStopReason::Unsettled);
-                return None;
-            }
-        } else {
-            state.empty_page_streak = 0;
-        }
-        state.page_cursor = Some(next_cursor);
-    } else {
-        if judged_count == 0 {
-            state.stop_reason = Some(VerifyStopReason::Unsettled);
-            return None;
-        }
-        // Known final voids can be recorded after a deferred update, so exclude
-        // deferred updates by id rather than assuming a prefix split.
-        let deferred: StringSet = deferred_ids.iter().map(String::as_str).collect();
-        state.judged_ids.extend(
-            page.response
-                .updates
-                .into_iter()
-                .filter(|update| !deferred.contains(update.id.as_str()))
-                .map(|update| update.id),
-        );
-    }
-    let next_page_count = page.page_count.saturating_add(1);
-    let max_pages = state.max_updates.saturating_mul(2).saturating_add(16);
-    if usize::try_from(next_page_count).is_ok_and(|pages| pages >= max_pages) {
-        state.stop_reason = Some(VerifyStopReason::Unsettled);
-        return None;
-    }
-    let mut next_frontier = page.base_frontier.clone();
-    next_frontier.local_version_vector = None;
-    next_frontier.processed_through_update_id = None;
-    next_frontier.pull_cursor.clone_from(&state.page_cursor);
-    Some((page.base_frontier, next_frontier, next_page_count))
-}
-
 pub(in crate::sync) enum VerifyPhase {
     FetchProjection(Box<FetchVerifiedProjectionStep>),
     Drain(Box<DrainPullPagesStep>),
@@ -331,6 +279,7 @@ pub struct VerifyDocumentHistoryStepMachine {
     app_kind: String,
     local_id: String,
     document_id: String,
+    organization_id: Option<String>,
     max_updates: usize,
     warmed_users: StringSet,
     pub(in crate::sync) phase: VerifyPhase,
@@ -359,6 +308,7 @@ impl VerifyDocumentHistoryStepMachine {
         Self {
             app_kind: app_kind.into(),
             local_id: local_id.into(),
+            organization_id: None,
             max_updates: DEFAULT_MAX_VERIFY_HISTORY_UPDATES,
             phase: VerifyPhase::FetchProjection(Box::new(FetchVerifiedProjectionStep::document(
                 document_id.clone(),
@@ -382,6 +332,16 @@ impl VerifyDocumentHistoryStepMachine {
         scratch: &VerifyScratchState,
     ) -> Result<Value, SyncError> {
         let local_author = local_author_from_mutation_author(deps.exec.author());
+        let signers = scratch
+            .held
+            .effective_signers_for_org(deps.exec, self.organization_id.as_deref());
+        let verified_claims =
+            crate::sync::documents::peer_claim::resolve_verified_peer_claims_for_credited(
+                &scratch.signed,
+                &self.document_id,
+                &scratch.credited,
+                &signers,
+            );
         build_verify_history_report(
             deps.storage,
             &VerifyHistoryReportInput {
@@ -391,6 +351,7 @@ impl VerifyDocumentHistoryStepMachine {
                 signed: &scratch.signed,
                 stop_reason: scratch.stop_reason,
                 credited: &scratch.credited,
+                peer_claims: Some(&verified_claims),
                 local_author: &local_author,
                 served_update_count: scratch.served_update_count,
                 void_update_count: scratch.void_update_count,
@@ -458,6 +419,7 @@ impl VerifyDocumentHistoryStepMachine {
                             if let Some(done) = self.unavailable_if_isolating(deps)? {
                                 return Ok(done);
                             }
+                            self.organization_id = extract_doc_org_id(&proj).ok();
                             let mut drain = DrainPullPagesStep::verify_raw(
                                 self.app_kind.clone(),
                                 self.local_id.clone(),

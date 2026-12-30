@@ -226,3 +226,71 @@ pub(super) fn register_root_signer_keys(
     }
     Ok(())
 }
+
+pub(super) fn is_skippable_best_effort_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus(http)
+            if http.status < 500 && !matches!(http.status, 401 | 408 | 429)
+    ) || matches!(
+        err,
+        SyncError::Keying(_)
+            // Missing/unwitnessed proofs for an unverified PeerClaim author are
+            // skipped, while TransparencySecurityViolation propagates fail-closed.
+            | SyncError::TransparencyProofRefused(_)
+            | SyncError::Crypto(_)
+            | SyncError::Protocol(_)
+            | SyncError::EmptyDeviceChain
+            | SyncError::Core(_)
+    )
+}
+
+/// Verified device-chain snapshot stored strictly in `scope` alongside its
+/// history (never falling back from global to org-observed scope).
+#[must_use]
+pub(in crate::sync) fn trusted_user_chain_in_scope<'a>(
+    exec: &'a DefaultSyncLaneExecutor,
+    scope: &PinScope,
+    user_id: &str,
+) -> Option<&'a tearleads_core::keying::device::progress::UserDeviceChain> {
+    exec.trusted_user_chain_in_exact_scope(scope.as_org(), user_id)
+}
+
+pub(in crate::sync) fn chain_matches_in_scope(
+    exec: &DefaultSyncLaneExecutor,
+    scope: &PinScope,
+    user_id: &str,
+    start: &tearleads_core::keying::device::progress::UserDeviceChain,
+) -> bool {
+    trusted_user_chain_in_scope(exec, scope, user_id).is_some_and(|chain| {
+        crate::sync::f64_to_u64(chain.head_version).ok()
+            == crate::sync::f64_to_u64(start.head_version).ok()
+            && chain.head_state_hash == start.head_state_hash
+    })
+}
+
+pub(super) fn new_pinned_device_chain_step(
+    exec: &mut DefaultSyncLaneExecutor,
+    organization_id: Option<String>,
+    pin_scope: &PinScope,
+    user_id: String,
+    pin: &TrustedUserIdentityPin,
+    register_root: bool,
+) -> Result<Box<crate::sync::trust::device_chain_step::DeviceChainSyncStep>, SyncError> {
+    let (root_signing_pk, root_recovery_pk) = decode_pin_public_keys(pin)?;
+    if register_root {
+        register_root_signer_keys(exec, pin_scope.as_org(), &user_id, &root_signing_pk)?;
+    }
+    let starting_chain = trusted_user_chain_in_scope(exec, pin_scope, &user_id).cloned();
+    Ok(Box::new(
+        crate::sync::trust::device_chain_step::DeviceChainSyncStep::new(
+            crate::sync::trust::device_chain_step::DeviceChainTarget {
+                organization_id,
+                user_id,
+                root_signing_public_key: root_signing_pk,
+                root_recovery_public_key: root_recovery_pk,
+                starting_chain,
+            },
+        ),
+    ))
+}

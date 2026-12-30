@@ -26,6 +26,7 @@ export type KeyingHashDomain =
   | "tearleads.keying.document-link-set-grants"
   | "tearleads.keying.document-link-set-key-target"
   | "tearleads.keying.document-link-set-structural"
+  | "tearleads.keying.document-peer-claim-signing"
   | "tearleads.keying.principal-history-leaf"
   | "tearleads.keying.root-identity-pop"
   | "tearleads.keying.root-identity-pop-signing"

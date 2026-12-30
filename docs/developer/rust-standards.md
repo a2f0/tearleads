@@ -114,7 +114,7 @@ restate the table locally with `unsafe_code = "deny"`:
   - [buildEngineWasm.sh](../../packages/core/scripts/buildEngineWasm.sh) builds
     `tearleads-engine-wasm` (`wasm32-wasip1`) for the co-located browser
     Dedicated Worker and enforces `TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES`
-    (default `2500000` bytes, covering Loro CRDT, 26 projectors, `.tbu` v19
+    (default `2512000` bytes, covering Loro CRDT, 26 projectors, `.tbu` v19
     streaming backups, PQC `fips203`/`fips204` + `tearleads-core::keying`,
     transparency checkpoint pin verification,
     live step-driven `DocumentSync` & `AttachmentSync` verification, and
@@ -263,7 +263,7 @@ restate the table locally with `unsafe_code = "deny"`:
   [tearleads_native.h](../../packages/core/include/tearleads_native.h) by
   [generateNativeAbi.ts](../../packages/core/scripts/generateNativeAbi.ts)
   (enforced in CI via `lint:native-abi:fresh`). See
-  [Rust core architecture](rust-architecture.md) for the full 16-crate map.
+  [Rust core architecture](rust-architecture.md) for the workspace crate map.
 - **Schema governance & OSS isolation**: `buf lint` enforces Protobuf style;
   [checkProtoGenerated.sh](../../packages/core/scripts/checkProtoGenerated.sh)
   and

@@ -27,7 +27,8 @@ use self::render::{
     list_attachment_entries, list_live_attachment_projections, render_document_bytes,
 };
 pub use self::write::{
-    VfsWriteOutcome, validate_single_name, vfs_update_note, vfs_update_note_with_peer_resolver,
+    VfsNoteWriteInput, VfsWriteOutcome, validate_single_name, vfs_update_note,
+    vfs_update_note_with_peer_resolver,
 };
 
 /// POSIX file type for a VFS node.

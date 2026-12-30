@@ -118,6 +118,8 @@ export {
   listEngineDocumentFinalVoidUpdateIds,
   openEngineDocumentHistory,
   openEngineDocumentHistoryFromSnapshot,
+  parseEngineDocumentHistoryVerifiedRanges,
+  parseEngineHistoryVersion,
 } from "./documents/engineDocumentHistory";
 export {
   createEngineDocumentList,

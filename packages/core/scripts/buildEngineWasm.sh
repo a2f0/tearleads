@@ -132,17 +132,19 @@ build_engine() {
 # Raised to 2,420,000B (#3771) when adding `transparency_log_pins` canonical
 # checkpoint parsing and `.tbu` v19 security-anchor merge to the engine, to
 # 2,430,000B (#4643) for oplog-native blame, field/row history, and tombstone
-# Protobuf RPCs, and to 2,500,000B (#3771) when wiring online transparency
+# Protobuf RPCs, to 2,442,000B (#4643) for cryptographic PeerClaim authorship
+# binding, tamper-resistant oplog fallback, restore signing, and own-device
+# label caching, and to 2,512,000B (#3771) when wiring online transparency
 # proof enforcement into the engine (linking RFC 9162 inclusion/consistency
 # verification, `ed25519-dalek` + SHA-512 C2SP witness quorum checks, and
 # atomic dual-pin CAS + security incident persistence).
 if [ "$MODE" = "app" ] || [ "$MODE" = "all" ]; then
-  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2500000}"
+  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2512000}"
 fi
 # Not what people download to work with, so its limit is its own: the app
-# budget plus ~82 KB for `dev-services` (`EngineVfsService` and syncable local
+# budget plus ~83 KB for `dev-services` (`EngineVfsService` and syncable local
 # Continuity seeding), so fixes can use the headroom freed in the app engine
 # without failing here.
 if [ "$MODE" = "dev" ] || [ "$MODE" = "all" ]; then
-  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2582000}" --features dev-services
+  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2595000}" --features dev-services
 fi

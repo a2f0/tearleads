@@ -218,11 +218,22 @@ pub(crate) fn handle_account_route(
         return None;
     }
     if let Some(subject) = pathname.strip_prefix("/auth/user-identity/") {
-        return Some(
-            srv.accounts
-                .get(subject)
-                .map_or_else(not_found, |account| json_response(200, &account.identity)),
-        );
+        if let Some(rem) = srv.faults.transient_503_user_identity.get_mut(subject)
+            && *rem > 0
+        {
+            *rem -= 1;
+            return Some(json_response(503, &json!({ "error": "unavailable" })));
+        }
+        if let Some(account) = srv.accounts.get(subject) {
+            return Some(json_response(200, &account.identity));
+        }
+        // Mirror Postgres rejecting malformed non-UUID syntax with 500 rather than 404.
+        let looks_like_uuid =
+            subject.len() == 36 && subject.bytes().filter(|&b| b == b'-').count() == 4;
+        if !looks_like_uuid {
+            return Some(json_response(500, &json!({ "error": "invalid uuid" })));
+        }
+        return Some(not_found());
     }
     if let Some(subject) = pathname.strip_prefix("/auth/device-states/") {
         return Some(list_device_states(srv, subject, query));

@@ -243,6 +243,75 @@ pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
     Ok(None)
 }
 
+pub(in crate::sync) fn ensure_verified_document_placeholder_projection<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    doc_projection: &Value,
+    now_iso: &str,
+) -> Result<bool, SyncError> {
+    if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+        // The folder was corrected, and its own document is asked for next.
+        if crate::sync::containers::container_roles::names_another_document(
+            doc_projection,
+            local_id,
+            document_id,
+        ) {
+            return Ok(false);
+        }
+        crate::sync::containers::container_roles::require_signed_name(
+            app_kind,
+            local_id,
+            document_id,
+            doc_projection,
+        )?;
+        return Ok(true);
+    }
+    if crate::sync::runner::executor_doc_adopt_move::is_superseded_doc_row(
+        storage,
+        app_kind,
+        local_id,
+        document_id,
+    )? {
+        return Ok(false);
+    }
+    if tearleads_client::repos::documents::get_document_projection(storage, local_id)?.is_some() {
+        return Ok(true);
+    }
+    let container_id = doc_projection
+        .pointer("/documentManifest/state/linkedContainerIds")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| {
+            tearleads_client::repos::documents::list_document_container_links(storage, document_id)
+                .ok()
+                .and_then(|links| links.into_iter().next())
+        });
+    let organization_id = doc_projection
+        .pointer("/documentManifest/state/organizationId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    tearleads_client::repos::documents::upsert_document_projection(
+        storage,
+        &tearleads_client::repos::documents::DocumentProjectionRecord {
+            local_id: local_id.to_owned(),
+            document_id: Some(document_id.to_owned()),
+            container_id,
+            organization_id,
+            document_kind: "note".to_owned(),
+            icon: None,
+            title: String::new(),
+            updated_at: now_iso.to_owned(),
+        },
+        "",
+        None,
+    )?;
+    Ok(true)
+}
+
 #[cfg(test)]
 #[path = "step_doc_key_pin_tests.rs"]
 pub(in crate::sync) mod tests;

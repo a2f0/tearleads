@@ -13,123 +13,28 @@ use tearleads_client::repos::history::{
     save_history_checkpoint_cas,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use zeroize::Zeroize as _;
 
-use crate::crdt::{
-    derive_peer_id, encode_base64, encode_version_vector, export_full_history_snapshot,
-};
+use crate::crdt::{encode_base64, encode_version_vector, export_full_history_snapshot};
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_sync_wire::DocumentPeerFrontier;
 use crate::sync::documents::document_write::random_uuid_v4;
+use crate::sync::documents::peer_claim::{
+    PeerClaimSigner, PeerIdDerivationInput, RebasePeerClaim, derive_peer_id_with_optional_key,
+    resolve_peer_claim_document_id,
+};
 use crate::sync::documents::peer_rebase::{
-    PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds, plan_peer_refusal_recovery,
-    split_recovery_and_live_peers,
+    PeerRefusalBounds, PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds,
+    plan_peer_refusal_recovery_with_claim, split_recovery_and_live_peers,
+};
+pub(in crate::sync) use crate::sync::documents::record_writer::draw_new_row_salt;
+#[cfg(test)]
+pub(in crate::sync) use crate::sync::documents::record_writer::{
+    derive_record_peer_id, resolve_record_writer,
 };
 use crate::sync::documents::tail_settlement::reconstruct_document_from_storage;
 use crate::sync::transport::remote_reset_plans::RECOVERY_OUTBOX_ID_PREFIX;
 
-/// Derives the CRDT peer ID using the exact `recordPeerSeed` JSON array layout
-/// from `packages/client-sdk/src/data/sync/crdtPeerSeed.ts`:
-/// `JSON.stringify([runtimeSeed, userId ?? "", localId, ...optionalPeerSalt])`.
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] if JSON serialization fails.
-pub fn derive_record_peer_id(
-    runtime_seed: &str,
-    user_id: Option<&str>,
-    local_id: &str,
-    peer_salt: Option<&str>,
-) -> Result<u64, SyncError> {
-    let mut parts = Vec::with_capacity(4);
-    parts.push(runtime_seed);
-    parts.push(user_id.unwrap_or(""));
-    parts.push(local_id);
-    if let Some(salt) = peer_salt.filter(|s| !s.is_empty()) {
-        parts.push(salt);
-    }
-    let mut seed_json = serde_json::to_string(&parts)
-        .map_err(|err| SyncError::Protocol(format!("failed to encode peer seed: {err}")))?;
-    let peer_id = derive_peer_id(seed_json.as_bytes());
-    seed_json.zeroize();
-    Ok(peer_id)
-}
-
-/// The writer number of an edit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecordWriter {
-    /// The Loro peer ID that the edit is written under.
-    pub peer_id: u64,
-    /// Salt behind `peer_id` for the row that the edit creates. `None` if the
-    /// record has a row, whose number stays as it is.
-    pub new_row_salt: Option<String>,
-}
-
-/// Returns a number that was never used, for an edit that starts a new history.
-///
-/// # Errors
-/// Returns [`SyncError`] if there are no random bytes.
-pub fn new_record_writer(
-    rng: &mut dyn RngPort,
-    local_id: &str,
-    runtime_seed: &str,
-    user_id: Option<&str>,
-) -> Result<RecordWriter, SyncError> {
-    let salt = random_uuid_v4(rng)?;
-    Ok(RecordWriter {
-        peer_id: derive_record_peer_id(runtime_seed, user_id, local_id, Some(&salt))?,
-        new_row_salt: Some(salt),
-    })
-}
-
-/// Returns the number under which this device edits a record.
-///
-/// A record without a row may have had an earlier local copy, whose changes the
-/// server already has. It gets a new salt, and so a number that was never used.
-///
-/// # Errors
-/// Returns [`SyncError`] if the row cannot be read or there are no random bytes.
-pub fn resolve_record_writer<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    rng: &mut dyn RngPort,
-    app_kind: &str,
-    local_id: &str,
-    runtime_seed: &str,
-    user_id: Option<&str>,
-) -> Result<RecordWriter, SyncError> {
-    let Some(row) = get_document(storage, app_kind, local_id)? else {
-        return new_record_writer(rng, local_id, runtime_seed, user_id);
-    };
-    let salt = row.peer_salt.as_deref();
-    Ok(RecordWriter {
-        peer_id: derive_record_peer_id(runtime_seed, user_id, local_id, salt)?,
-        new_row_salt: None,
-    })
-}
-
-/// Draws the salt for the row that the first page of a pull creates. `None` if the
-/// record has a row, which keeps its salt or goes on without one.
-///
-/// # Errors
-/// Returns [`SyncError`] if the row cannot be read or there are no random bytes.
-pub fn draw_new_row_salt<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-    storage: &mut S,
-    rng: &mut R,
-    app_kind: &str,
-    local_id: &str,
-) -> Result<Option<String>, SyncError> {
-    if get_document(storage, app_kind, local_id)?.is_some() {
-        return Ok(None);
-    }
-    random_uuid_v4(rng).map(Some)
-}
-
-/// Derives the deterministic per-document Loro peer ID.
-///
-/// When `runtime_peer_seed` is `Some` (non-empty), derives via
-/// [`derive_record_peer_id`] matching `saveDocument` / `openDocumentSession` /
-/// TypeScript `crdtPeerSeed.ts` whether or not `documents.peer_salt` is set.
-/// Otherwise preserves legacy `base_peer_id` / salted derivation.
 pub(in crate::sync) fn resolve_document_peer_id_with_seed<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -137,22 +42,29 @@ pub(in crate::sync) fn resolve_document_peer_id_with_seed<S: StoragePort + ?Size
     runtime_peer_seed: Option<&str>,
     base_peer_id: u64,
     user_id: &str,
+    device_signing_public_key: Option<&[u8]>,
 ) -> Result<u64, SyncError> {
-    let salt = get_document(storage, app_kind, local_id)?
-        .and_then(|row| row.peer_salt)
-        .filter(|s| !s.is_empty());
-    if let Some(seed) = runtime_peer_seed.filter(|s| !s.is_empty()) {
-        return derive_record_peer_id(seed, Some(user_id), local_id, salt.as_deref());
-    }
-    match salt {
-        Some(ref s) => derive_salted_peer_id(base_peer_id, user_id, local_id, s),
-        None => Ok(base_peer_id),
-    }
+    let row = get_document(storage, app_kind, local_id)?;
+    let (doc_id, rec_doc_id, salt) = row.as_ref().map_or((None, None, None), |r| {
+        (
+            r.document_id.as_deref(),
+            r.recovery_document_id.as_deref(),
+            r.peer_salt.as_deref(),
+        )
+    });
+    derive_peer_id_with_optional_key(&PeerIdDerivationInput {
+        runtime_seed: runtime_peer_seed,
+        base_peer_id,
+        user_id: Some(user_id),
+        app_kind,
+        local_id,
+        document_id: doc_id,
+        recovery_document_id: rec_doc_id,
+        peer_salt: salt,
+        device_signing_public_key,
+    })
 }
 
-/// Derives the deterministic per-document Loro peer ID when `documents.peer_salt`
-/// is persisted (after a `409` peer-refusal rebase), falling back to `base_peer_id`
-/// while `peer_salt` is `None`.
 #[cfg(test)]
 pub(in crate::sync) fn resolve_document_peer_id<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -161,19 +73,15 @@ pub(in crate::sync) fn resolve_document_peer_id<S: StoragePort + ?Sized>(
     base_peer_id: u64,
     user_id: &str,
 ) -> Result<u64, SyncError> {
-    resolve_document_peer_id_with_seed(storage, app_kind, local_id, None, base_peer_id, user_id)
-}
-
-pub(in crate::sync) fn derive_salted_peer_id(
-    base_peer_id: u64,
-    user_id: &str,
-    local_id: &str,
-    peer_salt: &str,
-) -> Result<u64, SyncError> {
-    let base_str = base_peer_id.to_string();
-    let seed = serde_json::to_string(&[base_str.as_str(), user_id, local_id, peer_salt])
-        .map_err(|err| SyncError::Protocol(format!("failed to encode peer salt seed: {err}")))?;
-    Ok(derive_peer_id(seed.as_bytes()))
+    resolve_document_peer_id_with_seed(
+        storage,
+        app_kind,
+        local_id,
+        None,
+        base_peer_id,
+        user_id,
+        None,
+    )
 }
 
 fn collect_queued_range_bounds(queued: &[DocumentHistoryUpdate]) -> Vec<QueuedRangeBounds> {
@@ -194,6 +102,40 @@ fn collect_queued_range_bounds(queued: &[DocumentHistoryUpdate]) -> Vec<QueuedRa
         .collect()
 }
 
+pub(in crate::sync) use crate::sync::documents::record_writer::apply_recovery_frontier_override;
+
+fn collect_consumed_row_ids(
+    tail_rows: &[DocumentHistoryUpdate],
+    queued: &[DocumentHistoryUpdate],
+) -> Vec<String> {
+    tearleads_core::canonical::StringSet::from_iter(
+        tail_rows.iter().chain(queued).map(|row| row.id.clone()),
+    )
+    .into_iter()
+    .collect()
+}
+
+fn build_rebase_peer_claim<'a, R: RngPort + ?Sized>(
+    rng: &mut R,
+    signer: Option<&'a PeerClaimSigner>,
+    scope_doc_id: Option<&'a str>,
+    new_salt: &'a str,
+    now_iso: &'a str,
+) -> Result<Option<RebasePeerClaim<'a>>, SyncError> {
+    let Some((s, doc_id)) = signer.zip(scope_doc_id) else {
+        return Ok(None);
+    };
+    let mut hedge = zeroize::Zeroizing::new([0_u8; 32]);
+    rng.fill_bytes(&mut *hedge)?;
+    Ok(Some(RebasePeerClaim {
+        document_id: doc_id,
+        peer_salt: new_salt,
+        signer: s,
+        signed_at: now_iso,
+        hedge,
+    }))
+}
+
 /// Runs [`plan_peer_refusal_recovery`] with a CSPRNG-sampled per-document
 /// `peer_salt` (persisted atomically in `documents.peer_salt` only when the
 /// history checkpoint CAS succeeds) and commits either a `Rebase` or `Relay`.
@@ -208,8 +150,10 @@ pub(in crate::sync) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: R
     local_id: &str,
     kind: PeerRefusalKind,
     frontiers: &[DocumentPeerFrontier],
+    signer: Option<&PeerClaimSigner>,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
+    let pk = signer.map(|s| s.public_key.as_slice());
     let current_peer = resolve_document_peer_id_with_seed(
         storage,
         app_kind,
@@ -217,6 +161,7 @@ pub(in crate::sync) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: R
         runtime_peer_seed,
         base_peer_id,
         user_id,
+        pk,
     )?;
     let recon = reconstruct_document_from_storage(storage, app_kind, local_id, current_peer)?;
     let Some(mut doc_row) = get_document(storage, app_kind, local_id)? else {
@@ -225,62 +170,114 @@ pub(in crate::sync) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: R
     let queued = list_queued_history_updates(storage, app_kind, local_id)?;
     let queued_bounds = collect_queued_range_bounds(&queued);
     let prev_rev = recon.checkpoint.as_ref().map(|c| c.revision.clone());
-    let consumed_row_ids: Vec<String> = tearleads_core::canonical::StringSet::from_iter(
-        recon
-            .tail_rows
-            .iter()
-            .chain(&queued)
-            .map(|row| row.id.clone()),
-    )
-    .into_iter()
-    .collect();
+    let consumed_row_ids = collect_consumed_row_ids(&recon.tail_rows, &queued);
+    let scope_doc_id = resolve_peer_claim_document_id(
+        app_kind,
+        local_id,
+        doc_row.document_id.as_deref(),
+        doc_row.recovery_document_id.as_deref(),
+    );
     let (new_salt, new_peer) = sample_fresh_peer_salt(
         rng,
         &recon.doc,
-        runtime_peer_seed,
-        base_peer_id,
         current_peer,
-        user_id,
-        local_id,
+        &PeerIdDerivationInput {
+            runtime_seed: runtime_peer_seed,
+            base_peer_id,
+            user_id: Some(user_id),
+            app_kind,
+            local_id,
+            document_id: scope_doc_id.as_deref(),
+            recovery_document_id: None,
+            peer_salt: None,
+            device_signing_public_key: pk,
+        },
     )?;
-    let plan = plan_peer_refusal_recovery(
+    let rebase_claim =
+        build_rebase_peer_claim(rng, signer, scope_doc_id.as_deref(), &new_salt, now_iso)?;
+    let pending_bases = [doc_row.pending_base_version.as_deref()];
+    let plan = plan_peer_refusal_recovery_with_claim(
         &recon.doc,
         new_peer,
         kind,
         frontiers,
-        doc_row.committed_version.as_deref(),
-        &[doc_row.pending_base_version.as_deref()],
-        &queued_bounds,
+        &PeerRefusalBounds {
+            committed_version: doc_row.committed_version.as_deref(),
+            pending_bases: &pending_bases,
+            queued: &queued_bounds,
+        },
+        rebase_claim,
     )?;
-    let mut rebased_fork = None;
-    let (committed_version, update_bytes, excluded_peer, salt_opt) = match plan {
+    let (committed_version, update_bytes, excluded_peer, salt_opt, rebased_fork) = match plan {
         PeerRefusalRecovery::Rebase {
             committed_version,
             fork,
             update_bytes,
-        } => {
-            rebased_fork = Some(fork);
-            (
-                committed_version,
-                update_bytes,
-                new_peer,
-                Some(new_salt.as_str()),
-            )
-        }
+        } => (
+            committed_version,
+            update_bytes,
+            new_peer,
+            Some(new_salt.as_str()),
+            Some(fork),
+        ),
         PeerRefusalRecovery::Relay {
             committed_version,
             update_bytes,
-        } => (committed_version, update_bytes, current_peer, None),
+        } => (committed_version, update_bytes, current_peer, None, None),
         PeerRefusalRecovery::NothingToCut | PeerRefusalRecovery::NothingToRelay => {
             return Ok(false);
         }
     };
     let active_doc = rebased_fork.as_ref().unwrap_or(&recon.doc);
-    let (recovery_bytes, live_bytes) =
-        split_recovery_and_live_peers(active_doc, &update_bytes, &queued, excluded_peer)?;
+    commit_planned_recovery(
+        storage,
+        rng,
+        &mut doc_row,
+        &PlannedRecovery {
+            active_doc,
+            queued: &queued,
+            excluded_peer,
+            update_bytes: &update_bytes,
+            committed_version: &committed_version,
+            salt_opt,
+            prev_rev: prev_rev.as_deref(),
+            consumed_row_ids: &consumed_row_ids,
+            app_kind,
+            local_id,
+            now_iso,
+        },
+    )
+}
+
+struct PlannedRecovery<'a> {
+    active_doc: &'a LoroDoc,
+    queued: &'a [DocumentHistoryUpdate],
+    excluded_peer: u64,
+    update_bytes: &'a [u8],
+    committed_version: &'a str,
+    salt_opt: Option<&'a str>,
+    prev_rev: Option<&'a str>,
+    consumed_row_ids: &'a [String],
+    app_kind: &'a str,
+    local_id: &'a str,
+    now_iso: &'a str,
+}
+
+fn commit_planned_recovery<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    storage: &mut S,
+    rng: &mut R,
+    doc_row: &mut tearleads_client::repos::documents::DocumentRecord,
+    plan: &PlannedRecovery<'_>,
+) -> Result<bool, SyncError> {
+    let (recovery_bytes, live_bytes) = split_recovery_and_live_peers(
+        plan.active_doc,
+        plan.update_bytes,
+        plan.queued,
+        plan.excluded_peer,
+    )?;
     let (snap, end_vv) = (
-        export_full_history_snapshot(active_doc)?,
-        encode_version_vector(active_doc),
+        export_full_history_snapshot(plan.active_doc)?,
+        encode_version_vector(plan.active_doc),
     );
     let (new_rev, outbox_uid) = (random_uuid_v4(rng)?, random_uuid_v4(rng)?);
     let rec_uid = recovery_bytes
@@ -289,21 +286,21 @@ pub(in crate::sync) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: R
         .transpose()?;
     commit_peer_recovery_cas(
         storage,
-        &mut doc_row,
+        doc_row,
         &PeerRecoveryCommit {
-            app_kind,
-            local_id,
-            expected_prev_rev: prev_rev.as_deref(),
+            app_kind: plan.app_kind,
+            local_id: plan.local_id,
+            expected_prev_rev: plan.prev_rev,
             new_rev: &new_rev,
             snap: &snap,
             end_vv: &end_vv,
             recovery_outbox: rec_uid.as_deref().zip(recovery_bytes.as_deref()),
             outbox_uid: &outbox_uid,
             update_bytes: &live_bytes,
-            committed_version: &committed_version,
-            new_salt: salt_opt,
-            consumed_row_ids: &consumed_row_ids,
-            now_iso,
+            committed_version: plan.committed_version,
+            new_salt: plan.salt_opt,
+            consumed_row_ids: plan.consumed_row_ids,
+            now_iso: plan.now_iso,
             replacement_attribution: None,
         },
     )
@@ -416,36 +413,43 @@ pub(in crate::sync) fn sample_fresh_peer_salt_for_step<
     deps: &mut crate::sync::steps::step_http::StepRuntimeDeps<'_, P>,
     doc: &LoroDoc,
     old_peer: u64,
+    app_kind: &str,
     local_id: &str,
+    document_id: Option<&str>,
 ) -> Result<(String, u64), SyncError> {
+    let pk = PeerClaimSigner::from_mutation_author(deps.exec.author())
+        .map(|_| deps.exec.author().signer_public_key.as_slice());
     sample_fresh_peer_salt(
         deps.rng,
         doc,
-        deps.exec.runtime_peer_seed(),
-        deps.exec.peer_id(),
         old_peer,
-        &deps.exec.author().signer_user_id,
-        local_id,
+        &PeerIdDerivationInput {
+            runtime_seed: deps.exec.runtime_peer_seed(),
+            base_peer_id: deps.exec.peer_id(),
+            user_id: Some(&deps.exec.author().signer_user_id),
+            app_kind,
+            local_id,
+            document_id,
+            recovery_document_id: None,
+            peer_salt: None,
+            device_signing_public_key: pk,
+        },
     )
 }
 
 pub(in crate::sync) fn sample_fresh_peer_salt<R: RngPort + ?Sized>(
     rng: &mut R,
     doc: &LoroDoc,
-    runtime_peer_seed: Option<&str>,
-    base_peer_id: u64,
     current_peer: u64,
-    user_id: &str,
-    local_id: &str,
+    base: &PeerIdDerivationInput<'_>,
 ) -> Result<(String, u64), SyncError> {
     let vv = doc.oplog_vv();
     for _ in 0..32_u8 {
         let salt = random_uuid_v4(rng)?;
-        let candidate = if let Some(seed) = runtime_peer_seed.filter(|s| !s.is_empty()) {
-            derive_record_peer_id(seed, Some(user_id), local_id, Some(&salt))?
-        } else {
-            derive_salted_peer_id(base_peer_id, user_id, local_id, &salt)?
-        };
+        let candidate = derive_peer_id_with_optional_key(&PeerIdDerivationInput {
+            peer_salt: Some(&salt),
+            ..*base
+        })?;
         if candidate > 0 && candidate != current_peer && !vv.contains_key(&candidate) {
             return Ok((salt, candidate));
         }

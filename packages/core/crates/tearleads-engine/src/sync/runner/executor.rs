@@ -346,6 +346,9 @@ impl DefaultSyncLaneExecutor {
         app_kind: &str,
         local_id: &str,
     ) -> Result<u64, SyncError> {
+        let claim_pk =
+            crate::sync::documents::peer_claim::PeerClaimSigner::from_mutation_author(&self.author)
+                .map(|_| self.author.signer_public_key.as_slice());
         resolve_document_peer_id_with_seed(
             storage,
             app_kind,
@@ -353,6 +356,7 @@ impl DefaultSyncLaneExecutor {
             self.runtime_peer_seed(),
             self.peer_id,
             &self.author.signer_user_id,
+            claim_pk,
         )
     }
 
@@ -460,24 +464,6 @@ impl DefaultSyncLaneExecutor {
             mutation_context_for_author!(self, author, now_iso),
             &mut self.known_container_keks,
         )
-    }
-
-    pub(in crate::sync) fn has_removed_slot_states(&self, document_id: &str) -> bool {
-        self.removed_slot_states
-            .get(document_id)
-            .is_some_and(|m| !m.is_empty())
-    }
-
-    pub(in crate::sync) fn rejected_served_bindings_mut(&mut self) -> &mut StringSet {
-        &mut self.rejected_served_bindings
-    }
-
-    pub(in crate::sync) fn recovered_kek_log_epochs_mut(&mut self) -> &mut StringMap<u32> {
-        &mut self.recovered_kek_log_epochs
-    }
-
-    pub(in crate::sync) fn stats_mut(&mut self) -> &mut SyncExecutorStats {
-        &mut self.stats
     }
 }
 

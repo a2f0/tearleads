@@ -368,6 +368,7 @@ fn verify_cursor_stops_after_256_empty_pages_and_resets_streak_on_non_empty() {
         sent_cursor: None,
         page_count,
         held: HeldPeople::default(),
+        warmed_claim_authors: false,
     };
 
     let mut state = VerifyScratchState::default();

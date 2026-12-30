@@ -1,6 +1,6 @@
 # Rust core architecture and host topologies
 
-[`packages/core`](../../packages/core/README.md) is a 16-crate Rust workspace
+[`packages/core`](../../packages/core/README.md) is the Rust workspace
 ([`Cargo.toml`](../../packages/core/Cargo.toml)) that powers Tearleads'
 cryptography, keying verifiers, client state machines, ViewModels, native
 SQLite/storage bindings, target-neutral stateful client runtime, co-located
@@ -9,22 +9,22 @@ lint, safety, and binary-hygiene rules, see [Rust standards](rust-standards.md);
 for the binary ABI, schema options, and 7-effect host runtime specification, see
 [Core host runtime & binary ABI contract](core-host-runtime-contract.md).
 
-![Three-tier map of the 16 Rust workspace crates under packages/core across pure Sans-I/O crates, runtime engines and verification crates, and four delivery topologies: tearleads-wasm, tearleads-engine-wasm, tearleads-native, and tearleads-host plus tearleads-cli.](../diagrams/rust-core-and-hosts.svg)
+![Three-tier map of the Rust workspace crates under packages/core across pure Sans-I/O crates, runtime engines and verification crates, and four delivery topologies: tearleads-wasm, tearleads-engine-wasm, tearleads-native, and tearleads-host plus tearleads-cli.](../diagrams/rust-core-and-hosts.svg)
 
-## Workspace crates (16 members)
+## Workspace crates
 
 | Layer | Crate | `unsafe_code` | Role |
 | --- | --- | --- | --- |
 | Contracts & core | [`tearleads-proto`](../../packages/core/crates/tearleads-proto/) | `forbid` | Generated Protobuf types, handler traits, RPC dispatchers, and `Drop` zeroization |
 | Contracts & core | [`tearleads-core`](../../packages/core/crates/tearleads-core/) | `forbid` | Pure Sans-I/O crypto and protocol trust kernel (ML-KEM-1024, ML-DSA-87, canonical JSON, keying verifiers, BIP39) |
-| Contracts & core | [`tearleads-client`](../../packages/core/crates/tearleads-client/) | `forbid` | Pure Sans-I/O client engine: I/O port traits, 93-table SQLite schema & v1–v37 migrations, repositories, `.tbu` v19 header framing, and domain state machines |
-| Contracts & core | [`tearleads-viewmodels`](../../packages/core/crates/tearleads-viewmodels/) | `forbid` | Headless slice-scoped ViewModels (`documents`, `runtime`, `slice`, `slices`, `store`) backed by 5 `viewmodels/v1/*.proto` schemas |
-| Runtime engines | [`tearleads-engine`](../../packages/core/crates/tearleads-engine/) | `forbid` | Native + `wasm32` client runtime: Loro CRDT, 26 document projectors, FTS5 materializer, encrypted blob store v2, `.tbu` v19 backup/restore, VFS projection/note updates, and `SyncEngine` |
-| Runtime engines | [`tearleads-runtime`](../../packages/core/crates/tearleads-runtime/) | `forbid` | Target-neutral stateful client runtime: `EngineHostCallbacks`, `WasmEngineState`, Protobuf `tearleads.engine.*` RPC command dispatch, all 10 live SQLite-backed ViewModel slice materializers, and `WasmSyncRuntime` shared by `tearleads-engine-wasm`, `tearleads-native`, `tearleads-sim`, and `tearleads-fuzz` |
+| Contracts & core | [`tearleads-client`](../../packages/core/crates/tearleads-client/) | `forbid` | Pure Sans-I/O client engine: I/O port traits, canonical SQLite schema & append-only migrations ([`schema/`](../../packages/core/crates/tearleads-client/src/schema/)), repositories, `.tbu` v19 header framing, and domain state machines |
+| Contracts & core | [`tearleads-viewmodels`](../../packages/core/crates/tearleads-viewmodels/) | `forbid` | Headless slice-scoped ViewModels (`documents`, `runtime`, `slice`, `slices`, `store`) backed by `viewmodels/v1/*.proto` schemas |
+| Runtime engines | [`tearleads-engine`](../../packages/core/crates/tearleads-engine/) | `forbid` | Native + `wasm32` client runtime: Loro CRDT, document projectors ([`tearleads-client/src/projectors/`](../../packages/core/crates/tearleads-client/src/projectors/) via [`projectors/`](../../packages/core/crates/tearleads-engine/src/projectors/)), FTS5 materializer, encrypted blob store v2, `.tbu` v19 backup/restore, VFS projection/note updates, and `SyncEngine` |
+| Runtime engines | [`tearleads-runtime`](../../packages/core/crates/tearleads-runtime/) | `forbid` | Target-neutral stateful client runtime: `EngineHostCallbacks`, `WasmEngineState`, Protobuf `tearleads.engine.*` RPC command dispatch, live SQLite-backed ViewModel slice materializers, and `WasmSyncRuntime` shared by `tearleads-engine-wasm`, `tearleads-native`, `tearleads-sim`, and `tearleads-fuzz` |
 | Runtime engines | [`tearleads-sqlite`](../../packages/core/crates/tearleads-sqlite/) | `deny` | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 208.0, ChaCha20) driver and POSIX VFS (`0600` mode, symlink and temp-file refusal) |
 | Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Shared Protobuf RPC router (`dispatch_bytes`, used by both `tearleads-wasm` and `tearleads-native`) plus non-`wasm32` `NativeHostRuntime` and hardware-accelerated `NativeBulkCrypto` |
 | Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC modules (`0` host imports): full core (`tearleads_wasm_bg.wasm`, ≤ 540,000 B gzip) and slim `page-only` helpers (`page/tearleads_page_wasm_bg.wasm`, ≤ 118,000 B gzip) |
-| Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | Thin `wasm32-wasip1` co-located worker ABI wrapper around `tearleads-runtime`: 6 `tearleads_engine_*` exports (`tearleads_engine_proto_call`), 5 synchronous `tearleads_host` imports, and the binary SQL/blob host frame codec (≤ 2,500,000 B gzip) |
+| Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | Thin `wasm32-wasip1` co-located worker ABI wrapper around `tearleads-runtime`: 6 `tearleads_engine_*` exports (`tearleads_engine_proto_call`), 5 synchronous `tearleads_host` imports, and the binary SQL/blob host frame codec (≤ 2,512,000 B gzip) |
 | Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v7 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, unified Rust engine handles, and the in-process native sync / background sync driver for Electrobun and Capacitor iOS/Android builds |
 | Delivery boundaries | [`tearleads-host`](../../packages/core/crates/tearleads-host/) | `forbid` | Reusable native host runtime (`ureq` TLS HTTP, `tungstenite` WS, `StoreLock`, OS keychain, `NativeAccountStore`, mountable VFS) |
 | Delivery boundaries | [`tearleads-cli`](../../packages/core/crates/tearleads-cli/README.md) | `forbid` | Standalone zero-Bun native Rust `tearleads` CLI binary over `tearleads-host` and `tearleads-engine` |
@@ -59,7 +59,7 @@ for the binary ABI, schema options, and 7-effect host runtime specification, see
 2. **Co-located Engine WASM (`tearleads-engine-wasm` —
    `@tearleads/core/engine-wasm`)**: browser Dedicated Worker runtime
    (`engine-worker.js` + `tearleads_engine_wasm.wasm`) co-locating
-   `tearleads-engine`, `sqlite3.wasm` (`opfs-sahpool`), all 10 live
+   `tearleads-engine`, `sqlite3.wasm` (`opfs-sahpool`), live
    SQLite-backed ViewModel slices, and a `TLB2` dual-pack OPFS blob store.
    Wired into `app-web` (precached in the service worker and served from a
    directory named by its content) and Capacitor's non-native browser dev shell
@@ -144,7 +144,7 @@ stateful engine through the reactive `EngineClient`:
   [`useEngineSlice.ts`](../../packages/app/src/providers/engine/useEngineSlice.ts))**:
   exposes `createEngineClient` over worker, direct, and remote native-bridge
   transports (`createWorkerEngineTransport`, `createDirectEngineTransport`,
-  `createRemoteEngineTransport`) for all 10 live SQLite-backed ViewModel slices
+  `createRemoteEngineTransport`) for the live SQLite-backed ViewModel slices
   (`runtime`, `explorer`, `document-session`, `document-history`, `calendar`,
   `sync-queues`, `org-manager`, `favorites`, `contacts`, `system-monitor`).
   `AppRuntimeProvider` always mounts `EngineProvider`, which opens the client

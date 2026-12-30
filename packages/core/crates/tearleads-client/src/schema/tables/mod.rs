@@ -24,6 +24,7 @@ mod typed_places;
 
 use super::TableDefinition;
 
+pub(in crate::schema) use identities_and_devices::OWN_DEVICE_LABELS;
 pub(in crate::schema) use keying_checkpoints::TRANSPARENCY_LOG_PINS;
 pub(in crate::schema) use local_repairs::LOCAL_REPAIRS;
 

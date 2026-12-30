@@ -46,13 +46,17 @@ export interface DocumentHistory {
 }
 
 export interface DocumentHistoryVerifiedRange {
-  readonly authorityKind: "direct";
+  readonly authorityKind: "authored" | "relayed" | "direct";
+  readonly authorDeviceId?: string;
+  readonly authorKeyFingerprint?: string;
+  readonly authorUserId?: string;
   readonly createdAt: string;
   readonly endCounter: number;
   readonly peerId: string;
   readonly signedAt: string;
   readonly startCounter: number;
   readonly updateId: string;
+  readonly writerDeviceId?: string;
   readonly writerKeyFingerprint: string;
   readonly writerUserId: string;
 }

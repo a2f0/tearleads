@@ -164,13 +164,17 @@ fn open_device_summaries<C: BulkCryptoPort + ?Sized>(
         let descriptor = entry.encrypted_descriptor.as_deref().and_then(|sealed| {
             open_user_device_descriptor(crypto, head_secret, user_id, &entry.device_id, sealed).ok()
         });
+        let label_unreadable = entry.encrypted_label.is_some() && label.is_none();
+        let descriptor_unreadable = entry.encrypted_descriptor.is_some() && descriptor.is_none();
         out.push(UserDeviceSummary {
             device_id: entry.device_id.clone(),
             signing_key_fingerprint: entry.signing_key_fingerprint.clone(),
             encapsulation_key_fingerprint: entry.encapsulation_key_fingerprint.clone(),
             added_at: entry.added_at.clone(),
             label,
+            label_unreadable,
             descriptor,
+            descriptor_unreadable,
             is_current_device: current_device_id == Some(entry.device_id.as_str()),
         });
     }

@@ -452,4 +452,24 @@ impl DefaultSyncLaneExecutor {
             );
         }
     }
+
+    pub(in crate::sync) fn has_removed_slot_states(&self, document_id: &str) -> bool {
+        self.removed_slot_states
+            .get(document_id)
+            .is_some_and(|m| !m.is_empty())
+    }
+
+    pub(in crate::sync) fn rejected_served_bindings_mut(&mut self) -> &mut StringSet {
+        &mut self.rejected_served_bindings
+    }
+
+    pub(in crate::sync) fn recovered_kek_log_epochs_mut(&mut self) -> &mut StringMap<u32> {
+        &mut self.recovered_kek_log_epochs
+    }
+
+    pub(in crate::sync) fn stats_mut(
+        &mut self,
+    ) -> &mut crate::sync::runner::executor::SyncExecutorStats {
+        &mut self.stats
+    }
 }

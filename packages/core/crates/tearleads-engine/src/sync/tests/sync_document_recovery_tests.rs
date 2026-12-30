@@ -248,6 +248,7 @@ fn push_handles_409_rekey_bound_400_epoch_ahead_and_authoritative_404_rules() {
         writer_public_key: &pub_k,
         writer_secret_key: Zeroizing::new(priv_k.clone()),
         content_key_bundle: None,
+        peer_signer_keys: None,
         rekey_only_pass_count: rekey_passes,
         now_iso: "2026-04-01T00:00:01.000Z",
     };
