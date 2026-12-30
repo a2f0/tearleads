@@ -2,7 +2,7 @@
 
 Every bound the protocol enforces, where it is enforced, and what happens past
 it. Browser, device, and host bounds without a constant here are in
-[soft limits](./limits-soft.md). Most limits have two kinds:
+[soft limits](./limits-soft.md). Most limits are of two kinds:
 
 - **Refusal.** The request is rejected and the client must change what it
   sends: wire bounds against hostile/runaway input, or tree-growth bounds that

@@ -14,8 +14,8 @@ A coded not-found response only prompts proof fetching. Every signature in a
 proof can be valid and still say nothing about this document: the server can make
 up a person, a folder and an organization. So the client compares the proof with
 what this device has verified itself, and takes nothing of that from the proof
-([`sync/purge_standing.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_standing.rs),
-[`sync/purge_path.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_path.rs)):
+([`sync/deletions/purge_standing.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_standing.rs),
+[`sync/deletions/purge_path.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_path.rs)):
 
 - **Organization.** It is the one that this device knows the document or its
   folders in.
@@ -28,7 +28,7 @@ what this device has verified itself, and takes nothing of that from the proof
 - **People.** The key of a person whom this device has not met is accepted only
   if a verified group or folder state commits to it. The server's directory alone
   does not count, and nobody is pinned because of it
-  ([`sync/purge_signers.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_signers.rs)).
+  ([`sync/deletions/purge_signers.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_signers.rs)).
   A group that this device has never verified is not loaded for a proof.
 
 ### A later pinned head on the path
@@ -79,7 +79,7 @@ before. The rows do not tell which of the two is false, because a server can
 have planted either. Only the signature under the first state of an
 organization's policy does: if the user founded the organization in which the
 device knows the document, the deletion elsewhere is false
-([`sync/false_deletions.rs`](../../packages/core/crates/tearleads-engine/src/sync/transport/false_deletions.rs)).
+([`sync/transport/false_deletions.rs`](../../packages/core/crates/tearleads-engine/src/sync/transport/false_deletions.rs)).
 
 - Each start looks for such records with one local query. Without one, nothing
   is requested. With some, the sync reads the policy of each organization in
@@ -112,7 +112,7 @@ the user selected. The Explorer reads it again when the user confirms
 a folder that left the Trash while the dialog was open is not deleted. Right
 before signing, the client compares the selection with
 the document's verified head, which must not be older than its own checkpoints
-([`sync/purge_placement.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_placement.rs)):
+([`sync/deletions/purge_placement.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_placement.rs)):
 
 - The document has no signed link outside the folders being deleted.
 - The signed path runs through the selected folder, below the parent it was
@@ -174,7 +174,7 @@ documents. It is that short because the engine starts a run over after each
 answer and prepares every earlier step again. A run also begins nothing new after
 15 seconds, since its caller waits only 30 seconds for it. What the user selected
 is read once, when the deletion starts
-([`sync/purge_selection.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_selection.rs)):
+([`sync/deletions/purge_selection.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_selection.rs)):
 the documents, the folders, and where they were. A run that has no requests left
 hands back what it has not reached, and the caller starts the next run with that
 ([`engineContainerPurge.ts`](../../packages/client-sdk/src/engine-workflows/containers/engineContainerPurge.ts)).
@@ -196,7 +196,7 @@ hands back what it has not reached, and the caller starts the next run with that
 - What is moved out of the selection on this device after the start is kept too,
   even if the move is not sent yet and no signed path shows it. This also holds
   during a run, until the request that deletes the item is sent
-  ([`sync/purge_run.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_run.rs)).
+  ([`sync/deletions/purge_run.rs`](../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_run.rs)).
   What was never sent is deleted without a request, so it can be moved out until
   the last answer of its run is in.
 - What the user may no longer read or change is kept, and the rest is deleted.

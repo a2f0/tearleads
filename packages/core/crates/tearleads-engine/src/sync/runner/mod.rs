@@ -1,4 +1,4 @@
-/// Production [`coordinator::SyncLaneExecutor`] (`DefaultSyncLaneExecutor`) over real ports.
+/// Production [`crate::sync::coordinator::SyncLaneExecutor`] (`DefaultSyncLaneExecutor`) over real ports.
 pub mod executor;
 pub(in crate::sync) mod executor_attach;
 pub(in crate::sync) mod executor_attach_detach;

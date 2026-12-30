@@ -357,7 +357,7 @@ test("a model cell needs a token or an explicit boundary-assumption marker", () 
 test("Rust production sources support lifetimes, nested comments, and exclude test/sim crates", () => {
   expect(
     isProductionSourcePath(
-      "packages/core/crates/tearleads-engine/src/sync/realtime.rs",
+      "packages/core/crates/tearleads-engine/src/sync/transport/realtime.rs",
     ),
   ).toBe(true);
   expect(
