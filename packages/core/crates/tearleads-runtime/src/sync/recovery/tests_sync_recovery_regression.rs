@@ -14,7 +14,7 @@ use tearleads_engine::sync::coordinator_lanes::SyncLaneKind;
 use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::queries::tests_query_ops::{call_ok, exec_sql};
+use crate::queries::tests_query_ops::exec_sql;
 use crate::session_state::WasmEngineState;
 use crate::sync::sync_effects::{CancelledLiveSync, DocumentSyncOpState, PendingHttpOp};
 use crate::sync::sync_state::DriverEvent;
@@ -24,6 +24,7 @@ use crate::sync::tests_wave8b_runtime::{
     acknowledge_ws, init_authed_sync, seed_container, seed_doc_row, send_known_containers_ack,
 };
 use crate::test_host::NativeCallbackHost;
+use crate::test_host::call_state_ok_result as call_ok;
 
 const NOW_ISO: &str = "2026-04-07T00:00:00.000Z";
 

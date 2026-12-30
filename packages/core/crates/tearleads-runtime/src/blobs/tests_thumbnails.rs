@@ -1,16 +1,18 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort as _, PortError};
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::{BlobError, PureRustBulkCrypto};
 use tearleads_engine::sync::hex_lower;
+use tearleads_proto::engine::v1 as pb;
 
 use crate::blobs::commands_thumbnails::clear_blob_thumbnails_core;
 use crate::host_bridge::EngineHostCallbacks;
-use crate::queries::tests_query_ops::call_ok;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{
+    NativeCallbackHost, attachment_input_proto, delete_document_proto, get_blob_thumbnail_proto,
+    install_blob_key_proto, read_blob_proto, record_blob_thumbnail_proto, save_doc_proto_req,
+    save_document_proto, setup_migrated_host, upsert_container_proto, write_blob_proto,
+};
 
 fn seed_doc_with_blobs(
     host: &NativeCallbackHost,
@@ -22,54 +24,29 @@ fn seed_doc_with_blobs(
         /* sha */ &str,
     )],
 ) {
-    let items: Vec<Value> = attachments
+    let mut req = save_doc_proto_req(
+        local_id,
+        "seed-1",
+        Some("ctr-1"),
+        None,
+        None,
+        Some(local_id),
+    );
+    req.attachments = attachments
         .iter()
         .map(|(slot, key, sha)| {
-            json!({
-                "slotId": slot,
-                "storageKey": key,
-                "name": format!("{key}.png"),
-                "mimeType": "image/png",
-                "byteLength": 5,
-                "contentSha256": sha,
-            })
+            let name = format!("{key}.png");
+            attachment_input_proto(slot, Some(key), None, &name, Some("image/png"), 5, sha)
         })
         .collect();
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "localId": local_id,
-            "containerId": "ctr-1",
-            "runtimePeerSeed": "seed-1",
-            "text": local_id,
-            "attachments": items,
-        }),
-    );
+    let _ = save_document_proto(host, state, &req);
 }
 
 #[test]
 fn delete_document_purge_blobs_removes_unreferenced_thumbnails_only() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "installBlobKey",
-        &json!({
-            "blobKeyBase64": encode_canonical_base64(&[0x51_u8; 32]),
-            "blobNamespace": "ns-doc-del-thumb",
-            "allowLocalSeeding": false,
-        }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({ "id": "ctr-1", "organizationId": "org-1", "displayName": "Root" }),
-    );
+    let (host, mut state) = setup_migrated_host();
+    install_blob_key_proto(&host, &mut state, &[0x51_u8; 32], "ns-doc-del-thumb");
+    upsert_container_proto(&host, &mut state, "ctr-1", "org-1", Some("Root"));
     let sha_a = hex_lower(&PureRustBulkCrypto.sha256(b"img-a"));
     let sha_b = hex_lower(&PureRustBulkCrypto.sha256(b"img-b"));
     for (key, bytes) in [
@@ -80,24 +57,16 @@ fn delete_document_purge_blobs_removes_unreferenced_thumbnails_only() {
         ("blob-shared@small", b"sm-b".as_slice()),
         ("blob-shared@large", b"lg-b".as_slice()),
     ] {
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "writeBlob",
-            &json!({ "storageKey": key, "dataBase64": encode_canonical_base64(bytes) }),
-        );
+        write_blob_proto(&host, &mut state, key, bytes);
     }
     for key in ["blob-sole", "blob-shared"] {
-        let _ = call_ok(
+        let _ = record_blob_thumbnail_proto(
             &host,
             &mut state,
-            "recordBlobThumbnail",
-            &json!({
-                "storageKey": key,
-                "status": "ready",
-                "mimeType": "image/webp",
-                "rendererVersion": 1,
-            }),
+            key,
+            pb::BlobThumbnailStatus::Ready,
+            Some("image/webp"),
+            Some(1),
         );
     }
     seed_doc_with_blobs(
@@ -113,45 +82,27 @@ fn delete_document_purge_blobs_removes_unreferenced_thumbnails_only() {
         &[("s2", "blob-shared", &sha_b)],
     );
 
-    let res = call_ok(
-        &host,
-        &mut state,
-        "deleteDocument",
-        &json!({ "localId": "doc-del", "force": true, "purgeBlobs": true }),
-    );
-    assert_eq!(res["purgedBlobCount"], 1);
+    let res = delete_document_proto(&host, &mut state, "doc-del", true, true);
+    assert_eq!(res.purged_blob_count, 1);
 
     for key in ["blob-sole", "blob-sole@small", "blob-sole@large"] {
         assert!(
-            call_ok(&host, &mut state, "readBlob", &json!({ "storageKey": key }))["dataBase64"]
-                .is_null(),
+            read_blob_proto(&host, &mut state, key).is_none(),
             "expected {key} to be purged"
         );
     }
-    assert!(
-        call_ok(
-            &host,
-            &mut state,
-            "getBlobThumbnail",
-            &json!({ "storageKey": "blob-sole" })
-        )["thumbnail"]
-            .is_null()
-    );
+    assert!(get_blob_thumbnail_proto(&host, &mut state, "blob-sole").is_none());
     for key in ["blob-shared", "blob-shared@small", "blob-shared@large"] {
         assert!(
-            call_ok(&host, &mut state, "readBlob", &json!({ "storageKey": key }))["dataBase64"]
-                .is_string(),
+            read_blob_proto(&host, &mut state, key).is_some(),
             "expected {key} to remain"
         );
     }
     assert_eq!(
-        call_ok(
-            &host,
-            &mut state,
-            "getBlobThumbnail",
-            &json!({ "storageKey": "blob-shared" })
-        )["thumbnail"]["status"],
-        "ready"
+        get_blob_thumbnail_proto(&host, &mut state, "blob-shared")
+            .unwrap()
+            .status,
+        i32::from(pb::BlobThumbnailStatus::Ready)
     );
 }
 
@@ -182,29 +133,15 @@ fn clear_blob_thumbnails_keeps_non_ready_row_when_blob_delete_fails() {
         }
     }
 
-    let inner = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&inner, &mut state, "migrateSchema", &json!({}));
-    let _ = call_ok(
+    let (inner, mut state) = setup_migrated_host();
+    install_blob_key_proto(&inner, &mut state, &[0x52_u8; 32], "ns-fail-del");
+    let _ = record_blob_thumbnail_proto(
         &inner,
         &mut state,
-        "installBlobKey",
-        &json!({
-            "blobKeyBase64": encode_canonical_base64(&[0x52_u8; 32]),
-            "blobNamespace": "ns-fail-del",
-            "allowLocalSeeding": false,
-        }),
-    );
-    let _ = call_ok(
-        &inner,
-        &mut state,
-        "recordBlobThumbnail",
-        &json!({
-            "storageKey": "blob-fail",
-            "status": "ready",
-            "mimeType": "image/webp",
-            "rendererVersion": 1,
-        }),
+        "blob-fail",
+        pb::BlobThumbnailStatus::Ready,
+        Some("image/webp"),
+        Some(1),
     );
 
     let failing = FailingDeleteHost(inner);
@@ -214,32 +151,26 @@ fn clear_blob_thumbnails_keeps_non_ready_row_when_blob_delete_fails() {
     assert!(err.1.contains("disk busy"));
 
     // Row stays tracked as non-ready (never left `ready`, never dropped while files remain).
-    let thumb = call_ok(
-        &failing.0,
-        &mut state,
-        "getBlobThumbnail",
-        &json!({ "storageKey": "blob-fail" }),
+    assert_eq!(
+        get_blob_thumbnail_proto(&failing.0, &mut state, "blob-fail")
+            .unwrap()
+            .status,
+        i32::from(pb::BlobThumbnailStatus::Retryable)
     );
-    assert_eq!(thumb["thumbnail"]["status"], "retryable");
 }
 
 #[test]
 fn clear_blob_thumbnails_deletes_files_even_without_installed_blob_key() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let (host, mut state) = setup_migrated_host();
     host.write_blob_direct("blob-nokey@small", b"sm").unwrap();
     host.write_blob_direct("blob-nokey@large", b"lg").unwrap();
-    let _ = call_ok(
+    let _ = record_blob_thumbnail_proto(
         &host,
         &mut state,
-        "recordBlobThumbnail",
-        &json!({
-            "storageKey": "blob-nokey",
-            "status": "ready",
-            "mimeType": "image/webp",
-            "rendererVersion": 1,
-        }),
+        "blob-nokey",
+        pb::BlobThumbnailStatus::Ready,
+        Some("image/webp"),
+        Some(1),
     );
 
     // No blob key installed on `state`, yet clear still deletes both files and the row.

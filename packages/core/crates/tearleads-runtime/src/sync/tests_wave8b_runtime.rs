@@ -23,9 +23,10 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::queries::tests_query_ops::{call_ok, exec_sql, slice_rev};
+use crate::queries::tests_query_ops::exec_sql;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{NativeCallbackHost, call_state_raw as call_raw};
+use crate::test_host::{call_state_ok_result as call_ok, slice_rev};
 
 const NOW_ISO: &str = "2026-04-07T00:00:00.000Z";
 
