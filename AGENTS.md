@@ -82,11 +82,12 @@ migrations (unless generating a migration), or `generated/` (regenerate per
   fixture files) and directories at most 60 direct non-excluded tracked files
   (`scripts/checks/lintSourceShape.ts`). Do not grow over-limit
   files or folders incidentally, avoid casual suppressions (including Rust
-  `clippy::too_many_arguments`) or new `export *` barrels, and lower budgets in
-  `scripts/checks/sourceShapeBaseline.json` in the same commit when an
-  over-limit file or folder shrinks or a suppression is removed (verify merged
-  with fresh `main` when changing `directoryFileCounts` or hitting the 60-file
-  cap). Record
+  `clippy::too_many_arguments`), new non-wire `&Value`/`&[Value]` function
+  parameters in `tearleads-engine/src/{sync,admin}`, or new `export *` barrels,
+  and lower budgets in `scripts/checks/sourceShapeBaseline.json` in the same
+  commit when an over-limit file or folder shrinks, a suppression is removed,
+  or a non-wire `&Value` parameter is replaced (verify merged with fresh `main`
+  when changing `directoryFileCounts` or hitting the 60-file cap). Record
   duplication drops or justified rises via `bun run lint:duplication -- --apply`
   (`scripts/checks/duplicationBaseline.json`); whenever a recording lowers any
   entry, verify the branch merged with fresh `main` before merging per the

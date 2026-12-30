@@ -50,6 +50,7 @@ test("an installed pre-commit hook checks Git's temporary index for a partial co
     "scripts/lib/checkRoot.ts",
     "scripts/checks/lintSourceShape.ts",
     "scripts/checks/rustSourceScan.ts",
+    "scripts/checks/rustValueParamScan.ts",
     "scripts/checks/sourceShapeSnapshot.ts",
     "scripts/checks/sourceShapeBaseline.ts",
   ]) {

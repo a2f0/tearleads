@@ -319,10 +319,28 @@ especially `tearleads-engine` and `tearleads-runtime`:
   use single lowercase alphanumeric words). Keep file-move PRs separate from
   logic edits.
 - **WASM-safe trust-boundary typing**:
+  - Keep [`tearleads-core::keying`](../../packages/core/crates/tearleads-core/src/keying/)
+    on its single `JsValue` verification layer so the Rust core, Cloudflare
+    Workers (`@tearleads/api`), and Lean verification vectors execute one
+    shared verifier surface without split-brain or `serde::Deserialize`
+    code-size bloat. Only widen a `tearleads-core` verifier's return type to a
+    typed struct when a verifier currently returns `()` and forces
+    `tearleads-engine` to re-extract fields from raw `&Value`.
   - Do not pass unverified `serde_json::Value` across verification boundaries
-    with only a variable name asserting it was checked. Prefer zero-cost
-    `#[repr(transparent)]` or private-constructor `Verified*` wrapper types
-    whose constructors stay private to the verifier.
+    in `tearleads-engine` with only a variable name asserting it was checked.
+    Prefer zero-cost `#[repr(transparent)]` or private-constructor `Verified*`
+    wrapper types whose constructors stay private to the verifier. Non-wire
+    `&Value` and `&[Value]` function parameters under
+    [`tearleads-engine/src/sync`](../../packages/core/crates/tearleads-engine/src/sync/)
+    and
+    [`tearleads-engine/src/admin`](../../packages/core/crates/tearleads-engine/src/admin/)
+    (outside explicit wire, HTTP, JSON-parse, and WebSocket-codec boundary
+    modules) are ratcheted downward in
+    [`sourceShapeBaseline.json`](../../scripts/checks/sourceShapeBaseline.json)
+    (`rustNonWireValueParams`) via `bun run lint:source-shape`. That scanner
+    counts `fn` parameter lists only, not struct fields, so moving an
+    unverified `&Value` parameter into a context-struct field does not count
+    as trust-boundary progress and must be rejected in review.
   - Prefer concrete, non-generic newtypes for identifiers and hashes
     (`DocumentId`, `OrganizationId`, `ManifestHash`) over raw `&str` when
     multiple IDs travel together.

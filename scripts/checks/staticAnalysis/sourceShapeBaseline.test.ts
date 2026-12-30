@@ -74,6 +74,9 @@ test.each([
   { ...emptyBaseline, directoryFileCounts: { "src/a": 61.5 } },
   { ...emptyBaseline, directoryFileCounts: { "../outside": 65 } },
   { ...emptyBaseline, directoryFileCounts: { "src/a/": 65 } },
+  { ...emptyBaseline, rustNonWireValueParams: { "src/a.rs": 0 } },
+  { ...emptyBaseline, rustNonWireValueParams: { "src/a.rs": 1.5 } },
+  { ...emptyBaseline, rustNonWireValueParams: { "../outside.rs": 1 } },
   { fileSizes: {}, suppressions: {}, approvedStarExports: {} },
 ])("malformed baseline is rejected: %j", (baseline) => {
   const repo = setup();
