@@ -25,7 +25,9 @@ use super::admin_shared_org_rotation_history_fixtures::{
 };
 use crate::admin::http::AdminHttpClient;
 use crate::admin::member_key_look::UnfinishedKeyLook;
-use crate::admin::personal_org_rotation::PersonalOrgRotationActor;
+use crate::admin::personal_org_rotation::{
+    OrgRotationContext, PersonalOrgRotationActor, RotationPorts,
+};
 use crate::admin::policy_types::SignedPrincipalPolicyOutput;
 use crate::admin::shared_org_rotation::{
     KeyLookState, SharedOrgRotationOutcome, rotate_stale_shared_org_groups,
@@ -33,6 +35,7 @@ use crate::admin::shared_org_rotation::{
 use crate::admin::shared_org_rotation_refusals::KeyRefusal;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SessionContext;
+use crate::sync::ids::OrganizationId;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::sync::{SyncError, hex_lower};
@@ -457,26 +460,33 @@ impl SharedOrg {
         );
         let signer_device_id = self.bob.device_signer_id();
         let mut look = self.look.clone();
-        let outcome = rotate_stale_shared_org_groups(
-            &mut self.bob_device.db,
-            &mut client,
-            &PureRustBulkCrypto,
+        let mut held = HeldProjectionCitations::default();
+        let actor = PersonalOrgRotationActor {
+            user_id: BOB,
+            root_signing_public_key: &self.bob.root.signing_public_key,
+            root_recovery_public_key: &self.bob.root.recovery_public_key,
+            signer_device_id: &signer_device_id,
+            device_id: Some(&self.bob.device_id),
+            signer_signing_public_key: &self.bob.device_sig_pk,
+            signer_signing_secret_key: &self.bob.device_sig_sk,
+            user_secret_keys_by_fingerprint: user_keys,
+        };
+        let mut ports = RotationPorts {
+            storage: &mut self.bob_device.db,
+            client: &mut client,
+            crypto: &PureRustBulkCrypto,
             rng,
-            &mut HeldProjectionCitations::default(),
+            held: &mut held,
+        };
+        let outcome = rotate_stale_shared_org_groups(
+            &mut ports,
             &mut look,
-            &PersonalOrgRotationActor {
-                user_id: BOB,
-                root_signing_public_key: &self.bob.root.signing_public_key,
-                root_recovery_public_key: &self.bob.root.recovery_public_key,
-                signer_device_id: &signer_device_id,
-                device_id: Some(&self.bob.device_id),
-                signer_signing_public_key: &self.bob.device_sig_pk,
-                signer_signing_secret_key: &self.bob.device_sig_sk,
-                user_secret_keys_by_fingerprint: user_keys,
+            &OrgRotationContext {
+                actor: &actor,
+                organization_id: OrganizationId::new(ORG_ID),
+                now_ms: self.now_ms,
+                now_iso: NOW_ISO,
             },
-            ORG_ID,
-            self.now_ms,
-            NOW_ISO,
         )?;
         self.look = look;
         Ok(outcome)

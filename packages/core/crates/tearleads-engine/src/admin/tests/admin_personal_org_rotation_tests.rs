@@ -13,8 +13,8 @@ use super::admin_personal_org_rotation_fixtures::{
 };
 use crate::admin::http::AdminHttpClient;
 use crate::admin::personal_org_rotation::{
-    PendingPersonalOrgRotationFlushOutcome, PersonalOrgRotationActor,
-    flush_pending_personal_org_rotation, rotate_personal_org_after_device_removal,
+    OrgRotationContext, PendingPersonalOrgRotationFlushOutcome, PersonalOrgRotationActor,
+    RotationPorts, flush_pending_personal_org_rotation, rotate_personal_org_after_device_removal,
 };
 use crate::admin::policy_mutations_ops::{
     InitialGroupPolicyInput, InitialOrgPolicyInput, build_initial_group_policy,
@@ -33,6 +33,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::ids::OrganizationId;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -306,17 +307,23 @@ pub(crate) fn run_flush(
     actor: &PersonalOrgRotationActor<'_>,
 ) -> Result<PendingPersonalOrgRotationFlushOutcome, crate::sync::SyncError> {
     let clock = FixedClock(NOW_MS);
-    flush_pending_personal_org_rotation(
-        db,
-        &mut admin_client(http, &clock),
-        &PureRustBulkCrypto,
+    let mut client = admin_client(http, &clock);
+    let mut ports = RotationPorts {
+        storage: db,
+        client: &mut client,
+        crypto: &PureRustBulkCrypto,
         rng,
         held,
-        actor,
-        ORG_ID,
+    };
+    flush_pending_personal_org_rotation(
+        &mut ports,
+        &OrgRotationContext {
+            actor,
+            organization_id: OrganizationId::new(ORG_ID),
+            now_ms: NOW_MS,
+            now_iso: NOW_ISO,
+        },
         None,
-        NOW_MS,
-        NOW_ISO,
     )
 }
 
@@ -470,17 +477,22 @@ fn admins_commits_then_members_409_skips_re_rotating_admins_even_with_unconditio
     // 1st commit (Admins) succeeds, 2nd commit (Members) hits 409, 3rd commit (Members retry) succeeds.
     http.refusals = vec![200, 409];
     let mut client = admin_client(&mut http, &clock);
+    let mut ports = RotationPorts {
+        storage: &mut db1,
+        client: &mut client,
+        crypto: &PureRustBulkCrypto,
+        rng: &mut rng,
+        held: &mut held,
+    };
     let outcome = rotate_personal_org_after_device_removal(
-        &mut db1,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
-        &actor1,
-        ORG_ID,
+        &mut ports,
+        &OrgRotationContext {
+            actor: &actor1,
+            organization_id: OrganizationId::new(ORG_ID),
+            now_ms: NOW_MS,
+            now_iso: NOW_ISO,
+        },
         None,
-        NOW_MS,
-        NOW_ISO,
     )
     .unwrap();
     drop(client);

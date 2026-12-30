@@ -29,11 +29,16 @@ use crate::sync::tests::sync_container_test_helpers::{
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 use super::http::AdminHttpClient;
-use super::personal_org_rotation_rekey::plan_rekeys_for_ids;
+use super::personal_org_rotation::RotationPorts;
+use super::personal_org_rotation_acks::{
+    CommittedAckContext, CommittedRotationResponse, VerifiedRotationProjection,
+};
+use super::personal_org_rotation_rekey::{AncestorRenewalState, plan_rekeys_for_ids};
 use super::personal_org_rotation_remat::RekeyPlanState;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, ensure_member_targets_resolved, read_device_chain,
 };
+use crate::sync::ids::OrganizationId;
 
 /// The group may open the root and the folder at the bottom. The one between them
 /// has no grant, so the server does not name it.
@@ -58,8 +63,14 @@ fn a_folder_between_two_granted_ones_gets_a_new_key_too() {
     let ctx = make_ctx(alice, &keys, &targets, &groups, &signers);
     let mut state = RekeyPlanState {
         projections_by_id: BTreeMap::from([
-            ("ctr-other".to_owned(), root.clone()),
-            ("ctr-bottom".to_owned(), bottom),
+            (
+                "ctr-other".to_owned(),
+                VerifiedRotationProjection::from_test_value(root.clone()),
+            ),
+            (
+                "ctr-bottom".to_owned(),
+                VerifiedRotationProjection::from_test_value(bottom),
+            ),
         ]),
         ..Default::default()
     };
@@ -274,7 +285,10 @@ fn a_rotation_rekeys_a_folder_whose_member_advanced_within_the_same_key_epoch() 
         now_iso: "2026-06-02T00:00:00.000Z",
     };
     let make_state = |proj| RekeyPlanState {
-        projections_by_id: BTreeMap::from([("ctr-other".to_owned(), proj)]),
+        projections_by_id: BTreeMap::from([(
+            "ctr-other".to_owned(),
+            VerifiedRotationProjection::from_test_value(proj),
+        )]),
         ..Default::default()
     };
     let mut state_without = make_state(shared.clone());
@@ -328,7 +342,10 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
 
     let ids = ["ctr-below".to_owned()];
     let may_be_deleted = StringSet::from(["ctr-below".to_owned()]);
-    let mut served = BTreeMap::from([("ctr-below".to_owned(), below)]);
+    let mut served = BTreeMap::from([(
+        "ctr-below".to_owned(),
+        VerifiedRotationProjection::from_test_value(below),
+    )]);
     let mut known_keks = StringMap::new();
     let mut evicted = StringSet::new();
     let clock = FixedClock(1_780_358_400_000);
@@ -339,23 +356,31 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
             let before_policies = ctx.group_policies.clone();
             let mut admin_client =
                 AdminHttpClient::from_sync_client(authed_mock_client(http, &clock));
+            let mut rng = SplitMixRng(0xB10C);
+            let mut held = HeldProjectionCitations::default();
+            let mut ports = RotationPorts {
+                storage: &mut team.here.storage,
+                client: &mut admin_client,
+                crypto: &PureRustBulkCrypto,
+                rng: &mut rng,
+                held: &mut held,
+            };
+            let mut proven = ProvenDeletions::default();
             renew_returned_ancestors(
-                &mut team.here.storage,
-                &mut admin_client,
-                &PureRustBulkCrypto,
-                &mut SplitMixRng(0xB10C),
-                &mut HeldProjectionCitations::default(),
+                &mut ports,
+                &ctx,
                 &ids,
                 &may_be_deleted,
-                &mut ProvenDeletions::default(),
-                &ctx,
                 GroupsNow {
                     policies: &before_policies,
                     members_id: "members",
                 },
-                &mut served,
-                &mut known_keks,
-                &mut evicted,
+                &mut AncestorRenewalState {
+                    proven: &mut proven,
+                    served: &mut served,
+                    known_keks: &mut known_keks,
+                    evicted: &mut evicted,
+                },
             )
         })
         .unwrap();
@@ -368,7 +393,7 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
     assert!(evicted.contains(FOLDER));
     assert!(evicted.contains("ctr-below"));
 
-    let refreshed_below = served.get("ctr-below").unwrap();
+    let refreshed_below = served.get("ctr-below").unwrap().as_value();
     let new_parent_epoch = refreshed_below["containerKeks"][0]["containerKeyEpochId"]
         .as_str()
         .unwrap()
@@ -423,7 +448,10 @@ fn persist_committed_acks_isolates_401_429_500_recite_failures() {
         let signers = signer_keys_for(&[&world.alice]);
         let ctx = make_ctx(&world.alice, &keys, &targets, &groups, &signers);
         let mut plan_state = RekeyPlanState {
-            projections_by_id: BTreeMap::from([("ctr-other".to_owned(), root.clone())]),
+            projections_by_id: BTreeMap::from([(
+                "ctr-other".to_owned(),
+                VerifiedRotationProjection::from_test_value(root.clone()),
+            )]),
             ..Default::default()
         };
         let ids = ["ctr-other".to_owned()];
@@ -439,7 +467,9 @@ fn persist_committed_acks_isolates_401_429_500_recite_failures() {
         let prev_state = &leaf_bundle(&root)["state"];
         let ack =
             ack_from_mutation_request(&plan_state.requests[0], Some(prev_state), None, None, None);
-        let response = json!({ "groupPolicy": { "containerMutations": [ack] } });
+        let response = CommittedRotationResponse::from_test_value(
+            json!({ "groupPolicy": { "containerMutations": [ack] } }),
+        );
         let mut http = DynamicMockHttp::new(|req| {
             assert!(
                 req.url.ends_with("/containers/ctr-below/recite"),
@@ -455,11 +485,13 @@ fn persist_committed_acks_isolates_401_429_500_recite_failures() {
             &mut world.db,
             &mut admin_client,
             &mut SplitMixRng(0x56),
-            "org-1",
             &ctx,
-            &plan_state.heads,
-            &response,
-            NOW_ISO,
+            &CommittedAckContext {
+                organization_id: OrganizationId::new("org-1"),
+                heads: &plan_state.heads,
+                response: &response,
+                now_iso: NOW_ISO,
+            },
             &mut effects,
         )
         .unwrap();
