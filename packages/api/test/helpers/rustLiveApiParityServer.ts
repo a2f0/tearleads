@@ -1,5 +1,5 @@
 import { chmodSync, writeFileSync } from "node:fs";
-import { initializeApiDatabase } from "@tearleads/api-shared/postgres";
+import { db, initializeApiDatabase } from "@tearleads/api-shared/postgres";
 import {
   authorUserDeviceState,
   generateUserDeviceKeys,
@@ -13,8 +13,17 @@ import invariant from "invariant";
 import { createIsLiveUserSession } from "../../src/middleware/session";
 import { createRealtimeGateway } from "../../src/realtime/realtimeGateway";
 import { createWebSocketTicketConsumer } from "../../src/realtime/wsTicket";
-import { routeApp } from "../../src/routeApp";
+import { createRouteApp } from "../../src/routeApp";
 import { getDefaultApiServiceRuntime } from "../../src/services/runtime";
+import { withActiveTransparencyLogId } from "../../src/workflows/transparency/activeLog";
+import { signTransparencyLogFrontier } from "../../src/workflows/transparency/checkpointSigner";
+import { drainTransparencyLogForEnvelope } from "../../src/workflows/transparency/proofEnvelope";
+import {
+  createTestWitnessTarget,
+  provisionTestTransparencyLog,
+  witnessCurrentFrontierForTest,
+} from "../../src/workflows/transparency/sequencerWitness.testFixtures";
+import { RFC6962_EMPTY_TREE_HASH } from "../../src/workflows/transparency/tileEngine";
 import { fetchUserDeviceChain } from "./api";
 import { submitAddOrganizationMember } from "./organizationGroupPolicyCommit";
 import { registerAndAuthenticateWithOrganization } from "./registerUser";
@@ -44,13 +53,6 @@ interface ProvisionedUserJson {
   readonly userDeviceStateHash: string;
   readonly userKeyEpoch: number;
   readonly devices: readonly ProvisionedDeviceJson[];
-}
-
-interface ProvisionOutputJson {
-  readonly apiOrigin: string;
-  readonly alice: ProvisionedUserJson;
-  readonly bob: ProvisionedUserJson;
-  readonly aliceMemberGroupId: string;
 }
 
 function serializeDevice(device: UserDeviceKeys): ProvisionedDeviceJson {
@@ -88,6 +90,7 @@ function serializeUser(
 }
 
 async function enrollSecondaryDevice(
+  app: ReturnType<typeof createRouteApp>,
   user: TestUser,
   device2: UserDeviceKeys,
   apiOrigin: string,
@@ -125,7 +128,7 @@ async function enrollSecondaryDevice(
     signer: { kind: "root", signingPrivateKey: user.signing.signingPrivateKey },
     signedAt: new Date("2026-04-08T12:00:00.000Z").toISOString(),
   });
-  const res = await routeApp.fetch(
+  const res = await app.fetch(
     new Request(`${apiOrigin}/auth/device-state`, {
       method: "PUT",
       headers: {
@@ -178,7 +181,50 @@ function parseProvisionFileArg(argv: readonly string[]): string {
 async function main(): Promise<void> {
   const provisionFile = parseProvisionFileArg(process.argv.slice(2));
   await initializeApiDatabase();
+
+  const localLogId = "transparency.tearleads.com/v1/local";
+  const provisionedLog = await provisionTestTransparencyLog({
+    c2spFillByte: 0x42,
+    logId: localLogId,
+    mlDsaFillByte: 0x41,
+  });
+  invariant(
+    provisionedLog.c2spKeyPair !== null,
+    "expected C2SP Ed25519 key pair for local transparency log",
+  );
+  const localWitness = createTestWitnessTarget(
+    "witness.local.tearleads/v1",
+    0x43,
+  );
+  const t0 = new Date();
+  await signTransparencyLogFrontier(db, {
+    logId: provisionedLog.logId,
+    now: t0,
+    signingKey: provisionedLog.signingKey,
+  });
+  await witnessCurrentFrontierForTest(provisionedLog, localWitness, t0);
+
+  Object.assign(process.env, {
+    TRANSPARENCY_ACTIVE_LOG_ID: provisionedLog.logId,
+    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([
+      {
+        c2spEd25519SeedBase64: bytesToBase64(provisionedLog.c2spKeyPair.seed),
+        logId: provisionedLog.logId,
+        mlDsa87SeedBase64: bytesToBase64(provisionedLog.mlDsa87Seed),
+      },
+    ]),
+  });
+
   const defaultRuntime = getDefaultApiServiceRuntime();
+  const app = createRouteApp({
+    runtime: {
+      ...defaultRuntime,
+      transparencyLogId: provisionedLog.logId,
+      transparencySigningKeys: new Map([
+        [provisionedLog.logId, provisionedLog.signingKey],
+      ]),
+    },
+  });
   const isLiveSession = createIsLiveUserSession(
     defaultRuntime.keyValueStore.get,
   );
@@ -210,7 +256,7 @@ async function main(): Promise<void> {
         }
         return new Response("WebSocket upgrade failed", { status: 400 });
       }
-      return routeApp.fetch(request);
+      return app.fetch(request);
     },
     websocket: {
       get maxPayloadLength() {
@@ -232,28 +278,75 @@ async function main(): Promise<void> {
 
   const apiOrigin = server.url.origin;
   const alice = createTestUser();
-  const aliceOrgId = await registerAndAuthenticateWithOrganization(alice, {
-    identityTrustDomain: apiOrigin,
-  });
   const aliceDevice2 = generateUserDeviceKeys();
-  await enrollSecondaryDevice(alice, aliceDevice2, apiOrigin);
-
   const bob = createTestUser();
-  const bobOrgId = await registerAndAuthenticateWithOrganization(bob, {
-    identityTrustDomain: apiOrigin,
-  });
-  const aliceMemberGroupId = await admitMemberToOrg(
-    alice,
-    bob,
-    aliceOrgId,
-    apiOrigin,
-  );
+  const { aliceMemberGroupId, aliceOrgId, bobOrgId } =
+    await withActiveTransparencyLogId(provisionedLog.logId, async () => {
+      const aOrgId = await registerAndAuthenticateWithOrganization(alice, {
+        identityTrustDomain: apiOrigin,
+      });
+      await enrollSecondaryDevice(app, alice, aliceDevice2, apiOrigin);
+      const bOrgId = await registerAndAuthenticateWithOrganization(bob, {
+        identityTrustDomain: apiOrigin,
+      });
+      const memberGroupId = await admitMemberToOrg(
+        alice,
+        bob,
+        aOrgId,
+        apiOrigin,
+      );
+      return {
+        aliceMemberGroupId: memberGroupId,
+        aliceOrgId: aOrgId,
+        bobOrgId: bOrgId,
+      };
+    });
 
-  const payload: ProvisionOutputJson = {
-    apiOrigin,
+  await drainTransparencyLogForEnvelope(
+    { db, signingKey: provisionedLog.signingKey },
+    provisionedLog.logId,
+  );
+  await witnessCurrentFrontierForTest(provisionedLog, localWitness, new Date());
+
+  const transparencyTrustManifestJson = JSON.stringify({
+    globalLog: {
+      c2spEd25519PublicKey: bytesToBase64(provisionedLog.c2spKeyPair.publicKey),
+      genesisAnchor: {
+        logRoot: RFC6962_EMPTY_TREE_HASH,
+        sourceCheckpoint: null,
+        treeSize: 0,
+      },
+      logId: provisionedLog.logId,
+      logMlDsa87PublicKey: bytesToBase64(
+        provisionedLog.signingKey.mlDsa87PublicKey,
+      ),
+      maxColludingFaults: 0,
+      requiredWitnesses: 1,
+      witnesses: [
+        {
+          algorithm: "ed25519-cosignature-v1",
+          publicKey: bytesToBase64(localWitness.keyPair.publicKey),
+          witnessId: localWitness.target.witnessId,
+        },
+      ],
+    },
+    orgShards: {},
+    tier: "local",
+    version: 1,
+  });
+
+  const payload = {
     alice: serializeUser(alice, aliceOrgId, [alice.device, aliceDevice2]),
-    bob: serializeUser(bob, bobOrgId, [bob.device]),
     aliceMemberGroupId,
+    apiOrigin,
+    bob: serializeUser(bob, bobOrgId, [bob.device]),
+    transparencyLogId: provisionedLog.logId,
+    transparencyTestLogSigningKeyB64: bytesToBase64(
+      provisionedLog.signingKey.mlDsa87SecretKey,
+    ),
+    transparencyTestWitnessId: localWitness.target.witnessId,
+    transparencyTestWitnessSeedB64: bytesToBase64(localWitness.keyPair.seed),
+    transparencyTrustManifestJson,
   };
   writeFileSync(provisionFile, JSON.stringify(payload), { mode: 0o600 });
   chmodSync(provisionFile, 0o600);

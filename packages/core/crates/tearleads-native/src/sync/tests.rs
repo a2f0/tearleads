@@ -482,3 +482,35 @@ fn sync_logout_with_revoke_session_executes_logout_http() {
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
     stop.store(true, Ordering::Release);
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn cold_start_background_sync_rejects_invalid_transparency_manifest_at_bootstrap() {
+    let (origin, stop) = spawn_mock_api_server(MockServerMode::HealthyRealtime);
+    let handle = open_seeded_handle();
+    let req = json!({
+        "mode": "cold_start",
+        "apiOrigin": origin,
+        "appKind": "documents",
+        "userId": "u-bad-manifest",
+        "deviceId": "d-bad-manifest",
+        "authToken": "tok-bad-manifest-0123456789",
+        "issuedAtMs": 1_775_044_800_000_u64,
+        "budgetMs": 4_000,
+        "initialCrawl": true,
+        "waitForRealtimeAck": false,
+        "transparencyTrustManifestJson": r#"{"version":999}"#
+    })
+    .to_string();
+    let (rc, res) = run_bg_sync(handle, &req);
+    assert_ne!(
+        rc, 0,
+        "cold_start must reject invalid transparencyTrustManifestJson at SyncInit, got rc=0 res={res}"
+    );
+    assert!(
+        res.to_string().contains("transparencyTrustManifestJson"),
+        "expected SyncInit manifest error mentioning transparencyTrustManifestJson, got {res}"
+    );
+    assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
+    stop.store(true, Ordering::Release);
+}

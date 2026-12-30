@@ -91,7 +91,9 @@ current signed state contract:
 > server can append using historical authority until a current admin's
 > successor cites newer authority (which is final for clients that observed
 > that advance). The API requires current authority at commit; proving
-> currentness without a trusted server requires witnessing or gossip.
+> currentness without a trusted server remains open inline under Option A
+> witnessing and requires Option B org-scoped semantic witnesses or gossip
+> ([transparency ADR](../keying-design/transparency-adr.md#guarantees-and-non-overclaiming-boundaries)).
 
 ## Principal Payload And Projection Binding
 
@@ -155,8 +157,8 @@ instead of reporting success.
 The client records typed keying-verification failures from document sync,
 container reconciliation,
 [managed-principal](../glossary/principals.md#managed-principal) operations,
-and the trusted-user identity gateway before re-throwing the original terminal
-error:
+the trusted-user identity gateway, and transparency rollback/equivocation
+verification before re-throwing the original terminal error:
 
 - An exact error object is recorded only once even if it crosses several
   instrumented boundaries, and a throwing host callback or subscriber cannot

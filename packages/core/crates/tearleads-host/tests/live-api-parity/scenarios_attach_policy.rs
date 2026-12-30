@@ -114,7 +114,7 @@ pub fn run_encrypted_attachment_v2_round_trip(provision: &ProvisionData) {
                 &local_id_alice,
                 &folder_id,
                 Some(&doc),
-                NOW_ISO,
+                &NOW_ISO,
             )
             .expect("create document with attachment slot")
     };
@@ -130,7 +130,7 @@ pub fn run_encrypted_attachment_v2_round_trip(provision: &ProvisionData) {
             storage_key: local_storage_key,
             byte_length: i64::try_from(payload.len()).unwrap(),
             content_sha256: expected_sha256.clone(),
-            created_at: NOW_ISO.to_owned(),
+            created_at: NOW_ISO.clone(),
             requeued: false,
             upload: None,
         },
@@ -203,7 +203,7 @@ pub fn run_principal_policy_and_org_read_model_scenario(provision: &ProvisionDat
         principal_id: &provision.alice.organization_id,
         signers: &signers,
         expected_reference: None,
-        now_iso: NOW_ISO,
+        now_iso: &NOW_ISO,
     };
 
     let first = {
@@ -263,7 +263,7 @@ pub fn run_principal_policy_and_org_read_model_scenario(provision: &ProvisionDat
             &mut admin_http,
             &provision.alice.organization_id,
             &client_actor.user_id,
-            NOW_ISO,
+            &NOW_ISO,
         )
         .expect("reconcile live org read-model v6");
         let snapshot = match outcome {

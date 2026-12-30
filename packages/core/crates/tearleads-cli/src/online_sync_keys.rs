@@ -217,6 +217,7 @@ impl CliSyncSession {
         let mut executor =
             DefaultSyncLaneExecutor::new(author, caller_keys, DOCUMENTS_APP_KIND, own_peer_id)
                 .with_loro_window_policy(LoroWindowPolicy::Disabled);
+        executor.set_transparency_manifest(client.transparency_manifest().cloned());
         executor.register_synced_user_chain(&derived.keys.signing_public_key, &synced)?;
         if let Some(target) = own_latest_target {
             executor.register_user_target(target);

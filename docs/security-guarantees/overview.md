@@ -200,8 +200,11 @@ The access and policy handshake has these layers:
    access manifests.
 8. Writes commit to the verified access manifest hash and derived recipient
    target hash so stale or forged access views fail verification.
-9. Clients persist exact full-bundle identity pins and monotonic checkpoints for
-   principal policy heads and access manifest heads.
+9. Clients persist exact full-bundle identity pins, monotonic checkpoints for
+   principal policy heads and access manifest heads, and (when configured with
+   a tier trust manifest) `logId`-keyed transparency log pins enforced
+   fail-closed via witnessed RFC 9162 inclusion and consistency proofs
+   ([transparency ADR](../keying-design/transparency-adr.md)).
 10. Terminal trust-boundary verification failures are appended to a local
     security-incident ledger before the workflow rethrows them. The ledger is not
     part of remote-state reset and contains typed codes and object references, not

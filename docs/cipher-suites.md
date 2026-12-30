@@ -11,8 +11,10 @@ the client and API keying path, not deployment tooling, which uses conventional
 SSH host keys (Ed25519, and RSA/ECDSA in the Terraform stacks). One narrowly
 scoped protocol-boundary exception from the
 [transparency architecture ADR](./keying-design/transparency-adr.md) is
-implemented in `tearleads-core` (`ed25519-dalek`; server publication and client
-enforcement remain pending): Option A uses auxiliary Ed25519 C2SP `signed-note`
+implemented across `tearleads-core` (`ed25519-dalek`), API log publication and
+witnessing, and Rust client enforcement (verified in live-API parity;
+app/SDK/headless-mobile manifest wiring and staging/production rollout remain
+pending): Option A uses auxiliary Ed25519 C2SP `signed-note`
 and `cosignature/v1` signatures strictly to interoperate with stock external
 hash-only C2SP witnesses, while authoritative log checkpoints, E2EE
 confidentiality, and all keying/manifest signatures remain ML-KEM-1024 /

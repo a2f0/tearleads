@@ -1,8 +1,6 @@
 //! Schema-v9 inbound external peer-organization share provisioning for
 //! `tearleads seed --roster` (`spec.external_shares`).
 
-use std::time::Duration;
-
 use tearleads_client::ports::ClockPort;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -206,13 +204,13 @@ fn run_peer_external_share_session<F: HttpPortFactory>(
     let admin_clock = NativeClock;
     let raw_admin_http = http_factory.create(params.api_origin)?;
     let mut admin_http = TracingHttpPort::new(raw_admin_http, params.api_origin, tracer.clone());
-    let mut admin_client = AdminHttpClient::new(params.api_origin, &mut admin_http, &admin_clock)?;
-    let wait_tracer = tracer.clone();
-    admin_client.set_preparation_wait_hook(move |delay_ms| {
-        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
-        std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
-    });
-    admin_client.set_session(peer_auth.session.clone())?;
+    let mut admin_client = crate::cmd_seed::new_seed_admin_client(
+        params.api_origin,
+        &mut admin_http,
+        &admin_clock,
+        &peer_auth.session,
+        tracer,
+    )?;
 
     let peer_org_id = peer_account.author.organization_id.clone();
     let prepared_roster = prepare_roster_state(

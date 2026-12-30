@@ -487,7 +487,7 @@ impl WasmSyncRuntime {
             }
         };
         if is_shared_rotation && let Some(ref res) = result {
-            self.finish_shared_org_rotation_result_pub(res, now_ms, effects);
+            self.finish_shared_org_rotation_result(res, now_ms, effects);
         }
         result
     }

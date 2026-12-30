@@ -76,8 +76,10 @@ these lineage floors while keeping consistent historical snapshots valid.
   write whose target leaf has not advanced), because that shape is
   indistinguishable from an honestly delayed head. The API enforces current
   paths at commit; clients do not claim to distinguish it from a later
-  server-assisted forgery. Existing document checkpoints still reject rollback
-  and forks.
+  server-assisted forgery (and Option A transparency witnessing proves logged
+  inclusion/prefix consistency rather than inline cold-start currentness; see
+  [transparency ADR](../keying-design/transparency-adr.md#guarantees-and-non-overclaiming-boundaries)).
+  Existing document checkpoints still reject rollback and forks.
 - **No forced current-head citation on unseen successors:** Neither container
   nor principal-policy verification requires a successor new to a device to
   cite the authority's served current head. Refusing that shape would prevent

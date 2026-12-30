@@ -291,26 +291,6 @@ impl TransparencyProofEnvelope {
             prev_hash_by_key,
         })
     }
-
-    /// Resolves `prev_hash` from a preimage-verified inline inclusion leaf
-    /// whose `kind()` equals `expected_kind` and `commitment_hash()` equals
-    /// `commitment_hash`. Fails closed if any `canonicalLeafJson` disagrees
-    /// with its `leafHash`.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with `hash_mismatch` or shape error when a carried
-    /// `canonicalLeafJson` fails preimage verification.
-    pub fn verified_prev_hash_for_commitment(
-        &self,
-        expected_kind: TransparencyLeafKind,
-        commitment_hash: &str,
-    ) -> KeyingResult<Option<Option<String>>> {
-        let index = self.verify_canonical_leaves()?;
-        Ok(index
-            .prev_hash_for(expected_kind, commitment_hash)
-            .map(|opt| opt.map(str::to_owned)))
-    }
 }
 
 fn read_hex_hash_array(
