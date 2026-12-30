@@ -286,27 +286,25 @@ fn uncaptured_log_refuses_explicitly_and_corrupt_durable_pin_marks_incident_evid
 #[test]
 fn converted_transparency_sync_errors_do_not_trigger_duplicate_or_false_incidents() {
     let mut db = open_db();
+    let violation =
+        |incident_recording, evidence_hashes| TransparencyEnforcementError::SecurityViolation {
+            refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
+            incident: Box::new(TransparencyIncidentReport {
+                log_id: GLOBAL_LOG.to_owned(),
+                organization_id: None,
+                code: KeyingVerificationCode::Rollback,
+                evidence_hashes,
+                incident_recording,
+            }),
+        };
     let non_incident_errors = [
-        TransparencyEnforcementError::SecurityViolation {
-            refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
-            incident: Box::new(TransparencyIncidentReport {
-                log_id: GLOBAL_LOG.to_owned(),
-                code: KeyingVerificationCode::Rollback,
-                evidence_hashes: StringMap::new(),
-                incident_recording: IncidentRecordingOutcome::Recorded {
-                    incident_id: "inc-1".to_owned(),
-                },
-            }),
-        },
-        TransparencyEnforcementError::SecurityViolation {
-            refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
-            incident: Box::new(TransparencyIncidentReport {
-                log_id: GLOBAL_LOG.to_owned(),
-                code: KeyingVerificationCode::Rollback,
-                evidence_hashes: StringMap::new(),
-                incident_recording: IncidentRecordingOutcome::NotRetained,
-            }),
-        },
+        violation(
+            IncidentRecordingOutcome::Recorded {
+                incident_id: "inc-1".to_owned(),
+            },
+            StringMap::new(),
+        ),
+        violation(IncidentRecordingOutcome::NotRetained, StringMap::new()),
         TransparencyEnforcementError::FreshnessExpired {
             log_id: GLOBAL_LOG.to_owned(),
             effective_lag_seconds: MAX_CHECKPOINT_AGE_SECONDS + 10,
@@ -344,15 +342,10 @@ fn converted_transparency_sync_errors_do_not_trigger_duplicate_or_false_incident
     let mut failed_evidence = StringMap::new();
     let _ = failed_evidence.insert("logId".to_owned(), GLOBAL_LOG.to_owned());
     let _ = failed_evidence.insert("candidateSeenTreeSize".to_owned(), "1".to_owned());
-    let failed_err = TransparencyEnforcementError::SecurityViolation {
-        refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
-        incident: Box::new(TransparencyIncidentReport {
-            log_id: GLOBAL_LOG.to_owned(),
-            code: KeyingVerificationCode::Rollback,
-            evidence_hashes: failed_evidence.clone(),
-            incident_recording: IncidentRecordingOutcome::Failed("sqlite busy".to_owned()),
-        }),
-    }
+    let failed_err = violation(
+        IncidentRecordingOutcome::Failed("sqlite busy".to_owned()),
+        failed_evidence.clone(),
+    )
     .into_sync_error();
     assert_eq!(keying_incident_code(&failed_err), Some("rollback"));
     record_keying_security_incident(

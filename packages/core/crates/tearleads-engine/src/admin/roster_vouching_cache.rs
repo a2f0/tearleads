@@ -77,6 +77,7 @@ impl StagedAdmissionCache {
             return Ok(Some(pin));
         }
         let fetched = fetch_user_identity_unpinned(
+            storage,
             client.as_sync_client_mut(),
             user_id,
             IdentityPinProvenance::Observed,

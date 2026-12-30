@@ -261,7 +261,7 @@
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/admin/policy_history_signers.rs": {
-      "rustTooManyArguments": 3
+      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs": {
       "rustTooManyArguments": 2
@@ -840,9 +840,6 @@
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-runtime/src/remote/commands_remote_dispatch.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/remote/commands_remote_tape_step.rs": {
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-runtime/src/remote/seed/tests_seed_sync_server.rs": {

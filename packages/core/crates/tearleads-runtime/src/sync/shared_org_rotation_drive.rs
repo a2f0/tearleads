@@ -477,7 +477,7 @@ impl WasmSyncRuntime {
 
 #[cfg(test)]
 #[path = "tests_shared_org_rotation_runtime.rs"]
-mod runtime_tests;
+pub(super) mod runtime_tests;
 
 #[cfg(test)]
 #[path = "tests_shared_org_rotation_triggers.rs"]

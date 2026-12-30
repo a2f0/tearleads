@@ -106,10 +106,32 @@ pub(crate) fn decode_savepoint_error_payload(payload: &Value, fallback: &str) ->
     }
 }
 
+/// The slices that showed a folder until a change of it found that it is refused, or
+/// this install as signed in until one found that its device was removed.
+pub(crate) fn refusal_slices(
+    spec: &crate::remote::remote_tape::RemoteTapeSpec,
+    err: &SyncError,
+) -> Vec<&'static str> {
+    match (spec, err) {
+        (
+            crate::remote::remote_tape::RemoteTapeSpec::ContainerMutation(_)
+            | crate::remote::remote_tape::RemoteTapeSpec::ContainerDeletePurge(_),
+            SyncError::Keying(_)
+            | SyncError::TransparencyProofRefused(_)
+            | SyncError::TransparencySecurityViolation(_),
+        ) => vec!["containers"],
+        (_, SyncError::OwnDevice(OwnDeviceFault::Removed { .. })) => vec!["runtime"],
+        _ => Vec::new(),
+    }
+}
+
 /// Whether `err` has to be written down once everything that the run wrote is taken back.
 pub(crate) fn outlives_the_run(err: &SyncError) -> bool {
-    let is_own_removal = matches!(err, SyncError::OwnDevice(OwnDeviceFault::Removed { .. }));
-    is_own_removal || keying_incident_code(err).is_some()
+    matches!(
+        err,
+        SyncError::OwnDevice(OwnDeviceFault::Removed { .. })
+            | SyncError::TransparencySecurityViolation(_)
+    ) || keying_incident_code(err).is_some()
 }
 
 /// Formats a finished remote workflow envelope for `lastWorkflowResult`.

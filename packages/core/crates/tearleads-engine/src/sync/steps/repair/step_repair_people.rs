@@ -6,10 +6,10 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use super::super::policy::step_projection_checkpoints::{
-    container_projection_is_current, keying_incident_code,
+use super::super::{
+    policy::step_projection_checkpoints::{container_projection_is_current, keying_incident_code},
+    step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress},
 };
-use super::super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
 use super::step_repair_staged::StageRetryState;
@@ -241,7 +241,7 @@ impl RepairDocumentAncestorsStep {
 
     /// Reads the devices that `question` asks for. If that fails, the folders keep their
     /// keys, and the write goes on.
-    pub(super) fn step_ask_person<P: StepPorts>(
+    pub(in crate::sync) fn step_ask_person<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         question: Question,
@@ -264,19 +264,20 @@ impl RepairDocumentAncestorsStep {
             // Another operation has read them further meanwhile.
             Err(err) if self.rollback.excuses(&err) => {}
             Err(err) => {
-                let outcome = match keying_incident_code(&err) {
-                    Some(_) => Outcome::Refused,
-                    None => Outcome::Failed,
-                };
+                let refused =
+                    keying_incident_code(&err).is_some() || err.is_transparency_violation();
                 // The read records every other refusal itself, and names the user in it.
                 let err = if is_rollback_refusal(&err) && refused_devices(&err).is_none() {
                     record_refusal(deps, &question.user_id, err)
                 } else {
                     err
                 };
-                if outcome == Outcome::Refused {
+                let outcome = if refused {
                     self.refusal = Some(err);
-                }
+                    Outcome::Refused
+                } else {
+                    Outcome::Failed
+                };
                 let ended = AskedPeopleEvent::Ended(question, outcome);
                 deps.exec.change_asked_people(ended);
             }
@@ -470,9 +471,8 @@ impl RepairDocumentAncestorsStep {
             self.phase = RepairPhase::NextTarget;
             return Ok(());
         };
-        let ids = kept.folders.iter();
         self.tried
-            .extend(ids.map(|folder| folder.container_id.clone()));
+            .extend(kept.folders.iter().map(|f| f.container_id.clone()));
         let is_current = container_projection_is_current(deps.storage, &target.projection)?;
         self.phase = if is_current && !may_have_key {
             RepairPhase::InspectTarget(Box::new(target.clone()))

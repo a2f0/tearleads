@@ -187,7 +187,7 @@ impl FolderDeletions {
         if proofs.is_empty() {
             return Ok(());
         }
-        let mut exec = executor_of(ctx);
+        let mut exec = executor_of(ctx, client.transparency_manifest());
         let mut warmed_users = StringSet::new();
         for (id, proof) in proofs {
             let folder = DeletedFolder {
@@ -235,9 +235,13 @@ impl FolderDeletions {
 
 /// Knows whom `ctx` knows. Whoever a proof needs besides them is stored, and stays in no
 /// other executor.
-fn executor_of(ctx: &ContainerMutationContext<'_>) -> DefaultSyncLaneExecutor {
+fn executor_of(
+    ctx: &ContainerMutationContext<'_>,
+    transparency_manifest: Option<&tearleads_core::transparency::TransparencyTrustManifest>,
+) -> DefaultSyncLaneExecutor {
     let (author, keys) = (ctx.author.clone(), ctx.caller_keys.clone());
     let mut exec = DefaultSyncLaneExecutor::new(author, keys, "", 0);
+    exec.set_transparency_manifest(transparency_manifest.cloned());
     exec.signer_public_keys.extend(
         ctx.signer_public_keys
             .iter()

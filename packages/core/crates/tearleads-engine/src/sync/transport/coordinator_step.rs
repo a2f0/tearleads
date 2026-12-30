@@ -243,9 +243,7 @@ impl SyncEngine {
         if let Some(blocked) = self.pause_gate_fast_path() {
             return Ok(blocked);
         }
-        let mut linked = tearleads_core::canonical::StringSet::from_iter(
-            list_document_container_links(storage, local_id)?,
-        );
+        let mut linked = StringSet::from_iter(list_document_container_links(storage, local_id)?);
         if document_id != local_id {
             linked.extend(list_document_container_links(storage, document_id)?);
         }
@@ -260,17 +258,17 @@ impl SyncEngine {
         Ok(false)
     }
 
-    /// Builds a [`SyncHttpClient`] bound to `config().api_origin` and the active
-    /// session (if installed).
+    /// Builds a [`SyncHttpClient`] for `config().api_origin` and the active session.
     ///
     /// # Errors
-    /// Returns [`SyncError`] if `api_origin` is invalid or session binding fails.
+    /// Returns [`SyncError`] if `api_origin` or session binding is invalid.
     pub fn http_client<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         &self,
         http: &'a mut H,
         clock: &'a K,
     ) -> Result<SyncHttpClient<'a, H, K>, SyncError> {
         let mut client = SyncHttpClient::new(&self.config.api_origin, http, clock)?;
+        client.set_transparency_manifest(self.transparency_manifest.clone());
         if let Some(sess) = self.session.clone() {
             client.set_session(sess)?;
         }

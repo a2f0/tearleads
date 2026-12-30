@@ -13,7 +13,7 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
 use tearleads_engine::admin::policy_history_page_parallel::{
     ParallelReadSlotId, PolicyHistoryParallelProgress,
 };
@@ -21,13 +21,13 @@ use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageReadStep
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::http::DEFAULT_MAX_PREPARATION_ATTEMPTS;
 
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::org::commands_verified_read::ReadNames;
 use crate::remote::commands_remote::RemoteTapeRawOutput;
 use crate::remote::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, push_invalidation_effect,
-    run_in_commit_savepoint,
 };
+use crate::remote::remote_tape_transparency::run_in_transparency_commit_savepoint;
 use crate::sync::sync_effects::PendingHttpOp;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 
@@ -42,7 +42,6 @@ pub(crate) const ORG_POLICY_HISTORY_PROGRESS_KEY: &str = "org-policy-history";
 pub(crate) struct ParallelPolicyReadWorkflow {
     pub(crate) names: ReadNames,
     pub(crate) session_user_id: Option<String>,
-    pub(crate) now_iso: String,
     pub(crate) step: PolicyHistoryPageReadStep,
 }
 
@@ -62,6 +61,7 @@ pub(crate) struct PolicyHistorySlotOpState {
     pub(crate) request_id: u64,
     pub(crate) slot_id: ParallelReadSlotId,
     pub(crate) path: String,
+    pub(crate) headers: Vec<HttpHeader>,
     pub(crate) preparation_attempts: u32,
 }
 
@@ -70,7 +70,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         names: ReadNames,
-        now_iso: String,
+        now_iso: &str,
         mut step: PolicyHistoryPageReadStep,
     ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
         let now_ms = host.now_ms();
@@ -82,8 +82,9 @@ impl WasmSyncRuntime {
         };
         let progress = {
             let mut storage = HostStoragePort::new(host);
-            run_in_commit_savepoint(&mut storage, |tx| {
-                step.step_parallel(tx, &api_origin, &now_iso, None, 1)
+            let has_manifest = step.has_transparency_manifest();
+            run_in_transparency_commit_savepoint(&mut storage, has_manifest, |tx| {
+                step.step_parallel(tx, &api_origin, now_iso, None, 1)
             })
         };
         let (dispatch, progressed) = match progress {
@@ -97,7 +98,7 @@ impl WasmSyncRuntime {
             }) => (dispatch, progressed),
             Err(err) => {
                 let mut storage = HostStoragePort::new(host);
-                record_policy_read_incident(&mut storage, &api_origin, &now_iso, &err);
+                record_policy_read_incident(&mut storage, &api_origin, now_iso, &err);
                 return finish_now(Err(err));
             }
         };
@@ -106,16 +107,19 @@ impl WasmSyncRuntime {
                 "parallel policy history read yielded no initial request",
             )));
         };
+        let headers = step.slot_request_headers(slot_id);
         let mut effects = Vec::new();
         let workflow_id = match self.start_initial_admin_get(
             now_ms,
             &path,
+            &headers,
             |workflow_id| {
                 RemoteWorkflowOpState::PolicyHistorySlot(Box::new(PolicyHistorySlotOpState {
                     workflow_id,
                     request_id: workflow_id,
                     slot_id,
                     path: path.clone(),
+                    headers: headers.clone(),
                     preparation_attempts: 1,
                 }))
             },
@@ -129,7 +133,6 @@ impl WasmSyncRuntime {
             ParallelPolicyReadWorkflow {
                 names,
                 session_user_id: self.session_user_id(),
-                now_iso,
                 step,
             },
         );
@@ -166,7 +169,7 @@ impl WasmSyncRuntime {
             && st.preparation_attempts < DEFAULT_MAX_PREPARATION_ATTEMPTS
         {
             st.preparation_attempts += 1;
-            return match self.capture_admin_get(now_ms, &st.path) {
+            return match self.capture_verified_read_get(now_ms, &st.path, &st.headers) {
                 Ok(request) => {
                     st.request_id = self.driver.alloc_request_id();
                     self.schedule_remote_http(
@@ -226,15 +229,17 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
         let now_ms = host.now_ms();
+        let step_now_iso = format_epoch_ms_iso(now_ms);
         let api_origin = self.engine.config().api_origin.clone();
         let free_slots = self.available_parallel_foreground_slots(now_ms);
         let answered = incoming.is_some();
         let mut wf = self.parallel_policy_reads.remove(&workflow_id)?;
         let progress = {
             let mut storage = HostStoragePort::new(host);
-            run_in_commit_savepoint(&mut storage, |tx| {
+            let has_manifest = wf.step.has_transparency_manifest();
+            run_in_transparency_commit_savepoint(&mut storage, has_manifest, |tx| {
                 wf.step
-                    .step_parallel(tx, &api_origin, &wf.now_iso, incoming, free_slots)
+                    .step_parallel(tx, &api_origin, &step_now_iso, incoming, free_slots)
             })
         };
         if answered && progress.is_ok() {
@@ -255,7 +260,8 @@ impl WasmSyncRuntime {
                     push_invalidation_effect(effects, &[ORG_POLICY_HISTORY_PROGRESS_KEY]);
                 }
                 for (slot_id, path) in dispatch {
-                    match self.capture_admin_get(now_ms, &path) {
+                    let headers = wf.step.slot_request_headers(slot_id);
+                    match self.capture_verified_read_get(now_ms, &path, &headers) {
                         Ok(request) => {
                             let request_id = self.driver.alloc_request_id();
                             self.schedule_remote_http(
@@ -265,6 +271,7 @@ impl WasmSyncRuntime {
                                         request_id,
                                         slot_id,
                                         path,
+                                        headers,
                                         preparation_attempts: 1,
                                     },
                                 )),
@@ -297,7 +304,7 @@ impl WasmSyncRuntime {
             }
             Err(err) => {
                 let mut storage = HostStoragePort::new(host);
-                record_policy_read_incident(&mut storage, &api_origin, &wf.now_iso, &err);
+                record_policy_read_incident(&mut storage, &api_origin, &step_now_iso, &err);
                 let _ = self
                     .driver
                     .drop_remote_workflow_removing_effects(workflow_id, effects);

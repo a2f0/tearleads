@@ -95,6 +95,12 @@ fn keying_refusal_code(err: &SyncError) -> &'static str {
             KeyingRefusalKind::PrincipalPolicyValidation(c) => c.as_str(),
             KeyingRefusalKind::Error => "keying_error",
         },
+        SyncError::TransparencyProofRefused(refusal) => match refusal.kind {
+            KeyingRefusalKind::Verification(c) => c.as_str(),
+            KeyingRefusalKind::PrincipalPolicyValidation(c) => c.as_str(),
+            KeyingRefusalKind::Error => "keying_error",
+        },
+        SyncError::TransparencySecurityViolation(violation) => violation.incident.code.as_str(),
         _ => "crypto_verification_failed",
     }
 }
@@ -133,7 +139,14 @@ pub(crate) fn refuse_unless_vouched_for<H: EngineHostCallbacks>(
 
 /// Reports somebody whose vouching failed verification.
 fn encode_roster_refusal(err: &SyncError) -> Option<(Value, Vec<&'static str>)> {
-    matches!(err, SyncError::Keying(_) | SyncError::Crypto(_)).then(|| {
+    matches!(
+        err,
+        SyncError::Keying(_)
+            | SyncError::Crypto(_)
+            | SyncError::TransparencyProofRefused(_)
+            | SyncError::TransparencySecurityViolation(_)
+    )
+    .then(|| {
         (
             tearleads_engine::json_obj! {
                 "status": "refused",

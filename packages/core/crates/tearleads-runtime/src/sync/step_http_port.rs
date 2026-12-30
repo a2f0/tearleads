@@ -2,7 +2,8 @@
 //! engine function asks for and hands it answers that already arrived.
 
 use tearleads_client::ports::{
-    HttpPort, HttpRequest, HttpResponse, PortError, ReciteCandidateSnapshot,
+    HttpPort, HttpRequest, HttpResponse, PortError, ReciteCandidateSnapshot, TransparencyStepTape,
+    TransparencyTapeSnapshot,
 };
 use tearleads_engine::sync::{STEP_HTTP_YIELD_MARKER, SyncError};
 
@@ -34,11 +35,14 @@ pub(crate) enum StepHttpPort {
         phase: TapePhase,
         recite_snapshots: Vec<ReciteCandidateSnapshot>,
         recite_cursor: usize,
+        transparency_tape: Option<TransparencyStepTape>,
     },
     /// Answers found by the request they belong to.
     Answered {
         answers: Vec<RecordedHttpStep>,
         wanted: Option<HttpRequest>,
+        last_answered_at_ms: Option<u64>,
+        transparency_tape: Option<TransparencyStepTape>,
     },
 }
 
@@ -53,35 +57,79 @@ impl StepHttpPort {
         }
     }
 
-    pub(crate) const fn tape(completed: Vec<RecordedHttpStep>) -> Self {
-        Self::tape_with_recite(completed, Vec::new())
+    #[cfg(test)]
+    pub(crate) fn tape(completed: Vec<RecordedHttpStep>) -> Self {
+        Self::tape_with_snapshots(completed, Vec::new(), Vec::new())
     }
 
-    pub(crate) const fn tape_with_recite(
+    #[cfg(test)]
+    pub(crate) fn tape_with_recite(
         completed: Vec<RecordedHttpStep>,
         recite_snapshots: Vec<ReciteCandidateSnapshot>,
+    ) -> Self {
+        Self::tape_with_snapshots(completed, recite_snapshots, Vec::new())
+    }
+
+    pub(crate) fn tape_with_snapshots(
+        completed: Vec<RecordedHttpStep>,
+        recite_snapshots: Vec<ReciteCandidateSnapshot>,
+        transparency_snapshots: Vec<TransparencyTapeSnapshot>,
     ) -> Self {
         Self::Tape {
             completed,
             phase: TapePhase::Replaying { cursor: 0 },
             recite_snapshots,
             recite_cursor: 0,
+            transparency_tape: Some(TransparencyStepTape::positional(transparency_snapshots)),
         }
     }
 
-    pub(crate) const fn answered(answers: Vec<RecordedHttpStep>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn answered(answers: Vec<RecordedHttpStep>) -> Self {
+        Self::answered_with_transparency(answers, Vec::new())
+    }
+
+    pub(crate) fn answered_with_transparency(
+        answers: Vec<RecordedHttpStep>,
+        transparency_snapshots: Vec<TransparencyTapeSnapshot>,
+    ) -> Self {
         Self::Answered {
             answers,
             wanted: None,
+            last_answered_at_ms: None,
+            transparency_tape: Some(TransparencyStepTape::keyed(transparency_snapshots)),
         }
     }
 
     /// Returns the answers, and the first request that has none.
+    #[cfg(test)]
     pub(crate) fn into_answers(self) -> (Vec<RecordedHttpStep>, Option<HttpRequest>) {
+        let (answers, _, wanted) = self.into_answers_with_transparency();
+        (answers, wanted)
+    }
+
+    /// Returns the answers, recorded transparency tape snapshots, and the first
+    /// unanswered request.
+    pub(crate) fn into_answers_with_transparency(
+        self,
+    ) -> (
+        Vec<RecordedHttpStep>,
+        Vec<TransparencyTapeSnapshot>,
+        Option<HttpRequest>,
+    ) {
         match self {
-            Self::Answered { answers, wanted } => (answers, wanted),
-            Self::Capture { captured } => (Vec::new(), captured),
-            Self::Tape { .. } | Self::Replay { .. } => (Vec::new(), None),
+            Self::Answered {
+                answers,
+                wanted,
+                transparency_tape,
+                ..
+            } => (
+                answers,
+                transparency_tape.map_or_else(Vec::new, |t| t.snapshots),
+                wanted,
+            ),
+            Self::Capture { captured } => (Vec::new(), Vec::new(), captured),
+            Self::Tape { .. } | Self::Replay { .. } => (Vec::new(), Vec::new(), None),
         }
     }
 
@@ -105,11 +153,7 @@ impl StepHttpPort {
         }
     }
 
-    pub(crate) fn into_tape_parts(self) -> (Vec<RecordedHttpStep>, TapePhase) {
-        let (completed, _, phase) = self.into_tape_parts_with_recite();
-        (completed, phase)
-    }
-
+    #[cfg(test)]
     pub(crate) fn into_tape_parts_with_recite(
         self,
     ) -> (
@@ -117,21 +161,43 @@ impl StepHttpPort {
         Vec<ReciteCandidateSnapshot>,
         TapePhase,
     ) {
+        let (completed, recite_snapshots, _, phase) = self.into_tape_parts_with_snapshots();
+        (completed, recite_snapshots, phase)
+    }
+
+    pub(crate) fn into_tape_parts_with_snapshots(
+        self,
+    ) -> (
+        Vec<RecordedHttpStep>,
+        Vec<ReciteCandidateSnapshot>,
+        Vec<TransparencyTapeSnapshot>,
+        TapePhase,
+    ) {
         match self {
             Self::Tape {
                 completed,
                 phase,
                 recite_snapshots,
+                transparency_tape,
                 ..
-            } => (completed, recite_snapshots, phase),
+            } => (
+                completed,
+                recite_snapshots,
+                transparency_tape.map_or_else(Vec::new, |t| t.snapshots),
+                phase,
+            ),
             Self::Capture { captured } => (
+                Vec::new(),
                 Vec::new(),
                 Vec::new(),
                 captured.map_or(TapePhase::Replaying { cursor: 0 }, TapePhase::Captured),
             ),
-            Self::Replay { .. } | Self::Answered { .. } => {
-                (Vec::new(), Vec::new(), TapePhase::Replaying { cursor: 0 })
-            }
+            Self::Replay { .. } | Self::Answered { .. } => (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                TapePhase::Replaying { cursor: 0 },
+            ),
         }
     }
 }
@@ -159,16 +225,24 @@ impl HttpPort for StepHttpPort {
             Self::Answered {
                 wanted: Some(_), ..
             } => Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned())),
-            Self::Answered { answers, wanted } => {
+            Self::Answered {
+                answers,
+                wanted,
+                last_answered_at_ms,
+                ..
+            } => {
                 let digest = http_request_digest(request);
                 if let Some(answer) = answers.iter().find(|a| a.request_digest == digest) {
+                    *last_answered_at_ms = Some(answer.answered_at_ms);
                     return answer.response.clone();
                 }
                 if is_mutating_http_request(request) && answers.iter().any(|a| a.mutating) {
+                    *last_answered_at_ms = None;
                     return Err(PortError::InvalidInput(
                         "remote workflow may change server state only once".to_owned(),
                     ));
                 }
+                *last_answered_at_ms = None;
                 *wanted = Some(request.clone());
                 Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned()))
             }
@@ -199,16 +273,20 @@ impl HttpPort for StepHttpPort {
     }
 
     fn answered_at_ms(&self) -> Option<u64> {
-        let Self::Tape {
-            completed,
-            phase: TapePhase::Replaying { cursor },
-            ..
-        } = self
-        else {
-            return None;
-        };
-        let last = completed.get(cursor.checked_sub(1)?)?;
-        Some(last.answered_at_ms)
+        match self {
+            Self::Tape {
+                completed,
+                phase: TapePhase::Replaying { cursor },
+                ..
+            } => completed
+                .get(cursor.checked_sub(1)?)
+                .map(|last| last.answered_at_ms),
+            Self::Answered {
+                last_answered_at_ms,
+                ..
+            } => *last_answered_at_ms,
+            _ => None,
+        }
     }
 
     fn remaining_step_budget(&self) -> Option<usize> {
@@ -249,6 +327,36 @@ impl HttpPort for StepHttpPort {
             *recite_cursor = recite_snapshots.len();
         }
     }
+
+    fn take_transparency_tape(&mut self) -> Option<TransparencyStepTape> {
+        match self {
+            Self::Tape {
+                phase: TapePhase::Replaying { .. },
+                transparency_tape,
+                ..
+            }
+            | Self::Answered {
+                wanted: None,
+                transparency_tape,
+                ..
+            } => transparency_tape.take(),
+            _ => None,
+        }
+    }
+
+    fn restore_transparency_tape(&mut self, tape: TransparencyStepTape) {
+        match self {
+            Self::Tape {
+                transparency_tape, ..
+            }
+            | Self::Answered {
+                transparency_tape, ..
+            } => {
+                *transparency_tape = Some(tape);
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -285,9 +393,13 @@ mod tests {
     fn answers_belong_to_requests_whatever_the_order() {
         let [a, b, c] = ["/a", "/b", "/c"].map(|url| request(HttpMethod::Get, url));
         let mut port = StepHttpPort::answered(vec![answer(&a, 201), answer(&b, 202)]);
+        assert_eq!(port.answered_at_ms(), None);
         assert_eq!(port.send(&b).unwrap().status, 202);
+        assert_eq!(port.answered_at_ms(), Some(202));
         assert_eq!(port.send(&a).unwrap().status, 201);
+        assert_eq!(port.answered_at_ms(), Some(201));
         assert!(port.send(&c).is_err());
+        assert_eq!(port.answered_at_ms(), None);
         assert!(port.send(&a).is_err(), "nothing is answered after a gap");
         let (answers, wanted) = port.into_answers();
         assert_eq!(answers.len(), 2);

@@ -70,7 +70,7 @@ impl GroupNamesReport {
         let cause = false_group(&err);
         let mut kept = self.refusals.iter();
         let is_new = kept.all(|(_, kept)| false_group(kept) != cause);
-        if is_new && keying_incident_code(&err).is_some() {
+        if is_new && (keying_incident_code(&err).is_some() || err.is_transparency_violation()) {
             self.refusals.push((group_id.to_owned(), err));
         }
     }
@@ -276,7 +276,8 @@ where
             external_authority: None,
             expected_references: Vec::new(),
             now_epoch_ms: self.read.now_epoch_ms,
-        });
+        })
+        .with_transparency_manifest(self.client.transparency_manifest().cloned());
         run_verified_read(&mut step, storage, self.client, self.read.now_iso)
     }
 

@@ -6,21 +6,24 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_org_observed_identity_pin,
     get_trusted_user_identity_pin, upsert_org_observed_identity_pin,
+    upsert_trusted_user_identity_pin,
 };
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 
 use crate::sync::SyncError;
-use crate::sync::auth::{
-    ExpectedUserIdentityFingerprints, verify_and_pin_user_identity_response,
-    verify_user_identity_response_unpinned,
-};
+use crate::sync::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_with_pop};
 use crate::sync::device_chain_step::PinScope;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::named_identity::root_signers;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::transparency_gate::{
+    RootIdentityTransparencyCheck, TapeCapturedTransparency,
+    enforce_root_identity_transparency_with_tape,
+};
 use crate::sync::vouched_users::of_devices;
+use crate::transparency::TransparencyEnforcementOutcome;
 
 /// Resolves an already-stored pin for `(api_origin, organization_id, user_id)`
 /// alongside its [`PinScope`].
@@ -42,28 +45,29 @@ pub(in crate::sync) fn lookup_stored_pin<S: StoragePort + ?Sized>(
     Ok(None)
 }
 
-/// Verifies and stores a newly fetched `Observed` pin in either
-/// `organization_observed_identity_pins` (when `organization_id` is `Some`) or
-/// `trusted_user_identity_pins` (when `None`), returning `(pin, PinScope)`.
+/// Outcome of verifying a fetched peer identity (including online transparency
+/// enforcement when `deps.exec.transparency_manifest()` is configured).
+pub(super) enum PeerIdentityTransparencyOutcome {
+    /// Identity verified and held in memory (no durable pin write yet).
+    Deferred(Box<TrustedUserIdentityPin>),
+    /// Identity verified and atomically persisted with monotonic log pins.
+    Pinned(Box<TrustedUserIdentityPin>, PinScope),
+    /// A concurrent local request advanced durable log pins while in flight.
+    ConcurrentPinAdvance(Vec<String>),
+}
+
+/// Persists an already-verified `Observed` pin into `organization_observed_identity_pins`
+/// (when `organization_id` is non-empty) or `trusted_user_identity_pins` (when `None`).
 #[inline(never)]
-pub(super) fn store_fetched_observed_pin<S: StoragePort + ?Sized>(
+pub(super) fn store_verified_observed_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     organization_id: Option<&str>,
     user_id: &str,
-    response: &Value,
-    now_iso: &str,
+    verified: &TrustedUserIdentityPin,
 ) -> Result<(TrustedUserIdentityPin, PinScope), SyncError> {
     if let Some(org_id) = organization_id.filter(|id| !id.is_empty()) {
-        let verified = verify_user_identity_response_unpinned(
-            api_origin,
-            user_id,
-            response,
-            IdentityPinProvenance::Observed,
-            now_iso,
-            ExpectedUserIdentityFingerprints::default(),
-        )?;
-        let stored = upsert_org_observed_identity_pin(storage, org_id, &verified)?;
+        let stored = upsert_org_observed_identity_pin(storage, org_id, verified)?;
         let scope = if get_trusted_user_identity_pin(storage, api_origin, user_id)?.is_some() {
             PinScope::Global
         } else {
@@ -71,15 +75,79 @@ pub(super) fn store_fetched_observed_pin<S: StoragePort + ?Sized>(
         };
         return Ok((stored, scope));
     }
-    let stored = verify_and_pin_user_identity_response(
-        storage,
-        api_origin,
+    let stored = upsert_trusted_user_identity_pin(storage, verified)?;
+    Ok((stored, PinScope::Global))
+}
+
+/// Verifies a fetched peer identity response (keys, root `PoP`, and online
+/// transparency proof when configured), atomically committing the pin with
+/// dual transparency log pins when `defer_pin` is `false`.
+#[inline(never)]
+pub(super) fn enforce_peer_identity_transparency<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    organization_id: Option<&str>,
+    user_id: &str,
+    response: &Value,
+    captured_pins: Option<&TapeCapturedTransparency>,
+    defer_pin: bool,
+) -> Result<PeerIdentityTransparencyOutcome, SyncError> {
+    let (origin, now_iso) = (deps.env.api_origin, deps.env.now_iso);
+    let (pin, verified_pop) = verify_user_identity_response_with_pop(
+        origin,
         user_id,
         response,
         IdentityPinProvenance::Observed,
         now_iso,
+        ExpectedUserIdentityFingerprints::default(),
     )?;
-    Ok((stored, PinScope::Global))
+    if let Some(manifest) = deps.exec.transparency_manifest().cloned() {
+        let captured = captured_pins.ok_or_else(|| {
+            SyncError::protocol("peer warmup identity response missing captured transparency pins")
+        })?;
+        let check = RootIdentityTransparencyCheck {
+            manifest: &manifest,
+            api_origin: origin,
+            organization_id,
+            now_iso,
+            verified_pop: &verified_pop,
+        };
+        let outcome = enforce_root_identity_transparency_with_tape(
+            deps.storage,
+            captured,
+            deps.exec.transparency_tape_mut(),
+            &check,
+            response,
+            |tx| {
+                if defer_pin {
+                    Ok(None)
+                } else {
+                    store_verified_observed_pin(tx, origin, organization_id, user_id, &pin)
+                        .map(Some)
+                }
+            },
+        )?;
+        return Ok(match outcome {
+            TransparencyEnforcementOutcome::Committed { value: None, .. } => {
+                PeerIdentityTransparencyOutcome::Deferred(Box::new(pin))
+            }
+            TransparencyEnforcementOutcome::Committed {
+                value: Some((stored, scope)),
+                ..
+            } => PeerIdentityTransparencyOutcome::Pinned(Box::new(stored), scope),
+            TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids } => {
+                PeerIdentityTransparencyOutcome::ConcurrentPinAdvance(moved_log_ids)
+            }
+        });
+    }
+    if defer_pin {
+        return Ok(PeerIdentityTransparencyOutcome::Deferred(Box::new(pin)));
+    }
+    let (stored, scope) =
+        store_verified_observed_pin(deps.storage, origin, organization_id, user_id, &pin)?;
+    Ok(PeerIdentityTransparencyOutcome::Pinned(
+        Box::new(stored),
+        scope,
+    ))
 }
 
 /// Records why the devices that the server gave for `user_id` were refused. Whoever records
@@ -167,9 +235,62 @@ pub(super) fn is_skippable_best_effort_error(err: &SyncError) -> bool {
     ) || matches!(
         err,
         SyncError::Keying(_)
+            // Missing/unwitnessed proofs for an unverified PeerClaim author are
+            // skipped, while TransparencySecurityViolation propagates fail-closed.
+            | SyncError::TransparencyProofRefused(_)
             | SyncError::Crypto(_)
             | SyncError::Protocol(_)
             | SyncError::EmptyDeviceChain
             | SyncError::Core(_)
     )
+}
+
+/// Verified device-chain snapshot stored strictly in `scope` alongside its
+/// history (never falling back from global to org-observed scope).
+#[must_use]
+pub(in crate::sync) fn trusted_user_chain_in_scope<'a>(
+    exec: &'a DefaultSyncLaneExecutor,
+    scope: &PinScope,
+    user_id: &str,
+) -> Option<&'a tearleads_core::keying::device::progress::UserDeviceChain> {
+    exec.trusted_user_chain_in_exact_scope(scope.as_org(), user_id)
+}
+
+pub(in crate::sync) fn chain_matches_in_scope(
+    exec: &DefaultSyncLaneExecutor,
+    scope: &PinScope,
+    user_id: &str,
+    start: &tearleads_core::keying::device::progress::UserDeviceChain,
+) -> bool {
+    trusted_user_chain_in_scope(exec, scope, user_id).is_some_and(|chain| {
+        crate::sync::f64_to_u64(chain.head_version).ok()
+            == crate::sync::f64_to_u64(start.head_version).ok()
+            && chain.head_state_hash == start.head_state_hash
+    })
+}
+
+pub(super) fn new_pinned_device_chain_step(
+    exec: &mut DefaultSyncLaneExecutor,
+    organization_id: Option<String>,
+    pin_scope: &PinScope,
+    user_id: String,
+    pin: &TrustedUserIdentityPin,
+    register_root: bool,
+) -> Result<Box<crate::sync::trust::device_chain_step::DeviceChainSyncStep>, SyncError> {
+    let (root_signing_pk, root_recovery_pk) = decode_pin_public_keys(pin)?;
+    if register_root {
+        register_root_signer_keys(exec, pin_scope.as_org(), &user_id, &root_signing_pk)?;
+    }
+    let starting_chain = trusted_user_chain_in_scope(exec, pin_scope, &user_id).cloned();
+    Ok(Box::new(
+        crate::sync::trust::device_chain_step::DeviceChainSyncStep::new(
+            crate::sync::trust::device_chain_step::DeviceChainTarget {
+                organization_id,
+                user_id,
+                root_signing_public_key: root_signing_pk,
+                root_recovery_public_key: root_recovery_pk,
+                starting_chain,
+            },
+        ),
+    ))
 }

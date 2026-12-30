@@ -318,3 +318,18 @@ fn dual_pin_decision_refuses_equivocation_rollback_and_detects_concurrent_cas() 
         TransparencyPinAdvanceDecision::Equivocation { .. }
     ));
 }
+
+#[test]
+fn monotonic_merge_retains_refreshed_witness_cosignatures_at_equal_checkpoint() {
+    let wit_old = test_signed_checkpoint(LOG_ID, 10, 0x10, Some(0xa0), UPDATED_AT, Some(1_000));
+    let wit_fresh = test_signed_checkpoint(LOG_ID, 10, 0x10, Some(0xa0), UPDATED_AT, Some(2_500));
+    let wit_fork = test_signed_checkpoint(LOG_ID, 10, 0x99, Some(0xa0), UPDATED_AT, Some(3_000));
+
+    let merged = merge_equal_witnessed_checkpoint(&wit_old, &wit_fresh);
+    assert_eq!(merged.witness_cosignatures.len(), 1);
+    assert_eq!(merged.witness_cosignatures[0].timestamp_unix_seconds, 2_500);
+
+    // Never merge cosignatures from a conflicting root at the same tree size.
+    let kept = merge_equal_witnessed_checkpoint(&wit_old, &wit_fork);
+    assert_eq!(kept, wit_old);
+}

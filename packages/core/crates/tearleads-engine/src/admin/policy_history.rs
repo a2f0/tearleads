@@ -153,7 +153,8 @@ where
         external_authority: req.external_authority.cloned(),
         expected_references: req.expected_references.to_vec(),
         now_epoch_ms: req.now_epoch_ms,
-    });
+    })
+    .with_transparency_manifest(client.as_sync_client().transparency_manifest().cloned());
     let read = run_verified_read(&mut step, storage, client.as_sync_client_mut(), req.now_iso);
     read.map_err(|err| match err {
         SyncError::Keying(KeyingRefusal {

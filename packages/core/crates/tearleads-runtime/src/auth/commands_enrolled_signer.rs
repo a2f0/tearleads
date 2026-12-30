@@ -23,10 +23,13 @@ use crate::org::commands_remote_org_local::OrgWorkflowSpec;
 use crate::org::commands_remote_org_parse::LeaveOrgPayload;
 use crate::org::groups::commands_remote_org_groups_parse::OwnedPrincipalSigner;
 use crate::remote::commands_remote_dispatch::TapeStepInput;
-use crate::remote::commands_remote_tape_step::record_workflow_keying_incident;
+use crate::remote::commands_remote_tape_step::{TapeStepBuffers, record_workflow_keying_incident};
 use crate::remote::remote_tape::{
     RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec, TapeRun, encode_sync_error_payload,
-    run_in_commit_savepoint,
+};
+use crate::remote::remote_tape_transparency::{
+    run_in_transparency_commit_savepoint, settle_rolled_back_taped_violations,
+    sync_taped_error_incident_outcome,
 };
 use crate::sync::commands_sync_creds::{
     SyncAuthorInputCore, refresh_live_executor_enrollment_keys,
@@ -201,10 +204,12 @@ impl WasmSyncRuntime {
         {
             return outcome;
         }
+        let transparency_manifest = self.transparency_manifest().cloned();
         let input = TapeStepInput {
             spec: &run.spec,
             now_ms: run.now_ms,
             now_iso: &run.now_iso,
+            transparency_manifest: transparency_manifest.as_ref(),
             initial_held: run.initial_held_citations.as_deref(),
             pinned: run.pinned_projections.as_deref(),
             hinted_user_key_epochs: Some(&run.hinted_user_key_epochs),
@@ -215,10 +220,13 @@ impl WasmSyncRuntime {
         let outcome = self.run_tape_step(
             host,
             &input,
-            &mut run.completed,
-            &mut run.rng_tape,
-            &mut run.precommit_replay,
-            &mut run.recite_snapshots,
+            TapeStepBuffers {
+                completed: &mut run.completed,
+                rng_tape: &mut run.rng_tape,
+                precommit_replay: &mut run.precommit_replay,
+                recite_snapshots: &mut run.recite_snapshots,
+                transparency_snapshots: &mut run.transparency_snapshots,
+            },
         );
         if matches!(outcome, RemoteStepOutcome::Yield(_)) && input.signed_in.get() {
             let deadline = host.now_ms().saturating_add(
@@ -234,9 +242,11 @@ impl WasmSyncRuntime {
         }
         // Before the next request is sent, and apart from the step, which a later failure
         // takes back. Each step starts over, and refuses the same again.
-        if let Some(refusal) = input.refused.take()
+        if let Some(mut refusal) = input.refused.take()
             && !std::mem::replace(&mut run.has_recorded_refusal, true)
         {
+            let committed = matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. });
+            sync_taped_error_incident_outcome(&run.transparency_snapshots, &mut refusal, committed);
             record_workflow_keying_incident(
                 &mut HostStoragePort::new(host),
                 &self.engine.config().api_origin,
@@ -261,8 +271,13 @@ impl WasmSyncRuntime {
     ) -> Option<RemoteStepOutcome> {
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(run.now_ms);
-        let mut http = StepHttpPort::tape(std::mem::take(&mut run.completed));
-        let loaded = run_in_commit_savepoint(&mut storage, |tx| {
+        let mut http = StepHttpPort::tape_with_snapshots(
+            std::mem::take(&mut run.completed),
+            Vec::new(),
+            std::mem::take(&mut run.transparency_snapshots),
+        );
+        let has_manifest = self.transparency_manifest().is_some();
+        let loaded = run_in_transparency_commit_savepoint(&mut storage, has_manifest, |tx| {
             let mut client = self.build_step_sync_client(&mut http, &clock)?;
             load_enrolled_signer(
                 tx,
@@ -272,10 +287,21 @@ impl WasmSyncRuntime {
                 &run.now_iso,
             )
         });
-        let (answers, phase) = http.into_tape_parts();
+        let (answers, _, mut transparency_snapshots, phase) = http.into_tape_parts_with_snapshots();
         let read_chain = !answers.is_empty();
         let mut invalidate_slices = Vec::new();
-        let refusal = match loaded {
+        let api_origin = self.engine.config().api_origin.clone();
+        let committed = loaded.is_ok();
+        settle_rolled_back_taped_violations(
+            &mut storage,
+            &api_origin,
+            crate::remote::remote_operations::incident_operation(run.spec.operation_name()),
+            &run.now_iso,
+            committed,
+            &mut transparency_snapshots,
+            None,
+        );
+        let mut refusal = match loaded {
             Ok(Some(signer))
                 if awaited
                     .device_id
@@ -298,12 +324,13 @@ impl WasmSyncRuntime {
             Err(err) => match phase {
                 TapePhase::Captured(request) => {
                     run.completed = answers;
+                    run.transparency_snapshots = transparency_snapshots;
                     return Some(RemoteStepOutcome::Yield(request));
                 }
                 _ => err,
             },
         };
-        let api_origin = self.engine.config().api_origin.clone();
+        sync_taped_error_incident_outcome(&transparency_snapshots, &mut refusal, committed);
         record_workflow_keying_incident(
             &mut storage,
             &api_origin,

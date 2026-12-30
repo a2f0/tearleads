@@ -8,25 +8,32 @@ use std::fmt;
 #[path = "executor_peer_warmup_pins.rs"]
 mod pins;
 pub(crate) use pins::decode_pin_public_keys;
-use pins::{is_skippable_best_effort_error, register_root_signer_keys, store_fetched_observed_pin};
+use pins::{
+    PeerIdentityTransparencyOutcome, enforce_peer_identity_transparency,
+    is_skippable_best_effort_error, new_pinned_device_chain_step, register_root_signer_keys,
+};
 pub(in crate::sync) use pins::{
-    lookup_stored_pin, record_refusal, warm_pinned_root_signers_from_storage,
+    chain_matches_in_scope, lookup_stored_pin, record_refusal, trusted_user_chain_in_scope,
+    warm_pinned_root_signers_from_storage,
 };
 
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use crate::sync::runner::executor::{DefaultSyncLaneExecutor, scoped_user_key};
+use crate::sync::runner::executor::scoped_user_key;
 use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
 use crate::sync::trust::device_chain_step::{
-    ChainSyncProgress, DeviceChainPager, DeviceChainSyncStep, DeviceChainTarget, PinScope,
+    ChainSyncProgress, DeviceChainPager, DeviceChainSyncStep,
 };
 use crate::sync::trust::held_people::HeldPeople;
 use crate::sync::trust::named_identity::UnstoredIdentity;
+use crate::sync::trust::transparency_gate::{
+    TapeCapturedTransparency, advance_concurrent_pin_retry, build_identity_transparency_request,
+};
 use crate::sync::trust::vouched_users::{check_named_devices, of_devices};
 use crate::sync::{SyncError, validate_path_segment};
 
@@ -42,6 +49,8 @@ enum PeerWarmupPhase {
     AwaitIdentity {
         organization_id: Option<String>,
         user_id: String,
+        captured_pins: Option<Box<TapeCapturedTransparency>>,
+        concurrent_retries: u8,
     },
     SyncDeviceChain(Box<DeviceChainSyncStep>),
     /// Reads the devices of an identity that is not stored yet.
@@ -219,29 +228,50 @@ impl PeerChainWarmupStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         organization_id: Option<String>,
         user_id: String,
+        captured_pins: Option<&TapeCapturedTransparency>,
+        concurrent_retries: u8,
         resp: &serde_json::Value,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let named_key = scoped_user_key(organization_id.as_deref(), &user_id);
-        let is_named = self.named_states.contains_key(&named_key);
-        if is_named || self.held.is_some() {
-            let (origin, now_iso) = (deps.env.api_origin, deps.env.now_iso);
-            let person =
-                UnstoredIdentity::served_for_org(origin, organization_id, &user_id, resp, now_iso)?;
-            // Their devices are compared too, also if their root key signed.
-            let pages = DeviceChainPager::new(&user_id, 0);
-            return self.read_devices(deps, Box::new((person, pages))).map(Some);
-        }
-        let (pin, pin_scope) = store_fetched_observed_pin(
-            deps.storage,
-            deps.env.api_origin,
+        let defer_pin = self.named_states.contains_key(&named_key) || self.held.is_some();
+        match enforce_peer_identity_transparency(
+            deps,
             organization_id.as_deref(),
             &user_id,
             resp,
-            deps.env.now_iso,
-        )?;
-        self.phase =
-            sync_pinned_device_chain(deps.exec, organization_id, &pin_scope, user_id, &pin, true)?;
-        Ok(None)
+            captured_pins,
+            defer_pin,
+        )? {
+            PeerIdentityTransparencyOutcome::Deferred(pin) => {
+                let person = UnstoredIdentity::from_verified_pin(organization_id, *pin)?;
+                // Their devices are compared too, also if their root key signed.
+                let pages = DeviceChainPager::new(&user_id, 0);
+                self.read_devices(deps, Box::new((person, pages))).map(Some)
+            }
+            PeerIdentityTransparencyOutcome::Pinned(pin, pin_scope) => {
+                self.phase = PeerWarmupPhase::SyncDeviceChain(new_pinned_device_chain_step(
+                    deps.exec,
+                    organization_id,
+                    &pin_scope,
+                    user_id,
+                    &pin,
+                    true,
+                )?);
+                Ok(None)
+            }
+            PeerIdentityTransparencyOutcome::ConcurrentPinAdvance(moved_log_ids) => {
+                let mut retries = concurrent_retries;
+                advance_concurrent_pin_retry("auth.user_identity", &mut retries, &moved_log_ids)?;
+                let (next_pins, req) = build_identity_transparency_request(deps, &user_id)?;
+                self.phase = PeerWarmupPhase::AwaitIdentity {
+                    organization_id,
+                    user_id,
+                    captured_pins: next_pins,
+                    concurrent_retries: retries,
+                };
+                Ok(Some(SyncStepProgress::NeedHttp(req)))
+            }
+        }
     }
 
     #[inline(never)]
@@ -284,31 +314,30 @@ impl PeerChainWarmupStep {
                     organization_id.as_deref(),
                     &user_id,
                 )? {
-                    self.phase = sync_pinned_device_chain(
+                    self.phase = PeerWarmupPhase::SyncDeviceChain(new_pinned_device_chain_step(
                         deps.exec,
                         organization_id,
                         &pin_scope,
                         user_id,
                         &pin,
                         false,
-                    )?;
+                    )?);
                     return Ok(None);
                 }
-                let req = deps.env.build_json_request(
-                    HttpMethod::Get,
-                    &format!("/auth/user-identity/{user_id}"),
-                    None,
-                    true,
-                )?;
+                let (captured_pins, req) = build_identity_transparency_request(deps, &user_id)?;
                 self.phase = PeerWarmupPhase::AwaitIdentity {
                     organization_id,
                     user_id,
+                    captured_pins,
+                    concurrent_retries: 0,
                 };
                 Ok(Some(SyncStepProgress::NeedHttp(req)))
             }
             PeerWarmupPhase::AwaitIdentity {
                 organization_id,
                 user_id,
+                captured_pins,
+                concurrent_retries,
             } => {
                 let raw = require_incoming_response(incoming, "peer_warmup_identity")?;
                 let resp = match decode_step_json_response(raw) {
@@ -316,7 +345,14 @@ impl PeerChainWarmupStep {
                     Err(SyncError::HttpStatus(http)) if http.status == 404 => return Ok(None),
                     Err(err) => return Err(err),
                 };
-                self.handle_fetched_identity(deps, organization_id, user_id, &resp)
+                self.handle_fetched_identity(
+                    deps,
+                    organization_id,
+                    user_id,
+                    captured_pins.as_deref(),
+                    concurrent_retries,
+                    &resp,
+                )
             }
             PeerWarmupPhase::SyncDeviceChain(state) => Ok(self
                 .step_known_devices(deps, state, incoming)?
@@ -446,51 +482,4 @@ impl PeerChainWarmupStep {
             .build_json_request(HttpMethod::Get, &path, None, true)
             .map(SyncStepProgress::NeedHttp)
     }
-}
-
-/// Verified device-chain snapshot stored strictly in `scope` alongside its
-/// history (never falling back from global to org-observed scope).
-#[must_use]
-pub(in crate::sync) fn trusted_user_chain_in_scope<'a>(
-    exec: &'a DefaultSyncLaneExecutor,
-    scope: &PinScope,
-    user_id: &str,
-) -> Option<&'a tearleads_core::keying::device::progress::UserDeviceChain> {
-    exec.trusted_user_chain_in_exact_scope(scope.as_org(), user_id)
-}
-
-pub(in crate::sync) fn chain_matches_in_scope(
-    exec: &DefaultSyncLaneExecutor,
-    scope: &PinScope,
-    user_id: &str,
-    start: &tearleads_core::keying::device::progress::UserDeviceChain,
-) -> bool {
-    trusted_user_chain_in_scope(exec, scope, user_id).is_some_and(|chain| {
-        crate::sync::f64_to_u64(chain.head_version).ok()
-            == crate::sync::f64_to_u64(start.head_version).ok()
-            && chain.head_state_hash == start.head_state_hash
-    })
-}
-
-fn sync_pinned_device_chain(
-    exec: &mut DefaultSyncLaneExecutor,
-    organization_id: Option<String>,
-    pin_scope: &PinScope,
-    user_id: String,
-    pin: &tearleads_client::repos::identity_pins::TrustedUserIdentityPin,
-    register_root: bool,
-) -> Result<PeerWarmupPhase, SyncError> {
-    let (root_signing_pk, root_recovery_pk) = decode_pin_public_keys(pin)?;
-    if register_root {
-        register_root_signer_keys(exec, pin_scope.as_org(), &user_id, &root_signing_pk)?;
-    }
-    let starting_chain = trusted_user_chain_in_scope(exec, pin_scope, &user_id).cloned();
-    let chain = DeviceChainSyncStep::new(DeviceChainTarget {
-        organization_id,
-        user_id,
-        root_signing_public_key: root_signing_pk,
-        root_recovery_public_key: root_recovery_pk,
-        starting_chain,
-    });
-    Ok(PeerWarmupPhase::SyncDeviceChain(Box::new(chain)))
 }
