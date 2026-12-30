@@ -78,7 +78,7 @@ A listing of a folder's documents is not signed. It never changes a document's
 folders, main folder, access level, [epoch](../../glossary/keys.md#epoch) or
 hash. Only a verified signed [head](../../glossary/sync.md#head) does, through
 `settle_document_by_verified_head`
-([`held_placements_settle.rs`](../../../packages/core/crates/tearleads-engine/src/sync/held_placements_settle.rs)).
+([`held_placements_settle.rs`](../../../packages/core/crates/tearleads-engine/src/sync/placements/held_placements_settle.rs)).
 The access level is then the highest that the user has in one of the signed
 folders.
 
@@ -172,7 +172,7 @@ hold.
 The same holds for a link or unlink that this device sends. Once the server has
 accepted it, the new head moves the checkpoint together with the folders
 (`store_own_link_set` in
-[`held_placements_settle.rs`](../../../packages/core/crates/tearleads-engine/src/sync/held_placements_settle.rs)).
+[`held_placements_settle.rs`](../../../packages/core/crates/tearleads-engine/src/sync/placements/held_placements_settle.rs)).
 An older head from the server then cannot put the old folders back, and a listing
 that names the new one asks for nothing. A read that was on its way meanwhile
 asks once more and reports no rollback.

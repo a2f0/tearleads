@@ -209,13 +209,31 @@ const NAMES_ALL_LINKS: [(&str, usize); 27] = [
     ("tearleads-engine/src/editing/document_relink.rs", 1),
     ("tearleads-engine/src/editing/document_relink_intent.rs", 1),
     ("tearleads-engine/src/editing/recovery_folders.rs", 1),
-    ("tearleads-engine/src/sync/coordinator_restorations.rs", 1),
-    ("tearleads-engine/src/sync/executor_doc_adopt.rs", 1),
-    ("tearleads-engine/src/sync/executor_doc_adopt_cleanup.rs", 1),
-    ("tearleads-engine/src/sync/executor_doc_adopt_move.rs", 2),
-    ("tearleads-engine/src/sync/local_root_reconcile_fold.rs", 4),
-    ("tearleads-engine/src/sync/remote_reset_clear.rs", 2),
-    ("tearleads-engine/src/sync/remote_reset_scope.rs", 1),
+    (
+        "tearleads-engine/src/sync/crawl/coordinator_restorations.rs",
+        1,
+    ),
+    (
+        "tearleads-engine/src/sync/crawl/local_root_reconcile_fold.rs",
+        4,
+    ),
+    ("tearleads-engine/src/sync/runner/executor_doc_adopt.rs", 1),
+    (
+        "tearleads-engine/src/sync/runner/executor_doc_adopt_cleanup.rs",
+        1,
+    ),
+    (
+        "tearleads-engine/src/sync/runner/executor_doc_adopt_move.rs",
+        2,
+    ),
+    (
+        "tearleads-engine/src/sync/transport/remote_reset_clear.rs",
+        2,
+    ),
+    (
+        "tearleads-engine/src/sync/transport/remote_reset_scope.rs",
+        1,
+    ),
     (
         "tearleads-runtime/src/sync/intents/sync_intent_documents.rs",
         1,

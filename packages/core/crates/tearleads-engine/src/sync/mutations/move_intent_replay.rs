@@ -11,22 +11,15 @@ use tearleads_client::repos::intents::{
 };
 
 use super::super::SyncError;
-use super::super::cancelled_moves::{drop_superseded_move, settle_cancelled_container_move};
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::{
     cache_verified_container_projection, fetch_and_verify_container_projections_pair,
 };
 use super::super::http::SyncHttpClient;
-use super::super::projections_citations::HeldProjectionCitations;
 use super::super::refused_moves::{
     fetch_superseded_source_projection, is_moved_since, is_woken, park_or_defer_missing_local,
     park_unsendable, set_status,
 };
-use super::super::refuted_roles::ensure_destination_role_unchanged;
-use super::super::reverted_moves::{
-    revert_circular_move, revert_structural_move_refusal, structural_move_refusal_code,
-};
-use super::super::signed_places::would_wait_for_signed_child_place;
 use super::plan_helpers::read_projection_leaf;
 use super::wire_types::{
     CODE_CONTAINER_MUTATION_STATE_STALE, is_forbidden_error, park_or_propagate_intent_http_error,
@@ -35,6 +28,13 @@ use super::workflows_move_recite::{
     MovedContainerOutcome, move_container_for_replay, recite_moved_descendants,
 };
 use crate::editing::cancelled_moves::is_cancelled;
+use crate::sync::crawl::cancelled_moves::{drop_superseded_move, settle_cancelled_container_move};
+use crate::sync::crawl::refuted_roles::ensure_destination_role_unchanged;
+use crate::sync::crawl::reverted_moves::{
+    revert_circular_move, revert_structural_move_refusal, structural_move_refusal_code,
+};
+use crate::sync::crawl::signed_places::would_wait_for_signed_child_place;
+use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_recipient_refresh::MutationPorts;
 
 /// Outcome of replaying one `container.move` local intent.

@@ -15,12 +15,14 @@ use tearleads_core::canonical::StringMap;
 use crate::admin_roster_vouching_fixtures::{ALICE, MEMBER_GRP as TEAM};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
+use crate::sync::deletions::purge_world::{
+    ALICE_, CAROL_, DAVE_, OLD, Person, ROOT, SUB, TRASH, World,
+};
+use crate::sync::deletions::purge_world_people::people_and_team;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
+use crate::sync::proj::projections_citations::UsedHeldCitations;
 use crate::sync::projections::deletion::{FolderDeletions, GroupsNow, ProvenDeletions};
-use crate::sync::projections_citations::UsedHeldCitations;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::purge_world::{ALICE_, CAROL_, DAVE_, OLD, Person, ROOT, SUB, TRASH, World};
-use crate::sync::purge_world_people::people_and_team;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_ctx, signer_keys_for,

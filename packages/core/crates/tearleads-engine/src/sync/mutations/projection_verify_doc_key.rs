@@ -17,10 +17,10 @@ use super::super::cited_paths::{
     container_path_entry_from_bundle, descends_from, index_all_verified_projection_manifests,
     reconstruct_cited_container_paths,
 };
-use super::super::cited_paths_floors::assert_container_heads_descend_from_floors;
-use super::super::container_path_access::container_path_allows_write;
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
+use crate::sync::crawl::cited_paths_floors::assert_container_heads_descend_from_floors;
+use crate::sync::crawl::container_path_access::container_path_allows_write;
 
 fn refusal(code: KeyingVerificationCode, what: impl AsRef<str>) -> SyncError {
     SyncError::Keying(KeyingRefusal::verification(

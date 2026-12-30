@@ -2,7 +2,7 @@
 # Post-adoption document placement delta algebra
 
 Models `plan_adopted_document_link_delta` in
-`packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs`:
+`packages/core/crates/tearleads-engine/src/sync/documents/adopt_decisions.rs`:
 non-replace placement deltas emitted when an adopted document moved locally
 away from its birth folder while preserving peer-added container links.
 -/

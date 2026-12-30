@@ -4,8 +4,8 @@ import Tearleads.Sync.ContainerAdoption
 # Verified root/system-slot reconciliation and Contacts slot selection algebra
 
 Models the pure local-trust reconciliation and system-slot rules in
-`packages/core/crates/tearleads-engine/src/sync/local_root_reconcile.rs`,
-`packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs`, and
+`packages/core/crates/tearleads-engine/src/sync/crawl/local_root_reconcile.rs`,
+`packages/core/crates/tearleads-engine/src/sync/documents/adopt_decisions.rs`, and
 `packages/core/crates/tearleads-engine/src/seed/container_metadata.rs`:
 - `verify_root_reconciliation_target` and `verify_system_reconciliation_target`
 - `is_foldable_local_system_copy` (including `#3954` kept-root pre-auth copies)

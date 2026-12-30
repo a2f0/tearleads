@@ -23,7 +23,7 @@ This is what it checks before it uses such keys, and what stays open.
   rests on: the state of their devices if a folder is shared with them, and the
   `identityBundleFingerprint` of their member entry if it is shared with their
   group
-  ([`vouched_users.rs`](../../packages/core/crates/tearleads-engine/src/sync/vouched_users.rs)).
+  ([`vouched_users.rs`](../../packages/core/crates/tearleads-engine/src/sync/trust/vouched_users.rs)).
   If something differs, or nobody names the signer, the projection is refused, no
   identity is pinned, and no key or text is sent. Nobody can have named whoever
   made a root folder before that. The sync accepts that identity on first sight,
@@ -61,7 +61,7 @@ This is what it checks before it uses such keys, and what stays open.
   the identity behind each member's devices with the bundle that the member's
   signed entry commits to, loading global pins from `trusted_user_identity_pins`
   plus that organization's observed pins
-  ([`RecipientCheckpoints`](../../packages/core/crates/tearleads-engine/src/sync/recipient_checkpoints.rs)).
+  ([`RecipientCheckpoints`](../../packages/core/crates/tearleads-engine/src/sync/trust/recipient_checkpoints.rs)).
   If they differ, nothing is signed or sent, the error names the user, and the
   app records a security incident. An `observed` pin is never replaced by
   another `observed` answer, so while it stands the client gives that group no
@@ -79,7 +79,7 @@ This is what it checks before it uses such keys, and what stays open.
   strictly to `(identity_trust_domain, organization_id, user_id)` with a
   per-organization unique signing-key index
   ([`org_identity_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/org_identity_pins.rs),
-  [`executor_org_trust.rs`](../../packages/core/crates/tearleads-engine/src/sync/executor_org_trust.rs)).
+  [`executor_org_trust.rs`](../../packages/core/crates/tearleads-engine/src/sync/runner/executor_org_trust.rs)).
   A server and an admin of one organization that the user belongs to can still
   get a false identity pinned as `observed` inside that organization — and
   within that organization an existing `observed` pin stays immutable against
@@ -96,7 +96,7 @@ This is what it checks before it uses such keys, and what stays open.
   [`migrations_registry.rs`](../../packages/core/crates/tearleads-client/src/schema/migrations_registry.rs)),
   and observed-pin storage falls back to the global table when no organization
   ID is available
-  ([`executor_peer_warmup_pins.rs`](../../packages/core/crates/tearleads-engine/src/sync/executor_peer_warmup_pins.rs)).
+  ([`executor_peer_warmup_pins.rs`](../../packages/core/crates/tearleads-engine/src/sync/runner/executor_peer_warmup_pins.rs)).
   Because `get_effective_user_identity_pin` and `RecipientCheckpoints` give
   global rows precedence across every organization, a false global `observed`
   pin from any of those sources can still block the real identity in every
@@ -112,7 +112,7 @@ This is what it checks before it uses such keys, and what stays open.
   of the user's devices. Before the sync renews a folder's key, it compares that
   state with the devices it has read for the user, also if the identity is pinned
   already
-  ([`named_identity.rs`](../../packages/core/crates/tearleads-engine/src/sync/named_identity.rs)).
+  ([`named_identity.rs`](../../packages/core/crates/tearleads-engine/src/sync/trust/named_identity.rs)).
   If the devices never had that state, no key is made, an identity that is not
   pinned yet stays unpinned, and a security incident names the user. Shares,
   moves, and other changes that wrap a folder's key do not make this comparison
