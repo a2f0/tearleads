@@ -22,6 +22,8 @@ declare namespace NodeJS {
     BUN_PUBLIC_SENTRY_ELECTROBUN_TARGET?: string;
     /** Opt-in pre-GA deployment warning; enabled for staging desktop builds. */
     BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING?: string;
+    /** Optional Gate 3 transparency trust manifest JSON for this deployment tier. */
+    BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON?: string;
     /** Websocket override; defaults to the events path of the backend URL. */
     BUN_PUBLIC_WS_URL?: string;
   }

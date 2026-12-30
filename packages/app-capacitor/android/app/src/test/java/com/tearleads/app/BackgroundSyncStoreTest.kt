@@ -16,6 +16,7 @@ internal fun makeTestBackgroundSyncProfile(
     signingFingerprint: String = "fp-alice",
     authToken: String = "jwt-secret-token-v1",
     dbName: String = "/app-identity-fp-alice.db",
+    transparencyTrustManifestJson: String? = null,
 ): BackgroundSyncProfile = BackgroundSyncProfile(
     apiOrigin = "https://api.example.test",
     appKind = "documents",
@@ -29,6 +30,7 @@ internal fun makeTestBackgroundSyncProfile(
     signingFingerprint = signingFingerprint,
     sqliteKey = Base64.getEncoder().encodeToString(ByteArray(32) { (it + 0x10).toByte() }),
     userId = "user-alice",
+    transparencyTrustManifestJson = transparencyTrustManifestJson,
 )
 
 class BackgroundSyncStoreTest {
@@ -86,6 +88,29 @@ class BackgroundSyncStoreTest {
         assertThrows(TearleadsEngineStorageException::class.java) {
             store.save(makeTestBackgroundSyncProfile(authToken = ""))
         }
+        assertThrows(TearleadsEngineStorageException::class.java) {
+            store.save(makeTestBackgroundSyncProfile(transparencyTrustManifestJson = "   "))
+        }
+        val nonStringManifestJson = String(makeTestBackgroundSyncProfile().toJsonBytes(), Charsets.UTF_8)
+            .replace("}", ""","transparencyTrustManifestJson":123}""")
+        assertThrows(TearleadsEngineStorageException::class.java) {
+            BackgroundSyncProfile.fromJson(nonStringManifestJson)
+        }
+        val withManifest = makeTestBackgroundSyncProfile(
+            transparencyTrustManifestJson = """{"version":1,"tier":"local"}""",
+        )
+        store.save(withManifest)
+        assertEquals(withManifest, store.load())
+
+        // Pre-manifest v1 sealed envelopes are rejected on upgrade; re-saving recovers cleanly.
+        val envelopeFile = File(bgDir, "profile.sealed")
+        envelopeFile.writeText(
+            envelopeFile.readText(Charsets.UTF_8).replace("\"version\":2", "\"version\":1"),
+            Charsets.UTF_8,
+        )
+        assertThrows(TearleadsEngineStorageException::class.java) { store.load() }
+        store.save(withManifest)
+        assertEquals(withManifest, store.load())
         val oversizedCreds = Base64.getEncoder().encodeToString(ByteArray(BackgroundSyncStore.MAX_PLAINTEXT_BYTES))
         assertThrows(TearleadsEngineStorageException::class.java) {
             store.save(makeTestBackgroundSyncProfile().copy(credentialsProtoBase64 = oversizedCreds))

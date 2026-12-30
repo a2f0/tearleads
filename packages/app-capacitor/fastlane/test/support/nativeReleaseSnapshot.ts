@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { requireRubyBundle } from "./requireRubyBundle";
@@ -141,6 +141,7 @@ const snapshotEnvironmentNames = [
   "VITE_REVENUECAT_ANDROID_API_KEY",
   "VITE_REVENUECAT_IOS_API_KEY",
   "VITE_REVENUECAT_SYNC_ENTITLEMENT",
+  "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON",
   "VITE_WS_URL",
 ];
 
@@ -171,8 +172,19 @@ export async function readNativeReleaseEnvironmentResult(
     ".secrets/prod/app.env": productionAppEnv,
     ...files,
   };
+  const repoRoot = resolve(packageRoot, "../..");
   await mkdir(dirname(copiedTargetPath), { recursive: true });
-  await Bun.write(copiedTargetPath, Bun.file(nativeReleaseTargetPath));
+  await Promise.all([
+    Bun.write(copiedTargetPath, Bun.file(nativeReleaseTargetPath)),
+    symlink(
+      join(repoRoot, "packages/core"),
+      join(temporaryRoot, "packages/core"),
+    ),
+    symlink(
+      join(repoRoot, "node_modules"),
+      join(temporaryRoot, "node_modules"),
+    ),
+  ]);
   await Promise.all(
     Object.entries(fixtureFiles).map(([path, contents]) =>
       Bun.write(join(temporaryRoot, path), contents),

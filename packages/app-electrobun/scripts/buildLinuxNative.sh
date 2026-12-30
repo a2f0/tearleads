@@ -26,6 +26,7 @@ case "$1" in
 esac
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO_ROOT"
+bun --no-env-file --config=/dev/null packages/core/scripts/validateTransparencyManifestEnv.ts "$1"
 bunx turbo run build --filter='app-electrobun^...'
 sh scripts/lib/buildBrandImages.sh electrobun
 # GNU tar's default format emits LongLink records for long PDF font paths.

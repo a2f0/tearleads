@@ -16,12 +16,13 @@ use tearleads_proto::v1::{
     SignRootIdentityPopResponse, SignTransparencyCheckpointRequest,
     SignTransparencyCheckpointResponse, TransparencyAcceptance, TransparencyCheckpoint,
     TransparencyHashScheme, TransparencyRefusal, TransparencyRefusalCode,
-    TransparencyServiceHandler, VerifyConsistencyProofRequest, VerifyConsistencyProofResponse,
-    VerifyInclusionProofRequest, VerifyInclusionProofResponse, VerifyRootIdentityPopRequest,
-    VerifyRootIdentityPopResponse, VerifyTransparencyCheckpointRequest,
-    VerifyTransparencyCheckpointResponse, create_consistency_proof_response,
-    create_inclusion_proof_response, verify_consistency_proof_response,
-    verify_inclusion_proof_response,
+    TransparencyServiceHandler, ValidateTransparencyTrustManifestRequest,
+    ValidateTransparencyTrustManifestResponse, VerifyConsistencyProofRequest,
+    VerifyConsistencyProofResponse, VerifyInclusionProofRequest, VerifyInclusionProofResponse,
+    VerifyRootIdentityPopRequest, VerifyRootIdentityPopResponse,
+    VerifyTransparencyCheckpointRequest, VerifyTransparencyCheckpointResponse,
+    create_consistency_proof_response, create_inclusion_proof_response,
+    verify_consistency_proof_response, verify_inclusion_proof_response,
 };
 
 use crate::CoreError;
@@ -287,6 +288,13 @@ impl TransparencyServiceHandler for TransparencyHandler {
         request: ParseC2spCosignatureLineRequest,
     ) -> Result<ParseC2spCosignatureLineResponse, Self::Error> {
         c2sp_pop::handle_parse_c2sp_cosignature_line(&request)
+    }
+
+    fn validate_transparency_trust_manifest(
+        &self,
+        request: ValidateTransparencyTrustManifestRequest,
+    ) -> Result<ValidateTransparencyTrustManifestResponse, Self::Error> {
+        c2sp_pop::handle_validate_transparency_trust_manifest(&request)
     }
 }
 

@@ -202,8 +202,9 @@ and import only these names, because both files also hold server values:
 - The tier's Vite client settings. Production reads its RevenueCat keys and
   other declared `VITE_*` settings from `shared.env`, never from the
   server-oriented `app.env`. Staging reads only `VITE_REVENUECAT_SYNC_ENTITLEMENT`
-  from `shared.env` and only its RevenueCat client settings from `app.env`; see
-  the staging setup above for its fail-closed key checks.
+  from `shared.env` and its RevenueCat client settings plus
+  `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON` from `app.env`; see the staging setup
+  above for its fail-closed key checks.
 
 The folder also holds `AuthKey_<APP_STORE_CONNECT_KEY_ID>.p8` (App Store Connect
 API key), `google-play-service-account-admin.json` (Google Play publishing

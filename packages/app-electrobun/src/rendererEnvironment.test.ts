@@ -26,6 +26,8 @@ async function evaluateRendererEnvironment(
         packages: JSON.parse(process.env.BUN_PUBLIC_PACKAGE_VERSIONS ?? "{}"),
         showTestSystemWarning:
           process.env.BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING === "true",
+        transparencyTrustManifestJson:
+          process.env.BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON,
       };`,
     );
     const bundle = await Bun.build(
@@ -49,6 +51,7 @@ test("an unset packaged desktop environment uses defaults without Node globals",
     commit: "unknown",
     packages: {},
     showTestSystemWarning: false,
+    transparencyTrustManifestJson: undefined,
   });
 });
 
@@ -61,6 +64,8 @@ test("packaged desktop build overrides remain literal strings in the browser", a
       BUN_PUBLIC_GIT_SHA: "abcdef1",
       BUN_PUBLIC_PACKAGE_VERSIONS: '{"app":"0.2.3","app-electrobun":"0.0.4"}',
       BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING: "true",
+      BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON:
+        '{"version":1,"tier":"staging"}',
     }),
   ).toEqual({
     api: "https://api.example.test",
@@ -69,6 +74,7 @@ test("packaged desktop build overrides remain literal strings in the browser", a
     commit: "abcdef1",
     packages: { app: "0.2.3", "app-electrobun": "0.0.4" },
     showTestSystemWarning: true,
+    transparencyTrustManifestJson: '{"version":1,"tier":"staging"}',
   });
 });
 

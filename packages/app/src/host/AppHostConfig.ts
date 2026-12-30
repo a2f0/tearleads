@@ -73,6 +73,8 @@ export interface CreateEngineClientOptions {
   readonly persistence: "memory" | "opfs-sahpool";
   readonly runtimePeerSeed?: string | undefined;
   readonly scopeKey: string;
+  /** Optional host-pinned Gate 3 transparency trust manifest JSON. */
+  readonly transparencyTrustManifestJson?: string | undefined;
 }
 /** @public */
 export type CreateEngineClientFn = (
@@ -340,6 +342,8 @@ export interface AppHostConfigOptions {
    * tests, the config makes one over the same stored preference.
    */
   readonly telemetryConsent?: TelemetryConsent | undefined;
+  /** Optional host Gate 3 transparency trust manifest JSON enforced fail-closed across sync. */
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly wsUrl: string;
 }
 
@@ -409,6 +413,8 @@ const DEV_API_BASE_URL = "http://localhost:3001";
 export interface AppHostRuntimeInput {
   /** Raw, possibly-unset backend URL inlined by the target's bundler. */
   readonly apiBaseUrl: string | undefined;
+  /** Raw, possibly-unset Gate 3 transparency trust manifest JSON inlined by the target's bundler. */
+  readonly transparencyTrustManifestJson?: string | undefined;
   /** Raw, possibly-unset websocket override; defaults to the events path of {@link apiBaseUrl}. */
   readonly wsUrl?: string | undefined;
 }
@@ -416,34 +422,25 @@ export interface AppHostRuntimeInput {
 /** @public */
 export interface ResolvedAppHostRuntime {
   readonly apiBaseUrl: string;
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly wsUrl: string;
 }
 
 /**
- * The one place every platform shell turns its inlined env into the backend
- * `{ apiBaseUrl, wsUrl }` pair. The three targets each read env through a
- * different bundler — Vite `import.meta.env.VITE_*` for capacitor, `bun build
- * --env` for web and electrobun — so the raw read has to stay at each entry
- * point, but the *policy* (the shared dev default and the websocket derivation)
- * lives here so the targets cannot drift. It replaces three divergent inline
- * resolutions: capacitor threw on an unset URL, web fell back to localhost, and
- * electrobun hardcoded localhost with no way to point elsewhere.
- *
- * A blank value (bundlers emit `""` as often as `undefined` for an unset var)
- * collapses to the dev default. Release safety — refusing to ship a build aimed
- * at a laptop's LAN address like `10.0.1.10:8085` — is enforced at build time by
- * the store-release scripts (`scripts/release/*Release.sh`, via `releaseGuards.sh`)
- * and the fastlane `ensure_release_*_capacitor_sync!` server.url guards, not
- * here, because the web bundle is byte-identical across a capacitor debug and
- * release build and so cannot tell at runtime which one it is.
+ * Resolves bundler-inlined host env (`VITE_*` for Capacitor, `BUN_PUBLIC_*` for
+ * web/Electrobun) into `{ apiBaseUrl, wsUrl, transparencyTrustManifestJson }`,
+ * collapsing blanks to defaults. Release URL guards run at build time in
+ * `scripts/release/*Release.sh` and fastlane `ensure_release_*_capacitor_sync!`.
  */
 export function resolveAppHostRuntimeConfig(
   input: AppHostRuntimeInput,
 ): ResolvedAppHostRuntime {
   const apiBaseUrl = (input.apiBaseUrl ?? "").trim() || DEV_API_BASE_URL;
   const configuredWsUrl = (input.wsUrl ?? "").trim() || undefined;
+  const manifest = (input.transparencyTrustManifestJson ?? "").trim();
   return {
     apiBaseUrl,
+    ...(manifest ? { transparencyTrustManifestJson: manifest } : {}),
     wsUrl: resolveEventsWebSocketUrl(apiBaseUrl, configuredWsUrl),
   };
 }

@@ -102,7 +102,9 @@ docker build --platform linux/amd64 --progress plain \
   --tag "tearleads-linux-release:$TIER" --iidfile "$TEMP_DIR/image-id" \
   --build-arg "RELEASE_TIER=$TIER" --build-arg BUILD_GIT_SHA \
   --build-arg SENTRY_ELECTROBUN_PRODUCTION_DSN \
-  --build-arg SENTRY_ELECTROBUN_STAGING_DSN - < "$TEMP_DIR/source.tar.gz"
+  --build-arg SENTRY_ELECTROBUN_STAGING_DSN \
+  --build-arg BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON \
+  - < "$TEMP_DIR/source.tar.gz"
 CONTAINER="$(docker create --platform linux/amd64 "$(cat "$TEMP_DIR/image-id")")"
 docker cp "$CONTAINER:/workspace/packages/app-electrobun/build/artifacts/." "$TEMP_DIR/artifacts"
 ARTIFACT_DIR="$PACKAGE_DIR/build/linux-x64/$TIER"

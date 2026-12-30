@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { resolve } from "node:path";
 import {
   nativeReleaseTargetPath,
@@ -19,21 +20,24 @@ function rubyWordArray(source: string, constantName: string): string[] {
   return body.trim().split(/\s+/);
 }
 
+const DEFAULT_NULL_ENV_KEYS =
+  "ANDROID_KEYSTORE_STORE_PASS SERVER_SECRET NATIVE_TEST_VALUE TEAM_ID VITE_REVENUECAT_ANDROID_API_KEY VITE_REVENUECAT_IOS_API_KEY VITE_REVENUECAT_SYNC_ENTITLEMENT VITE_TRANSPARENCY_TRUST_MANIFEST_JSON VITE_WS_URL".split(
+    " ",
+  );
+
 function expectedEnv(
   overrides: Partial<Record<string, string | null>> = {},
 ): Record<string, string | null> {
-  return {
-    ANDROID_KEYSTORE_STORE_PASS: null,
-    SERVER_SECRET: null,
-    NATIVE_TEST_VALUE: null,
-    TEAM_ID: null,
+  const base: Record<string, string | null> = {
     VITE_API_BASE_URL: "https://api-staging.tearleads.com",
-    VITE_REVENUECAT_ANDROID_API_KEY: null,
-    VITE_REVENUECAT_IOS_API_KEY: null,
-    VITE_REVENUECAT_SYNC_ENTITLEMENT: null,
-    VITE_WS_URL: null,
-    ...overrides,
   };
+  for (const key of DEFAULT_NULL_ENV_KEYS) {
+    base[key] = null;
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value !== undefined) base[key] = value;
+  }
+  return base;
 }
 
 describe("native release environments", () => {
@@ -76,6 +80,90 @@ describe("native release environments", () => {
         VITE_REVENUECAT_SYNC_ENTITLEMENT: "sync",
       }),
     });
+  });
+
+  test("imports tier-scoped VITE_TRANSPARENCY_TRUST_MANIFEST_JSON without leaking production into staging", async () => {
+    const mlDsaPk = Buffer.alloc(2592, 0x42).toString("base64");
+    const witnessKey = () =>
+      Buffer.from(
+        generateKeyPairSync("ed25519")
+          .publicKey.export({ type: "spki", format: "der" })
+          .subarray(-32),
+      ).toString("base64");
+    const manifestFor = (tier: "staging" | "prod") => {
+      const count = tier === "prod" ? 4 : 1;
+      const witnesses = Array.from(
+        { length: count },
+        (_, i) =>
+          `{"witnessId":"w${i + 1}.tearleads.com/v1","algorithm":"ed25519-cosignature-v1","publicKey":"${witnessKey()}"}`,
+      ).join(",");
+      return `{"version":1,"tier":"${tier}","globalLog":{"logId":"transparency.tearleads.com/v1/${tier}","logMlDsa87PublicKey":"${mlDsaPk}","c2spEd25519PublicKey":null,"genesisAnchor":{"treeSize":0,"logRoot":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sourceCheckpoint":null},"witnesses":[${witnesses}],"requiredWitnesses":${tier === "prod" ? 3 : 1},"maxColludingFaults":${tier === "prod" ? 1 : 0}},"orgShards":{}}`;
+    };
+    const prodManifest = manifestFor("prod");
+    const stagingManifest = manifestFor("staging");
+    const prodShared = `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='${prodManifest}'\n`;
+    const stagingApp = `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='${stagingManifest}'\n`;
+
+    const stagingSnap = await readNativeReleaseEnvironment(
+      prodShared,
+      stagingApp,
+    );
+    expect(
+      recordValue(
+        stagingSnap.environment,
+        "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON",
+      ),
+    ).toBe(stagingManifest);
+
+    const stagingWithoutAppOverride = await readNativeReleaseEnvironment(
+      prodShared,
+      "",
+    );
+    expect(
+      recordValue(
+        stagingWithoutAppOverride.environment,
+        "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON",
+      ),
+    ).toBeNull();
+
+    const prodSnap = await readNativeReleaseEnvironment(
+      prodShared,
+      stagingApp,
+      {},
+      null,
+    );
+    expect(
+      recordValue(
+        prodSnap.environment,
+        "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON",
+      ),
+    ).toBe(prodManifest);
+
+    // Cross-tier, truncated, and malformed manifests fail closed via Rust core.
+    for (const [shared, app, tier, expectedError] of [
+      [
+        `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='${stagingManifest}'\n`,
+        "",
+        null,
+        'tier must be "prod"',
+      ],
+      [
+        "",
+        `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='{"version":1,"tier":"staging","globalLog":{"logId":"x"}}'\n`,
+        "staging",
+        "exact required keys",
+      ],
+      [
+        "",
+        "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON={tier:staging}\n",
+        "staging",
+        "single quotes",
+      ],
+    ] as const) {
+      await expect(
+        readNativeReleaseEnvironment(shared, app, {}, tier),
+      ).rejects.toThrow(expectedError);
+    }
   });
 
   test("warns when staging's app.env contains ignored Vite settings", async () => {

@@ -15,8 +15,9 @@ use crate::transparency::{
     ED25519_SECRET_KEY_BYTES, TransparencyLeaf, UnsignedRootIdentityPop,
     UnsignedTransparencyCheckpoint, c2sp_cosignature_v1_message, c2sp_key_id,
     ed25519_is_valid_public_key, ed25519_public_key_from_seed, ed25519_verify_strict,
-    parse_c2sp_cosignature_line, parse_signed_transparency_checkpoint, rfc6962_leaf_hash,
-    sign_root_identity_pop, sign_transparency_checkpoint, verify_checkpoint_c2sp_note_signature,
+    parse_c2sp_cosignature_line, parse_signed_transparency_checkpoint,
+    parse_transparency_trust_manifest, rfc6962_leaf_hash, sign_root_identity_pop,
+    sign_transparency_checkpoint, verify_checkpoint_c2sp_note_signature,
     verify_checkpoint_log_signature, verify_root_identity_pop,
 };
 
@@ -314,5 +315,42 @@ fn parse_cosignature_inner(
         timestamp_unix_seconds,
         signature: sig.to_vec(),
         signature_base64: encode_canonical_base64(&sig),
+    })
+}
+
+pub(super) fn handle_validate_transparency_trust_manifest(
+    request: &proto::ValidateTransparencyTrustManifestRequest,
+) -> Result<proto::ValidateTransparencyTrustManifestResponse, CoreError> {
+    use proto::validate_transparency_trust_manifest_response::Outcome;
+    let expected = match request.expected_tier.as_deref() {
+        None => None,
+        Some(t @ ("local" | "staging" | "prod")) => Some(t),
+        Some(other) => {
+            return Err(invalid(format!(
+                "expected_tier must be 'local', 'staging', or 'prod' (got '{other}')"
+            )));
+        }
+    };
+    let outcome = parse_transparency_trust_manifest(&request.manifest_json)
+        .and_then(|manifest| {
+            let tier = manifest.tier.as_str();
+            if expected.is_some_and(|want| tier != want) {
+                return refuse(
+                    KeyingVerificationCode::ObjectMismatch,
+                    format!(
+                        "transparency trust manifest tier must be \"{}\" (got \"{tier}\")",
+                        expected.unwrap_or_default()
+                    ),
+                );
+            }
+            Ok(proto::ValidateTransparencyTrustManifestSuccess {
+                tier: tier.to_owned(),
+                global_log_id: manifest.global_log.log_id,
+                org_shard_count: u32::try_from(manifest.org_shards.len()).unwrap_or(u32::MAX),
+            })
+        })
+        .map_or_else(|r| Outcome::Refusal(r.into()), Outcome::Valid);
+    Ok(proto::ValidateTransparencyTrustManifestResponse {
+        outcome: Some(outcome),
     })
 }

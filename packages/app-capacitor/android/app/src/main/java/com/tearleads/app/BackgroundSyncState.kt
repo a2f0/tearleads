@@ -276,8 +276,10 @@ internal fun encodeBackgroundSyncColdStartRequest(
         .put("budgetMs", budgetMs)
         .put("initialCrawl", taskKind.shouldCrawl)
         .put("waitForRealtimeAck", false)
-        .toString()
-    return json.toByteArray(Charsets.UTF_8)
+    if (profile.transparencyTrustManifestJson != null) {
+        json.put("transparencyTrustManifestJson", profile.transparencyTrustManifestJson)
+    }
+    return json.toString().toByteArray(Charsets.UTF_8)
 }
 
 internal fun parseBackgroundSyncRunSummary(

@@ -189,6 +189,7 @@ function useAppEngineLiveSyncBridge(input: {
     signingFingerprint: input.signingFingerprint,
     subscribeHostConnection: hostConfig.subscribeHostConnection,
     syncEnabled,
+    transparencyTrustManifestJson: hostConfig.transparencyTrustManifestJson,
     userId,
   });
   useBackgroundSyncBridge({
@@ -211,6 +212,7 @@ function useAppEngineLiveSyncBridge(input: {
     signingFingerprint: input.signingFingerprint,
     subscribeHostConnection: hostConfig.subscribeHostConnection,
     syncEnabled,
+    transparencyTrustManifestJson: hostConfig.transparencyTrustManifestJson,
     userId,
   });
 }

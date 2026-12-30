@@ -12,8 +12,8 @@ SSH host keys (Ed25519, and RSA/ECDSA in the Terraform stacks). One narrowly
 scoped protocol-boundary exception from the
 [transparency architecture ADR](./keying-design/transparency-adr.md) is
 implemented across `tearleads-core` (`ed25519-dalek`), API log publication and
-witnessing, and Rust client enforcement (verified in live-API parity;
-app/SDK/headless-mobile manifest wiring and staging/production rollout remain
+witnessing, Rust client enforcement, and app/SDK/desktop/mobile host manifest
+wiring (staging/production manifest and external witness rollout remain
 pending): Option A uses auxiliary Ed25519 C2SP `signed-note`
 and `cosignature/v1` signatures strictly to interoperate with stock external
 hash-only C2SP witnesses, while authoritative log checkpoints, E2EE

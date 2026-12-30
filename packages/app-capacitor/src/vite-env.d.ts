@@ -14,5 +14,6 @@ interface ImportMetaEnv {
   readonly VITE_REVENUECAT_IOS_API_KEY?: string;
   readonly VITE_REVENUECAT_SYNC_ENTITLEMENT?: string;
   readonly VITE_SHOW_TEST_SYSTEM_WARNING?: string;
+  readonly VITE_TRANSPARENCY_TRUST_MANIFEST_JSON?: string;
   readonly VITE_WS_URL?: string;
 }

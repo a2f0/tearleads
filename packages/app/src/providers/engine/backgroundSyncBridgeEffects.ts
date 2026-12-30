@@ -38,6 +38,7 @@ export interface ReadyBackgroundSyncProfileInputs {
   readonly scopeKey: string;
   readonly signer: Extract<LiveSyncSigner, { readonly mode: "enrolled" }>;
   readonly signingFingerprint: string;
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly userId: string;
 }
 
@@ -55,77 +56,103 @@ export interface BackgroundSyncBridgeRunner {
   state: BackgroundSyncBridgeState;
 }
 
-export function assembleReadyProfileInputs(params: {
+export interface AssembleReadyProfileInputsParams {
+  readonly enabled: boolean;
+  readonly enrollmentLoaded: boolean;
+  readonly runtimeReady: boolean;
+  readonly persistence: DatabasePersistenceMode;
+  readonly isAuthenticated: boolean;
+  readonly syncEnabled: boolean;
   readonly apiOrigin: string | null;
   readonly authToken: string | null;
-  readonly createLocalKeyring: LocalKeyringFactory | undefined;
-  readonly credentialsFingerprint: string | null;
-  readonly deviceId: string | null;
-  readonly enabled: boolean;
-  readonly encryptionKeys: ReadonlyArray<Uint8Array>;
-  readonly enrollmentLoaded: boolean;
-  readonly isAuthenticated: boolean;
-  readonly localIdentityNamespace: string | null;
-  readonly organizationId: string | null;
-  readonly persistence: DatabasePersistenceMode;
-  readonly runtimeReady: boolean;
-  readonly signer: LiveSyncSigner | null;
-  readonly signingFingerprint: string | null;
-  readonly syncEnabled: boolean;
   readonly userId: string | null;
-}): ReadyBackgroundSyncProfileInputs | null {
+  readonly organizationId: string | null;
+  readonly signingFingerprint: string | null;
+  readonly localIdentityNamespace: string | null;
+  readonly deviceId: string | null;
+  readonly credentialsFingerprint: string | null;
+  readonly signer: LiveSyncSigner | null;
+  readonly encryptionKeys: ReadonlyArray<Uint8Array>;
+  readonly createLocalKeyring: LocalKeyringFactory | undefined;
+  readonly transparencyTrustManifestJson?: string | undefined;
+}
+
+export function assembleReadyProfileInputs(
+  params: AssembleReadyProfileInputsParams,
+): ReadyBackgroundSyncProfileInputs | null {
+  const {
+    apiOrigin,
+    authToken,
+    createLocalKeyring,
+    credentialsFingerprint,
+    deviceId,
+    enabled,
+    encryptionKeys,
+    enrollmentLoaded,
+    isAuthenticated,
+    localIdentityNamespace,
+    organizationId,
+    persistence,
+    runtimeReady,
+    signer,
+    signingFingerprint,
+    syncEnabled,
+    transparencyTrustManifestJson,
+    userId,
+  } = params;
   if (
-    !params.enabled ||
-    !params.runtimeReady ||
-    params.persistence !== "opfs-sahpool" ||
-    !params.isAuthenticated ||
-    !params.syncEnabled ||
-    !params.apiOrigin ||
-    !params.authToken ||
-    !params.userId ||
-    !params.organizationId ||
-    !params.signingFingerprint ||
-    !params.enrollmentLoaded ||
-    !params.signer ||
-    params.signer.mode !== "enrolled" ||
-    !params.deviceId ||
-    !params.credentialsFingerprint ||
-    !params.createLocalKeyring
+    !enabled ||
+    !runtimeReady ||
+    persistence !== "opfs-sahpool" ||
+    !isAuthenticated ||
+    !syncEnabled ||
+    !apiOrigin ||
+    !authToken ||
+    !userId ||
+    !organizationId ||
+    !signingFingerprint ||
+    !enrollmentLoaded ||
+    signer?.mode !== "enrolled" ||
+    !deviceId ||
+    !credentialsFingerprint ||
+    !createLocalKeyring
   ) {
     return null;
   }
-  const dbName = sqliteDbNameForSigningFingerprint(params.signingFingerprint);
+  const dbName = sqliteDbNameForSigningFingerprint(signingFingerprint);
   const scopeKey = scopeKeyForIdentity(
-    params.localIdentityNamespace,
-    params.signingFingerprint,
+    localIdentityNamespace,
+    signingFingerprint,
   );
   const publishKey = JSON.stringify([
-    params.apiOrigin,
+    apiOrigin,
     dbName,
     scopeKey,
-    params.userId,
-    params.deviceId,
-    params.organizationId,
-    params.signingFingerprint,
-    params.credentialsFingerprint,
-    params.authToken,
+    userId,
+    deviceId,
+    organizationId,
+    signingFingerprint,
+    credentialsFingerprint,
+    authToken,
+    transparencyTrustManifestJson ?? null,
   ]);
   return {
-    apiOrigin: params.apiOrigin,
-    authToken: params.authToken,
+    apiOrigin,
+    authToken,
     blobNamespace: scopeKey,
-    createLocalKeyring: params.createLocalKeyring,
-    credentialsFingerprint: params.credentialsFingerprint,
+    createLocalKeyring,
+    credentialsFingerprint,
     dbName,
-    deviceId: params.deviceId,
-    encryptionKeys: params.encryptionKeys,
-    localIdentityNamespace: params.localIdentityNamespace,
-    organizationId: params.organizationId,
+    deviceId,
+    encryptionKeys,
+    localIdentityNamespace,
+    organizationId,
     publishKey,
     scopeKey,
-    signer: params.signer,
-    signingFingerprint: params.signingFingerprint,
-    userId: params.userId,
+    signer,
+    signingFingerprint,
+    transparencyTrustManifestJson,
+    userId,
   };
 }
 
@@ -187,6 +214,7 @@ async function buildBackgroundSyncProfile(
       issuedAtMs: Date.now(),
       signingFingerprint: inputs.signingFingerprint,
       sqliteKey: keys.key,
+      transparencyTrustManifestJson: inputs.transparencyTrustManifestJson,
       userId: inputs.userId,
     };
   } finally {

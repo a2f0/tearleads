@@ -23,6 +23,8 @@ export interface BackgroundSyncProfile {
   readonly issuedAtMs: number;
   readonly signingFingerprint: string;
   readonly sqliteKey: string;
+  /** Optional host-pinned Gate 3 transparency trust manifest JSON for headless cold-start sync. */
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly userId: string;
 }
 

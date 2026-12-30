@@ -31,10 +31,13 @@ if (!elem) {
   throw new Error("Root element not found");
 }
 
-const { apiBaseUrl, wsUrl } = resolveAppHostRuntimeConfig({
-  apiBaseUrl: process.env.BUN_PUBLIC_API_BASE_URL,
-  wsUrl: process.env.BUN_PUBLIC_WS_URL,
-});
+const { apiBaseUrl, transparencyTrustManifestJson, wsUrl } =
+  resolveAppHostRuntimeConfig({
+    apiBaseUrl: process.env.BUN_PUBLIC_API_BASE_URL,
+    transparencyTrustManifestJson:
+      process.env.BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON,
+    wsUrl: process.env.BUN_PUBLIC_WS_URL,
+  });
 
 // Every collector below follows the user's opt-in, which starts off.
 const telemetryConsent = createTelemetryConsent();
@@ -83,10 +86,16 @@ const hostConfig = createAppHostConfig({
   createEngineClient: (options) =>
     createWebEngineClient({
       ...options,
+      ...(transparencyTrustManifestJson !== undefined
+        ? { transparencyTrustManifestJson }
+        : {}),
       ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     }),
   ...(allowLocalSeeding
-    ? { createSeedAccountEngineClient: createWebSeedAccountEngineClient }
+    ? {
+        createSeedAccountEngineClient: () =>
+          createWebSeedAccountEngineClient(transparencyTrustManifestJson),
+      }
     : {}),
   deleteEngineDatabase: deleteWebEngineDatabase,
   engineIdentityKeys: createWebEngineIdentityKeys(),
@@ -100,6 +109,9 @@ const hostConfig = createAppHostConfig({
       : undefined,
   probeApiNetworkFailures: true,
   showTestSystemWarning,
+  ...(transparencyTrustManifestJson !== undefined
+    ? { transparencyTrustManifestJson }
+    : {}),
   wsUrl,
   profile: resolveAppHostProfile(appVariant),
   telemetryConsent,

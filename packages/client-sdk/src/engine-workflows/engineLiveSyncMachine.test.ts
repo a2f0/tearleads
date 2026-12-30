@@ -109,3 +109,12 @@ test("a failure or a retry of keys that were replaced changes nothing", () => {
   expect(sync.isPending()).toBe(true);
   expect(sync.retry(OTHER_KEYS, "keys-b")).toEqual(["install-credentials"]);
 });
+
+test("enabling or rotating transparencyTrustManifestJson restarts live sync", () => {
+  const sync = follow();
+  const withManifest: EngineLiveSyncTarget = {
+    ...PHONE,
+    transparencyTrustManifestJson: '{"version":1,"tier":"staging"}',
+  };
+  expect(sync.want(withManifest)).toEqual(["start"]);
+});

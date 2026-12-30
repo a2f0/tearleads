@@ -76,6 +76,7 @@ fi
 # Link any dependency a pull added before the workspace build resolves it.
 sh "$REPO_ROOT/scripts/lib/prepareWorkspace.sh"
 bunx turbo run build --filter='app-electrobun^...'
+bun --no-env-file --config=/dev/null "$REPO_ROOT/packages/core/scripts/validateTransparencyManifestEnv.ts" "$TIER"
 sh "$REPO_ROOT/scripts/lib/buildBrandImages.sh" electrobun
 sh "$PACKAGE_DIR/scripts/buildElectrobun.sh" --env="$CHANNEL"
 ARTIFACT_DIR="$PACKAGE_DIR/build/artifacts"

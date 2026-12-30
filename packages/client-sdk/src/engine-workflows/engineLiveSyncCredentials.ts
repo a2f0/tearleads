@@ -313,30 +313,46 @@ export function buildLiveSyncTarget(params: {
   readonly online: boolean;
   readonly organizationId: string | null;
   readonly syncEnabled: boolean;
+  readonly transparencyTrustManifestJson?: string | undefined;
   readonly userId: string | null;
 }): EngineLiveSyncSessionTarget | null {
+  const {
+    apiOrigin,
+    authToken,
+    credentialsFingerprint,
+    deviceId,
+    enabled,
+    engineClient,
+    isAuthenticated,
+    online,
+    organizationId,
+    syncEnabled,
+    transparencyTrustManifestJson,
+    userId,
+  } = params;
   if (
-    !params.enabled ||
-    !params.engineClient ||
-    !params.isAuthenticated ||
-    !params.authToken ||
-    !params.userId ||
-    !params.organizationId ||
-    !params.syncEnabled ||
-    !params.apiOrigin ||
-    !params.deviceId
+    !enabled ||
+    !engineClient ||
+    !isAuthenticated ||
+    !authToken ||
+    !userId ||
+    !organizationId ||
+    !syncEnabled ||
+    !apiOrigin ||
+    !deviceId
   ) {
     return null;
   }
   return {
-    apiOrigin: params.apiOrigin,
+    apiOrigin,
     appKind: DOCUMENTS_APP_KIND,
-    authToken: params.authToken,
-    credentialsFingerprint: params.credentialsFingerprint,
-    deviceId: params.deviceId,
-    online: params.online,
-    organizationId: params.organizationId,
-    userId: params.userId,
+    authToken,
+    credentialsFingerprint,
+    deviceId,
+    online,
+    organizationId,
+    transparencyTrustManifestJson,
+    userId,
   };
 }
 

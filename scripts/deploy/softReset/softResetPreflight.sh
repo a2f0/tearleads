@@ -85,6 +85,7 @@ case "$MODE" in
     bun run --cwd "$REPO_ROOT/packages/website" build
     ;;
   web)
+    bun --no-env-file --config=/dev/null "$REPO_ROOT/packages/core/scripts/validateTransparencyManifestEnv.ts" "$TIER"
     export NODE_ENV=production APP_WEB_TIER="$TIER"
     export BUN_PUBLIC_API_BASE_URL="$API_PUBLIC_ORIGIN"
     BUN_PUBLIC_WS_URL="wss://$(tier_api_hostname "$TIER")/events"
