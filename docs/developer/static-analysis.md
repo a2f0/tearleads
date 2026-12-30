@@ -178,7 +178,12 @@ attributes naming `clippy::too_many_arguments` (`rustTooManyArguments`),
 ratcheting downward in
 [`scripts/checks/sourceShapeBaseline.json`](../../scripts/checks/sourceShapeBaseline.json).
 File-size allowances are exact: lower a shrunk file's allowance in the same
-commit, remove it once within budget, and explain any reviewed bump. Intentional
+commit, remove it once within budget, and explain any reviewed bump. Directories
+are likewise capped at 60 direct non-excluded tracked files (`directoryFileCounts`
+in
+[`scripts/checks/sourceShapeBaseline.json`](../../scripts/checks/sourceShapeBaseline.json)
+ratchets legacy grab-bag folders downward to exact counts and fails if a folder
+grows past its allowance or omits a reduction). Intentional
 holistic exceptions:
 [`packages/client-sdk/src/index.ts`](../../packages/client-sdk/src/index.ts),
 [`scripts/architecture/subsystems.ts`](../../scripts/architecture/subsystems.ts),

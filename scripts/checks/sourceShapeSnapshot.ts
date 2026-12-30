@@ -148,9 +148,11 @@ export function sourceShapeSnapshot(
   options?: SourceShapeSnapshotOptions,
 ) {
   if (args.length === 0) {
+    const files = paths(git(["ls-files", "-z"]));
     return {
+      allFiles: files.filter((filePath) => existsSync(filePath)),
       batchCount: 0,
-      files: paths(git(["ls-files", "-z"])),
+      files,
       full: true,
       read: (path: string) =>
         existsSync(path) ? readFileSync(path) : undefined,
@@ -162,14 +164,13 @@ export function sourceShapeSnapshot(
     git(["diff", "--name-only", "--no-renames", "-z", base, head, "--"]),
   );
   const blobs = treeBlobs(head);
+  const allFiles = [...blobs.keys()].sort();
   // Both files decide what unchanged source is allowed, so either one changing
   // rechecks the whole snapshot.
   const full =
     changed.includes(baselinePath) ||
     changed.includes(managedSkillsManifestPath);
-  const files = full
-    ? [...new Set([...blobs.keys(), ...changed])].sort()
-    : changed;
+  const files = full ? [...new Set([...allFiles, ...changed])].sort() : changed;
   const uniqueBlobs = new Map<string, TreeBlob>();
   for (const path of [...files, baselinePath, managedSkillsManifestPath]) {
     const blob = blobs.get(path);
@@ -180,6 +181,7 @@ export function sourceShapeSnapshot(
     options?.batchTargetBytes ?? defaultReadBatchTargetBytes,
   );
   return {
+    allFiles,
     batchCount,
     files,
     full,

@@ -70,7 +70,11 @@ test.each([
   },
   { ...emptyBaseline, approvedStarExports: { "source.ts": [] } },
   { ...emptyBaseline, suppressions: { "../outside.ts": { tsIgnore: 1 } } },
-  { fileSizes: {}, suppressions: {} },
+  { ...emptyBaseline, directoryFileCounts: { "src/a": 0 } },
+  { ...emptyBaseline, directoryFileCounts: { "src/a": 61.5 } },
+  { ...emptyBaseline, directoryFileCounts: { "../outside": 65 } },
+  { ...emptyBaseline, directoryFileCounts: { "src/a/": 65 } },
+  { fileSizes: {}, suppressions: {}, approvedStarExports: {} },
 ])("malformed baseline is rejected: %j", (baseline) => {
   const repo = setup();
   repo.write("source.ts", cleanSource);
@@ -257,4 +261,87 @@ test("generated files and agent-tool managed skills are excluded", () => {
   expect(repo.scan("--staged").output).toContain(skill);
   repo.commit();
   expect(repo.scan("--range", `${exempt}..HEAD`).output).toContain(skill);
+});
+
+test("directory file counts cap flat folders at 60 and ratchet baselines downward", () => {
+  const repo = setup();
+  for (let i = 0; i < 60; i += 1) {
+    repo.write(`src/flat/f${String(i).padStart(2, "0")}.ts`, cleanSource);
+  }
+  // Excluded generated files do not count toward the 60-file limit.
+  for (let i = 0; i < 65; i += 1) {
+    repo.write(`generated/g${String(i).padStart(2, "0")}.json`, "{}\n");
+  }
+  repo.git("add", ".");
+  expect(repo.scan().code).toBe(0);
+
+  // Adding a 61st file fails both full and staged scans.
+  repo.write("src/flat/f60.ts", cleanSource);
+  repo.git("add", "src/flat/f60.ts");
+  expect(repo.scan()).toMatchObject({
+    code: 1,
+    output: expect.stringContaining(
+      "src/flat: directory has 61 tracked files but default limit allows 60",
+    ),
+  });
+  expect(repo.scan("--staged")).toMatchObject({
+    code: 1,
+    output: expect.stringContaining("src/flat: directory has 61 tracked files"),
+  });
+
+  // Baselining 61 passes; adding a 62nd fails.
+  repo.baseline({ ...emptyBaseline, directoryFileCounts: { "src/flat": 61 } });
+  repo.git("add", baselinePath);
+  expect(repo.scan().code).toBe(0);
+  const committedAt61 = repo.commit();
+
+  repo.write("src/flat/f61.ts", cleanSource);
+  repo.git("add", "src/flat/f61.ts");
+  expect(repo.scan("--staged")).toMatchObject({
+    code: 1,
+    output: expect.stringContaining(
+      "src/flat: directory has 62 tracked files but baseline allows 61",
+    ),
+  });
+
+  // Removing files below the default ceiling requires removing the baseline in --staged and --range.
+  repo.git("rm", "-qf", "src/flat/f61.ts");
+  repo.git("rm", "-q", "src/flat/f60.ts");
+  expect(repo.scan("--staged")).toMatchObject({
+    code: 1,
+    output: expect.stringContaining(
+      "src/flat: directory file count baseline is no longer needed; current count is 60 under the default 60 limit",
+    ),
+  });
+  const shrunk = repo.commit();
+  expect(repo.scan("--range", `${committedAt61}..${shrunk}`)).toMatchObject({
+    code: 1,
+    output: expect.stringContaining("baseline is no longer needed"),
+  });
+
+  // Shrinking while still over 60 requires lowering the baseline to the exact count.
+  repo.write("src/flat/f60.ts", cleanSource);
+  repo.write("src/flat/f61.ts", cleanSource);
+  repo.baseline({ ...emptyBaseline, directoryFileCounts: { "src/flat": 62 } });
+  repo.commit();
+  repo.git("rm", "-q", "src/flat/f61.ts");
+  expect(repo.scan("--staged")).toMatchObject({
+    code: 1,
+    output: expect.stringContaining(
+      "src/flat: directory file count baseline is stale; current count is 61 but baseline allows 62; lower it to the current count",
+    ),
+  });
+
+  // A baselined directory with no remaining counted files must be removed.
+  repo.baseline({
+    ...emptyBaseline,
+    directoryFileCounts: { "src/flat": 61, "src/gone": 65 },
+  });
+  repo.git("add", baselinePath);
+  expect(repo.scan()).toMatchObject({
+    code: 1,
+    output: expect.stringContaining(
+      "src/gone: directory file count baseline refers to a directory with no counted tracked files; remove it",
+    ),
+  });
 });

@@ -8,6 +8,7 @@ export const baselinePath = "scripts/checks/sourceShapeBaseline.json";
 export const cleanSource = "export const value = 1;\n";
 export const suppressedSource = ["//", " @ts-ignore\n", cleanSource].join("");
 export const emptyBaseline = {
+  directoryFileCounts: {},
   fileSizes: {},
   suppressions: {},
   approvedStarExports: {},

@@ -26,6 +26,9 @@ const markdownByteLimit = 40_000;
 const rustByteLimit = 25_000;
 const rustTestLineLimit = 800;
 const rustTestByteLimit = 36_000;
+// Cap direct non-excluded tracked files per directory so folders split into
+// focused feature modules instead of accumulating flat grab-bags.
+const directoryFileLimit = 60;
 
 // Older pre-commit hooks invoke plain --staged. Preserve Git's temporary
 // partial-commit index only when it belongs to this worktree's Git directory.
@@ -79,6 +82,7 @@ const zeroSuppressions: SuppressionCounts = {
 
 const suppressionBaseline = sourceShapeBaseline.suppressions;
 const approvedStarExports = sourceShapeBaseline.approvedStarExports;
+const directoryFileCountBaseline = sourceShapeBaseline.directoryFileCounts;
 const fileSizeBaseline = sourceShapeBaseline.fileSizes;
 
 const scanExtensions = new Set([
@@ -505,6 +509,76 @@ function sourceShapeViolations(): Violation[] {
   return violations;
 }
 
+function parentDirectoryOf(filePath: string): string {
+  const slash = filePath.lastIndexOf("/");
+  return slash < 0 ? "." : filePath.slice(0, slash);
+}
+
+function findDirectoryFileCountViolation(
+  dirPath: string,
+  currentCount: number,
+  baselineCount: number | undefined,
+): Violation | null {
+  if (baselineCount !== undefined) {
+    if (currentCount === 0) {
+      return {
+        detail:
+          "directory file count baseline refers to a directory with no counted tracked files; remove it",
+        filePath: dirPath,
+      };
+    }
+    if (currentCount <= directoryFileLimit) {
+      return {
+        detail: `directory file count baseline is no longer needed; current count is ${currentCount} under the default ${directoryFileLimit} limit`,
+        filePath: dirPath,
+      };
+    }
+    if (currentCount > baselineCount) {
+      return {
+        detail: `directory has ${currentCount} tracked files but baseline allows ${baselineCount}`,
+        filePath: dirPath,
+      };
+    }
+    return currentCount < baselineCount
+      ? {
+          detail: `directory file count baseline is stale; current count is ${currentCount} but baseline allows ${baselineCount}; lower it to the current count`,
+          filePath: dirPath,
+        }
+      : null;
+  }
+
+  return currentCount > directoryFileLimit
+    ? {
+        detail: `directory has ${currentCount} tracked files but default limit allows ${directoryFileLimit}`,
+        filePath: dirPath,
+      }
+    : null;
+}
+
+function directoryFileCountViolations(): Violation[] {
+  const counts = new Map<string, number>();
+  for (const filePath of snapshot.allFiles) {
+    if (!shouldCheckFileSize(filePath)) continue;
+    const dir = parentDirectoryOf(filePath);
+    counts.set(dir, (counts.get(dir) ?? 0) + 1);
+  }
+
+  const dirsToCheck = snapshot.full
+    ? new Set([...counts.keys(), ...Object.keys(directoryFileCountBaseline)])
+    : new Set(snapshot.files.map(parentDirectoryOf));
+
+  const violations: Violation[] = [];
+  for (const dirPath of [...dirsToCheck].sort()) {
+    const violation = findDirectoryFileCountViolation(
+      dirPath,
+      counts.get(dirPath) ?? 0,
+      directoryFileCountBaseline[dirPath],
+    );
+    if (violation) violations.push(violation);
+  }
+  return violations;
+}
+
 const violations: Violation[] = [];
 for (const [baseline, applicable] of [
   [fileSizeBaseline, shouldCheckFileSize],
@@ -521,7 +595,11 @@ for (const [baseline, applicable] of [
     }
   }
 }
-violations.push(...fileSizeViolations(), ...sourceShapeViolations());
+violations.push(
+  ...directoryFileCountViolations(),
+  ...fileSizeViolations(),
+  ...sourceShapeViolations(),
+);
 
 if (violations.length > 0) {
   console.error(
