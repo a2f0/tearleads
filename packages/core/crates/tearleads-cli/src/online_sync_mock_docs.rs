@@ -179,6 +179,8 @@ pub(crate) fn build_document(
         "documentId": spec.doc_id,
         "linkSetManifestHash": manifest_hash,
         "documentKeyTargetHash": target_hash,
+        "linkedContainerManifestHashes": [spec.container_manifest_hash],
+        "linkedContainerKeyEpochIds": [spec.container_kek_epoch_id],
         "targets": [target_ref],
     });
     let content_key_bundle =

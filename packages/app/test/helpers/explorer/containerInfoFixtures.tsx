@@ -134,6 +134,9 @@ export type ContainerInfoPanelTestInput = {
     typeof ExplorerContainerInfoPanel
   >["onOpenGrant"];
   online?: boolean;
+  requestAttributionProfileHydration?: ComponentProps<
+    typeof ExplorerContainerInfoPanel
+  >["requestAttributionProfileHydration"];
   resolveUserLabel?: ComponentProps<
     typeof ExplorerContainerInfoPanel
   >["resolveUserLabel"];
@@ -166,6 +169,8 @@ export function createContainerInfoPanel(
     online: input.online ?? true,
     peerUserId: "peer-user-1",
     primaryDocumentSettings: null,
+    requestAttributionProfileHydration:
+      input.requestAttributionProfileHydration,
     resolveUserLabel: input.resolveUserLabel,
     setContainerIcon: input.setContainerIcon ?? (async () => null),
     shareWithGroup: input.shareWithGroup ?? (async () => true),

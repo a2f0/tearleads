@@ -29,7 +29,7 @@ use crate::args::{Command, HistoryCommand, parse_cli_args};
 use crate::cli_backup_fs_tests::{make_saved_env, seed_rich_account_store};
 use crate::cli_online_sync_tests::make_loopback_env;
 use crate::error::CliError;
-use crate::online_sync_mock_crypto::DOC_NOTE;
+use crate::online_sync_mock_crypto::{BLOB_ATT_ID, DOC_NOTE};
 use crate::online_sync_mock_server::OnlineSyncMockServer;
 use crate::runner::run_cli;
 use crate::test_support::{MockIo, TempDirGuard, TestIdentity, argv, make_identity};
@@ -231,6 +231,25 @@ fn seed_offline_provenance_rows(data_dir: &Path, id: &TestIdentity) -> Result<()
                 transparency: TransparencyProofCoords::default(),
             },
             VerifiedAccessEventAttributionRecord {
+                object_kind: VerifiedAccessObjectKind::Container,
+                object_id: "c-projects".to_owned(),
+                event_hash: "ev-ctr-grant".to_owned(),
+                organization_id: "org-1".to_owned(),
+                epoch: 2,
+                manifest_hash: Some("cmh-2".to_owned()),
+                previous_manifest_hash: Some("cmh-1".to_owned()),
+                event_id: "ceid-2".to_owned(),
+                event_type: "container.grant".to_owned(),
+                signer_user_id: "user-cli-test".to_owned(),
+                signer_device_id: "dev-alice".to_owned(),
+                signer_key_fingerprint: "fp-alice-123456".to_owned(),
+                signed_at: "2026-04-01T10:02:00Z".to_owned(),
+                detail_json:
+                    r#"{"accessLevel":"write","subjectId":"user-bob","subjectType":"user"}"#
+                        .to_owned(),
+                transparency: TransparencyProofCoords::default(),
+            },
+            VerifiedAccessEventAttributionRecord {
                 object_kind: VerifiedAccessObjectKind::Document,
                 object_id: "srv-doc-plan".to_owned(),
                 event_hash: "ev-doc-link".to_owned(),
@@ -245,6 +264,23 @@ fn seed_offline_provenance_rows(data_dir: &Path, id: &TestIdentity) -> Result<()
                 signer_key_fingerprint: "fp-alice-123456".to_owned(),
                 signed_at: "2026-04-01T10:05:00Z".to_owned(),
                 detail_json: r#"{"containerId":"c-projects"}"#.to_owned(),
+                transparency: TransparencyProofCoords::default(),
+            },
+            VerifiedAccessEventAttributionRecord {
+                object_kind: VerifiedAccessObjectKind::Document,
+                object_id: "srv-doc-plan".to_owned(),
+                event_hash: "ev-doc-purge".to_owned(),
+                organization_id: "org-1".to_owned(),
+                epoch: 0,
+                manifest_hash: None,
+                previous_manifest_hash: Some("dmh-1".to_owned()),
+                event_id: "deid-2".to_owned(),
+                event_type: "document.purge".to_owned(),
+                signer_user_id: "user-cli-test".to_owned(),
+                signer_device_id: "dev-alice".to_owned(),
+                signer_key_fingerprint: "fp-alice-123456".to_owned(),
+                signed_at: "2026-04-01T10:09:00Z".to_owned(),
+                detail_json: "{}".to_owned(),
                 transparency: TransparencyProofCoords::default(),
             },
         ],
@@ -275,6 +311,10 @@ fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> R
     )?;
     let ctr_out = ctr_io.stdout_str();
     assert!(ctr_out.contains("container.create"), "stdout: {ctr_out}");
+    assert!(
+        ctr_out.contains("subject=user:user-bob level=write"),
+        "grant detail must appear in text output: {ctr_out}"
+    );
     assert!(
         !ctr_out.contains('\x1b'),
         "ANSI escape must be stripped from text output: {ctr_out}"
@@ -308,10 +348,22 @@ fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> R
     assert_eq!(doc_json["kind"], "document");
     assert_eq!(doc_json["localId"], "doc-plan");
     assert_eq!(doc_json["spans"].as_array().map(Vec::len), Some(1));
-    assert_eq!(doc_json["linkEvents"].as_array().map(Vec::len), Some(1));
+    assert_eq!(doc_json["linkEvents"].as_array().map(Vec::len), Some(2));
     assert_eq!(
         doc_json["attachmentEvents"].as_array().map(Vec::len),
         Some(1)
+    );
+    let mut doc_txt_io = MockIo::new();
+    run_cli(
+        &argv(&["attribution", "/Projects/Plan.md", "--offline"]),
+        &mut env,
+        &mut doc_txt_io,
+    )?;
+    let doc_txt = doc_txt_io.stdout_str();
+    assert!(doc_txt.contains("document.purge"), "doc text: {doc_txt}");
+    assert!(
+        !doc_txt.contains("epoch 0"),
+        "terminal events must omit sentinel epoch 0: {doc_txt}"
     );
 
     // 3. Blob target via raw blob_id (--json mode).
@@ -506,5 +558,106 @@ fn online_history_verify_passes_on_clean_sync_and_fails_nonzero_on_mismatch() ->
     let bad_json: Value =
         serde_json::from_str(&bad_io.stdout_str()).map_err(|e| CliError::Runtime(e.to_string()))?;
     assert_eq!(bad_json["status"], "mismatch", "report: {bad_json}");
+    Ok(())
+}
+
+#[test]
+fn online_ephemeral_attribution_verifies_blob_metadata_and_history_verify_syncs_target()
+-> Result<(), CliError> {
+    let fill = 0x4C;
+    let server =
+        OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
+    let (mut env, _id) = make_loopback_env(None, &server, fill)?;
+
+    // 1. Online ephemeral `attribution <blob-id>` verifies remote attachment bindings
+    // without downloading encrypted blob bytes.
+    let mut blob_io = MockIo::new();
+    run_cli(
+        &argv(&[
+            "attribution",
+            BLOB_ATT_ID,
+            "--ephemeral",
+            "--env",
+            "development",
+            "--json",
+        ]),
+        &mut env,
+        &mut blob_io,
+    )?;
+    let blob_json: Value = serde_json::from_str(&blob_io.stdout_str())
+        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    assert_eq!(blob_json["kind"], "blob", "blob report: {blob_json}");
+    assert_eq!(blob_json["blobId"], BLOB_ATT_ID, "blob report: {blob_json}");
+    assert_eq!(
+        blob_json["events"].as_array().map(Vec::len),
+        Some(1),
+        "expected verified remote attachment.bind event: {blob_json}"
+    );
+    assert_eq!(blob_json["events"][0]["eventType"], "attachment.bind");
+    assert_eq!(
+        server
+            .counters
+            .blob_download_requests
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "online attribution must verify binding metadata without downloading blob bytes"
+    );
+
+    // 2. Online ephemeral `attribution <doc-id>` includes remote attachment provenance.
+    let mut doc_io = MockIo::new();
+    run_cli(
+        &argv(&[
+            "attribution",
+            DOC_NOTE,
+            "--ephemeral",
+            "--env",
+            "development",
+            "--json",
+        ]),
+        &mut env,
+        &mut doc_io,
+    )?;
+    let doc_json: Value =
+        serde_json::from_str(&doc_io.stdout_str()).map_err(|e| CliError::Runtime(e.to_string()))?;
+    assert_eq!(doc_json["kind"], "document");
+    assert_eq!(
+        doc_json["attachmentEvents"].as_array().map(Vec::len),
+        Some(1),
+        "expected verified remote attachment event on document report: {doc_json}"
+    );
+    assert_eq!(
+        server
+            .counters
+            .blob_download_requests
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+
+    // 3. Online ephemeral `history verify <doc-id>` syncs into the empty ephemeral store
+    // first and passes verification.
+    let mut hist_io = MockIo::new();
+    run_cli(
+        &argv(&[
+            "history",
+            "verify",
+            DOC_NOTE,
+            "--ephemeral",
+            "--env",
+            "development",
+            "--json",
+        ]),
+        &mut env,
+        &mut hist_io,
+    )?;
+    let hist_json: Value = serde_json::from_str(&hist_io.stdout_str())
+        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    assert_eq!(
+        hist_json["status"], "verified",
+        "history report: {hist_json}"
+    );
+    assert!(
+        hist_json["servedUpdateCount"].as_u64().unwrap_or(0) >= 1,
+        "history report: {hist_json}"
+    );
     Ok(())
 }

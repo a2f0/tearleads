@@ -184,6 +184,7 @@ async function loadEngineContainerInfo(input: {
   readonly userId: string | null;
 }): Promise<ContainerInfo> {
   const { containerId, engineClient, remoteInfoMode } = input;
+  let attributionUnavailable = false;
   const [containerRes, attributionRes] = await Promise.all([
     engineClient.dispatch({
       containerId,
@@ -194,10 +195,16 @@ async function loadEngineContainerInfo(input: {
         method: "listContainerAttribution",
         params: { containerId },
       })
-      .catch(() => null),
+      .catch(() => {
+        attributionUnavailable = true;
+        return null;
+      }),
   ]);
   const container =
     containerRes.kind === "container" ? containerRes.container : null;
+  if (attributionRes && attributionRes.kind !== "containerAttribution") {
+    attributionUnavailable = true;
+  }
   const attribution =
     attributionRes?.kind === "containerAttribution"
       ? {
@@ -215,13 +222,19 @@ async function loadEngineContainerInfo(input: {
     updatedAt: container?.localUpdatedAt ?? null,
   };
   if (remoteInfoMode !== "if-synced" || !hasSyncedContainer) {
-    return { attribution, local, remoteInfo: null };
+    return {
+      attribution,
+      ...(attributionUnavailable ? { attributionUnavailable: true } : {}),
+      local,
+      remoteInfo: null,
+    };
   }
   // Nothing is loaded for a caller that takes no names.
   input.onGroupsLoading?.(loadOrganizationGroupsForEngineContainer(input));
   const access = await readFolderAccessForInfo(engineClient, containerId);
   return {
     attribution,
+    ...(attributionUnavailable ? { attributionUnavailable: true } : {}),
     local,
     remoteInfo: showFolderAccess(access, parentId),
   };

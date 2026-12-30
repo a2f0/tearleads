@@ -14,6 +14,8 @@ import {
 } from "../../labels";
 import {
   type ExplorerAttributionUserLabelResolver,
+  formatExplorerAccessEventDetail,
+  formatExplorerAccessEventEpoch,
   formatExplorerVerifiedActor,
   getExplorerAttributionWriterLabel,
   getExplorerAttributionWriterTitle,
@@ -76,8 +78,20 @@ export function ExplorerContainerInfoLocalSection(params: {
 
 export function ExplorerContainerInfoAttributionSection(params: {
   containerInfo: ContainerInfo | null;
+  containerNamesById?: ReadonlyMap<string, string> | undefined;
   resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
 }) {
+  if (params.containerInfo?.attributionUnavailable) {
+    return (
+      <MiniAppInfoSection
+        heading={EXPLORER_LABELS.containerInfoAccessEventsHeading}
+      >
+        <MiniAppStatus tone="error">
+          {EXPLORER_LABELS.containerInfoAttributionUnavailable}
+        </MiniAppStatus>
+      </MiniAppInfoSection>
+    );
+  }
   const attribution = params.containerInfo?.attribution ?? null;
   const accessEvents = attribution?.accessEvents ?? [];
   const contributors = attribution?.metadataContributors ?? [];
@@ -111,9 +125,23 @@ export function ExplorerContainerInfoAttributionSection(params: {
                 },
                 params.resolveUserLabel,
               );
+              const detail = formatExplorerAccessEventDetail(
+                event.eventType,
+                event.detailJson,
+                {
+                  containerNamesById: params.containerNamesById,
+                  resolveUserLabel: params.resolveUserLabel,
+                },
+              );
+              const epochLabel = formatExplorerAccessEventEpoch(
+                event.eventType,
+                event.epoch,
+                getExplorerDocumentInfoEpochLabel,
+              );
               const parts = [
+                detail,
                 actor.label,
-                getExplorerDocumentInfoEpochLabel(event.epoch),
+                epochLabel,
                 formatMiniAppDateTime(event.signedAt, { emptyFallback: "" }),
               ].filter((part): part is string => Boolean(part));
               return (
@@ -121,7 +149,7 @@ export function ExplorerContainerInfoAttributionSection(params: {
                   key={event.eventHash}
                   label={event.eventType}
                   title={
-                    [actor.title, event.signedAt, event.eventHash]
+                    [detail, actor.title, event.signedAt, event.eventHash]
                       .filter(Boolean)
                       .join(" · ") || undefined
                   }

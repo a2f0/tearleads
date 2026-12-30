@@ -86,6 +86,7 @@ export interface ContainerInfoAttributionDetails {
 /** What Get Info shows about a folder. */
 export interface ContainerInfo {
   attribution?: ContainerInfoAttributionDetails | null | undefined;
+  attributionUnavailable?: boolean | undefined;
   local: ContainerInfoLocalDetails;
   remoteInfo: ContainerInfoRemoteDetails | null;
 }

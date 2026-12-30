@@ -107,6 +107,42 @@ pub(super) fn format_document_report_lines(
     lines
 }
 
+fn is_terminal_access_event(event_type: &str) -> bool {
+    matches!(event_type, "container.delete" | "document.purge")
+}
+
+fn format_access_detail_summary(detail_json: &str) -> Option<String> {
+    let parsed: Value = serde_json::from_str(detail_json).ok()?;
+    let obj = parsed.as_object()?;
+    if obj.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let subject_type = obj.get("subjectType").and_then(Value::as_str);
+    let subject_id = obj.get("subjectId").and_then(Value::as_str);
+    match (subject_type, subject_id) {
+        (Some(st), Some(sid)) => parts.push(format!("subject={st}:{sid}")),
+        (None, Some(sid)) => parts.push(format!("subject={sid}")),
+        _ => {}
+    }
+    if let Some(level) = obj.get("accessLevel").and_then(Value::as_str) {
+        parts.push(format!("level={level}"));
+    }
+    if let Some(cid) = obj.get("containerId").and_then(Value::as_str) {
+        parts.push(format!("container={cid}"));
+    }
+    if let Some(pid) = obj.get("parentContainerId").and_then(Value::as_str) {
+        parts.push(format!("parent={pid}"));
+    }
+    if let Some(slot) = obj.get("systemSlot").and_then(Value::as_str) {
+        parts.push(format!("slot={slot}"));
+    }
+    if let Some(key_id) = obj.get("containerKeyEpochId").and_then(Value::as_str) {
+        parts.push(format!("key={key_id}"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
 pub(super) fn format_access_event_line(
     ev: &VerifiedAccessEventAttributionRecord,
     labels: &LabelContext,
@@ -117,17 +153,22 @@ pub(super) fn format_access_event_line(
         &labels.own_user_id,
         &labels.device_labels,
     );
+    let actor = format_actor(
+        &ev.signer_user_id,
+        &ev.signer_device_id,
+        lbl.as_deref(),
+        &ev.signer_key_fingerprint,
+    );
+    let epoch_part = if ev.epoch > 0 && !is_terminal_access_event(&ev.event_type) {
+        format!("epoch {}  ", ev.epoch)
+    } else {
+        String::new()
+    };
+    let detail_part = format_access_detail_summary(&ev.detail_json)
+        .map_or_else(String::new, |detail| format!("  [{detail}]"));
     format!(
-        "  epoch {}  {}  {}  {}",
-        ev.epoch,
-        ev.event_type,
-        format_actor(
-            &ev.signer_user_id,
-            &ev.signer_device_id,
-            lbl.as_deref(),
-            &ev.signer_key_fingerprint
-        ),
-        ev.signed_at
+        "  {epoch_part}{}  {actor}  {}{detail_part}",
+        ev.event_type, ev.signed_at
     )
 }
 

@@ -7,6 +7,8 @@ export const EXPLORER_CONTAINER_INFO_LABELS = {
   containerIconUpdateFailure: "Failed to update the folder icon.",
   containerInfoAccessEventsHeading: "Verified Access Events",
   containerInfoAttributionTab: "Attribution",
+  containerInfoAttributionUnavailable:
+    "Folder attribution could not be loaded. Try again after the next refresh.",
   containerInfoChangePermissionAction: "Change Permission",
   containerInfoChangePermissionHeading: "Change Permission",
   containerInfoChooseGroupError: "Choose a group.",

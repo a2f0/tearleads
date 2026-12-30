@@ -1,5 +1,5 @@
 import type { ContainerInfo, ContainerNode } from "@tearleads/client-sdk";
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useEffect, useId } from "react";
 import { normalizeStoredIcon } from "../../../../components/icons/storedIcon";
 import { FolderIcon } from "../../../../components/icons/themedIcons";
 import {
@@ -225,6 +225,7 @@ function ExplorerContainerInfoTabPanel(params: {
       {params.activeTab === "attribution" ? (
         <ExplorerContainerInfoAttributionSection
           containerInfo={params.containerInfo}
+          containerNamesById={params.containerNamesById}
           resolveUserLabel={params.resolveUserLabel}
         />
       ) : null}
@@ -334,6 +335,23 @@ export function ExplorerContainerInfoPanel(
   return <ExplorerContainerInfoPage key={params.containerId} {...params} />;
 }
 
+function collectContainerAttributionUserIds(
+  attribution: NonNullable<ContainerInfo["attribution"]>,
+): string[] {
+  const ids = new Set<string>();
+  for (const ev of attribution.accessEvents) {
+    ids.add(ev.signerUserId);
+  }
+  for (const contributor of attribution.metadataContributors) {
+    ids.add(contributor.writerUserId);
+  }
+  for (const span of attribution.metadataSpans) {
+    if (span.writerUserId) ids.add(span.writerUserId);
+    if (span.authorUserId) ids.add(span.authorUserId);
+  }
+  return [...ids];
+}
+
 function ExplorerContainerInfoPage(params: ExplorerContainerInfoPanelProps) {
   const state = useExplorerContainerInfoPanelState(params);
   const [activeTab, setActiveTab] = useExplorerInfoTab(
@@ -341,7 +359,23 @@ function ExplorerContainerInfoPage(params: ExplorerContainerInfoPanelProps) {
     "general",
   );
   const tabIdPrefix = useId();
-  const { isSubmitting, shareDraft, submitState } = state;
+  const { containerInfo, isSubmitting, shareDraft, submitState } = state;
+
+  useEffect(() => {
+    const hydrate = params.requestAttributionProfileHydration;
+    const attribution = containerInfo?.attribution;
+    if (!hydrate || !attribution) return;
+    const contributorUserIds = collectContainerAttributionUserIds(attribution);
+    if (contributorUserIds.length === 0) return;
+    hydrate({
+      contributorUserIds,
+      documentId: params.containerId,
+    });
+  }, [
+    containerInfo?.attribution,
+    params.containerId,
+    params.requestAttributionProfileHydration,
+  ]);
 
   return (
     <MiniAppFormPanel

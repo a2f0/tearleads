@@ -22,11 +22,23 @@ use crate::online_sync_refusals::{
 
 const CONTAINER_PROJECTION_BATCH_SIZE: usize = 24;
 
+/// Attachment handling depth for [`CliSyncSession::sync_documents_batch`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum BatchAttachmentMode {
+    /// Do not fetch attachment listings or blob payloads.
+    #[default]
+    None,
+    /// Verify and persist remote attachment binding metadata without downloading blob bytes.
+    MetadataOnly,
+    /// Download and hydrate referenced attachment blobs in hydrate-only mode.
+    DownloadBlobs,
+}
+
 /// Options controlling a [`CliSyncSession::sync_documents_batch`] run.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DocumentBatchSyncOptions {
-    /// Download and hydrate referenced attachment blobs in hydrate-only mode.
-    pub(crate) include_blobs: bool,
+    /// Attachment metadata/blob verification depth.
+    pub(crate) attachments: BatchAttachmentMode,
     /// Skip documents that return `404`/`410` or lack a purge proof.
     pub(crate) ignore_missing: bool,
     /// Perform read-only pulls without pushing queued local edits or rekeying.

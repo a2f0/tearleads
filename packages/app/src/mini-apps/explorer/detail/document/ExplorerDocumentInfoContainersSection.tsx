@@ -16,6 +16,8 @@ import {
 } from "../../labels";
 import {
   type ExplorerAttributionUserLabelResolver,
+  formatExplorerAccessEventDetail,
+  formatExplorerAccessEventEpoch,
   formatExplorerVerifiedActor,
 } from "../attributionDisplay";
 import { compactId } from "../compactId";
@@ -107,21 +109,6 @@ export function ExplorerDocumentInfoAuthorizingContainersSection(params: {
   );
 }
 
-function extractDetailContainerId(detailJson: string): string | null {
-  try {
-    const parsed: unknown = JSON.parse(detailJson);
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const candidate =
-      Reflect.get(parsed, "containerId") ??
-      Reflect.get(parsed, "removedContainerId");
-    return typeof candidate === "string" && candidate.length > 0
-      ? candidate
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 export function ExplorerDocumentInfoLinkHistorySection(params: {
   attributionUserLabelResolver?:
     | ExplorerAttributionUserLabelResolver
@@ -131,6 +118,10 @@ export function ExplorerDocumentInfoLinkHistorySection(params: {
 }) {
   const linkEvents = params.documentInfo.attribution?.linkEvents ?? [];
   if (linkEvents.length === 0) return null;
+  const containerNamesById = new Map<string, string>();
+  for (const [id, node] of params.containersById) {
+    containerNamesById.set(id, node.name);
+  }
 
   return (
     <MiniAppInfoSection
@@ -150,15 +141,23 @@ export function ExplorerDocumentInfoLinkHistorySection(params: {
             },
             params.attributionUserLabelResolver,
           );
-          const containerId = extractDetailContainerId(event.detailJson);
-          const folderLabel = containerId
-            ? (params.containersById.get(containerId)?.name ??
-              compactId(containerId))
-            : null;
+          const detail = formatExplorerAccessEventDetail(
+            event.eventType,
+            event.detailJson,
+            {
+              containerNamesById,
+              resolveUserLabel: params.attributionUserLabelResolver,
+            },
+          );
+          const epochLabel = formatExplorerAccessEventEpoch(
+            event.eventType,
+            event.epoch,
+            getExplorerDocumentInfoEpochLabel,
+          );
           const parts = [
-            folderLabel,
+            detail,
             actor.label,
-            getExplorerDocumentInfoEpochLabel(event.epoch),
+            epochLabel,
             formatMiniAppDateTime(event.signedAt, { emptyFallback: "" }),
           ].filter((part): part is string => Boolean(part));
           return (
@@ -166,7 +165,7 @@ export function ExplorerDocumentInfoLinkHistorySection(params: {
               key={event.eventHash}
               label={event.eventType}
               title={
-                [actor.title, event.signedAt, event.eventHash]
+                [detail, actor.title, event.signedAt, event.eventHash]
                   .filter(Boolean)
                   .join(" · ") || undefined
               }

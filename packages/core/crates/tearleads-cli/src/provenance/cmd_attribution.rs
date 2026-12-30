@@ -83,9 +83,7 @@ pub(crate) fn run_attribution<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                         user_id: &auth.session.user_id,
                         derived: &cred.derived,
                         requested_org_id: global.org.as_deref(),
-                        mode: OnlineSyncMode::FullBackup {
-                            include_blobs: false,
-                        },
+                        mode: OnlineSyncMode::ProvenanceMetadata,
                         now_iso: &now_iso,
                     },
                     tracer,

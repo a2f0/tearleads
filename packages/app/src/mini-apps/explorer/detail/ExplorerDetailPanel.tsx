@@ -254,6 +254,9 @@ function renderExplorerRouteDetail(
         recoveryActions={params.recoveryActions}
         recoveryCount={params.recoveryCount}
         refreshRun={params.refreshRun}
+        requestAttributionProfileHydration={
+          params.requestAttributionProfileHydration
+        }
         route={route}
         selectDocumentProjection={params.selectDocumentProjection}
         uploadManager={params.uploadManager}
@@ -287,6 +290,9 @@ function renderExplorerRouteDetail(
         readModelRevision={params.readModelRevision}
         readModelScope={params.readModelScope}
         peerUserId={params.peerUserId}
+        requestAttributionProfileHydration={
+          params.requestAttributionProfileHydration
+        }
         resolveUserLabel={params.attributionUserLabelResolver}
         setContainerIcon={params.setContainerIcon}
         primaryDocumentSettings={

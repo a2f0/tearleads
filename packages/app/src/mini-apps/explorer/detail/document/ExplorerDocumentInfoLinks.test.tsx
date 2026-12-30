@@ -358,6 +358,26 @@ test("links tab displays verified link history with folder names, signer labels,
           transparencyLogId: null,
           transparencyTreeSize: null,
         },
+        {
+          detailJson: "{}",
+          epoch: 0,
+          eventHash: "purge-ev-1",
+          eventId: "ev-id-2",
+          eventType: "document.purge",
+          manifestHash: null,
+          objectId: "document-1",
+          objectKind: "document",
+          organizationId: "org-1",
+          previousManifestHash: "dmh-2",
+          signedAt: "2026-06-22T12:00:00.000Z",
+          signerDeviceId: "dev-alice",
+          signerDeviceLabel: "Alice Studio",
+          signerKeyFingerprint: "fp-alice",
+          signerUserId: "user-alice",
+          transparencyLeafIndex: null,
+          transparencyLogId: null,
+          transparencyTreeSize: null,
+        },
       ],
       spans: [],
     },
@@ -378,4 +398,6 @@ test("links tab displays verified link history with folder names, signer labels,
   expect(
     view.getByText(/Archive · Alice · Alice Studio \(dev-alice\) · epoch 2/u),
   ).toBeTruthy();
+  expect(view.getByText("document.purge")).toBeTruthy();
+  expect(view.queryByText(/epoch 0/u)).toBeNull();
 });

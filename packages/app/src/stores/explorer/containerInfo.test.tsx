@@ -348,3 +348,55 @@ test("useExplorerContainerInfoLoader never shows a folder that it did not get as
     await renderLoaderWhileReadModelSyncs({ ...noFolder, ok: true }).load(null),
   ).toBe("The folder's own state is missing.");
 });
+
+test("useExplorerContainerInfoLoader flags attributionUnavailable when listContainerAttribution fails", async () => {
+  const engineClient = {
+    dispatch: async (command: { readonly method?: string }) => {
+      if (command.method === "getContainer") {
+        return {
+          container: {
+            id: "container-1",
+            localCreatedAt: "2026-05-18T10:00:00.000Z",
+            localUpdatedAt: "2026-05-18T11:00:00.000Z",
+            metadataDocumentId: null,
+            organizationId: "org-1",
+            parentId: "root",
+          },
+          kind: "container",
+        };
+      }
+      if (command.method === "listContainerAttribution") {
+        throw new Error("sqlite read failed");
+      }
+      return { kind: "ok" };
+    },
+  } as unknown as EngineClient;
+  const tearleads = {} as ReturnType<typeof TearleadsProvider.useTearleads>;
+  activeSpies.push(
+    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(tearleads),
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      engineClient,
+    ),
+  );
+  const view = renderHook(() =>
+    useExplorerContainerInfoLoader({
+      appData: {
+        auth: {
+          authToken: "token",
+          isAuthenticated: true,
+          organizationId: "org-1",
+          userId: "user-1",
+        },
+        state: {
+          containerId: "root",
+          domainScope: createDomainScope(),
+          online: false,
+        },
+      } as unknown as Pick<TearleadsProvider.RuntimeSnapshot, "auth" | "state">,
+      nodes: [SAMPLE_NODE],
+    }),
+  );
+  const info = await view.result.current("container-1", ignoreGroups);
+  expect(info.attribution).toBeNull();
+  expect(info.attributionUnavailable).toBe(true);
+});

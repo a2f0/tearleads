@@ -360,6 +360,35 @@ fn proto_blob_container_and_document_provenance_rpcs_roundtrip()
     assert_eq!(blob_attr.events.len(), 1);
     assert_eq!(blob_attr.events[0].binding_id, "bind-1");
 
+    // Combined blobId + documentId/localId filters must intersect all predicates.
+    let blob_attr_match: ListBlobAttributionResponse = h.call(
+        "tearleads.engine.v1.EngineBlobService/ListBlobAttribution",
+        &ListBlobAttributionRequest {
+            blob_id: Some("blob-srv-1".to_owned()),
+            document_id: Some("doc-srv-1".to_owned()),
+            local_id: Some("doc-local-1".to_owned()),
+        },
+    )?;
+    assert_eq!(blob_attr_match.events.len(), 1);
+    let blob_attr_other_doc: ListBlobAttributionResponse = h.call(
+        "tearleads.engine.v1.EngineBlobService/ListBlobAttribution",
+        &ListBlobAttributionRequest {
+            blob_id: Some("blob-srv-1".to_owned()),
+            document_id: Some("doc-other".to_owned()),
+            local_id: None,
+        },
+    )?;
+    assert_eq!(blob_attr_other_doc.events.len(), 0);
+    let blob_attr_other_local: ListBlobAttributionResponse = h.call(
+        "tearleads.engine.v1.EngineBlobService/ListBlobAttribution",
+        &ListBlobAttributionRequest {
+            blob_id: Some("blob-srv-1".to_owned()),
+            document_id: None,
+            local_id: Some("doc-local-other".to_owned()),
+        },
+    )?;
+    assert_eq!(blob_attr_other_local.events.len(), 0);
+
     let ctr_attr: ListContainerAttributionResponse = h.call(
         "tearleads.engine.v1.EngineContainerService/ListContainerAttribution",
         &ListContainerAttributionRequest {

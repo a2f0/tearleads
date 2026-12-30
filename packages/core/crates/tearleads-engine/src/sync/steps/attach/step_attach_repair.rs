@@ -277,8 +277,11 @@ pub(in crate::sync) fn prepare_repair_upload_start<P: StepPorts>(
 
 /// Updates the holder's local `document_attachment_blob_projection` row with the
 /// newly bound `blob_id` while preserving the holder's intact local file.
-pub(in crate::sync) fn persist_repaired_attachment_projection<P: StepPorts>(
-    deps: &mut StepRuntimeDeps<'_, P>,
+pub(in crate::sync) fn persist_repaired_attachment_projection_in_tx<
+    S: tearleads_client::ports::StoragePort + ?Sized,
+>(
+    storage: &mut S,
+    now_iso: &str,
     active: &ActiveAttachmentUpload,
 ) -> Result<(), SyncError> {
     let record = AttachmentBlobProjectionRecord {
@@ -290,9 +293,9 @@ pub(in crate::sync) fn persist_repaired_attachment_projection<P: StepPorts>(
         byte_length: i64::try_from(active.plan.plaintext_byte_length).unwrap_or(i64::MAX),
         content_sha256: active.plaintext_sha256.clone(),
         detached_at: None,
-        updated_at: deps.env.now_iso.to_owned(),
+        updated_at: now_iso.to_owned(),
     };
-    upsert_attachment_blob_projection(deps.storage, &record)?;
+    upsert_attachment_blob_projection(storage, &record)?;
     Ok(())
 }
 

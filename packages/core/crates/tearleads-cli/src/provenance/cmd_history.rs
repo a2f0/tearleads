@@ -15,6 +15,7 @@ use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, resolve_api_origin,
     resolve_credential, with_authenticated_session,
 };
+use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
 use crate::online_sync_orgs::{
     fetch_organization_memberships, select_target_organizations,
@@ -63,7 +64,19 @@ fn run_history_verify<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         tracer,
         io,
         |client, auth, rng| {
-            let (local_id, document_id) = resolve_history_doc_target(store.db_mut(), target)?;
+            let (local_id, document_id) = ensure_history_doc_target(
+                &mut store,
+                client,
+                rng,
+                (
+                    global,
+                    &cred.derived,
+                    &auth.session.user_id,
+                    target,
+                    &now_iso,
+                ),
+                tracer,
+            )?;
             let mut peer_seed = [0_u8; 32];
             rng.fill_bytes(&mut peer_seed)
                 .map_err(|e| CliError::Runtime(e.to_string()))?;
@@ -120,32 +133,79 @@ fn run_history_verify<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     );
     store.close_now();
     let (local_id, document_id, report) = res?;
+    emit_and_check_verify_report(&local_id, &document_id, &report, json_out, io)
+}
 
+fn emit_and_check_verify_report<I: CliIo>(
+    local_id: &str,
+    document_id: &str,
+    report: &Value,
+    json_out: bool,
+    io: &mut I,
+) -> Result<(), CliError> {
     if json_out {
-        let encoded = serde_json::to_string_pretty(&report)
+        let encoded = serde_json::to_string_pretty(report)
             .map_err(|e| CliError::Runtime(format!("failed to serialize history report: {e}")))?;
         io.write_stdout_line(&encoded)?;
     } else {
-        for line in format_verify_report_lines(&local_id, &document_id, &report) {
+        for line in format_verify_report_lines(local_id, document_id, report) {
             io.write_stdout_line(&printable(&line))?;
         }
     }
-
     let status = report
         .get("status")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
     if status == "verified" {
-        Ok(())
-    } else {
-        let reason = report
-            .get("reason")
-            .and_then(Value::as_str)
-            .unwrap_or(status);
-        Err(CliError::Runtime(format!(
-            "history verification for {document_id} did not pass (status={status}, reason={reason})"
-        )))
+        return Ok(());
     }
+    let reason = report
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or(status);
+    Err(CliError::Runtime(format!(
+        "history verification for {document_id} did not pass (status={status}, reason={reason})"
+    )))
+}
+
+fn ensure_history_doc_target<
+    H: tearleads_client::ports::HttpPort + ?Sized,
+    K: tearleads_client::ports::ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+>(
+    store: &mut tearleads_host::account_store::NativeAccountStore,
+    client: &mut tearleads_engine::sync::http::SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    (global, derived, user_id, target, now_iso): (
+        &GlobalOptions,
+        &crate::io_ctx::DerivedIdentity,
+        &str,
+        &str,
+        &str,
+    ),
+    tracer: &Tracer,
+) -> Result<(String, String), CliError> {
+    if !global.ephemeral
+        && let Ok(found) = resolve_history_doc_target(store.db_mut(), target)
+    {
+        return Ok(found);
+    }
+    let _ = sync_account_online(
+        store,
+        client,
+        rng,
+        &OnlineSyncParams {
+            user_id,
+            derived,
+            requested_org_id: global.org.as_deref(),
+            mode: OnlineSyncMode::FullBackup {
+                include_blobs: false,
+            },
+            now_iso,
+        },
+        tracer,
+    )?;
+    resolve_history_doc_target(store.db_mut(), target)
 }
 
 fn resolve_history_doc_target<S: StoragePort + ?Sized>(

@@ -451,3 +451,43 @@ fn persist_created_document<S: StoragePort + ?Sized>(
     })?;
     Ok(())
 }
+
+impl DefaultSyncLaneExecutor {
+    /// Reads and cryptographically verifies a document's access projection and
+    /// active attachment bindings, persisting verified `attachment.bind`
+    /// provenance rows without downloading encrypted blob payloads.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on HTTP, protocol, cryptographic, or SQLite failure.
+    pub fn read_document_access<S, H, C, K, R>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        (document_id, now_iso): (&str, &str),
+    ) -> Result<serde_json::Value, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        C: tearleads_client::ports::BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        let mut machine =
+            crate::sync::current_folder::document_access::ReadDocumentAccessStepMachine::new(
+                document_id.to_owned(),
+            );
+        crate::sync::steps::step_http::run_step_machine_blocking(
+            self,
+            storage,
+            client,
+            crypto,
+            rng,
+            held_citations,
+            now_iso,
+            |deps, incoming| machine.step(deps, incoming),
+        )
+    }
+}

@@ -285,7 +285,7 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
         let document_id = validate_opt_non_empty(request.document_id.as_deref(), "documentId")?;
         let local_id = validate_opt_non_empty(request.local_id.as_deref(), "localId")?;
         let mut storage = HostStoragePort::new(self.host);
-        let records = if let Some(bid) = blob_id {
+        let mut records = if let Some(bid) = blob_id {
             list_blob_verified_attribution_by_blob_ids(&mut storage, &[bid.to_owned()])
                 .map_err(map_repo_err)?
         } else if document_id.is_some() || local_id.is_some() {
@@ -296,6 +296,13 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
                 "ListBlobAttribution requires at least one of blobId, documentId, or localId",
             ));
         };
+        if blob_id.is_some() && (document_id.is_some() || local_id.is_some()) {
+            records.retain(|rec| {
+                let doc_ok = document_id.is_none_or(|did| rec.document_id == did);
+                let loc_ok = local_id.is_none_or(|lid| rec.local_id.as_deref() == Some(lid));
+                doc_ok && loc_ok
+            });
+        }
         let (own_user_id, device_labels) = load_own_device_label_map(self.host, self.state);
         Ok(ListBlobAttributionResponse {
             events: records

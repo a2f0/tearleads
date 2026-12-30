@@ -5,6 +5,7 @@ import type {
 } from "@tearleads/client-sdk";
 import { type FormEvent, type ReactNode, useCallback, useState } from "react";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
+import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { EXPLORER_LABELS } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
@@ -52,6 +53,9 @@ export interface ExplorerContainerInfoPanelProps {
   readModelScope?: object | null | undefined;
   peerUserId: string | null;
   // Roster profile names for user principals; unresolved users show their ID.
+  requestAttributionProfileHydration?:
+    | ExplorerAttributionProfileHydrationRequester
+    | undefined;
   resolveUserLabel?: ExplorerAttributionUserLabelResolver | undefined;
   setContainerIcon: (
     containerId: string,
