@@ -366,6 +366,11 @@ test("Rust production sources support lifetimes, nested comments, and exclude te
     ),
   ).toBe(false);
   expect(
+    isProductionSourcePath(
+      "packages/core/crates/tearleads-engine/src/keyring/keyring_tests.rs",
+    ),
+  ).toBe(false);
+  expect(
     isProductionSourcePath("packages/core/crates/tearleads-sim/src/lib.rs"),
   ).toBe(false);
 
