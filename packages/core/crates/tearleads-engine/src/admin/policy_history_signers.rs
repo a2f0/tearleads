@@ -27,11 +27,12 @@ use crate::sync::device_chain_step::{DeviceChainPager, DeviceChainSyncStep};
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::transparency_gate::{
-    TapeCapturedTransparency, advance_concurrent_pin_retry,
+    RootIdentityTransparencyCheck, TapeCapturedTransparency, advance_concurrent_pin_retry,
     capture_global_transparency_request_with_tape, enforce_root_identity_transparency_with_tape,
 };
 use crate::sync::verified_read::{
-    VerifiedReadProgress, VerifiedReadStep, as_certain_contradiction, take_read_response,
+    VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep, as_certain_contradiction,
+    take_read_response,
 };
 use crate::sync::vouched_users::of_devices;
 use crate::sync::{SyncError, hex_lower, validate_path_segment};
@@ -231,15 +232,18 @@ impl SignerWarmup {
                 let manifest = self.transparency_manifest.as_ref().ok_or_else(|| {
                     SyncError::protocol("signer warmup proof phase missing manifest")
                 })?;
+                let check = RootIdentityTransparencyCheck {
+                    manifest,
+                    api_origin,
+                    organization_id: Some(&self.organization_id),
+                    now_iso,
+                    verified_pop: &verified_pop,
+                };
                 match enforce_root_identity_transparency_with_tape(
                     storage,
-                    manifest,
                     &captured,
                     tape.as_deref_mut(),
-                    api_origin,
-                    Some(&self.organization_id),
-                    now_iso,
-                    &verified_pop,
+                    &check,
                     &body,
                     |_| Ok(()),
                 )? {
@@ -277,18 +281,20 @@ impl SignerWarmup {
         Ok(None)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn step<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
+        call: VerifiedReadCall<'_>,
         signers: &mut Vec<PrincipalPolicySignerKey>,
         held: &mut Vec<UnstoredIdentity>,
         warmed_users: &mut StringSet,
-        mut incoming: Option<Result<Value, SyncError>>,
-        mut tape: Option<&mut TransparencyStepTape>,
     ) -> Result<VerifiedReadProgress<()>, SyncError> {
+        let VerifiedReadCall {
+            api_origin,
+            now_iso,
+            mut incoming,
+            mut tape,
+        } = call;
         loop {
             if self.active.is_none()
                 && let Some(progress) =

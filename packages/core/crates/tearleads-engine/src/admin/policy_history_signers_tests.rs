@@ -9,7 +9,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 use super::policy_history_signers::SignerWarmup;
 use super::policy_history_walk::VerifiedPageSlice;
 use crate::sync::held_people_fixtures::has_seen_other_devices;
-use crate::sync::verified_read::VerifiedReadProgress;
+use crate::sync::verified_read::{VerifiedReadCall, VerifiedReadProgress};
 use crate::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
 use crate::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
@@ -109,13 +109,15 @@ fn a_denied_signer_of_a_policy_is_refused_if_the_devices_are_known() {
         for asks in [true, false] {
             let read = warmup.step(
                 db,
-                ORIGIN,
-                NOW,
+                VerifiedReadCall {
+                    api_origin: ORIGIN,
+                    now_iso: NOW,
+                    incoming: answer.take(),
+                    tape: None,
+                },
                 &mut signers,
                 &mut held,
                 &mut warmed,
-                answer.take(),
-                None,
             )?;
             assert_eq!(matches!(read, VerifiedReadProgress::Get(_)), asks);
             answer = Some(Err(SyncError::http_status(
@@ -197,13 +199,15 @@ impl WarmupRun {
         let first = warmup
             .step(
                 db,
-                T_ORIGIN,
-                T_NOW,
+                VerifiedReadCall {
+                    api_origin: T_ORIGIN,
+                    now_iso: T_NOW,
+                    incoming: None,
+                    tape: None,
+                },
                 &mut signers,
                 &mut held,
                 &mut warmed,
-                None,
-                None,
             )
             .unwrap();
         (
@@ -227,13 +231,15 @@ impl WarmupRun {
         };
         self.warmup.step(
             db,
-            T_ORIGIN,
-            T_NOW,
+            VerifiedReadCall {
+                api_origin: T_ORIGIN,
+                now_iso: T_NOW,
+                incoming: Some(Ok(body)),
+                tape: None,
+            },
             &mut self.signers,
             &mut self.held,
             &mut self.warmed,
-            Some(Ok(body)),
-            None,
         )
     }
 

@@ -19,7 +19,8 @@ use crate::sync::named_identity::root_signers;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::step_projection_checkpoints::record_keying_security_incident;
 use crate::sync::transparency_gate::{
-    TapeCapturedTransparency, enforce_root_identity_transparency_with_tape,
+    RootIdentityTransparencyCheck, TapeCapturedTransparency,
+    enforce_root_identity_transparency_with_tape,
 };
 use crate::sync::vouched_users::of_devices;
 use crate::transparency::TransparencyEnforcementOutcome;
@@ -103,15 +104,18 @@ pub(super) fn enforce_peer_identity_transparency<P: StepPorts>(
         let captured = captured_pins.ok_or_else(|| {
             SyncError::protocol("peer warmup identity response missing captured transparency pins")
         })?;
-        let outcome = enforce_root_identity_transparency_with_tape(
-            deps.storage,
-            &manifest,
-            captured,
-            deps.exec.transparency_tape_mut(),
-            origin,
+        let check = RootIdentityTransparencyCheck {
+            manifest: &manifest,
+            api_origin: origin,
             organization_id,
             now_iso,
-            &verified_pop,
+            verified_pop: &verified_pop,
+        };
+        let outcome = enforce_root_identity_transparency_with_tape(
+            deps.storage,
+            captured,
+            deps.exec.transparency_tape_mut(),
+            &check,
             response,
             |tx| {
                 if defer_pin {

@@ -40,6 +40,17 @@ use crate::sync_effects::StepHttpPort;
 use crate::sync_effects::TapePhase;
 use crate::sync_runtime::WasmSyncRuntime;
 
+struct TapePostSavepoint<'a> {
+    api_origin: &'a str,
+    input: &'a TapeStepInput<'a>,
+    completed: &'a [RecordedHttpStep],
+    precommit_replay: &'a mut TapePrecommitReplay,
+    precommit: Option<&'a YieldPrecommit>,
+    kept_err: Option<SyncError>,
+    auth_scratch: Option<&'a mut AuthRuntimeScratch>,
+    transparency_snapshots: &'a mut [TransparencyTapeSnapshot],
+}
+
 /// The body of the newest answer that arrived.
 fn last_ok_body(completed: &[RecordedHttpStep]) -> Option<Zeroizing<Vec<u8>>> {
     completed
@@ -245,29 +256,26 @@ impl WasmSyncRuntime {
                 *completed = ret_completed;
                 *recite_snapshots = ret_recite;
                 *transparency_snapshots = ret_transparency;
-                finish_tape_phase(
-                    tx,
-                    &api_origin,
-                    input.spec,
-                    completed,
-                    phase,
-                    exec_res,
-                    &mut precommit,
-                    &mut kept_err,
-                )
+                let finished =
+                    finish_tape_phase(tx, &api_origin, input.spec, completed, phase, exec_res);
+                precommit = finished.precommit;
+                kept_err = finished.kept_err;
+                finished.outcome
             },
         );
         self.settle_tape_post_savepoint(
             host,
             &mut storage,
-            &api_origin,
-            input,
-            completed,
-            precommit_replay,
-            precommit.as_ref(),
-            kept_err,
-            auth_scratch.as_mut(),
-            transparency_snapshots,
+            TapePostSavepoint {
+                api_origin: &api_origin,
+                input,
+                completed,
+                precommit_replay,
+                precommit: precommit.as_ref(),
+                kept_err,
+                auth_scratch: auth_scratch.as_mut(),
+                transparency_snapshots,
+            },
             &mut step_result,
         );
         self.apply_tape_step_outcome(
@@ -282,34 +290,33 @@ impl WasmSyncRuntime {
         step_result
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn settle_tape_post_savepoint<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         storage: &mut HostStoragePort<'_, H>,
-        api_origin: &str,
-        input: &TapeStepInput<'_>,
-        completed: &[RecordedHttpStep],
-        precommit_replay: &mut TapePrecommitReplay,
-        precommit: Option<&YieldPrecommit>,
-        mut kept_err: Option<SyncError>,
-        mut auth_scratch: Option<&mut AuthRuntimeScratch>,
-        transparency_snapshots: &mut [TransparencyTapeSnapshot],
+        mut settle: TapePostSavepoint<'_>,
         step_result: &mut RemoteStepOutcome,
     ) {
+        let api_origin = settle.api_origin;
+        let input = settle.input;
+        let completed = settle.completed;
         settle_rolled_back_taped_violations(
             storage,
             api_origin,
             crate::remote_operations::incident_operation(input.spec.operation_name()),
             input.now_iso,
             matches!(step_result, RemoteStepOutcome::Finished { ok: true, .. }),
-            transparency_snapshots,
-            kept_err.as_mut(),
+            settle.transparency_snapshots,
+            settle.kept_err.as_mut(),
         );
-        if let Some(user_id) = auth_scratch.as_mut().and_then(|s| s.removed_for.take()) {
-            self.keep_found_removal(host, &user_id, input.now_iso, precommit_replay);
+        if let Some(user_id) = settle
+            .auth_scratch
+            .as_mut()
+            .and_then(|s| s.removed_for.take())
+        {
+            self.keep_found_removal(host, &user_id, input.now_iso, settle.precommit_replay);
         }
-        if let Some(precommit) = precommit
+        if let Some(precommit) = settle.precommit
             && completed.len() < MAX_REMOTE_WORKFLOW_STEPS
             && let Err(err) = keep_yield_precommit(
                 storage,
@@ -317,24 +324,25 @@ impl WasmSyncRuntime {
                 precommit,
                 completed.len(),
                 input.now_iso,
-                precommit_replay,
+                settle.precommit_replay,
             )
         {
             *step_result = refuse_unmarked_request(&err, completed);
         }
-        if has_failed(step_result, auth_scratch.as_deref()) {
-            let _ = cleanup_refused_precommit(storage, precommit_replay, completed);
+        if has_failed(step_result, settle.auth_scratch.as_deref()) {
+            let _ = cleanup_refused_precommit(storage, settle.precommit_replay, completed);
         }
         let mut recorded_rotation_incident = false;
-        if let Some(SyncError::OwnDevice(OwnDeviceFault::Removed { user_id })) = &kept_err {
+        if let Some(SyncError::OwnDevice(OwnDeviceFault::Removed { user_id })) = &settle.kept_err {
             self.remember_own_removal(host, user_id, input.now_iso);
-        } else if let Some(ref err) = kept_err {
+        } else if let Some(ref err) = settle.kept_err {
             record_workflow_keying_incident(storage, api_origin, input.spec, err, input.now_iso);
             recorded_rotation_incident = true;
         }
         // Nobody asked for a rotation, so nobody else tells who shows incidents.
         if input.spec.operation_name() == "flushPersonalOrgRotation"
-            && (recorded_rotation_incident || has_taped_security_violation(transparency_snapshots))
+            && (recorded_rotation_incident
+                || has_taped_security_violation(settle.transparency_snapshots))
             && let RemoteStepOutcome::Finished {
                 invalidate_slices, ..
             } = step_result

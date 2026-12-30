@@ -20,8 +20,8 @@ use super::device_chain::{
 };
 use super::http::SyncHttpClient;
 use super::transparency_gate::{
-    advance_concurrent_pin_retry, capture_global_transparency_request_with_tape,
-    enforce_root_identity_transparency_with_tape,
+    RootIdentityTransparencyCheck, advance_concurrent_pin_retry,
+    capture_global_transparency_request_with_tape, enforce_root_identity_transparency_with_tape,
 };
 use super::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
 use crate::transparency::TransparencyEnforcementOutcome;
@@ -148,15 +148,18 @@ where
             expected,
         )?;
         let mut tape = client.http_mut().take_transparency_tape();
+        let check = RootIdentityTransparencyCheck {
+            manifest: &manifest,
+            api_origin: client.api_origin(),
+            organization_id: None,
+            now_iso,
+            verified_pop: &verified_pop,
+        };
         let outcome_res = enforce_root_identity_transparency_with_tape(
             storage,
-            &manifest,
             &captured,
             tape.as_mut(),
-            client.api_origin(),
-            None,
-            now_iso,
-            &verified_pop,
+            &check,
             &resp,
             |_tx| Ok(()),
         );

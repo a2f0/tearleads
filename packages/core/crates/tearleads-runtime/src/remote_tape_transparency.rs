@@ -338,7 +338,13 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Result of finishing one tape-replay phase inside the step savepoint.
+pub(crate) struct TapePhaseOutcome {
+    pub(crate) outcome: RemoteStepOutcome,
+    pub(crate) precommit: Option<YieldPrecommit>,
+    pub(crate) kept_err: Option<SyncError>,
+}
+
 pub(crate) fn finish_tape_phase<S: StoragePort + ?Sized>(
     tx: &mut S,
     api_origin: &str,
@@ -346,45 +352,58 @@ pub(crate) fn finish_tape_phase<S: StoragePort + ?Sized>(
     completed: &[RecordedHttpStep],
     phase: TapePhase,
     exec_res: Result<(Value, Vec<&'static str>), SyncError>,
-    precommit: &mut Option<YieldPrecommit>,
-    kept_err: &mut Option<SyncError>,
-) -> RemoteStepOutcome {
+) -> TapePhaseOutcome {
     let may_have_committed = completed
         .iter()
         .any(RecordedHttpStep::server_may_have_committed);
     match phase {
         TapePhase::Captured(captured) => {
             match read_yield_precommit(tx, api_origin, spec, &captured) {
-                Ok(written) => {
-                    *precommit = written;
-                    RemoteStepOutcome::Yield(captured)
-                }
-                Err(err) => refuse_unmarked_request(&err, completed),
+                Ok(precommit) => TapePhaseOutcome {
+                    outcome: RemoteStepOutcome::Yield(captured),
+                    precommit,
+                    kept_err: None,
+                },
+                Err(err) => TapePhaseOutcome {
+                    outcome: refuse_unmarked_request(&err, completed),
+                    precommit: None,
+                    kept_err: None,
+                },
             }
         }
         TapePhase::Replaying { cursor } if cursor >= completed.len() => match exec_res {
-            Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
-                ok: true,
-                payload,
-                invalidate_slices,
+            Ok((payload, invalidate_slices)) => TapePhaseOutcome {
+                outcome: RemoteStepOutcome::Finished {
+                    ok: true,
+                    payload,
+                    invalidate_slices,
+                },
+                precommit: None,
+                kept_err: None,
             },
             Err(err) => {
                 let payload = encode_sync_error_payload(&err, may_have_committed);
                 let invalidate_slices = refusal_slices(spec, &err);
-                if outlives_the_run(&err) {
-                    *kept_err = Some(err);
-                }
-                RemoteStepOutcome::Finished {
-                    ok: false,
-                    payload,
-                    invalidate_slices,
+                let kept_err = outlives_the_run(&err).then_some(err);
+                TapePhaseOutcome {
+                    outcome: RemoteStepOutcome::Finished {
+                        ok: false,
+                        payload,
+                        invalidate_slices,
+                    },
+                    precommit: None,
+                    kept_err,
                 }
             }
         },
-        TapePhase::Diverged | TapePhase::Replaying { .. } => RemoteStepOutcome::Diverged {
-            message: "remote workflow aborted because local state changed between HTTP steps"
-                .to_owned(),
-            server_may_have_committed: may_have_committed,
+        TapePhase::Diverged | TapePhase::Replaying { .. } => TapePhaseOutcome {
+            outcome: RemoteStepOutcome::Diverged {
+                message: "remote workflow aborted because local state changed between HTTP steps"
+                    .to_owned(),
+                server_may_have_committed: may_have_committed,
+            },
+            precommit: None,
+            kept_err: None,
         },
     }
 }

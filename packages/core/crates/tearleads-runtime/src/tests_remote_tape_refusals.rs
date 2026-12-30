@@ -30,7 +30,6 @@ fn kept_of(
     storage: &mut HostStoragePort<'_, NativeCallbackHost>,
     err: SyncError,
 ) -> Option<SyncError> {
-    let (mut precommit, mut kept) = (None, None);
     let ended = finish_tape_phase(
         storage,
         "https://api.tearleads.test",
@@ -38,14 +37,12 @@ fn kept_of(
         &[],
         TapePhase::Replaying { cursor: 0 },
         Err(err),
-        &mut precommit,
-        &mut kept,
     );
     assert!(matches!(
-        ended,
+        ended.outcome,
         RemoteStepOutcome::Finished { ok: false, .. }
     ));
-    kept
+    ended.kept_err
 }
 
 fn listing() -> RemoteTapeSpec {

@@ -35,8 +35,8 @@ use super::step_http::{
     require_incoming_response,
 };
 use super::transparency_gate::{
-    TapeCapturedTransparency, advance_concurrent_pin_retry, build_identity_transparency_request,
-    enforce_root_identity_transparency_with_tape,
+    RootIdentityTransparencyCheck, TapeCapturedTransparency, advance_concurrent_pin_retry,
+    build_identity_transparency_request, enforce_root_identity_transparency_with_tape,
 };
 use super::{SyncError, hex_lower, validate_path_segment};
 use crate::transparency::TransparencyEnforcementOutcome;
@@ -286,15 +286,18 @@ impl VouchForSignersStep {
             let captured = captured_pins.ok_or_else(|| {
                 SyncError::protocol("purge signer identity missing captured transparency pins")
             })?;
+            let check = RootIdentityTransparencyCheck {
+                manifest: &manifest,
+                api_origin: deps.env.api_origin,
+                organization_id: Some(&self.organization_id),
+                now_iso: deps.env.now_iso,
+                verified_pop: &verified_pop,
+            };
             match enforce_root_identity_transparency_with_tape(
                 deps.storage,
-                &manifest,
                 captured,
                 deps.exec.transparency_tape_mut(),
-                deps.env.api_origin,
-                Some(&self.organization_id),
-                deps.env.now_iso,
-                &verified_pop,
+                &check,
                 &served,
                 |tx| {
                     if will_pin_now {

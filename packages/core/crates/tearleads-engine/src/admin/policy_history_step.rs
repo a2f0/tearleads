@@ -240,31 +240,31 @@ impl PolicyHistoryReadStep {
             self.read.external_authority.as_ref(),
             self.transparency_manifest.clone(),
         ));
-        self.warm_signers(storage, api_origin, now_iso, walk, warmup, None, tape)
+        let call = VerifiedReadCall {
+            api_origin,
+            now_iso,
+            incoming: None,
+            tape,
+        };
+        self.warm_signers(storage, call, walk, warmup)
     }
 
     /// Reads the signer identities and device chains that `warmup` still needs,
     /// then checks its page.
-    #[allow(clippy::too_many_arguments)]
     fn warm_signers<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
+        call: VerifiedReadCall<'_>,
         mut walk: Box<Walk>,
         mut warmup: Box<SignerWarmup>,
-        incoming: Option<Result<Value, SyncError>>,
-        tape: Option<&mut TransparencyStepTape>,
     ) -> Result<Progress, SyncError> {
+        let (api_origin, now_iso) = (call.api_origin, call.now_iso);
         match warmup.step(
             storage,
-            api_origin,
-            now_iso,
+            call,
             &mut walk.signers,
             &mut walk.held,
             &mut walk.warmed_users,
-            incoming,
-            tape,
         )? {
             VerifiedReadProgress::Get(path) => {
                 self.phase = Phase::AwaitSigners(walk, warmup);
@@ -453,15 +453,15 @@ impl VerifiedReadStep for PolicyHistoryReadStep {
         storage: &mut S,
         call: VerifiedReadCall<'_>,
     ) -> Result<VerifiedReadProgress<Self::Output>, SyncError> {
-        let VerifiedReadCall {
-            api_origin,
-            now_iso,
-            incoming,
-            tape,
-        } = call;
         match std::mem::replace(&mut self.phase, Phase::Start) {
             Phase::Start => self.start(storage),
             Phase::AwaitPage(walk) => {
+                let VerifiedReadCall {
+                    api_origin,
+                    now_iso,
+                    incoming,
+                    tape,
+                } = call;
                 if walk.resume_mode.can_fallback_on_400()
                     && walk.state.pages_fetched == 0
                     && matches!(incoming.as_ref(), Some(Err(SyncError::HttpStatus(h))) if h.status == 400)
@@ -484,9 +484,7 @@ impl VerifiedReadStep for PolicyHistoryReadStep {
                 let body = take_read_response(incoming)?;
                 self.receive_page(storage, api_origin, now_iso, walk, &body, tape)
             }
-            Phase::AwaitSigners(walk, warmup) => {
-                self.warm_signers(storage, api_origin, now_iso, walk, warmup, incoming, tape)
-            }
+            Phase::AwaitSigners(walk, warmup) => self.warm_signers(storage, call, walk, warmup),
         }
     }
 }

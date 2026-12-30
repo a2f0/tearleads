@@ -154,6 +154,40 @@ pub struct TransparencyAuditScope<'a> {
     pub now_iso: &'a str,
 }
 
+/// Parameters for enforcing an online API response's `transparencyProof`.
+#[derive(Debug, Clone, Copy)]
+pub struct ResponseTransparencyCheck<'a> {
+    /// Active client transparency trust manifest.
+    pub manifest: &'a TransparencyTrustManifest,
+    /// Pre-request durable pins captured for `X-Tearleads-Known-Checkpoints`
+    /// and atomic CAS advancement.
+    pub captured: &'a CapturedTransparencyPins,
+    /// Required transparency leaves proven by the response.
+    pub required_leaves: &'a [TransparencyLeaf],
+    /// Additional log IDs required beyond those named by `required_leaves`.
+    pub required_log_ids: &'a [&'a str],
+    /// Verification freshness and witness-threshold policy.
+    pub policy: TransparencyVerificationPolicy,
+    /// Audit metadata attached to any recorded security incident.
+    pub audit: TransparencyAuditScope<'a>,
+}
+
+/// Parameters for enforcing a verified `root_identity_pop` leaf from
+/// `GET /auth/user-identity/:userId`.
+#[derive(Debug, Clone, Copy)]
+pub struct RootIdentityTransparencyCheck<'a> {
+    /// Active client transparency trust manifest.
+    pub manifest: &'a TransparencyTrustManifest,
+    /// Canonical trust domain URL (`api_origin`).
+    pub api_origin: &'a str,
+    /// Optional organization scope for recorded security incidents.
+    pub organization_id: Option<&'a str>,
+    /// Canonical UTC ISO-8601 timestamp for freshness and persistence.
+    pub now_iso: &'a str,
+    /// Cryptographically verified root identity proof-of-possession.
+    pub verified_pop: &'a VerifiedRootIdentityPop,
+}
+
 /// Parses `resp["transparencyProof"]` and runs atomic
 /// [`enforce_transparency_proof_with_commit`], executing `on_verified` inside
 /// the same SQLite savepoint as dual-pin CAS advancement.
@@ -164,15 +198,9 @@ pub struct TransparencyAuditScope<'a> {
 /// Returns [`SyncError`] on missing/invalid proof, cryptographic/consistency
 /// refusal, rollback/equivocation (`TransparencySecurityViolation`), expired
 /// witness freshness (`TransparencyWitnessFreshnessExpired`), or commit error.
-#[allow(clippy::too_many_arguments)]
 pub fn enforce_response_transparency_with_commit<S, T, F>(
     storage: &mut S,
-    manifest: &TransparencyTrustManifest,
-    captured: &CapturedTransparencyPins,
-    required_leaves: &[TransparencyLeaf],
-    required_log_ids: &[&str],
-    policy: TransparencyVerificationPolicy,
-    audit: TransparencyAuditScope<'_>,
+    check: &ResponseTransparencyCheck<'_>,
     resp: &Value,
     on_verified: F,
 ) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
@@ -180,20 +208,20 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, SyncError>,
 {
-    let envelope = parse_response_transparency_proof(resp, audit.operation)?;
-    let now_unix_seconds = parse_now_unix_seconds(audit.now_iso)?;
+    let envelope = parse_response_transparency_proof(resp, check.audit.operation)?;
+    let now_unix_seconds = parse_now_unix_seconds(check.audit.now_iso)?;
     let ctx = TransparencyEnforcementContext {
-        manifest,
-        captured,
+        manifest: check.manifest,
+        captured: check.captured,
         envelope: &envelope,
-        required_leaves,
-        required_log_ids,
-        policy,
-        trust_domain: audit.trust_domain,
-        operation: audit.operation,
-        organization_id: audit.organization_id,
+        required_leaves: check.required_leaves,
+        required_log_ids: check.required_log_ids,
+        policy: check.policy,
+        trust_domain: check.audit.trust_domain,
+        operation: check.audit.operation,
+        organization_id: check.audit.organization_id,
         now_unix_seconds,
-        now_iso: audit.now_iso,
+        now_iso: check.audit.now_iso,
     };
     enforce_transparency_proof_with_commit(storage, &ctx, |tx, _verified| on_verified(tx))
         .map_err(TransparencyEnforcementError::into_sync_error)
@@ -205,15 +233,10 @@ where
 /// # Errors
 /// Returns [`SyncError`] on missing/forged/rolled-back/expired proof or
 /// storage failure.
-#[allow(clippy::too_many_arguments)]
 pub fn enforce_root_identity_transparency_with_commit<S, T, F>(
     storage: &mut S,
-    manifest: &TransparencyTrustManifest,
     captured: &CapturedTransparencyPins,
-    api_origin: &str,
-    organization_id: Option<&str>,
-    now_iso: &str,
-    verified_pop: &VerifiedRootIdentityPop,
+    check: &RootIdentityTransparencyCheck<'_>,
     resp: &Value,
     on_verified: F,
 ) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
@@ -221,24 +244,21 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, SyncError>,
 {
-    let leaf = verified_pop.to_transparency_leaf();
-    let audit = TransparencyAuditScope {
-        trust_domain: Some(api_origin),
-        operation: "auth.user_identity",
-        organization_id,
-        now_iso,
-    };
-    enforce_response_transparency_with_commit(
-        storage,
-        manifest,
+    let leaves = [check.verified_pop.to_transparency_leaf()];
+    let response_check = ResponseTransparencyCheck {
+        manifest: check.manifest,
         captured,
-        &[leaf],
-        &[],
-        TransparencyVerificationPolicy::default(),
-        audit,
-        resp,
-        on_verified,
-    )
+        required_leaves: &leaves,
+        required_log_ids: &[],
+        policy: TransparencyVerificationPolicy::default(),
+        audit: TransparencyAuditScope {
+            trust_domain: Some(check.api_origin),
+            operation: "auth.user_identity",
+            organization_id: check.organization_id,
+            now_iso: check.now_iso,
+        },
+    };
+    enforce_response_transparency_with_commit(storage, &response_check, resp, on_verified)
 }
 
 /// Captured transparency pins paired with their optional tape-replay slot so
@@ -349,16 +369,11 @@ pub(super) fn build_identity_transparency_request<P: StepPorts>(
 ///
 /// # Errors
 /// Returns [`SyncError`] on missing/forged/rolled-back/expired proof or storage error.
-#[allow(clippy::too_many_arguments)]
 pub fn enforce_root_identity_transparency_with_tape<S, T, F>(
     storage: &mut S,
-    manifest: &TransparencyTrustManifest,
     captured: &TapeCapturedTransparency,
     tape: Option<&mut TransparencyStepTape>,
-    api_origin: &str,
-    organization_id: Option<&str>,
-    now_iso: &str,
-    verified_pop: &VerifiedRootIdentityPop,
+    check: &RootIdentityTransparencyCheck<'_>,
     resp: &Value,
     on_verified: F,
 ) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
@@ -373,12 +388,8 @@ where
     }
     let result = enforce_root_identity_transparency_with_commit(
         storage,
-        manifest,
         &captured.captured,
-        api_origin,
-        organization_id,
-        now_iso,
-        verified_pop,
+        check,
         resp,
         on_verified,
     );

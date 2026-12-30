@@ -21,7 +21,7 @@ use super::auth::{
 };
 use super::http::SyncHttpClient;
 use super::transparency_gate::{
-    TapeCapturedTransparency, advance_concurrent_pin_retry,
+    RootIdentityTransparencyCheck, TapeCapturedTransparency, advance_concurrent_pin_retry,
     capture_global_transparency_request_with_tape, enforce_root_identity_transparency_with_tape,
 };
 use super::verified_read::{
@@ -334,15 +334,18 @@ impl VerifiedReadStep for UserIdentityReadStep {
                 let manifest = self.transparency_manifest.as_ref().ok_or_else(|| {
                     SyncError::protocol("user-identity proof phase missing manifest")
                 })?;
+                let check = RootIdentityTransparencyCheck {
+                    manifest,
+                    api_origin,
+                    organization_id: self.organization_id.as_deref(),
+                    now_iso,
+                    verified_pop: &verified_pop,
+                };
                 let outcome = enforce_root_identity_transparency_with_tape(
                     storage,
-                    manifest,
                     &captured,
                     tape.as_deref_mut(),
-                    api_origin,
-                    self.organization_id.as_deref(),
-                    now_iso,
-                    &verified_pop,
+                    &check,
                     &resp,
                     |tx| self.store_pin(tx, &pin),
                 )?;
