@@ -262,6 +262,10 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
     const epoch2BundleHash = await computeDocumentContentKeyBundleHash(
       dekLog.epochs[1].signedBundle,
     );
+    interface ParsedDekLeaf {
+      readonly bundleHash?: string;
+      readonly prevHash?: string | null;
+    }
     const parsedDekLeaves = await Promise.all(
       dekLogBundle.inclusions.map(async (entry) => {
         expect(typeof entry.canonicalLeafJson).toBe("string");
@@ -269,7 +273,7 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
         expect(await computeTransparencyLeafHashFromCanonicalJson(raw)).toBe(
           entry.leafHash,
         );
-        return JSON.parse(raw) as Record<string, unknown>;
+        return JSON.parse(raw) as ParsedDekLeaf;
       }),
     );
     expect(
@@ -301,10 +305,7 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
     );
     expect(
       carriedBundle.inclusions.some((i) => {
-        const parsed = JSON.parse(i.canonicalLeafJson ?? "{}") as Record<
-          string,
-          unknown
-        >;
+        const parsed = JSON.parse(i.canonicalLeafJson ?? "{}") as ParsedDekLeaf;
         return parsed.bundleHash === epoch2BundleHash;
       }),
     ).toBe(true);
