@@ -140,7 +140,7 @@ has read until the look is finished, but drops it when the session ends or the
 - **Nobody has to wait for an administrator.** An install that may change such a
   folder, and knows of the member's new key, gives the folder one before it writes
   there
-  ([`people_with_newer_keys.rs`](../../../packages/core/crates/tearleads-engine/src/sync/people_with_newer_keys.rs)).
+  ([`people_with_newer_keys.rs`](../../../packages/core/crates/tearleads-engine/src/sync/trust/people_with_newer_keys.rs)).
   To know, it first [asks the people whom the folder names](../../sync/request-budgets/questions-before-a-write.md)
   for their devices, at most once for each connection while the server announces
   the changes of that organization. If any of that fails, it writes under the old
@@ -154,7 +154,7 @@ has read until the look is finished, but drops it when the session ends or the
   in it already names their newest key in the folder's signed state. Afterwards
   no install could tell that a removed device opens the folder's key, so the
   engine gives the folder a new one first
-  ([`folder_key_share.rs`](../../../packages/core/crates/tearleads-engine/src/sync/folder_key_share.rs)).
+  ([`folder_key_share.rs`](../../../packages/core/crates/tearleads-engine/src/sync/folders/folder_key_share.rs)).
   After a conflict it reads the folder and its people again and tries once more.
   If there is still no new key, nothing is shared. The app says so if a key may
   come later, for example from a busy server. Any other reason is returned as it

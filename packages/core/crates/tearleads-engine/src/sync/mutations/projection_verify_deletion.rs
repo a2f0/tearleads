@@ -6,12 +6,14 @@ use tearleads_core::keying::container::access::{AccessEventBody, verify_signed_a
 use tearleads_core::keying::container::grants::verify_container_delete_event;
 use tearleads_core::keying::{Obligations, read_artifacts};
 
-use super::super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
 use super::super::{SyncError, WriterKeyMap, artifact_from_json, hex_lower, verify_obligations};
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::VerificationMemo;
 use super::projection_verify::{resolve_signer_pk, verify_served_path};
+use crate::sync::runner::executor_authz::{
+    build_optional_policies, extract_verified_container_path_json,
+};
 
 /// Verifies the folders on the path of `projection`, and that an admin of the last one
 /// signed its deletion there. Returns the ID of that admin.

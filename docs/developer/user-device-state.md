@@ -352,12 +352,12 @@ authorizations resolve active device signers through
 
 The engine resolves a signer the same way when it verifies an access event or a
 write header
-([`device_chain.rs`](../../packages/core/crates/tearleads-engine/src/sync/device_chain.rs)).
+([`device_chain.rs`](../../packages/core/crates/tearleads-engine/src/sync/trust/device_chain.rs)).
 For a device name it reads the signer's chain from
 `GET /auth/device-states/{userId}`, verifies it from the root identity it
 already trusts for that user, and takes the cited device's key if the device
 was active in the cited state
-([`device_keys.rs`](../../packages/core/crates/tearleads-engine/src/sync/device_keys.rs)).
+([`device_keys.rs`](../../packages/core/crates/tearleads-engine/src/sync/trust/device_keys.rs)).
 Verified chains are held in a bounded in-memory LRU cache (with a
 head-version-keyed, TTL-bounded negative cache for unknown citations) and
 extended when a citation names a state not yet held. Durable SQLite
@@ -378,7 +378,7 @@ Refusing what a removed device submits is the API's job, as the table above
 says, so a client relies on the API for that.
 
 An install signs with the enrolled device key it signed in with
-([`document_write.rs`](../../packages/core/crates/tearleads-engine/src/sync/document_write.rs)),
+([`document_write.rs`](../../packages/core/crates/tearleads-engine/src/sync/documents/document_write.rs)),
 under a name citing the chain state its enrollment last verified. It signs with
 the root key only when no enrolled device signer is active (before enrollment
 completes, or in a restored session, which on an install without the root key

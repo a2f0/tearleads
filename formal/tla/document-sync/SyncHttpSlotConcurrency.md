@@ -82,5 +82,5 @@ Two consequences of overlap are outside the model and covered by runtime tests:
 - An answer can be older than a checkpoint that another operation moved after the
   request went out, which would look like a rollback. Such a read starts over,
   and only an answer asked for under the current checkpoint is refused as one
-  ([`FetchVerifiedProjectionStep`](../../../packages/core/crates/tearleads-engine/src/sync/step_projection.rs),
-  [`verified_read.rs`](../../../packages/core/crates/tearleads-engine/src/sync/verified_read.rs)).
+  ([`FetchVerifiedProjectionStep`](../../../packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection.rs),
+  [`verified_read.rs`](../../../packages/core/crates/tearleads-engine/src/sync/transport/verified_read.rs)).

@@ -23,7 +23,7 @@ Its public handle joins three parts in `client-sdk`:
   the device-first, synchronously-readable view of a domain scope.
 - **Layer B — [`ReconciliationService`](../../../packages/client-sdk/src/client/deviceFirst/index.ts)**
   ([`reconciliation.rs`](../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs),
-  [`coordinator.rs`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)):
+  [`coordinator.rs`](../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs)):
   the sole owner of remote I/O, draining priority sync
   [lanes](../../sync/client-sync-ordering.md).
 

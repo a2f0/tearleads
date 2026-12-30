@@ -25,13 +25,13 @@ per-tab seed so concurrent tabs never emit colliding counters.
 Before uploading, the engine can coalesce consecutive local queued updates whose
 per-peer counter spans connect (up to 256 queued rows or 8 MiB of base64 data
 per pass;
-[queue merge planning](../packages/core/crates/tearleads-engine/src/sync/document_queue_merge.rs)).
+[queue merge planning](../packages/core/crates/tearleads-engine/src/sync/documents/document_queue_merge.rs)).
 Because several local saves can merge into one upload, attribution is
 **per upload**, not per keystroke.
 
 When the client syncs through `POST /documents/{documentId}/sync`, it splits
 each outgoing update into an encrypted payload and visible signed metadata
-([update encryption](../packages/core/crates/tearleads-engine/src/sync/crypto_records.rs)):
+([update encryption](../packages/core/crates/tearleads-engine/src/sync/keys/crypto_records.rs)):
 
 - **Encrypted payload**: the Loro update bytes, encrypted with
   [AES-256-GCM](cipher-suites.md#aes-256-gcm-symmetric) under a per-record
@@ -78,7 +78,7 @@ can verify them against the decrypted Loro bytes
 ([advisory op spans](sync/advisory-op-spans.md)). During sync, each reader checks
 the write header, key commitment, AES-GCM tag, `plaintextHash`, decoded Loro
 spans and dependencies, and operation-ID collisions
-([import verdicts](../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs)).
+([import verdicts](../packages/core/crates/tearleads-engine/src/sync/documents/document_pull_judge.rs)).
 An update that fails decryption under its committed key, lies about its span or
 dependencies, fails to decode, or reuses already-held operation IDs with
 different content is recorded locally as a
@@ -98,8 +98,8 @@ Instead, every client computes and persists earliest-accepted attribution
 locally in SQLite (`document_verified_attribution`) during pull settlement and
 push acknowledgement
 ([earliest-span reducer](../packages/core/crates/tearleads-client/src/repos/document_attribution_reducer.rs),
-[pull judge](../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs),
-[push settlement](../packages/core/crates/tearleads-engine/src/sync/document_push.rs)).
+[pull judge](../packages/core/crates/tearleads-engine/src/sync/documents/document_pull_judge.rs),
+[push settlement](../packages/core/crates/tearleads-engine/src/sync/documents/document_push.rs)).
 Only updates whose signed write header, key commitment, decryption, and decoded
 Loro spans pass local verification enter the ledger; voided overclaims never
 enter, so any later valid update covering those counters is automatically
@@ -186,7 +186,7 @@ writers when bounds are reached (see
 
 | Bound | Limit | Behavior past the limit |
 | --- | --- | --- |
-| Verified raw history | 20,000 updates ([`DEFAULT_MAX_VERIFY_HISTORY_UPDATES`](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs), [`step_doc_verify.rs`](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)) | `verifyHistory` streams across pages until completion and returns `too_large` past the update cap (or `rejected` if the server repeats a pagination cursor). |
+| Verified raw history | 20,000 updates ([`DEFAULT_MAX_VERIFY_HISTORY_UPDATES`](../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs), [`step_doc_verify.rs`](../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs)) | `verifyHistory` streams across pages until completion and returns `too_large` past the update cap (or `rejected` if the server repeats a pagination cursor). |
 
 When attribution is incomplete, the UI distinguishes two cases:
 
@@ -206,7 +206,7 @@ write header signature, hash, key commitment, and decoded Loro span from
 scratch, rebuilds the document, compares it operation-for-operation against
 local history, and produces locally verified per-upload ranges
 ([history provenance](../packages/core/crates/tearleads-engine/src/editing/history_verify.rs),
-[raw history verification](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs),
+[raw history verification](../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs),
 [history verification](developer/client-sdk/document-history.md#verifying-history)).
 
 ### What attribution proves and does not prove

@@ -14,7 +14,7 @@ waiting for a reload.
 | Model action or predicate | Production seam |
 | --- | --- |
 | `LocalMove` | [`move_container`](../../../packages/core/crates/tearleads-engine/src/editing/container_move.rs) queues a move intent (a new revision) and schedules the local-intents lane |
-| `RemoteMove` | another writer's signed move, seen only through [`fetch_and_verify_container_projection`](../../../packages/core/crates/tearleads-engine/src/sync/executor_trust.rs) |
+| `RemoteMove` | another writer's signed move, seen only through [`fetch_and_verify_container_projection`](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_trust.rs) |
 | `UnrelatedPass` | any other lane request, such as a local write, a server event, or [`enqueue_durable_pending_syncs`](../../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_durable_recovery.rs) after a reload |
 | `Replay`, `AdoptAppliedMove` | [`replay_container_move_intent`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs) and [`move_container`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs) verify both writer projections; [`build_container_move_plan`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_move_recite.rs) returns [`MovePlanOutcome.AlreadyApplied`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_move_recite.rs) when the verified source head's parent is the destination, and [`settle_move_outcome`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs) settles the intent with no request |
 | `Replay` (post) | `move_container` signs the move and submits it through [`finish_rotation_workflow`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows.rs) |
@@ -42,7 +42,7 @@ move between acceptance and the result is allowed, so a settled intent can
 briefly disagree with the server until hydration reconciles it, as production
 does. The model does not cover a refusal for depth or a circle found on the
 device (`revert_structural_move_refusal` and `revert_circular_move` in
-[`reverted_moves.rs`](../../../packages/core/crates/tearleads-engine/src/sync/reverted_moves.rs)),
+[`reverted_moves.rs`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/reverted_moves.rs)),
 carried descendant rekeys, or recitation; adoption skips the recitation an
 accepted move schedules, which is best-effort and carries no correctness
 dependency.

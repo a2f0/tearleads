@@ -22,13 +22,13 @@ use super::super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
 use super::super::http::SyncHttpClient;
-use super::super::projections_citations::HeldProjectionCitations;
 use super::super::step_projection_checkpoints::record_keying_security_incident;
 use super::create_adoption::ContainerCreateReplayOutcome;
 use super::wire_types::{
     classify_parkable_intent_http_error, is_already_deleted_container_error,
     is_already_purged_or_missing_doc_error,
 };
+use crate::sync::proj::projections_citations::HeldProjectionCitations;
 
 /// Verified remote container identity and lineage facts extracted from a
 /// cryptographically verified `ContainerWriterProjection`.

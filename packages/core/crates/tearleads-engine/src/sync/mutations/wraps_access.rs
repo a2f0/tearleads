@@ -9,9 +9,9 @@ use tearleads_core::keying::{
     JsString, JsValue, KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode, read_artifacts,
 };
 
-use super::super::container_path_access::build_current_group_path_evidence;
 use super::super::{SyncError, artifact_from_json};
 use super::author::GroupPrincipalPolicyRef;
+use crate::sync::crawl::container_path_access::build_current_group_path_evidence;
 
 fn build_author_path_evidence(
     projection: &Value,

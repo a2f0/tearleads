@@ -309,7 +309,7 @@ Realtime events are [volatile hints](../developer/api/realtime-hints.md). Intere
 routes them to the right lanes but grants no access, and a hint can be lost.
 Recovery therefore comes from authoritative reconciliation
 ([`reconciliation.rs`](../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs),
-[`coordinator.rs`](../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)),
+[`coordinator.rs`](../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs)),
 not from replaying a durable delta log, which would need its own replay
 authorization, atomic event durability, retention, acknowledgements and ordered
 local application.
@@ -346,7 +346,7 @@ local application.
 - A reconnect drops cached
   [writer projections](../glossary/sync.md#writer-projection) and installs and
   acknowledges the current interest set
-  ([`packages/core/crates/tearleads-engine/src/sync/realtime.rs`](../../packages/core/crates/tearleads-engine/src/sync/realtime.rs)).
+  ([`packages/core/crates/tearleads-engine/src/sync/transport/realtime.rs`](../../packages/core/crates/tearleads-engine/src/sync/transport/realtime.rs)).
   The acknowledgement advances the connection generation, and the SDK then
   re-lists the tree and each document lane whose container that listing was
   served ([which lanes a catch-up lists](./document-listing-coverage.md#which-lanes-a-catch-up-lists)),

@@ -2,9 +2,9 @@
 # Container birth-manifest lineage trace and create-adoption algebra
 
 Models `trace_create_manifest_bundle` in
-`packages/core/crates/tearleads-engine/src/sync/local_root_reconcile.rs` and
+`packages/core/crates/tearleads-engine/src/sync/crawl/local_root_reconcile.rs` and
 `verify_adoptable_container_identity` / `needs_owed_container_move` in
-`packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs`.
+`packages/core/crates/tearleads-engine/src/sync/documents/adopt_decisions.rs`.
 -/
 
 namespace Tearleads.Sync

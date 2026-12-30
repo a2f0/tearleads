@@ -105,7 +105,7 @@ The rebase never cuts what the device knows is committed (on a refused peer,
 below the named frontier; on any other peer, what it has seen committed):
 writing it again under the fresh peer would duplicate it for every reader. If
 the cut would reach such an operation the rebase refuses
-([`plan_peer_refusal_recovery`](../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs)),
+([`plan_peer_refusal_recovery`](../../packages/core/crates/tearleads-engine/src/sync/documents/peer_rebase.rs)),
 and the pass records the refusal as a terminal failure. The server refuses an
 update that depends on an uncommitted operation, and pull settlement closes
 committed versions over accepted dependencies, so only a forged committed

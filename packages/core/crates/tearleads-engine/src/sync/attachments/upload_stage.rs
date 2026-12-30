@@ -12,7 +12,6 @@ use zeroize::Zeroizing;
 use crate::blobs::BlobByteSource;
 
 use super::super::SyncError;
-use super::super::containers_types::parse_iso8601_utc_nanos;
 use super::super::crypto_blobs::md5_base64;
 use super::super::document_write::random_uuid_v4;
 use super::super::http::SyncHttpClient;
@@ -26,6 +25,7 @@ use super::wire_types::{
     MAX_MULTIPART_FIRST_PARTS, MultipartFirstPartRequest, MultipartPartUploadGrantWire,
     MultipartStageStatusWire, is_multipart_stage_replaceable,
 };
+use crate::sync::crawl::containers_types::parse_iso8601_utc_nanos;
 
 const PART_GRANT_EXPIRY_SAFETY_MARGIN_MS: u64 = 30_000;
 
