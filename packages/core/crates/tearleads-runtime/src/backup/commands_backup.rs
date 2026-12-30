@@ -241,27 +241,18 @@ pub(crate) fn restore_backup_core<H: EngineHostCallbacks>(
 }
 
 #[cfg(test)]
-pub(crate) use json_cmds::{
-    cmd_delete_blob, cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup,
-    cmd_write_blob, encode_restore_outcome_json, parse_optional_bool,
-    parse_optional_kdf_iterations,
-};
+pub(crate) use json_cmds::{cmd_read_blob, cmd_write_blob};
 
 #[cfg(test)]
 mod json_cmds {
     use serde_json::{Value, json};
     use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
-    use tearleads_engine::backup::RestoreLocalBackupResult;
     use zeroize::Zeroize as _;
 
-    use super::{
-        BackupExportInput, MAX_BACKUP_ARCHIVE_BYTES, delete_blob_with_encryption,
-        export_backup_core, inspect_backup_core, read_blob_with_encryption, restore_backup_core,
-        write_blob_with_encryption,
-    };
-    use crate::commands::{opt_str, req_str};
+    use super::{MAX_BACKUP_ARCHIVE_BYTES, read_blob_with_encryption, write_blob_with_encryption};
+    use crate::commands::req_str;
     use crate::host_bridge::EngineHostCallbacks;
-    use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
+    use crate::session_state::WasmEngineState;
 
     const MAX_BACKUP_BASE64_LEN: usize = MAX_BACKUP_ARCHIVE_BYTES.div_ceil(3) * 4;
 
@@ -295,62 +286,6 @@ mod json_cmds {
         Ok(bytes)
     }
 
-    pub(crate) fn parse_optional_bool(
-        params: &Value,
-        field: &str,
-        default: bool,
-    ) -> Result<bool, (&'static str, String)> {
-        let Some(raw) = params.get(field) else {
-            return Ok(default);
-        };
-        raw.as_bool()
-            .ok_or_else(|| ("invalid_params", format!("'{field}' must be a boolean")))
-    }
-
-    pub(crate) fn parse_optional_kdf_iterations(
-        params: &Value,
-    ) -> Result<Option<u32>, (&'static str, String)> {
-        let Some(raw) = params.get("kdfIterations") else {
-            return Ok(None);
-        };
-        if raw.is_null() {
-            return Ok(None);
-        }
-        let parsed = raw
-            .as_u64()
-            .and_then(|v| u32::try_from(v).ok())
-            .filter(|&v| v > 0)
-            .ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "kdfIterations must be a positive 32-bit integer".to_owned(),
-                )
-            })?;
-        Ok(Some(parsed))
-    }
-
-    fn resolve_blob_key_and_enc<'a>(
-        state: &WasmEngineState,
-        params: &'a Value,
-    ) -> Result<(&'a str, InstalledBlobEncryption), (&'static str, String)> {
-        Ok((
-            req_str(params, "storageKey")?,
-            state.resolve_blob_encryption(params)?,
-        ))
-    }
-
-    pub(crate) fn encode_restore_outcome_json(restored: &RestoreLocalBackupResult) -> Value {
-        json!({
-            "tableCount": restored.manifest.summary.table_count,
-            "rowCount": restored.manifest.summary.row_count,
-            "restoredBlobCount": restored.restored_blob_count,
-            "rebuiltFtsTables": restored.rebuilt_fts_tables,
-            "droppedMoveCount": restored.dropped_move_count,
-            "droppedFileCount": restored.dropped_file_count,
-            "signingFingerprint": restored.manifest.source.signing_fingerprint,
-        })
-    }
-
     pub(crate) fn cmd_write_blob<H: EngineHostCallbacks>(
         host: &H,
         state: &mut WasmEngineState,
@@ -372,7 +307,8 @@ mod json_cmds {
         state: &WasmEngineState,
         params: &Value,
     ) -> Result<Value, (&'static str, String)> {
-        let (storage_key, enc) = resolve_blob_key_and_enc(state, params)?;
+        let storage_key = req_str(params, "storageKey")?;
+        let enc = state.resolve_blob_encryption(params)?;
         let maybe_bytes =
             read_blob_with_encryption(host, &enc, storage_key).map_err(|(tag, msg)| {
                 (
@@ -390,109 +326,5 @@ mod json_cmds {
             encoded
         });
         Ok(json!({ "storageKey": storage_key, "dataBase64": data_b64 }))
-    }
-
-    pub(crate) fn cmd_delete_blob<H: EngineHostCallbacks>(
-        host: &H,
-        state: &WasmEngineState,
-        params: &Value,
-    ) -> Result<Value, (&'static str, String)> {
-        let (storage_key, enc) = resolve_blob_key_and_enc(state, params)?;
-        delete_blob_with_encryption(host, &enc, storage_key)?;
-        Ok(json!({ "storageKey": storage_key, "deleted": true }))
-    }
-
-    pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
-        host: &H,
-        state: &WasmEngineState,
-        params: &Value,
-    ) -> Result<Value, (&'static str, String)> {
-        let password = match params.get("password") {
-            None => None,
-            Some(raw) => match raw.as_str() {
-                Some(s) if !s.is_empty() => Some(s),
-                _ => {
-                    return Err(crate::cmd_errors::err_msg(
-                        "invalid_params",
-                        "exportBackup 'password' must be a non-empty string",
-                    ));
-                }
-            },
-        };
-        let allow_unencrypted = parse_optional_bool(params, "allowUnencrypted", false)?;
-        let include_blobs = parse_optional_bool(params, "includeBlobs", true)?;
-        let kdf_iterations = parse_optional_kdf_iterations(params)?;
-        let database_id = opt_str(params, "databaseId")?.map(str::to_owned);
-        let signing_fingerprint = opt_str(params, "signingFingerprint")?.map(str::to_owned);
-        let user_agent = opt_str(params, "userAgent")?.map(str::to_owned);
-        let enc = state.resolve_blob_encryption(params)?;
-
-        let mut exported = export_backup_core(
-            host,
-            &enc,
-            BackupExportInput {
-                password,
-                allow_unencrypted,
-                include_blobs,
-                kdf_iterations,
-                database_id,
-                signing_fingerprint,
-                user_agent,
-            },
-        )?;
-        let archive_b64 = encode_canonical_base64(&exported.bytes);
-        exported.bytes.zeroize();
-
-        Ok(json!({
-            "fileName": exported.file_name,
-            "archiveBase64": archive_b64,
-            "tableCount": exported.manifest.summary.table_count,
-            "rowCount": exported.manifest.summary.row_count,
-            "blobCount": exported.manifest.summary.blob_count,
-            "blobBytes": exported.manifest.summary.blob_bytes,
-        }))
-    }
-
-    pub(crate) fn cmd_inspect_backup(params: &Value) -> Result<Value, (&'static str, String)> {
-        let mut archive_bytes = decode_bounded_base64(params, "archiveBase64", "backup archive")?;
-        let password = opt_str(params, "password")?;
-        let inspected = inspect_backup_core(&archive_bytes, password);
-        archive_bytes.zeroize();
-        let (hdr, manifest) = inspected?;
-        Ok(json!({
-            "format": manifest.format,
-            "version": manifest.version,
-            "encrypted": hdr.encrypted,
-            "createdAt": manifest.created_at,
-            "signingFingerprint": manifest.source.signing_fingerprint,
-            "tableCount": manifest.summary.table_count,
-            "rowCount": manifest.summary.row_count,
-            "blobCount": manifest.summary.blob_count,
-            "blobBytes": manifest.summary.blob_bytes,
-        }))
-    }
-
-    pub(crate) fn cmd_restore_backup<H: EngineHostCallbacks>(
-        host: &H,
-        state: &WasmEngineState,
-        params: &Value,
-    ) -> Result<Value, (&'static str, String)> {
-        let mut archive_bytes = decode_bounded_base64(params, "archiveBase64", "backup archive")?;
-        let password = opt_str(params, "password")?;
-        let allow_unencrypted = parse_optional_bool(params, "allowUnencrypted", false)?;
-        let trust_domain = opt_str(params, "trustDomain")?;
-        let outcome = state.resolve_blob_encryption(params).and_then(|enc| {
-            restore_backup_core(
-                host,
-                &enc,
-                &archive_bytes,
-                password,
-                allow_unencrypted,
-                trust_domain,
-            )
-        });
-        archive_bytes.zeroize();
-        let restored = outcome?;
-        Ok(encode_restore_outcome_json(&restored))
     }
 }

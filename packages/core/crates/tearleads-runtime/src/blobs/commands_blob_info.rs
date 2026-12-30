@@ -1,8 +1,6 @@
 //! Paginated, searchable, grouped blob-info query (`listBlobInfo`) matching
 //! `packages/client-sdk/src/workflows/container-contents/info/blobInfo.ts`.
 
-#[cfg(test)]
-use serde_json::{Map, Value, json};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort as _};
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -47,31 +45,7 @@ THEN MIN(NULLIF(r.organization_id,'')) ELSE NULL END AS organization_id,\
 COUNT(*) AS reference_count,MIN(r.storage_key) AS storage_key,MAX(NULLIF(r.updated_at,'')) AS updated_at \
 FROM blob_info_references r";
 
-#[cfg(test)]
-const REF_OPT_STR_COLS: &[(&str, &str)] = &[
-    ("blobId", "blob_id"),
-    ("containerId", "container_id"),
-    ("createdAt", "created_at"),
-    ("documentIcon", "document_icon"),
-    ("documentId", "document_id"),
-    ("documentKind", "document_kind"),
-    ("documentTitle", "document_title"),
-    ("mimeType", "mime_type"),
-    ("name", "name"),
-    ("updatedAt", "updated_at"),
-];
-
-#[cfg(test)]
-const ROW_OPT_STR_COLS: &[(&str, &str)] = &[
-    ("blobId", "blob_id"),
-    ("createdAt", "created_at"),
-    ("mimeType", "mime_type"),
-    ("name", "name"),
-    ("organizationId", "organization_id"),
-    ("updatedAt", "updated_at"),
-];
-
-/// Typed query inputs shared between JSON and Protobuf `listBlobInfo` handlers.
+/// Typed query inputs for Protobuf `ListBlobInfo`.
 pub(crate) struct BlobInfoQueryInput<'a> {
     pub(crate) query: &'a str,
     pub(crate) limit: i64,
@@ -100,38 +74,6 @@ pub(crate) fn col_i64(row: &SqlRow, col: &str) -> i64 {
         Some(SqlValue::Integer(n)) => *n,
         _ => 0,
     }
-}
-
-#[cfg(test)]
-fn fill_opt_strs(obj: &mut Map<String, Value>, row: &SqlRow, cols: &[(&str, &str)]) {
-    for &(json_key, sql_col) in cols {
-        let val = opt_text(row, sql_col).map_or(Value::Null, Value::String);
-        let _ = obj.insert(json_key.to_owned(), val);
-    }
-}
-
-#[cfg(test)]
-fn encode_reference(row: &SqlRow) -> Value {
-    let mut obj = Map::new();
-    fill_opt_strs(&mut obj, row, REF_OPT_STR_COLS);
-    let _ = obj.insert(
-        "attachmentKind".to_owned(),
-        Value::String(opt_text(row, "attachment_kind").unwrap_or_else(|| "local".to_owned())),
-    );
-    let _ = obj.insert("byteLength".to_owned(), json!(col_i64(row, "byte_length")));
-    let _ = obj.insert(
-        "localId".to_owned(),
-        Value::String(opt_text(row, "local_id").unwrap_or_default()),
-    );
-    let _ = obj.insert(
-        "slotId".to_owned(),
-        Value::String(opt_text(row, "slot_id").unwrap_or_default()),
-    );
-    let _ = obj.insert(
-        "storageKey".to_owned(),
-        Value::String(opt_text(row, "storage_key").unwrap_or_default()),
-    );
-    Value::Object(obj)
 }
 
 fn order_by_clause_for(key: Option<&str>, asc: bool) -> &'static str {
@@ -253,70 +195,4 @@ pub(crate) fn query_blob_info_rows<H: EngineHostCallbacks>(
             .map(|(_, row, refs)| (row, refs))
             .collect(),
     })
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_list_blob_info<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let query = match params.get("query") {
-        None | Some(Value::Null) => "",
-        Some(Value::String(s)) => s.as_str(),
-        Some(_) => {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "optional field 'query' must be a string",
-            ));
-        }
-    };
-    let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(200);
-    let offset = params.get("offset").and_then(Value::as_i64).unwrap_or(0);
-    let sort = params.get("sort");
-    let sort_key = sort.and_then(|s| s.get("key")).and_then(Value::as_str);
-    let sort_asc = sort
-        .and_then(|s| s.get("direction"))
-        .and_then(Value::as_str)
-        == Some("asc");
-
-    let page = query_blob_info_rows(
-        host,
-        &BlobInfoQueryInput {
-            query,
-            limit,
-            offset,
-            sort_key,
-            sort_asc,
-        },
-    )?;
-
-    let rows: Vec<Value> = page
-        .rows
-        .into_iter()
-        .map(|(row, refs)| {
-            let mut obj = Map::new();
-            fill_opt_strs(&mut obj, &row, ROW_OPT_STR_COLS);
-            let _ = obj.insert("byteLength".to_owned(), json!(col_i64(&row, "byte_length")));
-            let _ = obj.insert(
-                "documentCount".to_owned(),
-                json!(col_i64(&row, "document_count")),
-            );
-            let _ = obj.insert(
-                "key".to_owned(),
-                Value::String(opt_text(&row, "blob_key").unwrap_or_default()),
-            );
-            let _ = obj.insert(
-                "referenceCount".to_owned(),
-                json!(col_i64(&row, "reference_count")),
-            );
-            let _ = obj.insert(
-                "storageKey".to_owned(),
-                Value::String(opt_text(&row, "storage_key").unwrap_or_default()),
-            );
-            let encoded_refs: Vec<Value> = refs.iter().map(encode_reference).collect();
-            let _ = obj.insert("references".to_owned(), Value::Array(encoded_refs));
-            Value::Object(obj)
-        })
-        .collect();
-    Ok(json!({ "rows": rows, "totalCount": page.total_count }))
 }

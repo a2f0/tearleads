@@ -10,7 +10,8 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse, InstallBlobKeyRequest,
-    InstallBlobKeyResponse, SeedLocalSyncRefusalsRequest, SeedLocalSyncRefusalsResponse,
+    InstallBlobKeyResponse, ListDocumentsRequest, ListDocumentsResponse,
+    SeedLocalSyncRefusalsRequest, SeedLocalSyncRefusalsResponse,
 };
 use tearleads_proto::v1::ErrorCode;
 use tearleads_viewmodels::slice::SliceId;
@@ -21,7 +22,7 @@ use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
 use crate::sync::tests_live_sync_fixtures::{LiveActor, call_cmd, call_ok};
 use crate::sync::tests_proto_sync_remote::{init_authed_sync, remote_rpc};
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, call_proto_ok};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 #[path = "tests_seed_sync.rs"]
@@ -170,13 +171,15 @@ fn local_continuity_seed_refusals_and_tamper_sensitive_verify() {
     assert_eq!(verified["attachmentsVerified"], 1);
 
     // SECURITY: tampering a seeded document causes seedVerifyLocal to fail!
-    let docs = call_ok(
+    let docs: ListDocumentsResponse = call_proto_ok(
         &host,
         &mut state,
-        "listDocuments",
-        &json!({ "containerId": ROOT_ID }),
+        "tearleads.engine.v1.EngineDocumentService/ListDocuments",
+        &ListDocumentsRequest {
+            container_id: ROOT_ID.to_owned(),
+        },
     );
-    let first_local_id = docs["documents"][0]["localId"].as_str().unwrap().to_owned();
+    let first_local_id = docs.documents[0].local_id.clone();
     let _ = call_ok(
         &host,
         &mut state,

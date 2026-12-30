@@ -1,21 +1,13 @@
 //! Contact projection listing (`listContacts`) and contact/document identity
 //! candidate lookups (`listContactIdentityCandidates`) for `tearleads-engine-wasm`.
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::documents::ContactProjectionRecord;
-#[cfg(test)]
-use tearleads_client::repos::documents::list_contact_projections;
 use tearleads_core::canonical::StringMap;
 use tearleads_proto::engine::v1::ContactSummary;
 
-#[cfg(test)]
-use crate::commands::{opt_limit, opt_str};
 use crate::documents::commands_document_summaries::decode_avatar_meta;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-#[cfg(test)]
-use crate::queries::commands_queries::parse_opt_str_list;
 use crate::queries::commands_queries::{
     DocAvatarMeta, encode_avatar_summary_proto, sql_raw_str, sql_str, sql_u64,
 };
@@ -40,37 +32,6 @@ pub(crate) struct ContactIdentityCandidateRow {
     pub(crate) encapsulation_public_key: Option<String>,
     pub(crate) is_self: bool,
     pub(crate) updated_at: Option<String>,
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_list_contacts<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let container_id = opt_str(params, "containerId")?;
-    let limit = opt_limit(params, "limit", 500, 5000)?;
-    let mut storage = HostStoragePort::new(host);
-    let contacts = list_contact_projections(&mut storage, container_id, limit)
-        .map_err(crate::cmd_errors::repo_err)?;
-    let items: Vec<Value> = contacts
-        .into_iter()
-        .map(|c| {
-            json!({
-                "localId": c.local_id,
-                "documentId": c.document_id,
-                "containerId": c.container_id,
-                "firstName": c.first_name,
-                "lastName": c.last_name,
-                "nickname": c.nickname,
-                "birthday": c.birthday,
-                "userId": c.user_id,
-                "encapsulationPublicKey": c.encapsulation_public_key,
-                "isSelf": c.is_self,
-                "updatedAt": c.updated_at,
-            })
-        })
-        .collect();
-    Ok(json!({ "contacts": items }))
 }
 
 fn escape_sql_like(input: &str) -> String {
@@ -194,38 +155,6 @@ pub(crate) fn list_contact_identity_candidates_core<H: EngineHostCallbacks>(
         })
         .map_err(crate::cmd_errors::repo_err)?;
     Ok(res.rows.iter().map(decode_identity_candidate_row).collect())
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_list_contact_identity_candidates<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_ids = parse_opt_str_list(params, "localIds")?;
-    let rows = list_contact_identity_candidates_core(
-        host,
-        &ListContactIdentityCandidatesCoreInput {
-            user_id: opt_str(params, "userId")?,
-            alias: opt_str(params, "alias")?,
-            document_id: opt_str(params, "documentId")?,
-            local_ids: local_ids.as_deref(),
-            limit: opt_limit(params, "limit", 100, 500)?,
-        },
-    )?;
-    let candidates: Vec<Value> = rows
-        .into_iter()
-        .map(|r| {
-            json!({
-                "localId": r.local_id, "documentId": r.document_id,
-                "containerId": r.container_id, "recoveryDocumentId": r.recovery_document_id,
-                "userId": r.user_id, "firstName": r.first_name, "lastName": r.last_name,
-                "nickname": r.nickname, "encapsulationPublicKey": r.encapsulation_public_key,
-                "isSelf": r.is_self, "updatedAt": r.updated_at,
-            })
-        })
-        .collect();
-    Ok(json!({ "candidates": candidates }))
 }
 
 /// What the document behind a contact says and `contact_projection` does not.

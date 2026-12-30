@@ -7,8 +7,6 @@ use tearleads_client::execution::HostEffect;
 use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(test)]
-use crate::documents::commands_projection::dirty_slices_for_projection_command;
-#[cfg(test)]
 use crate::documents::commands_sessions::dirty_slices_for_session_command;
 #[cfg(test)]
 use crate::org::commands_remote_org_local::dirty_slices_for_policy_journal_command;
@@ -224,8 +222,6 @@ pub(crate) fn dirty_slices_for_command(
     }
     match method {
         "migrateSchema"
-        | "restoreBackup"
-        | "finishBackupRestore"
         | "clearRemoteSyncState"
         | "clearSession"
         | "seedLocalContinuity"
@@ -244,11 +240,6 @@ pub(crate) fn dirty_slices_for_command(
             vec![SliceId::Runtime, SliceId::Explorer, SliceId::SystemMonitor]
         }
         "recordSecurityIncident" => vec![SliceId::SystemMonitor],
-        "dismissLocalSyncNotice"
-            if result.get("dismissed").and_then(Value::as_bool) == Some(true) =>
-        {
-            vec![SliceId::SyncQueues, SliceId::SystemMonitor]
-        }
         "confirmHeldPlace" if result.get("confirmed").and_then(Value::as_bool) == Some(true) => {
             vec![
                 SliceId::Explorer,
@@ -259,17 +250,6 @@ pub(crate) fn dirty_slices_for_command(
         }
         "clearDownloadHistory" if result.get("cleared").and_then(Value::as_bool) == Some(true) => {
             vec![SliceId::SyncQueues]
-        }
-        "clearBlobThumbnails"
-            if result
-                .get("clearedCount")
-                .and_then(Value::as_u64)
-                .is_some_and(|n| n > 0) =>
-        {
-            vec![SliceId::Explorer, SliceId::DocumentSession]
-        }
-        "recordBlobThumbnail" | "deleteBlobThumbnail" => {
-            vec![SliceId::Explorer, SliceId::DocumentSession]
         }
         "restoreDocumentContent" => {
             if result.get("changed").and_then(Value::as_bool) == Some(false) {
@@ -285,12 +265,15 @@ pub(crate) fn dirty_slices_for_command(
             SliceId::OrgManager,
             SliceId::SystemMonitor,
         ],
-        "openDocumentSession" | "applyDocumentSessionEdit" | "runIndexBackfillBatch" => {
+        "openDocumentSession" | "applyDocumentSessionEdit" => {
             dirty_slices_for_session_command(method, result)
         }
-        "setContainerPrimaryDocument" | "discardRecoveryFolder" => {
-            dirty_slices_for_projection_command(method, result)
-        }
+        "setContainerPrimaryDocument" => vec![
+            SliceId::Explorer,
+            SliceId::Favorites,
+            SliceId::SyncQueues,
+            SliceId::SystemMonitor,
+        ],
         "abandonPolicyJournal" | "discardUnreadablePolicyJournal" => {
             dirty_slices_for_policy_journal_command(method, result)
         }

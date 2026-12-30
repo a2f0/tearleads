@@ -4,9 +4,7 @@
 #[cfg(test)]
 use serde_json::{Value, json};
 #[cfg(test)]
-use tearleads_engine::crdt::decode_base64;
-#[cfg(test)]
-use tearleads_engine::editing::{DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND};
+use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_engine::editing::{
     DocumentBlameReport, DocumentFoundingUpdate, DocumentHistoryChange, DocumentHistoryStop,
     DocumentHistoryView, DocumentHistoryViewer, DocumentSessionManager, HistoryVersionEntry,
@@ -17,7 +15,7 @@ use tearleads_engine::editing::{
 use zeroize::Zeroizing;
 
 #[cfg(test)]
-use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+use crate::commands::{opt_bool, opt_str, req_str};
 #[cfg(test)]
 use crate::documents::commands_sessions::{
     ApplySessionEditCoreInput, OpenDocumentSessionCoreInput, SessionActionKind,
@@ -25,10 +23,7 @@ use crate::documents::commands_sessions::{
     open_document_session_core,
 };
 #[cfg(test)]
-use crate::documents::commands_sessions_encode::{
-    encode_backfill_result, encode_blame_report, encode_founding_update, encode_history_change,
-    encode_history_stop, encode_history_view, encode_session_snapshot,
-};
+use crate::documents::commands_sessions_encode::encode_session_snapshot;
 use crate::documents::commands_sessions_parse::map_editing_error;
 #[cfg(test)]
 use crate::documents::commands_sessions_parse::{
@@ -179,71 +174,6 @@ pub(crate) fn inspect_document_history_core<H: EngineHostCallbacks>(
     })
 }
 
-#[cfg(test)]
-pub(crate) fn cmd_inspect_document_history<H: EngineHostCallbacks>(
-    host: &H,
-    state: &WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let app_kind = opt_str(params, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND);
-    let include_diff = opt_bool(params, "includeDiff", true)?;
-    let include_founding = opt_bool(params, "includeFoundingUpdate", false)?;
-    let include_blame = opt_bool(params, "includeBlame", false)?;
-    let decoded_snapshot = match params.get("snapshotBase64") {
-        None | Some(Value::Null) => None,
-        Some(raw) => {
-            let s = raw.as_str().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "optional 'snapshotBase64' must be a string".to_owned(),
-                )
-            })?;
-            let bytes = if s.is_empty() {
-                Vec::new()
-            } else {
-                decode_base64(s).map_err(|err| ("invalid_params", err.to_string()))?
-            };
-            Some(Zeroizing::new(bytes))
-        }
-    };
-    let stop_index = crate::documents::commands_projection::parse_opt_stop_index(params)?;
-    let out = inspect_document_history_core(
-        host,
-        state,
-        &InspectHistoryCoreInput {
-            local_id,
-            app_kind,
-            snapshot_bytes: decoded_snapshot.as_deref().map(Vec::as_slice),
-            stop_index,
-            include_diff,
-            include_founding,
-            include_blame,
-        },
-    )?;
-    let stops: Vec<Value> = out.stops.iter().map(encode_history_stop).collect();
-    let head_version: Vec<Value> = out
-        .head_version
-        .into_iter()
-        .map(|entry| {
-            json!({
-                "peerId": entry.peer_id.to_string(),
-                "counter": entry.counter,
-            })
-        })
-        .collect();
-    Ok(json!({
-        "localId": local_id,
-        "stopCount": out.stop_count,
-        "stops": stops,
-        "headVersion": head_version,
-        "view": out.view.as_ref().map(encode_history_view),
-        "diff": out.diff.as_ref().map(encode_history_change),
-        "foundingUpdate": out.founding_update.as_ref().map(encode_founding_update),
-        "blame": out.blame.as_ref().map(encode_blame_report),
-    }))
-}
-
 pub(crate) fn flush_deferred_search_indexes_core<H: EngineHostCallbacks>(
     host: &H,
     editing_sessions: &mut DocumentSessionManager,
@@ -282,28 +212,6 @@ pub(crate) fn run_index_backfill_batch_core<H: EngineHostCallbacks>(
     .map_err(|err| map_editing_error(&err))?;
     result.processed_documents = result.processed_documents.saturating_add(flushed);
     Ok(result)
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_run_index_backfill_batch<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let read_only = opt_bool(params, "readOnly", false)?;
-    let after_cursor = opt_str(params, "afterDocumentLocalId")?;
-    let batch_limit = if read_only {
-        0
-    } else {
-        opt_limit(params, "batchLimit", DEFAULT_BACKFILL_BATCH_LIMIT, 500)?
-    };
-    let result = run_index_backfill_batch_core(
-        host,
-        &mut state.editing_sessions,
-        batch_limit,
-        after_cursor,
-    )?;
-    Ok(encode_backfill_result(&result))
 }
 
 #[cfg(test)]

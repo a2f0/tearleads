@@ -1,32 +1,20 @@
 //! Enriched document summaries and cross-container listing (`listAllDocuments`,
 //! `loadDocumentSummary`, `findDocumentSummary`) for `tearleads-engine-wasm`.
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::documents::DocumentProjectionRecord;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
-#[cfg(test)]
-use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
 use crate::documents::commands_document_digests::SHARD_SQL;
 use crate::documents::commands_document_summaries::{EXTRA_META_SQL, decode_extra_meta};
 use crate::documents::document_placements::{in_container_sql, one_in_container_sql};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-#[cfg(test)]
-use crate::queries::commands_query_scope::parse_scope_params;
 pub(crate) use crate::queries::commands_query_scope::{
     ParsedScopeParams, ScopeFilter, resolve_scope_filter_parsed, sql_placeholders,
     sql_placeholders_from, sql_raw_str, sql_str, sql_u64,
 };
-#[cfg(test)]
-pub(crate) use crate::queries::commands_query_scope::{opt_offset, parse_opt_str_list};
 use crate::queries::commands_search::SearchResultItemCore;
-#[cfg(test)]
-use crate::queries::commands_search::{
-    SearchDocumentsCoreInput, SearchSortDirCore, SearchSortKeyCore, search_documents_core,
-};
 
 const DOCUMENT_PROJECTION_SELECT_SQL: &str = r#"SELECT p.local_id, p.document_id, p.container_id, p.organization_id,
                           p.document_kind, p.icon, p.title, p.updated_at
@@ -83,38 +71,6 @@ fn load_doc_extra_meta<S: StoragePort + ?Sized>(
         }
     }
     Ok(map)
-}
-
-/// Encodes enriched `EngineWasmDocumentSummary` JSON objects.
-#[inline(never)]
-#[cfg(test)]
-pub(crate) fn encode_rich_document_summaries<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    docs: &[DocumentProjectionRecord],
-) -> Result<Vec<Value>, (&'static str, String)> {
-    let ids: Vec<String> = docs.iter().map(|d| d.local_id.clone()).collect();
-    let meta = load_doc_extra_meta(storage, &ids)?;
-    Ok(docs
-        .iter()
-        .map(|d| {
-            let extra = meta.get(&d.local_id);
-            let created_at = extra
-                .and_then(|e| e.created_at.as_deref())
-                .unwrap_or(d.updated_at.as_str());
-            json!({
-                "localId": d.local_id, "documentId": d.document_id,
-                "containerId": d.container_id, "organizationId": d.organization_id,
-                "documentKind": d.document_kind, "title": d.title, "icon": d.icon,
-                "createdAt": created_at, "updatedAt": d.updated_at,
-                "effectiveAccessLevel": extra.and_then(|e| e.effective_access_level.as_deref()),
-                "accessStateHash": extra.and_then(|e| e.access_state_hash.as_deref()),
-                "avatar": extra.and_then(|e| e.avatar.as_ref()).map(|av| json!({
-                    "blobId": av.blob_id, "storageKey": av.storage_key,
-                    "mimeType": av.mime_type, "byteLength": av.byte_length,
-                })),
-            })
-        })
-        .collect())
 }
 
 /// Encodes one projected avatar summary into Protobuf.
@@ -277,28 +233,6 @@ pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
     Ok((projs, total_count))
 }
 
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let input = ListAllDocumentsCoreInput {
-        container_id: opt_str(params, "containerId")?,
-        document_kind: opt_str(params, "documentKind")?,
-        organization_id: opt_str(params, "organizationId")?,
-        require_hydrated: opt_bool(params, "requireHydrated", false)?,
-        shards: None,
-        sort: opt_str(params, "sort")?.unwrap_or("updated_desc"),
-        offset: opt_offset(params)?,
-        limit: opt_limit(params, "limit", 200, 2000)?,
-    };
-    let (projs, total_count) = list_all_documents_core(host, &input)?;
-    let mut storage = HostStoragePort::new(host);
-    let documents = encode_rich_document_summaries(&mut storage, &projs)?;
-    Ok(json!({ "documents": documents, "totalCount": total_count }))
-}
-
 /// Loads one document projection row by `localId`.
 #[inline(never)]
 pub(crate) fn load_document_summary_core<H: EngineHostCallbacks>(
@@ -357,54 +291,6 @@ fn first_projection_row<H: EngineHostCallbacks>(
     Ok(res.rows.first().and_then(decode_proj_row))
 }
 
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_load_document_summary<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let require_hydrated = opt_bool(params, "requireHydrated", false)?;
-    let document = match load_document_summary_core(host, local_id, require_hydrated)? {
-        Some(proj) => {
-            let mut storage = HostStoragePort::new(host);
-            Some(
-                encode_rich_document_summaries(&mut storage, std::slice::from_ref(&proj))?
-                    .into_iter()
-                    .next()
-                    .unwrap_or(Value::Null),
-            )
-        }
-        None => None,
-    };
-    Ok(json!({ "document": document }))
-}
-
-#[cfg(test)]
-fn parse_search_sort(params: &Value) -> (SearchSortKeyCore, SearchSortDirCore) {
-    let sort_obj = params.get("sort").filter(|v| v.is_object());
-    let key_raw = sort_obj
-        .and_then(|s| s.get("key"))
-        .and_then(Value::as_str)
-        .or_else(|| params.get("sort").and_then(Value::as_str));
-    let key = match key_raw {
-        Some("modified") => SearchSortKeyCore::Modified,
-        Some("name") => SearchSortKeyCore::Name,
-        Some("type") => SearchSortKeyCore::Type,
-        _ => SearchSortKeyCore::Relevance,
-    };
-    let dir = if sort_obj
-        .and_then(|s| s.get("direction"))
-        .and_then(Value::as_str)
-        == Some("asc")
-    {
-        SearchSortDirCore::Asc
-    } else {
-        SearchSortDirCore::Desc
-    };
-    (key, dir)
-}
-
 pub(crate) fn extract_search_document_projections(
     items: &[SearchResultItemCore],
 ) -> Vec<DocumentProjectionRecord> {
@@ -415,76 +301,4 @@ pub(crate) fn extract_search_document_projections(
             SearchResultItemCore::Container(_) => None,
         })
         .collect()
-}
-
-/// Backward-compatible structured search (`searchDocuments`) used by JSON and slices.
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut crate::session_state::WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let query = params.get("query").and_then(Value::as_str).unwrap_or("");
-    let limit = opt_limit(params, "limit", 50, 500)?;
-    let offset = opt_offset(params)?;
-    let allow_empty_query = opt_bool(params, "allowEmptyQuery", false)?;
-    let document_kinds = parse_opt_str_list(params, "documentKinds")?;
-    let item_kinds = parse_opt_str_list(params, "itemKinds")?;
-    let include_docs = item_kinds
-        .as_ref()
-        .is_none_or(|ks| ks.iter().any(|k| k == "document"));
-    let include_containers = match &item_kinds {
-        Some(ks) => ks.iter().any(|k| k == "container"),
-        None => document_kinds.is_none() && (params.get("scope").is_some() || allow_empty_query),
-    };
-    let (sort_key, sort_dir) = parse_search_sort(params);
-    let scope = parse_scope_params(params)?;
-    if include_docs && !query.trim().is_empty() {
-        let _ = crate::documents::commands_sessions_history::flush_deferred_search_indexes_core(
-            host,
-            &mut state.editing_sessions,
-        );
-    }
-    let res = search_documents_core(
-        host,
-        &SearchDocumentsCoreInput {
-            query,
-            limit,
-            offset,
-            allow_empty_query,
-            document_kinds: document_kinds.as_deref(),
-            include_docs,
-            include_containers,
-            sort_key,
-            sort_dir,
-            scope,
-        },
-    )?;
-    let doc_projs = extract_search_document_projections(&res.items);
-    let mut storage = HostStoragePort::new(host);
-    let mut rich_docs = encode_rich_document_summaries(&mut storage, &doc_projs)?.into_iter();
-    let (mut local_ids, mut page) = (Vec::new(), Vec::with_capacity(res.items.len()));
-    for item in res.items {
-        match item {
-            SearchResultItemCore::Document(p) => {
-                local_ids.push(p.local_id);
-                if let Some(mut obj) = rich_docs.next() {
-                    if let Some(m) = obj.as_object_mut() {
-                        m.insert("itemKind".to_owned(), Value::String("document".to_owned()));
-                    }
-                    page.push(obj);
-                }
-            }
-            SearchResultItemCore::Container(c) => page.push(json!({
-                "itemKind": "container", "id": c.id, "parentId": c.parent_id,
-                "organizationId": c.organization_id, "title": c.title,
-                "icon": c.icon, "updatedAt": c.updated_at,
-            })),
-        }
-    }
-    Ok(json!({
-        "localIds": local_ids, "items": page,
-        "totalCount": res.total_count, "unhydratedDocumentCount": res.unhydrated_count,
-    }))
 }

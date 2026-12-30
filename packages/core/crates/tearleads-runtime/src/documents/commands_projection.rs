@@ -6,37 +6,22 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 #[cfg(test)]
-use tearleads_engine::editing::DOCUMENTS_APP_KIND;
+use tearleads_engine::editing::ProjectionContainerNode;
 use tearleads_engine::editing::{
     DocumentBlameReport, DocumentHistoryViewer, compute_document_blame_report,
     count_pending_downloads as count_engine_pending_downloads,
 };
-#[cfg(test)]
-use tearleads_engine::editing::{
-    PendingDownloadObjectKind, PendingDownloadQueueItem, PendingDownloadReason,
-    list_pending_downloads,
-};
-#[cfg(test)]
-use tearleads_engine::editing::{
-    ProjectionContainerNode, RecoveryFolder, discard_recovery_folder, list_recovery_folders,
-};
-#[cfg(test)]
-use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(test)]
-use crate::commands::{opt_str, req_str};
+use crate::commands::opt_str;
 #[cfg(test)]
 use crate::containers::commands_container_mutations::{
     ContainerMetadataEdit, cmd_edit_container_metadata,
 };
-#[cfg(test)]
-use crate::documents::commands_sessions_encode::encode_blame_report;
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::documents::proto_documents_attribution::{
     read_runtime_document_attribution_context, spans_to_attribution_intervals,
 };
-#[cfg(test)]
-use crate::host_bridge::format_epoch_ms_iso;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
@@ -59,64 +44,6 @@ pub(crate) fn encode_projection_container_node(node: &ProjectionContainerNode) -
 }
 
 #[cfg(test)]
-fn encode_recovery_folder(folder: &RecoveryFolder) -> Value {
-    json!({
-        "containerId": folder.container_id,
-        "organizationId": folder.organization_id,
-        "name": folder.name,
-        "icon": folder.icon,
-        "primaryDocumentId": folder.primary_document_id,
-        "pendingUpdateCount": folder.pending_update_count,
-        "hasStructuralIntent": folder.has_structural_intent,
-        "revision": folder.revision,
-    })
-}
-
-#[cfg(test)]
-fn encode_pending_download(item: &PendingDownloadQueueItem) -> Value {
-    match item {
-        PendingDownloadQueueItem::Content {
-            local_id,
-            document_id,
-            object_kind,
-            title,
-            reason,
-            last_error,
-        } => json!({
-            "kind": "content",
-            "localId": local_id,
-            "documentId": document_id,
-            "objectKind": match object_kind {
-                PendingDownloadObjectKind::Document => "document",
-                PendingDownloadObjectKind::Container => "container",
-            },
-            "title": title,
-            "reason": match reason {
-                PendingDownloadReason::Initial => "initial",
-                PendingDownloadReason::Continuation => "continuation",
-            },
-            "lastError": last_error,
-        }),
-        PendingDownloadQueueItem::Attachment {
-            local_id,
-            document_id,
-            title,
-            last_error,
-            slot_id,
-            file_name,
-        } => json!({
-            "kind": "attachment",
-            "localId": local_id,
-            "documentId": document_id,
-            "title": title,
-            "lastError": last_error,
-            "slotId": slot_id,
-            "fileName": file_name,
-        }),
-    }
-}
-
-#[cfg(test)]
 pub(crate) fn cmd_set_container_primary_document<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -129,76 +56,6 @@ pub(crate) fn cmd_set_container_primary_document<H: EngineHostCallbacks>(
         params,
         ContainerMetadataEdit::SetPrimaryDocument(document_id),
     )
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_list_recovery_folders<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let current_org = opt_str(params, "currentOrganizationId")?;
-    let accessible = match params.get("accessibleOrganizationIds") {
-        None | Some(Value::Null) => None,
-        Some(raw) => {
-            let Some(arr) = raw.as_array() else {
-                return Err(crate::cmd_errors::err_msg(
-                    "invalid_params",
-                    "'accessibleOrganizationIds' must be an array of strings",
-                ));
-            };
-            let mut ids = Vec::with_capacity(arr.len());
-            for entry in arr {
-                let Some(s) = entry.as_str().filter(|v| !v.is_empty()) else {
-                    return Err((
-                        "invalid_params",
-                        "every entry in 'accessibleOrganizationIds' must be a non-empty string"
-                            .to_owned(),
-                    ));
-                };
-                ids.push(s.to_owned());
-            }
-            Some(ids)
-        }
-    };
-    let mut storage = HostStoragePort::new(host);
-    let folders = list_recovery_folders(&mut storage, current_org, accessible.as_deref())
-        .map_err(|err| map_editing_error(&err))?;
-    let encoded: Vec<Value> = folders.iter().map(encode_recovery_folder).collect();
-    Ok(json!({ "recoveryFolders": encoded }))
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_discard_recovery_folder<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let container_id = req_str(params, "containerId")?;
-    let organization_id = req_str(params, "organizationId")?;
-    let expected_revision = req_str(params, "expectedRevision")?;
-    let now_iso = format_epoch_ms_iso(host.now_ms());
-    let mut storage = HostStoragePort::new(host);
-    let discarded = discard_recovery_folder(
-        &mut storage,
-        container_id,
-        organization_id,
-        expected_revision,
-        &now_iso,
-    )
-    .map_err(|err| map_editing_error(&err))?;
-    Ok(json!({
-        "containerId": container_id,
-        "discarded": discarded,
-    }))
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_list_pending_downloads<H: EngineHostCallbacks>(
-    host: &H,
-) -> Result<Value, (&'static str, String)> {
-    let mut storage = HostStoragePort::new(host);
-    let items = list_pending_downloads(&mut storage).map_err(|err| map_editing_error(&err))?;
-    let encoded: Vec<Value> = items.iter().map(encode_pending_download).collect();
-    Ok(json!({ "items": encoded }))
 }
 
 pub(crate) fn inspect_document_blame_core<H: EngineHostCallbacks>(
@@ -231,60 +88,6 @@ pub(crate) fn inspect_document_blame_core<H: EngineHostCallbacks>(
         compute_document_blame_report(doc, &segments, &attr.baseline_peers, max_characters)
             .map_err(|err| map_editing_error(&err))?;
     Ok((stop_count, target_index, report))
-}
-
-#[cfg(test)]
-pub(crate) fn parse_opt_stop_index(
-    params: &Value,
-) -> Result<Option<isize>, (&'static str, String)> {
-    match params.get("stopIndex") {
-        None | Some(Value::Null) => Ok(None),
-        Some(raw) => {
-            let n = raw.as_i64().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "optional 'stopIndex' must be an integer >= -1".to_owned(),
-                )
-            })?;
-            isize::try_from(n).map(Some).map_err(|_| {
-                (
-                    "invalid_params",
-                    "optional 'stopIndex' out of range".to_owned(),
-                )
-            })
-        }
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_inspect_document_blame<H: EngineHostCallbacks>(
-    host: &H,
-    state: &WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let app_kind = opt_str(params, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND);
-    let max_characters = match params.get("maxCharacters") {
-        None | Some(Value::Null) => None,
-        Some(raw) => {
-            let n = raw.as_u64().filter(|&v| v >= 1).ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "optional 'maxCharacters' must be a positive integer".to_owned(),
-                )
-            })?;
-            Some(usize::try_from(n).unwrap_or(usize::MAX))
-        }
-    };
-    let stop_index = parse_opt_stop_index(params)?;
-    let (stop_count, target_index, report) =
-        inspect_document_blame_core(host, state, local_id, app_kind, max_characters, stop_index)?;
-    Ok(json!({
-        "localId": local_id,
-        "stopCount": stop_count,
-        "stopIndex": target_index,
-        "blame": encode_blame_report(&report),
-    }))
 }
 
 /// Fast count of dormant recovery folders not currently materialized in `containers`.
@@ -331,29 +134,4 @@ pub(crate) fn count_pending_downloads<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     count_engine_pending_downloads(&mut storage, organization_id)
         .map_err(|err| map_editing_error(&err))
-}
-
-#[cfg(test)]
-pub(crate) fn dirty_slices_for_projection_command(method: &str, result: &Value) -> Vec<SliceId> {
-    match method {
-        "setContainerPrimaryDocument" => vec![
-            SliceId::Explorer,
-            SliceId::Favorites,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ],
-        "discardRecoveryFolder"
-            if result.get("discarded").and_then(Value::as_bool) == Some(true) =>
-        {
-            vec![
-                SliceId::Explorer,
-                SliceId::DocumentSession,
-                SliceId::Favorites,
-                SliceId::OrgManager,
-                SliceId::SyncQueues,
-                SliceId::SystemMonitor,
-            ]
-        }
-        _ => Vec::new(),
-    }
 }
