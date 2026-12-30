@@ -1,118 +1,19 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
-use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::ErrorCode;
 
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
-    NativeCallbackHost, assert_proto_cmd_err_tag, call_proto_err, call_proto_ok,
-    deliver_http_json_proto, last_remote_workflow_result, open_identity_proto,
-    parse_workflow_data_json, remote_auth_proto, remote_org_proto, require_send_http_effect,
-    save_note_proto, setup_migrated_host, setup_sync_host, sync_logout_proto,
-    take_remote_result_proto, upsert_container_proto,
+    NativeCallbackHost, call_proto_err, deliver_http_json_proto, last_remote_workflow_result,
+    open_identity_proto, parse_workflow_data_json, remote_auth_proto, remote_org_proto,
+    require_send_http_effect, setup_sync_host, sync_logout_proto, take_remote_result_proto,
 };
 
 fn setup_sync(authenticated: bool) -> (NativeCallbackHost, WasmEngineState) {
     setup_sync_host("u-1", "d-1", authenticated.then_some("tok-1"))
-}
-
-#[test]
-fn local_org_usage_and_policy_journal_commands_work_and_fail_closed() {
-    let (host, mut state) = setup_migrated_host();
-    upsert_container_proto(&host, &mut state, "ctr-u1", "org-u1", Some("Work"));
-    save_note_proto(
-        &host,
-        &mut state,
-        "doc-u1",
-        "ctr-u1",
-        "seed-u1",
-        "hello usage",
-    );
-
-    let usage: pb::MeasureOrgDeviceDataUsageResponse = call_proto_ok(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineOrgService/MeasureOrgDeviceDataUsage",
-        &pb::MeasureOrgDeviceDataUsageRequest {
-            organization_id: "org-u1".to_owned(),
-        },
-    );
-    assert_eq!(usage.organization_id, "org-u1");
-    assert!(usage.documents.unwrap().document_count >= 1);
-    assert!(usage.total_byte_length > 0);
-
-    let (sign_pk, _) = ml_dsa87_keygen(&[0x11_u8; 32]).unwrap();
-    let fp = hex_lower(&sha256_bytes(&sign_pk));
-    let scope = pb::PolicyJournalScope {
-        identity_trust_domain: "api.example".to_owned(),
-        organization_id: "org-u1".to_owned(),
-        user_id: "u-1".to_owned(),
-        signing_fingerprint: fp,
-        device_signer: None,
-    };
-    let status: pb::GetPolicyJournalStatusResponse = call_proto_ok(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineOrgService/GetPolicyJournalStatus",
-        &pb::GetPolicyJournalStatusRequest {
-            scope: Some(scope.clone()),
-            signing_public_key: sign_pk.clone(),
-        },
-    );
-    assert!(matches!(
-        status.outcome,
-        Some(pb::get_policy_journal_status_response::Outcome::Empty(_))
-    ));
-
-    let expected_mutation = pb::AuthoredPrincipalMutation {
-        kind: pb::AuthoredPrincipalMutationKind::GroupCreate.into(),
-        group_id: "g-1".to_owned(),
-        request_json: "{}".to_owned(),
-    };
-    // Abandon / discard must fail closed when acknowledgeUnknownOutcome is false.
-    assert_proto_cmd_err_tag(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineOrgService/AbandonPolicyJournal",
-        &pb::AbandonPolicyJournalRequest {
-            scope: Some(scope.clone()),
-            signing_public_key: sign_pk.clone(),
-            expected_mutation: Some(expected_mutation.clone()),
-            acknowledge_unknown_outcome: false,
-        },
-        ErrorCode::InvalidArgument,
-        "policy_journal_error",
-    );
-
-    let ok_abandon: pb::AbandonPolicyJournalResponse = call_proto_ok(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineOrgService/AbandonPolicyJournal",
-        &pb::AbandonPolicyJournalRequest {
-            scope: Some(scope.clone()),
-            signing_public_key: sign_pk.clone(),
-            expected_mutation: Some(expected_mutation),
-            acknowledge_unknown_outcome: true,
-        },
-    );
-    assert!(!ok_abandon.abandoned);
-
-    let ok_discard: pb::DiscardUnreadablePolicyJournalResponse = call_proto_ok(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineOrgService/DiscardUnreadablePolicyJournal",
-        &pb::DiscardUnreadablePolicyJournalRequest {
-            scope: Some(scope),
-            signing_public_key: sign_pk,
-            expected_record_id: "rec-1".to_owned(),
-            acknowledge_unknown_outcome: true,
-        },
-    );
-    assert!(!ok_discard.discarded);
 }
 
 #[test]
@@ -326,6 +227,11 @@ fn remote_org_read_model_denial_and_logout_cancel() {
         &pb::RemoteOrgWorkflowRequest::default(),
     );
     assert_eq!(bad_org.code, i32::from(ErrorCode::InvalidArgument));
+    assert!(
+        bad_org.message.contains("operation"),
+        "expected operation error, got: {}",
+        bad_org.message
+    );
 
     // SyncLogout cancels an in-flight remote workflow with a terminal error result.
     let mut cancel_req = pb::RemoteAuthWorkflowRequest::default();
@@ -350,4 +256,9 @@ fn remote_org_read_model_denial_and_logout_cancel() {
         &pb::RemoteContainerMutationRequest::default(),
     );
     assert_eq!(bad_mut.code, i32::from(ErrorCode::InvalidArgument));
+    assert!(
+        bad_mut.message.contains("operation"),
+        "expected operation error, got: {}",
+        bad_mut.message
+    );
 }

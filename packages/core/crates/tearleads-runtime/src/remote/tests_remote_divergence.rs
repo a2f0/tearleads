@@ -17,9 +17,9 @@ use tearleads_proto::v1::ErrorCode;
 use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
-    NativeCallbackHost, call_proto_err, call_proto_ok, deliver_http_json_proto,
-    find_send_http_effect, last_remote_workflow_result, remote_org_proto, require_send_http_effect,
-    setup_sync_host, sync_status_proto,
+    NativeCallbackHost, assert_proto_err_tag, call_proto_err, call_proto_ok,
+    deliver_http_json_proto, find_send_http_effect, last_remote_workflow_result, remote_org_proto,
+    require_send_http_effect, setup_sync_host, sync_status_proto,
 };
 
 struct AlwaysFailHttp;
@@ -250,7 +250,12 @@ fn secret_returning_workflows_reject_missing_claim_token_before_http() {
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
         &tf_req,
     );
-    assert_eq!(tf_err.code, i32::from(ErrorCode::InvalidArgument));
+    assert_proto_err_tag(&tf_err, ErrorCode::InvalidArgument, "invalid_params");
+    assert!(
+        tf_err.message.contains("claimToken"),
+        "expected claimToken error, got: {}",
+        tf_err.message
+    );
 
     #[cfg(feature = "billing")]
     {
@@ -266,7 +271,12 @@ fn secret_returning_workflows_reject_missing_claim_token_before_http() {
             "tearleads.engine.billing.v1.EngineBillingService/RemoteBillingWorkflow",
             &bill_req,
         );
-        assert_eq!(bill_err.code, i32::from(ErrorCode::InvalidArgument));
+        assert_proto_err_tag(&bill_err, ErrorCode::InvalidArgument, "invalid_params");
+        assert!(
+            bill_err.message.contains("claimToken"),
+            "expected claimToken error, got: {}",
+            bill_err.message
+        );
     }
 
     // No HTTP request was scheduled in the sync runtime!

@@ -327,15 +327,24 @@ fn admitted_lane_settles_and_retries_after_storage_error() -> Result<(), Box<dyn
     );
     assert_eq!(bad_crawl.code, i32::from(ErrorCode::InvalidArgument));
 
-    // Malformed HTTP response body still releases the pending HTTP slot instead of wedging sync.
+    // Malformed HTTP response body and invalid HTTP status both release the pending slot
+    // instead of wedging sync (covering both Ok(resp) parse failure and Err(msg) decode failure).
     let _ = sync_request_crawl_proto(&host, &mut state, None, Some("c1"));
     let doc_step = sync_step_proto(&host, &mut state);
     let doc_req = doc_step
         .pending_http_request_id
         .ok_or("expected doc HTTP")?;
-    let bad_decode =
+    let bad_body =
         deliver_http_raw_proto(&host, &mut state, doc_req, 200, b"%%%invalid%%%".to_vec());
-    assert!(bad_decode.pending_http_request_id.is_none());
+    assert!(bad_body.pending_http_request_id.is_none());
+
+    let _ = sync_request_crawl_proto(&host, &mut state, None, Some("c2"));
+    let decode_step = sync_step_proto(&host, &mut state);
+    let decode_req = decode_step
+        .pending_http_request_id
+        .ok_or("expected second doc HTTP")?;
+    let bad_status = deliver_http_raw_proto(&host, &mut state, decode_req, 600, Vec::new());
+    assert!(bad_status.pending_http_request_id.is_none());
     Ok(())
 }
 
