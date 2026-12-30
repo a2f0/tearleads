@@ -156,7 +156,12 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
   const storage = await run.step("plan-destroy-storage", () =>
     savedPlan(run, identity, "storage", "delete"),
   );
-  await run.step("api-readiness", () => buildCheck("api"));
+  await run.step("api-readiness", async () => {
+    await buildCheck("api");
+    for (const sibling of siblingTiers) {
+      await buildCheck("worker-secrets", sibling);
+    }
+  });
   return { identity, before, postgres, storage, hygiene };
 }
 

@@ -1,7 +1,6 @@
 //! End-to-end Rust tests for stateful `EngineContainerService` CRUD, folder
 //! search, primary document, device-first mutations, and recovery folders.
 
-use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_proto::engine::v1::{
     BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse,
@@ -13,15 +12,15 @@ use tearleads_proto::engine::v1::{
     GetSliceSnapshotRequest, GetSliceSnapshotResponse, ListContainersRequest,
     ListContainersResponse, ListRecoveryFoldersRequest, ListRecoveryFoldersResponse,
     MoveContainerRequest, MoveContainerResponse, OrganizationIdFilter, RenameContainerRequest,
-    RenameContainerResponse, SetContainerIconRequest, SetContainerIconResponse,
-    SetContainerPrimaryDocumentRequest, SetContainerPrimaryDocumentResponse,
-    UpsertContainerRequest, UpsertContainerResponse, get_slice_snapshot_request,
-    get_slice_snapshot_response,
+    RenameContainerResponse, SaveDocumentResponse, SetContainerIconRequest,
+    SetContainerIconResponse, SetContainerPrimaryDocumentRequest,
+    SetContainerPrimaryDocumentResponse, UpsertContainerRequest, UpsertContainerResponse,
+    get_slice_snapshot_request, get_slice_snapshot_response,
 };
 use tearleads_proto::v1::ErrorCode;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
+use crate::test_host::save_doc_proto_req;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 #[path = "tests_proto_local_copies.rs"]
@@ -33,20 +32,6 @@ pub(crate) type TestRes<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 pub(crate) fn ctr_rpc(op: &str) -> String {
     format!("tearleads.engine.v1.EngineContainerService/{op}")
-}
-
-pub(crate) fn run_json_cmd(
-    h: &mut ProtoHarness,
-    method: &str,
-    params: &Value,
-) -> Result<Value, String> {
-    let req = json!({ "method": method, "params": params }).to_string();
-    let resp_bytes = dispatch_engine_command_with_state(&h.host, &mut h.state, req.as_bytes());
-    let resp: Value = serde_json::from_slice(&resp_bytes).map_err(|e| e.to_string())?;
-    if resp.get("ok").and_then(Value::as_bool) != Some(true) {
-        return Err(format!("{method} failed: {resp}"));
-    }
-    Ok(resp)
 }
 
 pub(crate) fn boot_root(
@@ -204,14 +189,18 @@ fn proto_containers_rename_icon_and_primary_document() -> TestRes {
         Some("lucide:star")
     );
 
-    run_json_cmd(
-        &mut h,
-        "saveDocument",
-        &json!({
-            "localId": "doc-readme", "documentId": "srv-readme",
-            "containerId": "ctr-proj", "organizationId": "org-m1",
-            "runtimePeerSeed": "seed-ctr", "text": "Overview\n\nBody.",
-        }),
+    let mut save_req = save_doc_proto_req(
+        "doc-readme",
+        "seed-ctr",
+        Some("ctr-proj"),
+        Some("org-m1"),
+        None,
+        Some("Overview\n\nBody."),
+    );
+    save_req.document_id = Some("srv-readme".to_owned());
+    let _: SaveDocumentResponse = h.call(
+        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
+        &save_req,
     )?;
     let primary: SetContainerPrimaryDocumentResponse = h.call(
         &ctr_rpc("SetContainerPrimaryDocument"),

@@ -26,7 +26,7 @@ use crate::sync::sync_runtime::shared_org_rotation_retry::SharedKeyRotationTimin
 
 /// Blob encryption key + namespace installed once per WASM instance.
 #[derive(Clone)]
-pub struct InstalledBlobEncryption {
+pub(crate) struct InstalledBlobEncryption {
     key: Zeroizing<[u8; 32]>,
     namespace: String,
 }

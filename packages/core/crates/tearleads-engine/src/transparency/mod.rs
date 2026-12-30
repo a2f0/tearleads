@@ -10,15 +10,19 @@ mod enforce;
 mod incidents;
 mod types;
 
-pub use enforce::{
-    CapturedPinRows, capture_all_manifest_transparency_pins, capture_expected_transparency_pins,
-    capture_expected_transparency_pins_with_rows, capture_transparency_pins_from_snapshot,
-    enforce_transparency_proof_and_commit, enforce_transparency_proof_with_commit,
+#[cfg(test)]
+pub(crate) use enforce::{
+    capture_all_manifest_transparency_pins, enforce_transparency_proof_and_commit,
 };
-pub use types::{
+pub(crate) use enforce::{
+    capture_expected_transparency_pins, capture_expected_transparency_pins_with_rows,
+    capture_transparency_pins_from_snapshot, enforce_transparency_proof_with_commit,
+};
+#[cfg(test)]
+pub(crate) use types::TransparencyIncidentReport;
+pub(crate) use types::{
     CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
-    TransparencyEnforcementOutcome, TransparencyIncidentReport, TransparencyLogScope,
-    VerifiedTransparencyEnforcement,
+    TransparencyEnforcementOutcome, TransparencyLogScope, VerifiedTransparencyEnforcement,
 };
 
 #[cfg(test)]

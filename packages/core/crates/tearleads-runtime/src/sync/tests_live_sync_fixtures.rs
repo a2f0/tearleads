@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, save_current_principal_policy_bundle,
@@ -26,6 +28,10 @@ use tearleads_engine::sync::mutations::{
 use tearleads_engine::sync::projections_wire::{
     DecodedDocumentProjectionItem, HeldProjectionCitations,
     decode_document_writer_projections_batch, to_served_access_manifest_bundle,
+};
+use tearleads_proto::engine::v1::{
+    SyncAuthorCredentials, SyncCallerUnwrapKeys, SyncInstallCredentialsRequest,
+    SyncUserEncryptionTarget,
 };
 use zeroize::Zeroizing;
 
@@ -112,6 +118,40 @@ impl LiveActor {
             }],
             "runtimePeerSeed": runtime_peer_seed,
         })
+    }
+
+    pub(crate) fn credentials_proto(
+        &self,
+        runtime_peer_seed: &str,
+    ) -> SyncInstallCredentialsRequest {
+        let mut user_sks = HashMap::new();
+        let _ = user_sks.insert(self.target.key_fingerprint.clone(), self.kem_sk.to_vec());
+        let mut req = SyncInstallCredentialsRequest::default();
+        req.author = Some(SyncAuthorCredentials {
+            organization_id: self.author.organization_id.clone(),
+            signer_user_id: self.author.signer_user_id.clone(),
+            signer_device_id: Some(self.author.signer_device_id.clone()),
+            use_enrolled_device_signer: false,
+            signer_public_key: Some(self.author.signer_public_key.clone()),
+            signer_secret_key: Some(self.author.signer_secret_key.to_vec()),
+            use_open_root_identity: false,
+            root_signing_key_fingerprint: None,
+        });
+        req.caller_keys = Some(SyncCallerUnwrapKeys {
+            user_secret_keys_by_fingerprint: user_sks,
+            group_secret_keys_by_epoch_id: HashMap::new(),
+            use_open_root_identity: false,
+            root_signing_key_fingerprint: None,
+        });
+        req.user_targets = vec![SyncUserEncryptionTarget {
+            user_id: self.target.user_id.clone(),
+            user_device_state_hash: self.target.user_device_state_hash.clone(),
+            user_key_epoch: self.target.user_key_epoch,
+            public_key: self.target.public_key.clone(),
+            key_fingerprint: self.target.key_fingerprint.clone(),
+        }];
+        req.runtime_peer_seed = runtime_peer_seed.to_owned();
+        req
     }
 }
 

@@ -2,12 +2,15 @@
 //! directory payload hash verification, and member/group diff computation.
 
 use serde_json::Value;
+#[cfg(test)]
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::principal::principal_state_payload_ciphertext_hash;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
+#[cfg(test)]
 use super::http::AdminHttpClient;
+#[cfg(test)]
 use super::policy_history_proof::load_verified_principal_history_entry;
 use super::policy_history_walk::parse_head_from_state;
 use super::policy_types::{
@@ -15,11 +18,13 @@ use super::policy_types::{
     parse_organization_authority_descriptor,
 };
 use super::wire::{opt_u64, push_query_param, req_array, req_non_empty_str, req_obj, req_u64};
-use crate::sync::{SyncError, hex_lower, is_sha256_hex, validate_path_segment};
+use crate::sync::{SyncError, hex_lower};
+#[cfg(test)]
+use crate::sync::{is_sha256_hex, validate_path_segment};
 
 /// One pinned public policy history source returned inside `evidence`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PolicyHistorySource {
+pub(crate) struct PolicyHistorySource {
     /// Target principal head pinned by the server grant.
     pub head: PrincipalHeadRef,
     /// Opaque `GET /principals/history?grant=...` capability token.
@@ -33,7 +38,7 @@ pub struct PolicyHistorySource {
 /// matches the signed `payloadCiphertextHash` in the Merkle-verified history entry
 /// for `reference`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OrganizationDirectoryPayloadEvidence {
+pub(crate) struct OrganizationDirectoryPayloadEvidence {
     /// Organization policy head reference claimed by the server.
     pub reference: PrincipalHeadRef,
     /// Raw ciphertext string supplied by the server.
@@ -48,7 +53,7 @@ pub struct OrganizationDirectoryPayloadEvidence {
 /// Organization directory payload cryptographically bound to a Merkle-verified,
 /// ML-DSA-87-signed organization policy history entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedOrganizationDirectoryPayload {
+pub(crate) struct VerifiedOrganizationDirectoryPayload {
     /// Verified organization policy head reference.
     pub reference: PrincipalHeadRef,
     /// Raw ciphertext verified against the signed state's `payloadCiphertextHash`.
@@ -64,7 +69,7 @@ pub struct VerifiedOrganizationDirectoryPayload {
 /// The page's `organization_payloads` are unverified server-supplied evidence
 /// until bound via [`verify_organization_directory_payload`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OrganizationPolicyHistoryPage {
+pub(crate) struct OrganizationPolicyHistoryPage {
     /// Owning organization identifier.
     pub organization_id: String,
     /// Pinned head `stateHash`.
@@ -83,7 +88,7 @@ pub struct OrganizationPolicyHistoryPage {
 
 /// Diff between two principal projection member sets.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PrincipalMemberDiff {
+pub(crate) struct PrincipalMemberDiff {
     /// Members added compared to `previous`.
     pub added: Vec<PrincipalProjectionEntry>,
     /// Members removed compared to `previous`.
@@ -94,7 +99,7 @@ pub struct PrincipalMemberDiff {
 
 /// Diff between two organization directory `groupHeads` sets.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OrganizationGroupHeadDiff {
+pub(crate) struct OrganizationGroupHeadDiff {
     /// Groups added in `next`.
     pub added: Vec<PrincipalHeadRef>,
     /// Groups removed from `previous`.
@@ -115,7 +120,8 @@ pub struct OrganizationGroupHeadDiff {
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid query/path params, HTTP error, or wire-shape failure.
-pub fn fetch_organization_policy_history_page<H, K>(
+#[cfg(test)]
+pub(crate) fn fetch_organization_policy_history_page<H, K>(
     client: &mut AdminHttpClient<'_, H, K>,
     organization_id: &str,
     state_hash: &str,
@@ -173,7 +179,8 @@ pub(super) fn organization_policy_history_path(
 /// Returns [`SyncError::Keying`] (`HashMismatch`) if the payload ciphertext or
 /// descriptor does not match the signed history entry, or [`SyncError`] if
 /// Merkle proof verification or storage lookup fails.
-pub fn verify_organization_directory_payload<S: StoragePort + ?Sized>(
+#[cfg(test)]
+pub(crate) fn verify_organization_directory_payload<S: StoragePort + ?Sized>(
     storage: &mut S,
     payload: &OrganizationDirectoryPayloadEvidence,
     expected_root_hash: Option<&str>,
@@ -237,7 +244,7 @@ pub(super) fn bind_organization_directory_payload(
 
 /// Computes added, removed, and role-changed members between two principal projections.
 #[must_use]
-pub fn diff_principal_projection_members(
+pub(crate) fn diff_principal_projection_members(
     previous: &[PrincipalProjectionEntry],
     next: &[PrincipalProjectionEntry],
 ) -> PrincipalMemberDiff {
@@ -265,7 +272,7 @@ pub fn diff_principal_projection_members(
 /// Computes added, removed, and updated group heads between two organization
 /// directory authority descriptors.
 #[must_use]
-pub fn diff_organization_group_heads(
+pub(crate) fn diff_organization_group_heads(
     previous: &[PrincipalHeadRef],
     next: &[PrincipalHeadRef],
 ) -> OrganizationGroupHeadDiff {

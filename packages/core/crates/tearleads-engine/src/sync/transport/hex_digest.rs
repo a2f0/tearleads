@@ -34,7 +34,7 @@ pub fn is_sha256_hex(value: &str) -> bool {
 /// # Errors
 /// Returns [`SyncError::Crypto`] when `hex` is not 64 lowercase hex characters.
 #[inline(never)]
-pub fn decode_sha256_hex(hex: &str) -> Result<[u8; 32], SyncError> {
+pub(crate) fn decode_sha256_hex(hex: &str) -> Result<[u8; 32], SyncError> {
     if !is_sha256_hex(hex) {
         return Err(SyncError::crypto(
             "expected 64-character lowercase hex digest",

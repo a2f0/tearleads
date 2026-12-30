@@ -2,7 +2,7 @@ pub(in crate::sync) mod cancelled_moves;
 #[cfg(test)]
 pub(in crate::sync) mod circular_moves_tests;
 /// Cited container-path reconstruction from signed `dependencyManifestHashes`.
-pub mod cited_paths;
+pub(crate) mod cited_paths;
 pub(in crate::sync) mod cited_paths_floors;
 #[cfg(test)]
 pub(in crate::sync) mod cited_paths_rollback_tests;
@@ -18,7 +18,7 @@ pub(in crate::sync) mod containers_membership;
 pub(in crate::sync) mod containers_root_crawl;
 pub(in crate::sync) mod containers_types;
 /// Wire types and batched HTTP queries for container/document discovery lanes.
-pub mod containers_wire;
+pub(crate) mod containers_wire;
 #[cfg(test)]
 pub(in crate::sync) mod deleted_folder_names_tests;
 #[cfg(test)]

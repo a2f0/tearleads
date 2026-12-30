@@ -37,13 +37,13 @@ import {
 } from "../session/engineShellSession";
 import { sessionLifetime } from "../session/sessionLifetime";
 import { acknowledgedSessionRoot } from "../session/sessionRootAuthority";
-import { createTwoFactor } from "../twoFactor";
 import { ApiVersion } from "./apiVersion";
 import { Database } from "./database";
 import { detectSealableDescriptor } from "./deviceDescriptorDetection";
 import {
   createRetiredDevicesFacade,
   createRetiredOrganizationsFacade,
+  createRetiredTwoFactorFacade,
   createShellContainerContents,
   createShellDocuments,
   createShellInternalRuntimeBuilders,
@@ -380,10 +380,7 @@ function createShellFacades(core: ReturnType<typeof createShellCoreServices>) {
       },
     }),
     runtime,
-    twoFactor: createTwoFactor(core.apiClient, core.session, {
-      identity: core.identity,
-      onSessionVerified: () => {},
-    }),
+    twoFactor: createRetiredTwoFactorFacade(),
     userIdentities: createShellUserIdentities({
       identity: core.identity,
       identityTrustDomain: core.identityTrustDomain,

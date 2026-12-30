@@ -71,18 +71,32 @@ for (const order of ["inside-then-deeper", "deeper-then-inside"] as const) {
     expect(noteRow?.title).toBe("written without Bob");
     const status = await carolDev.engine.dispatch({ method: "syncStatus" });
     if (status.kind !== "syncStatus") throw new Error("no sync status");
-    // Only the name of Deeper may still wait for its retry, see below.
+    // A folder re-shared before Carol's next listing never looked gone, so its
+    // name read waits out any 403 backoff from the revoke gap (see #4384). In
+    // `deeper-then-inside`, Carol syncs while Inside is revoked so restoring
+    // Inside clears `meta:inside` immediately; in `inside-then-deeper`, Inside
+    // may be re-shared before a listing runs.
+    const mayWaitMeta = (lane: string, message: string) =>
+      message.startsWith("HTTP 403") &&
+      (lane.startsWith(`meta:${deeper.id}:`) ||
+        (order === "inside-then-deeper" &&
+          lane.startsWith(`meta:${inside.id}:`)));
     const failed = Object.entries(status.status.lastLaneErrors ?? {}).filter(
-      ([lane]) => !lane.startsWith(`meta:${deeper.id}:`),
+      ([lane, message]) => !mayWaitMeta(lane, message),
     );
     expect(failed).toEqual([]);
 
     await expectAccess(world, note);
     await expectAccess(world, lowest);
-    expect(await readFolderName(carolDev, inside.id)).toBe("Inside");
-    // If Carol's device never saw Deeper go, because it was shared again before
-    // the next listing, it has nothing to restore. A read of the name that was
-    // refused meanwhile then waits for its backoff.
+    if (order === "deeper-then-inside") {
+      expect(await readFolderName(carolDev, inside.id)).toBe("Inside");
+    } else {
+      await until(
+        async () => (await readFolderName(carolDev, inside.id)) === "Inside",
+        "the name of Inside",
+        75_000,
+      );
+    }
     await until(
       async () => (await readFolderName(carolDev, deeper.id)) === "Deeper",
       "the name of Deeper",

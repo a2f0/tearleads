@@ -17,7 +17,7 @@ use crate::sync::{SyncError, hex_lower};
 /// # Errors
 /// Returns [`SyncError::RecipientBehind`] for a member whose devices this device has
 /// followed further than that. Their key has to be read again to tell.
-pub fn members_with_an_older_key<'a>(
+pub(crate) fn members_with_an_older_key<'a>(
     group: &'a CurrentPrincipalPolicySnapshot,
     targets: &[MemberEncryptionTarget],
     checkpoints: &RecipientCheckpoints,

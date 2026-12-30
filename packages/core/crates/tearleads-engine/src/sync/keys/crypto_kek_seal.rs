@@ -51,7 +51,7 @@ impl fmt::Debug for ContainerKekKeyringEntryInput {
 /// Wire representation of a container KEK predecessor bridge
 /// (`ContainerKekPredecessorBridge` in `containerKekPredecessor.ts`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContainerKekPredecessorBridgeWire {
+pub(crate) struct ContainerKekPredecessorBridgeWire {
     /// Always `1`.
     pub version: u32,
     /// Always [`CONTAINER_KEK_PREDECESSOR_WRAP_SUITE`].
@@ -71,7 +71,7 @@ pub struct ContainerKekPredecessorBridgeWire {
 impl ContainerKekPredecessorBridgeWire {
     /// Serializes this predecessor bridge into canonical wire JSON.
     #[must_use]
-    pub fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         crate::json_obj! {
             "version": self.version,
             "wrappingSuite": &self.wrapping_suite,
@@ -91,7 +91,7 @@ impl ContainerKekPredecessorBridgeWire {
 /// # Errors
 /// Returns [`SyncError::Keying`] (`HashMismatch` or `MissingDependency`) on
 /// invalid material commitments or missing signed lineage epochs.
-pub fn verify_container_kek_keyring_entries_for_seal(
+pub(crate) fn verify_container_kek_keyring_entries_for_seal(
     container_id: &str,
     entries: &[ContainerKekKeyringEntryInput],
     signed_epoch_ids: &StringSet,
@@ -134,7 +134,7 @@ pub fn verify_container_kek_keyring_entries_for_seal(
 ///
 /// # Errors
 /// Returns [`SyncError::Keying`] (`ObjectMismatch`) or [`SyncError::ContainerKeyringOverrideStale`].
-pub fn assert_override_matches_signed_lineage(
+pub(crate) fn assert_override_matches_signed_lineage(
     entries: &[ContainerKekKeyringEntryInput],
     signed_epoch_ids: &StringSet,
 ) -> Result<(), SyncError> {
@@ -166,7 +166,7 @@ pub fn assert_override_matches_signed_lineage(
 /// # Errors
 /// Returns [`SyncError`] on invalid epoch/entries, key reuse, AEAD failure, or
 /// round-trip mismatch.
-pub fn seal_container_kek_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(crate) fn seal_container_kek_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     container_id: &str,
@@ -313,7 +313,7 @@ fn verify_sealed_kek_keyring_roundtrip<C: BulkCryptoPort + ?Sized>(
 }
 
 /// Inputs for [`seal_container_kek_predecessor_bridge`].
-pub struct SealContainerKekBridgeInput<'a> {
+pub(crate) struct SealContainerKekBridgeInput<'a> {
     /// Container identifier.
     pub container_id: &'a str,
     /// Predecessor epoch (`>= 1`, must equal `successor_key_epoch - 1`).
@@ -351,7 +351,10 @@ impl fmt::Debug for SealContainerKekBridgeInput<'_> {
 /// # Errors
 /// Returns [`SyncError`] on invalid inputs, key reuse, commitment mismatch, or
 /// AEAD failure.
-pub fn seal_container_kek_predecessor_bridge<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(crate) fn seal_container_kek_predecessor_bridge<
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+>(
     crypto: &C,
     rng: &mut R,
     input: &SealContainerKekBridgeInput<'_>,

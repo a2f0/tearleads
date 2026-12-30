@@ -23,15 +23,15 @@ mod commands_params;
 mod commands_slices;
 mod db_characteristics;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
-pub mod host_bridge;
+mod host_bridge;
 mod host_dispatch;
 /// Stateful binary Protobuf RPC dispatcher (`tearleads.engine.*`).
-pub mod proto_dispatch;
+mod proto_dispatch;
 mod proto_slices;
 mod proto_system;
 mod read_transaction;
 /// Per-instance session state (installed blob key + persistent sync runtime).
-pub mod session_state;
+mod session_state;
 mod slice_dirty;
 #[cfg(test)]
 mod test_host;
@@ -52,8 +52,6 @@ mod tests_storage_full;
 #[cfg(test)]
 mod tests_workflows;
 
-#[cfg(test)]
-pub use commands::{dispatch_engine_command, dispatch_engine_command_with_state};
 pub use host_bridge::EngineHostCallbacks;
 pub use proto_dispatch::{
     ENGINE_METHOD_PREFIX, dispatch_engine_proto_owned_with_state, dispatch_engine_proto_with_state,

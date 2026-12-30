@@ -6,8 +6,9 @@ TIER="${1:-}"
 MODE="${2:-}"
 case "$TIER:$MODE" in
   prod:credentials | staging:credentials | prod:transparency-config | staging:transparency-config | \
-    prod:api | staging:api | prod:web | staging:web | prod:website | staging:website) ;;
-  *) echo 'Usage: softResetPreflight.sh <prod|staging> <credentials|transparency-config|api|web|website>' >&2; exit 1 ;;
+    prod:worker-secrets | staging:worker-secrets | prod:api | staging:api | \
+    prod:web | staging:web | prod:website | staging:website) ;;
+  *) echo 'Usage: softResetPreflight.sh <prod|staging> <credentials|transparency-config|worker-secrets|api|web|website>' >&2; exit 1 ;;
 esac
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
 REPO_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
@@ -93,7 +94,7 @@ case "$MODE" in
       BUN_PUBLIC_APP_VARIANT="$variant" bun run --cwd "$REPO_ROOT/packages/app-web" build
     done
     ;;
-  api)
+  worker-secrets | api)
     umask 077
     CONFIG="$(mktemp "$REPO_ROOT/packages/api/wrangler.deploy.XXXXXX")"
     mv "$CONFIG" "$CONFIG.jsonc"
@@ -102,22 +103,30 @@ case "$MODE" in
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP
-    HYPERDRIVE_ID="$("$REPO_ROOT/terraform/scripts/run-postgres-stack.sh" "$TIER" output -raw hyperdrive_id)"
-    [[ "$HYPERDRIVE_ID" =~ ^[a-f0-9]{32}$ ]] || { echo 'Invalid Hyperdrive ID.' >&2; exit 1; }
+    if [[ "$MODE" == api ]]; then
+      HYPERDRIVE_ID="$("$REPO_ROOT/terraform/scripts/run-postgres-stack.sh" "$TIER" output -raw hyperdrive_id)"
+      [[ "$HYPERDRIVE_ID" =~ ^[a-f0-9]{32}$ ]] || { echo 'Invalid Hyperdrive ID.' >&2; exit 1; }
+    else
+      # Placeholder Hyperdrive ID: `wrangler secret list` validates config schema
+      # without touching Terraform state for sibling-tier secret guards.
+      HYPERDRIVE_ID="00000000000000000000000000000000"
+    fi
     sed "s/HYPERDRIVE_ID_$TIER/$HYPERDRIVE_ID/g" "$REPO_ROOT/packages/api/wrangler.jsonc" >"$CONFIG"
     # shellcheck source=packages/api/scripts/workerSecretGuards.sh
     source "$REPO_ROOT/packages/api/scripts/workerSecretGuards.sh"
     WORKER_ENV_FILE="$REPO_ROOT/.secrets/$TIER/worker.env"
     guard_two_factor_worker_secret "$REPO_ROOT/packages/api" "$TIER" "$CONFIG" "$WORKER_ENV_FILE"
     guard_transparency_worker_secrets "$REPO_ROOT/packages/api" "$TIER" "$CONFIG" "$WORKER_ENV_FILE"
-    cd "$REPO_ROOT/packages/api"
-    DEFINES=()
-    DEFINES_TEXT="$(bun scripts/workerDefines.ts)"
-    while IFS= read -r define; do
-      [[ -n "$define" ]] && DEFINES+=(--define "$define")
-    done <<<"$DEFINES_TEXT"
-    # Do not call build_api_worker here: that helper also uploads Sentry maps.
-    bunx --no-install wrangler deploy --dry-run --outdir "$TMPDIR/api-readiness" \
-      --env "$TIER" --config "$CONFIG" ${DEFINES[@]+"${DEFINES[@]}"}
+    if [[ "$MODE" == api ]]; then
+      cd "$REPO_ROOT/packages/api"
+      DEFINES=()
+      DEFINES_TEXT="$(bun scripts/workerDefines.ts)"
+      while IFS= read -r define; do
+        [[ -n "$define" ]] && DEFINES+=(--define "$define")
+      done <<<"$DEFINES_TEXT"
+      # Do not call build_api_worker here: that helper also uploads Sentry maps.
+      bunx --no-install wrangler deploy --dry-run --outdir "$TMPDIR/api-readiness" \
+        --env "$TIER" --config "$CONFIG" ${DEFINES[@]+"${DEFINES[@]}"}
+    fi
     ;;
 esac

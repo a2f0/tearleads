@@ -15,10 +15,12 @@ use serde_json::Value;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use crate::sync::SyncError;
+#[cfg(test)]
+pub(crate) use crate::sync::crawl::cited_paths_floors::collect_document_chain_genesis_first;
 pub(in crate::sync) use crate::sync::crawl::cited_paths_floors::collect_document_chain_since;
-pub use crate::sync::crawl::cited_paths_floors::{
-    CitedPathFloors, collect_container_event_dependencies, collect_document_chain_genesis_first,
-    collect_document_manifest_floor_hashes, descends_from,
+pub(crate) use crate::sync::crawl::cited_paths_floors::{
+    CitedPathFloors, collect_container_event_dependencies, collect_document_manifest_floor_hashes,
+    descends_from,
 };
 use crate::sync::crawl::cited_paths_floors::{
     assert_cited_ancestors_do_not_regress, assert_container_heads_descend_from_floors,
@@ -40,7 +42,7 @@ const MAX_CONTAINER_PATH_LENGTH: usize = 100;
 /// Returns [`SyncError::Keying`] or [`SyncError::Protocol`] on missing
 /// container manifests, duplicate heads for one container, lineage rollback,
 /// missing cited ancestors, cycles/depth overflow, or cross-organization paths.
-pub fn reconstruct_cited_container_paths(
+pub(crate) fn reconstruct_cited_container_paths(
     dep_hashes: &[&str],
     entries_by_hash: &tearleads_core::canonical::StringMap<&Value>,
     floors: &CitedPathFloors<'_>,
@@ -133,7 +135,9 @@ fn build_cited_path(
 /// Deduplicates container path entries into `(containers, chains, authorizingContainerPaths)`
 /// wire arrays for `tearleads-core`'s `AuthorizingPaths::read`.
 #[must_use]
-pub fn pack_container_paths(paths: &[Vec<Value>]) -> (Vec<Value>, Vec<Vec<usize>>, Vec<usize>) {
+pub(crate) fn pack_container_paths(
+    paths: &[Vec<Value>],
+) -> (Vec<Value>, Vec<Vec<usize>>, Vec<usize>) {
     let mut containers = Vec::new();
     let mut idx_by_hash: BTreeMap<String, usize> = BTreeMap::new();
     let mut chains = Vec::with_capacity(paths.len());
@@ -166,7 +170,7 @@ pub fn pack_container_paths(paths: &[Vec<Value>]) -> (Vec<Value>, Vec<Vec<usize>
 /// # Errors
 /// Returns [`SyncError::Keying`] (`MissingDependency`) when no reconstructed
 /// path ends at `target_mh`.
-pub fn select_target_container_path(
+pub(crate) fn select_target_container_path(
     dep_paths: &[Vec<Value>],
     target_mh: &str,
 ) -> Result<Vec<Value>, SyncError> {
@@ -189,7 +193,7 @@ pub fn select_target_container_path(
 
 /// Records every verified container entry in `dep_paths` as a lineage floor for
 /// subsequent manifests in the same document chain.
-pub fn record_document_chain_floors(
+pub(crate) fn record_document_chain_floors(
     dep_paths: &[Vec<Value>],
     floor_by_container_id: &mut BTreeMap<String, Value>,
 ) {
@@ -209,7 +213,7 @@ pub fn record_document_chain_floors(
 /// Builds inline `AuthorizingPaths` JSON evidence for non-initial document
 /// link-set events (`previousManifest != null`).
 #[must_use]
-pub fn build_authorizing_paths_evidence(
+pub(crate) fn build_authorizing_paths_evidence(
     dep_paths: &[Vec<Value>],
     principal_policies: Option<&Value>,
 ) -> Value {
@@ -220,17 +224,6 @@ pub fn build_authorizing_paths_evidence(
         "authorizingContainerPaths": auth_paths,
         "principalPolicies": principal_policies.cloned().unwrap_or(Value::Null),
     }
-}
-
-/// Extracts `manifestHash -> event.event.dependencyManifestHashes` for every
-/// container bundle reachable from verified paths in a decoded
-/// `DocumentWriterProjection`.
-#[must_use]
-pub fn collect_projection_container_event_deps(
-    doc_projection: &Value,
-) -> tearleads_core::canonical::StringMap<Vec<String>> {
-    let (_, ctrs) = index_verified_projection_manifests(doc_projection);
-    collect_container_event_dependencies(&ctrs)
 }
 
 /// Indexes verified document manifests and the transitive closure of container

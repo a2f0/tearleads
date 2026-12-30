@@ -34,7 +34,7 @@ pub mod seed;
 pub mod sync;
 /// Atomic Gate 3 transparency-log proof verification, dual-pin CAS, freshness,
 /// and durable `security_incidents` enforcement over `StoragePort`.
-pub mod transparency;
+pub(crate) mod transparency;
 /// Target-neutral mountable Virtual Filesystem (VFS) projection and sync-ready
 /// in-place note editing over `StoragePort` + `BlobStorePort` + `RngPort`.
 pub mod vfs;

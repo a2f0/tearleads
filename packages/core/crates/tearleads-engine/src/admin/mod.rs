@@ -25,7 +25,7 @@ pub mod key_look_schedule;
 /// Verification of pending leave requests before the directory shows them.
 pub mod leave_request_check;
 /// What a look at an organization's member keys already read.
-pub mod member_key_look;
+pub(crate) mod member_key_look;
 pub mod metadata_container;
 /// Organization billing workflows (status, history, management URL, trial, native
 /// eligibility/claim, Stripe checkout/portal/cancel/plan change, presentation view).
@@ -40,7 +40,7 @@ pub mod org_billing_types;
 /// and purged-organization replacement recovery.
 pub mod org_create;
 /// On-device SQLite organization data-usage measurement.
-pub mod org_device_usage;
+pub(crate) mod org_device_usage;
 /// Organization container share/revoke, profile & roster management, 2FA toggle,
 /// and user memberships.
 pub mod org_grants;
@@ -74,7 +74,7 @@ mod policy_history_catch_up;
 pub mod policy_history_directory;
 pub(crate) mod policy_history_index_write;
 /// Organization display policy history, directory payload hash verification, and diffs.
-pub mod policy_history_org;
+pub(crate) mod policy_history_org;
 mod policy_history_page;
 mod policy_history_page_cache;
 mod policy_history_page_held;
@@ -89,7 +89,7 @@ pub mod policy_history_page_step;
 pub(crate) mod policy_history_persist;
 pub(crate) mod policy_history_progress;
 /// Merkle inclusion-proof resolution and entry verification against persisted history.
-pub mod policy_history_proof;
+pub(crate) mod policy_history_proof;
 pub(crate) mod policy_history_resume;
 mod policy_history_signers;
 #[cfg(test)]
@@ -103,11 +103,11 @@ mod policy_journal_codec;
 /// Settles a saved group change that the server refused when it was sent again.
 pub mod policy_journal_settlement;
 /// Which members' keys have changed since a group's key was wrapped.
-pub mod policy_member_keys;
+pub(crate) mod policy_member_keys;
 /// Core principal policy authoring, ML-KEM-1024 envelope wrapping, and ML-DSA-87 signing.
 pub mod policy_mutations;
 /// Group container-grant policy mutations and organization directory successor builders.
-pub mod policy_mutations_grants;
+pub(crate) mod policy_mutations_grants;
 /// High-level principal policy builders (initial group/org, add/remove member, rotate key).
 pub mod policy_mutations_ops;
 mod policy_signer_identities;
@@ -118,7 +118,7 @@ pub mod policy_types;
 /// fail-closed [`root::RootAdminContext`] gating.
 pub mod root;
 /// Root Admin endpoints for ops-health, scheduled jobs/runs, RevenueCat, and audit trail.
-pub mod root_ops;
+pub(crate) mod root_ops;
 mod root_ops_parse;
 /// Typed models for root admin ops-health reports and scheduled job/run inspection.
 pub mod root_ops_types;
