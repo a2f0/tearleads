@@ -115,7 +115,7 @@ struct ProfilesFixture {
     clock: FixedClock,
     alice: UserActor,
     roster_projection: Value,
-    members: BTreeMap<String, RegisteredSeedMember>,
+    members: StringMap<RegisteredSeedMember>,
 }
 
 /// What one pass sent: `(document ID, container ID)` creates and
@@ -284,7 +284,7 @@ fn each_member_is_named_once_in_the_roster_profiles_container() {
         assert_eq!(summary.title, name);
         assert_eq!(summary.document_kind, "contact");
         let contact = get_contact_projection(&mut db, local_id).unwrap().unwrap();
-        let member = &fx.members[contact_id];
+        let member = fx.members.get(contact_id).unwrap();
         assert_eq!(contact.user_id.as_deref(), Some(member.user_id.as_str()));
         assert_eq!(
             contact.encapsulation_public_key,

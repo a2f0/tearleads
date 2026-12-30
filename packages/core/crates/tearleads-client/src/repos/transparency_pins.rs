@@ -6,8 +6,7 @@
 //! queue with atomic dual-pin CAS, rollback refusal, and equal-`treeSize`
 //! `(logRoot, mapRoot)` equivocation refusal.
 
-use std::collections::BTreeMap;
-
+use tearleads_core::canonical::sort_stable_by;
 use tearleads_core::transparency::{
     MAX_WITNESS_COSIGNATURES, SignedTransparencyCheckpoint, UnwitnessedCheckpointQueue,
     WitnessCosignature,
@@ -232,31 +231,34 @@ fn merge_equal_witnessed_checkpoint(
     {
         return existing.clone();
     }
-    let mut by_witness: BTreeMap<&str, &WitnessCosignature> = BTreeMap::new();
+    let mut by_witness: Vec<(&str, &WitnessCosignature)> = Vec::new();
     for cosig in existing
         .witness_cosignatures
         .iter()
         .chain(verified.witness_cosignatures.iter())
     {
-        by_witness
-            .entry(cosig.witness_id.as_str())
-            .and_modify(|cur| {
-                if cosig.timestamp_unix_seconds > cur.timestamp_unix_seconds {
-                    *cur = cosig;
-                }
-            })
-            .or_insert(cosig);
+        if let Some((_, cur)) = by_witness
+            .iter_mut()
+            .find(|(id, _)| *id == cosig.witness_id.as_str())
+        {
+            if cosig.timestamp_unix_seconds > cur.timestamp_unix_seconds {
+                *cur = cosig;
+            }
+        } else {
+            by_witness.push((cosig.witness_id.as_str(), cosig));
+        }
     }
-    let mut merged_cosigs: Vec<WitnessCosignature> = by_witness.into_values().cloned().collect();
+    let mut merged_cosigs: Vec<WitnessCosignature> =
+        by_witness.into_iter().map(|(_, c)| c.clone()).collect();
     if merged_cosigs.len() > MAX_WITNESS_COSIGNATURES {
-        merged_cosigs.sort_by(|a, b| {
+        sort_stable_by(&mut merged_cosigs, |a, b| {
             b.timestamp_unix_seconds
                 .cmp(&a.timestamp_unix_seconds)
                 .then_with(|| a.witness_id.cmp(&b.witness_id))
         });
         merged_cosigs.truncate(MAX_WITNESS_COSIGNATURES);
-        merged_cosigs.sort_by(|a, b| a.witness_id.cmp(&b.witness_id));
     }
+    sort_stable_by(&mut merged_cosigs, |a, b| a.witness_id.cmp(&b.witness_id));
     let mut out = existing.clone();
     out.witness_cosignatures = merged_cosigs;
     out

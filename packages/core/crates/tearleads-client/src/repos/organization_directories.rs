@@ -3,7 +3,8 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_i64, req_i64, req_text, run_in_savepoint};
+use super::row_reader::RowReader;
+use super::{RepoError, exec_sql, opt_i64, run_in_savepoint};
 
 /// Persisted verified organization directory payload row in
 /// `organization_policy_directories`.
@@ -92,13 +93,15 @@ pub fn read_organization_policy_directories_range<S: StoragePort + ?Sized>(
     )?;
     let mut out = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
-        out.push(OrganizationPolicyDirectoryRow {
-            organization_id: req_text(row, table, "organization_id")?,
-            version: req_i64(row, table, "version")?,
-            state_hash: req_text(row, table, "state_hash")?,
-            payload_ciphertext_hash: req_text(row, table, "payload_ciphertext_hash")?,
-            ciphertext: req_text(row, table, "ciphertext")?,
-        });
+        let mut r = RowReader::new(row, table);
+        let rec = OrganizationPolicyDirectoryRow {
+            organization_id: r.req_text("organization_id"),
+            version: r.req_i64("version"),
+            state_hash: r.req_text("state_hash"),
+            payload_ciphertext_hash: r.req_text("payload_ciphertext_hash"),
+            ciphertext: r.req_text("ciphertext"),
+        };
+        out.push(r.finish(rec)?);
     }
     Ok(out)
 }

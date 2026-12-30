@@ -58,7 +58,7 @@ pub(crate) struct DelegatedGrantsScope<'a> {
     pub(crate) org_metadata_container_id: &'a str,
     pub(crate) roster_profile_container_id: &'a str,
     pub(crate) pre_existing_grants: &'a [OrgContainerGrantRow],
-    pub(crate) registered_members: &'a BTreeMap<String, RegisteredSeedMember>,
+    pub(crate) registered_members: &'a StringMap<RegisteredSeedMember>,
     pub(crate) group_policies_by_name: &'a StringMap<GroupPrincipalPolicyRef>,
     pub(crate) folder_ids_by_path: &'a StringMap<String>,
 }
@@ -358,9 +358,9 @@ pub(crate) fn collect_existing_custom_groups(
     organization_id: &str,
     group_meta_container_id: &str,
     sync: &CliSyncSession,
-) -> BTreeMap<String, CurrentPrincipalPolicySnapshot> {
+) -> StringMap<CurrentPrincipalPolicySnapshot> {
     let crypto = PureRustBulkCrypto;
-    let mut existing_custom_groups = BTreeMap::new();
+    let mut existing_custom_groups = StringMap::new();
     for head in &descriptor.group_heads {
         if head.principal_id == descriptor.admin_group_id
             || head.principal_id == descriptor.member_group_id

@@ -192,6 +192,31 @@ pub trait StoragePort {
     }
 }
 
+/// Forwarding adapter that lets a `&mut S` (`S: StoragePort + ?Sized`) be
+/// coerced to `&mut dyn StoragePort` without double-boxing or dropping
+/// overridden `exec_many` / `exec_batch` methods.
+pub struct StorageRef<'a, S: StoragePort + ?Sized>(pub &'a mut S);
+
+impl<S: StoragePort + ?Sized> core::fmt::Debug for StorageRef<'_, S> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("StorageRef").finish_non_exhaustive()
+    }
+}
+
+impl<S: StoragePort + ?Sized> StoragePort for StorageRef<'_, S> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        self.0.exec(query)
+    }
+
+    fn exec_many(&mut self, sql: &str, batch_bindings: &[Vec<SqlValue>]) -> Result<u64, PortError> {
+        self.0.exec_many(sql, batch_bindings)
+    }
+
+    fn exec_batch(&mut self, queries: &[SqlQuery]) -> Result<Vec<SqlQueryResult>, PortError> {
+        self.0.exec_batch(queries)
+    }
+}
+
 /// HTTP methods used by Tearleads API requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HttpMethod {

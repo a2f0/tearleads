@@ -6,9 +6,8 @@ use std::collections::BTreeMap;
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{
-    RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,
-};
+use super::row_reader::RowReader;
+use super::{RepoError, exec_sql, opt_text_bind, req_i64, run_in_savepoint};
 
 /// Calendar index ledger row in `document_calendar_index`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,25 +379,27 @@ pub fn query_calendar_items_overlapping<S: StoragePort + ?Sized>(
     res.rows
         .iter()
         .map(|row| {
-            Ok(DocumentCalendarItem {
-                local_id: req_text(row, "document_calendar_items", "local_id")?,
-                item_key: req_text(row, "document_calendar_items", "item_key")?,
-                category: req_text(row, "document_calendar_items", "category")?,
-                title: req_text(row, "document_calendar_items", "title")?,
-                all_day: req_bool(row, "document_calendar_items", "all_day")?,
-                start_date: req_text(row, "document_calendar_items", "start_date")?,
-                start_time: opt_text(row, "document_calendar_items", "start_time")?,
-                end_date: req_text(row, "document_calendar_items", "end_date")?,
-                end_time: opt_text(row, "document_calendar_items", "end_time")?,
-                time_zone: opt_text(row, "document_calendar_items", "time_zone")?,
-                location: req_text(row, "document_calendar_items", "location")?,
-                notes: req_text(row, "document_calendar_items", "notes")?,
-                repeat: req_text(row, "document_calendar_items", "repeat")?,
-                repeat_interval: req_i64(row, "document_calendar_items", "repeat_interval")?,
-                repeat_until: opt_text(row, "document_calendar_items", "repeat_until")?,
-                exdates: req_text(row, "document_calendar_items", "exdates")?,
-                row_id: opt_text(row, "document_calendar_items", "row_id")?,
-            })
+            let mut r = RowReader::new(row, "document_calendar_items");
+            let item = DocumentCalendarItem {
+                local_id: r.req_text("local_id"),
+                item_key: r.req_text("item_key"),
+                category: r.req_text("category"),
+                title: r.req_text("title"),
+                all_day: r.req_bool("all_day"),
+                start_date: r.req_text("start_date"),
+                start_time: r.opt_text("start_time"),
+                end_date: r.req_text("end_date"),
+                end_time: r.opt_text("end_time"),
+                time_zone: r.opt_text("time_zone"),
+                location: r.req_text("location"),
+                notes: r.req_text("notes"),
+                repeat: r.req_text("repeat"),
+                repeat_interval: r.req_i64("repeat_interval"),
+                repeat_until: r.opt_text("repeat_until"),
+                exdates: r.req_text("exdates"),
+                row_id: r.opt_text("row_id"),
+            };
+            r.finish(item)
         })
         .collect()
 }

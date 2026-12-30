@@ -16,6 +16,7 @@ use super::extract::{
 };
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
+#[inline(never)]
 pub(super) fn extract_provisioning(
     out: &mut ExtractedObligation,
     req_body: Option<&Value>,

@@ -3,7 +3,7 @@
 //! `knownCheckpoints` request map (`#3771`).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::c2sp::validate_c2sp_origin;
 use super::checkpoint::SignedTransparencyCheckpoint;
@@ -14,7 +14,9 @@ use super::leaf::{MAX_TRANSPARENCY_SAFE_INT, TransparencyLeaf, TransparencyLeafK
 use super::leaf_parse::parse_transparency_leaf;
 use super::leaf_validate::safe_u64_to_f64;
 use super::{MAX_CONSISTENCY_PROOF_LEN, MAX_INCLUSION_PATH_LEN};
-use crate::canonical::{CanonicalJson, CanonicalObject, parse_canonical_json_within};
+use crate::canonical::{
+    CanonicalJson, CanonicalObject, StringMap, parse_canonical_json_within, sort_stable_by,
+};
 use crate::encode_lower_hex;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_VALUES;
 use crate::keying::{Draft, KeyingResult, KeyingVerificationCode, canonical_text, refuse};
@@ -159,7 +161,7 @@ pub fn parse_known_checkpoints_json(json: &str) -> KeyingResult<Vec<KnownLogChec
         item.validate()?;
         out.push(item);
     }
-    out.sort_by(|left, right| left.log_id.cmp(&right.log_id));
+    sort_stable_by(&mut out, |left, right| left.log_id.cmp(&right.log_id));
     Ok(out)
 }
 
@@ -239,7 +241,15 @@ pub struct TransparencyProofEnvelope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedEnvelopeLeafIndex {
     entries: Vec<(String, String, TransparencyLeaf)>,
-    prev_hash_by_key: BTreeMap<(&'static str, String), Option<String>>,
+    prev_hash_by_key: StringMap<Option<String>>,
+}
+
+fn prev_hash_lookup_key(kind: TransparencyLeafKind, commitment_hash: &str) -> String {
+    let mut key = String::with_capacity(kind.as_str().len() + 1 + commitment_hash.len());
+    key.push_str(kind.as_str());
+    key.push('\0');
+    key.push_str(commitment_hash);
+    key
 }
 
 impl VerifiedEnvelopeLeafIndex {
@@ -258,9 +268,8 @@ impl VerifiedEnvelopeLeafIndex {
         expected_kind: TransparencyLeafKind,
         commitment_hash: &str,
     ) -> Option<Option<&str>> {
-        self.prev_hash_by_key
-            .get(&(expected_kind.as_str(), commitment_hash.to_owned()))
-            .map(|opt| opt.as_deref())
+        let key = prev_hash_lookup_key(expected_kind, commitment_hash);
+        self.prev_hash_by_key.get(&key).map(Option::as_deref)
     }
 }
 
@@ -274,14 +283,14 @@ impl TransparencyProofEnvelope {
     /// `canonicalLeafJson` disagrees with its `leafHash` or fails parsing.
     pub fn verify_canonical_leaves(&self) -> KeyingResult<VerifiedEnvelopeLeafIndex> {
         let mut entries = Vec::new();
-        let mut prev_hash_by_key = BTreeMap::new();
+        let mut prev_hash_by_key = StringMap::new();
         for bundle in &self.logs {
             for entry in &bundle.inclusions {
                 if let Some(leaf) = entry.verified_leaf()? {
-                    let key = (leaf.kind().as_str(), leaf.commitment_hash().to_owned());
-                    let _ = prev_hash_by_key
-                        .entry(key)
-                        .or_insert_with(|| leaf.prev_hash().map(str::to_owned));
+                    let key = prev_hash_lookup_key(leaf.kind(), leaf.commitment_hash());
+                    if !prev_hash_by_key.contains_key(&key) {
+                        let _ = prev_hash_by_key.insert(key, leaf.prev_hash().map(str::to_owned));
+                    }
                     entries.push((bundle.log_id.clone(), entry.leaf_hash.clone(), leaf));
                 }
             }

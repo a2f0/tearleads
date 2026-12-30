@@ -211,7 +211,7 @@ pub fn enforce_response_transparency_with_commit<S, T, F>(
 ) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
 where
     S: StoragePort + ?Sized,
-    F: FnOnce(&mut S) -> Result<T, SyncError>,
+    F: FnOnce(&mut dyn StoragePort) -> Result<T, SyncError>,
 {
     let envelope = parse_response_transparency_proof(resp, check.audit.operation)?;
     let now_unix_seconds = parse_now_unix_seconds(check.audit.now_iso)?;
@@ -247,7 +247,7 @@ pub fn enforce_root_identity_transparency_with_commit<S, T, F>(
 ) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
 where
     S: StoragePort + ?Sized,
-    F: FnOnce(&mut S) -> Result<T, SyncError>,
+    F: FnOnce(&mut dyn StoragePort) -> Result<T, SyncError>,
 {
     let leaves = [check.verified_pop.to_transparency_leaf()];
     let response_check = ResponseTransparencyCheck {
@@ -384,7 +384,7 @@ pub fn enforce_root_identity_transparency_with_tape<S, T, F>(
 ) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
 where
     S: StoragePort + ?Sized,
-    F: FnOnce(&mut S) -> Result<T, SyncError>,
+    F: FnOnce(&mut dyn StoragePort) -> Result<T, SyncError>,
 {
     if let Some((_, ref prior_state)) = captured.tape_slot
         && !matches!(prior_state, TransparencyTapeStepState::Pending)

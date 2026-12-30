@@ -188,12 +188,10 @@ impl CliSyncSession {
     pub(crate) fn member_encryption_targets(
         &self,
         organization_id: &str,
-    ) -> BTreeMap<String, MemberEncryptionTarget> {
+    ) -> StringMap<MemberEncryptionTarget> {
         let org_opt = (!organization_id.is_empty()).then_some(organization_id);
-        self.executor
-            .user_targets_for_org(org_opt)
-            .iter()
-            .map(|(uid, target)| {
+        StringMap::from_pairs(self.executor.user_targets_for_org(org_opt).iter().map(
+            |(uid, target)| {
                 (
                     uid.clone(),
                     MemberEncryptionTarget {
@@ -203,8 +201,8 @@ impl CliSyncSession {
                         public_key: target.public_key.clone(),
                     },
                 )
-            })
-            .collect()
+            },
+        ))
     }
 
     /// Unconditionally refreshes `user_id`'s verified device chain from the API
