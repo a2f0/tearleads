@@ -353,9 +353,12 @@ and `.tlproof` export as incompatible with deniable authoring by design.
   bound for every included leaf), but dropping trailing updates after sequence
   `N` still verifies cleanly — a `.tlproof` bundle proves a verified **prefix**
   of history (complete only through the highest exported update sequence), not
-  the absence of newer or omitted trailing updates. Online sync reads outside
-  the identity gate likewise remain bounded by local checkpoints until full
-  `#3771` Gate 3 client enforcement lands
+  the absence of newer or omitted trailing updates. Gate 3 online transparency
+  enforcement (`transparency_log_pins` and fail-closed proof verification in
+  Rust, plus the standalone `tearleads transparency audit` monitor) is
+  implemented and activates as pinned tier trust manifests and external C2SP
+  witnesses roll out; online sync reads without an active trust manifest remain
+  bounded by local checkpoints
   ([security boundaries](security-guarantees/boundaries.md#availability-is-out-of-scope)).
 - **Does not verify timestamps from below**: `signedAt` and Loro change times
   are self-reported by the writing device, and `createdAt` is the server's

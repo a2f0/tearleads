@@ -44,11 +44,15 @@ pub(crate) struct TransparencyFreshnessTracker {
 /// (`packages/core/crates/tearleads-engine/src/sync/transport/error.rs`).
 const EXPIRED_DISPLAY_PREFIX: &str = "transparency witness freshness expired: ";
 
-fn extract_expired_log_id(message: &str) -> Option<&str> {
-    let stripped = message
+fn strip_expired_prefix(message: &str) -> &str {
+    message
         .strip_prefix(EXPIRED_DISPLAY_PREFIX)
         .unwrap_or(message)
-        .trim();
+        .trim()
+}
+
+fn extract_expired_log_id(message: &str) -> Option<&str> {
+    let stripped = strip_expired_prefix(message);
     let (log_id, _) = stripped.split_once(" (")?;
     let log_id = log_id.trim();
     (!log_id.is_empty() && !log_id.bytes().any(|b| b.is_ascii_whitespace())).then_some(log_id)
@@ -131,8 +135,7 @@ impl TransparencyFreshnessTracker {
             TransparencyFreshnessStatus::Fresh { .. } => self.remove_degraded(log_id),
             TransparencyFreshnessStatus::Degraded { .. } => self.insert_degraded(log_id),
             TransparencyFreshnessStatus::Expired { .. } => {
-                let mut msg = String::from(EXPIRED_DISPLAY_PREFIX);
-                msg.push_str(log_id);
+                let mut msg = String::from(log_id);
                 msg.push_str(" (> 24h)");
                 self.upsert_expired(log_id, msg);
             }
@@ -158,6 +161,25 @@ impl TransparencyFreshnessTracker {
     pub(crate) fn note_expired_lane_error(&mut self, message: &str) {
         self.lane_expired_in_op = true;
         self.record_expired(message);
+    }
+
+    /// Inspects a completed workflow JSON payload and records any fail-closed
+    /// `transparency_witness_freshness_expired` refusal before trailing pin
+    /// delta inspection runs (covering background workflows such as
+    /// `session_renewal`, `enrollment_retry`, and `personal_org_rotation` whose
+    /// results are not surfaced to the caller).
+    #[inline(never)]
+    pub(crate) fn note_expired_workflow_result(&mut self, result: &Value) {
+        if result.get("ok").and_then(Value::as_bool) == Some(false)
+            && result.get("errorCode").and_then(Value::as_str)
+                == Some("transparency_witness_freshness_expired")
+        {
+            let msg = result
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("witness lag > 24h");
+            self.note_expired_lane_error(msg);
+        }
     }
 
     /// Evaluates witness freshness for any `transparency_log_pins` row that
@@ -198,16 +220,9 @@ impl TransparencyFreshnessTracker {
                 self.record_log_freshness(&pin.log_id, status);
             }
         }
-        if let Some(val) = result
-            && val.get("ok").and_then(Value::as_bool) == Some(false)
-            && val.get("errorCode").and_then(Value::as_str)
-                == Some("transparency_witness_freshness_expired")
-        {
-            let msg = val
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("transparency witness freshness expired (> 24h)");
-            self.record_expired(msg);
+        if let Some(val) = result {
+            self.note_expired_workflow_result(val);
+            self.lane_expired_in_op = false;
         }
     }
 
@@ -215,10 +230,16 @@ impl TransparencyFreshnessTracker {
     /// atomically replacing any prior `Degraded` state for that `logId`.
     #[inline(never)]
     pub(crate) fn record_expired(&mut self, message: &str) {
-        if let Some(log_id) = extract_expired_log_id(message) {
-            self.upsert_expired(log_id, message.to_owned());
+        let normalized = strip_expired_prefix(message);
+        let stored = if normalized.is_empty() {
+            message
         } else {
-            self.unattributed_expired_error = Some(message.to_owned());
+            normalized
+        };
+        if let Some(log_id) = extract_expired_log_id(stored) {
+            self.upsert_expired(log_id, stored.to_owned());
+        } else {
+            self.unattributed_expired_error = Some(stored.to_owned());
         }
     }
 

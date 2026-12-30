@@ -450,9 +450,8 @@ impl WasmSyncRuntime {
         self.emit_send_http(host, request_id, request, effects);
     }
 
-    /// Resumes an in-flight remote workflow with one delivered HTTP response/error.
-    /// Returns `Some(workflow_result)` when finished or `None` if another HTTP
-    /// step was scheduled into `self.driver` and `effects`.
+    /// Resumes an in-flight remote workflow with one delivered HTTP response/error,
+    /// returning `Some(workflow_result)` when finished or `None` if another step was queued.
     pub(crate) fn deliver_remote_workflow<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -461,37 +460,32 @@ impl WasmSyncRuntime {
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
-        match op {
-            RemoteWorkflowOpState::Tape(st) => {
-                self.deliver_tape_workflow(host, *st, response, effects)
-            }
-            RemoteWorkflowOpState::OrgReadModel(st) => {
-                self.deliver_org_read_model_page(host, *st, response, effects)
-            }
-            RemoteWorkflowOpState::SteppedRead(st) => {
-                self.deliver_stepped_read(host, *st, response, effects)
-            }
-            RemoteWorkflowOpState::VerifiedRead(st) => {
-                self.deliver_verified_read(host, *st, response, effects)
-            }
-            RemoteWorkflowOpState::PolicyHistorySlot(st) => {
+        use RemoteWorkflowOpState as W;
+        let result = match op {
+            W::Tape(st) => self.deliver_tape_workflow(host, *st, response, effects),
+            W::OrgReadModel(st) => self.deliver_org_read_model_page(host, *st, response, effects),
+            W::SteppedRead(st) => self.deliver_stepped_read(host, *st, response, effects),
+            W::VerifiedRead(st) => self.deliver_verified_read(host, *st, response, effects),
+            W::PolicyHistorySlot(st) => {
                 self.deliver_policy_history_slot(host, *st, response, effects)
             }
-            RemoteWorkflowOpState::Answered(st) => {
-                self.deliver_answered_workflow(host, *st, response, effects)
-            }
-            RemoteWorkflowOpState::OrganizationCheck(st) => {
+            W::Answered(st) => self.deliver_answered_workflow(host, *st, response, effects),
+            W::OrganizationCheck(st) => {
                 self.deliver_organization_check(host, *st, response, effects);
                 None
             }
-            RemoteWorkflowOpState::RecoverDetachedAttachments(st) => self
-                .deliver_recover_detached_attachments(
-                    host,
-                    blob_encryption,
-                    *st,
-                    response,
-                    effects,
-                ),
+            W::RecoverDetachedAttachments(st) => self.deliver_recover_detached_attachments(
+                host,
+                blob_encryption,
+                *st,
+                response,
+                effects,
+            ),
+        };
+        if let Some(val) = result.as_ref() {
+            self.transparency_freshness
+                .note_expired_workflow_result(val);
         }
+        result
     }
 }
