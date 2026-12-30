@@ -22,7 +22,10 @@ use crate::host_bridge::{
 use crate::remote::remote_secrets::apply_held_citations_delta;
 use crate::remote::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, http_request_digest,
-    is_mutating_http_request, run_in_remote_savepoint,
+    is_mutating_http_request,
+};
+use crate::remote::remote_tape_transparency::{
+    finish_intent_tape_phase, run_in_transparency_savepoint, settle_rolled_back_taped_violations,
 };
 use crate::sync::intents::sync_intent_eligible::{
     apply_placement_doc_projection_snapshot, record_intent_keying_incident,
@@ -32,7 +35,7 @@ pub(crate) use crate::sync::intents::sync_intent_roots::ReplayWorkItem;
 use crate::sync::intents::sync_intent_select::{
     ReplayFollowup, SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
 };
-use crate::sync::sync_effects::{IntentReplayOpState, PendingHttpOp, StepHttpPort, TapePhase};
+use crate::sync::sync_effects::{IntentReplayOpState, PendingHttpOp, StepHttpPort};
 use crate::sync::sync_lanes::LaneStartOutcome;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_state::{DriverEvent, IntentReplayWaitState};
@@ -140,6 +143,7 @@ impl WasmSyncRuntime {
             completed: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
             recite_snapshots: Vec::new(),
+            transparency_snapshots: Vec::new(),
             pending_request_digest: [0_u8; 32],
             pending_request_mutating: false,
             initial_held_citations: Box::new(self.engine.held_citations_mut().clone()),
@@ -389,79 +393,95 @@ impl WasmSyncRuntime {
         scratch_exec.replace_hinted_user_key_epochs(op.initial_hinted_user_key_epochs.clone());
         let may_have_committed =
             crate::remote::remote_tape::steps_may_have_committed(&completed_in);
-        let mut http =
-            StepHttpPort::tape_with_recite(completed_in, std::mem::take(&mut op.recite_snapshots));
+        let transparency_manifest = self.transparency_manifest().cloned();
+        let has_manifest = transparency_manifest.is_some();
+        let mut http = StepHttpPort::tape_with_snapshots(
+            completed_in,
+            std::mem::take(&mut op.recite_snapshots),
+            std::mem::take(&mut op.transparency_snapshots),
+        );
         let mut rng = HostRng::with_tape(host, &mut op.rng_tape);
         let mut scratch_held = (*op.initial_held_citations).clone();
         let mut committed_held: Option<HeldProjectionCitations> = None;
         let mut replay_err: Option<SyncError> = None;
 
-        let outcome = run_in_remote_savepoint(&mut storage, may_have_committed, |tx| {
-            let mut client = match SyncHttpClient::new(&api_origin, &mut http, &clock) {
-                Ok(c) => c,
-                Err(err) => return intent_replay_error(&err),
-            };
-            if let Some(ref s) = session_snapshot
-                && let Err(err) = client.set_session(s.clone())
-            {
-                return intent_replay_error(&err);
-            }
-            let res = dispatch_intent_replay_lane(
-                &mut scratch_exec,
-                tx,
-                &mut client,
-                &mut rng,
-                &mut scratch_held,
-                &app_kind,
-                &op.work,
-                op.initial_create_adopt_hydrated,
-                &op.now_iso,
-            );
-            drop(client);
-            let (returned_steps, returned_snapshots, phase) = http.into_tape_parts_with_recite();
-            op.completed = returned_steps;
-            op.recite_snapshots = returned_snapshots;
-            match phase {
-                TapePhase::Captured(req) => RemoteStepOutcome::Yield(req),
-                TapePhase::Diverged => RemoteStepOutcome::Diverged {
-                    message: "local intent replay diverged after local state change".to_owned(),
-                    server_may_have_committed: false,
-                },
-                TapePhase::Replaying { .. } => match res {
-                    Ok(payload) => {
-                        committed_held = Some(scratch_held);
-                        RemoteStepOutcome::Finished {
-                            ok: true,
-                            payload,
-                            invalidate_slices: INTENT_REPLAY_SLICES.to_vec(),
-                        }
-                    }
-                    Err(err) => {
-                        let out = intent_replay_error(&err);
-                        replay_err = Some(err);
-                        out
-                    }
-                },
-            }
-        });
+        let outcome = run_in_transparency_savepoint(
+            &mut storage,
+            true,
+            may_have_committed,
+            has_manifest,
+            |tx| {
+                let mut client = match SyncHttpClient::new(&api_origin, &mut http, &clock) {
+                    Ok(c) => c,
+                    Err(err) => return intent_replay_error(&err),
+                };
+                client.set_transparency_manifest(transparency_manifest.clone());
+                if let Some(ref s) = session_snapshot
+                    && let Err(err) = client.set_session(s.clone())
+                {
+                    return intent_replay_error(&err);
+                }
+                let res = dispatch_intent_replay_lane(
+                    &mut scratch_exec,
+                    tx,
+                    &mut client,
+                    &mut rng,
+                    &mut scratch_held,
+                    &app_kind,
+                    &op.work,
+                    op.initial_create_adopt_hydrated,
+                    &op.now_iso,
+                );
+                drop(client);
+                let (returned_steps, returned_recite, returned_transparency, phase) =
+                    http.into_tape_parts_with_snapshots();
+                op.completed = returned_steps;
+                op.recite_snapshots = returned_recite;
+                op.transparency_snapshots = returned_transparency;
+                finish_intent_tape_phase(
+                    phase,
+                    res,
+                    scratch_held,
+                    &mut committed_held,
+                    &mut replay_err,
+                )
+            },
+        );
+        settle_rolled_back_taped_violations(
+            &mut storage,
+            &api_origin,
+            "local_intents.replay",
+            &op.now_iso,
+            matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }),
+            &mut op.transparency_snapshots,
+            replay_err.as_mut(),
+        );
         if let Some(err) = &replay_err {
             record_intent_keying_incident(&mut storage, &api_origin, &op.work, err, &op.now_iso);
         }
         if matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. })
             && let Some(new_held) = committed_held
         {
-            apply_held_citations_delta(
-                self.engine.held_citations_mut(),
-                &op.initial_held_citations,
-                new_held,
-            );
-            scratch_exec.set_replay_eviction_since(None);
-            scratch_exec.replay_evictions_since(op.initial_cache_eviction_epoch);
-            // The replayed mutations moved the checkpoints of what they changed.
-            scratch_exec.note_trust_commit();
-            scratch_exec.replace_hinted_user_key_epochs(self.hinted_user_key_epochs.clone());
-            self.executor = Some(scratch_exec);
+            self.commit_intent_replay_executor(op, scratch_exec, new_held);
         }
         (outcome, replay_err)
+    }
+
+    fn commit_intent_replay_executor(
+        &mut self,
+        op: &IntentReplayOpState,
+        mut exec: tearleads_engine::sync::executor::DefaultSyncLaneExecutor,
+        held: HeldProjectionCitations,
+    ) {
+        apply_held_citations_delta(
+            self.engine.held_citations_mut(),
+            &op.initial_held_citations,
+            held,
+        );
+        exec.set_replay_eviction_since(None);
+        exec.replay_evictions_since(op.initial_cache_eviction_epoch);
+        exec.note_trust_commit();
+        exec.replace_hinted_user_key_epochs(self.hinted_user_key_epochs.clone());
+        self.executor = Some(exec);
     }
 }

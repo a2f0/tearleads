@@ -9,12 +9,16 @@ use tearleads_client::repos::identity_pins::{
     TrustedUserIdentityPin, get_effective_user_identity_pin,
 };
 use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::device::progress::HeldSigningKey;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::roster_vouching::{assert_identity_commitment, find_projection_member};
 use super::roster_vouching_cache::StagedAdmissionCache;
 use super::roster_vouching_history::VerifiedMembersHistory;
 use crate::sync::SyncError;
+use crate::sync::device_chain::SyncedUserDeviceChain;
+use crate::sync::device_chain_step::DeviceChainTarget;
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 
@@ -26,6 +30,68 @@ pub(super) fn knows_signer(
     signers
         .iter()
         .any(|s| s.user_id == user_id && s.signing_key_fingerprint == fingerprint)
+}
+
+pub(super) fn push_signer(
+    signers: &mut Vec<PrincipalPolicySignerKey>,
+    key: PrincipalPolicySignerKey,
+) {
+    if !knows_signer(signers, &key.user_id, &key.signing_key_fingerprint) {
+        signers.push(key);
+    }
+}
+
+pub(super) fn pinned_chain_target<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    organization_id: &str,
+    user_id: &str,
+) -> Option<DeviceChainTarget> {
+    let pin = get_effective_user_identity_pin(storage, api_origin, Some(organization_id), user_id)
+        .ok()??;
+    Some(DeviceChainTarget {
+        organization_id: Some(organization_id.to_owned()),
+        user_id: user_id.to_owned(),
+        root_signing_public_key: decode_canonical_base64(&pin.signing_public_key)?,
+        root_recovery_public_key: decode_canonical_base64(&pin.encapsulation_public_key)?,
+        starting_chain: None,
+    })
+}
+
+pub(super) fn add_device_signers(
+    signers: &mut Vec<PrincipalPolicySignerKey>,
+    user_id: &str,
+    synced: &SyncedUserDeviceChain,
+) {
+    for device in &synced.chain.devices {
+        if let HeldSigningKey::Bytes(ref public_key) = device.signing_public_key
+            && !knows_signer(signers, user_id, &device.signing_key_fingerprint)
+        {
+            signers.push(PrincipalPolicySignerKey {
+                user_id: user_id.to_owned(),
+                signing_key_fingerprint: device.signing_key_fingerprint.clone(),
+                signing_public_key: public_key.clone(),
+            });
+        }
+    }
+}
+
+pub(super) fn device_signed_users(
+    prior_entries: &[(String, Value)],
+    entries: &[Value],
+) -> StringSet {
+    prior_entries
+        .iter()
+        .map(|(_, entry)| entry)
+        .chain(entries.iter())
+        .filter_map(|entry| entry.get("state"))
+        .filter_map(|state| {
+            let uid = state.get("signerUserId").and_then(Value::as_str)?;
+            let dev_id = state.get("signerDeviceId").and_then(Value::as_str)?;
+            matches!(parse_artifact_signer(dev_id), ArtifactSigner::Device { .. })
+                .then(|| uid.to_owned())
+        })
+        .collect()
 }
 
 /// Projection entry for `user_id` inside `projection`.

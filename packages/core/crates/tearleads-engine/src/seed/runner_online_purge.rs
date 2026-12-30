@@ -4,9 +4,10 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 
-use crate::sync::fetch_and_commit_claim;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::ContainerMutationContext;
+use crate::sync::purge::{DocumentId, OrganizationId};
+use crate::sync::{FetchPurgeClaimContext, fetch_and_commit_claim};
 
 use super::SeedError;
 
@@ -17,7 +18,6 @@ use super::SeedError;
 ///
 /// Fails closed if the purge proof is absent, malformed, forged, or signed by
 /// an untrusted or non-admin signer.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn verify_and_pin_purged_online_document<S, H, K>(
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
@@ -32,17 +32,16 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let _ = fetch_and_commit_claim(
-        storage,
-        sync_client,
-        mutation_ctx.signer_public_keys,
-        mutation_ctx.group_policies,
-        document_id,
-        organization_id,
+    let claim_ctx = FetchPurgeClaimContext {
+        signers: mutation_ctx.signer_public_keys,
+        groups: mutation_ctx.group_policies,
+        document_id: DocumentId::new(document_id),
+        organization_id: OrganizationId::new(organization_id),
         folder,
-        None,
-        "documents",
+        verified_head: None,
+        app_kind: "documents",
         now_iso,
-    )?;
+    };
+    let _ = fetch_and_commit_claim(storage, sync_client, &claim_ctx)?;
     Ok(())
 }

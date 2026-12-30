@@ -5,6 +5,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
+use crate::sync::deletions::purge_types::PurgeGoneDocument;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::doc::step_doc_purge::RecoverDocumentPurgeStep;
@@ -17,7 +18,6 @@ use crate::sync::transport::http::SyncHttpClient;
 /// with unsent changes to Recovery. Returns whether there was such a proof.
 /// Without one, the copy stays, and a proof that was refused is recorded as the
 /// document's own sync records it.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn settle_document_reported_gone<S, H, K, C, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
@@ -25,9 +25,7 @@ pub(in crate::sync) fn settle_document_reported_gone<S, H, K, C, R>(
     crypto: &C,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
-    local_id: &str,
-    document_id: &str,
-    now_iso: &str,
+    target: PurgeGoneDocument<'_>,
 ) -> Result<bool, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -36,9 +34,10 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let document_id = target.document_id.as_str();
     let mut step = RecoverDocumentPurgeStep::new(
         "documents".to_owned(),
-        local_id.to_owned(),
+        target.local_id.to_owned(),
         document_id.to_owned(),
     );
     let mut warmed_users = StringSet::new();
@@ -49,7 +48,7 @@ where
         crypto,
         rng,
         held,
-        now_iso,
+        target.now_iso,
         |deps, incoming| step.step(deps, incoming, &mut warmed_users),
     ) {
         Ok(_) => Ok(true),
@@ -61,6 +60,8 @@ where
                         | SyncError::Keying(_)
                         | SyncError::Crypto(_)
                         | SyncError::Protocol(_)
+                        | SyncError::TransparencyProofRefused(_)
+                        | SyncError::TransparencySecurityViolation(_)
                         | SyncError::Repo(
                             RepoError::RollbackDetected(_) | RepoError::EquivocationDetected(_),
                         )
@@ -74,7 +75,7 @@ where
                 Some(document_id),
                 None,
                 err,
-                now_iso,
+                target.now_iso,
             );
             Ok(false)
         }

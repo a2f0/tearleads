@@ -12,8 +12,9 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, TransparencyTapeSnapshot};
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
+use tearleads_core::transparency::TransparencyTrustManifest;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{DEFAULT_MAX_PREPARATION_ATTEMPTS, SessionContext};
@@ -32,7 +33,9 @@ use crate::remote::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
     RemoteWorkflowOpState, RemoteWorkflowStart, encode_diverged_result, encode_sync_error_payload,
     http_request_digest, is_mutating_http_request, push_invalidation_effect,
-    run_in_savepoint_keeping,
+};
+use crate::remote::remote_tape_transparency::{
+    run_in_transparency_savepoint, settle_rolled_back_taped_violations,
 };
 use crate::sync::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync::sync_runtime::WasmSyncRuntime;
@@ -46,6 +49,7 @@ pub(crate) struct AnsweredWorkflow {
     now_ms: u64,
     now_iso: String,
     answers: Vec<RecordedHttpStep>,
+    transparency_snapshots: Vec<TransparencyTapeSnapshot>,
     /// Randomness drawn so far, so that a run repeats the requests before it.
     rng_tape: Zeroizing<Vec<u8>>,
 }
@@ -171,6 +175,7 @@ impl WasmSyncRuntime {
             now_ms: start.now_ms,
             now_iso: start.now_iso,
             answers: Vec::new(),
+            transparency_snapshots: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
         };
         match self.run_answered_workflow(host, &mut workflow, None, &mut effects) {
@@ -293,16 +298,19 @@ impl WasmSyncRuntime {
         let mut executor = (st.policy == WorkflowExecutionPolicy::LocalOnly)
             .then(|| self.executor.clone())
             .flatten();
+        let transparency_manifest = self.transparency_manifest().cloned();
         let input = AnswerInput {
             api_origin: &api_origin,
             session: session.as_ref(),
+            transparency_manifest: transparency_manifest.as_ref(),
             last_ok_body: last_ok_body.as_deref().map(Vec::as_slice),
         };
         let mut storage = HostStoragePort::new(host);
-        let mut outcome = run_in_savepoint_keeping(
+        let mut outcome = run_in_transparency_savepoint(
             &mut storage,
             keeps_rows,
             crate::remote::remote_tape::steps_may_have_committed(&st.answers),
+            transparency_manifest.is_some(),
             |tx| {
                 evaluate(
                     host,
@@ -314,6 +322,15 @@ impl WasmSyncRuntime {
                     &mut refusal,
                 )
             },
+        );
+        settle_rolled_back_taped_violations(
+            &mut storage,
+            &api_origin,
+            crate::remote::remote_operations::incident_operation(st.spec.operation_name()),
+            &st.now_iso,
+            keeps_rows && matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }),
+            &mut st.transparency_snapshots,
+            refusal.as_mut(),
         );
         if let Some(err) = &refusal {
             record_workflow_keying_incident(&mut storage, &api_origin, &st.spec, err, &st.now_iso);
@@ -346,6 +363,7 @@ impl WasmSyncRuntime {
 struct AnswerInput<'a> {
     api_origin: &'a str,
     session: Option<&'a SessionContext>,
+    transparency_manifest: Option<&'a TransparencyTrustManifest>,
     last_ok_body: Option<&'a [u8]>,
 }
 
@@ -360,7 +378,10 @@ fn evaluate<H: EngineHostCallbacks>(
     auth_scratch: Option<&mut AuthRuntimeScratch>,
     refusal: &mut Option<SyncError>,
 ) -> RemoteStepOutcome {
-    let mut http = StepHttpPort::answered(std::mem::take(&mut st.answers));
+    let mut http = StepHttpPort::answered_with_transparency(
+        std::mem::take(&mut st.answers),
+        std::mem::take(&mut st.transparency_snapshots),
+    );
     let mut rng = HostRng::with_tape(host, &mut st.rng_tape);
     let result = dispatch_tape_spec(
         tx,
@@ -376,6 +397,7 @@ fn evaluate<H: EngineHostCallbacks>(
             spec: &st.spec,
             now_ms: st.now_ms,
             now_iso: &st.now_iso,
+            transparency_manifest: input.transparency_manifest,
             initial_held: None,
             pinned: None,
             hinted_user_key_epochs: None,
@@ -385,8 +407,9 @@ fn evaluate<H: EngineHostCallbacks>(
         },
         input.last_ok_body,
     );
-    let (answers, wanted) = http.into_answers();
+    let (answers, transparency_snapshots, wanted) = http.into_answers_with_transparency();
     st.answers = answers;
+    st.transparency_snapshots = transparency_snapshots;
     if let Some(request) = wanted {
         return RemoteStepOutcome::Yield(request);
     }

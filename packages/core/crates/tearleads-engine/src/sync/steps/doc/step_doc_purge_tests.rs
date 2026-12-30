@@ -21,7 +21,9 @@ use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mo
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
+use crate::sync::deletions::purge::{DocumentId, OrganizationId};
 use crate::sync::deletions::purge_claim::fetch_and_commit_claim;
+use crate::sync::deletions::purge_types::FetchPurgeClaimContext;
 use crate::sync::deletions::purge_world::{
     ALICE_, CAROL_, DAVE_, DEEP, OLD, Person, SUB, TRASH, World, WorldPorts, forge_signature,
 };
@@ -286,14 +288,16 @@ fn commit_claim_with_leaf(world: &mut World, leaf: &serde_json::Value) {
     let committed = fetch_and_commit_claim(
         &mut world.db,
         &mut client,
-        &signers,
-        &groups,
-        DOC,
-        ORG,
-        leaf,
-        None,
-        "notes",
-        "2026-04-03T00:00:00.000Z",
+        &FetchPurgeClaimContext {
+            signers: &signers,
+            groups: &groups,
+            document_id: DocumentId::new(DOC),
+            organization_id: OrganizationId::new(ORG),
+            folder: leaf,
+            verified_head: None,
+            app_kind: "notes",
+            now_iso: "2026-04-03T00:00:00.000Z",
+        },
     );
     assert!(committed.is_ok(), "{committed:?}");
     assert!(world.knows_deletion());

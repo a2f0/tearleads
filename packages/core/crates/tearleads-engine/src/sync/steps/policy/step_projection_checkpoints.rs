@@ -12,6 +12,7 @@ use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
+use crate::backup::IncidentRecordingOutcome;
 use crate::sync::crawl::containers::container_roles::{
     confirm_signed_container, confirm_signed_projection_access,
 };
@@ -420,7 +421,7 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
         SyncError::TransparencySecurityViolation(v)
             if matches!(
                 v.incident.incident_recording,
-                crate::backup::IncidentRecordingOutcome::Failed(_)
+                IncidentRecordingOutcome::Failed(_)
             ) =>
         {
             Some(&v.refusal)
@@ -437,7 +438,7 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
 }
 
 /// Best-effort durable persistence of a `security_incidents` row if `err` has a
-/// [`keying_incident_code`]. Callers need not look at the kind of the error.
+/// [`keying_incident_code`], returning its [`IncidentRecordingOutcome`].
 #[allow(clippy::too_many_arguments)]
 pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -448,17 +449,17 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
     organization_id: Option<&str>,
     err: &SyncError,
     now_iso: &str,
-) {
+) -> IncidentRecordingOutcome {
     let Some(code) = keying_incident_code(err) else {
-        return;
+        return IncidentRecordingOutcome::NotRetained;
     };
-    let (operation, object_kind, object_id, organization_id, evidence_hashes) =
+    let (op, kind, obj_id, org_id, evidence_hashes) =
         if let SyncError::TransparencySecurityViolation(v) = err {
             (
                 operation,
                 "unknown",
                 Some(v.incident.log_id.as_str()),
-                organization_id,
+                organization_id.or(v.incident.organization_id.as_deref()),
                 v.incident.evidence_hashes.clone(),
             )
         } else {
@@ -467,29 +468,27 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
                 Some((org, root)) => (ROOT_REFUSED, "container", Some(root), Some(org)),
                 None => incident_subject(err, (operation, object_kind, object_id, organization_id)),
             };
-            (
-                op,
-                kind,
-                obj_id,
-                org_id,
-                tearleads_core::canonical::StringMap::new(),
-            )
+            (op, kind, obj_id, org_id, StringMap::new())
         };
-    let _ = append_security_incident(
-        storage,
-        &SecurityIncidentWrite {
-            trust_domain: trust_domain.map(str::to_owned),
-            code: code.to_owned(),
-            operation: operation.to_owned(),
-            object_kind: object_kind.to_owned(),
-            object_id: object_id.map(str::to_owned),
-            organization_id: organization_id.map(str::to_owned),
-            evidence_hashes,
-            detected_at: now_iso.to_owned(),
-            last_detected_at: now_iso.to_owned(),
-            occurrence_count: 1,
+    let write = SecurityIncidentWrite {
+        trust_domain: trust_domain.map(str::to_owned),
+        code: code.to_owned(),
+        operation: op.to_owned(),
+        object_kind: kind.to_owned(),
+        object_id: obj_id.map(str::to_owned),
+        organization_id: org_id.map(str::to_owned),
+        evidence_hashes,
+        detected_at: now_iso.to_owned(),
+        last_detected_at: now_iso.to_owned(),
+        occurrence_count: 1,
+    };
+    match append_security_incident(storage, &write) {
+        Ok(Some(rec)) => IncidentRecordingOutcome::Recorded {
+            incident_id: rec.id,
         },
-    );
+        Ok(None) => IncidentRecordingOutcome::NotRetained,
+        Err(err) => IncidentRecordingOutcome::Failed(err.to_string()),
+    }
 }
 #[cfg(test)]
 #[path = "linked_folder_state_tests.rs"]

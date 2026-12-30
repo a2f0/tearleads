@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::transparency::TransparencyTrustManifest;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::{DefaultSyncLaneExecutor, PinnedProjections};
@@ -32,6 +33,7 @@ pub(crate) struct TapeStepInput<'a> {
     pub(crate) spec: &'a RemoteTapeSpec,
     pub(crate) now_ms: u64,
     pub(crate) now_iso: &'a str,
+    pub(crate) transparency_manifest: Option<&'a TransparencyTrustManifest>,
     pub(crate) initial_held: Option<&'a HeldProjectionCitations>,
     pub(crate) pinned: Option<&'a PinnedProjections>,
     pub(crate) hinted_user_key_epochs: Option<&'a StringMap<u32>>,
@@ -59,6 +61,7 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let answered = http.answered_count();
     let mut sync_client = SyncHttpClient::new(api_origin, http, &clock)?;
+    sync_client.set_transparency_manifest(input.transparency_manifest.cloned());
     sync_client.set_preparation_wait_hook(|_| {});
     if let Some(s) = session_snapshot {
         sync_client.set_session(s.clone())?;

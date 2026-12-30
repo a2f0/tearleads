@@ -58,7 +58,7 @@ pub use self::transport::{
 };
 pub use self::trust::{
     auth, device_chain, device_chain_history, principal_sync, recipient_checkpoints, session_root,
-    user_identity_step,
+    transparency_gate, user_identity_step,
 };
 pub(crate) use self::trust::{
     device_chain_step, device_keys, named_identity, root_founders, vouched_users,
@@ -69,6 +69,7 @@ pub(crate) use self::trust::{held_people_fixtures, recite_test_fixtures, unread_
 #[cfg(test)]
 pub(crate) use self::crawl::refused_folder::explain_refused_folder;
 pub(crate) use self::deletions::purge_claim::fetch_and_commit_claim;
+pub(crate) use self::deletions::purge_types::FetchPurgeClaimContext;
 pub use self::documents::record_writer::{
     RecordWriter, RecordWriterScope, derive_record_peer_id, draw_new_row_salt, new_record_writer,
     new_record_writer_for_signer, resolve_record_writer, resolve_record_writer_for_signer,

@@ -60,7 +60,9 @@ fn without_a_key(
         // This install signs no share either, and has to learn of its removal.
         SyncError::OwnDevice(OwnDeviceFault::Removed { .. }) => Err(reason),
         _ if gives_less => Ok(FolderForShare::AsGiven {
-            refusal: keying_incident_code(&reason).is_some().then_some(reason),
+            refusal: (keying_incident_code(&reason).is_some()
+                || reason.is_transparency_violation())
+            .then_some(reason),
         }),
         _ if may_get_key_later(&reason) => Err(SyncError::FolderKeyNotRenewed {
             container_id: container_id.to_owned(),
