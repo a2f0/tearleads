@@ -9,6 +9,7 @@ use tearleads_client::repos::identity_pins::{
     get_trusted_user_identity_pin,
 };
 use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::transparency::TransparencyTrustManifest;
 use tearleads_engine::admin::group_commit::directory_member_identity;
 use tearleads_engine::admin::policy_history_page_step::{
     PolicyHistoryPageRead, PolicyHistoryPageReadStep,
@@ -56,10 +57,13 @@ pub(crate) fn prepare_load_policy_history_page(
     executor: Option<&DefaultSyncLaneExecutor>,
     mut read: PolicyHistoryPageRead,
     now_ms: u64,
+    transparency_manifest: Option<TransparencyTrustManifest>,
 ) -> PreparedRead {
     read.history.signers = trusted_signers(executor, Some(&read.history.organization_id));
     read.history.now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
-    PreparedRead::PolicyHistoryPage(Box::new(PolicyHistoryPageReadStep::new(read)))
+    PreparedRead::PolicyHistoryPage(Box::new(
+        PolicyHistoryPageReadStep::new(read).with_transparency_manifest(transparency_manifest),
+    ))
 }
 
 fn verify_cached_user_identity_pin(
@@ -134,6 +138,7 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     spec: &OrgWorkflowSpec,
+    transparency_manifest: Option<TransparencyTrustManifest>,
 ) -> Result<PreparedRead, SyncError> {
     let OrgWorkflowSpec::ImportVerifiedUser(import) = spec else {
         return Err(SyncError::Protocol(
@@ -192,11 +197,14 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
                     provenance: *provenance,
                     ..cached
                 }),
-                fetch: UserIdentityReadStep::for_organization(
-                    organization_id.as_deref(),
-                    user_id,
-                    *provenance,
-                    expected,
+                fetch: Box::new(
+                    UserIdentityReadStep::for_organization(
+                        organization_id.as_deref(),
+                        user_id,
+                        *provenance,
+                        expected,
+                    )
+                    .with_transparency_manifest(transparency_manifest),
                 ),
             });
         }
@@ -217,12 +225,49 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
         signed_bundle_fingerprint: signed.as_deref(),
         ..expected
     };
-    Ok(PreparedRead::Remote(VerifiedRead::UserIdentity(
+    Ok(PreparedRead::Remote(VerifiedRead::UserIdentity(Box::new(
         UserIdentityReadStep::for_organization(
             organization_id.as_deref(),
             user_id,
             *provenance,
             expected,
-        ),
-    )))
+        )
+        .with_transparency_manifest(transparency_manifest),
+    ))))
+}
+
+pub(crate) enum VerifiedReadResult {
+    UserIdentity(Box<TrustedUserIdentityPin>),
+    DeviceList(Vec<tearleads_engine::auth::device_management::UserDeviceSummary>),
+}
+
+impl VerifiedReadResult {
+    pub(crate) fn encode(self) -> Result<ReadOutput, SyncError> {
+        Ok(match self {
+            Self::UserIdentity(pin) => encode_imported_user(&pin)?,
+            Self::DeviceList(devices) => (
+                crate::auth::commands_verified_device_read::encode_device_list(devices),
+                Vec::new(),
+            ),
+        })
+    }
+}
+
+pub(crate) fn record_verified_read_incident<H: crate::host_bridge::EngineHostCallbacks>(
+    storage: &mut crate::host_bridge::HostStoragePort<'_, H>,
+    api_origin: &str,
+    operation: &str,
+    now_iso: &str,
+    err: &SyncError,
+) {
+    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        operation,
+        "principal",
+        None,
+        None,
+        err,
+        now_iso,
+    );
 }

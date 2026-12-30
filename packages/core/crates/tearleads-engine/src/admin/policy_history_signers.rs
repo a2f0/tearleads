@@ -9,24 +9,49 @@
 use std::collections::VecDeque;
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
+use tearleads_client::ports::{HttpHeader, StoragePort, TransparencyStepTape};
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, get_effective_user_identity_pin,
+};
 use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::keying::device::progress::HeldSigningKey;
+use tearleads_core::transparency::TransparencyTrustManifest;
 
 use super::policy_history_walk::VerifiedPageSlice;
-use super::policy_signer_identities::{authorizing_projection, knows_signer, projection_member};
-use crate::sync::device_chain::SyncedUserDeviceChain;
-use crate::sync::device_chain_step::{DeviceChainPager, DeviceChainSyncStep, DeviceChainTarget};
+use super::policy_signer_identities::{
+    add_device_signers, authorizing_projection, device_signed_users, knows_signer,
+    pinned_chain_target, projection_member, push_signer,
+};
+use crate::sync::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_with_pop};
+use crate::sync::device_chain_step::{DeviceChainPager, DeviceChainSyncStep};
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
+use crate::sync::transparency_gate::{
+    RootIdentityTransparencyCheck, TapeCapturedTransparency, advance_concurrent_pin_retry,
+    capture_global_transparency_request_with_tape, enforce_root_identity_transparency_with_tape,
+};
 use crate::sync::verified_read::{
-    VerifiedReadProgress, VerifiedReadStep, as_certain_contradiction, take_read_response,
+    VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep, as_certain_contradiction,
+    take_read_response,
 };
 use crate::sync::vouched_users::of_devices;
 use crate::sync::{SyncError, hex_lower, validate_path_segment};
+use crate::transparency::TransparencyEnforcementOutcome;
+
+struct WarmupTargets<'a> {
+    signers: &'a mut Vec<PrincipalPolicySignerKey>,
+    held: &'a mut Vec<UnstoredIdentity>,
+    warmed_users: &'a mut StringSet,
+}
+
+enum HeldIdentityGate {
+    Plain,
+    Enforced {
+        captured: Box<TapeCapturedTransparency>,
+        header: HttpHeader,
+        retries: u8,
+    },
+}
 
 enum ActiveWarmup {
     PinnedChain {
@@ -35,6 +60,7 @@ enum ActiveWarmup {
     },
     HeldIdentity {
         user_id: String,
+        gate: HeldIdentityGate,
     },
     HeldDevices {
         person: Box<UnstoredIdentity>,
@@ -49,6 +75,7 @@ pub(super) struct SignerWarmup {
     pub(super) page: VerifiedPageSlice,
     remaining: VecDeque<String>,
     needs_devices: StringSet,
+    transparency_manifest: Option<TransparencyTrustManifest>,
     active: Option<ActiveWarmup>,
 }
 
@@ -64,6 +91,7 @@ impl SignerWarmup {
         held: &[UnstoredIdentity],
         warmed_users: &StringSet,
         external_authority: Option<&Value>,
+        transparency_manifest: Option<TransparencyTrustManifest>,
     ) -> Self {
         add_pinned_root_signers(storage, api_origin, organization_id, &page.entries, signers);
         let remaining = collect_page_signer_candidates(
@@ -83,8 +111,42 @@ impl SignerWarmup {
             page,
             remaining,
             needs_devices,
+            transparency_manifest,
             active: None,
         }
+    }
+
+    pub(super) fn request_headers(&self) -> Vec<HttpHeader> {
+        match &self.active {
+            Some(ActiveWarmup::HeldIdentity {
+                gate: HeldIdentityGate::Enforced { header, .. },
+                ..
+            }) => vec![header.clone()],
+            _ => Vec::new(),
+        }
+    }
+
+    fn begin_held_identity<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        user_id: String,
+        retries: u8,
+        tape: Option<&mut TransparencyStepTape>,
+    ) -> Result<VerifiedReadProgress<()>, SyncError> {
+        let path = format!("/auth/user-identity/{user_id}");
+        let gate = if let Some(ref manifest) = self.transparency_manifest {
+            let (captured, header) =
+                capture_global_transparency_request_with_tape(storage, manifest, &path, tape)?;
+            HeldIdentityGate::Enforced {
+                captured: Box::new(captured),
+                header,
+                retries,
+            }
+        } else {
+            HeldIdentityGate::Plain
+        };
+        self.active = Some(ActiveWarmup::HeldIdentity { user_id, gate });
+        Ok(VerifiedReadProgress::Get(path))
     }
 
     fn start_next<S: StoragePort + ?Sized>(
@@ -93,10 +155,11 @@ impl SignerWarmup {
         api_origin: &str,
         held: &mut Vec<UnstoredIdentity>,
         warmed_users: &mut StringSet,
-    ) -> Option<VerifiedReadProgress<()>> {
+        tape: Option<&mut TransparencyStepTape>,
+    ) -> Result<Option<VerifiedReadProgress<()>>, SyncError> {
         loop {
             let Some(user_id) = self.remaining.pop_front() else {
-                return Some(VerifiedReadProgress::Done(()));
+                return Ok(Some(VerifiedReadProgress::Done(())));
             };
             if let Some(target) =
                 pinned_chain_target(storage, api_origin, &self.organization_id, &user_id)
@@ -106,7 +169,7 @@ impl SignerWarmup {
                     user_id,
                     step: Box::new(DeviceChainSyncStep::new(target)),
                 });
-                return None;
+                return Ok(None);
             }
             if let Some(pos) = held.iter().position(|p| p.user_id() == user_id) {
                 if held.get(pos).is_some_and(UnstoredIdentity::has_devices)
@@ -119,28 +182,134 @@ impl SignerWarmup {
                 let pager = DeviceChainPager::new(&user_id, 0);
                 let path = pager.path();
                 self.active = Some(ActiveWarmup::HeldDevices { person, pager });
-                return Some(VerifiedReadProgress::Get(path));
+                return Ok(Some(VerifiedReadProgress::Get(path)));
             }
-            let path = format!("/auth/user-identity/{user_id}");
-            self.active = Some(ActiveWarmup::HeldIdentity { user_id });
-            return Some(VerifiedReadProgress::Get(path));
+            return self
+                .begin_held_identity(storage, user_id, 0, tape)
+                .map(Some);
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    fn step_held_identity<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        call: VerifiedReadCall<'_>,
+        user_id: String,
+        gate: HeldIdentityGate,
+        targets: WarmupTargets<'_>,
+    ) -> Result<Option<VerifiedReadProgress<()>>, SyncError> {
+        let VerifiedReadCall {
+            api_origin,
+            now_iso,
+            incoming,
+            mut tape,
+        } = call;
+        let WarmupTargets {
+            signers,
+            held,
+            warmed_users,
+        } = targets;
+        let body = match take_read_response(incoming) {
+            Ok(val) => val,
+            Err(err) if err.is_temporary() || matches!(err, SyncError::Keying(_)) => {
+                return Err(err);
+            }
+            Err(_) => {
+                let _ = warmed_users.insert(user_id);
+                return Ok(None);
+            }
+        };
+        let person = match gate {
+            HeldIdentityGate::Plain => UnstoredIdentity::served_for_org(
+                api_origin,
+                Some(self.organization_id.clone()),
+                &user_id,
+                &body,
+                now_iso,
+            )?,
+            HeldIdentityGate::Enforced {
+                captured,
+                mut retries,
+                ..
+            } => {
+                let (pin, verified_pop) = verify_user_identity_response_with_pop(
+                    api_origin,
+                    &user_id,
+                    &body,
+                    IdentityPinProvenance::Observed,
+                    now_iso,
+                    ExpectedUserIdentityFingerprints::default(),
+                )?;
+                let manifest = self.transparency_manifest.as_ref().ok_or_else(|| {
+                    SyncError::protocol("signer warmup proof phase missing manifest")
+                })?;
+                let check = RootIdentityTransparencyCheck {
+                    manifest,
+                    api_origin,
+                    organization_id: Some(&self.organization_id),
+                    now_iso,
+                    verified_pop: &verified_pop,
+                };
+                match enforce_root_identity_transparency_with_tape(
+                    storage,
+                    &captured,
+                    tape.as_deref_mut(),
+                    &check,
+                    &body,
+                    |_| Ok(()),
+                )? {
+                    TransparencyEnforcementOutcome::Committed { .. } => {
+                        UnstoredIdentity::from_verified_pin(
+                            Some(self.organization_id.clone()),
+                            pin,
+                        )?
+                    }
+                    TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids } => {
+                        advance_concurrent_pin_retry(
+                            "auth.user_identity",
+                            &mut retries,
+                            &moved_log_ids,
+                        )?;
+                        return self
+                            .begin_held_identity(storage, user_id, retries, tape)
+                            .map(Some);
+                    }
+                }
+            }
+        };
+        push_signer(signers, person.root_signer_key());
+        if self.needs_devices.contains(&user_id) {
+            let _ = warmed_users.insert(user_id.clone());
+            let pager = DeviceChainPager::new(&user_id, 0);
+            let path = pager.path();
+            self.active = Some(ActiveWarmup::HeldDevices {
+                person: Box::new(person),
+                pager,
+            });
+            return Ok(Some(VerifiedReadProgress::Get(path)));
+        }
+        held.push(person);
+        Ok(None)
+    }
+
     pub(super) fn step<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
+        call: VerifiedReadCall<'_>,
         signers: &mut Vec<PrincipalPolicySignerKey>,
         held: &mut Vec<UnstoredIdentity>,
         warmed_users: &mut StringSet,
-        mut incoming: Option<Result<Value, SyncError>>,
     ) -> Result<VerifiedReadProgress<()>, SyncError> {
+        let VerifiedReadCall {
+            api_origin,
+            now_iso,
+            mut incoming,
+            mut tape,
+        } = call;
         loop {
             if self.active.is_none()
-                && let Some(progress) = self.start_next(storage, api_origin, held, warmed_users)
+                && let Some(progress) =
+                    self.start_next(storage, api_origin, held, warmed_users, tape.as_deref_mut())?
             {
                 return Ok(progress);
             }
@@ -163,36 +332,25 @@ impl SignerWarmup {
                         }
                     }
                 }
-                Some(ActiveWarmup::HeldIdentity { user_id }) => {
-                    let body = match take_read_response(incoming.take()) {
-                        Ok(val) => val,
-                        Err(err) if err.is_temporary() || matches!(err, SyncError::Keying(_)) => {
-                            return Err(err);
-                        }
-                        Err(_) => {
-                            let _ = warmed_users.insert(user_id);
-                            continue;
-                        }
-                    };
-                    let person = UnstoredIdentity::served_for_org(
-                        api_origin,
-                        Some(self.organization_id.clone()),
-                        &user_id,
-                        &body,
-                        now_iso,
-                    )?;
-                    push_signer(signers, person.root_signer_key());
-                    if self.needs_devices.contains(&user_id) {
-                        let _ = warmed_users.insert(user_id.clone());
-                        let pager = DeviceChainPager::new(&user_id, 0);
-                        let path = pager.path();
-                        self.active = Some(ActiveWarmup::HeldDevices {
-                            person: Box::new(person),
-                            pager,
-                        });
-                        return Ok(VerifiedReadProgress::Get(path));
+                Some(ActiveWarmup::HeldIdentity { user_id, gate }) => {
+                    if let Some(progress) = self.step_held_identity(
+                        storage,
+                        VerifiedReadCall {
+                            api_origin,
+                            now_iso,
+                            incoming: incoming.take(),
+                            tape: tape.as_deref_mut(),
+                        },
+                        user_id,
+                        gate,
+                        WarmupTargets {
+                            signers,
+                            held,
+                            warmed_users,
+                        },
+                    )? {
+                        return Ok(progress);
                     }
-                    held.push(person);
                 }
                 Some(ActiveWarmup::HeldDevices {
                     mut person,
@@ -261,27 +419,6 @@ fn add_pinned_root_signers<S: StoragePort + ?Sized>(
             });
         }
     }
-}
-
-fn push_signer(signers: &mut Vec<PrincipalPolicySignerKey>, key: PrincipalPolicySignerKey) {
-    if !knows_signer(signers, &key.user_id, &key.signing_key_fingerprint) {
-        signers.push(key);
-    }
-}
-
-fn device_signed_users(prior_entries: &[(String, Value)], entries: &[Value]) -> StringSet {
-    prior_entries
-        .iter()
-        .map(|(_, entry)| entry)
-        .chain(entries.iter())
-        .filter_map(|entry| entry.get("state"))
-        .filter_map(|state| {
-            let uid = state.get("signerUserId").and_then(Value::as_str)?;
-            let dev_id = state.get("signerDeviceId").and_then(Value::as_str)?;
-            matches!(parse_artifact_signer(dev_id), ArtifactSigner::Device { .. })
-                .then(|| uid.to_owned())
-        })
-        .collect()
 }
 
 /// Collects pinned signers needing device chains plus unpinned signers that are
@@ -356,39 +493,4 @@ fn collect_page_signer_candidates<S: StoragePort + ?Sized>(
         prev_anchored = entry_anchored;
     }
     missing
-}
-
-fn pinned_chain_target<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    organization_id: &str,
-    user_id: &str,
-) -> Option<DeviceChainTarget> {
-    let pin = get_effective_user_identity_pin(storage, api_origin, Some(organization_id), user_id)
-        .ok()??;
-    Some(DeviceChainTarget {
-        organization_id: Some(organization_id.to_owned()),
-        user_id: user_id.to_owned(),
-        root_signing_public_key: decode_canonical_base64(&pin.signing_public_key)?,
-        root_recovery_public_key: decode_canonical_base64(&pin.encapsulation_public_key)?,
-        starting_chain: None,
-    })
-}
-
-fn add_device_signers(
-    signers: &mut Vec<PrincipalPolicySignerKey>,
-    user_id: &str,
-    synced: &SyncedUserDeviceChain,
-) {
-    for device in &synced.chain.devices {
-        if let HeldSigningKey::Bytes(ref public_key) = device.signing_public_key
-            && !knows_signer(signers, user_id, &device.signing_key_fingerprint)
-        {
-            signers.push(PrincipalPolicySignerKey {
-                user_id: user_id.to_owned(),
-                signing_key_fingerprint: device.signing_key_fingerprint.clone(),
-                signing_public_key: public_key.clone(),
-            });
-        }
-    }
 }

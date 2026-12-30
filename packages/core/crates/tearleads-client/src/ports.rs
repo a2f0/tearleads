@@ -251,6 +251,14 @@ pub struct ReciteCandidateSnapshot {
     pub unsynced_structural_ids: Vec<String>,
 }
 
+#[path = "ports_transparency.rs"]
+mod transparency;
+pub use transparency::{
+    RecordedIncidentStatus, RecordedTransparencyViolation, TapedIncidentDurability,
+    TransparencyStepTape, TransparencyTapeMode, TransparencyTapeSnapshot,
+    TransparencyTapeStepState,
+};
+
 /// Target-neutral HTTP transport port.
 pub trait HttpPort {
     /// Sends one HTTP request and returns its response.
@@ -283,6 +291,16 @@ pub trait HttpPort {
     /// Records the descendant-recitation candidate snapshot captured on the
     /// first execution of a tape pass so subsequent replays stay deterministic.
     fn record_recite_snapshot(&mut self, _snapshot: ReciteCandidateSnapshot) {}
+
+    /// Moves the tape-backed transparency snapshot log out of a tape-driven
+    /// [`HttpPort`] for one step-machine invocation (`None` on live ports).
+    fn take_transparency_tape(&mut self) -> Option<TransparencyStepTape> {
+        None
+    }
+
+    /// Restores the updated tape-backed transparency snapshot log after a
+    /// step-machine invocation.
+    fn restore_transparency_tape(&mut self, _tape: TransparencyStepTape) {}
 }
 
 /// Lifecycle state of a realtime WebSocket connection.

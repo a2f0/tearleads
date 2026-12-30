@@ -21,6 +21,9 @@ use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::transport::error::{
     classify_http_error, parse_json_response_body, parse_retry_after_ms,
 };
+use crate::sync::transport::http::{
+    build_json_headers, encode_optional_json_body, resolve_api_url, resolve_raw_get_url,
+};
 use crate::sync::transport::origin::canonical_auth_origin;
 
 #[path = "step_http_blocking.rs"]
@@ -80,26 +83,27 @@ impl StepHttpEnv<'_> {
         body: Option<&Value>,
         authenticated: bool,
     ) -> Result<HttpRequest, SyncError> {
-        let encoded_body = match body {
-            Some(val) => serde_json::to_vec(val).map_err(|err| {
-                SyncError::Protocol(format!("failed to encode request JSON: {err}"))
-            })?,
-            None => Vec::new(),
-        };
-        let mut headers = Vec::with_capacity(3);
-        headers.push(HttpHeader {
-            name: "Accept".to_owned(),
-            value: "application/json".to_owned(),
-        });
-        if body.is_some() {
-            headers.push(HttpHeader {
-                name: "Content-Type".to_owned(),
-                value: "application/json".to_owned(),
-            });
-        }
-        if authenticated {
-            headers.push(self.bearer_header()?);
-        }
+        self.build_json_request_with_headers(method, path_and_query, body, authenticated, &[])
+    }
+
+    /// Builds a JSON HTTP request with extra protocol headers (such as
+    /// `X-Tearleads-Known-Checkpoints`).
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Protocol`] if serialization fails or an authenticated
+    /// request is attempted without an active Bearer token.
+    #[inline(never)]
+    pub fn build_json_request_with_headers(
+        &self,
+        method: HttpMethod,
+        path_and_query: &str,
+        body: Option<&Value>,
+        authenticated: bool,
+        extra_headers: &[HttpHeader],
+    ) -> Result<HttpRequest, SyncError> {
+        let encoded_body = encode_optional_json_body(body)?;
+        let bearer = authenticated.then(|| self.bearer_header()).transpose()?;
+        let headers = build_json_headers(body.is_some(), bearer, extra_headers);
         Ok(HttpRequest {
             method,
             url: self.build_url(path_and_query),
@@ -159,18 +163,7 @@ impl StepHttpEnv<'_> {
         authenticated: bool,
         range_header: Option<&str>,
     ) -> Result<HttpRequest, SyncError> {
-        let trimmed = url_or_path.trim();
-        let url = if is_absolute_url(trimmed) {
-            let target_origin = canonical_auth_origin(trimmed)?;
-            if authenticated && target_origin != self.api_origin {
-                return Err(SyncError::Protocol(format!(
-                    "refusing to send Bearer credentials to cross-origin URL ({target_origin})"
-                )));
-            }
-            trimmed.to_owned()
-        } else {
-            self.build_url(trimmed)
-        };
+        let url = resolve_raw_get_url(self.api_origin, url_or_path, authenticated)?;
         let mut headers = Vec::new();
         if authenticated {
             headers.push(self.bearer_header()?);
@@ -190,11 +183,7 @@ impl StepHttpEnv<'_> {
     }
 
     fn build_url(&self, path_and_query: &str) -> String {
-        if path_and_query.starts_with('/') {
-            format!("{}{path_and_query}", self.api_origin)
-        } else {
-            format!("{}/{path_and_query}", self.api_origin)
-        }
+        resolve_api_url(self.api_origin, path_and_query)
     }
 
     fn bearer_header(&self) -> Result<HttpHeader, SyncError> {
@@ -333,14 +322,5 @@ pub(in crate::sync) fn require_incoming_response(
         SyncError::Protocol(format!(
             "step machine resumed in phase '{phase}' without an HTTP response"
         ))
-    })
-}
-
-fn is_absolute_url(raw: &str) -> bool {
-    raw.split_once("://").is_some_and(|(scheme, _)| {
-        !scheme.is_empty()
-            && scheme
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
     })
 }

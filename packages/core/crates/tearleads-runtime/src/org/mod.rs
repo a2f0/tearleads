@@ -49,3 +49,5 @@ pub(crate) mod tests_remote_org_proto;
 pub(crate) mod tests_remote_org_restore;
 #[cfg(test)]
 pub(crate) mod tests_remote_unanswered_rotation;
+#[cfg(test)]
+pub(crate) mod tests_verified_read_transparency;

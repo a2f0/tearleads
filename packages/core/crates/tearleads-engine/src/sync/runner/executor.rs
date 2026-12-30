@@ -1,16 +1,15 @@
 //! Production [`SyncLaneExecutor`] implementation (`DefaultSyncLaneExecutor`)
-//! driving real cryptographic projection verification, container KEK & document
-//! DEK recovery, document push/pull/conflict/rebase sync, encrypted attachment v2
-//! upload/bind/detach/hydration, document creation, and document purge against
-//! real Tearleads APIs over target-neutral I/O ports.
+//! driving cryptographic projection verification, KEK/DEK recovery, document
+//! sync, attachment v2 upload/hydration, and purge over target-neutral ports.
 
 use std::fmt;
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{StoragePort, TransparencyStepTape};
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::device::progress::UserDeviceChain;
+use tearleads_core::transparency::TransparencyTrustManifest;
 use zeroize::Zeroizing;
 
 #[path = "executor_org_trust.rs"]
@@ -80,6 +79,8 @@ pub struct DefaultSyncLaneExecutor {
     pub(in crate::sync) loro_lifetime:
         crate::sync::documents::document_loro_isolation::LoroLifetimeState,
     pub(in crate::sync) signed_access_side_effects: SignedAccessSideEffects,
+    pub(in crate::sync) transparency_manifest: Option<TransparencyTrustManifest>,
+    pub(in crate::sync) transparency_tape: Option<TransparencyStepTape>,
     stats: SyncExecutorStats,
 }
 
@@ -154,6 +155,8 @@ impl DefaultSyncLaneExecutor {
             loro_lifetime:
                 crate::sync::documents::document_loro_isolation::LoroLifetimeState::default(),
             signed_access_side_effects: SignedAccessSideEffects::default(),
+            transparency_manifest: None,
+            transparency_tape: None,
             stats: SyncExecutorStats::default(),
         }
     }
@@ -461,24 +464,6 @@ impl DefaultSyncLaneExecutor {
             mutation_context_for_author!(self, author, now_iso),
             &mut self.known_container_keks,
         )
-    }
-
-    pub(in crate::sync) fn has_removed_slot_states(&self, document_id: &str) -> bool {
-        self.removed_slot_states
-            .get(document_id)
-            .is_some_and(|m| !m.is_empty())
-    }
-
-    pub(in crate::sync) fn rejected_served_bindings_mut(&mut self) -> &mut StringSet {
-        &mut self.rejected_served_bindings
-    }
-
-    pub(in crate::sync) fn recovered_kek_log_epochs_mut(&mut self) -> &mut StringMap<u32> {
-        &mut self.recovered_kek_log_epochs
-    }
-
-    pub(in crate::sync) fn stats_mut(&mut self) -> &mut SyncExecutorStats {
-        &mut self.stats
     }
 }
 

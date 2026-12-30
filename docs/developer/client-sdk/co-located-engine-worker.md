@@ -116,7 +116,7 @@ and by [`packages/app-electrobun`](../../../packages/app-electrobun/) in
 | Asset | Package export | Role |
 | --- | --- | --- |
 | `/engine-worker.js` | `@tearleads/client-sdk/sqlite/engine-worker.js` | Dedicated Worker bundle entrypoint ([`engineWorkerEntrypoint.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerEntrypoint.ts)) |
-| `/tearleads_engine_wasm.wasm` | `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | `tearleads-engine-wasm` `wasm32-wasip1` binary (≤ 2,442,000 B gzip) |
+| `/tearleads_engine_wasm.wasm` | `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | `tearleads-engine-wasm` `wasm32-wasip1` binary (≤ 2,512,000 B gzip) |
 | `/sqlite3.wasm` | `@tearleads/client-sdk/sqlite/sqlite3.wasm` | SQLite3MultipleCiphers WebAssembly loaded beside the worker |
 
 ## Host imports and WASM ABI
@@ -491,7 +491,7 @@ Later runs append checkpoints, with per-crate WASM size attribution, to the
 [engine-worker ledger](../../../packages/performance/results/engine-worker/README.md)
 (`bun run perf:engine-worker:record`) that the metrics site charts.
 To inspect `tearleads_engine_wasm.wasm` section and symbol attribution (built
-under the 2,442,000 B gzip ceiling in
+under the 2,512,000 B gzip ceiling in
 [`buildEngineWasm.sh`](../../../packages/core/scripts/buildEngineWasm.sh), which
 the inspector in
 [`wasmBinaryInspect.ts`](../../../packages/core/scripts/wasmBinaryInspect.ts)

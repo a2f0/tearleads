@@ -58,7 +58,7 @@ pub use self::transport::{
 };
 pub use self::trust::{
     auth, device_chain, device_chain_history, principal_sync, recipient_checkpoints, session_root,
-    user_identity_step,
+    transparency_gate, user_identity_step,
 };
 pub(crate) use self::trust::{
     device_chain_step, device_keys, named_identity, root_founders, vouched_users,

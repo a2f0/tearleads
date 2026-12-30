@@ -6,7 +6,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::transparency_pins::{
     ExpectedTransparencyPin, TransparencyLogPin, TransparencyLogPinAdvance,
     VerifiedCandidateWitnessed, advance_transparency_log_pin_cas, get_transparency_log_pin,
-    list_transparency_log_pins,
+    list_transparency_log_pins, merge_verified_transparency_log_pin_monotonic,
 };
 use tearleads_client::schema::{
     CANONICAL_LOCAL_SCHEMA_MIGRATIONS, LOCAL_SCHEMA_LATEST_VERSION, ensure_all_client_tables,
@@ -17,8 +17,9 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_core::transparency::{
     PinnedWitnessKey, SignedTransparencyCheckpoint, UnsignedTransparencyCheckpoint,
-    WitnessCosignatureAlgorithm, ed25519_public_key_from_seed, sign_transparency_checkpoint,
-    sign_witness_cosignature_ed25519, verify_witness_quorum,
+    UnwitnessedCheckpointEntry, UnwitnessedCheckpointQueue, WitnessCosignatureAlgorithm,
+    ed25519_public_key_from_seed, sign_transparency_checkpoint, sign_witness_cosignature_ed25519,
+    verify_witness_quorum,
 };
 
 use crate::NativeSqliteConnection;
@@ -77,10 +78,9 @@ fn try_advance(
         )
         .unwrap()
     });
-    let candidate_witnessed = match (witnessed, quorum.as_ref()) {
-        (Some(checkpoint), Some(quorum)) => Some(VerifiedCandidateWitnessed { checkpoint, quorum }),
-        _ => None,
-    };
+    let candidate_witnessed = witnessed
+        .zip(quorum.as_ref())
+        .map(|(checkpoint, quorum)| VerifiedCandidateWitnessed { checkpoint, quorum });
     advance_transparency_log_pin_cas(
         conn,
         &TransparencyLogPinAdvance {
@@ -117,11 +117,14 @@ fn migration_v36_to_v37_creates_transparency_log_pins_table() {
     assert_eq!(get_transparency_log_pin(&mut conn, LOG_ID).unwrap(), None);
 }
 
-#[test]
-fn transparency_log_pins_repo_roundtrips_cas_advance_and_listing() {
+fn seed_pin_db() -> (
+    NativeSqliteConnection,
+    TransparencyLogPin,
+    SignedTransparencyCheckpoint,
+    SignedTransparencyCheckpoint,
+) {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     ensure_all_client_tables(&mut conn, 1_000).unwrap();
-
     let wit10 = build_cp(LOG_ID, 10, 0x10, Some(0xa0), Some(1_000));
     let seen15 = build_cp(LOG_ID, 15, 0x15, Some(0xa5), None);
     let initial = try_advance(
@@ -132,6 +135,35 @@ fn transparency_log_pins_repo_roundtrips_cas_advance_and_listing() {
         1_050,
     )
     .unwrap();
+    (conn, initial, seen15, wit10)
+}
+
+fn candidate_pin(
+    seen: SignedTransparencyCheckpoint,
+    wit: SignedTransparencyCheckpoint,
+    unwitnessed: &[(u64, u64)],
+) -> TransparencyLogPin {
+    let entries = unwitnessed
+        .iter()
+        .map(
+            |&(tree_size, first_seen_unix_seconds)| UnwitnessedCheckpointEntry {
+                tree_size,
+                first_seen_unix_seconds,
+            },
+        )
+        .collect();
+    TransparencyLogPin {
+        log_id: LOG_ID.to_owned(),
+        latest_seen_checkpoint: seen,
+        latest_witnessed_checkpoint: Some(wit),
+        unwitnessed_checkpoints: UnwitnessedCheckpointQueue::from_entries(entries).unwrap(),
+        updated_at: UPDATED_AT.to_owned(),
+    }
+}
+
+#[test]
+fn transparency_log_pins_repo_roundtrips_cas_advance_and_listing() {
+    let (mut conn, initial, _, _) = seed_pin_db();
     assert_eq!(
         get_transparency_log_pin(&mut conn, LOG_ID)
             .unwrap()
@@ -170,19 +202,7 @@ fn transparency_log_pins_repo_roundtrips_cas_advance_and_listing() {
 
 #[test]
 fn transparency_log_pins_repo_refuses_conflict_equivocation_rollback_and_corrupt_row() {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_all_client_tables(&mut conn, 1_000).unwrap();
-
-    let wit10 = build_cp(LOG_ID, 10, 0x10, Some(0xa0), Some(1_000));
-    let seen15 = build_cp(LOG_ID, 15, 0x15, Some(0xa5), None);
-    let initial = try_advance(
-        &mut conn,
-        &ExpectedTransparencyPin::default(),
-        &seen15,
-        Some(&wit10),
-        1_050,
-    )
-    .unwrap();
+    let (mut conn, initial, seen15, wit10) = seed_pin_db();
     let expected = ExpectedTransparencyPin::from_pin(Some(&initial));
 
     let seen16 = build_cp(LOG_ID, 16, 0x16, Some(0xa6), None);
@@ -226,4 +246,71 @@ fn transparency_log_pins_repo_refuses_conflict_equivocation_rollback_and_corrupt
         get_transparency_log_pin(&mut conn, LOG_ID),
         Err(RepoError::CorruptRow(_))
     ));
+}
+
+#[test]
+fn merge_verified_transparency_log_pin_monotonic_preserves_newer_live_pin_and_first_seen() {
+    let (mut conn, live, _, _) = seed_pin_db();
+    assert_eq!(live.latest_seen_checkpoint.unsigned.tree_size, 15);
+    assert_eq!(
+        live.unwitnessed_checkpoints.oldest_age_seconds(1_200),
+        Some(150)
+    );
+
+    // Merging an older seen/witnessed pin with a relaxed later firstSeen must
+    // neither downgrade live seen/witnessed checkpoints nor relax firstSeen.
+    let older = candidate_pin(
+        build_cp(LOG_ID, 12, 0x12, Some(0xa2), None),
+        build_cp(LOG_ID, 8, 0x08, Some(0xa8), Some(900)),
+        &[(12, 9_999)],
+    );
+    merge_verified_transparency_log_pin_monotonic(&mut conn, &older).unwrap();
+    let after_older = get_transparency_log_pin(&mut conn, LOG_ID)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_older.latest_seen_checkpoint.unsigned.tree_size, 15);
+    assert_eq!(
+        after_older
+            .latest_witnessed_checkpoint
+            .as_ref()
+            .unwrap()
+            .unsigned
+            .tree_size,
+        10
+    );
+    assert_eq!(
+        after_older
+            .unwitnessed_checkpoints
+            .oldest_age_seconds(1_200),
+        Some(150)
+    );
+
+    // Merging a fresher witness cosignature at equal witnessed size 10 and a
+    // newer seen checkpoint 18 with an earlier firstSeen for 15 advances seen,
+    // retains the fresher witness timestamp, and preserves the earliest firstSeen.
+    let newer = candidate_pin(
+        build_cp(LOG_ID, 18, 0x18, Some(0xa8), None),
+        build_cp(LOG_ID, 10, 0x10, Some(0xa0), Some(2_500)),
+        &[(15, 1_020), (18, 1_180)],
+    );
+    merge_verified_transparency_log_pin_monotonic(&mut conn, &newer).unwrap();
+    let after_newer = get_transparency_log_pin(&mut conn, LOG_ID)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_newer.latest_seen_checkpoint.unsigned.tree_size, 18);
+    assert_eq!(
+        after_newer
+            .latest_witnessed_checkpoint
+            .as_ref()
+            .unwrap()
+            .witness_cosignatures[0]
+            .timestamp_unix_seconds,
+        2_500
+    );
+    assert_eq!(
+        after_newer
+            .unwitnessed_checkpoints
+            .oldest_age_seconds(1_200),
+        Some(180)
+    );
 }

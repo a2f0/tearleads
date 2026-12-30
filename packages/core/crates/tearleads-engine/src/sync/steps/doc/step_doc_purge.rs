@@ -482,8 +482,14 @@ fn warm_signers<P: StepPorts>(
     })
 }
 
+// Missing/unwitnessed transparency proofs mean the folder cannot be trusted to
+// prove purge authority; `TransparencySecurityViolation` stays excluded so
+// rollback/equivocation propagates instead of being masked as missing proof.
 fn is_out_of_reach(err: &SyncError) -> bool {
     is_already_deleted_container_error(err)
         || is_forbidden_error(err)
-        || matches!(err, SyncError::Keying(_))
+        || matches!(
+            err,
+            SyncError::Keying(_) | SyncError::TransparencyProofRefused(_)
+        )
 }

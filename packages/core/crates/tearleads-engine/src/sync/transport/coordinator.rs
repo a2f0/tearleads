@@ -54,6 +54,8 @@ pub struct SyncEngine {
     pub(in crate::sync) attachment_repair_document_ids: StringSet,
     pub(in crate::sync) restoration_pace: RestorationPace,
     pub(in crate::sync) tree_ready: bool,
+    pub(in crate::sync) transparency_manifest:
+        Option<tearleads_core::transparency::TransparencyTrustManifest>,
 }
 
 impl std::fmt::Debug for SyncEngine {
@@ -89,6 +91,7 @@ impl SyncEngine {
             attachment_repair_document_ids: StringSet::new(),
             restoration_pace: RestorationPace::default(),
             tree_ready: false,
+            transparency_manifest: None,
         }
     }
 
