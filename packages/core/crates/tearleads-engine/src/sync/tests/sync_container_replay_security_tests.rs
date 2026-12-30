@@ -15,6 +15,9 @@ use super::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for,
 };
+use super::sync_document_stale_heal_keyring_helpers::{
+    push_stale_heal_bundle, push_stale_heal_bundle_with_http, push_stale_heal_for_actor,
+};
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -23,7 +26,6 @@ use crate::sync::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
     wrap_document_dek_for_container,
 };
-use crate::sync::document_stale_heal::plan_stale_document_content_key_heal;
 use crate::sync::mutations::{
     AccessEventSignInput, ContainerCreatePlan, ContainerRotationPlan, ContainerRotationPlanInput,
     MetadataDocumentCreatePlan, build_container_rekey_plan, build_metadata_document_create_plan,
@@ -112,7 +114,6 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
 
 #[test]
 fn forged_linked_public_path_key_epoch_refused() {
-    let crypto = PureRustBulkCrypto;
     let mut key_rng = TestRng(109);
     let mut rng = SplitMixRng(0xD00D_0000_0000_0003);
     let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
@@ -120,7 +121,6 @@ fn forged_linked_public_path_key_epoch_refused() {
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
     let other = make_root_plan(&mut key_rng, "org-1", "ctr-other", &bob);
     let signer_keys = signer_keys_for(&[&alice, &bob]);
-    let caller_keys = alice.caller_keys();
     let known_keks = StringMap::new();
     let clock = FixedClock(14_000);
     let now = "2026-04-01T00:00:00.000Z";
@@ -173,22 +173,15 @@ fn forged_linked_public_path_key_epoch_refused() {
             "targets": bad_targets,
         },
     });
-    let mut mem_db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
-    let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
-    let mut client = authed_mock_client(&mut http_noop, &clock);
     assert!(matches!(
-        plan_stale_document_content_key_heal(
-            &mut mem_db,
-            &mut client,
-            &crypto,
+        push_stale_heal_for_actor(
             &mut rng,
+            &clock,
             &forged_proj,
-            &alice.author,
-            &caller_keys,
-            &known_keks,
+            &alice,
             &signer_keys,
-            &StringMap::new(),
-            now,
+            &known_keks,
+            Some(("org-1", "bob")),
         ),
         Err(SyncError::Crypto(_))
     ));
@@ -378,9 +371,16 @@ fn dek_log_unauthenticated_target_backstop_refused() {
     let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
     let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
     let known_keks = StringMap::new();
     let clock = FixedClock(16_000);
-    let now = "2026-04-01T00:00:00.000Z";
+    let now = ctx.now_iso;
     let rekey = |r: &mut SplitMixRng, proj: &Value| {
         build_container_rekey_plan(
             &crypto,
@@ -405,25 +405,8 @@ fn dek_log_unauthenticated_target_backstop_refused() {
     let mut ckb1 = doc_plan.request["contentKeyBundle"].clone();
     ckb1["documentId"] = json!(doc_plan.document_id);
     let proj_v2 = doc_proj_for_root_epoch(&doc_plan, &root_v2, 2, &ckb1);
-    let mut mem_db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
-    let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
-    let healed2 = {
-        let mut c = authed_mock_client(&mut http_noop, &clock);
-        plan_stale_document_content_key_heal(
-            &mut mem_db,
-            &mut c,
-            &crypto,
-            &mut rng,
-            &proj_v2,
-            &alice.author,
-            &caller_keys,
-            &known_keks,
-            &signer_keys,
-            &group_policies,
-            now,
-        )
-        .unwrap()
-    };
+    let healed2 =
+        push_stale_heal_bundle(&mut rng, &clock, &proj_v2, &ctx, &known_keks, None).unwrap();
     let root_v3 = rekey(&mut rng, &root_v2.writer_projection);
     // Server omits sealedKeyring + bridge and supplies invented epoch-1 wrap: MUST REFUSE.
     let mut no_kr_ep2 = healed2.response_bundle;
@@ -435,15 +418,18 @@ fn dek_log_unauthenticated_target_backstop_refused() {
         &root,
         &healed2.content_key_commitment,
     );
-    let mut http_log = DynamicMockHttp::new(move |req| {
-        assert!(req.url.contains("/dek-log"));
-        json_resp(200, &log_payload)
-    });
-    let mut c_log = authed_mock_client(&mut http_log, &clock);
     assert!(matches!(
-        plan_stale_document_content_key_heal(
-            &mut mem_db, &mut c_log, &crypto, &mut rng, &proj_v3, &alice.author, &caller_keys,
-            &known_keks, &signer_keys, &group_policies, now,
+        push_stale_heal_bundle_with_http(
+            &mut rng,
+            &clock,
+            &proj_v3,
+            &ctx,
+            &known_keks,
+            None,
+            move |req| {
+                assert!(req.url.contains("/dek-log"), "unexpected HTTP {}", req.url);
+                json_resp(200, &log_payload)
+            },
         ),
         Err(SyncError::Crypto(msg)) if msg.contains("incomplete document DEK history")
     ));

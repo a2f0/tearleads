@@ -31,30 +31,9 @@ impl StaleDocumentFolders {
         doc_projection: &Value,
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        Self::on_paths(doc_projection, &mut |path| {
-            StaleLevels::of(storage, path, groups)
-        })
-    }
-
-    /// [`Self::of`] with `groups` that were just compared with what this device has
-    /// verified.
-    #[cfg(test)]
-    pub(crate) fn compared_with(
-        doc_projection: &Value,
-        groups: &StringMap<GroupPrincipalPolicyRef>,
-    ) -> Result<Self, SyncError> {
-        Self::on_paths(doc_projection, &mut |path| {
-            StaleLevels::compared_with(path, groups)
-        })
-    }
-
-    fn on_paths(
-        doc_projection: &Value,
-        levels_of: &mut dyn FnMut(&Value) -> Result<StaleLevels, SyncError>,
-    ) -> Result<Self, SyncError> {
         let mut all = Self::default();
         for path in linked_paths(doc_projection) {
-            let stale = levels_of(path)?;
+            let stale = StaleLevels::of(storage, path, groups)?;
             let Some(outdated) = stale.container_ids.into_iter().next() else {
                 continue;
             };

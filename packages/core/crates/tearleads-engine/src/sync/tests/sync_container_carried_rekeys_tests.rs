@@ -9,11 +9,11 @@ use super::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
     make_root_plan, signer_keys_for, status_resp,
 };
+use super::sync_document_stale_heal_keyring_helpers::push_stale_heal_bundle;
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
-use crate::sync::document_stale_heal::plan_stale_document_content_key_heal;
 use crate::sync::mutations::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
     CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED, ChildContainerCreateInput,
@@ -486,15 +486,8 @@ fn assert_swapped_link_set_manifest_hash_refused(
             "targets": targets,
         },
     });
-    let mut mem_db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
-    let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
-    let mut c = authed_mock_client(&mut http_noop, clock);
     assert!(matches!(
-        plan_stale_document_content_key_heal(
-            &mut mem_db, &mut c, &PureRustBulkCrypto, rng, &swapped_doc_proj, &alice.author,
-            ctx.caller_keys, &StringMap::new(), ctx.signer_public_keys, ctx.group_policies,
-            ctx.now_iso,
-        ),
+        push_stale_heal_bundle(rng, clock, &swapped_doc_proj, ctx, &StringMap::new(), None),
         Err(SyncError::Keying(r)) if r.message.contains("linkSetManifestHash")
     ));
 }

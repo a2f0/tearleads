@@ -377,7 +377,7 @@ where
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
-    let had_remote_updates = match pushed.outcome {
+    let had_remote_updates = match pushed {
         DocumentPushOutcome::Synced {
             settled_count,
             response,

@@ -28,10 +28,6 @@ use crate::sync::keys::crypto_dek::{
     derive_document_content_key_commitment, unwrap_document_dek_from_targets,
 };
 use crate::sync::mutations::author::ContainerMutationAuthor;
-#[cfg(test)]
-use crate::sync::mutations::author::GroupPrincipalPolicyRef;
-#[cfg(test)]
-use crate::sync::mutations::projection_verify::verify_document_writer_projection;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::mutations::workflows::ContainerMutationContext;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
@@ -84,53 +80,10 @@ impl fmt::Debug for ResolvedStaleHealMaterial {
 }
 
 /// Rotates a document's DEK against the repaired, current container KEK targets
-/// in `doc_projection`, sealing the rotated DEK predecessor bridge, DEK keyring,
-/// and ML-DSA-87 writer-signed `DocumentContentKeyBundle`, and self-verifying
-/// via [`verify_signed_document_content_key_bundle`] before returning.
-///
-/// # Errors
-/// Returns [`SyncError`] if any authorizing container KEK path is still stale,
-/// prior DEK/history cannot be recovered, target hashes disagree, or signing fails.
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn plan_stale_document_content_key_heal<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    doc_projection: &Value,
-    author: &ContainerMutationAuthor,
-    caller_keys: &CallerUnwrapKeys,
-    known_container_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    signer_public_keys: &crate::sync::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    signed_at: &str,
-) -> Result<ResolvedStaleHealMaterial, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    verify_document_writer_projection(doc_projection, signer_public_keys, group_policies)?;
-    let stale = StaleDocumentFolders::compared_with(doc_projection, group_policies)?;
-    assert_linked_folder_keys_current(doc_projection, stale)?;
-    plan_stale_document_content_key_heal_verified(
-        storage,
-        client,
-        crypto,
-        rng,
-        doc_projection,
-        author,
-        caller_keys,
-        known_container_keks,
-        signed_at,
-    )
-}
-
-/// [`plan_stale_document_content_key_heal`] once the projection and the keys of its
-/// folders have been checked.
+/// in `doc_projection` once the projection and the keys of its folders have been
+/// checked, sealing the rotated DEK predecessor bridge, DEK keyring, and
+/// ML-DSA-87 writer-signed `DocumentContentKeyBundle`, and self-verifying before
+/// returning.
 #[allow(clippy::too_many_arguments)]
 fn plan_stale_document_content_key_heal_verified<
     S: StoragePort + ?Sized,
@@ -276,19 +229,6 @@ pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
     )
 }
 
-/// Outcome of [`push_queued_document_updates_with_heal`].
-#[derive(Debug)]
-pub(crate) struct DocumentHealedPushResult {
-    /// Underlying [`push_queued_document_updates`] outcome.
-    pub(crate) outcome: DocumentPushOutcome,
-    /// Containers repaired parent-first before or during the push.
-    #[cfg(test)]
-    pub(crate) repaired_containers: Vec<String>,
-    /// Resolved stale-heal DEK material if the bundle was healed.
-    #[cfg(test)]
-    pub(crate) healed_material: Option<ResolvedStaleHealMaterial>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PushHealPass {
     Initial,
@@ -317,7 +257,7 @@ pub(crate) fn push_queued_document_updates_with_heal<S, H, K, C, R>(
     rekey_only_pass_count: u32,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<DocumentHealedPushResult, SyncError>
+) -> Result<DocumentPushOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -327,7 +267,6 @@ where
 {
     ctx.accept_document(storage, &initial_doc_projection)?;
     let mut doc_projection = initial_doc_projection;
-    let mut repaired_containers = Vec::new();
     let mut pass = PushHealPass::Initial;
 
     loop {
@@ -343,7 +282,6 @@ where
                 doc_projection,
                 ctx,
                 known_keks,
-                &mut repaired_containers,
             )?;
         }
 
@@ -407,19 +345,11 @@ where
                 refreshed,
                 ctx,
                 known_keks,
-                &mut repaired_containers,
             )?;
             continue;
         }
 
-        let _ = &repaired_containers;
-        return Ok(DocumentHealedPushResult {
-            outcome,
-            #[cfg(test)]
-            repaired_containers,
-            #[cfg(test)]
-            healed_material: active.healed,
-        });
+        return Ok(outcome);
     }
 }
 

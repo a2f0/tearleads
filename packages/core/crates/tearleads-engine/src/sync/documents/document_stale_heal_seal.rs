@@ -281,7 +281,13 @@ pub(in crate::sync) fn collect_authorizing_manifest_hashes(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::sync) fn repair_and_refresh_document_projection<S, H, K, C, R>(
+pub(in crate::sync) fn repair_and_refresh_document_projection<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
@@ -291,15 +297,7 @@ pub(in crate::sync) fn repair_and_refresh_document_projection<S, H, K, C, R>(
     mut current_projection: Value,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    repaired_containers: &mut Vec<String>,
-) -> Result<Value, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Value, SyncError> {
     let mut stale = StaleDocumentFolders::of(storage, &current_projection, ctx.group_policies)?;
     if !stale.newer_group_keys.is_empty() {
         // The copy held here may be from before the group's key change.
@@ -326,7 +324,6 @@ where
     if newly.is_empty() && !was_stale {
         return Ok(current_projection);
     }
-    repaired_containers.extend(newly);
     fetch_single_document_projection(storage, client, held, document_id, ctx)
 }
 

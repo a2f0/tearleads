@@ -244,7 +244,7 @@ where
         mutation_ctx,
         known_keks,
     )?;
-    match pushed.outcome {
+    match pushed {
         DocumentPushOutcome::Synced {
             response,
             settled_count,
