@@ -129,6 +129,17 @@ test("document sync bounds and gates pull continuations", () => {
   expect(
     isDocumentSyncRequest({
       ...valid,
+      authorizingContainerPathRefs: undefined,
+      contentKeyBundle: undefined,
+      outgoingUpdates: [],
+      pullCursor: "valid-cursor",
+      recoveryRepublish: true,
+      supportsPullPagination: true,
+    }),
+  ).toBe(false);
+  expect(
+    isDocumentSyncRequest({
+      ...valid,
       contentKeyBundle: undefined,
       outgoingUpdates: [],
       pullCursor: "valid-cursor",

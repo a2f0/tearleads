@@ -207,6 +207,13 @@ impl DocumentKeyingServiceHandler for DocumentKeyingHandler {
     ) -> Result<tearleads_proto::v1::VerifyWriteHeaderResponse, Self::Error> {
         header::verify(&request)
     }
+
+    fn judge_document_peer_spans(
+        &self,
+        request: tearleads_proto::v1::JudgeDocumentPeerSpansRequest,
+    ) -> Result<tearleads_proto::v1::JudgeDocumentPeerSpansResponse, Self::Error> {
+        peers::judge(&request)
+    }
 }
 
 // Directory names take no underscore here, so this handler's other files sit
@@ -229,6 +236,8 @@ mod header;
 #[cfg(test)]
 #[path = "keying_document_header_tests.rs"]
 mod header_tests;
+#[path = "keying_document_peers.rs"]
+mod peers;
 #[cfg(test)]
 #[path = "keying_document_tests.rs"]
 mod tests;

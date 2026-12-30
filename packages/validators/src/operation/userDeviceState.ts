@@ -3,6 +3,7 @@ import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
   CommitUserDeviceStateRequestSchema,
   isCommitUserDeviceStateRequest,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
 } from "../request";
 import {
   CommitUserDeviceStateResponseSchema,
@@ -14,6 +15,7 @@ import {
   UserDeviceStateErrorResponseSchema,
 } from "../response";
 import { uuidV4StringSchema } from "../schema";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { defineJsonOperation, operationFailures } from "./definition";
 
 const NoPathParamsSchema = z.strictObject({});
@@ -55,6 +57,7 @@ export const commitUserDeviceStateOperation = defineJsonOperation({
     403: UserDeviceStateErrorResponseSchema,
     409: UserDeviceStateErrorResponseSchema,
   }),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "auth.deviceState.commit",
   summary: "Commit the next user device state",
   description:
@@ -65,11 +68,13 @@ export const commitUserDeviceStateOperation = defineJsonOperation({
   responses: {
     200: CommitUserDeviceStateResponseSchema,
   },
+  runtimeRefinements: [...transparencyProofOperationRefinements],
 });
 
 export const getUserDeviceChainOperation = defineJsonOperation({
   auth: "session",
-  ...operationFailures([400, 401, 404, 500]),
+  ...operationFailures([400, 401, 404, 409, 500]),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "auth.deviceState.chain",
   summary: "Read a user's device chain",
   description:
@@ -81,11 +86,13 @@ export const getUserDeviceChainOperation = defineJsonOperation({
   responses: {
     200: UserDeviceChainResponseSchema,
   },
+  runtimeRefinements: [...transparencyProofOperationRefinements],
 });
 
 export const getUserDeviceKeysOperation = defineJsonOperation({
   auth: "session",
-  ...operationFailures([401, 404, 500]),
+  ...operationFailures([400, 401, 404, 409, 500]),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "auth.deviceState.keys",
   summary: "Read the caller's key envelopes",
   description:
@@ -96,6 +103,7 @@ export const getUserDeviceKeysOperation = defineJsonOperation({
   responses: {
     200: UserDeviceKeysResponseSchema,
   },
+  runtimeRefinements: [...transparencyProofOperationRefinements],
 });
 
 export const isCommitUserDeviceStateOperationRequest =

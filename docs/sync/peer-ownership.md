@@ -15,20 +15,26 @@ from a seed that never leaves its device, the signed-in user, and the record
 ([`getRuntimePeerSeed`](../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts)).
 Another member therefore cannot read a device's peer id on a document from that
 device's updates to other documents: it first sees the peer id in the device's
-first commit on the document, and by then the device's user owns it. Two
-identities on one device also never write one history under one peer id. The
-first update of a new container's metadata, organization profile, or roster
-profile goes under a fresh peer id that is never reused.
+first commit on the document, and by then that exact signing device owns it
+(under `(owner_user_id, owner_device_id, owner_key_fingerprint)` in
+`document_peer_owners`, stripping any `UserDeviceState` state hash so chain
+rotations preserve ownership while sibling devices of the same user are still
+refused). Two identities on one device also never write one history under one
+peer id. The first update of a new container's metadata, organization profile,
+or roster profile goes under a fresh peer id that is never reused.
 
 A device must also never use one peer id for two histories. The server accepts
-the second one, since both belong to the same user, and every other device then
-voids the later operations. The seed outlives the database, so the record adds a
-random salt (`documents.peer_salt`) whenever its history may start again below
-what the device has sent:
+the second one when it comes from the same signing device, and every other
+device then voids the later operations. The seed outlives the database, so the
+record adds a random salt (`documents.peer_salt`) whenever its history may
+start again below what the device has sent:
 
 - when a listing creates the record, or the first page of a pull does. A folder
   can be renamed before the next page arrives;
 - when a backup is restored (every record, in the restore's transaction);
+- when personal-organization billing-purge recovery resets remote sync state
+  (`clear_remote_sync_state`), so post-purge live edits never reuse pre-purge
+  peers;
 - when an edit creates the record. This covers the user's own contact card, whose
   local id is the same in every database, and a folder that is renamed before its
   metadata was read;
@@ -206,7 +212,7 @@ operations for readers that still hold the originals):
   quietly (`peer-relay-already-queued`) without recording a terminal failure
   row so the next pass sends the current queue.
 - **Refusal (`document_sync_peer_owned`).** Because committed history cannot be
-  re-written onto a fresh peer and another user owns the regressed peer,
+  re-written onto a fresh peer and another device owns the regressed peer,
   `planPeerRefusalRecovery` returns `nothing_to_cut` and leaves the refusal
   terminal without cutting or mutating local history.
 
@@ -239,10 +245,19 @@ Container metadata follows the same rules.
   that frontier are committed, so any writer may then fill them first, and
   readers void the owner's later operations there. Only a dishonest or broken
   client overclaims, and the cost falls on its own peer.
-- **Same-user devices share ownership.** A peer belongs to a user, not a
-  device. A modified client signed in as the same user can extend the peer of
-  that user's other device, which honest devices never share, and readers void
-  the later operations.
+- **Pre-purge billing-recovery peers are user-scoped.** Live peers belong to
+  one signing device (`owner_user_id`, `owner_device_id`,
+  `owner_key_fingerprint`), so a compromised sibling device of the same user
+  cannot extend another device's live peer. During personal-organization
+  billing-purge recovery, `clear_remote_sync_state` rotates each document's
+  `peer_salt` (so all post-purge live edits use fresh device-owned peers) and
+  tags pre-purge outbox republishes with `recoveryRepublish: true`, which
+  claims unowned pre-purge peers under `owner_device_id = "user-recovery"`
+  (authorized only for the personal owner of a purged organization's
+  replacement). Existing device-owned peers are never overridden by
+  `recoveryRepublish: true`; only those pre-purge peers remain user-scoped so
+  three or more owner devices can converge partially seen pre-purge history
+  without duplicating operations.
 - **A copied browser profile.** Two copies hold the same seed, salts and
   history, so both go on under the same peer ids, and other devices void the
   later operations of one of them. Neither copy can notice it before it edits.

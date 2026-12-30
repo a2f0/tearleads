@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { db } from "@tearleads/api-shared/postgres";
-import { documentPeerOwners } from "@tearleads/api-shared/schema";
+import {
+  documentPeerOwners,
+  organizationBilling,
+} from "@tearleads/api-shared/schema";
 import type { UnsignedWriteHeader } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import {
@@ -14,7 +18,10 @@ import { eq } from "drizzle-orm";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { signWithDocumentEnvelope } from "../../../test/helpers/documentEnvelopeFixture";
-import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
+import {
+  createPlannedMetadataDocumentSeed,
+  createSeededDocumentRequest,
+} from "../../../test/helpers/documents/createDocumentFixtures";
 import {
   expectDocumentRowAbsent,
   listStoredDocumentUpdateIds,
@@ -58,10 +65,20 @@ test("a seeded create commits its seed in the create transaction", async () => {
   expect(await listStoredDocumentUpdateIds(created.id)).toEqual([updateId]);
   // A new document has no committed peers, so the seed claims its own.
   const owners = await db
-    .select({ ownerUserId: documentPeerOwners.ownerUserId })
+    .select({
+      ownerDeviceId: documentPeerOwners.ownerDeviceId,
+      ownerKeyFingerprint: documentPeerOwners.ownerKeyFingerprint,
+      ownerUserId: documentPeerOwners.ownerUserId,
+    })
     .from(documentPeerOwners)
     .where(eq(documentPeerOwners.documentId, created.id));
-  expect(owners).toEqual([{ ownerUserId: owner.userId }]);
+  expect(owners).toEqual([
+    {
+      ownerDeviceId: "root",
+      ownerKeyFingerprint: owner.fingerprint,
+      ownerUserId: owner.userId,
+    },
+  ]);
 });
 
 test("a seed skips its billing check only for the organization the create admitted", async () => {
@@ -275,4 +292,90 @@ test("a container metadata seed over the sync request limit is refused", async (
   });
   expect(response.status).toBe(400);
   await expect(response.json()).resolves.toEqual({ error: "Invalid request" });
+}, 30_000);
+
+test("initialSync and initialMetadataSync enforce recoveryRepublish authorization and record user-recovery owners", async () => {
+  const { documentId, owner, request, root, seed } = await setupSeededCreate();
+  const orgId = String(Reflect.get(request.event, "organizationId"));
+
+  // Ordinary organization refuses recoveryRepublish on both document and container metadata seeds.
+  const deniedDoc = await postDocumentCreate(owner.token, {
+    ...request,
+    initialSync: { ...seed, recoveryRepublish: true },
+  });
+  expect(deniedDoc.status).toBe(403);
+  await expectDocumentRowAbsent(documentId);
+
+  const metaPlan = await createPlannedMetadataDocumentSeed({ owner, root });
+  const deniedMeta = await postJson({
+    path: "/containers/with-metadata-document",
+    request: {
+      container: metaPlan.container,
+      initialMetadataSync: {
+        outgoingUpdates: metaPlan.seed.request.outgoingUpdates,
+        recoveryRepublish: true,
+      },
+      metadataDocument: metaPlan.metadataDocument,
+    },
+    token: owner.token,
+  });
+  expect(deniedMeta.status).toBe(403);
+
+  // Mark owner's personal organization as a billing-purge replacement target.
+  await db.insert(organizationBilling).values({
+    organizationId: randomUUID(),
+    replacementOrganizationId: orgId,
+    status: "purged",
+  });
+
+  const allowedDoc = await postDocumentCreate(owner.token, {
+    ...request,
+    initialSync: { ...seed, recoveryRepublish: true },
+  });
+  expect(allowedDoc.status).toBe(200);
+  const createdDoc = (await allowedDoc.json()) as DocumentCreateResponse;
+  const docOwners = await db
+    .select({
+      ownerDeviceId: documentPeerOwners.ownerDeviceId,
+      ownerKeyFingerprint: documentPeerOwners.ownerKeyFingerprint,
+      ownerUserId: documentPeerOwners.ownerUserId,
+    })
+    .from(documentPeerOwners)
+    .where(eq(documentPeerOwners.documentId, createdDoc.id));
+  expect(docOwners).toEqual([
+    {
+      ownerDeviceId: "user-recovery",
+      ownerKeyFingerprint: "user-recovery",
+      ownerUserId: owner.userId,
+    },
+  ]);
+
+  const allowedMeta = await postJson({
+    path: "/containers/with-metadata-document",
+    request: {
+      container: metaPlan.container,
+      initialMetadataSync: {
+        outgoingUpdates: metaPlan.seed.request.outgoingUpdates,
+        recoveryRepublish: true,
+      },
+      metadataDocument: metaPlan.metadataDocument,
+    },
+    token: owner.token,
+  });
+  expect(allowedMeta.status).toBe(200);
+  const metaOwners = await db
+    .select({
+      ownerDeviceId: documentPeerOwners.ownerDeviceId,
+      ownerKeyFingerprint: documentPeerOwners.ownerKeyFingerprint,
+      ownerUserId: documentPeerOwners.ownerUserId,
+    })
+    .from(documentPeerOwners)
+    .where(eq(documentPeerOwners.documentId, metaPlan.document.id));
+  expect(metaOwners).toEqual([
+    {
+      ownerDeviceId: "user-recovery",
+      ownerKeyFingerprint: "user-recovery",
+      ownerUserId: owner.userId,
+    },
+  ]);
 }, 30_000);

@@ -418,7 +418,7 @@ impl DocumentSyncStepMachine {
                     PullFinishAction::RecordPeerRefusalAndFail(kind) => {
                         let msg = match kind {
                             PeerRefusalKind::PeerOwned => format!(
-                                "Document peer is owned by another user (409 document_sync_peer_owned) for {}",
+                                "Document peer is owned by another device (409 document_sync_peer_owned) for {}",
                                 self.document_id
                             ),
                             PeerRefusalKind::DependencyUncommitted => {

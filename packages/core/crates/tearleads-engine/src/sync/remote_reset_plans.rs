@@ -20,6 +20,19 @@ use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::{export_all_updates, get_import_blob_metadata, import_snapshot, import_updates};
 use crate::sync::SyncError;
 
+/// Prefix for local `document_history_updates.id` primary keys queued by
+/// personal-organization billing-purge replacement recovery so outgoing push
+/// batches tag pre-purge republishes with `recoveryRepublish: true` and keep
+/// them isolated from live post-purge edits.
+pub(super) const RECOVERY_OUTBOX_ID_PREFIX: &str = "recovery:";
+
+/// Whether a queued `document_history_updates` row represents a pre-purge
+/// billing-recovery republish.
+#[must_use]
+pub(super) fn is_recovery_outbox_row_id(row_id: &str) -> bool {
+    row_id.starts_with(RECOVERY_OUTBOX_ID_PREFIX)
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct ResetDocumentUpdate {
     pub(super) app_kind: String,
@@ -368,7 +381,12 @@ where
         } else {
             upd.local_id.as_str()
         };
-        let row_id = random_uuid_v4(rng)?;
+        let raw_row_id = random_uuid_v4(rng)?;
+        let row_id = if replacement_ids.is_some() {
+            format!("{RECOVERY_OUTBOX_ID_PREFIX}{raw_row_id}")
+        } else {
+            raw_row_id
+        };
         let update_id = random_uuid_v4(rng)?;
         tx.exec(&SqlQuery {
             sql: r#"INSERT INTO "document_history_updates"

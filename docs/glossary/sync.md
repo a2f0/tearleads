@@ -98,16 +98,22 @@ Related docs:
 
 ## Peer Owner
 
-The user the server lets extend a Loro peer of one document past its committed
-frontier, the highest span end committed on that peer. The API keeps one
-`document_peer_owners` row per document and peer. The first committed update
-that extends an unowned peer claims it for its writer's user, so every device
-of that user may continue the peer. Any writer may re-assert counters below the
-frontier, but a sync that extends another user's peer is refused with
-409 `document_sync_peer_owned` and rolls back. A purge deletes the rows, and a
-recreation's seed claims every peer it carries for the organization's owner. A
-[dependency frontier](#dependency-frontier) past the committed frontier is
-refused the same way, with its own code.
+The signing device (or root signing key) the server lets extend a Loro peer of
+one document past its committed frontier, the highest span end committed on
+that peer. The API keeps one `document_peer_owners` row per document and peer,
+recording `(owner_user_id, owner_device_id, owner_key_fingerprint)` where
+`owner_device_id` is `"root"`, the stable 36-character device UUID (stripped
+of any `UserDeviceState` state hash), `"user-recovery"` for an authorized
+personal billing-purge recovery claim (shared across `owner_user_id`'s devices
+only, without overriding live device-owned peers), or `""` for a fail-closed
+migrated row. The first committed update that extends
+an unowned peer claims it for its writer's signing device, so neither another
+user nor a sibling device of the same user may extend the peer. Any writer may
+re-assert counters below the frontier, but a sync that extends another device's
+peer is refused with 409 `document_sync_peer_owned` and rolls back. A purge
+deletes the rows, and a recreation's seed claims every peer it carries for the
+recreating device. A [dependency frontier](#dependency-frontier) past the
+committed frontier is refused the same way, with its own code.
 
 Related docs:
 

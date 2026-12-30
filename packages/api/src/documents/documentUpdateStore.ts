@@ -5,8 +5,8 @@ import {
   documentUpdates,
 } from "@tearleads/api-shared/schema";
 import { compareCanonicalStrings } from "@tearleads/crypto";
+import type { DocumentPeerSpan } from "@tearleads/crypto/documentPeerSpans";
 import { decodeVersionVector } from "@tearleads/loro";
-import type { DocumentPeerSpan } from "@tearleads/validators/documentPeerSpans";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { textExpression, uuidValue } from "../utils/postgresSql";

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import { loosePlainObject, nonEmptyStringSchema } from "../schema";
 import { ProjectionPolicyEvidenceResponseSchema } from "./projectionPolicyEvidence";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 const cursorSchema = registerJsonSchemaFragment(
   z.custom<number>(
@@ -21,6 +22,7 @@ export const OrganizationPolicyHistoryResponseSchema = loosePlainObject({
   beforeVersion: cursorSchema,
   nextBeforeVersion: cursorSchema.nullable(),
   evidence: ProjectionPolicyEvidenceResponseSchema,
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type OrganizationPolicyHistoryResponse = z.infer<

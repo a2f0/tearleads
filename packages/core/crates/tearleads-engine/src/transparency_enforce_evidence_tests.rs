@@ -324,6 +324,51 @@ fn non_greenfield_genesis_violations_preserve_signed_candidate_evidence() {
     }
 }
 
+fn assert_uncaptured_shard_violation(
+    db: &mut NativeSqliteConnection,
+    manifest: &TransparencyTrustManifest,
+    cap_global: &CapturedTransparencyPins,
+    good_global: LogProofBundle,
+    bad_shard: LogProofBundle,
+    global_leaf: &TransparencyLeaf,
+    expected: (KeyingVerificationCode, bool),
+) {
+    let (expected_code, expect_witnessed_sig) = expected;
+    let env = TransparencyProofEnvelope {
+        logs: vec![good_global, bad_shard],
+    };
+    let ctx = make_ctx(
+        manifest,
+        cap_global,
+        &env,
+        std::slice::from_ref(global_leaf),
+        TransparencyVerificationPolicy::default(),
+        NOW_SEC,
+    );
+    match enforce_transparency_proof_and_commit(db, &ctx).unwrap_err() {
+        TransparencyEnforcementError::SecurityViolation { incident, .. } => {
+            assert_eq!(
+                incident.log_id,
+                crate::transparency_enforce_tests::SHARD_LOG
+            );
+            assert_eq!(incident.code, expected_code);
+            assert!(
+                incident
+                    .evidence_hashes
+                    .contains_key("candidateSeenSignatureSha256")
+            );
+            if expect_witnessed_sig {
+                assert!(
+                    incident
+                        .evidence_hashes
+                        .contains_key("candidateWitnessedSignatureSha256")
+                );
+            }
+        }
+        other => panic!("expected {expected_code:?} SecurityViolation, got {other:?}"),
+    }
+}
+
 #[test]
 fn uncaptured_trusted_log_surfaces_signed_genesis_and_pair_violations() {
     let mut db = open_db();
@@ -361,32 +406,15 @@ fn uncaptured_trusted_log_surfaces_signed_genesis_and_pair_violations() {
 
     // Case 1: Uncaptured shard carries a signed genesis rollback (`treeSize = 1 < 2`).
     let bad_genesis_shard = shard_fx.bundle((1, 1), (0, 0), NOW_SEC - 10, &[0], 1);
-    let env_rb = TransparencyProofEnvelope {
-        logs: vec![good_global.clone(), bad_genesis_shard],
-    };
-    let ctx_rb = make_ctx(
+    assert_uncaptured_shard_violation(
+        &mut db,
         &manifest,
         &cap_global,
-        &env_rb,
-        std::slice::from_ref(&g0),
-        TransparencyVerificationPolicy::default(),
-        NOW_SEC,
+        good_global.clone(),
+        bad_genesis_shard,
+        &g0,
+        (KeyingVerificationCode::Rollback, false),
     );
-    match enforce_transparency_proof_and_commit(&mut db, &ctx_rb).unwrap_err() {
-        TransparencyEnforcementError::SecurityViolation { incident, .. } => {
-            assert_eq!(
-                incident.log_id,
-                crate::transparency_enforce_tests::SHARD_LOG
-            );
-            assert_eq!(incident.code, KeyingVerificationCode::Rollback);
-            assert!(
-                incident
-                    .evidence_hashes
-                    .contains_key("candidateSeenSignatureSha256")
-            );
-        }
-        other => panic!("expected Rollback SecurityViolation on uncaptured shard, got {other:?}"),
-    }
 
     // Case 2: Uncaptured shard (with greenfield genesis) carries an intra-bundle
     // signed current vs witnessed fork at size 1.
@@ -397,35 +425,30 @@ fn uncaptured_trusted_log_surfaces_signed_genesis_and_pair_violations() {
     intra_fork_shard.current_checkpoint = shard_fx.checkpoint(1, Some("1".repeat(64)), None);
     intra_fork_shard.witnessed_checkpoint =
         shard_fx.checkpoint(1, Some("2".repeat(64)), Some(NOW_SEC - 10));
-    let env_fork = TransparencyProofEnvelope {
-        logs: vec![good_global, intra_fork_shard],
-    };
-    let ctx_fork = make_ctx(
+    assert_uncaptured_shard_violation(
+        &mut db,
         &manifest,
         &cap_global,
-        &env_fork,
-        std::slice::from_ref(&g0),
-        TransparencyVerificationPolicy::default(),
-        NOW_SEC,
+        good_global.clone(),
+        intra_fork_shard,
+        &g0,
+        (KeyingVerificationCode::Equivocation, true),
     );
-    match enforce_transparency_proof_and_commit(&mut db, &ctx_fork).unwrap_err() {
-        TransparencyEnforcementError::SecurityViolation { incident, .. } => {
-            assert_eq!(
-                incident.log_id,
-                crate::transparency_enforce_tests::SHARD_LOG
-            );
-            assert_eq!(incident.code, KeyingVerificationCode::Equivocation);
-            assert!(
-                incident
-                    .evidence_hashes
-                    .contains_key("candidateSeenSignatureSha256")
-                    && incident
-                        .evidence_hashes
-                        .contains_key("candidateWitnessedSignatureSha256")
-            );
-        }
-        other => {
-            panic!("expected Equivocation SecurityViolation on uncaptured shard, got {other:?}")
-        }
-    }
+
+    // Case 3: Uncaptured shard carries signed (witnessed=1, current=2) with a
+    // forged witnessConsistencyProof (`HashMismatch`) -> surfaces as
+    // `SecurityViolation(HashMismatch)` rather than `MissingDependency`.
+    let s1 = user_leaf("u-uncap-s1", 86);
+    shard_fx.append(&s1);
+    let mut bad_cons_shard = shard_fx.bundle((2, 1), (0, 0), NOW_SEC - 10, &[0], 1);
+    bad_cons_shard.witness_consistency_proof = vec!["f".repeat(64)];
+    assert_uncaptured_shard_violation(
+        &mut db,
+        &manifest,
+        &cap_global,
+        good_global,
+        bad_cons_shard,
+        &g0,
+        (KeyingVerificationCode::HashMismatch, true),
+    );
 }

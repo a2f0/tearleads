@@ -17,13 +17,21 @@ import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEve
 import type { RosterTwoFactorSessionStore } from "../../services/organizations/orgManager";
 import { getCurrentPrincipalPolicy } from "../../services/principals/getCurrentPrincipalPolicy";
 import { getPrincipalMemberEnvelopes } from "../../services/principals/getPrincipalMemberEnvelopes";
-import { commitOrganizationGroupPolicy } from "../../services/principals/putPrincipalPolicy";
+import {
+  attachCommitOrganizationGroupPolicyTransparencyProof,
+  commitOrganizationGroupPolicy,
+} from "../../services/principals/putPrincipalPolicy";
 import { PrincipalPolicyError } from "../../services/principals/shared";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { publishBestEffort } from "../../utils/publishBestEffort";
+import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 import { registerProjectionPolicyHistoryRoute } from "./history";
 import { toPrincipalHistoryPreparationResponse } from "./preparationResponse";
 
@@ -161,6 +169,7 @@ export function createPrincipalPolicyRoute({
     commitOrganizationGroupPolicyOperation.method,
     operationRoutePath(commitOrganizationGroupPolicyOperation),
     requireAuth,
+    headersValidator(commitOrganizationGroupPolicyOperation.headers),
     jsonRequestValidator(commitOrganizationGroupPolicyOperation.body),
     pathParamsValidator(
       commitOrganizationGroupPolicyOperation.params,
@@ -197,9 +206,17 @@ export function createPrincipalPolicyRoute({
             result.sharedWithYouUserIds,
           );
         }
-        return c.json<CommitOrganizationGroupPolicyResponse>(result.policy);
+        const policy =
+          await attachCommitOrganizationGroupPolicyTransparencyProof(
+            runtime,
+            result.policy,
+            readKnownTransparencyCheckpoints(c.req.valid("header")),
+          );
+        return c.json<CommitOrganizationGroupPolicyResponse>(policy);
       } catch (error) {
-        const response = toPrincipalPolicyErrorResponse(error);
+        const response =
+          respondToTransparencyProofError(c, error) ??
+          toPrincipalPolicyErrorResponse(error);
         if (response) return response;
         throw error;
       }
@@ -222,6 +239,7 @@ function registerPolicyReadRoute(
     getPrincipalPolicyOperation.method,
     operationRoutePath(getPrincipalPolicyOperation),
     requireAuth,
+    headersValidator(getPrincipalPolicyOperation.headers),
     queryParamsValidator(getPrincipalPolicyOperation.query),
     pathParamsValidator(
       getPrincipalPolicyOperation.params,
@@ -233,6 +251,9 @@ function registerPolicyReadRoute(
       try {
         const result = await getCurrentPrincipalPolicy(runtime, {
           ...c.req.valid("query"),
+          knownCheckpoints: readKnownTransparencyCheckpoints(
+            c.req.valid("header"),
+          ),
           principalId,
           principalType,
           requesterUserId: c.get("session").userId,
@@ -240,7 +261,9 @@ function registerPolicyReadRoute(
         c.header("Cache-Control", "private, no-store");
         return c.json<PrincipalPolicyReadResponse>(result);
       } catch (error) {
-        const response = toPrincipalPolicyErrorResponse(error);
+        const response =
+          respondToTransparencyProofError(c, error) ??
+          toPrincipalPolicyErrorResponse(error);
         if (response) {
           return response;
         }
@@ -259,6 +282,7 @@ function registerMemberEnvelopesReadRoute(
     getPrincipalMemberEnvelopesOperation.method,
     operationRoutePath(getPrincipalMemberEnvelopesOperation),
     requireAuth,
+    headersValidator(getPrincipalMemberEnvelopesOperation.headers),
     queryParamsValidator(getPrincipalMemberEnvelopesOperation.query),
     pathParamsValidator(
       getPrincipalMemberEnvelopesOperation.params,
@@ -269,6 +293,9 @@ function registerMemberEnvelopesReadRoute(
       try {
         const result = await getPrincipalMemberEnvelopes(runtime, {
           ...c.req.valid("query"),
+          knownCheckpoints: readKnownTransparencyCheckpoints(
+            c.req.valid("header"),
+          ),
           principalId,
           principalType,
           requesterUserId: c.get("session").userId,
@@ -276,7 +303,9 @@ function registerMemberEnvelopesReadRoute(
         c.header("Cache-Control", "private, no-store");
         return c.json<CurrentPrincipalMemberEnvelopesResponse>(result);
       } catch (error) {
-        const response = toPrincipalPolicyErrorResponse(error);
+        const response =
+          respondToTransparencyProofError(c, error) ??
+          toPrincipalPolicyErrorResponse(error);
         if (response) return response;
         throw error;
       }

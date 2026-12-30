@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { arraySchema, loosePlainObject } from "../schema";
 import { MAX_CONTAINER_PATH_LENGTH } from "../util/containerLimits";
 import {
@@ -29,6 +29,7 @@ export const DocumentCreateSeedRequestSchema = loosePlainObject({
     DocumentSyncOutgoingUpdateSchema,
     MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
   ),
+  recoveryRepublish: z.boolean().optional(),
 });
 
 export type DocumentCreateSeedRequest = z.infer<
@@ -73,6 +74,9 @@ export function documentCreateSeedSyncRequest(
     expectedTargetHash: create.contentKeyBundle.targetHash,
     localVersionVector: update?.partialEndVersionVector ?? null,
     outgoingUpdates: [...seed.outgoingUpdates],
+    ...(seed.recoveryRepublish === undefined
+      ? {}
+      : { recoveryRepublish: seed.recoveryRepublish }),
     supportsPullPagination: true,
   };
 }

@@ -86,6 +86,8 @@ test("a purge deletes the documents' peer owners with their spans", async () => 
     });
     await db.insert(documentPeerOwners).values({
       documentId,
+      ownerDeviceId: "root",
+      ownerKeyFingerprint: "f".repeat(64),
       ownerUserId: crypto.randomUUID(),
       peerId: "4242",
     });

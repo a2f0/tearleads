@@ -368,7 +368,15 @@ fn apply_lost_own_ops_plan<P: StepPorts>(
                 if !list_queued_history_updates(tx, app_kind, local_id)?.is_empty() {
                     return Ok(false);
                 }
-                append_outbox_row(tx, app_kind, local_id, &outbox_uid, &update_bytes, now_iso)?;
+                append_outbox_row(
+                    tx,
+                    app_kind,
+                    local_id,
+                    &outbox_uid,
+                    &update_bytes,
+                    false,
+                    now_iso,
+                )?;
                 set_document_reconcile_lost_ops(
                     tx,
                     app_kind,

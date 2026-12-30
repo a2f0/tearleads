@@ -2675,6 +2675,7 @@ export type components = {
             organizationPolicy: components["schemas"]["PrincipalPolicyMutationResponse"];
             /** @description The read-model delta a feed read from `readModelCursor` returns once the commit lands. Present only when that cursor was the head the commit advanced from and the caller may read the feed. */
             readModel?: components["schemas"]["OrganizationReadModelDelta"];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -2803,6 +2804,7 @@ export type components = {
             } & {
                 [key: string]: unknown;
             };
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3409,6 +3411,7 @@ export type components = {
             organizationPolicy: components["schemas"]["PrincipalPolicyMutationResponse"];
             /** @description The read-model delta a feed read from `readModelCursor` returns once the group exists. Present only when that cursor was the head the create advanced from and the caller may read the feed. */
             readModel?: components["schemas"]["OrganizationReadModelDelta"];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3488,6 +3491,7 @@ export type components = {
             /** @enum {string} */
             principalType: "group" | "organization";
             stateHash: string;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3555,6 +3559,7 @@ export type components = {
             groupId: string;
             organizationId: string;
             organizationPolicy: components["schemas"]["PrincipalPolicyMutationResponse"];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3726,6 +3731,8 @@ export type components = {
         /** @description A create's seed: the one encrypted update a document is born with. The API checks and commits it as the document sync it stands for, made from the create's content-key bundle, expected hashes and target path. */
         DocumentCreateSeedRequest: {
             outgoingUpdates: components["schemas"]["DocumentSyncOutgoingUpdate"][];
+            /** @description When true on a billing-purge replacement personal organization owned by the caller, marks the initial seed's unowned peers as user-scoped recovery peers (`user-recovery`). */
+            recoveryRepublish?: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -3822,7 +3829,7 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description A Loro peer the request extended that another user owns, or depends on past its committed frontier. */
+        /** @description A Loro peer the request extended that another device owns, or depends on past its committed frontier. */
         DocumentPeerFrontier: {
             /** @description End (exclusive) of the peer's committed operations; the request may re-assert counters below it. */
             committedEndCounter: number;
@@ -3946,12 +3953,12 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another user's peer or off uncommitted dependencies, or stop. */
+        /** @description A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another device's peer or off uncommitted dependencies, or stop. */
         DocumentSyncErrorResponse: {
             /** @enum {string} */
             code: "document_sync_conflict" | "document_sync_dependency_uncommitted" | "document_sync_descendant_rekeys_required" | "document_sync_peer_owned" | "document_sync_state_stale" | "document_sync_update_id_conflict";
             error: string;
-            /** @description With `document_sync_peer_owned`, up to 64 peers another user owns that the request extends; with `document_sync_dependency_uncommitted`, up to 64 peers the request depends on past their committed frontier. Each carries the frontier committed before the request. */
+            /** @description With `document_sync_peer_owned`, up to 64 peers another device owns that the request extends; with `document_sync_dependency_uncommitted`, up to 64 peers the request depends on past their committed frontier. Each carries the frontier committed before the request. */
             peerFrontiers?: components["schemas"]["DocumentPeerFrontier"][];
             /** @description With `document_sync_state_stale` from a carried rekey, up to 16 current principal heads to recover before replanning; advisory only. */
             principalHeads?: components["schemas"]["ReferencedPrincipalStateResponse"][];
@@ -4062,6 +4069,8 @@ export type components = {
             processedThroughUpdateId?: string;
             /** @description Continuation cursor from the previous page; a continuation is read-only. */
             pullCursor?: string;
+            /** @description When true on a billing-purge replacement personal organization owned by the caller, newly claimed unowned pre-purge peers are recorded as user-scoped recovery peers (`user-recovery`) so sibling devices can converge partially seen pre-purge history without duplicating operations; existing device-owned peers are never overridden. */
+            recoveryRepublish?: boolean;
             /**
              * @description Always true; every response is paged.
              * @constant
@@ -4641,6 +4650,7 @@ export type components = {
             organizationId: string;
             /** @description The organization head the history ends at. */
             stateHash: string;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -5307,6 +5317,7 @@ export type components = {
                 [key: string]: unknown;
             };
             previousStates: components["schemas"]["PrincipalPolicyStateChainEntryResponse"][];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -5339,6 +5350,7 @@ export type components = {
                 [key: string]: unknown;
             };
             previousStates: components["schemas"]["PrincipalPolicyStateChainEntryResponse"][];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -5363,8 +5375,11 @@ export type components = {
         /** @description The answer to a conditional read whose named head is still current. It is not evidence; the client verifies the head it already holds. */
         PrincipalPolicyUnchangedResponse: {
             head: components["schemas"]["ReferencedPrincipalStateResponse"];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             /** @constant */
             unchanged: true;
+        } & {
+            [key: string]: unknown;
         };
         /** @description One member of a principal and their role. */
         PrincipalProjectionMemberResponse: {
@@ -7126,6 +7141,7 @@ export type components = {
             } & {
                 [key: string]: unknown;
             })[];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -7183,6 +7199,7 @@ export type components = {
             } & {
                 [key: string]: unknown;
             }) | null;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -7922,7 +7939,9 @@ export interface operations {
     "auth.deviceState.commit": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8018,7 +8037,9 @@ export interface operations {
     "auth.deviceState.keys": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8033,6 +8054,15 @@ export interface operations {
                     "application/json": components["schemas"]["UserDeviceKeysResponse"];
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Unauthorized */
             401: {
                 headers: {
@@ -8044,6 +8074,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8076,7 +8115,9 @@ export interface operations {
             query?: {
                 afterVersion?: number;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 userId: string;
             };
@@ -8113,6 +8154,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13965,7 +14015,9 @@ export interface operations {
             query?: {
                 readModelCursor?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 organizationId: string;
             };
@@ -14072,7 +14124,9 @@ export interface operations {
     "organizations.groups.delete": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 groupId: string;
                 organizationId: string;
@@ -14182,7 +14236,9 @@ export interface operations {
             query?: {
                 readModelCursor?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 groupId: string;
                 organizationId: string;
@@ -14294,7 +14350,9 @@ export interface operations {
                 beforeVersion?: number;
                 stateHash: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 organizationId: string;
             };
@@ -14732,7 +14790,9 @@ export interface operations {
                 resume?: boolean;
                 stateHash?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 principalId: string;
                 principalType: "group" | "organization";
@@ -14820,7 +14880,9 @@ export interface operations {
             query: {
                 stateHash: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 principalId: string;
                 principalType: "group" | "organization";
@@ -14919,7 +14981,9 @@ export interface operations {
                 grant: string;
                 knownStateHash?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };

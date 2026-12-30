@@ -5,6 +5,7 @@ import { organizationReadModelResponseRuntimeRefinements } from "../organization
 import {
   CreateOrganizationGroupWithPolicyRequestSchema,
   DeleteOrganizationGroupRequestSchema,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
   OrganizationProvisioningRequestSchema,
   OrganizationReadModelHeldCursorQuerySchema,
   OrganizationReadModelQuerySchema,
@@ -28,6 +29,7 @@ import {
   PrincipalHistoryPreparationResponseSchema,
   principalHistoryRollbackRefinement,
 } from "../response/principalHistoryPreparation";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import {
   operationRequestPath,
   operationRequestPathWithQuery,
@@ -212,6 +214,7 @@ test("organization management operations own their HTTP contracts", () => {
       groupMutationFailureStatuses,
       {
         body: CreateOrganizationGroupWithPolicyRequestSchema,
+        headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
         params: OrganizationPathParamsSchema,
         query: OrganizationReadModelHeldCursorQuerySchema,
         responses: {
@@ -222,6 +225,7 @@ test("organization management operations own their HTTP contracts", () => {
           organizationProvisioningContainerKeyringRefinement,
           principalHistoryRollbackRefinement,
           ...organizationReadModelResponseRuntimeRefinements,
+          ...transparencyProofOperationRefinements,
         ],
       },
       groupMutationFailureOverrides,
@@ -233,6 +237,7 @@ test("organization management operations own their HTTP contracts", () => {
       groupMutationFailureStatuses,
       {
         body: DeleteOrganizationGroupRequestSchema,
+        headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
         params: OrganizationGroupPathParamsSchema,
         responses: {
           200: DeleteOrganizationGroupResponseSchema,
@@ -241,6 +246,7 @@ test("organization management operations own their HTTP contracts", () => {
         runtimeRefinements: [
           organizationProvisioningContainerKeyringRefinement,
           principalHistoryRollbackRefinement,
+          ...transparencyProofOperationRefinements,
         ],
       },
       groupMutationFailureOverrides,

@@ -237,7 +237,7 @@ pub enum DocumentSyncConflictKind {
     UpdateIdConflict,
     /// Inline container rekey requires standalone descendant repair.
     DescendantRekeysRequired,
-    /// Outgoing update extended a peer owned by another user (`document_sync_peer_owned`).
+    /// Outgoing update extended a peer owned by another device (`document_sync_peer_owned`).
     PeerOwned {
         /// Refused peer frontiers.
         peer_frontiers: Vec<DocumentPeerFrontier>,

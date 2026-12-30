@@ -4,6 +4,7 @@ package tearleads.core.v1;
 
 import "tearleads/core/v1/keying.proto";
 import "tearleads/core/v1/keying_document_access.proto";
+import "tearleads/core/v1/keying_document_peers.proto";
 
 // Verification of the artifacts that key a document's or a blob's content:
 // write headers, document content-key bundles, and document link sets.
@@ -35,6 +36,7 @@ service DocumentKeyingService {
   rpc VerifyDocumentPurgeEvent(VerifyDocumentPurgeEventRequest) returns (VerifyDocumentPurgeEventResponse);
   rpc ReadWriteHeader(ReadWriteHeaderRequest) returns (ReadWriteHeaderResponse);
   rpc VerifyWriteHeader(VerifyWriteHeaderRequest) returns (VerifyWriteHeaderResponse);
+  rpc JudgeDocumentPeerSpans(JudgeDocumentPeerSpansRequest) returns (JudgeDocumentPeerSpansResponse);
 }
 
 // `domain` is a content record's nonce domain: the object, key epoch, suite,

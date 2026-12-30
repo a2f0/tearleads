@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
+import { OptionalKnownTransparencyCheckpointsHeadersSchema } from "../request";
 import {
   OrganizationPolicyHistoryResponseSchema,
   OrganizationPresentationFailureResponseSchema,
@@ -10,6 +11,7 @@ import {
   principalHistoryRollbackRefinement,
 } from "../response/principalHistoryPreparation";
 import { nonEmptyStringSchema } from "../schema";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { defineJsonOperation, operationFailures } from "./definition";
 import { OrganizationPathParamsSchema } from "./organizations";
 import { PrincipalPolicyPageQuerySchema } from "./principalPolicyPageQuery";
@@ -21,6 +23,7 @@ export const getOrganizationPolicyHistoryOperation = defineJsonOperation({
     404: OrganizationPresentationFailureResponseSchema,
     503: PrincipalHistoryPreparationFailureResponseSchema,
   }),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "organizations.policyHistory.get",
   summary: "Page organization policy history",
   description:
@@ -47,5 +50,8 @@ export const getOrganizationPolicyHistoryOperation = defineJsonOperation({
     200: OrganizationPolicyHistoryResponseSchema,
     202: PrincipalHistoryPreparationResponseSchema,
   },
-  runtimeRefinements: [principalHistoryRollbackRefinement],
+  runtimeRefinements: [
+    principalHistoryRollbackRefinement,
+    ...transparencyProofOperationRefinements,
+  ],
 });

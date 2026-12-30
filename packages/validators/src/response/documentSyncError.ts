@@ -18,7 +18,7 @@ export const DOCUMENT_SYNC_ERROR_CODES = {
   // write rolled back; the client rebases its unsent ops past those peers'
   // frontiers onto a fresh peer and retries.
   dependencyUncommitted: "document_sync_dependency_uncommitted",
-  // The request extends a peer another user owns. The write rolled back; the
+  // The request extends a peer another device owns. The write rolled back; the
   // client rebases its unsent ops on that peer onto a fresh peer and retries.
   peerOwned: "document_sync_peer_owned",
   stateStale: "document_sync_state_stale",
@@ -73,7 +73,7 @@ export type DocumentSyncErrorCode = z.infer<typeof DocumentSyncErrorCodeSchema>;
 /**
  * The refusals whose body names peers with their committed frontiers, for the
  * client to rebase its unsent ops past them onto a fresh peer: one extends a
- * peer another user owns, the other depends on an op nobody committed.
+ * peer another device owns, the other depends on an op nobody committed.
  */
 export type DocumentPeerRebaseErrorCode =
   | typeof DOCUMENT_SYNC_ERROR_CODES.dependencyUncommitted

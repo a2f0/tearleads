@@ -29,9 +29,9 @@ import {
 import {
   expectChainedLeafKind,
   sequenceVerifyAllKindsAndLoadEntries,
+  withWitnessedActiveTransparencyLog,
 } from "../../../test/helpers/transparency/writeHooks";
 import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
-import { withActiveTransparencyLogId } from "../../workflows/transparency/activeLog";
 import { provisionTestTransparencyLog } from "../../workflows/transparency/sequencerWitness.testFixtures";
 
 async function rotateDocumentDekViaSync() {
@@ -64,8 +64,8 @@ describe("Gate 2 successor write-path transparency hooks", () => {
       prefix: "hooks-succ",
     });
 
-    const ids = await withActiveTransparencyLogId(
-      provisioned.logId,
+    const ids = await withWitnessedActiveTransparencyLog(
+      provisioned,
       async () => {
         const recite = await createReciteScenario();
         const reciteRes = await postRecite(

@@ -339,6 +339,12 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         method: "getDeviceEnrollment",
         userId: "u1",
       },
+      {
+        id: 122,
+        identityTrustDomain: "example.test",
+        method: "getDeviceEnrollment",
+        userId: "",
+      },
       { id: 118, method: "listSliceRevisions" },
       {
         id: 119,

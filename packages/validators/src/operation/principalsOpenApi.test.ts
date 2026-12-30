@@ -16,7 +16,7 @@ test("principal policy OpenAPI documents the shared read operation", () => {
 
   expect(getPolicy.operationId).toBe("principals.policy.get");
   expect(policyPath?.put).toBeUndefined();
-  expect(getPolicy.parameters).toHaveLength(7);
+  expect(getPolicy.parameters).toHaveLength(8);
   expect(getPolicy.parameters[0]).toMatchObject({
     in: "path",
     name: "principalType",
@@ -57,6 +57,11 @@ test("principal policy OpenAPI documents the shared read operation", () => {
       required: false,
       schema: { type: "boolean" },
     }),
+    expect.objectContaining({
+      in: "header",
+      name: "x-tearleads-known-checkpoints",
+      required: false,
+    }),
   ]);
   expect(Object.keys(getPolicy.responses)).toEqual([
     "200",
@@ -91,6 +96,11 @@ test("principal member envelope OpenAPI requires one exact state hash", () => {
         maxLength: 64,
         minLength: 64,
       }),
+    }),
+    expect.objectContaining({
+      in: "header",
+      name: "x-tearleads-known-checkpoints",
+      required: false,
     }),
   ]);
   expect(Object.keys(getEnvelopes.responses)).toEqual([
