@@ -176,7 +176,7 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
   expect(filteredRes.status).toBe(200);
   const filtered = ListRecoverableDocumentAttachmentsResponseSchema.parse(
     await filteredRes.json(),
-  );
+  ).attachments;
   expect(filtered.map((item) => item.bindingId)).toEqual([targetBindingId]);
 
   // 3. Keyset pagination across all 520 recoverable rows skips the 105 newer
@@ -197,7 +197,7 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
     expect(res.status).toBe(200);
     const page = ListRecoverableDocumentAttachmentsResponseSchema.parse(
       await res.json(),
-    );
+    ).attachments;
     pages += 1;
     collectedIds.push(...page.map((item) => item.bindingId));
     if (page.length < 100) break;
@@ -253,7 +253,7 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
   expect(microPage1Res.status).toBe(200);
   const microPage1 = ListRecoverableDocumentAttachmentsResponseSchema.parse(
     await microPage1Res.json(),
-  );
+  ).attachments;
   expect(microPage1).toHaveLength(1);
   expect(microPage1[0]?.bindingId).toBe(newerMicroId);
   expect(microPage1[0]?.detachedAt).toBe("2026-06-01T12:00:05.123900Z");
@@ -276,6 +276,6 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
   expect(microPage2Res.status).toBe(200);
   const microPage2 = ListRecoverableDocumentAttachmentsResponseSchema.parse(
     await microPage2Res.json(),
-  );
+  ).attachments;
   expect(microPage2.map((item) => item.bindingId)).toEqual([olderMicroId]);
 }, 30_000);

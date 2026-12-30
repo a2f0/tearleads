@@ -105,9 +105,11 @@ testApiClient(
   async () => {
     const client = new ApiClient(apiBaseUrl);
     client.setAuthToken("session-secret");
-    server.use(http.get(listPath, () => HttpResponse.json([])));
+    server.use(
+      http.get(listPath, () => HttpResponse.json({ attachments: [] })),
+    );
     expect(await client.listRecoverableDocumentAttachments(documentId)).toEqual(
-      [],
+      { attachments: [] },
     );
 
     server.use(

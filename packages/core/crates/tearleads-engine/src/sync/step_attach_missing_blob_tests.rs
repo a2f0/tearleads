@@ -61,7 +61,7 @@ fn rebind_lost_slot_and_assert_cleared(
         world.served_slot("a", "slot-lost", "bind-lost-2", repaired_blob, SHARED);
     let mut entries = other_summaries.to_vec();
     entries.push(rep_sum);
-    let listing = sec_json_resp(200, &serde_json::Value::Array(entries));
+    let listing = sec_json_resp(200, &json!({ "attachments": entries }));
     assert_eq!(
         world
             .download_pass("a", &[listing, rep_desc, rep_bytes])
@@ -108,7 +108,7 @@ fn setup_large_signed_url_world(
     let big_desc = sec_json_resp(200, &big_desc_val);
     let (ok_sum, ok_desc, ok_bytes) =
         world.served_slot("a", "slot-ok", "bind-ok-1", NEWER_BLOB, NEWER);
-    let listing = sec_json_resp(200, &json!([big_sum, ok_sum]));
+    let listing = sec_json_resp(200, &json!({ "attachments": [big_sum, ok_sum] }));
     (
         world,
         big,
@@ -177,7 +177,7 @@ fn missing_blob_bytes_skips_broken_slot_hydrates_sibling_and_clears_on_replaceme
         world.served_slot("a", "slot-lost", "bind-lost-1", SHARED_BLOB, SHARED);
     let (ok_sum, ok_desc, ok_bytes) =
         world.served_slot("a", "slot-ok", "bind-ok-1", NEWER_BLOB, NEWER);
-    let listing = sec_json_resp(200, &json!([lost_sum, ok_sum]));
+    let listing = sec_json_resp(200, &json!({ "attachments": [lost_sum, ok_sum] }));
     let asked = world.download_pass(
         "a",
         &[
@@ -244,7 +244,7 @@ fn missing_blob_clears_when_repaired_even_with_oversized_sibling() {
         world.served_slot("a", "slot-lost", "bind-lost-1", SHARED_BLOB, SHARED);
     let (ok_sum, ok_desc, ok_bytes) =
         world.served_slot("a", "slot-ok", "bind-ok-1", NEWER_BLOB, NEWER);
-    let listing = sec_json_resp(200, &json!([big_sum, lost_sum, ok_sum]));
+    let listing = sec_json_resp(200, &json!({ "attachments": [big_sum, lost_sum, ok_sum] }));
     let asked = world.download_pass(
         "a",
         &[

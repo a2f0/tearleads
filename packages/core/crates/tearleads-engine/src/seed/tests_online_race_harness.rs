@@ -192,7 +192,7 @@ fn handle_doc_or_purge_http(req: &HttpRequest, st: &mut RaceMockServer) -> Optio
             .get(extract_doc_id(&req.url, "/attachments"))
             .cloned()
             .unwrap_or_default();
-        return Some(status_resp(200, &Value::Array(list)));
+        return Some(status_resp(200, &json!({ "attachments": list })));
     }
     if req.url.ends_with("/documents") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();

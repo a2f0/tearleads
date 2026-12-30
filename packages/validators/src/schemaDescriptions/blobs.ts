@@ -266,6 +266,8 @@ describeSchema(
     writeHeaderHash: "Hash of the stored blob write header.",
     documentSync:
       "Present exactly when the request carried `documentSync`; names the accepted update.",
+    transparencyProof:
+      "Optional Gate 3 transparency proof envelope covering the committed `attachment.bind` leaf, any inline container rekey manifests, and any newly opened carried document content-key bundle epoch when an active transparency log is configured.",
   },
 );
 
@@ -286,6 +288,10 @@ describeSchema(
 describeSchema(
   BlobAttachmentDetachResponseSchema,
   "Confirms which binding was detached.",
+  {
+    transparencyProof:
+      "Optional Gate 3 transparency proof envelope covering the committed `attachment.detach` leaf and any inline container rekey manifests when an active transparency log is configured.",
+  },
 );
 
 const sharedAttachmentBindingDescriptions = {
@@ -310,7 +316,12 @@ describeSchema(
 
 describeSchema(
   ListDocumentAttachmentsResponseSchema,
-  "A document's active attachment bindings.",
+  "A document's active attachment bindings and optional transparency proof envelope.",
+  {
+    attachments: "Active attachment bindings for the document.",
+    transparencyProof:
+      "Optional Gate 3 transparency proof envelope covering up to 1,024 prioritized `attachment.bind` leaves and their document manifest heads when an active transparency log is configured.",
+  },
 );
 
 describeSchema(
@@ -334,7 +345,13 @@ describeSchema(
 
 describeSchema(
   ListRecoverableDocumentAttachmentsResponseSchema,
-  "A document's detached attachment bindings whose encrypted blobs remain recoverable within the retention grace period, newest detachment first.",
+  "A document's detached attachment bindings whose encrypted blobs remain recoverable within the retention grace period, newest detachment first, with an optional transparency proof envelope.",
+  {
+    attachments:
+      "Recoverable detached attachment bindings ordered newest detachment first.",
+    transparencyProof:
+      "Optional Gate 3 transparency proof envelope covering up to 1,024 prioritized `attachment.bind` leaves and their document manifest heads when an active transparency log is configured.",
+  },
 );
 
 function describeCodedError(

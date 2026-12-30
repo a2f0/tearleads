@@ -200,7 +200,7 @@ impl Device {
             {
                 encode_container_query_response(&[&folder()])
             } else {
-                status_resp(200, &json!([]))
+                status_resp(200, &json!({ "attachments": [] }))
             }
         });
         let result = mutate_document_link_set(

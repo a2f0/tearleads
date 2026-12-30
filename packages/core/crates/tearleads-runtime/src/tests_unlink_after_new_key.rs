@@ -139,7 +139,7 @@ impl World {
             let answer = match path.as_str() {
                 NOTE_READ => self.note[if is_first { 0 } else { later }].clone(),
                 FOLDER_READ => served(&self.folders[1]),
-                _ if path.ends_with("/attachments") => json!([]),
+                _ if path.ends_with("/attachments") => json!({ "attachments": [] }),
                 _ if path.ends_with("/unlink") => {
                     let change = serde_json::from_str(&first_http_body_utf8(&step)).unwrap();
                     let done = json!({ "ok": true });

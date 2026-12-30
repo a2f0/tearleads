@@ -153,7 +153,7 @@ fn run_note_attach(
         }
         if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
             attach_lists += 1;
-            return status_resp(200, &json!([]));
+            return status_resp(200, &json!({ "attachments": [] }));
         }
         status_resp(404, &json!({ "error": "not found" }))
     });

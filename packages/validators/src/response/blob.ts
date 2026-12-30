@@ -13,6 +13,7 @@ import {
 } from "../util";
 import { MultipartBlobPartUploadSchema } from "../util/blobTransferSchemas";
 import { DocumentCreateSeedResponseSchema } from "./documentMutation";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 export const MultipartBlobStagePartSchema = loosePlainObject({
   byteLength: positiveIntegerSchema,
@@ -140,9 +141,10 @@ export const BlobAttachmentSummarySchema = loosePlainObject({
 
 export type BlobAttachmentSummary = z.infer<typeof BlobAttachmentSummarySchema>;
 
-export const ListDocumentAttachmentsResponseSchema = arraySchema(
-  BlobAttachmentSummarySchema,
-);
+export const ListDocumentAttachmentsResponseSchema = loosePlainObject({
+  attachments: arraySchema(BlobAttachmentSummarySchema),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
+});
 
 export type ListDocumentAttachmentsResponse = z.infer<
   typeof ListDocumentAttachmentsResponseSchema
@@ -157,9 +159,11 @@ export type RecoverableBlobAttachmentSummary = z.infer<
   typeof RecoverableBlobAttachmentSummarySchema
 >;
 
-export const ListRecoverableDocumentAttachmentsResponseSchema = arraySchema(
-  RecoverableBlobAttachmentSummarySchema,
-);
+export const ListRecoverableDocumentAttachmentsResponseSchema =
+  loosePlainObject({
+    attachments: arraySchema(RecoverableBlobAttachmentSummarySchema),
+    transparencyProof: TransparencyProofEnvelopeSchema.optional(),
+  });
 
 export type ListRecoverableDocumentAttachmentsResponse = z.infer<
   typeof ListRecoverableDocumentAttachmentsResponseSchema
@@ -196,6 +200,7 @@ export const BlobAttachmentBindResponseSchema = loosePlainObject({
   writeHeaderHash: z.string(),
   /** Present exactly when the request carried `documentSync`. */
   documentSync: DocumentCreateSeedResponseSchema.optional(),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type BlobAttachmentBindResponse = z.infer<
@@ -283,6 +288,7 @@ export const BlobAttachmentDetachResponseSchema = loosePlainObject({
   blobId: z.string(),
   documentId: z.string(),
   slotId: z.string(),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type BlobAttachmentDetachResponse = z.infer<

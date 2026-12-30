@@ -16,9 +16,14 @@ import {
   detachBlobAttachment,
 } from "../../services/blobs/blobMutations";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { respondToStatusError } from "../errorResponse";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 
 interface BlobMutationsRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
@@ -53,6 +58,7 @@ export function createBlobMutationsRoute({
     bindBlobAttachmentOperation.method,
     operationRoutePath(bindBlobAttachmentOperation),
     requireAuth,
+    headersValidator(bindBlobAttachmentOperation.headers),
     jsonRequestValidator(bindBlobAttachmentOperation.body),
     pathParamsValidator(
       bindBlobAttachmentOperation.params,
@@ -67,12 +73,17 @@ export function createBlobMutationsRoute({
           await bindBlobAttachment(runtime, {
             blobId,
             fingerprint: session.fingerprint,
+            knownCheckpoints: readKnownTransparencyCheckpoints(
+              c.req.valid("header"),
+            ),
             request: c.req.valid("json"),
             sessionId: session.id,
             userId: session.userId,
           }),
         );
       } catch (error) {
+        const proofError = respondToTransparencyProofError(c, error);
+        if (proofError) return proofError;
         return respondToBlobMutationError(c, error);
       }
     },
@@ -82,6 +93,7 @@ export function createBlobMutationsRoute({
     detachBlobAttachmentOperation.method,
     operationRoutePath(detachBlobAttachmentOperation),
     requireAuth,
+    headersValidator(detachBlobAttachmentOperation.headers),
     jsonRequestValidator(detachBlobAttachmentOperation.body),
     pathParamsValidator(
       detachBlobAttachmentOperation.params,
@@ -97,12 +109,17 @@ export function createBlobMutationsRoute({
             bindingId,
             blobId,
             fingerprint: session.fingerprint,
+            knownCheckpoints: readKnownTransparencyCheckpoints(
+              c.req.valid("header"),
+            ),
             request: c.req.valid("json"),
             sessionId: session.id,
             userId: session.userId,
           }),
         );
       } catch (error) {
+        const proofError = respondToTransparencyProofError(c, error);
+        if (proofError) return proofError;
         return respondToBlobMutationError(c, error);
       }
     },

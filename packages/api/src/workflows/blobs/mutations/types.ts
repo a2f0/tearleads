@@ -9,6 +9,7 @@ import type {
   BlobMutationErrorCode,
 } from "@tearleads/validators/response";
 import type { AppliedContainerRekey } from "../../containers/mutations";
+import type { CanonicalTransparencyLeaf } from "../../transparency/leafTypes";
 
 type BlobMutationStatus = 400 | 403 | 404 | 409 | 503;
 
@@ -62,8 +63,10 @@ export interface DetachBlobAttachmentInput {
 }
 
 export interface BindBlobAttachmentWorkflowResult {
+  readonly attachmentTransparencyLeaf: CanonicalTransparencyLeaf | null;
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
   readonly containerRekeys: readonly AppliedContainerRekey[];
+  readonly createdDocumentContentKeyEpoch?: number | undefined;
   readonly linkedContainerIds: readonly string[];
   readonly response: BlobAttachmentBindResponse;
 }
@@ -74,6 +77,7 @@ export interface BindTransactionResult
 }
 
 export interface DetachBlobAttachmentWorkflowResult {
+  readonly attachmentTransparencyLeaf: CanonicalTransparencyLeaf | null;
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
   readonly containerRekeys: readonly AppliedContainerRekey[];
   readonly linkedContainerIds: readonly string[];

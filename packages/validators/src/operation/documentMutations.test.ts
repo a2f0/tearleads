@@ -14,6 +14,7 @@ import {
 } from "../response";
 import { PrincipalHistoryPreparationFailureResponseSchema } from "../response/principalHistoryPreparation";
 import { expectSchemaPreservesIdentity } from "../response/response.testFixtures";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import {
   createDocumentOperation,
   DocumentMutationPathParamsSchema,
@@ -70,7 +71,10 @@ test("document mutation operations own their complete wire metadata", () => {
       failureResponses,
       failureStatuses,
       method: "POST",
-      runtimeRefinements: [documentLinkSetPathRefinement],
+      runtimeRefinements: [
+        documentLinkSetPathRefinement,
+        ...transparencyProofOperationRefinements,
+      ],
     });
   }
   expect(purgeDocumentOperation).toMatchObject({
@@ -145,6 +149,7 @@ test("OpenAPI declares the link-set runtime-only invariant", () => {
   ]) {
     expect(operation?.["x-tearleads-runtime-refinements"]).toEqual([
       documentLinkSetPathRefinement,
+      ...transparencyProofOperationRefinements,
     ]);
   }
 });

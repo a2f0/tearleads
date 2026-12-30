@@ -86,5 +86,7 @@ describeSchema(
   {
     epochs: "Ordered historical epochs after `afterKeyEpoch`.",
     hasMore: "True when epochs above this page's last remain unserved.",
+    transparencyProof:
+      "Optional Gate 3 transparency proof envelope covering the served DEK bundle leaves and their opening link-set manifest heads when an active transparency log is configured.",
   },
 );

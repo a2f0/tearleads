@@ -327,25 +327,29 @@ Each `LogProofBundle` carries:
       CAS-advancing. Record a security incident only on failed consistency,
       conflicting `(logRoot, mapRoot)`, or response behind the request's pins.
 - `inclusions`: deduplicated RFC 9162 inclusion proofs keyed by `leafHash`,
-  capped at **1,024 inline leaves per log bundle** so wide batches (staged
-  carried-rekey rotations or large writer-projection responses) stay bounded.
-  When a response references more than 1,024 leaves, the server budgets inline
-  inclusions in strict priority order: `purge_proof` leaves,
-  `document_content_key_bundle` leaves, queried/primary head manifests, current
-  organization/group `principal_policy_head`s, historical directory payload
+  capped at **1,024 inline leaves per log bundle** so wide batches (carried
+  rekeys, writer-projection/document-pull batches, deep purge histories, or
+  wide attachment listings) stay bounded. When a response exceeds 1,024 leaves,
+  inline inclusions are prioritized in order: `purge_proof`,
+  `document_content_key_bundle` / `attachment_binding_event`, queried/primary
+  head manifests, current `principal_policy_head`s, historical directory
   policy references, and remaining historical/carried manifests. Clients must
-  fetch inclusion proofs for any omitted overflow leaf against the same
+  verify inclusion proofs for any omitted overflow leaf against the same
   verified `currentCheckpoint` via
-  `GET /transparency/logs/{logId}/proofs/inclusion` before accepting it.
-- **Per-item batch isolation:** on batch writer-projection queries
-  (`POST /containers/writer-projections/query` and
-  `POST /documents/writer-projections/query`), if one item's leaf is
-  quarantined or disappears in a concurrent purge after the projection read,
-  the server drains any in-flight pending leaves (still returning HTTP `503`
-  for unwitnessed or in-flight/unsigned infrastructure states) and isolates
-  only the affected items (or `metadataDocumentFailure`) as per-item `409`
-  failures while pruning unprovable policy evidence and proving all unaffected
-  items and organizations in the same response.
+  `GET /transparency/logs/{logId}/proofs/inclusion` before accepting it
+  (resolving prior-epoch DEK `bundleHash` via
+  `GET /documents/{documentId}/dek-log` or `/entries`, and replaced/re-bound
+  attachment slot `prevHash` via `GET /transparency/logs/{logId}/entries`).
+- **Per-item batch isolation:** on batch queries
+  (`/containers/writer-projections/query`, `/documents/writer-projections/query`,
+  `/documents/pulls/query`), if an item's leaf is quarantined or concurrently
+  purged, the server drains pending leaves (still returning `503` for
+  unwitnessed/in-flight states) and isolates only affected items (or
+  `metadataDocumentFailure`, or stripping an unprovable `deletion` proof while
+  keeping `404 container_not_found`) as per-item `409` failures while proving
+  unaffected items. On `/documents/{documentId}/attachments/recoverable`,
+  unprovable rows are omitted (reported to server failure telemetry) while
+  scanning 100-row chunks (`503` if the scan cap hits first).
 
 ## Batched Sequencing, Witnessing, Freshness, And Infrastructure
 
@@ -420,13 +424,13 @@ Each `LogProofBundle` carries:
    `user_device_state_head`, `principal_policy_head` — including terminal heads
    of deleted groups so `policyVersion == 1` cannot be replayed on the new log,
    `access_manifest_head`, `document_content_key_bundle`), the latest
-   `attachment_binding_event` leaf for every
-   `(organizationId, documentId, slotIdHash)` of live (non-purged) documents
-   (whether bound or detached, preventing replay of replaced or detached binds),
-   AND all retained **terminal** client-signed `purge_proof` leaves (omitting
-   `dek:`, `attachment-slot:`, and `content:` leaves for purged documents) so
-   client-signed purged objects can never be resurrected on the new `logId` via
-   replayed epoch-1 manifests. Clients verify consistency with
+   `attachment_binding_event` leaf per `(organizationId, documentId, slotIdHash)`
+   of live documents (bound or detached, plus grace-period detached
+   `attachment.bind` leaves so recoverable files survive rotation), AND all
+   retained terminal client-signed `purge_proof` leaves (omitting `dek:`,
+   `attachment-slot:`, and `content:` leaves for purged docs) so client-signed
+   purged objects cannot be resurrected on the new `logId` via replayed epoch-1
+   manifests. Clients verify consistency with
    `(genesisTreeSize, genesisLogRoot)`, and monitors verify imported leaves
    against `sourceCheckpoint` (which proves inclusion on a shared global
    source log; proving no *newer* leaf was omitted requires a complete

@@ -189,14 +189,14 @@ fn refuses_tampered_attachment_signature_write_header_or_duplicate_slot_and_reco
         );
         match mode {
             "bad_binding_sig" => {
-                listing[0]["bindingEvent"]["event"]["signature"] = json!("AAAA");
+                listing["attachments"][0]["bindingEvent"]["event"]["signature"] = json!("AAAA");
             }
             "bad_write_header" => {
-                listing[0]["writeHeader"]["signature"] = json!("AAAA");
+                listing["attachments"][0]["writeHeader"]["signature"] = json!("AAAA");
             }
             "duplicate_slot" => {
-                let dup = listing[0].clone();
-                listing.as_array_mut().unwrap().push(dup);
+                let dup = listing["attachments"][0].clone();
+                listing["attachments"].as_array_mut().unwrap().push(dup);
             }
             _ => unreachable!(),
         }

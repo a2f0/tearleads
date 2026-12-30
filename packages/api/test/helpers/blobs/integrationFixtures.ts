@@ -76,8 +76,8 @@ export async function loadProjectionAndFirstAttachment(
 ) {
   apiClient.clearWriterProjectionCaches();
   const projection = await apiClient.getDocumentWriterProjection(documentId);
-  const attachments = await apiClient.listDocumentAttachments(documentId);
-  const binding = attachments?.[0];
+  const listed = await apiClient.listDocumentAttachments(documentId);
+  const binding = listed?.attachments[0];
   if (!projection || !binding) {
     throw new Error("Expected document projection and attachment");
   }

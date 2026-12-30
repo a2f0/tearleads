@@ -200,7 +200,7 @@ impl LeftOut {
                 return group;
             }
             if request.url.ends_with("/attachments") {
-                return json_resp(200, &json!([]));
+                return json_resp(200, &json!({ "attachments": [] }));
             }
             let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
             let mut folders = folders.borrow_mut();

@@ -184,42 +184,46 @@ export async function runListDocumentAttachmentsWorkflow(
     contentKeyBundleByBlobId.set(entry.blobId, entry);
   }
 
-  return rows.map((row) => {
-    const blobKeying = contentKeyBundleByBlobId.get(row.blobId);
-    if (!blobKeying) {
-      throw new ListDocumentAttachmentsError(
-        "Blob content-key bundle missing",
-        409,
-      );
-    }
-    if (!row.attachmentEventHash || !row.documentManifestHash) {
-      // A partial listing would let the server hide an attachment without the
-      // client detecting that its binding evidence was omitted.
-      throw new ListDocumentAttachmentsError(
-        "Attachment binding verification material missing",
-        409,
-      );
-    }
-    const bindingEvent = bindingEventsByHash.get(row.attachmentEventHash);
-    if (!bindingEvent) {
-      throw new ListDocumentAttachmentsError(
-        "Attachment binding event missing",
-        409,
-      );
-    }
+  return {
+    attachments: rows.map((row) => {
+      const blobKeying = contentKeyBundleByBlobId.get(row.blobId);
+      if (!blobKeying) {
+        throw new ListDocumentAttachmentsError(
+          "Blob content-key bundle missing",
+          409,
+        );
+      }
+      if (!row.attachmentEventHash || !row.documentManifestHash) {
+        // A partial listing would let the server hide an attachment without the
+        // client detecting that its binding evidence was omitted.
+        throw new ListDocumentAttachmentsError(
+          "Attachment binding verification material missing",
+          409,
+        );
+      }
+      const bindingEvent = bindingEventsByHash.get(row.attachmentEventHash);
+      if (!bindingEvent) {
+        throw new ListDocumentAttachmentsError(
+          "Attachment binding event missing",
+          409,
+        );
+      }
 
-    return {
-      bindingEvent: projectionVerifiedAccessEventRecord(bindingEvent),
-      bindingId: row.bindingId,
-      blobId: row.blobId,
-      blobKekTargets: toBlobKekTargetsResponse(blobKeying.currentTargets),
-      ...(row.bytesMissingAt ? { bytesMissing: true } : {}),
-      contentKeyBundle: toContentKeyBundleResponse(blobKeying.contentKeyBundle),
-      documentManifestHash: row.documentManifestHash,
-      previousBindingId: row.previousBindingId,
-      slotId: row.slotId,
-      writeHeader: { ...blobKeying.writeHeader.header },
-      writeAuthorization: toListedWriteAuthorization(blobKeying),
-    };
-  });
+      return {
+        bindingEvent: projectionVerifiedAccessEventRecord(bindingEvent),
+        bindingId: row.bindingId,
+        blobId: row.blobId,
+        blobKekTargets: toBlobKekTargetsResponse(blobKeying.currentTargets),
+        ...(row.bytesMissingAt ? { bytesMissing: true } : {}),
+        contentKeyBundle: toContentKeyBundleResponse(
+          blobKeying.contentKeyBundle,
+        ),
+        documentManifestHash: row.documentManifestHash,
+        previousBindingId: row.previousBindingId,
+        slotId: row.slotId,
+        writeHeader: { ...blobKeying.writeHeader.header },
+        writeAuthorization: toListedWriteAuthorization(blobKeying),
+      };
+    }),
+  };
 }

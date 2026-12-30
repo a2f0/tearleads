@@ -67,10 +67,11 @@ async function boundBlobId(
   documentId: string,
   slotId: string,
 ): Promise<string | undefined> {
-  const bindings = await device.sdk.documents
+  const listed = await device.sdk.documents
     .workflowRuntime()
     .apiClient.listDocumentAttachments(documentId, { refresh: true });
-  return bindings?.find((binding) => binding.slotId === slotId)?.blobId;
+  return listed?.attachments.find((binding) => binding.slotId === slotId)
+    ?.blobId;
 }
 
 /** Replaces a file and waits until the API has the new one. */

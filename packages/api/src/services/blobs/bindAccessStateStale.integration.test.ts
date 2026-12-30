@@ -97,11 +97,11 @@ test("blob bind and detach return 409 attachment_access_state_stale after recite
     expect(bound?.bindingId).toBe(freshBind.binding.bindingId);
 
     // Verify committed blob bytes are served verbatim.
-    const bindings = await aliceApi.listDocumentAttachments(documentId, {
+    const listed = await aliceApi.listDocumentAttachments(documentId, {
       refresh: true,
     });
-    expect(bindings).toHaveLength(1);
-    const binding = bindings?.[0];
+    expect(listed?.attachments).toHaveLength(1);
+    const binding = listed?.attachments[0];
     if (!binding) throw new Error("Expected committed binding");
     await expectDownloadedBlobSha256(aliceApi, binding.blobId, staged.sha256);
 

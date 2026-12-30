@@ -252,7 +252,10 @@ fn a_damaged_file_is_not_uploaded_under_the_entry_of_the_intact_one() {
     let mut world = waiting_replacement(0x53, &merged_note(&[mine("a")]));
     let key = local_key(MINE);
     world.blobs.write_blob(&key, b"damaged").unwrap();
-    let asked = upload_pass(&mut world, &sec_json_resp(200, &json!([])));
+    let asked = upload_pass(
+        &mut world,
+        &sec_json_resp(200, &json!({ "attachments": [] })),
+    );
     assert_dropped(&mut world, &asked);
 }
 
@@ -287,7 +290,7 @@ fn an_upload_waits_on_if_its_file_cannot_be_read() {
         &mut world.rng,
         &mut held,
     );
-    let listing = sec_json_resp(200, &json!([]));
+    let listing = sec_json_resp(200, &json!({ "attachments": [] }));
     let mut incoming = None;
     let refused = loop {
         match step.step(&mut deps, incoming.take(), &mut StringSet::new()) {
@@ -313,7 +316,10 @@ fn an_upload_goes_out_while_the_note_names_its_file() {
         vec![theirs("a"), mine("typed before")],
     ] {
         let mut world = waiting_replacement(0x54, &merged_note(&replacements));
-        let asked = upload_pass(&mut world, &sec_json_resp(200, &json!([])));
+        let asked = upload_pass(
+            &mut world,
+            &sec_json_resp(200, &json!({ "attachments": [] })),
+        );
         assert_eq!(asked, ["/blobs/stages/multipart"]);
         let waiting = list_pending_attachments(&mut world.db, "loc-a").unwrap();
         assert_eq!(waiting[0].content_sha256, sha(MINE));
@@ -325,7 +331,10 @@ fn a_half_finished_upload_goes_on_while_the_note_names_its_file() {
     let note = merged_note(&[mine("typed before"), theirs("a")]);
     let mut world = waiting_replacement(0x55, &note);
     half_finished(&mut world);
-    let asked = upload_pass(&mut world, &sec_json_resp(200, &json!([])));
+    let asked = upload_pass(
+        &mut world,
+        &sec_json_resp(200, &json!({ "attachments": [] })),
+    );
     assert_eq!(
         asked.last().map(String::as_str),
         Some("/blobs/stages/multipart/stg-1")
@@ -348,7 +357,10 @@ fn an_upload_goes_out_although_the_entry_has_the_name_and_size_of_the_other_file
     assert_eq!(mixed.byte_length, THEIRS.len() as u64);
 
     let mut world = waiting_replacement(0x56, &note);
-    let asked = upload_pass(&mut world, &sec_json_resp(200, &json!([])));
+    let asked = upload_pass(
+        &mut world,
+        &sec_json_resp(200, &json!({ "attachments": [] })),
+    );
     assert_eq!(asked, ["/blobs/stages/multipart"]);
 }
 

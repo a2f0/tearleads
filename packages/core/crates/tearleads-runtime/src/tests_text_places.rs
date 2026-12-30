@@ -130,7 +130,7 @@ impl Server {
             return (200, self.document.clone());
         }
         if url.ends_with("/attachments") {
-            return (200, json!([]));
+            return (200, json!({ "attachments": [] }));
         }
         if url.ends_with("/events/ticket") {
             return (200, json!({ "ticket": "ws-live-2" }));
