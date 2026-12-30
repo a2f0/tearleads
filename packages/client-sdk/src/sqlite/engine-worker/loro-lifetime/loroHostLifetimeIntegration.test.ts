@@ -7,6 +7,7 @@ import {
 import { createRemoteEngineTransport } from "../../../engine/remoteEngineTransport";
 import { createCoLocatedRustEngineCoordinator } from "../coLocatedRustEngineCoordinator";
 import { validateLifecycleOrSyncPayload } from "../coLocatedRustWorkerValidators";
+import { isEngineLostError } from "../engineLostError";
 import {
   createPageLoroVisibility,
   loroMarkerScopeTag,
@@ -84,6 +85,19 @@ describe("validateLifecycleOrSyncPayload syncStart.config.loroLifetime", () => {
   });
 });
 
+async function waitUntil(
+  predicate: () => boolean,
+  timeoutMs = 2000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Condition did not become true within ${timeoutMs}ms.`);
+    }
+    await Bun.sleep(5);
+  }
+}
+
 describe("real EngineWasmTrappedError through createCoLocatedRustEngineWorkerHost", () => {
   test("preserves positive visibility marker after both command traps and sync callback traps, and clears on clean close/delete", async () => {
     const storage = createMemoryStorage();
@@ -137,8 +151,34 @@ describe("real EngineWasmTrappedError through createCoLocatedRustEngineWorkerHos
     expect(afterStart1).toHaveLength(1);
     const life1 = afterStart1[0] as string;
 
-    await expect(c1.execute({ method: "syncNow" })).rejects.toThrow();
-    await Bun.sleep(15);
+    // Queue the trapping command AND a trailing command behind it:
+    // - the trapping command itself must reject with the real WASM trap message
+    //   (NOT EngineLostError, so engine-loss retry loops never spin forever);
+    // - the trailing queued command must reject with EngineLostError;
+    // - coordinator failure and markCrashed() must already be applied by the
+    //   time the trapping promise settles (zero race with immediate pagehide!).
+    const trapPromise = c1.execute({ method: "syncNow" });
+    const trailingPromise = c1.execute({ method: "syncStatus" });
+
+    let trapError: unknown;
+    try {
+      await trapPromise;
+    } catch (error) {
+      trapError = error;
+    }
+    expect(trapError).toBeInstanceOf(Error);
+    expect(isEngineLostError(trapError)).toBe(false);
+    expect((trapError as Error).message).toMatch(/WASM trapped|unreachable/i);
+    expect(c1.getState().status).toBe("failed");
+
+    let trailingError: unknown;
+    try {
+      await trailingPromise;
+    } catch (error) {
+      trailingError = error;
+    }
+    expect(isEngineLostError(trailingError)).toBe(true);
+
     fakePage.emitPageHide();
     await c1.close();
     // Positive visibility marker MUST survive reload pagehide + close after a real command trap!
@@ -164,7 +204,7 @@ describe("real EngineWasmTrappedError through createCoLocatedRustEngineWorkerHos
     const life2 = listVisibleIds().find((id) => id !== life1) as string;
     expect(typeof life2).toBe("string");
 
-    await Bun.sleep(30);
+    await waitUntil(() => c2.getState().status === "failed");
     fakePage.emitPageHide();
     await c2.close();
     // Positive visibility marker MUST survive reload pagehide + close after a real sync callback trap!

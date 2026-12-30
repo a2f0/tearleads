@@ -123,6 +123,9 @@ class CoLocatedRustEngineWorkerHostImpl
           error: describeWorkerError(error),
           id: request.id,
           ok: false,
+          ...(error instanceof EngineWasmTrappedError
+            ? { trapped: true as const }
+            : {}),
         });
       } finally {
         // The engine has copied the frame into its own memory, or the worker
@@ -414,7 +417,7 @@ class CoLocatedRustEngineWorkerHostImpl
       return await run(openState);
     } catch (error: unknown) {
       if (error instanceof EngineWasmTrappedError) {
-        await this.handleEngineTrap(error, openState);
+        await this.handleEngineTrap(error, openState, false);
       }
       throw error;
     }
@@ -423,9 +426,12 @@ class CoLocatedRustEngineWorkerHostImpl
   private async handleEngineTrap(
     error: unknown,
     openState: OpenWorkerState,
+    emitPushEvent: boolean,
   ): Promise<void> {
     const message = describeWorkerError(error);
-    this.attachedPost?.({ event: "engineTrapped", message });
+    if (emitPushEvent) {
+      this.attachedPost?.({ event: "engineTrapped", message });
+    }
     this.openGeneration += 1;
     this.syncRunner.stop();
     openState.ownedBlobs?.clear();
@@ -474,7 +480,7 @@ class CoLocatedRustEngineWorkerHostImpl
           await fn(openState.engine);
         } catch (error: unknown) {
           if (error instanceof EngineWasmTrappedError) {
-            await this.handleEngineTrap(error, openState);
+            await this.handleEngineTrap(error, openState, true);
           } else {
             this.syncRunner.reportError(error);
           }

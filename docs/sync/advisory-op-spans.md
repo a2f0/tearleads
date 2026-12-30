@@ -179,10 +179,16 @@ closed to `LoroWindowPolicy::IsolateOnly` otherwise (while CLI runs stay
 `LoroWindowPolicy::Disabled`). Markers are written only once sync initializes
 and only while visible, removed on hide, `pagehide`, or clean exit, and cleared
 on database delete; because marker absence always means "do not count", quota
-or storage failures fail closed rather than charging a hidden death. When a
-browser worker catches `EngineWasmTrappedError`, it posts an `engineTrapped`
-push event so the coordinator detaches visibility listeners without removing
-the positive marker before teardown or reload. On `SyncInit`,
+or storage failures fail closed rather than charging a hidden death (a browser
+process killed immediately after hiding before `localStorage` flushes the
+removal to disk could leave a stale marker and count that single lifetime, which
+still requires three separate lifetime deaths before voiding). When a browser
+worker catches `EngineWasmTrappedError`, command errors return `trapped: true`
+on the response (preserving the trap error for the failing caller while
+atomically marking the worker crashed before tearing down other pending calls),
+and background sync-callback traps post an `engineTrapped` push event so the
+coordinator detaches visibility listeners without removing the positive marker
+before teardown or reload. On `SyncInit`,
 [`sync_loro_lifetime.rs`](../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_loro_lifetime.rs)
 atomically discards `document_loro_windows` rows for any foreign lifetime not
 present in `confirmed_visible_lifetimes` and returns

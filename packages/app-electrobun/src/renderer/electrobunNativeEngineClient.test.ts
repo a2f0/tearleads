@@ -345,6 +345,9 @@ function installFakeLoroBrowserGlobals() {
       for (const fn of [...(pageListeners.get("pagehide") ?? [])]) fn();
     },
     entries,
+    pageHideListenerCount() {
+      return pageListeners.get("pagehide")?.size ?? 0;
+    },
     restore() {
       Reflect.set(globalThis, "localStorage", origStorage);
       Reflect.set(globalThis, "document", origDoc);
@@ -439,7 +442,13 @@ describe("createElectrobunNativeEngineClient Loro visibility markers", () => {
       });
       expect(visibleKeys()).toHaveLength(1);
       pollHolder.release();
-      await Bun.sleep(15);
+      const deadline = Date.now() + 2000;
+      while (env.pageHideListenerCount() > 0) {
+        if (Date.now() >= deadline) {
+          throw new Error("Timed out waiting for server-closed crash detach.");
+        }
+        await Bun.sleep(5);
+      }
       env.emitPageHide();
       await crashClient.close();
       expect(visibleKeys()).toHaveLength(1);

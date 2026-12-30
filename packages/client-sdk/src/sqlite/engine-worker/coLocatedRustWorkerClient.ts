@@ -16,6 +16,7 @@ import {
 import {
   type CoLocatedRustDedicatedWorker,
   type CoLocatedRustWorkerRequest,
+  type CoLocatedRustWorkerResponse,
   type CoLocatedRustWorkerResultPayload,
   describeBrokenWorker,
   isCoLocatedRustWorkerResponse,
@@ -159,19 +160,7 @@ export class CoLocatedRustWorkerClient {
       if (!isCoLocatedRustWorkerResponse(event.data)) {
         return;
       }
-      const pending = this.pending.get(event.data.id);
-      if (!pending) {
-        // Nobody waits for this answer any more (the call timed out).
-        wipeRawProtoResponse(event.data);
-        return;
-      }
-      clearTimeout(pending.timeoutId);
-      this.pending.delete(event.data.id);
-      if (event.data.ok) {
-        pending.resolve(event.data.payload);
-      } else {
-        pending.reject(new Error(event.data.error));
-      }
+      this.handleWorkerResponse(event.data);
     };
 
     const errorListener = (event: Event) => {
@@ -315,6 +304,29 @@ export class CoLocatedRustWorkerClient {
       state.status === "ready" ||
       state.status === "deleting"
     );
+  }
+
+  private handleWorkerResponse(response: CoLocatedRustWorkerResponse): void {
+    const pending = this.pending.get(response.id);
+    if (pending) {
+      clearTimeout(pending.timeoutId);
+      this.pending.delete(response.id);
+      if (response.ok) {
+        pending.resolve(response.payload);
+      } else {
+        pending.reject(new Error(response.error));
+      }
+    } else {
+      // Nobody waits for this answer any more (the call timed out).
+      wipeRawProtoResponse(response);
+    }
+    if (
+      !response.ok &&
+      response.trapped === true &&
+      this.isActiveForFailure(this.state)
+    ) {
+      this.onFailure(response.error);
+    }
   }
 
   private handlePushEvent(event: CoLocatedRustEnginePushEvent): void {
