@@ -1,25 +1,16 @@
-import { afterEach, expect, test } from "bun:test";
-import { chmodSync, readFileSync, rmSync } from "node:fs";
+import { expect, test } from "bun:test";
+import { chmodSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sourceShapeSnapshot } from "../sourceShapeSnapshot";
 import {
   baselinePath,
   cleanSource,
+  createFixtureSuite,
   emptyBaseline,
-  fixture,
   suppressedSource,
 } from "./fixture.testUtils";
 
-const fixtures: ReturnType<typeof fixture>[] = [];
-function setup() {
-  const repo = fixture();
-  fixtures.push(repo);
-  return repo;
-}
-afterEach(() => {
-  for (const repo of fixtures.splice(0))
-    rmSync(repo.cwd, { recursive: true, force: true });
-});
+const setup = createFixtureSuite();
 
 test("staged checks use index source and baseline despite conflicting working edits", () => {
   const repo = setup();

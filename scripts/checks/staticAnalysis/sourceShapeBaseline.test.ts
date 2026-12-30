@@ -1,23 +1,13 @@
-import { afterEach, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { expect, test } from "bun:test";
 import {
   baselinePath,
   cleanSource,
+  createFixtureSuite,
   emptyBaseline,
-  fixture,
   suppressedSource,
 } from "./fixture.testUtils";
 
-const fixtures: ReturnType<typeof fixture>[] = [];
-function setup() {
-  const repo = fixture();
-  fixtures.push(repo);
-  return repo;
-}
-afterEach(() => {
-  for (const repo of fixtures.splice(0))
-    rmSync(repo.cwd, { recursive: true, force: true });
-});
+const setup = createFixtureSuite();
 
 test("unused suppression and star-export permissions must be removed", () => {
   const repo = setup();
@@ -145,6 +135,89 @@ test("Markdown gets a larger byte budget under the same line limit", () => {
   repo.write("guide.md", line.repeat(401));
   expect(repo.scan().output).toContain(
     "guide.md: file size is 401 lines/40100 bytes but default budget allows 500 lines/40000 bytes",
+  );
+});
+
+test("Rust production and test files use dedicated budgets and track too_many_arguments", () => {
+  const repo = setup();
+  const line = `${"x".repeat(49)}\n`;
+  // 460 lines * 50 bytes = 23,000 bytes: over TS 20 KB default, under Rust 25 KB.
+  repo.write("crates/a/src/lib.rs", `//${line.slice(2)}`.repeat(460));
+  // 600 lines * 50 bytes = 30,000 bytes: under Rust test 800 lines / 36 KB.
+  repo.write("crates/a/src/sync_tests.rs", `//${line.slice(2)}`.repeat(600));
+  repo.write("crates/a/tests/integration.rs", `//${line.slice(2)}`.repeat(600));
+  // Non-test file containing `test` mid-name keeps production budget.
+  repo.write(
+    "crates/a/src/proto_test_control.rs",
+    `//${line.slice(2)}`.repeat(501),
+  );
+  // Markdown docs mentioning Rust allow attributes do not trigger Rust suppressions.
+  repo.write(
+    "docs/guide.md",
+    "Avoid `#[allow(clippy::too_many_arguments)]`.\n",
+  );
+  // Rust raw strings with `#` do not trigger the comment marker check.
+  const marker = ["TO", "DO"].join("");
+  repo.write("crates/a/src/raw.rs", `const S: &str = r#"${marker}"#;\n`);
+  repo.git("add", ".");
+  const sizeResult = repo.scan();
+  expect(sizeResult.code).toBe(1);
+  for (const allowed of [
+    "crates/a/src/lib.rs",
+    "crates/a/src/sync_tests.rs",
+    "crates/a/tests/integration.rs",
+    "docs/guide.md",
+    "crates/a/src/raw.rs",
+  ]) {
+    expect(sizeResult.output).not.toContain(allowed);
+  }
+  expect(sizeResult.output).toContain(
+    "crates/a/src/proto_test_control.rs: file size is 501 lines/25050 bytes but default budget allows 500 lines/25000 bytes",
+  );
+
+  // Track both `#[allow(...)]` and multiline `#[expect(...)]` for too_many_arguments,
+  // plus Rust `//` comment markers.
+  repo.write("crates/a/src/proto_test_control.rs", "pub fn ok() {}\n");
+  repo.write("crates/a/src/raw.rs", `// ${marker}: fix me\npub fn raw() {}\n`);
+  repo.write(
+    "crates/a/src/args.rs",
+    [
+      "#[allow(clippy::too_many_arguments)]",
+      "fn f1() {}",
+      "#[expect(",
+      "    clippy::too_many_arguments,",
+      '    reason = "legacy (parens) helper"',
+      ")]",
+      "fn f2() {}",
+      "",
+    ].join("\n"),
+  );
+  repo.git("add", ".");
+  const argResult = repo.scan();
+  expect(argResult.code).toBe(1);
+  expect(argResult.output).toContain(
+    "crates/a/src/args.rs: rustTooManyArguments count is 2 but baseline allows 0",
+  );
+  expect(argResult.output).toContain(
+    "crates/a/src/raw.rs: todo count is 1 but baseline allows 0",
+  );
+
+  repo.write("crates/a/src/raw.rs", "pub fn raw() {}\n");
+  repo.baseline({
+    ...emptyBaseline,
+    suppressions: { "crates/a/src/args.rs": { rustTooManyArguments: 2 } },
+  });
+  expect(repo.scan().code).toBe(0);
+
+  // Removing one attribute requires lowering the baseline.
+  repo.write(
+    "crates/a/src/args.rs",
+    "#[allow(clippy::too_many_arguments)]\nfn f1() {}\n",
+  );
+  const staleResult = repo.scan();
+  expect(staleResult.code).toBe(1);
+  expect(staleResult.output).toContain(
+    "rustTooManyArguments allowance is stale",
   );
 });
 

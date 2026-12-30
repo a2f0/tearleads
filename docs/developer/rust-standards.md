@@ -305,3 +305,49 @@ restate the table locally with `unsafe_code = "deny"`:
   (`perf:rust-native`), WASM cold-init and FFI overhead breakdown
   (`perf:rust-core -- --ffi-profile --native`), and native vs WASM comparisons
   (`perf:rust-core -- --native`).
+
+## 6. Maintainability conventions
+
+These rules apply to all crates under [`packages/core`](../../packages/core/),
+especially `tearleads-engine` and `tearleads-runtime`:
+
+- **Feature-folder module layout**: organize Rust modules by domain concept
+  (e.g. `documents/`, `containers/`, `org/`, `auth/`, `sync/`, `backup/`) with
+  tests beside the code they cover. Directory names must satisfy
+  [`.ls-lint.yml`](../../.ls-lint.yml) (no underscores, so Rust module folders
+  use single lowercase alphanumeric words). Keep file-move PRs separate from
+  logic edits.
+- **WASM-safe trust-boundary typing**:
+  - Do not pass unverified `serde_json::Value` across verification boundaries
+    with only a variable name asserting it was checked. Prefer zero-cost
+    `#[repr(transparent)]` or private-constructor `Verified*` wrapper types
+    whose constructors stay private to the verifier.
+  - Prefer concrete, non-generic newtypes for identifiers and hashes
+    (`DocumentId`, `OrganizationId`, `ManifestHash`) over raw `&str` when
+    multiple IDs travel together.
+  - Avoid adding `serde::Deserialize` derives or generic `impl AsRef<str>`
+    monomorphization bloat to WASM-linked crates (`tearleads-engine`,
+    `tearleads-runtime`); protect the gzip ceilings in
+    [`buildEngineWasm.sh`](../../packages/core/scripts/buildEngineWasm.sh).
+  - Replace long parameter lists with context structs instead of adding
+    `#[allow(clippy::too_many_arguments)]`. Existing exemptions are ratcheted
+    downward in
+    [`sourceShapeBaseline.json`](../../scripts/checks/sourceShapeBaseline.json)
+    via `bun run lint:source-shape`.
+- **Narrow visibility (`pub(crate)` by default)**: keep items in
+  `tearleads-engine` and `tearleads-runtime` `pub(crate)` unless an external
+  workspace crate (`tearleads-cli`, `tearleads-sim`, `tearleads-bench`,
+  `tearleads-engine-wasm`, `tearleads-native`) calls them. Keeping the public
+  surface minimal lets `rustc`'s `dead_code` and `unreachable_pub` lints catch
+  production functions that only tests call.
+- **Single runtime test path**: test `tearleads-runtime` through
+  `dispatch_engine_proto_with_state` rather than adding new test-only JSON
+  command wrappers or parallel slice-invalidation paths.
+- **PR review checklist**: when reviewing Rust core diffs, explicitly check for
+  unnecessary new `pub` exports in `tearleads-engine`/`tearleads-runtime`,
+  unverified `serde_json::Value` crossing a trust boundary, new
+  `too_many_arguments` suppressions, and production functions called only by
+  tests.
+- **Doc hygiene**: avoid hard-coding volatile crate, table, or line counts in
+  hand-written prose; track open audit items in GitHub issues and archive
+  finished migration audits.
