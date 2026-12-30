@@ -244,13 +244,13 @@ const CONTAINERS: TableDefinition = TableDefinition {
 };
 
 /// Organization attribution for container metadata retained after access loss.
-/// The container row is removed on revocation, so this marker retains the
-/// organization scope needed by a later access-restoration sweep.
+/// The container row is removed on revocation, so this marker retains
+/// organization scope for Explorer Recovery, organization usage/remote-reset
+/// scoping, and automatic clearing when ordinary crawls restore the folder.
 ///
 /// Columns:
 /// - `container_id`: Removed container whose metadata document rows are retained.
-/// - `organization_id`: Organization the retained metadata is attributed to; the restoration
-///   sweep runs per organization.
+/// - `organization_id`: Organization the retained metadata is attributed to.
 /// - `retained_at`: ISO-8601 time the container was removed and its metadata retained.
 const DORMANT_CONTAINER_METADATA: TableDefinition = TableDefinition {
     name: "dormant_container_metadata",

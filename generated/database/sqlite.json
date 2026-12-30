@@ -4371,7 +4371,7 @@
       "name": "dormant_container_metadata",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
-      "description": "Organization attribution for container metadata retained after access loss.\nThe container row is removed on revocation, so this marker retains the\norganization scope needed by a later access-restoration sweep.",
+      "description": "Organization attribution for container metadata retained after access loss.\nThe container row is removed on revocation, so this marker retains\norganization scope for Explorer Recovery, organization usage/remote-reset\nscoping, and automatic clearing when ordinary crawls restore the folder.",
       "columns": [
         {
           "name": "container_id",
@@ -4391,7 +4391,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Organization the retained metadata is attributed to; the restoration\nsweep runs per organization."
+          "description": "Organization the retained metadata is attributed to."
         },
         {
           "name": "retained_at",
