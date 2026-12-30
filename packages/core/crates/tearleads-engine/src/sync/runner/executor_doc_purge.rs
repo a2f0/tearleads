@@ -18,8 +18,8 @@ use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for
 
 use crate::sync::SyncError;
 use crate::sync::deletions::purge::{
-    CommittedDocumentPurge, DocumentId, DocumentPurgeCommitContext, OrganizationId,
-    VerifiedContainerPath, submit_document_purge, verify_and_commit_document_purge_proof,
+    CommittedDocumentPurge, DocumentPurgeCommitContext, VerifiedContainerPath,
+    submit_document_purge, verify_and_commit_document_purge_proof,
 };
 use crate::sync::deletions::purge_claim::fetch_and_commit_claim;
 use crate::sync::deletions::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
@@ -31,6 +31,7 @@ use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::documents::tail_settlement::reconstruct_document_from_storage;
+use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::mutations::author::{AccessEventSignInput, sign_access_event};
 use crate::sync::mutations::wire_types::is_already_purged_or_missing_doc_error;
 use crate::sync::placements::held_placements::{decide_places_by_head, forget_deleted_note};

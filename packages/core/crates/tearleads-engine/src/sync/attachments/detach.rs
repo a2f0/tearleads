@@ -35,6 +35,7 @@ pub struct DetachReconcileReport {
 }
 
 /// Context parameters for [`reconcile_removed_attachment_slots`].
+#[derive(Debug)]
 pub struct DetachReconcileInput<'a> {
     /// Server document identifier whose removed attachment slots are being detached.
     pub document_id: DocumentId<'a>,
@@ -48,22 +49,6 @@ pub struct DetachReconcileInput<'a> {
     pub initial_access: AttachmentAccessMaterial,
     /// Current ISO-8601 timestamp.
     pub now_iso: &'a str,
-}
-
-impl std::fmt::Debug for DetachReconcileInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DetachReconcileInput")
-            .field("document_id", &self.document_id)
-            .field("document_version_vector", &self.document_version_vector)
-            .field(
-                "processed_through_update_id",
-                &self.processed_through_update_id,
-            )
-            .field("signer", &self.signer)
-            .field("initial_access", &self.initial_access)
-            .field("now_iso", &self.now_iso)
-            .finish()
-    }
 }
 
 /// Reconciles removed attachment slots driven by

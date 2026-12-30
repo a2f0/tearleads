@@ -25,7 +25,7 @@ use super::verify_anchor::{
 };
 use super::wire_parse::{
     parse_blob_kek_targets_wire, parse_container_manifest_chains, parse_document_manifest_anchor,
-    parse_signer_identity_from_json,
+    parse_signer_identity_from_json, parse_write_header_dependency_hashes,
 };
 use super::wire_types::BlobKekTargetsWire;
 
@@ -76,8 +76,8 @@ impl VerifiedBlobKekProjection {
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] if hashes, membership, or set consistency fail.
-pub fn verify_blob_kek_targets_projection(
-    wire: &BlobKekTargetsWire,
+fn verify_blob_kek_targets_projection(
+    wire: BlobKekTargetsWire,
     expected_blob_id: BlobId<'_>,
     expected_organization_id: OrganizationId<'_>,
     required_binding: Option<(&str, DocumentId<'_>)>,
@@ -125,15 +125,15 @@ pub fn verify_blob_kek_targets_projection(
         ));
     }
     Ok(VerifiedBlobKekProjection {
-        blob_id: wire.blob_id.clone(),
-        organization_id: wire.organization_id.clone(),
-        active_binding_ids: wire.active_binding_ids.clone(),
-        document_manifest_hashes: wire.document_manifest_hashes.clone(),
-        linked_container_manifest_hashes: wire.linked_container_manifest_hashes.clone(),
-        linked_container_key_epoch_ids: wire.linked_container_key_epoch_ids.clone(),
-        targets: wire.targets.clone(),
-        blob_key_target_hash: wire.claimed_target_hash.clone(),
-        blob_access_manifest_hash: wire.claimed_manifest_hash.clone(),
+        blob_id: wire.blob_id,
+        organization_id: wire.organization_id,
+        active_binding_ids: wire.active_binding_ids,
+        document_manifest_hashes: wire.document_manifest_hashes,
+        linked_container_manifest_hashes: wire.linked_container_manifest_hashes,
+        linked_container_key_epoch_ids: wire.linked_container_key_epoch_ids,
+        targets: wire.targets,
+        blob_key_target_hash: wire.claimed_target_hash,
+        blob_access_manifest_hash: wire.claimed_manifest_hash,
     })
 }
 
@@ -213,13 +213,13 @@ pub fn verify_attachment_binding_and_write_header(
     let doc_id = DocumentId::new(input.document_id);
     let current_wire = parse_blob_kek_targets_wire(input.blob_kek_targets)?;
     let _current_targets = verify_blob_kek_targets_projection(
-        &current_wire,
+        current_wire,
         blob_id,
         org_id,
         Some((input.binding_id, doc_id)),
     )?;
     let write_wire = parse_blob_kek_targets_wire(input.write_authorization)?;
-    let write_targets = verify_blob_kek_targets_projection(&write_wire, blob_id, org_id, None)?;
+    let write_targets = verify_blob_kek_targets_projection(write_wire, blob_id, org_id, None)?;
     verify_signed_blob_write_header(input, &write_targets)?;
     Ok(write_targets)
 }
@@ -335,7 +335,7 @@ fn verify_signed_blob_write_header(
         DocumentId::new(input.document_id),
         ManifestHash::new(input.document_manifest_hash),
     )?;
-    let header_deps = read_dependency_hash_strs(input.write_header);
+    let header_deps = parse_write_header_dependency_hashes(input.write_header)?;
     let doc_auth_json = build_authorization_json_for_dependencies(
         input.document_authorization,
         &header_deps,

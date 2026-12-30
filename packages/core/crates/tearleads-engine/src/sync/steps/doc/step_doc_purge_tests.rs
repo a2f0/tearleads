@@ -21,13 +21,13 @@ use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mo
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
-use crate::sync::deletions::purge::{DocumentId, OrganizationId};
 use crate::sync::deletions::purge_claim::fetch_and_commit_claim;
 use crate::sync::deletions::purge_types::FetchPurgeClaimContext;
 use crate::sync::deletions::purge_world::{
     ALICE_, CAROL_, DAVE_, DEEP, OLD, Person, SUB, TRASH, World, WorldPorts, forge_signature,
 };
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
+use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::keys::content_key_signer_fixture::DOC;
 use crate::sync::steps::doc::step_doc_purge::RecoverDocumentPurgeStep;
 use crate::sync::steps::doc::step_doc_purge_kept_tests::forget;

@@ -60,10 +60,10 @@ pub use self::hydrate::{
     DocumentAttachmentSlotIntent, HydrateAttachmentsInput, HydratedAttachmentResult,
     hydrate_document_attachments, hydrate_document_attachments_with_authorizations,
 };
+pub(crate) use self::keys::unwrap_blob_content_key_from_targets;
 pub use self::keys::{
     BLOB_CONTENT_KEY_KEM_WRAP_SUITE, BlobAccessManifestInput, BlobContentKeyTargetRef,
-    compute_blob_access_manifest_hash, compute_blob_target_hash,
-    unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
+    compute_blob_access_manifest_hash, compute_blob_target_hash, wrap_blob_content_key_targets,
 };
 pub use self::local_files::{
     intact_file_length, local_file_key, purge_blob_thumbnails, seed_file_key,
@@ -88,19 +88,19 @@ pub use self::upload::{
 pub use self::upload_bind::AttachmentUploadPorts;
 pub use self::verify::{
     AttachmentBindingVerifyInput, VerifiedBlobKekProjection,
-    verify_attachment_binding_and_write_header, verify_blob_kek_targets_projection,
+    verify_attachment_binding_and_write_header,
 };
 pub use self::wire_http::{
     download_encrypted_blob_bytes, get_multipart_blob_stage, initiate_multipart_blob_stage,
     list_document_attachments, post_blob_attachment_bind, post_blob_attachment_detach,
     request_multipart_part_upload_grant, upload_multipart_part_to_signed_url,
 };
-pub use self::wire_parse::{parse_blob_kek_targets_wire, parse_blob_wrapped_key_targets};
+pub(crate) use self::wire_parse::parse_blob_wrapped_key_targets;
 pub use self::wire_types::{
     BlobAttachmentBindAck, BlobAttachmentDetachAck, BlobAttachmentSummaryWire,
-    BlobDownloadDescriptorWire, BlobDownloadSourceWire, BlobKekTargetsWire, BlobWrappedKeyTarget,
-    MAX_MULTIPART_FIRST_PARTS, MultipartFirstPartRequest, MultipartPartUploadGrantWire,
-    MultipartStageStatusWire, MultipartUploadedPartWire, RecoverableBlobAttachmentSummaryWire,
+    BlobDownloadDescriptorWire, BlobDownloadSourceWire, MAX_MULTIPART_FIRST_PARTS,
+    MultipartFirstPartRequest, MultipartPartUploadGrantWire, MultipartStageStatusWire,
+    MultipartUploadedPartWire, RecoverableBlobAttachmentSummaryWire,
     is_attachment_access_state_stale, is_attachment_document_changed,
     is_multipart_stage_replaceable, is_refused_carried_bind,
 };

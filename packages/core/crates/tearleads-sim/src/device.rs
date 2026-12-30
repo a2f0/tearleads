@@ -19,9 +19,10 @@ use tearleads_engine::sync::coordinator::{
 };
 use tearleads_engine::sync::document_push::random_uuid_v4;
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::ids::{DocumentId, OrganizationId};
 use tearleads_engine::sync::purge::{
-    DocumentId, DocumentPurgeCommitContext, OrganizationId, VerifiedContainerPath,
-    fetch_document_purge_proof, verify_and_commit_document_purge_proof,
+    DocumentPurgeCommitContext, VerifiedContainerPath, fetch_document_purge_proof,
+    verify_and_commit_document_purge_proof,
 };
 use tearleads_engine::sync::tail_settlement::{
     TailCompactionOutcome, compact_deferred_tail_cas, reconstruct_document_from_storage,

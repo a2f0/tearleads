@@ -16,7 +16,7 @@ use super::verify::{
 /// Parsed wire representation of a `blobKekTargets` or `writeAuthorization`
 /// JSON projection before cryptographic hash and membership verification.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlobKekTargetsWire {
+pub(super) struct BlobKekTargetsWire {
     /// Claimed blob ID.
     pub blob_id: String,
     /// Claimed owning organization ID.
@@ -41,7 +41,7 @@ pub struct BlobKekTargetsWire {
 /// unwrapping. Optional envelope fields preserve partial-entry skipping when
 /// another accessible container target unwraps cleanly.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlobWrappedKeyTarget {
+pub(crate) struct BlobWrappedKeyTarget {
     /// Binding identifier.
     pub binding_id: String,
     /// Document identifier.

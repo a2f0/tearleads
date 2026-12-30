@@ -5,8 +5,8 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 
 use crate::sync::http::SyncHttpClient;
+use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::mutations::ContainerMutationContext;
-use crate::sync::purge::{DocumentId, OrganizationId};
 use crate::sync::{FetchPurgeClaimContext, fetch_and_commit_claim};
 
 use super::SeedError;

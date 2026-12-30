@@ -319,7 +319,9 @@ pub(super) fn parse_blob_target_refs(
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] on missing or malformed projection fields.
-pub fn parse_blob_kek_targets_wire(projection: &Value) -> Result<BlobKekTargetsWire, SyncError> {
+pub(super) fn parse_blob_kek_targets_wire(
+    projection: &Value,
+) -> Result<BlobKekTargetsWire, SyncError> {
     let obj = projection
         .as_object()
         .ok_or_else(|| SyncError::crypto("blobKekTargets must be JSON object"))?;
@@ -343,7 +345,7 @@ pub fn parse_blob_kek_targets_wire(projection: &Value) -> Result<BlobKekTargetsW
 /// Parses raw `contentKeyBundle.targets` JSON objects into typed
 /// [`BlobWrappedKeyTarget`] entries for blob DEK unwrapping.
 #[must_use]
-pub fn parse_blob_wrapped_key_targets(targets: &[Value]) -> Vec<BlobWrappedKeyTarget> {
+pub(crate) fn parse_blob_wrapped_key_targets(targets: &[Value]) -> Vec<BlobWrappedKeyTarget> {
     let mut parsed = Vec::with_capacity(targets.len());
     for entry in targets {
         let (Some(binding_id), Some(document_id)) = (
@@ -462,30 +464,24 @@ pub(super) fn parse_container_manifest_chains(doc_auth_json: &Value) -> Vec<Vec<
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::parse_container_manifest_chains;
-
-    #[test]
-    fn parse_container_manifest_chains_discards_chains_with_missing_leaf_or_bad_index() {
-        let doc_auth = json!({
-            "containers": [
-                { "manifestHash": "h-root" },
-                { "manifestHash": "h-leaf" },
-                { "state": {} }
-            ],
-            "chains": [
-                [0, 1],
-                [0, 99],
-                [0, 2],
-                ["bad", 1]
-            ]
-        });
-        assert_eq!(
-            parse_container_manifest_chains(&doc_auth),
-            vec![vec!["h-root".to_owned(), "h-leaf".to_owned()]]
-        );
-    }
+/// Parses `dependencyManifestHashes` strictly from a `WriteHeader` JSON object,
+/// rejecting missing/non-array fields and non-string or empty entries.
+pub(super) fn parse_write_header_dependency_hashes(header: &Value) -> Result<Vec<&str>, SyncError> {
+    header
+        .get("dependencyManifestHashes")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::crypto("attachment blob writeHeader missing dependencyManifestHashes")
+        })?
+        .iter()
+        .map(|entry| {
+            entry.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+                SyncError::crypto("attachment blob writeHeader has invalid dependency hash")
+            })
+        })
+        .collect()
 }
+
+#[cfg(test)]
+#[path = "wire_parse_tests.rs"]
+mod tests;

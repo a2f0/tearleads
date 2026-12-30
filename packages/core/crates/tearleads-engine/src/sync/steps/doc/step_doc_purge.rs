@@ -24,7 +24,8 @@ use crate::sync::deletions::purge_claim::PurgeClaim;
 use crate::sync::deletions::purge_path::current_folder_for;
 use crate::sync::deletions::purge_signers::VouchForSignersStep;
 use crate::sync::deletions::purge_standing::{contradiction, refused_as_contradiction};
-use crate::sync::deletions::purge_types::{DocumentId, PurgeClaimCommitContext};
+use crate::sync::deletions::purge_types::PurgeClaimCommitContext;
+use crate::sync::ids::DocumentId;
 use crate::sync::mutations::wire_types::{is_already_deleted_container_error, is_forbidden_error};
 use crate::sync::runner::executor_peer_warmup::{
     PeerChainWarmupStep, warm_pinned_root_signers_from_storage,

@@ -17,11 +17,12 @@ use crate::sync::deletions::purge_standing::{
     PurgeGrounds, PurgeStanding, compare_with_verified, contradiction, refused_as_contradiction,
 };
 use crate::sync::deletions::purge_types::{
-    DocumentPurgeCommitContext, FetchPurgeClaimContext, OrganizationId, PurgeClaimCommitContext,
+    DocumentPurgeCommitContext, FetchPurgeClaimContext, PurgeClaimCommitContext,
     VerifiedContainerPath,
 };
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
+use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::projection_verify_doc_changes::verify_purge_history;
 use crate::sync::runner::executor_authz::build_optional_policies;
 use crate::sync::runner::executor_peer_collect::collect_missing_projection_signer_users;

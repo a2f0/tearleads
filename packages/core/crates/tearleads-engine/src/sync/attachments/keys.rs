@@ -208,7 +208,7 @@ pub fn wrap_blob_content_key_targets<R: RngPort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] if no matching target unwraps or targets conflict.
-pub fn unwrap_blob_content_key_from_targets(
+pub(crate) fn unwrap_blob_content_key_from_targets(
     blob_id: BlobId<'_>,
     content_key_epoch: u32,
     expected_binding_id: &str,

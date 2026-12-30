@@ -18,8 +18,8 @@ use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 use crate::sync::SyncError;
 use crate::sync::WriterKeyMap;
 use crate::sync::deletions::purge::{
-    DocumentId, DocumentPurgeCommitContext, DocumentPurgeLocalMode, OrganizationId,
-    VerifiedContainerPath, verify_and_commit_document_purge_proof,
+    DocumentPurgeCommitContext, DocumentPurgeLocalMode, VerifiedContainerPath,
+    verify_and_commit_document_purge_proof,
 };
 use crate::sync::deletions::purge_claim::PurgeClaim;
 use crate::sync::deletions::purge_standing::is_refused_deletion;
@@ -28,6 +28,7 @@ use crate::sync::deletions::purge_world::{
     ALICE_, CAROL_, DAVE_, DEEP, EVE_, OLD, ROOT, SUB, TRASH, World, forge_signature,
 };
 use crate::sync::deletions::purge_world_people::people_and_team;
+use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::keys::content_key_signer_fixture::DOC;
 use crate::sync::runner::executor_authz::build_optional_policies;
 use crate::sync::transport::coordinator_types::classify_sync_error;
