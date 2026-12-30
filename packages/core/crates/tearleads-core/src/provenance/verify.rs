@@ -316,10 +316,13 @@ fn verify_historical_checkpoints(
             &main_bundle.verified_quorum.note,
             &hist.consistency_proof,
         )?;
+        let witnessed_upper_bound_unix_seconds =
+            quorum.honest_upper_bound_unix_seconds(trusted_log.max_colluding_faults)?;
         verified_historical.push(VerifiedHistoricalCheckpoint {
             log_id: hist.log_id.clone(),
             tree_size: hist.checkpoint.unsigned.tree_size,
             quorum_timestamp_unix_seconds: quorum.quorum_timestamp_unix_seconds,
+            witnessed_upper_bound_unix_seconds,
         });
     }
     Ok(verified_historical)
@@ -329,6 +332,7 @@ fn attach_verified_update_coords(
     verified_updates: &mut [VerifiedUpdateCrypto],
     update_leaf_start: usize,
     verified_tp: &crate::transparency::VerifiedTransparencyProofEnvelope,
+    main_upper_bounds: &BTreeMap<String, u64>,
     verified_historical: &[VerifiedHistoricalCheckpoint],
 ) -> KeyingResult<()> {
     for (idx, upd) in verified_updates.iter_mut().enumerate() {
@@ -353,10 +357,15 @@ fn attach_verified_update_coords(
                 "verified leaf logId missing from verified envelope bundles",
             )
         })?;
-        let mut upper_bound = main_bundle.verified_quorum.quorum_timestamp_unix_seconds;
+        let mut upper_bound = *main_upper_bounds.get(&inc.log_id).ok_or_else(|| {
+            KeyingRefusal::verification(
+                KeyingVerificationCode::MissingDependency,
+                "verified leaf logId missing honest witnessed upper bound",
+            )
+        })?;
         for hist in verified_historical {
             if hist.log_id == inc.log_id && inc.leaf_index < hist.tree_size {
-                upper_bound = upper_bound.min(hist.quorum_timestamp_unix_seconds);
+                upper_bound = upper_bound.min(hist.witnessed_upper_bound_unix_seconds);
             }
         }
         upd.transparency_log_id.clone_from(&inc.log_id);
@@ -425,23 +434,25 @@ pub fn verify_provenance_bundle_crypto(
     )
     .map_err(|err| err.refusal)?;
 
-    let verified_historical =
-        verify_historical_checkpoints(bundle, trust_manifest, &verified_tp, now_unix_seconds)?;
-    attach_verified_update_coords(
-        &mut verified_updates,
-        update_leaf_start,
-        &verified_tp,
-        &verified_historical,
-    )?;
-
-    let logs = verified_tp
-        .bundles
-        .values()
-        .map(|b| VerifiedProvenanceLogSummary {
+    let mut main_upper_bounds = BTreeMap::new();
+    let mut logs = Vec::with_capacity(verified_tp.bundles.len());
+    for b in verified_tp.bundles.values() {
+        let trusted_log = find_trusted_log(trust_manifest, &b.log_id).ok_or_else(|| {
+            KeyingRefusal::verification(
+                KeyingVerificationCode::Unauthorized,
+                "verified bundle logId is not pinned in trust manifest",
+            )
+        })?;
+        let witnessed_upper_bound_unix_seconds = b
+            .verified_quorum
+            .honest_upper_bound_unix_seconds(trusted_log.max_colluding_faults)?;
+        main_upper_bounds.insert(b.log_id.clone(), witnessed_upper_bound_unix_seconds);
+        logs.push(VerifiedProvenanceLogSummary {
             log_id: b.log_id.clone(),
             witnessed_tree_size: b.witnessed_checkpoint.unsigned.tree_size,
             witnessed_log_root: b.witnessed_checkpoint.unsigned.log_root.clone(),
             quorum_timestamp_unix_seconds: b.verified_quorum.quorum_timestamp_unix_seconds,
+            witnessed_upper_bound_unix_seconds,
             required_witnesses: b.verified_quorum.required_witnesses,
             verified_witness_ids: b
                 .verified_quorum
@@ -450,8 +461,18 @@ pub fn verify_provenance_bundle_crypto(
                 .map(|w| w.witness_id.clone())
                 .collect(),
             verified_leaf_count: b.verified_leaves.len(),
-        })
-        .collect();
+        });
+    }
+
+    let verified_historical =
+        verify_historical_checkpoints(bundle, trust_manifest, &verified_tp, now_unix_seconds)?;
+    attach_verified_update_coords(
+        &mut verified_updates,
+        update_leaf_start,
+        &verified_tp,
+        &main_upper_bounds,
+        &verified_historical,
+    )?;
 
     Ok(VerifiedCoreProvenance {
         document_id: bundle.document_id.clone(),

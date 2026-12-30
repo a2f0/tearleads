@@ -252,8 +252,13 @@ pub struct VerifiedProvenanceLogSummary {
     pub witnessed_tree_size: u64,
     /// Verified witnessed checkpoint `logRoot`.
     pub witnessed_log_root: String,
-    /// Exact `M`-th freshest verified witness quorum timestamp (Unix seconds).
+    /// Conservative `M`-th freshest verified witness timestamp used for
+    /// checkpoint freshness checks (Unix seconds).
     pub quorum_timestamp_unix_seconds: u64,
+    /// Byzantine-fault-tolerant `(f + 1)`-th smallest verified witness
+    /// timestamp proving every leaf in this checkpoint existed no later than
+    /// this time (Unix seconds).
+    pub witnessed_upper_bound_unix_seconds: u64,
     /// Required witness threshold `M`.
     pub required_witnesses: usize,
     /// Sorted list of distinct verified pinned witness IDs.
@@ -270,8 +275,11 @@ pub struct VerifiedHistoricalCheckpoint {
     pub log_id: String,
     /// Historical witnessed `treeSize`.
     pub tree_size: u64,
-    /// Verified witness quorum timestamp (Unix seconds).
+    /// Conservative `M`-th freshest verified witness timestamp (Unix seconds).
     pub quorum_timestamp_unix_seconds: u64,
+    /// Byzantine-fault-tolerant `(f + 1)`-th smallest verified witness
+    /// timestamp for `created <= T` provenance bounds (Unix seconds).
+    pub witnessed_upper_bound_unix_seconds: u64,
 }
 
 /// Complete cryptographic + strict-witnessed transparency verification result

@@ -326,6 +326,39 @@ pub fn verify_witness_quorum(
     })
 }
 
+impl VerifiedWitnessQuorum {
+    /// Computes a Byzantine-fault-tolerant witnessed upper bound
+    /// (`created <= T`) over distinct verified witness cosignatures: the
+    /// `(max_colluding_faults + 1)`-th smallest verified witness timestamp.
+    ///
+    /// With at most `f = max_colluding_faults` colluding witnesses, at least
+    /// one of the `f + 1` smallest verified timestamps belongs to an honest
+    /// witness who observed the checkpoint on or before that time, preventing
+    /// `<= f` Byzantine witnesses from backdating `T_witnessed`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `invalid_shape` if `verified_witnesses.len() <= max_colluding_faults`.
+    pub fn honest_upper_bound_unix_seconds(
+        &self,
+        max_colluding_faults: usize,
+    ) -> KeyingResult<u64> {
+        let mut timestamps: Vec<u64> = self
+            .verified_witnesses
+            .iter()
+            .map(|entry| entry.timestamp_unix_seconds)
+            .collect();
+        timestamps.sort_unstable();
+        let Some(&bound) = timestamps.get(max_colluding_faults) else {
+            return refuse(
+                KeyingVerificationCode::InvalidShape,
+                "verified witness count does not exceed maxColludingFaults",
+            );
+        };
+        Ok(bound)
+    }
+}
+
 /// Produces a C2SP `ed25519-cosignature-v1` witness cosignature over
 /// `note_body` at `timestamp_unix_seconds`.
 ///

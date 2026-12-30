@@ -359,9 +359,12 @@ and `.tlproof` export as incompatible with deniable authoring by design.
   ([security boundaries](security-guarantees/boundaries.md#availability-is-out-of-scope)).
 - **Does not verify timestamps from below**: `signedAt` and Loro change times
   are self-reported by the writing device, and `createdAt` is the server's
-  unsigned clock; `createdAt` and witnessed STH `quorumTimestampUnixSeconds`
-  (`T_witnessed` in `.tlproof` reports) bound creation time from **above**
-  only (`created <= T_witnessed`), paired with causal partial ordering via
+  unsigned clock; `createdAt` and the Byzantine-fault-tolerant witnessed upper
+  bound (`T_witnessed` in `.tlproof` reports, computed as the
+  `(maxColludingFaults + 1)`-th smallest distinct verified witness timestamp
+  across the main and consistent historical checkpoints so `<= f` colluding
+  witnesses cannot backdate it) bound creation time from **above** only
+  (`created <= T_witnessed`), paired with causal partial ordering via
   `dependencyVersionVector`.
 
 For deeper protocol details, see the

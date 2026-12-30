@@ -433,12 +433,12 @@ fn emit_verified_report<I: CliIo>(
     }
     for log in &report.logs {
         lines.push(format!(
-            "log              {}  tree_size={}  quorum={}/{}  witnessed_ts={}",
+            "log              {}  tree_size={}  quorum={}/{}  witnessed_upper_bound={}",
             log.log_id,
             log.witnessed_tree_size,
             log.verified_witness_ids.len(),
             log.required_witnesses,
-            log.quorum_timestamp_unix_seconds
+            log.witnessed_upper_bound_unix_seconds
         ));
     }
     lines.push(format!("updates ({}):", report.updates.len()));

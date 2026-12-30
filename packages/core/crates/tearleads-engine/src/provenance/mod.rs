@@ -20,6 +20,8 @@ mod test_fixture;
 mod test_fixture_updates;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod witness_bound_tests;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};

@@ -144,6 +144,7 @@ pub fn verify_provenance_report_to_json(report: &VerifiedProvenanceBundleReport)
                 "witnessedTreeSize": l.witnessed_tree_size,
                 "witnessedLogRoot": &l.witnessed_log_root,
                 "quorumTimestampUnixSeconds": l.quorum_timestamp_unix_seconds,
+                "witnessedUpperBoundUnixSeconds": l.witnessed_upper_bound_unix_seconds,
                 "requiredWitnesses": l.required_witnesses,
                 "verifiedWitnessIds": &l.verified_witness_ids,
                 "verifiedLeafCount": l.verified_leaf_count,
@@ -158,6 +159,7 @@ pub fn verify_provenance_report_to_json(report: &VerifiedProvenanceBundleReport)
                 "logId": &h.log_id,
                 "treeSize": h.tree_size,
                 "quorumTimestampUnixSeconds": h.quorum_timestamp_unix_seconds,
+                "witnessedUpperBoundUnixSeconds": h.witnessed_upper_bound_unix_seconds,
             }
         })
         .collect();
