@@ -105,6 +105,7 @@ where
             .iter()
             .any(|u| !deks.by_epoch.contains_key(&u.content_key_epoch()));
         ensure_deks_for_page(
+            storage,
             sync_client,
             crypto,
             document_id,
@@ -223,7 +224,8 @@ fn random_peer_id<R: RngPort + ?Sized>(rng: &mut R) -> Result<u64, SeedError> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn ensure_deks_for_page<H, K, C>(
+fn ensure_deks_for_page<S, H, K, C>(
+    storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     document_id: &str,
@@ -235,14 +237,21 @@ fn ensure_deks_for_page<H, K, C>(
     deks: &mut crate::sync::projections_logs::RecoveredDocumentDeks,
 ) -> Result<(), SeedError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
     if missing_epoch && !*fetched_dek_log {
         *fetched_dek_log = true;
-        let (log_epochs, recovered) =
-            fetch_and_recover_dek_log(sync_client, crypto, document_id, unwrapped, unwrapped_keks)?;
+        let (log_epochs, recovered) = fetch_and_recover_dek_log(
+            storage,
+            sync_client,
+            crypto,
+            document_id,
+            unwrapped,
+            unwrapped_keks,
+        )?;
         *historical_bundles = log_epochs;
         *deks = recovered;
     }

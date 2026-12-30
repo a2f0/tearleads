@@ -95,7 +95,8 @@ impl fmt::Debug for ResolvedStaleHealMaterial {
 /// Returns [`SyncError`] if any authorizing container KEK path is still stale,
 /// prior DEK/history cannot be recovered, target hashes disagree, or signing fails.
 #[allow(clippy::too_many_arguments)]
-pub fn plan_stale_document_content_key_heal<H, K, C, R>(
+pub fn plan_stale_document_content_key_heal<S, H, K, C, R>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
@@ -108,6 +109,7 @@ pub fn plan_stale_document_content_key_heal<H, K, C, R>(
     signed_at: &str,
 ) -> Result<ResolvedStaleHealMaterial, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -117,6 +119,7 @@ where
     let stale = StaleDocumentFolders::compared_with(doc_projection, group_policies)?;
     assert_linked_folder_keys_current(doc_projection, stale)?;
     plan_stale_document_content_key_heal_verified(
+        storage,
         client,
         crypto,
         rng,
@@ -132,11 +135,13 @@ where
 /// folders have been checked.
 #[allow(clippy::too_many_arguments)]
 fn plan_stale_document_content_key_heal_verified<
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 >(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
@@ -174,11 +179,10 @@ fn plan_stale_document_content_key_heal_verified<
     let collected_keks =
         collect_document_container_keks(crypto, doc_projection, caller_keys, known_container_keks)?;
     let prior_entries = recover_prior_document_deks(
+        storage,
         client,
         crypto,
-        &document_id,
-        stale_epoch,
-        stale_commitment,
+        (&document_id, stale_epoch, stale_commitment),
         stale_bundle,
         &collected_keks,
     )?;
@@ -346,11 +350,11 @@ where
         let stale = StaleDocumentFolders::of(storage, &doc_projection, ctx.group_policies)?;
         assert_linked_folder_keys_current(&doc_projection, stale)?;
         let active = resolve_active_push_material(
+            storage,
             client,
             crypto,
             rng,
-            document_id,
-            &doc_projection,
+            (document_id, &doc_projection),
             ctx,
             known_keks,
         )?;
@@ -421,16 +425,17 @@ struct ActivePushMaterial {
     healed: Option<ResolvedStaleHealMaterial>,
 }
 
-fn resolve_active_push_material<H, K, C, R>(
+fn resolve_active_push_material<S, H, K, C, R>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    document_id: &str,
-    doc_projection: &Value,
+    (document_id, doc_projection): (&str, &Value),
     ctx: &ContainerMutationContext<'_>,
     known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<ActivePushMaterial, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -440,6 +445,7 @@ where
         // `doc_projection` was already verified by `push_queued_document_updates_with_heal`
         // (and on every refetch via `fetch_single_document_projection`); skip redundant replay.
         let healed = plan_stale_document_content_key_heal_verified(
+            storage,
             client,
             crypto,
             rng,

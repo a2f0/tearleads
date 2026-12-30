@@ -98,8 +98,8 @@ pub use envelope::{
 };
 pub use envelope_parse::{
     KnownLogCheckpoint, LogProofBundle, MAX_ENVELOPE_INCLUSIONS, MAX_ENVELOPE_LOGS,
-    TransparencyInclusionProofEntry, TransparencyProofEnvelope, encode_known_checkpoints_json,
-    parse_known_checkpoints_json, parse_transparency_proof_envelope,
+    TransparencyInclusionProofEntry, TransparencyProofEnvelope, VerifiedEnvelopeLeafIndex,
+    encode_known_checkpoints_json, parse_known_checkpoints_json, parse_transparency_proof_envelope,
 };
 pub use frame::{
     MerkleHashScheme, digest_from_hex, digest_from_hex_bytes, empty_tree_hash, node_hash,

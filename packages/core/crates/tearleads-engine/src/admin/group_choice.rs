@@ -53,7 +53,12 @@ where
         organization_id,
         GroupRole::Custom,
         |container_id| {
-            let found = query_single_container_projection(ports.client, ports.held, container_id)?;
+            let found = query_single_container_projection(
+                ports.storage,
+                ports.client,
+                ports.held,
+                container_id,
+            )?;
             open_container(ports.storage, &found)
         },
     );

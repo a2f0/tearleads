@@ -6,7 +6,7 @@ use serde_json::Value;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
     AttachmentBindingEventLeaf, PurgeProofLeaf, TransparencyAttachmentEventType, TransparencyLeaf,
-    TransparencyLeafKind, TransparencyManifestObjectKind, TransparencyProofEnvelope,
+    TransparencyLeafKind, TransparencyManifestObjectKind, VerifiedEnvelopeLeafIndex,
     compute_attachment_slot_id_hash,
 };
 
@@ -22,9 +22,9 @@ use crate::sync::SyncError;
 pub(super) fn extract_document_writer_projections(
     out: &mut ExtractedObligation,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
-    push_batch_bundles_and_policies(out, resp_body, envelope)?;
+    push_batch_bundles_and_policies(out, resp_body, leaf_index)?;
     if let Some(results) = resp_body.get("results").and_then(Value::as_array) {
         for item in results {
             if let Some(sb) = item
@@ -32,7 +32,7 @@ pub(super) fn extract_document_writer_projections(
                 .and_then(|p| p.get("contentKeyBundle"))
                 .and_then(|c| c.get("signedBundle"))
             {
-                let _ = push_dek_bundle_leaf(out, sb, None, envelope)?;
+                let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
             }
         }
     }
@@ -44,7 +44,7 @@ pub(super) fn extract_document_create_link(
     path_and_query: &str,
     req_body: Option<&Value>,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     let doc_id = opt_str(resp_body, "id")
         .or_else(|| path_segment(path_and_query, 1))
@@ -70,7 +70,7 @@ pub(super) fn extract_document_create_link(
         .and_then(|r| r.get("contentKeyBundle"))
         .and_then(|c| c.get("signedBundle"))
     {
-        let _ = push_dek_bundle_leaf(out, sb, None, envelope)?;
+        let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
     }
     push_req_rekey_hashes(out, req_body);
     Ok(())
@@ -79,7 +79,7 @@ pub(super) fn extract_document_create_link(
 fn push_dek_bundle_array(
     out: &mut ExtractedObligation,
     bundles: &[&Value],
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     let mut hashes_by_doc_epoch: BTreeMap<(String, u64), String> = BTreeMap::new();
     for bundle in bundles {
@@ -101,7 +101,7 @@ fn push_dek_bundle_array(
                         .map(String::as_str)
                 })
             });
-            let _ = push_dek_bundle_leaf(out, sb, explicit_prev, envelope)?;
+            let _ = push_dek_bundle_leaf(out, sb, explicit_prev, leaf_index)?;
         }
     }
     Ok(())
@@ -111,18 +111,18 @@ pub(super) fn extract_document_sync(
     out: &mut ExtractedObligation,
     req_body: Option<&Value>,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     if let Some(sb) = req_body
         .and_then(|r| r.get("contentKeyBundle"))
         .and_then(|c| c.get("signedBundle"))
     {
-        let _ = push_dek_bundle_leaf(out, sb, None, envelope)?;
+        let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
     }
     push_req_rekey_hashes(out, req_body);
     if let Some(bundles) = resp_body.get("contentKeyBundles").and_then(Value::as_array) {
         let refs: Vec<&Value> = bundles.iter().collect();
-        push_dek_bundle_array(out, &refs, envelope)?;
+        push_dek_bundle_array(out, &refs, leaf_index)?;
     }
     Ok(())
 }
@@ -130,7 +130,7 @@ pub(super) fn extract_document_sync(
 pub(super) fn extract_document_pulls(
     out: &mut ExtractedObligation,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     if let Some(results) = resp_body.get("results").and_then(Value::as_array) {
         let mut refs = Vec::new();
@@ -144,7 +144,7 @@ pub(super) fn extract_document_pulls(
             }
         }
         if !refs.is_empty() {
-            push_dek_bundle_array(out, &refs, envelope)?;
+            push_dek_bundle_array(out, &refs, leaf_index)?;
         }
     }
     Ok(())
@@ -153,7 +153,7 @@ pub(super) fn extract_document_pulls(
 pub(super) fn extract_document_dek_log(
     out: &mut ExtractedObligation,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     let Some(epochs) = resp_body.get("epochs").and_then(Value::as_array) else {
         return Ok(());
@@ -168,7 +168,7 @@ pub(super) fn extract_document_dek_log(
             .checked_sub(1)
             .and_then(|prev_ep| bundle_hashes_by_epoch.get(&prev_ep))
             .map(String::as_str);
-        let bh = push_dek_bundle_leaf(out, sb, prev, envelope)?;
+        let bh = push_dek_bundle_leaf(out, sb, prev, leaf_index)?;
         let _ = bundle_hashes_by_epoch.insert(epoch_num, bh);
         if let Some(mh) = opt_str(sb, "linkSetManifestHash") {
             out.push_compact(CompactLeafObligation {
@@ -186,7 +186,7 @@ pub(super) fn extract_document_dek_log(
 pub(super) fn extract_document_purge(
     out: &mut ExtractedObligation,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     let doc_id = req_str(resp_body, "documentId")?.to_owned();
     let doc_manifest = resp_body
@@ -235,7 +235,7 @@ pub(super) fn extract_document_purge(
         }
     }
     if let Some(ev) = resp_body.get("policyEvidence").filter(|v| v.is_object()) {
-        push_policy_evidence_leaves(out, &organization_id, ev, envelope)?;
+        push_policy_evidence_leaves(out, &organization_id, ev, true, leaf_index)?;
     }
     Ok(())
 }
@@ -244,7 +244,7 @@ pub(super) fn extract_attachment_bind(
     out: &mut ExtractedObligation,
     req_body: Option<&Value>,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     let org_id = req_body
         .and_then(|r| r.get("event"))
@@ -263,14 +263,14 @@ pub(super) fn extract_attachment_bind(
             event_hash: req_str(resp_body, "eventHash")?,
             document_manifest_hash: req_str(resp_body, "documentManifestHash")?,
         },
-        envelope,
+        leaf_index,
     )?;
     if let Some(sb) = req_body
         .and_then(|r| r.get("documentSync"))
         .and_then(|d| d.get("contentKeyBundle"))
         .and_then(|c| c.get("signedBundle"))
     {
-        let _ = push_dek_bundle_leaf(out, sb, None, envelope)?;
+        let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
     }
     push_req_rekey_hashes(out, req_body);
     Ok(())
@@ -280,7 +280,7 @@ pub(super) fn extract_attachment_detach(
     out: &mut ExtractedObligation,
     req_body: Option<&Value>,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     let event = req_body
         .and_then(|r| r.get("event"))
@@ -304,7 +304,7 @@ pub(super) fn extract_attachment_detach(
             event_hash: &event_hash,
             document_manifest_hash: doc_manifest_hash,
         },
-        envelope,
+        leaf_index,
     )?;
     push_req_rekey_hashes(out, req_body);
     Ok(())
@@ -314,7 +314,7 @@ pub(super) fn extract_attachment_list(
     out: &mut ExtractedObligation,
     doc_id: &str,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     let Some(attachments) = resp_body.get("attachments").and_then(Value::as_array) else {
         return Ok(());
@@ -341,7 +341,7 @@ pub(super) fn extract_attachment_list(
                 event_hash,
                 document_manifest_hash: req_str(item, "documentManifestHash")?,
             },
-            envelope,
+            leaf_index,
         )?;
     }
     Ok(())
@@ -362,26 +362,23 @@ struct AttachmentLeafInput<'a> {
 fn push_attachment_leaf(
     out: &mut ExtractedObligation,
     input: &AttachmentLeafInput<'_>,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     let slot_id_hash =
         compute_attachment_slot_id_hash(input.organization_id, input.document_id, input.slot_id)
             .map_err(proof_refusal)?;
-    let Some(env) = envelope else {
+    let Some(index) = leaf_index else {
         out.requires_envelope = true;
         return Err(proof_refusal(KeyingRefusal::verification(
             KeyingVerificationCode::MissingDependency,
             "server omitted transparencyProof for attachment event",
         )));
     };
-    let prev_hash = match env
-        .verified_prev_hash_for_commitment(
-            TransparencyLeafKind::AttachmentBindingEvent,
-            input.event_hash,
-        )
-        .map_err(proof_refusal)?
-    {
-        Some(prev) => prev,
+    let prev_hash = match index.prev_hash_for(
+        TransparencyLeafKind::AttachmentBindingEvent,
+        input.event_hash,
+    ) {
+        Some(prev) => prev.map(str::to_owned),
         None if input.previous_binding_id.is_none()
             && input.event_type == TransparencyAttachmentEventType::Bind =>
         {

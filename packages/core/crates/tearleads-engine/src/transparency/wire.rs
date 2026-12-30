@@ -152,13 +152,20 @@ pub fn start_transparency_response_verify_dyn(
         }
         None => None,
     };
+    let leaf_index = match parsed_envelope.as_ref() {
+        Some(env) => Some(
+            env.verify_canonical_leaves()
+                .map_err(|r| SyncError::TransparencyProofRefused(Box::new(r)))?,
+        ),
+        None => None,
+    };
 
     let obligation = extract_transparency_obligation(
         in_flight.route,
         &in_flight.path_and_query,
         in_flight.request_body.as_ref(),
         resp_body,
-        parsed_envelope.as_ref(),
+        leaf_index.as_ref(),
     )?;
 
     let Some(envelope) = parsed_envelope else {
@@ -174,7 +181,9 @@ pub fn start_transparency_response_verify_dyn(
     };
 
     let mut all_required_leaves = obligation.required_leaves.clone();
-    resolve_compact_obligations(&manifest, &envelope, &obligation, &mut all_required_leaves)?;
+    if let Some(index) = leaf_index.as_ref() {
+        resolve_compact_obligations(&manifest, index, &obligation, &mut all_required_leaves)?;
+    }
     let required_log_ids = collect_required_log_ids(&manifest, &obligation, &envelope);
     let (inline_leaves, overflow_leaves) =
         partition_inline_and_overflow(&manifest, &envelope, &all_required_leaves)?;
@@ -271,21 +280,10 @@ fn partition_inline_and_overflow(
 
 fn resolve_compact_obligations(
     manifest: &TransparencyTrustManifest,
-    envelope: &TransparencyProofEnvelope,
+    leaf_index: &tearleads_core::transparency::VerifiedEnvelopeLeafIndex,
     obligation: &ExtractedObligation,
     all_required_leaves: &mut Vec<TransparencyLeaf>,
 ) -> Result<(), SyncError> {
-    let mut verified_inclusions: Vec<(&str, String, TransparencyLeaf)> = Vec::new();
-    for bundle in &envelope.logs {
-        for inc in &bundle.inclusions {
-            if let Some(leaf) = inc
-                .verified_leaf()
-                .map_err(|r| SyncError::TransparencyProofRefused(Box::new(r)))?
-            {
-                verified_inclusions.push((bundle.log_id.as_str(), inc.leaf_hash.clone(), leaf));
-            }
-        }
-    }
     if obligation.compact_obligations.is_empty() {
         return Ok(());
     }
@@ -295,7 +293,7 @@ fn resolve_compact_obligations(
         .collect();
     for obl in &obligation.compact_obligations {
         let mut matched: Option<(String, TransparencyLeaf)> = None;
-        for (bundle_log_id, leaf_hash, leaf) in &verified_inclusions {
+        for (bundle_log_id, leaf_hash, leaf) in leaf_index.entries() {
             if !obl.matches_leaf(leaf) {
                 continue;
             }

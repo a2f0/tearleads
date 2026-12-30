@@ -353,7 +353,7 @@ where
                 ));
             }
             let Some(secrets) =
-                recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
+                recover_secrets_for_mutation(storage, client, crypto, &snap, actor, attempt)?
             else {
                 continue;
             };
@@ -370,7 +370,8 @@ where
             });
         }
         let signer = actor.state_signer(&snap.chain, false, true)?;
-        let Some(secrets) = recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
+        let Some(secrets) =
+            recover_secrets_for_mutation(storage, client, crypto, &snap, actor, attempt)?
         else {
             continue;
         };

@@ -3127,6 +3127,7 @@ export type components = {
             manifestHead: {
                 epoch: number;
                 manifestHash: string;
+                previousManifestHash?: string | null;
             } & {
                 [key: string]: unknown;
             };
@@ -3172,6 +3173,7 @@ export type components = {
             manifestHead: {
                 epoch: number;
                 manifestHash: string;
+                previousManifestHash?: string | null;
             } & {
                 [key: string]: unknown;
             };
@@ -3253,6 +3255,7 @@ export type components = {
             manifestHead: {
                 epoch: number;
                 manifestHash: string;
+                previousManifestHash?: string | null;
             } & {
                 [key: string]: unknown;
             };
@@ -3283,6 +3286,7 @@ export type components = {
             manifestHead: {
                 epoch: number;
                 manifestHash: string;
+                previousManifestHash?: string | null;
             } & {
                 [key: string]: unknown;
             };

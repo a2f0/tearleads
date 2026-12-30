@@ -38,7 +38,8 @@ use super::spec::{SeedFolderAccess, SeedFolderGrant, SeedFolderGrantSubject};
 
 /// Commits a signed group policy together with its lockstep organization
 /// directory successor via `PUT /organizations/{org}/groups/{gid}/policy-commit`.
-pub(super) fn commit_group_policy_with_org_successor<H, K, R>(
+pub(super) fn commit_group_policy_with_org_successor<S, H, K, R>(
+    storage: Option<&mut S>,
     client: &mut AdminHttpClient<'_, H, K>,
     rng: &mut R,
     group_id: &str,
@@ -47,6 +48,7 @@ pub(super) fn commit_group_policy_with_org_successor<H, K, R>(
     ctx: &mut RosterProvisioningContext<'_>,
 ) -> Result<Value, SeedError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
@@ -80,7 +82,10 @@ where
         "groupPolicy": signed_group.request_json,
         "organizationPolicy": signed_org.request_json,
     });
-    let resp = client.put_json(&path, Some(&body), true)?;
+    let resp = match storage {
+        Some(storage) => client.put_json_verified(storage, &path, Some(&body), true)?,
+        None => client.put_json(&path, Some(&body), true)?,
+    };
     ctx.organization_policy.head = signed_org.head;
     ctx.organization_policy.payload_ciphertext = next_org_payload_ct;
     ctx.organization_policy.projection = admin_projection.to_vec();

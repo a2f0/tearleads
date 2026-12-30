@@ -234,7 +234,8 @@ fn citation_decode_refuses_unheld_omissions_and_query_retries_without_citations(
     let clock = FixedClock(1_765_000_000_000);
     let mut client = authed_client(&mut http, &clock);
     let ids = vec!["ctr-1".to_owned()];
-    let batch = query_container_writer_projections(&mut client, &ids, &mut held).unwrap();
+    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
+    let batch = query_container_writer_projections(&mut db, &mut client, &ids, &mut held).unwrap();
     assert_eq!(http.seen.len(), 2, "must automatically retry un-cited once");
     assert!(
         !held.bundles.contains_key(&mhash) && !held.kek_levels.contains_key(&kdigest),
@@ -308,7 +309,9 @@ fn container_kek_log_recovers_via_bridge_and_wrap_backstop() {
     });
     let mut http = ScriptedHttp::new(vec![json_resp(200, &kek_log_resp)]);
     let mut client = authed_client(&mut http, &clock);
-    let kek_epochs = fetch_container_kek_log(&mut client, "ctr-kat-1", None, Some(3)).unwrap();
+    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
+    let kek_epochs =
+        fetch_container_kek_log(&mut db, &mut client, "ctr-kat-1", None, Some(3)).unwrap();
     let mut parent_map = tearleads_core::canonical::StringMap::new();
     let _ = parent_map.insert(
         parent_eid,
@@ -408,7 +411,9 @@ fn document_dek_log_recovers_via_container_kek_wrap_backstop() {
     });
     let mut http2 = ScriptedHttp::new(vec![json_resp(200, &dek_log_resp)]);
     let mut client2 = authed_client(&mut http2, &clock);
-    let dek_epochs = fetch_document_dek_log(&mut client2, "doc-1", None, Some(2)).unwrap();
+    let mut db2 = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
+    let dek_epochs =
+        fetch_document_dek_log(&mut db2, &mut client2, "doc-1", None, Some(2)).unwrap();
     let mut ctr_keks = StringMap::new();
     ctr_keks.insert(eid3.clone(), Zeroizing::new(k3));
     let doc_deks =

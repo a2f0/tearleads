@@ -147,6 +147,7 @@ async function persistRecitation(
     manifestHead: {
       epoch: manifestHead.epoch,
       manifestHash: manifestHead.manifestHash,
+      previousManifestHash: manifest.state.previousManifestHash,
     },
   };
 }

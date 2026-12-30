@@ -188,7 +188,7 @@ where
             return Ok(outcome);
         }
         let Some(key_epoch_secrets) =
-            resolve_enrollment_secrets(client, crypto, root_keys, &snapshot, attempt)?
+            resolve_enrollment_secrets(storage, client, crypto, root_keys, &snapshot, attempt)?
         else {
             continue;
         };

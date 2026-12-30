@@ -175,6 +175,7 @@ where
     };
 
     let resp = commit_group_policy_with_org_successor(
+        remat_opt.as_deref_mut().map(|r| &mut *r.storage),
         admin_client,
         rng,
         group_id,

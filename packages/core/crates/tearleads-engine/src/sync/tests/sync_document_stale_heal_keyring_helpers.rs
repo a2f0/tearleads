@@ -42,9 +42,11 @@ pub(crate) fn assert_corrupt_inline_keyring_fails_hard(
     raw_sealed[0] ^= 0xFF;
     bad_kr_bundle["sealedKeyring"]["sealed"] = json!(encode_canonical_base64(&raw_sealed));
     let (unsigned_bad_proj, _) = make_stale_doc_projection(doc_plan, root_v3, 3, &bad_kr_bundle);
+    let mut mem_db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let mut http_forbid = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
     let mut c_forbid = authed_mock_client(&mut http_forbid, clock);
     let err_unsigned = plan_stale_document_content_key_heal(
+        &mut mem_db,
         &mut c_forbid,
         crypto,
         rng,
@@ -90,6 +92,7 @@ pub(crate) fn assert_corrupt_inline_keyring_fails_hard(
     });
     let mut c_log = authed_mock_client(&mut http_empty_log, clock);
     let err = plan_stale_document_content_key_heal(
+        &mut mem_db,
         &mut c_log,
         crypto,
         rng,

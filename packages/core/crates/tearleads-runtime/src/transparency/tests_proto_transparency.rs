@@ -553,3 +553,70 @@ fn proto_empty_2xx_response_on_wired_route_fails_closed() -> TestRes<()> {
     assert!(get_trusted_user_identity_pin(&mut storage, API_ORIGIN, "bob")?.is_none());
     Ok(())
 }
+
+#[test]
+fn proto_202_preparation_pending_retries_and_unexpected_202_fails_closed() -> TestRes<()> {
+    let (mut h, mut fx, _now_ms, now_unix, now_iso) =
+        init_proto_harness_with_log([0x91; 32], [0x92; 32])?;
+    let (mut bob_raw, bob_leaf, bob_fp) = build_verified_user_identity("bob", 0x93, &now_iso);
+    let idx = fx.append(&bob_leaf);
+    bob_raw["transparencyProof"] =
+        bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 5, idx));
+
+    // 1. 202 principal_history_preparation_pending is delivered unverified so the runtime retries.
+    let (req1, _) = start_import_user(&mut h, "bob", &bob_fp)?;
+    let pending_resp: SyncDeliverHttpResponseResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
+        &SyncDeliverHttpResponseRequest {
+            request_id: req1,
+            status: 202,
+            headers: vec![SyncHttpHeader {
+                name: "content-type".to_owned(),
+                value: "application/json".to_owned(),
+            }],
+            body: serde_json::to_vec(&json!({
+                "code": "principal_history_preparation_pending",
+                "committed": false,
+            }))
+            .unwrap(),
+        },
+    )?;
+    let pending_status = pending_resp.status.as_ref().ok_or("missing status")?;
+    assert!(pending_status.last_workflow_result.is_none());
+    let retry_req_id = pending_status
+        .effects
+        .iter()
+        .find_map(|e| match &e.effect {
+            Some(host_effect::Effect::SendHttp(s)) => Some(s.request_id),
+            _ => None,
+        })
+        .ok_or("expected retry SendHttp effect after 202 preparation pending")?;
+
+    let final_resp = deliver_json(&mut h, retry_req_id, &bob_raw)?;
+    assert!(remote_workflow_result(&final_resp)?.ok);
+    let mut storage = HostStoragePort::new(&h.host);
+    assert!(get_trusted_user_identity_pin(&mut storage, API_ORIGIN, "bob")?.is_some());
+
+    // 2. Non-pending 202 without transparencyProof fails closed.
+    let (_carol_raw, _carol_leaf, carol_fp) = build_verified_user_identity("carol", 0x94, &now_iso);
+    let (req2, _) = start_import_user(&mut h, "carol", &carol_fp)?;
+    let bad_202: SyncDeliverHttpResponseResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
+        &SyncDeliverHttpResponseRequest {
+            request_id: req2,
+            status: 202,
+            headers: vec![SyncHttpHeader {
+                name: "content-type".to_owned(),
+                value: "application/json".to_owned(),
+            }],
+            body: serde_json::to_vec(&json!({ "status": "accepted" })).unwrap(),
+        },
+    )?;
+    let bad_wf = remote_workflow_result(&bad_202)?;
+    assert!(!bad_wf.ok);
+    assert_eq!(
+        bad_wf.error_code.as_deref(),
+        Some("transparency_proof_refused")
+    );
+    Ok(())
+}

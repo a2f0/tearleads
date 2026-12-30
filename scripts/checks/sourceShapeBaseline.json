@@ -519,7 +519,7 @@
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_link_set.rs": {
-      "rustTooManyArguments": 2
+      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_link_set_blobs.rs": {
       "rustTooManyArguments": 1

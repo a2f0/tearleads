@@ -2664,6 +2664,19 @@
               },
               "manifestHash": {
                 "type": "string"
+              },
+              "previousManifestHash": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -2860,6 +2873,19 @@
               },
               "manifestHash": {
                 "type": "string"
+              },
+              "previousManifestHash": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -3136,6 +3162,19 @@
               },
               "manifestHash": {
                 "type": "string"
+              },
+              "previousManifestHash": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -3276,6 +3315,19 @@
               },
               "manifestHash": {
                 "type": "string"
+              },
+              "previousManifestHash": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [

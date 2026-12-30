@@ -2,8 +2,7 @@
 
 use serde_json::Value;
 use tearleads_core::transparency::{
-    TransparencyLeaf, TransparencyLeafKind, TransparencyManifestObjectKind,
-    TransparencyProofEnvelope, UserDeviceStateHeadLeaf,
+    TransparencyLeaf, TransparencyLeafKind, UserDeviceStateHeadLeaf, VerifiedEnvelopeLeafIndex,
 };
 
 use super::extract::{
@@ -11,6 +10,7 @@ use super::extract::{
     push_policy_evidence_leaves, push_principal_policy_leaf, push_root_identity_pop_leaf, req_str,
     req_u64, resolve_prev_hash, shape_refusal,
 };
+use super::extract_containers::{collect_req_prev_manifest_hashes, push_container_manifest_head};
 use super::route::{TransparencyRouteKind, path_segment};
 use super::types::TransparencyLogScope;
 use crate::sync::SyncError;
@@ -18,7 +18,7 @@ use crate::sync::SyncError;
 fn push_full_principal_state_or_lineage(
     out: &mut ExtractedObligation,
     state: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     let principal_type = req_str(state, "principalType")?;
     let org_id = if principal_type == "organization" {
@@ -29,7 +29,7 @@ fn push_full_principal_state_or_lineage(
             .and_then(|ext| opt_str(ext, "principalId"))
     };
     if let Some(org_id) = org_id {
-        push_principal_policy_leaf(out, org_id, state, envelope)
+        push_principal_policy_leaf(out, org_id, state, leaf_index)
     } else {
         out.push_compact(CompactLeafObligation {
             leaf_kind: TransparencyLeafKind::PrincipalPolicyHead,
@@ -42,27 +42,35 @@ fn push_full_principal_state_or_lineage(
     }
 }
 
-fn push_container_mutation_hashes(
+fn push_container_mutation_entries(
     out: &mut ExtractedObligation,
     org_id: &str,
     policy_result: &Value,
-) {
-    if let Some(muts) = policy_result
+    req_body: Option<&Value>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
+) -> Result<(), SyncError> {
+    let Some(muts) = policy_result
         .get("containerMutations")
         .and_then(Value::as_array)
-    {
-        for m in muts {
-            if let Some(hash) = opt_str(m, "manifestHash") {
-                out.push_compact(CompactLeafObligation {
-                    leaf_kind: TransparencyLeafKind::AccessManifestHead,
-                    object_kind: Some(TransparencyManifestObjectKind::Container),
-                    object_id: opt_str(m, "containerId").map(str::to_owned),
-                    organization_id: Some(org_id.to_owned()),
-                    lineage_hash: hash.to_owned(),
-                });
-            }
-        }
+    else {
+        return Ok(());
+    };
+    if muts.is_empty() {
+        return Ok(());
     }
+    let req_prev = collect_req_prev_manifest_hashes(req_body, "containerMutations");
+    for m in muts {
+        let mh = m
+            .get("manifestHead")
+            .and_then(|head| opt_str(head, "manifestHash"));
+        let cid = opt_str(m, "containerId");
+        let fallback_prev = mh
+            .and_then(|h| req_prev.get(h))
+            .or_else(|| cid.and_then(|id| req_prev.get(id)))
+            .map(String::as_str);
+        push_container_manifest_head(out, m, Some(org_id), fallback_prev, leaf_index)?;
+    }
+    Ok(())
 }
 
 pub(super) fn extract_auth_or_principal(
@@ -71,16 +79,23 @@ pub(super) fn extract_auth_or_principal(
     path_and_query: &str,
     req_body: Option<&Value>,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     match route {
         TransparencyRouteKind::AuthUserIdentity
         | TransparencyRouteKind::AuthDeviceStateChain
         | TransparencyRouteKind::AuthDeviceStateCommit
         | TransparencyRouteKind::AuthDeviceStateKeys => {
-            extract_auth_route(out, route, req_body, resp_body, envelope)
+            extract_auth_route(out, route, req_body, resp_body, leaf_index)
         }
-        _ => extract_principal_or_org_route(out, route, path_and_query, resp_body, envelope),
+        _ => extract_principal_or_org_route(
+            out,
+            route,
+            path_and_query,
+            req_body,
+            resp_body,
+            leaf_index,
+        ),
     }
 }
 
@@ -89,7 +104,7 @@ fn extract_auth_route(
     route: TransparencyRouteKind,
     req_body: Option<&Value>,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     match route {
         TransparencyRouteKind::AuthUserIdentity => {
@@ -141,7 +156,7 @@ fn extract_auth_route(
                     None,
                     version == 1,
                     state_hash,
-                    envelope,
+                    leaf_index,
                 )?;
                 let _ = out.push_leaf(TransparencyLeaf::UserDeviceStateHead(
                     UserDeviceStateHeadLeaf {
@@ -173,12 +188,64 @@ fn extract_auth_route(
     Ok(())
 }
 
+fn push_org_policy_section(
+    out: &mut ExtractedObligation,
+    org_id: &str,
+    resp_body: &Value,
+    req_body: Option<&Value>,
+    field: &str,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
+) -> Result<(), SyncError> {
+    if let Some(pol) = resp_body.get(field).filter(|v| v.is_object()) {
+        if let Some(head) = pol.get("head") {
+            push_principal_policy_leaf(out, org_id, head, leaf_index)?;
+        }
+        push_container_mutation_entries(
+            out,
+            org_id,
+            pol,
+            req_body.and_then(|r| r.get(field)),
+            leaf_index,
+        )?;
+    }
+    Ok(())
+}
+
+fn extract_org_policy_history(
+    out: &mut ExtractedObligation,
+    resp_body: &Value,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
+) -> Result<(), SyncError> {
+    let org_id = req_str(resp_body, "organizationId")?;
+    let ev = resp_body.get("evidence").filter(|v| v.is_object());
+    let has_org_head = ev
+        .and_then(|e| e.get("organization"))
+        .and_then(|o| o.get("head"))
+        .is_some_and(|h| !h.is_null());
+    if let Some(ev) = ev {
+        // Group heads in `evidence.groups` are bound inside the signed
+        // organization directory payloads and proved via `GET /principals/history`.
+        push_policy_evidence_leaves(out, org_id, ev, false, leaf_index)?;
+    }
+    if !has_org_head && let Some(sh) = opt_str(resp_body, "stateHash") {
+        out.push_compact(CompactLeafObligation {
+            leaf_kind: TransparencyLeafKind::PrincipalPolicyHead,
+            object_kind: None,
+            object_id: Some(org_id.to_owned()),
+            organization_id: Some(org_id.to_owned()),
+            lineage_hash: sh.to_owned(),
+        });
+    }
+    Ok(())
+}
+
 fn extract_principal_or_org_route(
     out: &mut ExtractedObligation,
     route: TransparencyRouteKind,
     path_and_query: &str,
+    req_body: Option<&Value>,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     match route {
         TransparencyRouteKind::PrincipalPolicy => {
@@ -187,7 +254,12 @@ fn extract_principal_or_org_route(
                     .get("head")
                     .ok_or_else(|| shape_refusal("unchanged policy response missing head"))?;
                 if opt_str(head, "principalType") == Some("organization") {
-                    push_principal_policy_leaf(out, req_str(head, "principalId")?, head, envelope)?;
+                    push_principal_policy_leaf(
+                        out,
+                        req_str(head, "principalId")?,
+                        head,
+                        leaf_index,
+                    )?;
                 } else {
                     out.push_compact(CompactLeafObligation {
                         leaf_kind: TransparencyLeafKind::PrincipalPolicyHead,
@@ -198,20 +270,18 @@ fn extract_principal_or_org_route(
                     });
                 }
             } else {
-                extract_policy_states(out, resp_body, envelope)?;
+                extract_policy_states(out, resp_body, leaf_index)?;
             }
         }
         TransparencyRouteKind::PrincipalHistory => {
-            extract_policy_states(out, resp_body, envelope)?;
+            extract_policy_states(out, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::PrincipalMemberEnvelopes => {
             let ptype = path_segment(path_and_query, 1);
             let pid = path_segment(path_and_query, 2).map(str::to_owned);
-            let org_id = if ptype == Some("organization") {
-                pid.clone()
-            } else {
-                None
-            };
+            let org_id = (ptype == Some("organization"))
+                .then(|| pid.clone())
+                .flatten();
             out.push_compact(CompactLeafObligation {
                 leaf_kind: TransparencyLeafKind::PrincipalPolicyHead,
                 object_kind: None,
@@ -221,54 +291,44 @@ fn extract_principal_or_org_route(
             });
         }
         TransparencyRouteKind::OrgPolicyHistory => {
-            let org_id = req_str(resp_body, "organizationId")?;
-            if let Some(ev) = resp_body.get("evidence").filter(|v| v.is_object()) {
-                push_policy_evidence_leaves(out, org_id, ev, envelope)?;
-            }
+            extract_org_policy_history(out, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::OrgGroupPolicyCommit => {
             let org_id = path_segment(path_and_query, 1)
                 .ok_or_else(|| shape_refusal("policy-commit path missing organizationId"))?;
             for field in ["organizationPolicy", "groupPolicy", "memberPolicy"] {
-                if let Some(pol) = resp_body.get(field).filter(|v| v.is_object()) {
-                    if let Some(head) = pol.get("head") {
-                        push_principal_policy_leaf(out, org_id, head, envelope)?;
-                    }
-                    push_container_mutation_hashes(out, org_id, pol);
-                }
+                push_org_policy_section(out, org_id, resp_body, req_body, field, leaf_index)?;
             }
         }
         TransparencyRouteKind::OrgGroupCreate => {
             let org_id = path_segment(path_and_query, 1)
                 .ok_or_else(|| shape_refusal("group create path missing organizationId"))?;
-            if let Some(pol) = resp_body
-                .get("organizationPolicy")
-                .filter(|v| v.is_object())
-            {
-                if let Some(head) = pol.get("head") {
-                    push_principal_policy_leaf(out, org_id, head, envelope)?;
-                }
-                push_container_mutation_hashes(out, org_id, pol);
-            }
+            push_org_policy_section(
+                out,
+                org_id,
+                resp_body,
+                req_body,
+                "organizationPolicy",
+                leaf_index,
+            )?;
             if let Some(cur) = resp_body
                 .get("group")
                 .and_then(|g| g.get("currentState"))
                 .filter(|v| v.is_object())
             {
-                push_principal_policy_leaf(out, org_id, cur, envelope)?;
+                push_principal_policy_leaf(out, org_id, cur, leaf_index)?;
             }
         }
         TransparencyRouteKind::OrgGroupDelete => {
             let org_id = req_str(resp_body, "organizationId")?;
-            if let Some(pol) = resp_body
-                .get("organizationPolicy")
-                .filter(|v| v.is_object())
-            {
-                if let Some(head) = pol.get("head") {
-                    push_principal_policy_leaf(out, org_id, head, envelope)?;
-                }
-                push_container_mutation_hashes(out, org_id, pol);
-            }
+            push_org_policy_section(
+                out,
+                org_id,
+                resp_body,
+                req_body,
+                "organizationPolicy",
+                leaf_index,
+            )?;
         }
         _ => {}
     }
@@ -278,15 +338,15 @@ fn extract_principal_or_org_route(
 fn extract_policy_states(
     out: &mut ExtractedObligation,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     if let Some(cur) = resp_body.get("currentState").filter(|v| v.is_object()) {
-        push_full_principal_state_or_lineage(out, cur, envelope)?;
+        push_full_principal_state_or_lineage(out, cur, leaf_index)?;
     }
     if let Some(prevs) = resp_body.get("previousStates").and_then(Value::as_array) {
         for entry in prevs {
             if let Some(st) = entry.get("state").filter(|v| v.is_object()) {
-                push_full_principal_state_or_lineage(out, st, envelope)?;
+                push_full_principal_state_or_lineage(out, st, leaf_index)?;
             }
         }
     }

@@ -95,22 +95,21 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
     // Heal stale DEK bundle (epoch 1 -> 2) with empty known_keks:
     // unwraps root_v2 via Alice's ML-KEM secret key and opens root_v2's keyring for root_v1!
     let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
-    let healed2 = {
-        let mut c_noop = authed_mock_client(&mut http_noop, &clock);
-        plan_stale_document_content_key_heal(
-            &mut c_noop,
-            &crypto,
-            &mut rng,
-            &stale_doc_proj,
-            &alice.author,
-            &caller_keys,
-            &known_keks,
-            &signer_keys,
-            &group_policies,
-            ctx.now_iso,
-        )
-        .unwrap()
-    };
+    let mut mem_db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
+    let healed2 = plan_stale_document_content_key_heal(
+        &mut mem_db,
+        &mut authed_mock_client(&mut http_noop, &clock),
+        &crypto,
+        &mut rng,
+        &stale_doc_proj,
+        &alice.author,
+        &caller_keys,
+        &known_keks,
+        &signer_keys,
+        &group_policies,
+        ctx.now_iso,
+    )
+    .unwrap();
     assert_eq!(healed2.content_key_epoch, 2);
     assert_ne!(*healed2.new_dek, *doc_plan.document_dek);
 
@@ -327,9 +326,11 @@ fn verify_dek_log_fallback_epoch3(
             }),
         )
     });
+    let mut mem_db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let healed3 = {
         let mut c_log = authed_mock_client(&mut http_log, clock);
         plan_stale_document_content_key_heal(
+            &mut mem_db,
             &mut c_log,
             crypto,
             rng,

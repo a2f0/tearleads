@@ -3,7 +3,6 @@ import {
   DOCUMENT_SYNC_ERROR_CODES,
   type DocumentPullBatchResultItem,
   type DocumentPurgeProofResponse,
-  type DocumentSyncResponse,
   type ProjectionPolicyEvidenceResponse,
   type QueryDocumentPullsResponse,
   type TransparencyProofEnvelope,
@@ -364,41 +363,4 @@ export async function resolveDocumentPullBatchWithIsolation(
     "Required transparency leaf is not committed in the signed log frontier",
     409,
   );
-}
-
-/**
- * Populates `previousBundleHash` on historical `contentKeyBundles` when a
- * single-document `POST /documents/{documentId}/sync` response's proof
- * envelope reached the 1,024 inline inclusion cap.
- */
-export async function attachDocumentSyncTransparencyProof(
-  runtime: ApiServiceRuntime,
-  documentId: string,
-  response: DocumentSyncResponse,
-  transparencyProof: TransparencyProofEnvelope | undefined,
-): Promise<DocumentSyncResponse> {
-  if (transparencyProof === undefined) return response;
-  const bundles = response.contentKeyBundles;
-  const overflowed =
-    bundles.length > 0 &&
-    transparencyProof.logs.some(
-      (b) => b.inclusions.length >= MAX_ENVELOPE_REQUIRED_LEAVES,
-    );
-  if (!overflowed) return { ...response, transparencyProof };
-  const prevHashes = await loadDocumentContentKeyPreviousHashes(
-    runtime.db,
-    bundles.map((b) => ({ contentKeyEpoch: b.contentKeyEpoch, documentId })),
-  );
-  return {
-    ...response,
-    contentKeyBundles: bundles.map((bundle) => {
-      const prev = prevHashes.get(
-        dekRefKey({ contentKeyEpoch: bundle.contentKeyEpoch, documentId }),
-      );
-      return prev === undefined
-        ? bundle
-        : { ...bundle, previousBundleHash: prev };
-    }),
-    transparencyProof,
-  };
 }

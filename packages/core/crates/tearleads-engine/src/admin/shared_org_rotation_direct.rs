@@ -181,8 +181,12 @@ where
         groups: &CurrentGroups,
         batch: &[String],
     ) -> Result<Vec<(String, Value)>, SyncError> {
-        let served =
-            query_container_writer_projections(self.client.as_sync_client_mut(), batch, self.held)?;
+        let served = query_container_writer_projections(
+            self.storage,
+            self.client.as_sync_client_mut(),
+            batch,
+            self.held,
+        )?;
         let mut outdated = Vec::new();
         for item in served.results {
             let mut people = StringSet::new();

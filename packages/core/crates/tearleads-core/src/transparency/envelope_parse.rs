@@ -3,7 +3,7 @@
 //! `knownCheckpoints` request map (`#3771`).
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::c2sp::validate_c2sp_origin;
 use super::checkpoint::SignedTransparencyCheckpoint;
@@ -232,7 +232,66 @@ pub struct TransparencyProofEnvelope {
     pub logs: Vec<LogProofBundle>,
 }
 
+/// Pre-verified canonical leaf index built once per
+/// [`TransparencyProofEnvelope`] so callers resolve `prev_hash` hints and
+/// compact obligations in `O(N log N)` total time without re-parsing or
+/// re-hashing carried `canonicalLeafJson` entries on every lookup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedEnvelopeLeafIndex {
+    entries: Vec<(String, String, TransparencyLeaf)>,
+    prev_hash_by_key: BTreeMap<(&'static str, String), Option<String>>,
+}
+
+impl VerifiedEnvelopeLeafIndex {
+    /// Returns every `(log_id, leaf_hash, verified_leaf)` entry carried by the
+    /// envelope.
+    #[must_use]
+    pub fn entries(&self) -> &[(String, String, TransparencyLeaf)] {
+        &self.entries
+    }
+
+    /// Looks up `prev_hash` for a verified carried leaf matching
+    /// `(expected_kind, commitment_hash)` in `O(log N)` time.
+    #[must_use]
+    pub fn prev_hash_for(
+        &self,
+        expected_kind: TransparencyLeafKind,
+        commitment_hash: &str,
+    ) -> Option<Option<&str>> {
+        self.prev_hash_by_key
+            .get(&(expected_kind.as_str(), commitment_hash.to_owned()))
+            .map(|opt| opt.as_deref())
+    }
+}
+
 impl TransparencyProofEnvelope {
+    /// Parses and cryptographically verifies every carried `canonicalLeafJson`
+    /// entry in the envelope once, returning an indexed lookup table.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `hash_mismatch` or shape error when any carried
+    /// `canonicalLeafJson` disagrees with its `leafHash` or fails parsing.
+    pub fn verify_canonical_leaves(&self) -> KeyingResult<VerifiedEnvelopeLeafIndex> {
+        let mut entries = Vec::new();
+        let mut prev_hash_by_key = BTreeMap::new();
+        for bundle in &self.logs {
+            for entry in &bundle.inclusions {
+                if let Some(leaf) = entry.verified_leaf()? {
+                    let key = (leaf.kind().as_str(), leaf.commitment_hash().to_owned());
+                    let _ = prev_hash_by_key
+                        .entry(key)
+                        .or_insert_with(|| leaf.prev_hash().map(str::to_owned));
+                    entries.push((bundle.log_id.clone(), entry.leaf_hash.clone(), leaf));
+                }
+            }
+        }
+        Ok(VerifiedEnvelopeLeafIndex {
+            entries,
+            prev_hash_by_key,
+        })
+    }
+
     /// Resolves `prev_hash` from a preimage-verified inline inclusion leaf
     /// whose `kind()` equals `expected_kind` and `commitment_hash()` equals
     /// `commitment_hash`. Fails closed if any `canonicalLeafJson` disagrees
@@ -247,17 +306,10 @@ impl TransparencyProofEnvelope {
         expected_kind: TransparencyLeafKind,
         commitment_hash: &str,
     ) -> KeyingResult<Option<Option<String>>> {
-        for bundle in &self.logs {
-            for entry in &bundle.inclusions {
-                if let Some(leaf) = entry.verified_leaf()?
-                    && leaf.kind() == expected_kind
-                    && leaf.commitment_hash() == commitment_hash
-                {
-                    return Ok(Some(leaf.prev_hash().map(str::to_owned)));
-                }
-            }
-        }
-        Ok(None)
+        let index = self.verify_canonical_leaves()?;
+        Ok(index
+            .prev_hash_for(expected_kind, commitment_hash)
+            .map(|opt| opt.map(str::to_owned)))
     }
 }
 

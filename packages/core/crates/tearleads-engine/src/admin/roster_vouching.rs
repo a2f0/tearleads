@@ -221,7 +221,7 @@ where
         assert_identity_commitment(cache.api_origin(), signer_member, &signer_pin)?;
     }
 
-    let Some(envelopes_resp) = load_state_envelopes(client, members, state)? else {
+    let Some(envelopes_resp) = load_state_envelopes(storage, client, members, state)? else {
         return Ok(false);
     };
     assert_state_envelopes(&members.member_group_id, state, projection, &envelopes_resp)?;
@@ -344,12 +344,14 @@ where
     }
 }
 
-fn load_state_envelopes<H, K>(
+fn load_state_envelopes<S, H, K>(
+    storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     members: &VerifiedMembersHistory,
     state: &Value,
 ) -> Result<Option<Value>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
@@ -361,7 +363,7 @@ where
         "/principals/group/{}/policy/member-envelopes?stateHash={state_hash}",
         members.member_group_id
     );
-    match client.get_json(&path, true) {
+    match client.get_json_verified(storage, &path, true) {
         Ok(val) => Ok(Some(val)),
         Err(SyncError::HttpStatus(http)) if http.status == 404 => Ok(None),
         Err(err) => Err(err),

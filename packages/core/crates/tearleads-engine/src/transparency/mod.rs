@@ -50,4 +50,8 @@ mod transparency_enforce_tests;
 #[cfg(test)]
 mod transparency_wire_followup_tests;
 #[cfg(test)]
+mod transparency_wire_matrix_tests;
+#[cfg(test)]
+mod transparency_wire_routes_tests;
+#[cfg(test)]
 mod transparency_wire_tests;

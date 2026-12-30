@@ -97,9 +97,11 @@ fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
         },
     });
 
+    let mut mem_db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
     let mut client = authed_mock_client(&mut http_noop, &clock);
     let healed = plan_stale_document_content_key_heal(
+        &mut mem_db,
         &mut client,
         &crypto,
         &mut rng,
@@ -170,8 +172,10 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
     forged["documentKekTargets"]["documentKeyTargetHash"] = json!(
         compute_document_content_key_target_hash(&forged["documentKekTargets"]["targets"]).unwrap()
     );
+    let mut mem_db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     assert!(matches!(
         plan_stale_document_content_key_heal(
+            &mut mem_db,
             client,
             &crypto,
             rng,
@@ -190,6 +194,7 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
     let alice_only_keys = signer_keys_for(&[alice]);
     assert!(matches!(
         plan_stale_document_content_key_heal(
+            &mut mem_db,
             client,
             &crypto,
             rng,
@@ -216,6 +221,7 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
         }));
     assert!(matches!(
         plan_stale_document_content_key_heal(
+            &mut mem_db,
             client,
             &crypto,
             rng,
@@ -238,6 +244,7 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
     );
     assert!(matches!(
         plan_stale_document_content_key_heal(
+            &mut mem_db,
             client,
             &crypto,
             rng,

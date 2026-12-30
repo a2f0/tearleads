@@ -126,6 +126,7 @@ where
     }
     let stored = get_user_device_enrollment(storage, api_origin, user_id)?;
     let prior_secrets: Vec<Zeroizing<[u8; 32]>> = match fetch_and_open_user_device_keys(
+        storage,
         client,
         crypto,
         &snap.chain,

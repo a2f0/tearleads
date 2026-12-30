@@ -297,7 +297,8 @@ where
     Ok(snap)
 }
 
-pub(crate) fn recover_secrets_for_mutation<H, K, C>(
+pub(crate) fn recover_secrets_for_mutation<S, H, K, C>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     snap: &VerifiedDeviceChainSnapshot,
@@ -305,11 +306,13 @@ pub(crate) fn recover_secrets_for_mutation<H, K, C>(
     attempt: usize,
 ) -> Result<Option<Vec<Zeroizing<[u8; 32]>>>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
     match fetch_and_open_user_device_keys(
+        storage,
         client,
         crypto,
         &snap.chain,

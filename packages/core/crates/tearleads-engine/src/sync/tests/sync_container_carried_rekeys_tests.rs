@@ -486,12 +486,14 @@ fn assert_swapped_link_set_manifest_hash_refused(
             "targets": targets,
         },
     });
+    let mut mem_db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
     let mut c = authed_mock_client(&mut http_noop, clock);
     assert!(matches!(
         plan_stale_document_content_key_heal(
-            &mut c, &PureRustBulkCrypto, rng, &swapped_doc_proj, &alice.author, ctx.caller_keys,
-            &StringMap::new(), ctx.signer_public_keys, ctx.group_policies, ctx.now_iso,
+            &mut mem_db, &mut c, &PureRustBulkCrypto, rng, &swapped_doc_proj, &alice.author,
+            ctx.caller_keys, &StringMap::new(), ctx.signer_public_keys, ctx.group_policies,
+            ctx.now_iso,
         ),
         Err(SyncError::Keying(r)) if r.message.contains("linkSetManifestHash")
     ));

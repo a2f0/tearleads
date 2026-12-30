@@ -12,7 +12,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifac
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, DocumentContentKeyBundleLeaf, PrincipalPolicyHeadLeaf,
     RootIdentityPopLeaf, TransparencyLeaf, TransparencyLeafKind, TransparencyManifestObjectKind,
-    TransparencyProofEnvelope, UnsignedRootIdentityPop, UserDeviceStateHeadLeaf,
+    UnsignedRootIdentityPop, UserDeviceStateHeadLeaf, VerifiedEnvelopeLeafIndex,
 };
 
 use super::extract_containers::{
@@ -142,7 +142,7 @@ pub(super) fn resolve_prev_hash(
     explicit: Option<&str>,
     is_initial: bool,
     lineage_hash: &str,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<Option<String>, SyncError> {
     if let Some(prev) = explicit {
         return Ok(Some(prev.to_owned()));
@@ -150,17 +150,14 @@ pub(super) fn resolve_prev_hash(
     if is_initial {
         return Ok(None);
     }
-    let Some(env) = envelope else {
+    let Some(index) = leaf_index else {
         return Err(proof_refusal(KeyingRefusal::verification(
             KeyingVerificationCode::MissingDependency,
             "server omitted transparencyProof required to resolve prevHash",
         )));
     };
-    match env
-        .verified_prev_hash_for_commitment(expected_kind, lineage_hash)
-        .map_err(proof_refusal)?
-    {
-        Some(prev) => Ok(prev),
+    match index.prev_hash_for(expected_kind, lineage_hash) {
+        Some(prev) => Ok(prev.map(str::to_owned)),
         None => Err(proof_refusal(KeyingRefusal::verification(
             KeyingVerificationCode::MissingDependency,
             "transparencyProof inclusion missing verified canonicalLeafJson for successor prevHash",
@@ -216,7 +213,7 @@ pub(super) fn push_principal_policy_leaf(
     out: &mut ExtractedObligation,
     org_id: &str,
     head_or_state: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     let principal_type = match req_str(head_or_state, "principalType")? {
         "organization" => ManagedPrincipalKind::Organization,
@@ -233,7 +230,7 @@ pub(super) fn push_principal_policy_leaf(
         opt_str(head_or_state, "prevStateHash"),
         policy_version == 1,
         &state_hash,
-        envelope,
+        leaf_index,
     )?;
     let _ = out.push_leaf(TransparencyLeaf::PrincipalPolicyHead(
         PrincipalPolicyHeadLeaf {
@@ -254,17 +251,18 @@ pub(super) fn push_policy_evidence_leaves(
     out: &mut ExtractedObligation,
     org_id: &str,
     evidence: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    include_groups: bool,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
     if let Some(org_head) = evidence.get("organization").and_then(|o| o.get("head"))
         && !org_head.is_null()
     {
-        push_principal_policy_leaf(out, org_id, org_head, envelope)?;
+        push_principal_policy_leaf(out, org_id, org_head, leaf_index)?;
     }
-    if let Some(groups) = evidence.get("groups").and_then(Value::as_array) {
+    if include_groups && let Some(groups) = evidence.get("groups").and_then(Value::as_array) {
         for group in groups {
             if let Some(head) = group.get("head") {
-                push_principal_policy_leaf(out, org_id, head, envelope)?;
+                push_principal_policy_leaf(out, org_id, head, leaf_index)?;
             }
         }
     }
@@ -274,7 +272,7 @@ pub(super) fn push_policy_evidence_leaves(
     {
         for payload in payloads {
             if let Some(reference) = payload.get("reference") {
-                push_principal_policy_leaf(out, org_id, reference, envelope)?;
+                push_principal_policy_leaf(out, org_id, reference, leaf_index)?;
             }
         }
     }
@@ -322,7 +320,7 @@ pub(super) fn push_dek_bundle_leaf(
     out: &mut ExtractedObligation,
     signed_bundle: &Value,
     explicit_prev_hash: Option<&str>,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<String, SyncError> {
     let document_id = req_str(signed_bundle, "documentId")?.to_owned();
     let organization_id = req_str(signed_bundle, "organizationId")?.to_owned();
@@ -335,7 +333,7 @@ pub(super) fn push_dek_bundle_leaf(
         explicit_prev_hash,
         content_key_epoch == 1,
         &bundle_hash,
-        envelope,
+        leaf_index,
     )?;
     let leaf_hash = out.push_leaf(TransparencyLeaf::DocumentContentKeyBundle(
         DocumentContentKeyBundleLeaf {
@@ -357,14 +355,14 @@ pub(super) fn push_dek_bundle_leaf(
 ///
 /// # Errors
 /// Returns [`SyncError::TransparencyProofRefused`] on missing required fields
-/// or missing `prevHash` hints when `envelope` is absent or incomplete.
+/// or missing `prevHash` hints when `leaf_index` is absent or incomplete.
 #[inline(never)]
 pub fn extract_transparency_obligation(
     route: TransparencyRouteKind,
     path_and_query: &str,
     req_body: Option<&Value>,
     resp_body: &Value,
-    envelope: Option<&TransparencyProofEnvelope>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<ExtractedObligation, SyncError> {
     let mut out = ExtractedObligation::default();
     match route {
@@ -385,26 +383,26 @@ pub fn extract_transparency_obligation(
                 path_and_query,
                 req_body,
                 resp_body,
-                envelope,
+                leaf_index,
             )?;
         }
         TransparencyRouteKind::AuthRegister => {
-            extract_provisioning(&mut out, req_body, resp_body, true, envelope)?;
+            extract_provisioning(&mut out, req_body, resp_body, true, leaf_index)?;
         }
         TransparencyRouteKind::OrgCreate => {
-            extract_provisioning(&mut out, req_body, resp_body, false, envelope)?;
+            extract_provisioning(&mut out, req_body, resp_body, false, leaf_index)?;
         }
         TransparencyRouteKind::ContainerWriterProjectionsQuery => {
-            extract_container_writer_projections(&mut out, resp_body, envelope)?;
+            extract_container_writer_projections(&mut out, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::DocumentWriterProjectionsQuery => {
-            extract_document_writer_projections(&mut out, resp_body, envelope)?;
+            extract_document_writer_projections(&mut out, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::ContainerCreateWithMetadata => {
-            extract_container_create_with_metadata(&mut out, req_body, resp_body, envelope)?;
+            extract_container_create_with_metadata(&mut out, req_body, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::ContainerMutation => {
-            extract_container_mutation(&mut out, req_body, resp_body, envelope)?;
+            extract_container_mutation(&mut out, req_body, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::ContainerDelete => {
             extract_container_delete(&mut out, req_body, resp_body)?;
@@ -413,30 +411,36 @@ pub fn extract_transparency_obligation(
             extract_container_kek_log(&mut out, path_and_query, resp_body);
         }
         TransparencyRouteKind::DocumentCreate | TransparencyRouteKind::DocumentLinkSetMutation => {
-            extract_document_create_link(&mut out, path_and_query, req_body, resp_body, envelope)?;
+            extract_document_create_link(
+                &mut out,
+                path_and_query,
+                req_body,
+                resp_body,
+                leaf_index,
+            )?;
         }
         TransparencyRouteKind::DocumentSync => {
-            extract_document_sync(&mut out, req_body, resp_body, envelope)?;
+            extract_document_sync(&mut out, req_body, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::DocumentPullsQuery => {
-            extract_document_pulls(&mut out, resp_body, envelope)?;
+            extract_document_pulls(&mut out, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::DocumentDekLog => {
-            extract_document_dek_log(&mut out, resp_body, envelope)?;
+            extract_document_dek_log(&mut out, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::DocumentPurgeGet | TransparencyRouteKind::DocumentPurgePost => {
-            extract_document_purge(&mut out, resp_body, envelope)?;
+            extract_document_purge(&mut out, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::BlobAttachmentBind => {
-            extract_attachment_bind(&mut out, req_body, resp_body, envelope)?;
+            extract_attachment_bind(&mut out, req_body, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::BlobAttachmentDetach => {
-            extract_attachment_detach(&mut out, req_body, resp_body, envelope)?;
+            extract_attachment_detach(&mut out, req_body, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::DocumentAttachmentsList => {
             let doc_id = path_segment(path_and_query, 1)
                 .ok_or_else(|| shape_refusal("attachments path missing documentId"))?;
-            extract_attachment_list(&mut out, doc_id, resp_body, envelope)?;
+            extract_attachment_list(&mut out, doc_id, resp_body, leaf_index)?;
         }
     }
     Ok(out)

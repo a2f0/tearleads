@@ -84,7 +84,8 @@ pub(in crate::sync) fn target_wrap_from_container_projection(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::sync) fn prepare_blob_rewraps<H, K, C, R>(
+pub(in crate::sync) fn prepare_blob_rewraps<S, H, K, C, R>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
@@ -98,6 +99,7 @@ pub(in crate::sync) fn prepare_blob_rewraps<H, K, C, R>(
     attachments: &mut LinkedAttachments,
 ) -> Result<Vec<Value>, SyncError>
 where
+    S: tearleads_client::ports::StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: tearleads_client::ports::BulkCryptoPort + ?Sized,
@@ -142,6 +144,7 @@ where
         // the signed ciphertext and cross-checks `retained_key`.
         if !missing_targets.is_empty() {
             let wrapped = wrap_missing_blob_targets(
+                storage,
                 client,
                 crypto,
                 rng,

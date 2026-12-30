@@ -421,6 +421,7 @@ export async function persistVerifiedMutation(
     manifestHead: {
       epoch: manifestHead.epoch,
       manifestHash: manifestHead.manifestHash,
+      previousManifestHash: manifest.state.previousManifestHash,
     },
     containerKek: await kekAcknowledgementRecord(storedKekState, keyring),
   };

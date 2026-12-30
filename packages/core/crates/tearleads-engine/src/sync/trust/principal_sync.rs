@@ -155,7 +155,12 @@ where
 /// # Errors
 /// Returns [`SyncError`] on invalid parameters, HTTP failure, header/identity
 /// mismatch, malformed response, or `memberEnvelopesRoot` mismatch.
-pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub fn fetch_principal_member_envelopes<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     principal_type: &str,
     principal_id: &str,
@@ -180,7 +185,7 @@ pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Si
     let path = format!(
         "/principals/{principal_type}/{principal_id}/policy/member-envelopes?stateHash={state_hash}"
     );
-    let resp = client.get_json(&path, true)?;
+    let resp = client.get_json_verified(storage, &path, true)?;
     verify_principal_member_envelopes_response(
         &resp,
         principal_type,

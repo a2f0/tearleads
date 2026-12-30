@@ -82,7 +82,7 @@ where
 {
     let (stale_set, unique_stale) = validate_stale_stage_ids(expected_ids, stale_ids)?;
 
-    let refreshed = fetch_served_descendant_projections(client, &unique_stale, held)?;
+    let refreshed = fetch_served_descendant_projections(storage, client, &unique_stale, held)?;
     let prev_req = |cid: &str| {
         expected_ids
             .iter()

@@ -429,6 +429,7 @@ fn device_keys_refuses_tampered_sealed_keyring_or_envelopes_against_signed_state
         .unwrap();
     let seen_before = client.http().seen.len();
     let alt_err = fetch_and_open_user_device_keys(
+        &mut conn,
         &mut client,
         &PureRustBulkCrypto,
         &synced.chain,
@@ -439,8 +440,9 @@ fn device_keys_refuses_tampered_sealed_keyring_or_envelopes_against_signed_state
     assert!(matches!(alt_err, SyncError::Protocol(_)));
     assert_eq!(client.http().seen.len(), seen_before);
 
-    let fetch = |c: &mut _| {
+    let fetch = |db: &mut _, c: &mut _| {
         fetch_and_open_user_device_keys(
+            db,
             c,
             &PureRustBulkCrypto,
             &synced.chain,
@@ -451,19 +453,22 @@ fn device_keys_refuses_tampered_sealed_keyring_or_envelopes_against_signed_state
     };
 
     assert!(matches!(
-        fetch(&mut client),
+        fetch(&mut conn, &mut client),
         SyncError::Keying(ref r)
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency)
     ));
     assert!(matches!(
-        fetch(&mut client),
+        fetch(&mut conn, &mut client),
         SyncError::Keying(ref r)
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
     ));
     assert!(matches!(
-        fetch(&mut client),
+        fetch(&mut conn, &mut client),
         SyncError::Keying(ref r)
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
     ));
-    assert!(matches!(fetch(&mut client), SyncError::Protocol(_)));
+    assert!(matches!(
+        fetch(&mut conn, &mut client),
+        SyncError::Protocol(_)
+    ));
 }

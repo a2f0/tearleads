@@ -228,6 +228,17 @@ impl WasmSyncRuntime {
                 return InboundTransparencyOutcome::Failed(wf);
             }
         };
+        // Preparation-pending 202s carry retry metadata, not domain state or a
+        // transparencyProof; deliver them directly so the retry scheduler polls.
+        if resp.status == 202
+            && parsed.get("code").and_then(Value::as_str)
+                == Some("principal_history_preparation_pending")
+        {
+            return InboundTransparencyOutcome::Deliver {
+                op,
+                response: Ok(resp),
+            };
+        }
         let now_ms = host.now_ms();
         let meta = WireVerifyMeta {
             api_origin: self.engine.config().api_origin.clone(),

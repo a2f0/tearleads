@@ -24,7 +24,8 @@ pub(super) struct UnwrappedDocDek<'a> {
     pub(super) sealed_keyring: Option<&'a Value>,
 }
 
-pub(super) fn fetch_and_recover_dek_log<H, K, C>(
+pub(super) fn fetch_and_recover_dek_log<S, H, K, C>(
+    storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     document_id: &str,
@@ -32,11 +33,18 @@ pub(super) fn fetch_and_recover_dek_log<H, K, C>(
     unwrapped_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<(Vec<Value>, RecoveredDocumentDeks), SeedError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let log_epochs = fetch_document_dek_log(sync_client, document_id, None, Some(unwrapped.epoch))?;
+    let log_epochs = fetch_document_dek_log(
+        storage,
+        sync_client,
+        document_id,
+        None,
+        Some(unwrapped.epoch),
+    )?;
     let recovered = recover_document_dek_epochs(
         crypto,
         document_id,

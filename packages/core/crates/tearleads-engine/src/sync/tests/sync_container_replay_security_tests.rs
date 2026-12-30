@@ -173,10 +173,12 @@ fn forged_linked_public_path_key_epoch_refused() {
             "targets": bad_targets,
         },
     });
+    let mut mem_db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
     let mut client = authed_mock_client(&mut http_noop, &clock);
     assert!(matches!(
         plan_stale_document_content_key_heal(
+            &mut mem_db,
             &mut client,
             &crypto,
             &mut rng,
@@ -403,10 +405,12 @@ fn dek_log_unauthenticated_target_backstop_refused() {
     let mut ckb1 = doc_plan.request["contentKeyBundle"].clone();
     ckb1["documentId"] = json!(doc_plan.document_id);
     let proj_v2 = doc_proj_for_root_epoch(&doc_plan, &root_v2, 2, &ckb1);
+    let mut mem_db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
     let healed2 = {
         let mut c = authed_mock_client(&mut http_noop, &clock);
         plan_stale_document_content_key_heal(
+            &mut mem_db,
             &mut c,
             &crypto,
             &mut rng,
@@ -438,8 +442,8 @@ fn dek_log_unauthenticated_target_backstop_refused() {
     let mut c_log = authed_mock_client(&mut http_log, &clock);
     assert!(matches!(
         plan_stale_document_content_key_heal(
-            &mut c_log, &crypto, &mut rng, &proj_v3, &alice.author, &caller_keys, &known_keks,
-            &signer_keys, &group_policies, now,
+            &mut mem_db, &mut c_log, &crypto, &mut rng, &proj_v3, &alice.author, &caller_keys,
+            &known_keks, &signer_keys, &group_policies, now,
         ),
         Err(SyncError::Crypto(msg)) if msg.contains("incomplete document DEK history")
     ));

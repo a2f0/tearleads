@@ -85,7 +85,8 @@ pub fn chain_history_from_genesis(
 ///
 /// # Errors
 /// Returns [`SyncError`] on non-404 HTTP error or cryptographic validation failure.
-pub fn fetch_user_identity_unpinned<H, K>(
+pub fn fetch_user_identity_unpinned<S, H, K>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     user_id: &str,
     provenance: IdentityPinProvenance,
@@ -93,12 +94,13 @@ pub fn fetch_user_identity_unpinned<H, K>(
     expected: ExpectedUserIdentityFingerprints<'_>,
 ) -> Result<Option<TrustedUserIdentityPin>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
     validate_path_segment(user_id, "userId")?;
     let path = format!("/auth/user-identity/{user_id}");
-    let resp = match client.get_json(&path, true) {
+    let resp = match client.get_json_verified(storage, &path, true) {
         Ok(val) => val,
         Err(SyncError::HttpStatus(http)) if http.status == 404 => return Ok(None),
         Err(err) => return Err(err),

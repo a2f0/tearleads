@@ -87,6 +87,10 @@ impl EngineLogFixture {
         self.leaf_hashes.len() - 1
     }
 
+    pub(crate) fn tree_size(&self) -> usize {
+        self.leaf_hashes.len()
+    }
+
     pub(crate) fn checkpoint(
         &self,
         tree_size: usize,
