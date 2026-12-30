@@ -68,10 +68,11 @@ function useRosterActionPermissions(
     directory,
     selectedRosterUser,
   } = input;
+  // Roster Profiles is an independent root with Admins: admin and
+  // Members: read, so only Admins hold write access to roster profile docs.
   const canUpdateRosterUser = useCallback(
-    (userId: string) =>
-      Boolean(directory?.currentUser.isOrgAdmin || userId === authUserId),
-    [authUserId, directory?.currentUser.isOrgAdmin],
+    (_userId: string) => Boolean(directory?.currentUser.isOrgAdmin),
+    [directory?.currentUser.isOrgAdmin],
   );
   const contextMenuUserId = contextMenuRosterUserId(contextMenu);
   const contextMenuUser =

@@ -114,34 +114,25 @@ impl fmt::Debug for CreatedDocumentResult {
 
 /// Side effects recorded when verified signed container paths change local
 /// container/document `effective_access_level` or wake parked refused folder moves.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SignedAccessSideEffects {
-    /// Whether any container, document, or roster promotion state changed.
+    /// Whether any container or document access state changed.
     pub access_changed: bool,
     /// Whether at least one parked refused folder move was woken.
     pub woken_folder_moves: bool,
-    /// `Roster Profiles` container IDs promoted from non-`"admin"` to `"admin"`.
-    pub roster_profile_admin_promoted_ids: Vec<String>,
 }
 
 impl SignedAccessSideEffects {
     /// Returns `true` when no followups are pending.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        !self.access_changed
-            && !self.woken_folder_moves
-            && self.roster_profile_admin_promoted_ids.is_empty()
+        !self.access_changed && !self.woken_folder_moves
     }
 
     /// Merges `other` into `self`.
     pub fn merge(&mut self, other: Self) {
         self.access_changed |= other.access_changed;
         self.woken_folder_moves |= other.woken_folder_moves;
-        for cid in other.roster_profile_admin_promoted_ids {
-            if !self.roster_profile_admin_promoted_ids.contains(&cid) {
-                self.roster_profile_admin_promoted_ids.push(cid);
-            }
-        }
     }
 }
 

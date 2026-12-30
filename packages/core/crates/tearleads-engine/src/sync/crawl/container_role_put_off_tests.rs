@@ -151,10 +151,23 @@ fn a_check_without_an_end_gives_no_verdict() {
 fn a_check_streams_past_64_pages_and_respects_configured_update_cap() {
     let (mut server, _, mut writer) = renamed_elsewhere(158);
     server.page_size = 32;
+    let mut next_seed = 10_u8;
     for idx in 0..68_u8 {
-        // `TestRng` has an 8-bit state; seed each iteration distinctly so all
-        // 70 update IDs (and pagination cursors) are unique.
-        writer.rng.0 = idx.wrapping_add(10);
+        // `TestRng` has an 8-bit state; pick a seed whose generated outbox UUID
+        // does not collide with any earlier update ID (including those from
+        // `renamed_elsewhere`), regardless of how many RNG bytes sync draws.
+        loop {
+            let candidate = crate::sync::document_write::random_uuid_v4(
+                &mut crate::test_support::TestRng(next_seed),
+            )
+            .unwrap();
+            let seed = next_seed;
+            next_seed = next_seed.wrapping_add(1);
+            if !server.updates.iter().any(|u| u["id"] == candidate) {
+                writer.rng.0 = seed;
+                break;
+            }
+        }
         writer.rename(&format!("Name-{idx}")).unwrap();
         writer.sync_name(&mut server).unwrap();
     }

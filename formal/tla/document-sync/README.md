@@ -204,10 +204,11 @@ unwatermarked `idsOnly: true` root-membership sweep that propagates
 principal-policy access changes below the root on warm catch-up
 ([#3898](https://github.com/a2f0/tearleads/issues/3898)). Incomplete or failed
 sweeps never reconcile, paused organizations defer access updates until resume
-requests a root crawl, pending local container moves and document placements
-(including `replace_linked_containers` Trash and keep moves) derive effective
-access from server-accepted baselines, and promoting `Roster Profiles` to
-`admin` resets its watermark and records an owed document-lane listing. See the
+requests a root crawl, and pending local container moves and document
+placements (including `replace_linked_containers` Trash and keep moves) derive
+effective access from server-accepted baselines. `Roster Profiles` is an
+independent root granted `Admins: admin` and `Members: read`, so every member
+lists it normally without admin-promotion watermark resets. See the
 [production mapping and negative controls](./RootAccessPropagation.md).
 
 [`SharedDatabaseListing.tla`](./SharedDatabaseListing.tla) adds a second

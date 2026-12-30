@@ -112,16 +112,11 @@ adding an update. The mechanism is the one
   registered document probed at once, and keeps a force for its retry. The
   worst case is the earlier cost, never a refusal.
 - Roster profiles. Bound roster profiles live in an organization's
-  `Roster Profiles` system container, which stays under the organization root
-  with no direct grants other than the Admins group at admin (grants on the
-  organization root still inherit down the container tree). The server serves
-  bound roster profiles only when a caller with container `admin` access lists
-  that container itself, and withholds them from `read`/`write` callers and
-  from every other container. Client listing coverage and document-lane debt
-  match that `effectiveAccessLevel === "admin"` gate: an admin's listing
-  vouches for the container's documents like any other reconcilable container,
-  while a `read`/`write` caller neither owes a listing nor treats the withheld
-  empty listing as coverage.
+  `Roster Profiles` independent root (`parentId = null`), which carries
+  built-in grants `Admins: admin` and `Members: read` (mirroring
+  `Organization Metadata`). Every organization member therefore discovers and
+  lists `Roster Profiles` like any other readable container without admin
+  promotion plumbing.
 - Withheld cursors. A listing owes a read only to a row it is served, and a
   row behind its lane's watermark is not served again. A record that holds a
   [processed cursor its next pull withholds](./advisory-op-spans.md#the-processed-cursor)
@@ -223,12 +218,13 @@ crawl that the same acknowledgement starts already says which folders moved.
 - Outside an acknowledged catch-up. A hint's tree listing, a start's, or a
   retried crawl's owes lanes the same way and lists nothing for them at once.
   The request is durable, so the next acknowledged catch-up lists the lane, as
-  does an `owed-discovery` catch-up at startup (each running its own watermarked
-  tree crawl first and falling back to every known lane if that crawl did not
-  complete cleanly; wiring the periodic unacknowledged-socket timer into the
-  Rust runtime is tracked in
-  [#4687](https://github.com/a2f0/tearleads/issues/4687)), and a listing of
-  that lane sent for any other reason settles it. A row this device's own write
+  does an `owed-discovery` catch-up at startup (which releases durable
+  restorations, held placements, and owed document lanes) or periodic 60-second
+  unacknowledged catch-up
+  ([`sync_unacknowledged_catch_up.rs`](../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_unacknowledged_catch_up.rs);
+  running a watermarked tree crawl first and listing owed lanes), and a listing
+  of that lane sent for any other reason settles it. A row this device's own
+  write
   republished owes its lane the same way, so that listing is paid at the next
   catch-up, where it finds nothing new. A hint that arrives still forces its
   own lanes.
@@ -253,10 +249,7 @@ crawl that the same acknowledgement starts already says which folders moved.
   with no held synced parent retain their stored level, and pending local
   `container.move` / `document.placement` intents stay anchored to their
   server-accepted `source_container_id` and `link`/`unlink`/`keep` link
-  baselines), evicts cached writer
-  projection citations on access changes, and resets an organization's
-  `Roster Profiles` document-lane watermark (recording an owed listing) when it
-  transitions from non-`admin` to `admin`
+  baselines) and evicts cached writer projection citations on access changes
   ([`TLP-03-R15`](../protocol-specification/tlp-03-container-access.md#root-membership-access-propagation-and-idsonly-discovery-tlp-03-r15)).
   Rebuild Sync State remains the on-demand action that reads every document the
   device lists, from its processed cursor.

@@ -5,10 +5,9 @@ export {
 
 export const ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME = "Roster Profiles";
 
-// Dedicated container for org-wide public metadata (the organization display
-// name today; logo/color later). Distinct from the Admins-scoped roster profile
-// container so it can be granted read to the reserved Members group without
-// exposing the founder's private roster PII.
+// Dedicated independent-root container for org-wide metadata (organization
+// display name today; logo/color later), mirroring Roster Profiles with
+// Admins: admin and Members: read.
 export const ORGANIZATION_METADATA_CONTAINER_NAME = "Organization Metadata";
 
 export function getRosterProfileDocumentLocalId(input: {

@@ -1,19 +1,28 @@
+import { formatCompactDisplayId } from "@tearleads/client-sdk/engine-workflows";
 import type { RowWriter } from "../../stores/documents/useDocumentRowWriters";
 
 const UNPROVEN_WRITER_NOTE = "writer not verified";
 
 // The bare writer token for an attribution: "you" when the writer is the local
-// signer, a shortened id for anyone else, or null when there is no writer (an
-// unresolved peer, or a row/cell written unauthenticated).
+// signer, the resolved roster display name when available, a canonical compact
+// id otherwise, or null when there is no writer (an unresolved peer, or a
+// row/cell written unauthenticated).
 export function formatWriterLabel(
   writerUserId: string | null,
   currentAuthorId: string | null,
+  displayNames?: ReadonlyMap<string, string> | undefined,
 ): string | null {
   const author = (writerUserId ?? "").trim();
   if (author.length === 0) {
     return null;
   }
-  return author === currentAuthorId ? "you" : shortAuthorId(author);
+  if (author === currentAuthorId) {
+    return "you";
+  }
+  const resolved = displayNames?.get(author)?.trim();
+  return resolved && resolved.length > 0
+    ? resolved
+    : formatCompactDisplayId(author);
 }
 
 // "<time> by <who>" for a proven writer, just "<time>" while the writer is not
@@ -58,8 +67,4 @@ export function formatRowAttribution(params: {
     currentAuthorId: params.currentAuthorId,
   });
   return byline === null ? null : `Updated ${byline}`;
-}
-
-function shortAuthorId(id: string): string {
-  return id.length > 12 ? `${id.slice(0, 8)}…` : id;
 }

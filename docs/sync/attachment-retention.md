@@ -128,10 +128,11 @@ Rules for the member-scoped view:
   `deletion-pending` blobs on that document; revoking container access or
   purging the document omits them on subsequent pages; leaving or being removed
   from the organization refuses subsequent pages with `403`.
-- **Bound roster profiles:** Blobs whose only detached binding or provenance
-  document is another member's bound roster profile document are withheld
-  unless the caller holds container `admin` access on the organization's
-  `Roster Profiles` container, matching document listing privacy rules.
+- **Bound roster profiles:** Because `Roster Profiles` is an independent
+  organization root granted `Admins: admin` and `Members: read`, every active
+  organization member holds verified `read` access on bound roster profile
+  documents and sees their accessible pending blob deletions through the same
+  live-document read check as every other readable document.
 - **Lifecycle phase coverage and fail-closed provenance:** The member view
   covers `grace-period`, `eligible`, and `deletion-pending` blobs backed by
   verifiable live-document provenance. Live-state GC copies distinct

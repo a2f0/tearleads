@@ -325,18 +325,25 @@ pub(crate) fn sync_org_directory_on_device_state(
     }
 }
 
-/// Enforces `assertOrganizationMetadataRoot` (`organizationMetadataRoot.ts:64-90`):
-/// when `state` is the organization's derived metadata root, its `directGrants` must
-/// contain ONLY the reserved `Admins` (`admin`) and `Members` (`read`) group grants.
+/// Enforces `assertOrganizationIndependentSystemRoot` (`organizationMetadataRoot.ts`):
+/// when `state` is the organization's derived metadata or roster-profiles root,
+/// it must be an independent root whose `directGrants` contain ONLY the reserved
+/// `Admins` (`admin`) and `Members` (`read`) group grants.
 pub(crate) fn validate_org_metadata_root_grants(
     srv: &mut SimServer,
     org_id: &str,
     state: &Value,
 ) -> Result<(), HttpResponse> {
-    let expected_slot = derive_organization_metadata_container_system_slot(org_id).ok();
-    let is_meta_root = expected_slot.is_some()
-        && state.get("systemSlot").and_then(Value::as_str) == expected_slot.as_deref();
-    if !is_meta_root {
+    let slot = state.get("systemSlot").and_then(Value::as_str);
+    let expected_meta = derive_organization_metadata_container_system_slot(org_id).ok();
+    let expected_roster =
+        tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot(
+            org_id,
+        )
+        .ok();
+    let is_meta_root = expected_meta.is_some() && slot == expected_meta.as_deref();
+    let is_roster_root = expected_roster.is_some() && slot == expected_roster.as_deref();
+    if !is_meta_root && !is_roster_root {
         return Ok(());
     }
     let grants = state
@@ -363,11 +370,16 @@ pub(crate) fn validate_org_metadata_root_grants(
         });
     if !valid_grants {
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
+        let msg = if is_meta_root {
+            "Organization metadata requires only reserved Admins and Members grants on an independent root"
+        } else {
+            "Organization roster profiles requires only reserved Admins and Members grants on an independent root"
+        };
         return Err(json_response(
             403,
             &json!({
                 "code": "forbidden",
-                "error": "Organization metadata requires only reserved Admins and Members grants on an independent root",
+                "error": msg,
             }),
         ));
     }

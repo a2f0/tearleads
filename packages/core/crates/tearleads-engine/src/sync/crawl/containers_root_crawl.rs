@@ -46,11 +46,6 @@ pub fn merge_parent_lane_crawl_outcome(
     target.updated_document_count = target
         .updated_document_count
         .saturating_add(source.updated_document_count);
-    for cid in source.roster_profile_admin_promoted_ids {
-        if !target.roster_profile_admin_promoted_ids.contains(&cid) {
-            target.roster_profile_admin_promoted_ids.push(cid);
-        }
-    }
     if target.lane_failure.is_none() {
         target.lane_failure = source.lane_failure;
     }
@@ -98,11 +93,6 @@ pub fn apply_reconcile_outcome_to_crawl(
     target.updated_document_count = target
         .updated_document_count
         .saturating_add(reconciled.access.updated_document_count);
-    for cid in reconciled.access.roster_profile_admin_promoted_ids {
-        if !target.roster_profile_admin_promoted_ids.contains(&cid) {
-            target.roster_profile_admin_promoted_ids.push(cid);
-        }
-    }
 }
 
 fn make_root_batch_entry(
@@ -404,12 +394,8 @@ where
         )?;
         if abort_sweep || next_entries.is_empty() {
             if !abort_sweep
-                && let Some(reconciled) = sweep.finish_and_reconcile(
-                    storage,
-                    paused_org_ids,
-                    revalidation_revision,
-                    now_iso,
-                )?
+                && let Some(reconciled) =
+                    sweep.finish_and_reconcile(storage, paused_org_ids, now_iso)?
             {
                 apply_reconcile_outcome_to_crawl(&mut combined, reconciled);
             }

@@ -171,10 +171,11 @@ export function OrganizationProfileEditor({
   const {
     ensureOrganizationMetadataContainer,
     ensureOrganizationProfileDocument,
+    subscribeToContainers,
   } = useOrgManagerActions();
   const binding = useProfileDocumentBinding({
     documentId: profileDocumentId,
-    // Metadata is readable by Members; the roster-profile container is not.
+    // Both Organization Metadata and Roster Profiles are independent roots readable by Members.
     ensureContainer: ensureOrganizationMetadataContainer,
     ensureDocument:
       !profileDocumentId && canEdit
@@ -182,6 +183,8 @@ export function OrganizationProfileEditor({
         : undefined,
     organizationId,
     preferredLocalId: getOrganizationProfileDocumentLocalId({ organizationId }),
+    retryContainer: true,
+    subscribeToContainers,
   });
 
   const { apiRequests } = useTearleads();

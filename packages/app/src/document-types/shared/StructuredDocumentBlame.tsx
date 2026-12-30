@@ -40,6 +40,7 @@ export function useStructuredDocumentBlameContext(): StructuredDocumentBlameCont
 function formatFieldBadge(
   entry: DocumentFieldBlame,
   currentAuthorId: string | null,
+  displayNames?: ReadonlyMap<string, string> | undefined,
 ): ResolvedFieldBlameBadge {
   if (!entry.writerUserId || !entry.writerKeyFingerprint) {
     return {
@@ -48,7 +49,7 @@ function formatFieldBadge(
     };
   }
   const who =
-    formatWriterLabel(entry.writerUserId, currentAuthorId) ??
+    formatWriterLabel(entry.writerUserId, currentAuthorId, displayNames) ??
     entry.writerUserId;
   return {
     label: `Set by ${who}`,
@@ -59,6 +60,7 @@ function formatFieldBadge(
 export function buildStructuredDocumentBlameContext(
   state: InlineBlameState,
   currentAuthorId: string | null,
+  displayNames?: ReadonlyMap<string, string> | undefined,
 ): StructuredDocumentBlameContextValue {
   if (state.status === "off") return INACTIVE_BLAME_CONTEXT;
   const report =
@@ -70,7 +72,10 @@ export function buildStructuredDocumentBlameContext(
   }
   const byExactKey = new Map<string, ResolvedFieldBlameBadge>();
   for (const entry of report.fieldBlame) {
-    byExactKey.set(entry.fieldKey, formatFieldBadge(entry, currentAuthorId));
+    byExactKey.set(
+      entry.fieldKey,
+      formatFieldBadge(entry, currentAuthorId, displayNames),
+    );
   }
   return {
     active: true,
@@ -81,10 +86,11 @@ export function buildStructuredDocumentBlameContext(
 
 export function StructuredDocumentBlameBanner(params: {
   readonly currentAuthorId: string | null;
+  readonly displayNames?: ReadonlyMap<string, string> | undefined;
   readonly onClose: () => void;
   readonly state: InlineBlameState;
 }) {
-  const { currentAuthorId, onClose, state } = params;
+  const { currentAuthorId, displayNames, onClose, state } = params;
   if (state.status === "off") return null;
   const report =
     state.status === "ready" || state.status === "loading"
@@ -107,7 +113,11 @@ export function StructuredDocumentBlameBanner(params: {
       ) : fields.length > 0 ? (
         <MiniAppKeyValueList>
           {fields.map((entry) => {
-            const badge = formatFieldBadge(entry, currentAuthorId);
+            const badge = formatFieldBadge(
+              entry,
+              currentAuthorId,
+              displayNames,
+            );
             return (
               <MiniAppKeyValueRow
                 key={entry.fieldKey}

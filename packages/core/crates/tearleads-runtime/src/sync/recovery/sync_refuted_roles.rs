@@ -142,9 +142,6 @@ impl WasmSyncRuntime {
                 self.intent_replay_wait = IntentReplayWaitState::Idle;
                 self.engine.request_local_intents_replay();
             }
-            for cid in sa.roster_profile_admin_promoted_ids {
-                self.engine.request_document_lane_crawl(cid);
-            }
             if sa.access_changed {
                 if let Some(exec) = self.executor.as_mut() {
                     exec.clear_prefetched_doc_caches();

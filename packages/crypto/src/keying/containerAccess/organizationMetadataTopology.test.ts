@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { deriveOrganizationMetadataContainerSystemSlot } from "../../organization/organizationSystemSlot";
+import {
+  deriveOrganizationMetadataContainerSystemSlot,
+  deriveOrganizationRosterProfileContainerSystemSlot,
+} from "../../organization/organizationSystemSlot";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import {
   createSingleUserContainerFixture,
@@ -7,28 +10,42 @@ import {
   verifyContainerCreateTransition,
 } from "./containerAccessScenario.testFixtures";
 
-test.each(["independent", "child", "foreign-slot"] as const)(
-  "organization metadata topology: %s",
-  async (kind) => {
+test.each([
+  ["metadata", "independent"],
+  ["metadata", "child"],
+  ["metadata", "foreign-slot"],
+  ["roster-profiles", "independent"],
+  ["roster-profiles", "child"],
+  ["roster-profiles", "foreign-slot"],
+] as const)(
+  "reserved system root topology: %s (%s)",
+  async (slotKind, kind) => {
     const { container: parent, signer } =
       await createSingleUserContainerFixture({
         containerId: "parent",
         userId: "owner",
         accessLevel: "admin",
       });
+    const slotOrgId =
+      kind === "foreign-slot"
+        ? "other-organization"
+        : parent.state.organizationId;
+    const systemSlot =
+      slotKind === "metadata"
+        ? await deriveOrganizationMetadataContainerSystemSlot({
+            organizationId: slotOrgId,
+          })
+        : await deriveOrganizationRosterProfileContainerSystemSlot({
+            organizationId: slotOrgId,
+          });
     const { result } = await verifyContainerCreateTransition({
-      containerId: "metadata-root",
+      containerId: `${slotKind}-root`,
       organizationId: parent.state.organizationId,
       body: {
         containerKeyPublicKey:
           containerWrappingPublicKeyForTest("metadata-key"),
         eventType: "container.create",
-        systemSlot: await deriveOrganizationMetadataContainerSystemSlot({
-          organizationId:
-            kind === "foreign-slot"
-              ? "other-organization"
-              : parent.state.organizationId,
-        }),
+        systemSlot,
         containerKeyEpochId: "metadata-key",
         metadataDocumentId: "metadata",
         parentContainerId: kind === "child" ? parent.state.containerId : null,

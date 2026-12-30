@@ -3,9 +3,8 @@ import type {
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import {
-  createEngineDocumentList,
-  type EngineDocumentList,
   projectEngineDirectoryAndGroups,
+  resolveEngineDisplayIdentities,
 } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useRef, useState } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
@@ -40,19 +39,29 @@ interface ProfileDisplayNameState {
 }
 
 async function loadLocalProfileDisplayNames(input: {
-  contacts: EngineDocumentList | null;
   documents: TearleadsRuntime["documents"];
+  engineClient: EngineClient | null;
+  organizationId: string;
   profileBindingsByLocalId: ReturnType<
     typeof getExplorerAttributionProfileBindingsByLocalId
   >;
+  userId: string;
 }): Promise<ReadonlyMap<string, string>> {
-  let documents: Awaited<ReturnType<TearleadsRuntime["documents"]["list"]>>;
-  if (input.contacts) {
-    const rows = await input.contacts.read();
-    documents = { rows, totalCount: rows.length };
-  } else {
-    documents = await input.documents.list({ documentKind: "contact" });
+  if (input.engineClient) {
+    const resolved = await resolveEngineDisplayIdentities(input.engineClient, {
+      organizationId: input.organizationId,
+      requesterUserId: input.userId,
+      userIds: [...input.profileBindingsByLocalId.values()].map(
+        (binding) => binding.userId,
+      ),
+    });
+    const names = new Map<string, string>();
+    for (const user of resolved.users) {
+      if (user.displayName) names.set(user.userId, user.displayName);
+    }
+    return names;
   }
+  const documents = await input.documents.list({ documentKind: "contact" });
   return getExplorerAttributionProfileDisplayNames({
     documents,
     profileBindingsByLocalId: input.profileBindingsByLocalId,
@@ -98,9 +107,6 @@ function startProfileDisplayNameLoad(input: {
 }): () => void {
   let cancelled = false;
   let loadSequence = 0;
-  const contacts = input.engineClient
-    ? createEngineDocumentList(input.engineClient, { documentKind: "contact" })
-    : null;
   let unsubscribe: () => void = () => undefined;
   const reportFailure = (error: unknown) => {
     if (!cancelled) {
@@ -137,9 +143,11 @@ function startProfileDisplayNameLoad(input: {
         const sequence = ++loadSequence;
         try {
           const next = await loadLocalProfileDisplayNames({
-            contacts,
             documents: input.tearleads.documents,
+            engineClient: input.engineClient,
+            organizationId: input.organizationId,
             profileBindingsByLocalId,
+            userId: input.userId,
           });
           if (!cancelled && sequence === loadSequence) {
             input.setNames(next, bindingsKey);

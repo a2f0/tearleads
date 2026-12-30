@@ -124,9 +124,11 @@ for (const full of [false, true]) {
     // `user_device_states` insert, and `user_devices` insert), five / four
     // for the founding read-model snapshot (#3424: directory, grants, group
     // catalog, and group memberships, reusing the already-verified org head),
-    // and one for the required `user_root_identity_pops` insert (#3771).
+    // one for the required `user_root_identity_pops` insert (#3771), and two
+    // on `full=true` when `Roster Profiles` became an independent root with
+    // explicit built-in Admins/Members grants (#4643).
     expect(counter.statements).toBeLessThanOrEqual(
-      (full ? 289 : 158) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+      (full ? 291 : 158) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
   });
 }

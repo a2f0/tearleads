@@ -108,17 +108,17 @@ test("an admin sees the roster's active members with their profile names", async
   expect(list).toHaveBeenCalledWith({ documentKind: "contact" });
 });
 
-test("a member who is not an admin sees the roster without names", async () => {
+test("a member who is not an admin also sees roster profile names", async () => {
   const { list } = install({
     directory: Promise.resolve(directoryAndGroups(false)),
   });
   const view = renderHook(() => useTodoAssigneeRoster(ME));
   await waitFor(() => expect(view.result.current.loaded).toBe(true));
-  expect(view.result.current.options.map((option) => option.label)).toEqual([
-    "You",
-    "00000000…",
+  expect(view.result.current.options).toEqual([
+    { label: "You", userId: ME },
+    { label: "Ada Lovelace", userId: ADA },
   ]);
-  expect(list).not.toHaveBeenCalled();
+  expect(list).toHaveBeenCalledWith({ documentKind: "contact" });
 });
 
 test("a failed roster read leaves only the viewer and reports it", async () => {

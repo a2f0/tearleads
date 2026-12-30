@@ -61,10 +61,13 @@ export function mapEngineProjectionContainerToNode(
 }
 
 /**
- * Whether only the unsigned listing calls this folder the one with the group
- * names. The engine repeats that claim as the role of a root.
+ * Whether only the unsigned listing calls this folder a reserved organization
+ * root (`Organization Metadata` or `Roster Profiles`). The engine repeats that
+ * claim as the role of a root until its signed head proves it.
  */
-function isUnprovenNamesFolder(summary: EngineWasmContainerSummary): boolean {
+function isUnprovenReservedOrgRoot(
+  summary: EngineWasmContainerSummary,
+): boolean {
   return (
     summary.claimedSystemSlot !== undefined &&
     summary.systemSlot === summary.claimedSystemSlot
@@ -74,9 +77,10 @@ function isUnprovenNamesFolder(summary: EngineWasmContainerSummary): boolean {
 /**
  * Projects Rust container-tree slice (`CONTAINER_TREE_ENGINE_SLICE_ID`) container
  * summaries into the `ContainerNode` representation expected by tree presentation
- * and provisioning helpers. A folder of group names is left out until its signed
- * head proves the role: nobody may take it for the user's own root, and nothing
- * may be written into it as the organization's folder.
+ * and provisioning helpers. A reserved organization root (`Organization Metadata`
+ * or `Roster Profiles`) is left out until its signed head proves the role: nobody
+ * may take it for the user's own root, and nothing may be written into it as the
+ * organization's folder.
  */
 export function mapEngineContainersToExplorerNodes(
   containers: ReadonlyArray<EngineWasmContainerSummary>,
@@ -85,7 +89,7 @@ export function mapEngineContainersToExplorerNodes(
   },
 ): ReadonlyArray<ContainerNode> {
   const legacyNodesById = options?.legacyNodesById;
-  const listed = containers.filter((item) => !isUnprovenNamesFolder(item));
+  const listed = containers.filter((item) => !isUnprovenReservedOrgRoot(item));
   return listed.map((summary) => {
     const legacy = legacyNodesById?.get(summary.id);
     return {

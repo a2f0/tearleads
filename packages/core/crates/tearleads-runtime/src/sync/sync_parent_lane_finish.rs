@@ -51,9 +51,6 @@ impl WasmSyncRuntime {
             &remaining_child_crawls,
             &outcome.metadata_sync_container_ids,
         );
-        for cid in &outcome.roster_profile_admin_promoted_ids {
-            self.engine.request_document_lane_crawl(cid.clone());
-        }
         if outcome.owes_restoration {
             self.engine.request_container_restorations();
         }
@@ -111,9 +108,7 @@ impl WasmSyncRuntime {
     }
 
     pub(crate) fn outcome_committed_pages(outcome: &ParentLaneCrawlOutcome) -> bool {
-        outcome.pages_fetched > 0
-            || !outcome.hydrated_container_ids.is_empty()
-            || !outcome.roster_profile_admin_promoted_ids.is_empty()
+        outcome.pages_fetched > 0 || !outcome.hydrated_container_ids.is_empty()
     }
 
     pub(crate) fn fail_parent_lanes_with_root<H: EngineHostCallbacks>(
@@ -161,7 +156,7 @@ impl WasmSyncRuntime {
         }
     }
 
-    fn requeue_parent_lane(&mut self, lane: ParentLaneAdmittedEntry) {
+    fn requeue_parent_lane(&mut self, lane: ParentLaneAdmittedEntry, now_ms: u64) {
         if let ParentLaneSlotKind::Admitted {
             admitted_key,
             admitted_token,
@@ -172,6 +167,7 @@ impl WasmSyncRuntime {
                 self.engine
                     .realtime_mut()
                     .record_reconnect_crawl_interrupted(crawl_id);
+                self.note_root_crawl_settled(crawl_id, now_ms);
             }
             self.engine
                 .scheduler_mut()
@@ -186,6 +182,7 @@ impl WasmSyncRuntime {
         page: ParentLanePageState,
         effects: &mut Vec<HostEffect>,
     ) {
+        let now_ms = host.now_ms();
         let empty_parents = StringSet::new();
         let mut any_committed = false;
         for lane in page.lanes {
@@ -196,7 +193,7 @@ impl WasmSyncRuntime {
                 &empty_parents,
                 effects,
             );
-            self.requeue_parent_lane(lane);
+            self.requeue_parent_lane(lane, now_ms);
         }
         if let Some(rm) = page.root_membership {
             any_committed |= Self::outcome_committed_pages(&rm.accumulated_outcome);
@@ -214,7 +211,7 @@ impl WasmSyncRuntime {
                     &empty_parents,
                     effects,
                 );
-                self.requeue_parent_lane(*root_lane);
+                self.requeue_parent_lane(*root_lane, now_ms);
             }
         }
         if any_committed {
@@ -308,11 +305,6 @@ impl WasmSyncRuntime {
             // round does not re-queue children crawled alongside `"root"`.
             root_lane.entry.outcome.child_crawl_container_ids.clear();
             root_lane.entry.outcome.metadata_sync_container_ids.clear();
-            root_lane
-                .entry
-                .outcome
-                .roster_profile_admin_promoted_ids
-                .clear();
         }
         // Complete child parent-lanes BEFORE the root lane so `RootListingRefreshState`
         // records completed child roots before evaluating `discovered_root_ids` and
@@ -413,6 +405,7 @@ impl WasmSyncRuntime {
                 complete,
                 now_ms,
             );
+            self.note_root_crawl_settled(crawl_id, now_ms);
         }
         let tree_became_complete = root_crawl_id.is_some()
             && lane.entry.outcome.lane_failure.is_none()

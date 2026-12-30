@@ -13,6 +13,8 @@ export type {
   EngineContactSummary,
   EngineDeleteDocumentResult,
   EngineDeviceEnrollmentSummary,
+  EngineDisplayDeviceIdentity,
+  EngineDisplayUserIdentity,
   EngineDocumentFileRef,
   EngineDocumentHistoryItem,
   EngineDomainMethods,
@@ -30,6 +32,8 @@ export type {
   EngineOrgStateSummary,
   EngineOrgSyncPausesResult,
   EngineRecordSecurityIncidentInput,
+  EngineResolveDisplayIdentitiesInput,
+  EngineResolveDisplayIdentitiesResult,
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
 export type {

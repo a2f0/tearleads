@@ -1,7 +1,10 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { containers } from "@tearleads/api-shared/schema";
 import type { VerifiedContainerAccessManifest } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
+import {
+  deriveOrganizationMetadataContainerSystemSlot,
+  organizationRosterProfileContainerSystemSlot,
+} from "@tearleads/crypto";
 import { eq, sql } from "drizzle-orm";
 import { intExpression, uuidValue } from "../../../../utils/postgresSql";
 import type { LiveContainerRow } from "../../liveContainerRows";
@@ -55,19 +58,21 @@ async function persistCreatedContainerStructure(
   requesterUserId: string,
   liveParent: LiveContainerRow | undefined,
 ): Promise<StoredContainerRow> {
-  const isMetadataRoot =
+  const isIndependentSystemRoot =
     state.parentContainerId === null &&
-    state.systemSlot ===
+    (state.systemSlot ===
       (await deriveOrganizationMetadataContainerSystemSlot({
         organizationId: state.organizationId,
-      }));
-  if (state.parentContainerId === null && !isMetadataRoot)
+      })) ||
+      state.systemSlot ===
+        organizationRosterProfileContainerSystemSlot(state.organizationId));
+  if (state.parentContainerId === null && !isIndependentSystemRoot)
     throw new ContainerMutationError("container create requires a parent", 400);
   const parent = state.parentContainerId
     ? (liveParent ??
       (await loadContainerRow(executor, state.parentContainerId)))
     : null;
-  if (!parent && !isMetadataRoot) {
+  if (!parent && !isIndependentSystemRoot) {
     throw new ContainerMutationError("Parent container not found", 404);
   }
 

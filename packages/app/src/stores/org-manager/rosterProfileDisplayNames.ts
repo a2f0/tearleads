@@ -72,7 +72,9 @@ export function getRosterProfileBindingsWithoutLocalRow(input: {
 
 function getUsableRosterProfileTitle(title: string): string | null {
   const displayName = title.trim();
-  return displayName.length > 0 && displayName !== "Untitled contact"
+  return displayName.length > 0 &&
+    displayName !== "Untitled contact" &&
+    displayName.toLowerCase() !== "you"
     ? displayName
     : null;
 }

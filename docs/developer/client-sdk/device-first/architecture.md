@@ -190,9 +190,10 @@ stores to pull owed reads. `UnacknowledgedCatchUpState`
 ([`reconciliation.rs`](../../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs))
 models periodic watermarked catch-up sweeps (default 60s) while online and
 authenticated without an acknowledged connection without letting flapping
-reconnect attempts reset the timer (wiring that deadline into the Rust runtime
-scheduler is tracked in [#4687](https://github.com/a2f0/tearleads/issues/4687)).
-Quiet settled folders cost zero document-lane listings;
+reconnect attempts reset the timer, driven by
+[`UnacknowledgedCatchUpDriver`](../../../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_unacknowledged_catch_up.rs)
+on `WasmSyncRuntime`'s wakeup scheduler. Quiet settled folders cost zero
+document-lane listings;
 [`reconciliation.rs`](../../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs)
 unit tests cover `OwedDiscoveryResumeState` and `UnacknowledgedCatchUpState`.
 

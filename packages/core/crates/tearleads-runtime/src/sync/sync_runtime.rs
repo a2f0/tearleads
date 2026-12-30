@@ -27,6 +27,7 @@ use crate::session_state::SyncHostDeps;
 use crate::sync::intents::sync_failed_tries::FailedTries;
 use crate::sync::recovery::sync_requeue::HeldWrites;
 use crate::sync::recovery::sync_root_refresh_runtime::policy_cache_clear::PendingPolicyCacheClear;
+use crate::sync::recovery::sync_unacknowledged_catch_up::UnacknowledgedCatchUpDriver;
 use crate::sync::sync_background::{DroppedHttpPump, UnusedFilesSchedule};
 use crate::sync::sync_download_history::CompletedDownloadHistory;
 use crate::sync::sync_effects::EffectWebSocketPort;
@@ -115,6 +116,9 @@ pub(crate) struct WasmSyncRuntime {
     /// Deferred durable discovery recovery waiting for initial WS `known_containers_ack`
     /// (`RestartProbeConvergence.tla`).
     pub(crate) pending_ack_discovery_recovery: bool,
+    /// Periodic 60-second watermarked catch-up state while online without an
+    /// acknowledged realtime connection (`DiscoveryLaneResumption.tla`).
+    pub(crate) unacknowledged_catch_up: UnacknowledgedCatchUpDriver,
     /// Background `GET /organization-memberships` refresh state and last applied list.
     pub(crate) memberships: OrganizationMembershipsState,
     /// Bounded session history of finished content and attachment downloads.
@@ -188,6 +192,7 @@ impl WasmSyncRuntime {
             checks: OrganizationChecks::default(),
             online: true,
             pending_ack_discovery_recovery: false,
+            unacknowledged_catch_up: UnacknowledgedCatchUpDriver::default(),
             memberships: OrganizationMembershipsState::default(),
             download_history: CompletedDownloadHistory::default(),
             verified_read_commits: 0,
@@ -250,6 +255,7 @@ impl WasmSyncRuntime {
             self.end_enrollment_retry();
             self.end_personal_org_rotation();
             let _ = self.end_shared_org_rotation();
+            self.unacknowledged_catch_up.stop();
             self.launch_move_wake = LaunchMoveWakeState::Pending;
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.pending_policy_cache_clear = PendingPolicyCacheClear::Idle;

@@ -221,6 +221,11 @@ export async function ensureEngineRosterProfileDocument(input: {
   if (!container?.id || !scopeActive()) {
     return null;
   }
+  // Members hold `read` on the independent Roster Profiles root; only writable
+  // holders (`admin` / `write`) may create a new profile document there.
+  if (container.effectiveAccessLevel === "read") {
+    return null;
+  }
   const identity = await resolveEngineVerifiedIdentity({
     apiBaseUrl,
     client,

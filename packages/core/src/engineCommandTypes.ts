@@ -113,6 +113,8 @@ export interface EngineOrgDirectoryUserSummary {
   readonly isPersonalOrganizationOwner: boolean;
   readonly status: string;
   readonly profileDocumentId: string | null;
+  /** Locally projected roster-profile display name, if decrypted on this device. */
+  readonly displayName: string | null;
   readonly joinedAt: string | null;
   readonly updatedAt: string;
   readonly disabledAt: string | null;
@@ -120,6 +122,35 @@ export interface EngineOrgDirectoryUserSummary {
   readonly leaveRequest: string | null;
   readonly twoFactorRequired: boolean;
   readonly createdAt: string;
+}
+
+export interface EngineResolveDisplayIdentitiesInput {
+  readonly organizationId?: string | null | undefined;
+  readonly identityTrustDomain?: string | null | undefined;
+  readonly requesterUserId?: string | null | undefined;
+  readonly userIds?: ReadonlyArray<string> | undefined;
+  readonly deviceIds?: ReadonlyArray<string> | undefined;
+}
+
+export interface EngineDisplayUserIdentity {
+  readonly userId: string;
+  readonly displayName: string | null;
+  readonly fallbackLabel: string;
+  readonly isSelf: boolean;
+  readonly rosterStatus: string | null;
+  readonly profileDocumentId: string | null;
+}
+
+export interface EngineDisplayDeviceIdentity {
+  readonly deviceId: string;
+  readonly deviceLabel: string | null;
+  readonly fallbackLabel: string;
+  readonly isCurrentDevice: boolean;
+}
+
+export interface EngineResolveDisplayIdentitiesResult {
+  readonly users: ReadonlyArray<EngineDisplayUserIdentity>;
+  readonly devices: ReadonlyArray<EngineDisplayDeviceIdentity>;
 }
 
 export interface EngineOrgGroupSummary {
@@ -310,6 +341,9 @@ export interface EngineDomainMethods
     organizationId: string,
     requesterUserId?: string,
   ): EngineOrgReadModelResult;
+  resolveDisplayIdentities(
+    input: EngineResolveDisplayIdentitiesInput,
+  ): EngineResolveDisplayIdentitiesResult;
   getLocalPolicyHistoryPage(
     input: EngineLocalPolicyHistoryPageInput,
   ): EngineLocalPolicyHistoryPage | null;

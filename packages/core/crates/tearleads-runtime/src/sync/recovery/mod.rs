@@ -6,6 +6,7 @@ pub(crate) mod sync_requeue;
 pub(crate) mod sync_root_membership;
 pub(crate) mod sync_root_refresh;
 pub(crate) mod sync_root_refresh_runtime;
+pub(crate) mod sync_unacknowledged_catch_up;
 #[cfg(test)]
 pub(crate) mod tests_false_deletions;
 #[cfg(test)]

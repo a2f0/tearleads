@@ -5,7 +5,6 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone, record_container_tombstone,
 };
-use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 use tearleads_core::canonical::StringSet;
 
 use super::sync_root_membership_tests::{
@@ -408,37 +407,18 @@ fn paused_org_root_access_change_is_deferred_until_resume() {
         let mut client = authed_client(&mut http1, &clock);
         let out = crawl_root_parent_lane_with_membership(&mut db, &mut client, &paused, "r1", T1)
             .unwrap();
-        assert_eq!(out.roster_profile_admin_promoted_ids, Vec::<String>::new());
+        assert!(!out.access_changed);
     }
     assert_ctr_lvl(&mut db, "org-root", "read");
-    assert_ctr_lvl(&mut db, "roster-ctr", "read");
-    assert!(
-        get_container_sync_watermark(
-            &mut db,
-            &ContainerSyncLane::Documents("roster-ctr".to_owned())
-        )
-        .unwrap()
-        .is_some()
-    );
+    assert_ctr_lvl(&mut db, "sub-child", "read");
 
-    // After resume, warm sweep observes `org-root = admin`, promotes `roster-ctr`, and resets its watermark.
+    // After resume, warm sweep observes `org-root = admin` and propagates down to `sub-child`.
     let warm_resume = paired_resp(&[ids_item("org-root", "admin")], false, &Value::Null);
     let mut http2 = ScriptedHttp::new(vec![json_resp(200, &warm_resume)]);
     let out = crawl_root(&mut db, &mut http2, &clock, "r2", T2);
-    assert_eq!(
-        out.roster_profile_admin_promoted_ids,
-        vec!["roster-ctr".to_owned()]
-    );
+    assert!(out.access_changed);
     assert_ctr_lvl(&mut db, "org-root", "admin");
-    assert_ctr_lvl(&mut db, "roster-ctr", "admin");
-    assert!(
-        get_container_sync_watermark(
-            &mut db,
-            &ContainerSyncLane::Documents("roster-ctr".to_owned())
-        )
-        .unwrap()
-        .is_none()
-    );
+    assert_ctr_lvl(&mut db, "sub-child", "admin");
 }
 
 #[test]

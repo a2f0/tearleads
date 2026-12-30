@@ -12,10 +12,11 @@ const UNATTRIBUTED_TITLE = "Not yet attributed (local or unsynced edit)";
 
 export function NoteInlineBlamePanel(params: {
   readonly currentAuthorId: string | null;
+  readonly displayNames?: ReadonlyMap<string, string> | undefined;
   readonly onClose: () => void;
   readonly state: InlineBlameState;
 }) {
-  const { currentAuthorId, onClose, state } = params;
+  const { currentAuthorId, displayNames, onClose, state } = params;
   const report =
     state.status === "ready" || state.status === "loading"
       ? state.report
@@ -39,8 +40,11 @@ export function NoteInlineBlamePanel(params: {
           <BlameProseView
             ranges={ranges}
             renderWriterLabel={(writer) =>
-              formatWriterLabel(writer.writerUserId, currentAuthorId) ??
-              writer.writerUserId
+              formatWriterLabel(
+                writer.writerUserId,
+                currentAuthorId,
+                displayNames,
+              ) ?? writer.writerUserId
             }
             renderWriterTitle={(writer) =>
               `${writer.writerUserId} · ${writer.writerKeyFingerprint}`

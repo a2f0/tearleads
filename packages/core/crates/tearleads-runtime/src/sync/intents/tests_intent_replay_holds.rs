@@ -105,7 +105,7 @@ pub(crate) fn setup_placement_doc_and_folders(
     crate::sync::tests_live_sync_fixtures::DocProjectionFixture,
     crate::sync::tests_live_sync_fixtures::DocProjectionFixture,
 ) {
-    let (host, mut state, actor) = setup_authed_engine(true);
+    let (host, mut state, actor) = crate::sync::tests_live_sync::setup_acknowledged_engine();
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     for &(cid, name) in folders {
         upsert_synced_ctr(&host, &mut state, cid, Some(ROOT_ID), name, None);

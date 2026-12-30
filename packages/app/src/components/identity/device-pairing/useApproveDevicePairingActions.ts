@@ -5,6 +5,7 @@ import type {
 } from "@tearleads/client-sdk";
 import {
   approveEngineDevicePairing,
+  formatShortDisplayId,
   inspectEngineDevicePairing,
   isEnginePairingCandidate,
 } from "@tearleads/client-sdk/engine-workflows";
@@ -23,7 +24,7 @@ export function parsePairingQrString(raw: string): string | null {
 }
 
 export function formatShortDeviceId(deviceId: string): string {
-  return deviceId.slice(0, 8);
+  return formatShortDisplayId(deviceId);
 }
 
 function inspectOutcomeError(

@@ -101,7 +101,7 @@ export interface ExplorerAttributionProfileHydrationTarget {
   readonly userId: string;
 }
 
-/** Selects bounded contributor profiles visible to an organization admin. */
+/** Selects bounded contributor profiles visible to any organization member. */
 export function selectExplorerAttributionProfileHydrationTargets(input: {
   readonly contributorUserIds: ReadonlyArray<string>;
   readonly directoryAndGroups: OrganizationDirectoryAndGroups;
@@ -109,9 +109,6 @@ export function selectExplorerAttributionProfileHydrationTargets(input: {
   readonly includedBindingKeys?: ReadonlySet<string> | undefined;
   readonly limit?: number | undefined;
 }): ExplorerAttributionProfileHydrationTarget[] {
-  if (!input.directoryAndGroups.directory.currentUser.isOrgAdmin) {
-    return [];
-  }
   const usersById = new Map(
     input.directoryAndGroups.directory.users.map((user) => [user.userId, user]),
   );
@@ -220,7 +217,7 @@ export function getExplorerAttributionProjectionKey(input: {
     })
     .filter((key): key is string => key !== null)
     .sort();
-  return JSON.stringify([directory.currentUser.isOrgAdmin, profileDocuments]);
+  return JSON.stringify(profileDocuments);
 }
 
 export function getExplorerAttributionProfileBindingsByLocalId(input: {
@@ -228,10 +225,7 @@ export function getExplorerAttributionProfileBindingsByLocalId(input: {
   organizationId: string;
 }): ReadonlyMap<string, RosterProfileBinding> {
   const directory = input.directoryAndGroups.directory;
-  if (
-    !directory.currentUser.isOrgAdmin ||
-    directory.organizationId !== input.organizationId
-  ) {
+  if (directory.organizationId !== input.organizationId) {
     return new Map();
   }
   const bindings = new Map(

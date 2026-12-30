@@ -62,6 +62,7 @@ impl WasmSyncRuntime {
             || self.engine.lifecycle() != SyncEngineLifecycle::Active
             || self.engine.session().is_none()
         {
+            self.evaluate_unacknowledged_catch_up(now_ms);
             self.reconcile_wakeup_timer(now_ms, sync_deps.editing_sessions, effects);
             return;
         }
@@ -70,12 +71,14 @@ impl WasmSyncRuntime {
             return;
         }
         if !self.session_renewal.allows_sync() {
+            self.evaluate_unacknowledged_catch_up(now_ms);
             if !self.driver.is_http_in_flight() {
                 self.try_start_session_renewal(host, now_ms, effects);
             }
             self.reconcile_wakeup_timer(now_ms, sync_deps.editing_sessions, effects);
             return;
         }
+        self.evaluate_unacknowledged_catch_up(now_ms);
         self.try_start_open_enrollment(host, now_ms, effects);
         self.try_start_due_personal_org_rotation(host, now_ms, effects);
         self.try_start_due_shared_org_rotation(host, now_ms, effects);
@@ -105,7 +108,7 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let idle = |rt: &Self| rt.admits_background(BackgroundPass::Other, None, now_ms);
-        self.try_start_realtime_connect(now_ms, effects);
+        self.try_start_realtime_connect(host, now_ms, effects);
         if !idle(self) {
             return;
         }
@@ -116,6 +119,7 @@ impl WasmSyncRuntime {
         {
             self.engine.request_container_crawl(None);
         }
+        self.poll_unacknowledged_catch_up(host, now_ms);
         self.start_pending_org_read_model_sync(host, now_ms, effects);
         if self.memberships.refresh_pending
             && self.admits_background(BackgroundPass::Other, Some(MEMBERSHIPS_READ_MODEL), now_ms)

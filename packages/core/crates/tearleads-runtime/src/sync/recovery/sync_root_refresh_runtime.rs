@@ -13,7 +13,10 @@ use tearleads_client::repos::listed_places::{
 };
 use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
 use tearleads_core::canonical::StringSet;
-use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
+use tearleads_core::keying::container::{
+    derive_organization_metadata_container_system_slot,
+    derive_organization_roster_profile_container_system_slot,
+};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::{SyncEngineLifecycle, claimed_roles_failure_key};
@@ -33,11 +36,18 @@ use crate::sync::sync_state::IntentReplayWaitState;
 #[path = "sync_policy_cache_clear.rs"]
 pub(crate) mod policy_cache_clear;
 
-/// Whether `claim` gives a root the role that it has by design: an organization
-/// keeps its group names in a root. Nothing is created in place of that folder,
-/// and a device that cannot read it must still get its own system folders.
-pub(crate) fn is_group_names_folder(claim: &ClaimedContainerRole) -> bool {
-    is_group_names_slot(&claim.organization_id, &claim.system_slot)
+/// Whether `claim` names a reserved organization independent root
+/// (`Organization Metadata` or `Roster Profiles`). Nothing is created in place
+/// of these roots, neither is the organization's data root, and a device that
+/// has not proved them yet must still get its own system folders.
+pub(crate) fn is_reserved_org_root_folder(claim: &ClaimedContainerRole) -> bool {
+    is_reserved_org_root_slot(&claim.organization_id, &claim.system_slot)
+}
+
+pub(crate) fn is_reserved_org_root_slot(organization_id: &str, system_slot: &str) -> bool {
+    is_group_names_slot(organization_id, system_slot)
+        || derive_organization_roster_profile_container_system_slot(organization_id)
+            .is_ok_and(|slot| slot == system_slot)
 }
 
 pub(crate) fn is_group_names_slot(organization_id: &str, system_slot: &str) -> bool {
@@ -207,7 +217,8 @@ impl WasmSyncRuntime {
         let mut storage = HostStoragePort::new(host);
         let mut claims = list_claimed_child_roles(&mut storage, parent_id)?;
         if parent_id.is_none() {
-            claims.retain(|c| root_ids.contains(&c.container_id) && !is_group_names_folder(c));
+            claims
+                .retain(|c| root_ids.contains(&c.container_id) && !is_reserved_org_root_folder(c));
             let refresh = &self.root_listing_refresh;
             for root_id in root_ids.iter().filter(|id| refresh.has_listed_root(id)) {
                 let held = list_claimed_child_roles(&mut storage, Some(root_id))?;
@@ -359,6 +370,7 @@ impl WasmSyncRuntime {
                 false,
                 now_ms,
             );
+            self.note_root_crawl_settled(crawl_id, now_ms);
         }
         self.on_parent_lane_failed(lane.entry.parent_id.as_deref(), lane.started_refresh_epoch);
         if lane.started_refresh_epoch < self.root_refresh_epoch

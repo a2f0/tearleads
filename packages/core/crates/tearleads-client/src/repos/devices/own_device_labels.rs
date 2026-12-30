@@ -1,7 +1,7 @@
 //! Device-local SQLite cache for decrypted labels and descriptors of the
 //! signed-in user's own `UserDeviceState` chain (`own_device_labels`).
 
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{CanonicalJson, StringMap, parse_canonical_json};
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
@@ -123,4 +123,44 @@ pub fn list_own_device_labels<S: StoragePort + ?Sized>(
         let _ = map.insert(rec.device_id.clone(), rec);
     }
     Ok(map)
+}
+
+/// Formats a user-facing device label from a cached [`OwnDeviceLabelRecord`].
+///
+/// Prefers the explicit `label` (e.g. `"MacBook Pro"`), falling back to a clean
+/// descriptor summary (e.g. `"Desktop (macOS)"` or `"Web"`).
+#[must_use]
+pub fn format_own_device_label(rec: &OwnDeviceLabelRecord) -> Option<String> {
+    if let Some(label) = rec
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(label.to_owned());
+    }
+    let raw = rec.descriptor_json.as_deref()?;
+    let CanonicalJson::Object(obj) = parse_canonical_json(raw).ok()? else {
+        return None;
+    };
+    if obj
+        .entries()
+        .iter()
+        .any(|(_, value)| value.as_str().is_none())
+    {
+        return None;
+    }
+    let platform = obj.get("platform").and_then(CanonicalJson::as_str)?;
+    let nice_platform = match platform {
+        "ios" => "iOS",
+        "android" => "Android",
+        "desktop" => "Desktop",
+        "web" => "Web",
+        "cli" => "CLI",
+        _ => platform,
+    };
+    match obj.get("os").and_then(CanonicalJson::as_str) {
+        Some(os) if !os.trim().is_empty() => Some(format!("{nice_platform} ({})", os.trim())),
+        _ => Some(nice_platform.to_owned()),
+    }
 }

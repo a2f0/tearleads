@@ -10,7 +10,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
-use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
+use crate::sync::tests_live_sync::{ORG_ID, setup_acknowledged_engine, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
 use crate::test_host::NativeCallbackHost;
 
@@ -368,7 +368,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
     use crate::sync::intents::sync_intent_reconcile::tests_backoff::read_create;
     use tearleads_client::repos::intents::LocalIntentSyncStatus;
 
-    let (host, mut state, _actor) = setup_authed_engine(true);
+    let (host, mut state, _actor) = setup_acknowledged_engine();
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     upsert_other_org_root(&host, &mut state);
     let child_id = hydrated_child(&host, &mut state, "Hydrated2faRecover");

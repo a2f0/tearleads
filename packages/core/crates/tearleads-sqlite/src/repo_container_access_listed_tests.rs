@@ -10,7 +10,6 @@ use tearleads_client::repos::listed_places::{
     find_signed_access, is_listed_access_known, record_signed_access_level,
 };
 use tearleads_client::repos::typed_places::save_signed_place;
-use tearleads_client::repos::watermarks::get_document_lane_revalidation;
 use tearleads_client::schema::{
     LOCAL_SCHEMA_LATEST_VERSION, ensure_all_client_tables, migrate_local_schema,
 };
@@ -41,11 +40,11 @@ fn a_sweep_takes_the_rights_of_a_folder_from_where_it_was_listed() {
     let none = StringSet::new();
 
     let levels = [("root-f", "read"), ("orphan-shared", "admin")];
-    let _ = reconcile(&mut db, &levels, &none, "rev-1", T1);
+    let _ = reconcile(&mut db, &levels, &none, T1);
     assert_levels(&mut db, "admin", "read");
 
     let levels = [("root-f", "admin"), ("orphan-shared", "read")];
-    let _ = reconcile(&mut db, &levels, &none, "rev-2", T2);
+    let _ = reconcile(&mut db, &levels, &none, T2);
     assert_levels(&mut db, "read", "admin");
 }
 
@@ -61,14 +60,9 @@ fn a_changed_folder_passes_its_rights_on_to_what_was_listed_in_it() {
         level.clone_into(&mut folder.effective_access_level);
         upsert_ctr(&mut db, folder);
         let changed = [(changed, "read")];
-        let _ = propagate_container_effective_access_change(
-            &mut db,
-            &changed,
-            &StringSet::new(),
-            "rev",
-            T1,
-        )
-        .unwrap();
+        let _ =
+            propagate_container_effective_access_change(&mut db, &changed, &StringSet::new(), T1)
+                .unwrap();
         assert_levels(&mut db, sub_g, "admin");
     }
 }
@@ -87,7 +81,7 @@ fn the_listed_place_counts_although_the_user_is_moving_the_folder() {
         ("sub-direct", "write"),
         ("orphan-shared", "admin"),
     ];
-    let _ = reconcile(&mut db, &levels, &StringSet::new(), "rev-1", T1);
+    let _ = reconcile(&mut db, &levels, &StringSet::new(), T1);
     assert_levels(&mut db, "admin", "read");
 }
 
@@ -105,7 +99,6 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
         &mut db,
         &[("sub-g", "write", SignedDirectAccess::Direct("write"))],
         &none,
-        "rev-s1",
         T1,
     )
     .unwrap();
@@ -115,19 +108,12 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
 
     // Unsigned root sweep trying to downgrade sub-g to "read" or inflate to "admin"
     // leaves verified sub-g pinned at "write".
-    let _ = reconcile(
-        &mut db,
-        &[("root-f", "read"), ("sub-g", "read")],
-        &none,
-        "rev-u1",
-        T2,
-    );
+    let _ = reconcile(&mut db, &[("root-f", "read"), ("sub-g", "read")], &none, T2);
     assert_eq!(ctr_lvl(&mut db, "sub-g"), "write");
     let _ = reconcile(
         &mut db,
         &[("root-f", "admin"), ("sub-g", "admin")],
         &none,
-        "rev-u2",
         T2,
     );
     assert_eq!(ctr_lvl(&mut db, "sub-g"), "write");
@@ -136,14 +122,8 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
     let mut root = get_container(&mut db, "root-f").unwrap().unwrap();
     "admin".clone_into(&mut root.effective_access_level);
     upsert_ctr(&mut db, root);
-    let _ = propagate_container_effective_access_change(
-        &mut db,
-        &[("root-f", "read")],
-        &none,
-        "rev-u3",
-        T2,
-    )
-    .unwrap();
+    let _ = propagate_container_effective_access_change(&mut db, &[("root-f", "read")], &none, T2)
+        .unwrap();
     assert_eq!(ctr_lvl(&mut db, "sub-g"), "write");
 
     // Verified parent upgrade on root-f ("admin") raises signed child sub-g (and keeps
@@ -153,7 +133,6 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
         &mut db,
         &[("root-f", "read", SignedDirectAccess::Direct("read"))],
         &none,
-        "rev-s2",
         T2,
     )
     .unwrap();
@@ -161,7 +140,6 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
         &mut db,
         &[("root-f", "admin", SignedDirectAccess::Direct("admin"))],
         &none,
-        "rev-s3",
         T2,
     )
     .unwrap();
@@ -171,7 +149,6 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
         &mut db,
         &[("root-f", "read", SignedDirectAccess::Direct("read"))],
         &none,
-        "rev-s4",
         T2,
     )
     .unwrap();
@@ -180,7 +157,7 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
 }
 
 #[test]
-fn signed_access_propagates_inherited_descendants_and_roster_promotion() {
+fn signed_access_propagates_inherited_descendants() {
     let mut db = open_db();
     seed_sample_hierarchy(&mut db);
     let none = StringSet::new();
@@ -197,7 +174,6 @@ fn signed_access_propagates_inherited_descendants_and_roster_promotion() {
             ("grand-h", "admin", SignedDirectAccess::Inherited),
         ],
         &none,
-        "rev-s5",
         T2,
     )
     .unwrap();
@@ -206,7 +182,6 @@ fn signed_access_propagates_inherited_descendants_and_roster_promotion() {
         &mut db,
         &[("root-f", "read", SignedDirectAccess::Direct("read"))],
         &none,
-        "rev-s6",
         T2,
     )
     .unwrap();
@@ -215,27 +190,6 @@ fn signed_access_propagates_inherited_descendants_and_roster_promotion() {
     assert_eq!(
         find_signed_access(&mut db, "grand-h").unwrap(),
         Some("read")
-    );
-
-    // Roster Profiles admin promotion triggers via confirm_container_signed_access.
-    let mut roster = base_ctr("roster-ctr", None, "read", false);
-    "00000000-0000-4000-8000-000000000001".clone_into(&mut roster.organization_id);
-    roster.system_slot = Some("sys_v1_JD38_d_o8HZoET2G7K6ga0Xop6qjTqT0h1w4fb2RK4c".to_owned());
-    upsert_ctr(&mut db, roster);
-    save_signed_place(&mut db, "roster-ctr", None, "[]").unwrap();
-    let promo = confirm_container_signed_access(
-        &mut db,
-        &[("roster-ctr", "admin", SignedDirectAccess::Direct("admin"))],
-        &none,
-        "rev-rp",
-        T2,
-    )
-    .unwrap();
-    assert_eq!(promo.roster_profile_admin_promoted_ids, vec!["roster-ctr"]);
-    assert!(
-        get_document_lane_revalidation(&mut db, "roster-ctr")
-            .unwrap()
-            .is_some()
     );
 }
 
@@ -408,7 +362,6 @@ fn unknown_direct_access_resets_stale_direct_grant_before_ancestor_change() {
         &mut db,
         &[("root-f", "read", SignedDirectAccess::Direct("read"))],
         &none,
-        "rev-1",
         T1,
     )
     .unwrap();
@@ -432,7 +385,6 @@ fn unknown_direct_access_resets_stale_direct_grant_before_ancestor_change() {
         &mut db,
         &[("root-f", "write", SignedDirectAccess::Direct("write"))],
         &none,
-        "rev-2",
         T2,
     )
     .unwrap();
@@ -456,7 +408,7 @@ fn move_then_listing_then_signed_confirmation_propagates_to_grandchild() {
     assert_eq!(find_signed_access(&mut db, "sub-g").unwrap(), None);
 
     // 2. An unsigned listing sets sub-g to "read" while leaving verified grand-h at "admin".
-    let _ = reconcile(&mut db, &[("sub-g", "read")], &none, "rev-list", T1);
+    let _ = reconcile(&mut db, &[("sub-g", "read")], &none, T1);
     assert_eq!(ctr_lvl(&mut db, "sub-g"), "read");
     assert_eq!(ctr_lvl(&mut db, "grand-h"), "admin");
     assert_eq!(
@@ -471,7 +423,6 @@ fn move_then_listing_then_signed_confirmation_propagates_to_grandchild() {
         &mut db,
         &[("sub-g", "read", SignedDirectAccess::Inherited)],
         &none,
-        "rev-signed",
         T2,
     )
     .unwrap();

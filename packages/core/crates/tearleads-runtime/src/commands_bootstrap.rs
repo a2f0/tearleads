@@ -39,7 +39,7 @@ use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 #[cfg(test)]
 use crate::remote::remote_tape::req_b64_bytes;
-use crate::sync::intents::sync_intent_reconcile::listed_group_names_roots;
+use crate::sync::intents::sync_intent_reconcile::listed_reserved_org_roots;
 
 #[cfg(test)]
 use crate::db_characteristics::collect_database_characteristics;
@@ -184,7 +184,7 @@ pub(crate) fn bootstrap_local_root_container_core<H: EngineHostCallbacks>(
             }
         } else {
             let containers = list_all_containers(tx)?;
-            let names_roots = listed_group_names_roots(tx)?;
+            let names_roots = listed_reserved_org_roots(tx)?;
             if let Some(existing) = containers.iter().find(|c| {
                 c.parent_id.is_none()
                     && !names_roots.contains(&c.id)

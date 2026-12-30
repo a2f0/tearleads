@@ -195,6 +195,9 @@ export async function createRegistrationRequestBody(
   const organizationId = options.organizationId ?? crypto.randomUUID();
   const rootContainerId = options.rootContainerId ?? crypto.randomUUID();
   const organizationMetadataContainerId = crypto.randomUUID();
+  const rosterProfileContainerId = options.includeRosterProfileDocument
+    ? crypto.randomUUID()
+    : undefined;
   const device = options.device ?? generateUserDeviceKeys();
   const userKeyEpochSecret =
     options.userKeyEpochSecret ?? createUserKeyEpochSecret();
@@ -244,6 +247,14 @@ export async function createRegistrationRequestBody(
     grants: [
       { containerId: rootContainerId, accessLevel: "admin" },
       { containerId: organizationMetadataContainerId, accessLevel: "admin" },
+      ...(rosterProfileContainerId
+        ? [
+            {
+              containerId: rosterProfileContainerId,
+              accessLevel: "admin" as const,
+            },
+          ]
+        : []),
     ],
     signingPrivateKey,
     signingPublicKey,
@@ -258,6 +269,14 @@ export async function createRegistrationRequestBody(
     userKeyEpoch: targetUserKeyEpoch,
     grants: [
       { containerId: organizationMetadataContainerId, accessLevel: "read" },
+      ...(rosterProfileContainerId
+        ? [
+            {
+              containerId: rosterProfileContainerId,
+              accessLevel: "read" as const,
+            },
+          ]
+        : []),
     ],
     signingPrivateKey,
     signingPublicKey,
@@ -270,6 +289,7 @@ export async function createRegistrationRequestBody(
     memberGroup: initialMemberGroup,
     organizationId,
     organizationMetadataContainerId,
+    ...(rosterProfileContainerId ? { rosterProfileContainerId } : {}),
     includeTrashSystemContainer: options.includeTrashSystemContainer,
     ...(options.includeRosterProfileDocument
       ? { rosterProfileDocumentId: crypto.randomUUID() }

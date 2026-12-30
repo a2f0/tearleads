@@ -46,7 +46,6 @@ fn root_membership_withdrawal_of_verified_folder_owes_metadata_read() {
         &[root_b, child_b],
         "alice",
         &StringMap::new(),
-        None,
         NOW,
     )
     .unwrap();
@@ -62,7 +61,7 @@ fn root_membership_withdrawal_of_verified_folder_owes_metadata_read() {
     }]);
     sweep.mark_complete();
     let reconciled = sweep
-        .finish_and_reconcile(&mut db, &StringSet::new(), "rev-1", NOW)
+        .finish_and_reconcile(&mut db, &StringSet::new(), NOW)
         .unwrap()
         .unwrap();
     assert!(!folder(&mut db).root_lane_member);
@@ -107,8 +106,7 @@ fn for_served_force_refreshes_groups_only_when_listed_access_is_unsettled() {
         ]
     });
     let pol = group_policy("grp-1", &[]);
-    let _ =
-        confirm_signed_projection_access(&mut db, &proj, "alice", &pol, None, None, NOW).unwrap();
+    let _ = confirm_signed_projection_access(&mut db, &proj, "alice", &pol, None, NOW).unwrap();
 
     let author = ContainerMutationAuthor {
         signer_secret_key: vec![0; 32].into(),

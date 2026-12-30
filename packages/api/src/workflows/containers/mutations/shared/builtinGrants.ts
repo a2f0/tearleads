@@ -80,19 +80,20 @@ function readBuiltinGrantMutation(
 
 /**
  * Built-in grants are derived, not stored: the Admins group at admin on the
- * organization root, and on the derived metadata slot the Admins group at
- * admin and the Members group at read. Returns the fixed level, or null when
- * the subject holds no built-in grant on the container.
+ * organization root, and on both derived independent system roots
+ * (`Organization Metadata` and `Roster Profiles`) the Admins group at admin
+ * and the Members group at read. Returns the fixed level, or null when the
+ * subject holds no built-in grant on the container.
  */
 function builtinContainerGrantAccessLevel(input: {
   readonly containerId: string;
-  readonly isMetadataRoot: boolean;
+  readonly isIndependentSystemRoot: boolean;
   readonly organization: OrganizationBuiltinGrantSubjects;
   readonly subject: ContainerMutationSubject;
 }): ContainerDirectGrant["accessLevel"] | null {
   const { organization, subject } = input;
   if (subject.subjectType !== "group") return null;
-  if (input.isMetadataRoot) {
+  if (input.isIndependentSystemRoot) {
     if (subject.subjectId === organization.adminGroupId) return "admin";
     if (subject.subjectId === organization.memberGroupId) return "read";
     return null;
@@ -134,11 +135,7 @@ export async function assertContainerBuiltinGrantPolicyPreserved(input: {
   if (isMetadataRoot) {
     assertOrganizationMetadataRoot(organization, state);
   } else if (isRosterProfileContainer) {
-    assertOrganizationRosterProfileContainer(
-      organization,
-      input.manifest,
-      input.previousManifest,
-    );
+    assertOrganizationRosterProfileContainer(organization, state);
   }
   if (!mutation || !organization) {
     return;
@@ -146,7 +143,7 @@ export async function assertContainerBuiltinGrantPolicyPreserved(input: {
 
   const builtinAccessLevel = builtinContainerGrantAccessLevel({
     containerId: state.containerId,
-    isMetadataRoot,
+    isIndependentSystemRoot: isMetadataRoot || isRosterProfileContainer,
     organization,
     subject: mutation,
   });

@@ -404,6 +404,7 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
           {inlineBlame.isOpen ? (
             <NoteInlineBlamePanel
               currentAuthorId={inlineBlame.currentAuthorId}
+              displayNames={inlineBlame.displayNames}
               onClose={inlineBlame.close}
               state={inlineBlame.state}
             />
