@@ -73,32 +73,3 @@ pub(crate) fn opt_bool(
         }),
     }
 }
-
-#[inline(never)]
-#[cfg(test)]
-pub(crate) fn opt_limit(
-    params: &Value,
-    field: &str,
-    default: usize,
-    max: usize,
-) -> Result<usize, (&'static str, String)> {
-    match params.get(field) {
-        None | Some(Value::Null) => Ok(default),
-        Some(raw) => {
-            let n = raw.as_u64().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    format!("optional field '{field}' must be a positive integer"),
-                )
-            })?;
-            let val = usize::try_from(n).unwrap_or(max);
-            if val == 0 {
-                return Err((
-                    "invalid_params",
-                    format!("optional field '{field}' must be at least 1"),
-                ));
-            }
-            Ok(val.min(max))
-        }
-    }
-}

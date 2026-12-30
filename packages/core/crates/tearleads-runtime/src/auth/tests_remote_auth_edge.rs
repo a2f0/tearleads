@@ -171,15 +171,15 @@ fn remote_auth_login_with_two_factor_and_install_session_false() {
     assert!(wf["data"].get("wsTicket").is_none());
     assert!(wf["data"].get("twoFactorDeviceToken").is_none());
 
-    let claimed = call_ok(
+    let claimed_data = crate::test_host::take_remote_data_proto(
         &host,
         &mut state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": wf["requestId"].as_u64().unwrap(), "claimToken": CLAIM_TOKEN }),
+        wf["requestId"].as_u64().unwrap(),
+        CLAIM_TOKEN,
     );
-    assert_eq!(claimed["data"]["token"], "tok-2fa-secret");
-    assert_eq!(claimed["data"]["wsTicket"], "ws-2fa-secret");
-    assert_eq!(claimed["data"]["twoFactorDeviceToken"], "tf-dev-secret-1");
+    assert_eq!(claimed_data["token"], "tok-2fa-secret");
+    assert_eq!(claimed_data["wsTicket"], "ws-2fa-secret");
+    assert_eq!(claimed_data["twoFactorDeviceToken"], "tf-dev-secret-1");
 }
 
 #[test]
@@ -232,26 +232,26 @@ fn remote_auth_recover_with_seed_phrase_succeeds_redacts_secrets_and_enrolls_dev
     assert!(wf["data"].get("wsTicket").is_none());
     assert_eq!(done["authenticated"], true);
 
-    let claimed = call_ok(
+    let claimed_data = crate::test_host::take_remote_data_proto(
         &host,
         &mut state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": wf["requestId"].as_u64().unwrap(), "claimToken": CLAIM_TOKEN }),
+        wf["requestId"].as_u64().unwrap(),
+        CLAIM_TOKEN,
     );
     assert!(
-        claimed["data"]["token"]
+        claimed_data["token"]
             .as_str()
             .unwrap()
             .starts_with("secret-tok-")
     );
     assert!(
-        claimed["data"]["wsTicket"]
+        claimed_data["wsTicket"]
             .as_str()
             .unwrap()
             .starts_with("secret-ws-")
     );
     // The served root waits for its verification.
-    assert!(claimed["data"]["rootContainerId"].is_null());
+    assert!(claimed_data["rootContainerId"].is_null());
 
     let mut storage = HostStoragePort::new(&host);
     let row = get_user_device_enrollment(&mut storage, "https://api.tearleads.test", TEST_USER_ID)

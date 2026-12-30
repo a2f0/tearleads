@@ -405,12 +405,14 @@ pub(crate) fn token_of_another_device(server: &mut MockAuthServer) -> Value {
     let request = first_http(&begun).0;
     let Sync { host, state } = &mut other;
     let begun = answer_request(host, state, server, &begun, request);
-    let workflow_id = begun["lastWorkflowResult"]["requestId"].clone();
-    let claimed = other.call(
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": workflow_id, "claimToken": CLAIM_TOKEN }),
-    );
-    claimed["data"]["pairingToken"].clone()
+    let workflow_id = begun["lastWorkflowResult"]["requestId"].as_u64().unwrap();
+    crate::test_host::take_remote_data_proto(
+        &other.host,
+        &mut other.state,
+        workflow_id,
+        CLAIM_TOKEN,
+    )["pairingToken"]
+        .clone()
 }
 
 #[test]

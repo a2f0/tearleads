@@ -270,14 +270,3 @@ pub(crate) fn cmd_sync_request_document<H: EngineHostCallbacks>(
     }
     Ok(runtime.status_json(&[]))
 }
-
-pub(crate) fn cmd_sync_request_attachment(
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?.to_owned();
-    let document_id = req_str(params, "documentId")?.to_owned();
-    let runtime = require_sync(state)?;
-    runtime.retry_attachment_sync(local_id, document_id);
-    Ok(runtime.status_json(&[]))
-}

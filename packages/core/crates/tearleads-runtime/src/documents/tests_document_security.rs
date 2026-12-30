@@ -92,9 +92,10 @@ impl Device {
     }
 
     fn text(&mut self) -> String {
-        let note = json!({ "appKind": "documents", "localId": NOTE });
-        let read = self.call("readDocument", &note);
-        read["text"].as_str().unwrap().to_owned()
+        crate::test_host::read_document_proto(&self.host, &mut self.state, NOTE)
+            .unwrap()
+            .text
+            .clone()
     }
 
     /// The peer that this device writes the note with.

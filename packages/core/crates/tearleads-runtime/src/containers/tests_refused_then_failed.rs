@@ -23,7 +23,7 @@ fn a_refused_move_that_now_fails_takes_turns_with_the_others() {
     let _ = device.answers.insert(refused.clone(), 409);
     device.move_folder(STUCK, ARCHIVE);
     let _ = device.sync();
-    let shown = [json!(STUCK), json!("pending"), json!("server_rejected")];
+    let shown = move_entry(STUCK, Some("server_rejected"));
     assert_eq!(device.moves(), std::slice::from_ref(&shown));
 
     for change in [&refused, &other] {
@@ -59,33 +59,25 @@ fn a_move_that_waited_for_a_payment_lands_and_clears_billing_pause_once_paid() {
     device.move_folder(CTR_ID, ARCHIVE);
     assert_eq!(device.sync(), [move_path.as_str()]);
     assert_eq!(device.sent_texts, 0);
-    let pending = device.call("listPendingWrites", &json!({}));
-    assert_eq!(
-        pending["localIntents"][0]["failureCode"], "billing_paused",
-        "{pending}"
-    );
-    let held = pending["queuedUpdates"]
-        .as_array()
-        .unwrap()
+    let pending = list_pending_writes_proto(&device.host, &mut device.state, None);
+    let moved = pending
+        .items
         .iter()
-        .find(|row| row["localId"] == NOTE)
-        .unwrap();
-    assert_eq!(held["syncFailureCode"], "billing_paused", "{pending}");
+        .find(|item| item.remote_id.as_deref() == Some(CTR_ID))
+        .expect("billing-paused container move");
+    assert_eq!(
+        moved.primary_refusal_code.as_deref(),
+        Some("billing_paused"),
+        "{pending:?}"
+    );
+    assert_eq!(
+        device.note_update_refusal().as_deref(),
+        Some("billing_paused")
+    );
 
     let _ = device.answers.insert(move_path.clone(), 200);
     device.host.advance_ms(2_000);
     assert_eq!(device.sync(), [move_path.as_str()]);
     assert!(device.moves().is_empty(), "{:?}", device.moves());
-    let pending_after = device.call("listPendingWrites", &json!({}));
-    let held_after = pending_after["queuedUpdates"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["localId"] == NOTE)
-        .unwrap();
-    assert_eq!(
-        held_after["syncFailureCode"],
-        Value::Null,
-        "{pending_after}"
-    );
+    assert_eq!(device.note_update_refusal(), None);
 }

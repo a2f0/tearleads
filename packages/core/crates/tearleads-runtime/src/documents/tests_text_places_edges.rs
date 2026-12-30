@@ -218,9 +218,14 @@ fn folder_with_unlisted_parent_holds_when_signed_under_different_shared_root() {
     type_in_plans(&host, &mut state);
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/sync"), 0);
-    let pending = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
+    let pending = crate::test_host::list_pending_writes_proto(&host, &mut state, None);
     assert_eq!(
-        pending["heldPlaces"][0]["heldPath"],
+        pending
+            .items
+            .iter()
+            .find_map(|item| item.held_place.as_ref())
+            .expect("held place")
+            .held_path,
         format!("{PLANS_ID}/{SHARED_ID}//")
     );
 }
@@ -248,11 +253,15 @@ fn listing_update_wakes_held_text_edit_and_preserves_hold_or_sends_when_back() {
     );
     server.serve_from(&host, &mut state, &after);
     assert_eq!(server.sent_to("/sync"), 0);
-    let pending = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
+    let pending = crate::test_host::list_pending_writes_proto(&host, &mut state, None);
     assert_eq!(
-        pending["heldPlaces"].as_array().unwrap().len(),
+        pending
+            .items
+            .iter()
+            .filter(|item| item.held_place.is_some())
+            .count(),
         1,
-        "{pending}"
+        "{pending:?}"
     );
 }
 
@@ -272,13 +281,16 @@ fn placement_intent_without_local_id_gets_normalized_by_list_pending_writes() {
             bindings: Vec::new(),
         })
         .unwrap();
-    let pending = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
-    assert_eq!(pending["localIntents"][0]["localId"], LOCAL_ID, "{pending}");
+    let pending = crate::test_host::list_pending_writes_proto(&host, &mut state, None);
+    assert_eq!(pending.items.len(), 1, "{pending:?}");
+    let item = &pending.items[0];
+    assert_eq!(item.local_id, LOCAL_ID, "{pending:?}");
     assert_eq!(
-        pending["localIntents"][0]["failureCode"], "folder_place_changed",
-        "{pending}"
+        item.primary_refusal_code.as_deref(),
+        Some("folder_place_changed"),
+        "{pending:?}"
     );
-    assert_eq!(pending["heldPlaces"][0]["localId"], LOCAL_ID, "{pending}");
+    assert!(item.held_place.is_some(), "{pending:?}");
 }
 
 #[test]
@@ -330,9 +342,18 @@ fn cancelled_synced_folder_move_settled_under_shared_still_holds_queued_text() {
         0,
         "text must not leak after settling cancelled move to SHARED"
     );
-    let pending = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
+    let pending = crate::test_host::list_pending_writes_proto(&host, &mut state, None);
     let held_path = format!("{PLANS_ID}/{SHARED_ID}//");
-    assert_eq!(pending["heldPlaces"][0]["heldPath"], held_path, "{pending}");
+    assert_eq!(
+        pending
+            .items
+            .iter()
+            .find_map(|item| item.held_place.as_ref())
+            .expect("held place")
+            .held_path,
+        held_path,
+        "{pending:?}"
+    );
 
     // Explicit confirmation lets the held edit leave.
     assert!(confirm::confirm_place(
@@ -359,14 +380,22 @@ fn assert_held_child_intent_and_confirm(
         return;
     }
     assert_eq!(server.sent_to(endpoint), 0, "{endpoint} must not leak");
-    let pending = call_ok(host, state, "listPendingWrites", &json!({}));
+    let pending = crate::test_host::list_pending_writes_proto(host, state, None);
     let held_path = format!("{SUB_ID}/{PLANS_ID}/{SHARED_ID}//");
-    assert_eq!(pending["heldPlaces"][0]["appKind"], "container-metadata");
-    assert_eq!(pending["heldPlaces"][0]["localId"], SUB_ID);
-    assert_eq!(pending["heldPlaces"][0]["heldPath"], held_path);
+    let held = pending
+        .items
+        .iter()
+        .find(|item| item.held_place.is_some())
+        .expect("held container intent");
     assert_eq!(
-        pending["localIntents"][0]["failureCode"],
-        "folder_place_changed"
+        held.object_kind(),
+        tearleads_proto::engine::v1::PendingWriteObjectKind::Container
+    );
+    assert_eq!(held.local_id, SUB_ID);
+    assert_eq!(held.held_place.as_ref().unwrap().held_path, held_path);
+    assert_eq!(
+        held.primary_refusal_code.as_deref(),
+        Some("folder_place_changed")
     );
     assert!(confirm::confirm_place(
         host,

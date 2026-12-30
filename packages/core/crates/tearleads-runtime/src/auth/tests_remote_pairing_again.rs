@@ -127,13 +127,13 @@ fn a_pairing_that_is_finished_twice_keeps_its_device() {
     let workflow_id = exported["lastWorkflowResult"]["requestId"]
         .as_u64()
         .unwrap();
-    let params = json!({ "workflowId": workflow_id, "claimToken": CLAIM_TOKEN });
-    let claimed = call_ok(host, state, "takeRemoteWorkflowResult", &params);
+    let claimed_data =
+        crate::test_host::take_remote_data_proto(host, state, workflow_id, CLAIM_TOKEN);
     let params = json!({
         "operation": "finishDevicePairing",
         "pairingId": pairing_id,
         "claimToken": CLAIM_TOKEN,
-        "pairingSessionHandoff": claimed["data"]["pairingSessionHandoff"],
+        "pairingSessionHandoff": claimed_data["pairingSessionHandoff"],
     });
     let mut devices = Vec::new();
     for _ in 0..2 {

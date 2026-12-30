@@ -19,9 +19,6 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::queries::commands_queries::{sql_str, sql_u64};
 use crate::sync::intents::sync_failed_tries::FailedTry;
 
-#[cfg(test)]
-#[path = "commands_pending_writes_json.rs"]
-pub(crate) mod json;
 #[path = "commands_pending_writes_view.rs"]
 pub(crate) mod view;
 

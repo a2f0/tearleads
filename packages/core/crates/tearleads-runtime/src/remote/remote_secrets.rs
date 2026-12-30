@@ -393,7 +393,7 @@ pub(crate) fn encode_step_limit_result(
     )
 }
 
-/// Core one-shot sensitive workflow claim shared by Protobuf and JSON handlers.
+/// Core one-shot sensitive workflow claim handler.
 pub(crate) fn take_remote_workflow_result_core(
     state: &mut WasmEngineState,
     workflow_id: u64,
@@ -412,50 +412,4 @@ pub(crate) fn take_remote_workflow_result_core(
     Ok(sync
         .sensitive_workflow_results
         .take(workflow_id, &claim_digest))
-}
-
-/// One-shot command: `takeRemoteWorkflowResult`.
-///
-/// Requires both `workflowId` and the initiator's high-entropy `claimToken`
-/// nonce (verified via constant-time SHA-256 comparison). Pops and zeroizes
-/// the unredacted sensitive payload directly into the RPC response without
-/// broadcasting it on `syncStatus`.
-#[cfg(test)]
-pub(crate) fn cmd_take_remote_workflow_result(
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let workflow_id = params
-        .get("workflowId")
-        .and_then(Value::as_u64)
-        .filter(|&id| id > 0)
-        .ok_or_else(|| {
-            (
-                "invalid_params",
-                "'workflowId' must be a positive integer".to_owned(),
-            )
-        })?;
-    let claim_token = params
-        .get("claimToken")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            (
-                "invalid_params",
-                format!(
-                    "missing 'claimToken' string ({MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} characters)"
-                ),
-            )
-        })?;
-    let Some(stored) = take_remote_workflow_result_core(state, workflow_id, claim_token)? else {
-        return Ok(serde_json::json!({ "found": false, "workflowId": workflow_id }));
-    };
-    let data: Value = serde_json::from_slice(&stored.payload_json)
-        .map_err(|e| ("decode_error", format!("corrupted workflow payload: {e}")))?;
-    Ok(serde_json::json!({
-        "found": true,
-        "workflowId": stored.workflow_id,
-        "kind": stored.kind,
-        "operation": stored.operation,
-        "data": data,
-    }))
 }
