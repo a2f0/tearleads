@@ -66,7 +66,7 @@ enforce this for the two lowest tiers, with type-only imports allowed:
   `test/helpers/workflows/` load only those and the data tier.
 
 A helper that needs a higher tier moves to that tier's folder; a test that
-needs a workflow belongs beside that workflow, with no baseline exemptions.
+needs a workflow belongs beside that workflow.
 
 ## Enforcing a boundary
 

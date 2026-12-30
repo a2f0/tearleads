@@ -50,7 +50,7 @@ function testTierRule(input: {
       pathNot: input.allowed,
       dependencyTypesNot: ["type-only"],
     },
-  } satisfies ForbiddenRule & { readonly from: { readonly path: string } };
+  } satisfies ForbiddenRule;
 }
 
 const dataTierModules = [clientSdkLayer.data, sdkHelperTier.data];
@@ -64,7 +64,7 @@ const workflowTierModules = [
 // helpers, so a change above that tier never reruns it. Each rule binds a
 // tier's modules, tests, and test support, and the helpers of that tier, by
 // induction over runtime imports; type-only imports stay allowed.
-export const clientSdkTestTierRules = [
+const clientSdkTestTierRules = [
   testTierRule({
     name: "client-sdk-data-tests-load-only-the-data-tier",
     comment:
