@@ -24,6 +24,7 @@ use crate::sync::deletions::purge_claim::PurgeClaim;
 use crate::sync::deletions::purge_path::current_folder_for;
 use crate::sync::deletions::purge_signers::VouchForSignersStep;
 use crate::sync::deletions::purge_standing::{contradiction, refused_as_contradiction};
+use crate::sync::deletions::purge_types::{DocumentId, PurgeClaimCommitContext};
 use crate::sync::mutations::wire_types::{is_already_deleted_container_error, is_forbidden_error};
 use crate::sync::runner::executor_peer_warmup::{
     PeerChainWarmupStep, warm_pinned_root_signers_from_storage,
@@ -351,16 +352,15 @@ impl RecoverDocumentPurgeStep {
                 Ok(staged.is_some())
             };
             let signers = deps.exec.signers_for_org(Some(&claim.organization_id));
-            let _ = claim.commit(
-                deps.storage,
-                &signers,
-                deps.exec.group_policies(),
-                &self.document_id,
-                &self.app_kind,
-                deps.env.now_iso,
-                DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty,
-                Some(&mut flush),
-            )?;
+            let commit_ctx = PurgeClaimCommitContext {
+                signers: &signers,
+                groups: deps.exec.group_policies(),
+                document_id: DocumentId::new(&self.document_id),
+                app_kind: &self.app_kind,
+                now_iso: deps.env.now_iso,
+                local_mode: DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty,
+            };
+            let _ = claim.commit(deps.storage, &commit_ctx, Some(&mut flush))?;
         }
         if let (Some(sessions), Some(pending)) = (editing_sessions, staged) {
             sessions.commit_staged_purge_persist(deps.storage, pending);
