@@ -1,9 +1,9 @@
 //! Pure dual-pin CAS, equivocation, rollback, and verified-quorum refresh
 //! transition state machine for `transparency_log_pins` (`#3771`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::canonical::{compare_canonical_strings, sort_stable_by};
 use tearleads_core::transparency::{
     MAX_TRANSPARENCY_SAFE_INT, MAX_WITNESS_COSIGNATURES, SignedTransparencyCheckpoint,
     UnwitnessedCheckpointQueue, VerifiedWitnessQuorum,
@@ -150,18 +150,22 @@ fn nth_freshest_witness_timestamp(
     if required_witnesses == 0 {
         return None;
     }
-    let mut best_by_witness: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut best_by_witness: Vec<(&str, u64)> = Vec::new();
     for cosig in &checkpoint.witness_cosignatures {
-        best_by_witness
-            .entry(cosig.witness_id.as_str())
-            .and_modify(|ts| *ts = (*ts).max(cosig.timestamp_unix_seconds))
-            .or_insert(cosig.timestamp_unix_seconds);
+        if let Some((_, ts)) = best_by_witness
+            .iter_mut()
+            .find(|(id, _)| *id == cosig.witness_id.as_str())
+        {
+            *ts = (*ts).max(cosig.timestamp_unix_seconds);
+        } else {
+            best_by_witness.push((cosig.witness_id.as_str(), cosig.timestamp_unix_seconds));
+        }
     }
     if best_by_witness.len() < required_witnesses {
         return None;
     }
-    let mut timestamps: Vec<u64> = best_by_witness.into_values().collect();
-    timestamps.sort_unstable_by(|left, right| right.cmp(left));
+    let mut timestamps: Vec<u64> = best_by_witness.into_iter().map(|(_, ts)| ts).collect();
+    sort_stable_by(&mut timestamps, |left, right| right.cmp(left));
     timestamps.get(required_witnesses - 1).copied()
 }
 
@@ -204,7 +208,7 @@ fn sanitize_and_validate_witnessed(
         }
         timestamps.push(verified.timestamp_unix_seconds);
     }
-    timestamps.sort_unstable_by(|left, right| right.cmp(left));
+    sort_stable_by(&mut timestamps, |left, right| right.cmp(left));
     if timestamps.get(quorum.required_witnesses - 1).copied()
         != Some(quorum.quorum_timestamp_unix_seconds)
     {

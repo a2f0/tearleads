@@ -20,7 +20,7 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::org::personal_org_rotation_retry::PersonalOrgRotationEvent;
 use crate::org::tests_remote_unanswered_rotation::{Install, Request, pending};
 use crate::session_state::WasmEngineState;
-use crate::sync::tests_wave8b_runtime::acknowledge_ws;
+use crate::sync::tests_live_sync_fixtures::acknowledge_ws;
 
 pub(super) const ORIGIN: &str = "https://api.tearleads.test";
 pub(super) const PERSONAL_ORG: &str = "org-personal";

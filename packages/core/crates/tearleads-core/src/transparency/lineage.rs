@@ -6,7 +6,9 @@
 //! with per-slot `bindingId` uniqueness, terminal `purge_proof` enforcement,
 //! and `container.delete` paired-metadata-document verification.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use crate::canonical::{StringMap, StringSet};
 
 use super::leaf::{
     PurgeProofLeaf, TransparencyLeaf, TransparencyLeafKind, TransparencyManifestObjectKind,
@@ -114,27 +116,31 @@ impl ObjectLineageTip {
     }
 }
 
+fn doc_scope_key(organization_id: &str, document_id: &str) -> String {
+    format!("{}:{organization_id}:{document_id}", organization_id.len())
+}
+
 /// Sans-I/O lineage validator over a sequence of leaves in one transparency log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransparencyLineageTracker {
     genesis_tree_size: u64,
     next_leaf_index: u64,
-    tips: BTreeMap<String, ObjectLineageTip>,
-    purged_documents: BTreeSet<(String, String)>,
-    genesis_live_documents: BTreeSet<(String, String)>,
+    tips: StringMap<ObjectLineageTip>,
+    purged_documents: StringSet,
+    genesis_live_documents: StringSet,
 }
 
 impl TransparencyLineageTracker {
     /// Starts tracking a log whose genesis snapshot occupies
     /// `[0, genesis_tree_size)` (`0` for a greenfield log).
     #[must_use]
-    pub const fn new(genesis_tree_size: u64) -> Self {
+    pub fn new(genesis_tree_size: u64) -> Self {
         Self {
             genesis_tree_size,
             next_leaf_index: 0,
-            tips: BTreeMap::new(),
-            purged_documents: BTreeSet::new(),
-            genesis_live_documents: BTreeSet::new(),
+            tips: StringMap::new(),
+            purged_documents: StringSet::new(),
+            genesis_live_documents: StringSet::new(),
         }
     }
 
@@ -155,7 +161,7 @@ impl TransparencyLineageTracker {
     #[must_use]
     pub fn is_document_purged(&self, organization_id: &str, document_id: &str) -> bool {
         self.purged_documents
-            .contains(&(organization_id.to_owned(), document_id.to_owned()))
+            .contains(&doc_scope_key(organization_id, document_id))
     }
 
     /// Validates and records `leaf` at `leaf_index`.
@@ -203,11 +209,13 @@ impl TransparencyLineageTracker {
         if let TransparencyLeaf::PurgeProof(purge) = leaf
             && purge.object_kind == TransparencyManifestObjectKind::Document
         {
-            self.purged_documents
-                .insert((purge.organization_id.clone(), purge.object_id.clone()));
+            let _ = self
+                .purged_documents
+                .insert(doc_scope_key(&purge.organization_id, &purge.object_id));
         } else if in_genesis && let Some((org_id, doc_id)) = doc_scope {
-            self.genesis_live_documents
-                .insert((org_id.to_owned(), doc_id.to_owned()));
+            let _ = self
+                .genesis_live_documents
+                .insert(doc_scope_key(org_id, doc_id));
         }
         self.next_leaf_index = leaf_index.checked_add(1).ok_or_else(|| {
             crate::keying::KeyingRefusal::verification(
@@ -229,7 +237,7 @@ impl TransparencyLineageTracker {
             && purge.object_kind == TransparencyManifestObjectKind::Document
             && self
                 .genesis_live_documents
-                .contains(&(purge.organization_id.clone(), purge.object_id.clone()))
+                .contains(&doc_scope_key(&purge.organization_id, &purge.object_id))
         {
             return refuse(
                 KeyingVerificationCode::Equivocation,

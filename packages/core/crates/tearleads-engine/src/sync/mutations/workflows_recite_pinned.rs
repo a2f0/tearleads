@@ -164,7 +164,7 @@ pub(in crate::sync) fn collect_unsynced_structural_ids<S: StoragePort + ?Sized>(
         })
         .map(|i| i.subject_id)
         .collect();
-    ids.sort();
+    tearleads_core::canonical::sort_stable(&mut ids);
     ids.dedup();
     Ok(ids)
 }

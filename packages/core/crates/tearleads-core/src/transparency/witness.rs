@@ -1,7 +1,7 @@
 //! Witness cosignature verification, quorum intersection enforcement
 //! (`2M - N > f`), and per-cosignature timestamp validation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use crate::canonical::sort_stable_by;
 
 use super::c2sp::{
     C2spCheckpointNote, ED25519_PUBLIC_KEY_BYTES, ED25519_SECRET_KEY_BYTES,
@@ -28,23 +28,28 @@ pub const MAX_WITNESS_COSIGNATURES: usize = 64;
 /// under two witness IDs to double-count a relabeled cosignature.
 pub(super) fn validate_unique_pinned_witnesses(
     witnesses: &[PinnedWitnessKey],
-) -> KeyingResult<BTreeMap<&str, &PinnedWitnessKey>> {
-    let mut by_id = BTreeMap::new();
-    let mut seen_keys: BTreeSet<(WitnessCosignatureAlgorithm, &[u8])> = BTreeSet::new();
+) -> KeyingResult<Vec<(&str, &PinnedWitnessKey)>> {
+    let mut by_id: Vec<(&str, &PinnedWitnessKey)> = Vec::with_capacity(witnesses.len());
     for witness in witnesses {
         witness.validate()?;
-        if by_id.insert(witness.witness_id.as_str(), witness).is_some() {
+        if by_id
+            .iter()
+            .any(|(id, _)| *id == witness.witness_id.as_str())
+        {
             return refuse(
                 KeyingVerificationCode::DuplicateEntry,
                 "pinned witness list contains duplicate witnessId",
             );
         }
-        if !seen_keys.insert((witness.algorithm, witness.public_key.as_slice())) {
+        if by_id.iter().any(|(_, existing)| {
+            existing.algorithm == witness.algorithm && existing.public_key == witness.public_key
+        }) {
             return refuse(
                 KeyingVerificationCode::DuplicateEntry,
                 "pinned witness list reuses a public key across multiple witnessIds",
             );
         }
+        by_id.push((witness.witness_id.as_str(), witness));
     }
     Ok(by_id)
 }
@@ -270,9 +275,12 @@ pub fn verify_witness_quorum(
     let pinned_by_id = validate_unique_pinned_witnesses(pinned_witnesses)?;
 
     let max_future_ts = now_unix_seconds.saturating_add(MAX_CLOCK_SKEW_SECONDS);
-    let mut accepted: BTreeMap<&str, VerifiedWitnessCosignature> = BTreeMap::new();
+    let mut accepted: Vec<VerifiedWitnessCosignature> = Vec::new();
     for cosig in cosignatures {
-        let Some(&pinned) = pinned_by_id.get(cosig.witness_id.as_str()) else {
+        let Some(&(_, pinned)) = pinned_by_id
+            .iter()
+            .find(|(id, _)| *id == cosig.witness_id.as_str())
+        else {
             continue;
         };
         if cosig.timestamp_unix_seconds > max_future_ts {
@@ -281,22 +289,22 @@ pub fn verify_witness_quorum(
         if !pinned.verify_cosignature(note_body, cosig) {
             continue;
         }
-        match accepted.get_mut(cosig.witness_id.as_str()) {
+        match accepted
+            .iter_mut()
+            .find(|entry| entry.witness_id == cosig.witness_id)
+        {
             Some(existing) if cosig.timestamp_unix_seconds > existing.timestamp_unix_seconds => {
                 existing.timestamp_unix_seconds = cosig.timestamp_unix_seconds;
                 existing.signature.clone_from(&cosig.signature);
             }
             Some(_) => {}
             None => {
-                accepted.insert(
-                    pinned.witness_id.as_str(),
-                    VerifiedWitnessCosignature {
-                        witness_id: pinned.witness_id.clone(),
-                        algorithm: pinned.algorithm,
-                        timestamp_unix_seconds: cosig.timestamp_unix_seconds,
-                        signature: cosig.signature.clone(),
-                    },
-                );
+                accepted.push(VerifiedWitnessCosignature {
+                    witness_id: pinned.witness_id.clone(),
+                    algorithm: pinned.algorithm,
+                    timestamp_unix_seconds: cosig.timestamp_unix_seconds,
+                    signature: cosig.signature.clone(),
+                });
             }
         }
     }
@@ -308,11 +316,14 @@ pub fn verify_witness_quorum(
         );
     }
 
+    sort_stable_by(&mut accepted, |left, right| {
+        left.witness_id.cmp(&right.witness_id)
+    });
     let mut timestamps: Vec<u64> = accepted
-        .values()
+        .iter()
         .map(|entry| entry.timestamp_unix_seconds)
         .collect();
-    timestamps.sort_unstable_by(|left, right| right.cmp(left));
+    sort_stable_by(&mut timestamps, |left, right| right.cmp(left));
     let quorum_timestamp_unix_seconds = *timestamps.get(required_witnesses - 1).unwrap_or(&0);
     let quorum_cosignature_age_seconds =
         now_unix_seconds.saturating_sub(quorum_timestamp_unix_seconds);
@@ -320,7 +331,7 @@ pub fn verify_witness_quorum(
     Ok(VerifiedWitnessQuorum {
         note,
         required_witnesses,
-        verified_witnesses: accepted.into_values().collect(),
+        verified_witnesses: accepted,
         quorum_timestamp_unix_seconds,
         quorum_cosignature_age_seconds,
     })

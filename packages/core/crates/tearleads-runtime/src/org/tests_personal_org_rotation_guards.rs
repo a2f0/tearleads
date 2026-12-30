@@ -21,7 +21,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::org::tests_remote_unanswered_rotation::{Install, pending};
 use crate::remote::remote_tape::RemoteWorkflowOpState;
 use crate::sync::sync_effects::PendingHttpOp;
-use crate::sync::tests_wave8b_runtime::{acknowledge_ws, send_known_containers_ack};
+use crate::sync::tests_live_sync_fixtures::{acknowledge_ws, send_known_containers_ack};
 
 /// A keying refusal during inline personal-org rotation must be recorded under
 /// `principal.group.rotate` (matching standalone `flushPersonalOrgRotation` and

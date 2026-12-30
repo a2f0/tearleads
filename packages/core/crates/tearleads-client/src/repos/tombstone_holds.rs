@@ -9,7 +9,8 @@
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::intents::PLACEMENT_RECONCILED_HOLD_KIND;
-use super::{RepoError, exec_sql, req_bool, req_i64, req_text};
+use super::row_reader::RowReader;
+use super::{RepoError, exec_sql, req_text};
 
 /// Base retry delay (`15 min`) for held container-document tombstones.
 pub const HELD_TOMBSTONE_RETRY_INTERVAL_MS: i64 = 15 * 60 * 1000;
@@ -61,14 +62,16 @@ impl ContainerDocumentTombstoneHold {
 }
 
 fn parse_hold_row(row: &SqlRow) -> Result<ContainerDocumentTombstoneHold, RepoError> {
-    Ok(ContainerDocumentTombstoneHold {
-        document_id: req_text(row, TABLE, "document_id")?,
-        container_id: req_text(row, TABLE, "container_id")?,
-        tombstoned_at: req_text(row, TABLE, "tombstoned_at")?,
-        attempts: req_i64(row, TABLE, "attempts")?,
-        hidden: req_bool(row, TABLE, "hidden")?,
-        updated_at: req_text(row, TABLE, "updated_at")?,
-    })
+    let mut r = RowReader::new(row, TABLE);
+    let hold = ContainerDocumentTombstoneHold {
+        document_id: r.req_text("document_id"),
+        container_id: r.req_text("container_id"),
+        tombstoned_at: r.req_text("tombstoned_at"),
+        attempts: r.req_i64("attempts"),
+        hidden: r.req_bool("hidden"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(hold)
 }
 
 /// The link rows that are not hidden, as a table expression with the columns

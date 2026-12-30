@@ -333,3 +333,35 @@ fn monotonic_merge_retains_refreshed_witness_cosignatures_at_equal_checkpoint() 
     let kept = merge_equal_witnessed_checkpoint(&wit_old, &wit_fork);
     assert_eq!(kept, wit_old);
 }
+
+#[test]
+fn merge_equal_witnessed_checkpoint_sorts_witnesses_canonically() {
+    let w_a = "w-a.tearleads.com/v1";
+    let w_m = "w-m.tearleads.com/v1";
+    let w_z = "w-z.tearleads.com/v1";
+    let existing = make_multi_witness_checkpoint(
+        LOG_ID,
+        10,
+        0x10,
+        Some(0xa0),
+        UPDATED_AT,
+        &[(w_z, [0x41; 32], 1_000), (w_a, [0x42; 32], 1_100)],
+    );
+    let incoming = make_multi_witness_checkpoint(
+        LOG_ID,
+        10,
+        0x10,
+        Some(0xa0),
+        UPDATED_AT,
+        &[(w_m, [0x43; 32], 1_500), (w_z, [0x41; 32], 2_000)],
+    );
+
+    let merged = merge_equal_witnessed_checkpoint(&existing, &incoming);
+    let ids: Vec<&str> = merged
+        .witness_cosignatures
+        .iter()
+        .map(|cosig| cosig.witness_id.as_str())
+        .collect();
+    assert_eq!(ids, vec![w_a, w_m, w_z]);
+    assert_eq!(merged.witness_cosignatures[2].timestamp_unix_seconds, 2_000);
+}

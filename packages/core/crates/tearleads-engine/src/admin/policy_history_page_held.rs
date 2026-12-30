@@ -168,6 +168,10 @@ pub(super) fn bind_cached_directory_row(
     bind_organization_directory_payload(&ev, entry).ok()
 }
 
+fn directory_cache_key(version: u64, state_hash: &str) -> String {
+    format!("{version}:{state_hash}")
+}
+
 /// Loads and cryptographically binds the longest contiguous cached directory
 /// prefix starting at `window.directory_version_range().0`.
 ///
@@ -197,10 +201,10 @@ pub(super) fn load_cached_directory_prefix<S: StoragePort + ?Sized>(
         Err(RepoError::CorruptRow(_)) => return Ok(empty),
         Err(err) => return Err(err.into()),
     };
-    let mut by_key: BTreeMap<(u64, String), OrganizationPolicyDirectoryRow> = BTreeMap::new();
+    let mut by_key: StringMap<OrganizationPolicyDirectoryRow> = StringMap::new();
     for row in rows {
         if let Ok(ver) = u64::try_from(row.version) {
-            let _ = by_key.insert((ver, row.state_hash.clone()), row);
+            let _ = by_key.insert(directory_cache_key(ver, &row.state_hash), row);
         }
     }
     let mut bound = Vec::new();
@@ -219,7 +223,10 @@ pub(super) fn load_cached_directory_prefix<S: StoragePort + ?Sized>(
             stopped = true;
             continue;
         };
-        let Some(row) = by_key.get(&(reference.version, reference.state_hash.clone())) else {
+        let Some(row) = by_key.get(&directory_cache_key(
+            reference.version,
+            &reference.state_hash,
+        )) else {
             stopped = true;
             continue;
         };
@@ -329,7 +336,7 @@ pub(super) fn longest_held_cached_directory_prefix<S: StoragePort + ?Sized>(
     let offset = prefix_owned.len().saturating_sub(diffs.len());
     // Cache each group's held bundle across all version diffs in this window so
     // a group edited across many versions is read from SQLite at most once.
-    let mut held_cache: BTreeMap<String, Option<VerifiedPrincipalHistorySummary>> = BTreeMap::new();
+    let mut held_cache: StringMap<Option<VerifiedPrincipalHistorySummary>> = StringMap::new();
     let mut kept = offset;
     for (idx, diff) in diffs.iter().enumerate() {
         let mut all_held = true;

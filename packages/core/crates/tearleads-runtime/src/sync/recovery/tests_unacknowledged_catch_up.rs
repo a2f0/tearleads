@@ -8,7 +8,6 @@ use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::watermarks::{
     DocumentLaneRevalidation, request_document_lane_revalidations,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_proto::engine::v1::host_effect::Effect;
 use tearleads_proto::engine::v1::send_web_socket_effect::Frame as WsFrame;
@@ -27,8 +26,9 @@ use crate::documents::tests_moved_note_place::nothing_listed;
 use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::sync::recovery::sync_root_refresh::RootListingRefreshState;
-use crate::test_host::call_state_ok_result as call_ok;
-use crate::test_host::{NativeCallbackHost, call_proto};
+use crate::test_host::{
+    NativeCallbackHost, call_proto, set_org_sync_pause_proto, sync_install_basic_author_proto,
+};
 
 const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
 
@@ -93,21 +93,14 @@ impl CatchUpHarness {
         )
         .unwrap();
         let (pk, sk) = ml_dsa87_keygen(&[0x42; 32]).unwrap();
-        let _ = call_ok(
+        sync_install_basic_author_proto(
             &host,
             &mut state,
-            "syncInstallCredentials",
-            &json!({
-                "runtimePeerSeed": "seed-catchup-1",
-                "author": {
-                    "organizationId": "org-1",
-                    "signerUserId": "user-1",
-                    "signerDeviceId": "dev-1",
-                    "signerPublicKeyBase64": encode_canonical_base64(&pk),
-                    "signerSecretKeyBase64": encode_canonical_base64(&sk),
-                },
-                "callerKeys": {},
-            }),
+            "seed-catchup-1",
+            "org-1",
+            "user-1",
+            "dev-1",
+            (&pk, &sk),
         );
         Self {
             host,
@@ -737,12 +730,7 @@ fn non_200_offline_parked_and_batch_build_error_all_rearm_catch_up() {
     h_err.drive(init_err);
     h_err.seed_container("ctr-a-paused", "org-paused");
     h_err.seed_container("ctr-b-boom", "org-1");
-    let _ = call_ok(
-        &h_err.host,
-        &mut h_err.state,
-        "setOrgSyncPause",
-        &json!({ "organizationId": "org-paused", "paused": true }),
-    );
+    set_org_sync_pause_proto(&h_err.host, &mut h_err.state, "org-paused", true);
     let err_start_ms = h_err.host.now_ms();
     h_err.advance_and_drive_to(err_start_ms + 35_000);
     crate::queries::tests_query_ops::exec_sql(

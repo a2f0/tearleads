@@ -319,7 +319,7 @@ pub fn member_target_to_user_encryption_target(
 /// Merges `known_member_targets` into `base` as [`UserEncryptionTarget`] entries.
 pub(super) fn merge_user_targets(
     base: &StringMap<UserEncryptionTarget>,
-    known_member_targets: &BTreeMap<String, MemberEncryptionTarget>,
+    known_member_targets: &StringMap<MemberEncryptionTarget>,
 ) -> Result<StringMap<UserEncryptionTarget>, SeedError> {
     let mut merged = base.clone();
     for (uid, target) in known_member_targets {

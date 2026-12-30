@@ -76,6 +76,7 @@ fn push_container_mutation_entries(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_auth_or_principal(
     out: &mut ExtractedObligation,
     route: TransparencyRouteKind,

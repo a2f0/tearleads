@@ -22,7 +22,7 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::org::tests_remote_unanswered_rotation::{Install, pending};
 use crate::proto_dispatch::dispatch_engine_proto_with_state;
 use crate::session_state::WasmEngineState;
-use crate::sync::tests_wave8b_runtime::acknowledge_ws;
+use crate::sync::tests_live_sync_fixtures::acknowledge_ws;
 use crate::test_host::NativeCallbackHost;
 
 pub(super) const TEAM_ORG: &str = "org-team";

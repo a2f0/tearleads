@@ -116,7 +116,7 @@ fn collect_pending_delegated_grants_filters_existing_and_preserves_order() {
     }];
     let mut sam = crate::cmd_seed_external_shares::tests::sample_member(1);
     sam.user_id = "u-sam".to_owned();
-    let mut members = BTreeMap::new();
+    let mut members = StringMap::new();
     let _ = members.insert("sam-whitfield".to_owned(), sam);
     let mut group_policies = StringMap::new();
     let _ = group_policies.insert(
@@ -721,10 +721,8 @@ mod concurrent_pairing_tests {
             )
             .unwrap()
         };
-        assert_eq!(
-            owner_sync.member_encryption_targets(ORG_PERSONAL)[USER_ID].user_device_state_hash,
-            fx.h1
-        );
+        let target = owner_sync.member_encryption_targets(ORG_PERSONAL);
+        assert_eq!(target.get(USER_ID).unwrap().user_device_state_hash, fx.h1);
 
         // Android pairs mid-seed, advancing the server's device chain to version 2 (`h2`).
         *fx.http.chain.borrow_mut() = json!({
@@ -787,10 +785,8 @@ mod concurrent_pairing_tests {
             )
             .unwrap();
         }
-        assert_eq!(
-            owner_sync.member_encryption_targets(ORG_PERSONAL)[USER_ID].user_device_state_hash,
-            fx.h2
-        );
+        let target = owner_sync.member_encryption_targets(ORG_PERSONAL);
+        assert_eq!(target.get(USER_ID).unwrap().user_device_state_hash, fx.h2);
         assert_forged_root_rejected(&mut fx.http, &clock, owner_ref);
         owner_store.close_now();
         peer_store.close_now();

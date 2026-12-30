@@ -1,7 +1,7 @@
 //! Scope-to-`logId` routing and bundle collection for unified multi-log Gate 3
 //! [`TransparencyProofEnvelope`] verification.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::c2sp::C2spCheckpointNote;
 use super::checkpoint::check_checkpoint_pair_equivocation;
@@ -15,6 +15,7 @@ use super::leaf::TransparencyLeaf;
 use super::manifest::{TransparencyTrustManifest, TrustedTransparencyLog};
 use super::verify::rfc6962_verify_inclusion;
 use super::{Checkpoint, Digest, InclusionProof};
+use crate::canonical::StringMap;
 use crate::encode_lower_hex;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
 
@@ -22,7 +23,7 @@ pub(super) fn verify_required_inclusions(
     trusted_log: &TrustedTransparencyLog,
     current_note: &C2spCheckpointNote,
     witnessed_note: &C2spCheckpointNote,
-    inclusions: &BTreeMap<&str, (u64, Vec<Digest>)>,
+    inclusions: &StringMap<(u64, Vec<Digest>)>,
     required_leaves: &[&TransparencyLeaf],
     require_witnessed_inclusion: bool,
 ) -> KeyingResult<Vec<VerifiedLeafInclusion>> {
@@ -62,6 +63,19 @@ pub(super) fn verify_required_inclusions(
         });
     }
     Ok(verified)
+}
+
+pub(super) fn dup_notes_for<'a, 'b>(
+    dup_seen_notes: &'b mut Vec<(&'a str, Vec<(ConflictingCheckpointRef, C2spCheckpointNote)>)>,
+    log_id: &'a str,
+) -> Option<&'b mut Vec<(ConflictingCheckpointRef, C2spCheckpointNote)>> {
+    let idx = if let Some(pos) = dup_seen_notes.iter().position(|(id, _)| *id == log_id) {
+        pos
+    } else {
+        dup_seen_notes.push((log_id, Vec::new()));
+        dup_seen_notes.len() - 1
+    };
+    dup_seen_notes.get_mut(idx).map(|(_, list)| list)
 }
 
 pub(super) fn check_duplicate_bundle_equivocation(
@@ -124,8 +138,17 @@ pub(super) fn check_duplicate_bundle_equivocation(
 pub(super) struct EnvelopeRouting<'a> {
     pub(super) bundles: Vec<(usize, &'a str, &'a LogProofBundle)>,
     pub(super) duplicate_logs: BTreeSet<&'a str>,
-    pub(super) leaves_by_log: BTreeMap<&'a str, Vec<(usize, &'a TransparencyLeaf)>>,
+    pub(super) leaves_by_log: Vec<(&'a str, Vec<(usize, &'a TransparencyLeaf)>)>,
     pub(super) first_routing_error: Option<TransparencyProofError>,
+}
+
+impl<'a> EnvelopeRouting<'a> {
+    pub(super) fn leaves_for(&self, log_id: &str) -> &[(usize, &'a TransparencyLeaf)] {
+        self.leaves_by_log
+            .iter()
+            .find(|(id, _)| *id == log_id)
+            .map_or(&[], |(_, list)| list.as_slice())
+    }
 }
 
 pub(super) fn collect_envelope_routing<'a>(
@@ -179,7 +202,7 @@ pub(super) fn collect_envelope_routing<'a>(
         }
     }
 
-    let mut leaves_by_log: BTreeMap<&str, Vec<(usize, &TransparencyLeaf)>> = BTreeMap::new();
+    let mut leaves_by_log: Vec<(&str, Vec<(usize, &TransparencyLeaf)>)> = Vec::new();
     let mut must_present: BTreeSet<&str> = BTreeSet::new();
     for &log_id in required_log_ids {
         let resolved = manifest
@@ -189,11 +212,13 @@ pub(super) fn collect_envelope_routing<'a>(
     }
     for (idx, leaf) in required_leaves.iter().enumerate() {
         let authoritative = manifest.authoritative_log_for_leaf(leaf).map_err(top_err)?;
-        let _ = must_present.insert(authoritative.log_id.as_str());
-        leaves_by_log
-            .entry(authoritative.log_id.as_str())
-            .or_default()
-            .push((idx, leaf));
+        let log_id = authoritative.log_id.as_str();
+        let _ = must_present.insert(log_id);
+        if let Some((_, list)) = leaves_by_log.iter_mut().find(|(id, _)| *id == log_id) {
+            list.push((idx, leaf));
+        } else {
+            leaves_by_log.push((log_id, vec![(idx, leaf)]));
+        }
     }
 
     if first_routing_error.is_none() {

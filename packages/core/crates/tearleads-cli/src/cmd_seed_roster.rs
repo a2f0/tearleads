@@ -1,6 +1,8 @@
 //! Roster context assembly (`RosterProvisioningContext`) for `tearleads seed --roster`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort};
@@ -53,11 +55,11 @@ pub(crate) struct PreparedRosterState {
     pub(crate) member_group_id: String,
     pub(crate) organization_policy: CurrentPrincipalPolicySnapshot,
     pub(crate) member_group_policy: CurrentPrincipalPolicySnapshot,
-    pub(crate) existing_custom_groups: BTreeMap<String, CurrentPrincipalPolicySnapshot>,
+    pub(crate) existing_custom_groups: StringMap<CurrentPrincipalPolicySnapshot>,
     pub(crate) directory_users: Vec<OrgDirectoryUserRow>,
     pub(crate) group_members: Vec<OrgGroupMemberRow>,
     pub(crate) existing_grants: Vec<OrgContainerGrantRow>,
-    pub(crate) known_member_targets: BTreeMap<String, MemberEncryptionTarget>,
+    pub(crate) known_member_targets: StringMap<MemberEncryptionTarget>,
     pub(crate) roster_profile_container_id: String,
     pub(crate) group_meta_container_id: String,
     pub(crate) group_meta_epoch_id: String,
@@ -354,7 +356,7 @@ pub(crate) fn resolve_existing_member_targets<S, H, K>(
     organization_policy: &CurrentPrincipalPolicySnapshot,
     admin_group_policy: &CurrentPrincipalPolicySnapshot,
     member_group_policy: &CurrentPrincipalPolicySnapshot,
-    existing_custom_groups: &BTreeMap<String, CurrentPrincipalPolicySnapshot>,
+    existing_custom_groups: &StringMap<CurrentPrincipalPolicySnapshot>,
     now_iso: &str,
 ) -> Result<(), CliError>
 where

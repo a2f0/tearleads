@@ -54,21 +54,6 @@ pub(crate) struct DeviceEnrollmentCore {
     pub(crate) contacts_system_slot_v2: Option<String>,
 }
 
-#[cfg(test)]
-pub(crate) fn cmd_list_org_sync_pauses<H: EngineHostCallbacks>(
-    host: &H,
-) -> Result<Value, (&'static str, String)> {
-    let mut storage = HostStoragePort::new(host);
-    let pauses = read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
-    let paused_ids: Vec<&str> = pauses.paused.iter().map(String::as_str).collect();
-    let resume_resets: serde_json::Map<String, Value> = pauses
-        .resume_resets
-        .into_iter()
-        .map(|(k, v)| (k, Value::String(v)))
-        .collect();
-    Ok(json!({ "pausedOrganizationIds": paused_ids, "resumeResets": resume_resets }))
-}
-
 pub(crate) fn set_org_sync_pause_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
