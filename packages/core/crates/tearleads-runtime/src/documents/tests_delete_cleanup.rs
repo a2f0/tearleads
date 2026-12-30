@@ -5,16 +5,21 @@ use tearleads_client::ports::{BulkCryptoPort as _, SqlQuery, SqlValue, StoragePo
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync_fixtures::LiveActor;
 use crate::test_host::{
-    NativeCallbackHost, call_state_ok as call_ok, call_state_raw as call_state,
-    deliver_json_envelope, init_sync_session as init_sync_session_for, setup_migrated_host,
+    NativeCallbackHost, assert_proto_cmd_err_tag, attachment_input_proto, call_proto,
+    call_proto_err, delete_document_proto, deliver_http_json_proto,
+    init_sync_session as init_sync_session_for, install_blob_key_proto,
+    last_remote_workflow_result, read_blob_proto, save_doc_proto_req, save_note_proto,
+    set_org_sync_pause_proto, setup_migrated_host, sync_step_proto, upsert_container_proto,
+    write_blob_proto,
 };
 
 fn exec_raw(
@@ -37,8 +42,55 @@ fn init_sync_session(host: &NativeCallbackHost, state: &mut WasmEngineState) {
 }
 
 fn install_credentials(host: &NativeCallbackHost, state: &mut WasmEngineState) {
-    let credentials = LiveActor::new(7, "org-1", "u-1", "d-1").credentials_json("seed");
-    let _ = call_ok(host, state, "syncInstallCredentials", &credentials);
+    let credentials = LiveActor::new(7, "org-1", "u-1", "d-1").credentials_proto("seed");
+    let _: pb::SyncInstallCredentialsResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineSyncService/SyncInstallCredentials",
+        &credentials,
+    )
+    .unwrap();
+}
+
+fn read_folder_access_req(container_id: &str) -> pb::RemoteContainerMutationRequest {
+    let mut req = pb::RemoteContainerMutationRequest::default();
+    req.set_operation(pb::RemoteContainerMutationOperation::ReadFolderAccess);
+    req.container_id = Some(container_id.to_owned());
+    req
+}
+
+fn start_read_folder_access(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    container_id: &str,
+) -> u64 {
+    let started: pb::RemoteContainerMutationResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteContainerMutation",
+        &read_folder_access_req(container_id),
+    )
+    .unwrap();
+    started.status.unwrap().pending_http_request_id.unwrap()
+}
+
+fn queue_doc_sync(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    document_id: &str,
+) {
+    let _: pb::SyncRequestDocumentSyncResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineSyncService/SyncRequestDocumentSync",
+        &pb::SyncRequestDocumentSyncRequest {
+            local_id: local_id.to_owned(),
+            document_id: document_id.to_owned(),
+            if_needed: false,
+        },
+    )
+    .unwrap();
 }
 
 fn pending_placement_intent(
@@ -118,64 +170,54 @@ fn seed_delete_guard_rows(host: &NativeCallbackHost) {
 #[test]
 fn delete_document_guards_intents_purges_discovery_revalidations_and_preserves_pending_blobs() {
     let (host, mut state) = setup_migrated_host();
-    let key_b64 = encode_canonical_base64(&[0x31_u8; 32]);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "installBlobKey",
-        &json!({ "blobKeyBase64": key_b64, "blobNamespace": "del-cleanup" }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "writeBlob",
-        &json!({ "storageKey": "blob-pending-shared", "dataBase64": encode_canonical_base64(b"pending-bytes") }),
-    );
+    install_blob_key_proto(&host, &mut state, &[0x31_u8; 32], "del-cleanup");
+    write_blob_proto(&host, &mut state, "blob-pending-shared", b"pending-bytes");
     let blob_sha = hex_lower(&PureRustBulkCrypto.sha256(b"pending-bytes"));
-    let _ = call_ok(
+    let mut save_req = save_doc_proto_req(
+        "doc-clean",
+        "seed-1",
+        Some("ctr-1"),
+        None,
+        None,
+        Some("hello"),
+    );
+    save_req.attachments = vec![attachment_input_proto(
+        "s1",
+        Some("blob-pending-shared"),
+        None,
+        "f.bin",
+        None,
+        13,
+        &blob_sha,
+    )];
+    let _: pb::SaveDocumentResponse = call_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-clean",
-            "containerId": "ctr-1",
-            "runtimePeerSeed": "seed-1",
-            "text": "hello",
-            "attachments": [
-                { "slotId": "s1", "storageKey": "blob-pending-shared", "name": "f.bin", "byteLength": 13, "contentSha256": blob_sha }
-            ]
-        }),
-    );
+        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
+        &save_req,
+    )
+    .unwrap();
     seed_delete_guard_rows(&host);
 
     // Non-forced delete must refuse because a pending local_intent exists.
-    let refused = call_state(
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
-        "deleteDocument",
-        &json!({ "localId": "doc-clean", "purgeBlobs": true }),
+        "tearleads.engine.v1.EngineDocumentService/DeleteDocument",
+        &pb::DeleteDocumentRequest {
+            local_id: "doc-clean".to_owned(),
+            purge_blobs: true,
+            ..Default::default()
+        },
+        ErrorCode::InvalidArgument,
+        "pending_local_writes",
     );
-    assert_eq!(refused["ok"], false);
-    assert_eq!(refused["code"], "pending_local_writes");
 
     // Forced delete removes intents, revalidations, discovery heads, AND preserves the blob referenced by other-doc's pending attachment.
-    let deleted = call_ok(
-        &host,
-        &mut state,
-        "deleteDocument",
-        &json!({ "localId": "doc-clean", "force": true, "purgeBlobs": true }),
-    );
-    assert_eq!(deleted["result"]["deleted"], true);
-    assert_eq!(deleted["result"]["purgedBlobCount"], 0);
-    assert!(
-        call_ok(
-            &host,
-            &mut state,
-            "readBlob",
-            &json!({ "storageKey": "blob-pending-shared" })
-        )["result"]["dataBase64"]
-            .is_string()
-    );
+    let deleted = delete_document_proto(&host, &mut state, "doc-clean", true, true);
+    assert!(deleted.deleted);
+    assert_eq!(deleted.purged_blob_count, 0);
+    assert!(read_blob_proto(&host, &mut state, "blob-pending-shared").is_some());
 
     let mut storage = HostStoragePort::new(&host);
     for sql in [
@@ -194,36 +236,15 @@ fn delete_document_guards_intents_purges_discovery_revalidations_and_preserves_p
 #[test]
 fn delete_drops_parked_lanes_and_inflight_pause_blocks_projection_delivery() {
     let (host, mut state) = setup_migrated_host();
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({ "id": "ctr-p", "organizationId": "org-p" }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "saveDocument",
-        &json!({ "localId": "doc-p", "containerId": "ctr-p", "runtimePeerSeed": "s1", "text": "x" }),
-    );
+    upsert_container_proto(&host, &mut state, "ctr-p", "org-p", None);
+    save_note_proto(&host, &mut state, "doc-p", "ctr-p", "s1", "x");
     init_sync_session(&host, &mut state);
     install_credentials(&host, &mut state);
 
     // Ask who can open the container while org-p is unpaused, then pause org-p BEFORE delivery.
-    let started = call_ok(
-        &host,
-        &mut state,
-        "remoteContainerMutation",
-        &json!({ "operation": "readFolderAccess", "containerId": "ctr-p" }),
-    );
-    let req_id = started["result"]["pendingHttpRequestId"].as_u64().unwrap();
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "setOrgSyncPause",
-        &json!({ "organizationId": "org-p", "paused": true }),
-    );
-    let delivered = deliver_json_envelope(
+    let req_id = start_read_folder_access(&host, &mut state, "ctr-p");
+    set_org_sync_pause_proto(&host, &mut state, "org-p", true);
+    let delivered = deliver_http_json_proto(
         &host,
         &mut state,
         req_id,
@@ -235,61 +256,24 @@ fn delete_drops_parked_lanes_and_inflight_pause_blocks_projection_delivery() {
             "results": [{ "containerId": "ctr-p", "failure": { "status": 404, "code": "not_found", "error": "x" } }]
         }),
     );
-    assert_eq!(delivered["result"]["lastWorkflowResult"]["ok"], false);
+    assert!(!last_remote_workflow_result(&delivered).ok);
 
     // Park a document sync lane while org-p is paused, delete doc-p, then unpause org-p:
     // the deleted document must NOT reappear in pendingDocumentSyncs.
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "doc-p", "documentId": "srv-p" }),
-    );
-    let _ = call_ok(&host, &mut state, "syncStep", &json!({}));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "deleteDocument",
-        &json!({ "localId": "doc-p", "force": true }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "setOrgSyncPause",
-        &json!({ "organizationId": "org-p", "paused": false }),
-    );
-    let after_resume = call_ok(&host, &mut state, "syncStep", &json!({}));
-    assert_eq!(
-        after_resume["result"]["pendingDocumentSyncs"]
-            .as_array()
-            .unwrap()
-            .len(),
-        0
-    );
+    queue_doc_sync(&host, &mut state, "doc-p", "srv-p");
+    let _ = sync_step_proto(&host, &mut state);
+    let _ = delete_document_proto(&host, &mut state, "doc-p", true, false);
+    set_org_sync_pause_proto(&host, &mut state, "org-p", false);
+    let after_resume = sync_step_proto(&host, &mut state);
+    assert_eq!(after_resume.pending_document_syncs.len(), 0);
 }
 
 #[test]
 fn request_then_delete_then_step_cancels_queued_lane_and_reclaims_pending_blob() {
     let (host, mut state) = setup_migrated_host();
-    let key_b64 = encode_canonical_base64(&[0x44_u8; 32]);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "installBlobKey",
-        &json!({ "blobKeyBase64": key_b64, "blobNamespace": "sched-cancel" }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "writeBlob",
-        &json!({ "storageKey": "blob-pending-only", "dataBase64": encode_canonical_base64(b"pending-only") }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "saveDocument",
-        &json!({ "localId": "doc-queued", "containerId": "ctr-q", "runtimePeerSeed": "s1", "text": "q" }),
-    );
+    install_blob_key_proto(&host, &mut state, &[0x44_u8; 32], "sched-cancel");
+    write_blob_proto(&host, &mut state, "blob-pending-only", b"pending-only");
+    save_note_proto(&host, &mut state, "doc-queued", "ctr-q", "s1", "q");
     {
         let mut storage = HostStoragePort::new(&host);
         let _ = exec_raw(
@@ -311,54 +295,20 @@ fn request_then_delete_then_step_cancels_queued_lane_and_reclaims_pending_blob()
     init_sync_session(&host, &mut state);
 
     // Queue lane WITHOUT stepping, delete the document, then step -> lane must NOT be admitted.
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "doc-queued", "documentId": "srv-queued" }),
-    );
-    let del = call_ok(
-        &host,
-        &mut state,
-        "deleteDocument",
-        &json!({ "localId": "doc-queued", "force": true, "purgeBlobs": true }),
-    );
-    assert_eq!(del["result"]["purgedBlobCount"], 1);
-    assert_eq!(del["result"]["failedBlobKeys"], json!([]));
-    assert!(
-        call_ok(
-            &host,
-            &mut state,
-            "readBlob",
-            &json!({ "storageKey": "blob-pending-only" })
-        )["result"]["dataBase64"]
-            .is_null()
-    );
-    let stepped = call_ok(&host, &mut state, "syncStep", &json!({}));
-    assert_eq!(
-        stepped["result"]["pendingDocumentSyncs"]
-            .as_array()
-            .unwrap()
-            .len(),
-        0
-    );
+    queue_doc_sync(&host, &mut state, "doc-queued", "srv-queued");
+    let del = delete_document_proto(&host, &mut state, "doc-queued", true, true);
+    assert_eq!(del.purged_blob_count, 1);
+    assert_eq!(del.failed_blob_keys.len(), 0);
+    assert!(read_blob_proto(&host, &mut state, "blob-pending-only").is_none());
+    let stepped = sync_step_proto(&host, &mut state);
+    assert_eq!(stepped.pending_document_syncs.len(), 0);
 }
 
 #[test]
 fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_read_pause() {
     let (host, mut state) = setup_migrated_host();
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({ "id": "ctr-1", "organizationId": "org-1" }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "saveDocument",
-        &json!({ "localId": "doc-1", "containerId": "ctr-1", "runtimePeerSeed": "s1", "text": "x" }),
-    );
+    upsert_container_proto(&host, &mut state, "ctr-1", "org-1", None);
+    save_note_proto(&host, &mut state, "doc-1", "ctr-1", "s1", "x");
     {
         let mut storage = HostStoragePort::new(&host);
         for id in ["i1", "i2"] {
@@ -386,58 +336,63 @@ fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_read_
         );
     }
 
-    let filtered = call_ok(
+    let filtered: pb::ListLocalIntentsResponse = call_proto(
         &host,
         &mut state,
-        "listLocalIntents",
-        &json!({ "lane": "document.placement", "status": "pending", "limit": 1 }),
-    );
-    assert_eq!(filtered["result"]["intents"].as_array().unwrap().len(), 1);
+        "tearleads.engine.v1.EngineOrgService/ListLocalIntents",
+        &pb::ListLocalIntentsRequest {
+            lane: Some("document.placement".to_owned()),
+            status: Some("pending".to_owned()),
+            limit: Some(1),
+        },
+    )
+    .unwrap();
+    assert_eq!(filtered.intents.len(), 1);
 
-    let rm = call_ok(
+    let rm: pb::GetOrgReadModelResponse = call_proto(
         &host,
         &mut state,
-        "getOrgReadModel",
-        &json!({ "organizationId": "org-1", "requesterUserId": "u-1" }),
+        "tearleads.engine.v1.EngineOrgService/GetOrgReadModel",
+        &pb::GetOrgReadModelRequest {
+            organization_id: "org-1".to_owned(),
+            requester_user_id: Some("u-1".to_owned()),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        rm.read_model.unwrap().applied_cursor.as_deref(),
+        Some("cur-42")
     );
-    assert_eq!(rm["result"]["appliedCursor"], "cur-42");
 
     init_sync_session(&host, &mut state);
     install_credentials(&host, &mut state);
-    let unnamed = call_state(
+    let unnamed = call_proto_err(
         &host,
         &mut state,
-        "remoteContainerMutation",
-        &json!({ "operation": "readFolderAccess", "containerId": "" }),
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteContainerMutation",
+        &read_folder_access_req(""),
     );
-    assert_eq!(unnamed["ok"], false);
-    assert_eq!(unnamed["code"], "invalid_params");
+    assert_eq!(unnamed.code, i32::from(ErrorCode::InvalidArgument));
 
-    let read = call_ok(
+    let req_id = start_read_folder_access(&host, &mut state, "ctr-1");
+    set_org_sync_pause_proto(&host, &mut state, "org-1", true);
+    let done: pb::SyncDeliverHttpResponseResponse = call_proto(
         &host,
         &mut state,
-        "remoteContainerMutation",
-        &json!({ "operation": "readFolderAccess", "containerId": "ctr-1" }),
+        "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
+        &pb::SyncDeliverHttpResponseRequest {
+            request_id: req_id,
+            status: 200,
+            headers: Vec::new(),
+            body: b"{}".to_vec(),
+        },
+    )
+    .unwrap();
+    let status = done.status.unwrap();
+    let refused = last_remote_workflow_result(&status);
+    assert!(!refused.ok);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some("sync is paused for container 'ctr-1'")
     );
-    let req_id = read["result"]["pendingHttpRequestId"].as_u64().unwrap();
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "setOrgSyncPause",
-        &json!({ "organizationId": "org-1", "paused": true }),
-    );
-    let done = call_ok(
-        &host,
-        &mut state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": req_id,
-            "status": 200,
-            "headers": [],
-            "bodyBase64": encode_canonical_base64(b"{}")
-        }),
-    );
-    let refused = &done["result"]["lastWorkflowResult"];
-    assert_eq!(refused["ok"], false);
-    assert_eq!(refused["error"], "sync is paused for container 'ctr-1'");
 }
