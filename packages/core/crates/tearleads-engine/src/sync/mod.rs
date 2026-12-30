@@ -490,7 +490,7 @@ pub use self::principal_sync_fetch::{
     sync_principal_policy_with_resolver,
 };
 pub use self::record_writer::{
-    RecordWriter, derive_record_peer_id, draw_new_row_salt, new_record_writer,
+    RecordWriter, RecordWriterScope, derive_record_peer_id, draw_new_row_salt, new_record_writer,
     new_record_writer_for_signer, resolve_record_writer, resolve_record_writer_for_signer,
 };
 pub use self::served_organization::check_known_organization;

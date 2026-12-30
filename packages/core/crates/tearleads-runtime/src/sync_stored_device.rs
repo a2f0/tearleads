@@ -170,28 +170,13 @@ pub(crate) fn resolve_active_peer_claim_signer<H: EngineHostCallbacks>(
 
 /// Resolves the per-document [`RecordWriter`], deriving HKDF peer IDs when an
 /// enrolled ML-DSA-87 public key is supplied.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_record_writer_for_signer<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     rng: &mut crate::host_bridge::HostRng<'_, H>,
-    app_kind: &str,
-    local_id: &str,
-    document_id_hint: Option<&str>,
-    runtime_seed: &str,
-    user_id: Option<&str>,
-    device_signing_public_key: Option<&[u8]>,
+    scope: &tearleads_engine::sync::RecordWriterScope<'_>,
 ) -> Result<tearleads_engine::sync::RecordWriter, (&'static str, String)> {
-    tearleads_engine::sync::resolve_record_writer_for_signer(
-        storage,
-        rng,
-        app_kind,
-        local_id,
-        document_id_hint,
-        runtime_seed,
-        user_id,
-        device_signing_public_key,
-    )
-    .map_err(crate::cmd_errors::sync_err)
+    tearleads_engine::sync::resolve_record_writer_for_signer(storage, rng, scope)
+        .map_err(crate::cmd_errors::sync_err)
 }
 
 /// Persists decrypted device labels and descriptors returned by `listDevices`

@@ -235,12 +235,14 @@ fn prepare_saved_doc_payload<H: EngineHostCallbacks>(
     let writer = crate::sync_stored_device::resolve_record_writer_for_signer(
         storage,
         rng,
-        DOCUMENTS_APP_KIND,
-        input.local_id,
-        input.document_id,
-        input.runtime_seed,
-        user_id,
-        claim_signer.as_ref().map(|s| s.public_key.as_slice()),
+        &sync::RecordWriterScope {
+            app_kind: DOCUMENTS_APP_KIND,
+            local_id: input.local_id,
+            document_id_hint: input.document_id,
+            runtime_seed: input.runtime_seed,
+            user_id,
+            device_signing_public_key: claim_signer.as_ref().map(|s| s.public_key.as_slice()),
+        },
     )?;
     let (doc, start_vv_b64) = load_or_init_document(
         storage,

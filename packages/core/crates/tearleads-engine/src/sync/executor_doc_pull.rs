@@ -20,12 +20,12 @@ use super::SyncError;
 use super::document_sync_wire::DocumentPeerFrontier;
 use super::document_write::random_uuid_v4;
 use super::peer_claim::{
-    PeerClaimSigner, RebasePeerClaim, derive_peer_id_with_optional_key,
+    PeerClaimSigner, PeerIdDerivationInput, RebasePeerClaim, derive_peer_id_with_optional_key,
     resolve_peer_claim_document_id,
 };
 use super::peer_rebase::{
-    PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds, plan_peer_refusal_recovery_with_claim,
-    split_recovery_and_live_peers,
+    PeerRefusalBounds, PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds,
+    plan_peer_refusal_recovery_with_claim, split_recovery_and_live_peers,
 };
 pub(super) use super::record_writer::draw_new_row_salt;
 #[cfg(test)]
@@ -33,7 +33,6 @@ pub(super) use super::record_writer::{derive_record_peer_id, resolve_record_writ
 use super::remote_reset_plans::RECOVERY_OUTBOX_ID_PREFIX;
 use super::tail_settlement::reconstruct_document_from_storage;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_document_peer_id_with_seed<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -44,25 +43,24 @@ pub(super) fn resolve_document_peer_id_with_seed<S: StoragePort + ?Sized>(
     device_signing_public_key: Option<&[u8]>,
 ) -> Result<u64, SyncError> {
     let row = get_document(storage, app_kind, local_id)?;
-    let (doc_id, rec_doc_id, salt) = match row.as_ref() {
-        Some(r) => (
+    let (doc_id, rec_doc_id, salt) = row.as_ref().map_or((None, None, None), |r| {
+        (
             r.document_id.as_deref(),
             r.recovery_document_id.as_deref(),
             r.peer_salt.as_deref(),
-        ),
-        None => (None, None, None),
-    };
-    derive_peer_id_with_optional_key(
-        runtime_peer_seed,
+        )
+    });
+    derive_peer_id_with_optional_key(&PeerIdDerivationInput {
+        runtime_seed: runtime_peer_seed,
         base_peer_id,
-        Some(user_id),
+        user_id: Some(user_id),
         app_kind,
         local_id,
-        doc_id,
-        rec_doc_id,
-        salt,
+        document_id: doc_id,
+        recovery_document_id: rec_doc_id,
+        peer_salt: salt,
         device_signing_public_key,
-    )
+    })
 }
 
 #[cfg(test)]
@@ -103,6 +101,17 @@ fn collect_queued_range_bounds(queued: &[DocumentHistoryUpdate]) -> Vec<QueuedRa
 }
 
 pub(super) use super::record_writer::apply_recovery_frontier_override;
+
+fn collect_consumed_row_ids(
+    tail_rows: &[DocumentHistoryUpdate],
+    queued: &[DocumentHistoryUpdate],
+) -> Vec<String> {
+    tearleads_core::canonical::StringSet::from_iter(
+        tail_rows.iter().chain(queued).map(|row| row.id.clone()),
+    )
+    .into_iter()
+    .collect()
+}
 
 fn build_rebase_peer_claim<'a, R: RngPort + ?Sized>(
     rng: &mut R,
@@ -159,15 +168,7 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
     let queued = list_queued_history_updates(storage, app_kind, local_id)?;
     let queued_bounds = collect_queued_range_bounds(&queued);
     let prev_rev = recon.checkpoint.as_ref().map(|c| c.revision.clone());
-    let consumed_row_ids: Vec<String> = tearleads_core::canonical::StringSet::from_iter(
-        recon
-            .tail_rows
-            .iter()
-            .chain(&queued)
-            .map(|row| row.id.clone()),
-    )
-    .into_iter()
-    .collect();
+    let consumed_row_ids = collect_consumed_row_ids(&recon.tail_rows, &queued);
     let scope_doc_id = resolve_peer_claim_document_id(
         app_kind,
         local_id,
@@ -177,25 +178,32 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
     let (new_salt, new_peer) = sample_fresh_peer_salt(
         rng,
         &recon.doc,
-        runtime_peer_seed,
-        base_peer_id,
         current_peer,
-        user_id,
-        app_kind,
-        local_id,
-        scope_doc_id.as_deref(),
-        pk,
+        &PeerIdDerivationInput {
+            runtime_seed: runtime_peer_seed,
+            base_peer_id,
+            user_id: Some(user_id),
+            app_kind,
+            local_id,
+            document_id: scope_doc_id.as_deref(),
+            recovery_document_id: None,
+            peer_salt: None,
+            device_signing_public_key: pk,
+        },
     )?;
     let rebase_claim =
         build_rebase_peer_claim(rng, signer, scope_doc_id.as_deref(), &new_salt, now_iso)?;
+    let pending_bases = [doc_row.pending_base_version.as_deref()];
     let plan = plan_peer_refusal_recovery_with_claim(
         &recon.doc,
         new_peer,
         kind,
         frontiers,
-        doc_row.committed_version.as_deref(),
-        &[doc_row.pending_base_version.as_deref()],
-        &queued_bounds,
+        &PeerRefusalBounds {
+            committed_version: doc_row.committed_version.as_deref(),
+            pending_bases: &pending_bases,
+            queued: &queued_bounds,
+        },
         rebase_claim,
     )?;
     let (committed_version, update_bytes, excluded_peer, salt_opt, rebased_fork) = match plan {
@@ -405,48 +413,39 @@ pub(super) fn sample_fresh_peer_salt_for_step<P: super::step_http::StepPorts>(
     local_id: &str,
     document_id: Option<&str>,
 ) -> Result<(String, u64), SyncError> {
-    let pk = Some(deps.exec.author().signer_public_key.as_slice());
+    let pk = PeerClaimSigner::from_mutation_author(deps.exec.author())
+        .map(|_| deps.exec.author().signer_public_key.as_slice());
     sample_fresh_peer_salt(
         deps.rng,
         doc,
-        deps.exec.runtime_peer_seed(),
-        deps.exec.peer_id(),
         old_peer,
-        &deps.exec.author().signer_user_id,
-        app_kind,
-        local_id,
-        document_id,
-        pk,
+        &PeerIdDerivationInput {
+            runtime_seed: deps.exec.runtime_peer_seed(),
+            base_peer_id: deps.exec.peer_id(),
+            user_id: Some(&deps.exec.author().signer_user_id),
+            app_kind,
+            local_id,
+            document_id,
+            recovery_document_id: None,
+            peer_salt: None,
+            device_signing_public_key: pk,
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn sample_fresh_peer_salt<R: RngPort + ?Sized>(
     rng: &mut R,
     doc: &LoroDoc,
-    runtime_peer_seed: Option<&str>,
-    base_peer_id: u64,
     current_peer: u64,
-    user_id: &str,
-    app_kind: &str,
-    local_id: &str,
-    document_id: Option<&str>,
-    device_signing_public_key: Option<&[u8]>,
+    base: &PeerIdDerivationInput<'_>,
 ) -> Result<(String, u64), SyncError> {
     let vv = doc.oplog_vv();
     for _ in 0..32_u8 {
         let salt = random_uuid_v4(rng)?;
-        let candidate = derive_peer_id_with_optional_key(
-            runtime_peer_seed,
-            base_peer_id,
-            Some(user_id),
-            app_kind,
-            local_id,
-            document_id,
-            None,
-            Some(&salt),
-            device_signing_public_key,
-        )?;
+        let candidate = derive_peer_id_with_optional_key(&PeerIdDerivationInput {
+            peer_salt: Some(&salt),
+            ..*base
+        })?;
         if candidate > 0 && candidate != current_peer && !vv.contains_key(&candidate) {
             return Ok((salt, candidate));
         }

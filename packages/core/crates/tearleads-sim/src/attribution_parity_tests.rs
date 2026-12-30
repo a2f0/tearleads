@@ -145,15 +145,17 @@ fn read_offline_ledger(
     let db = dev.database()?;
     let row = tearleads_client::repos::documents::get_document(db, APP_KIND, local_id)?;
     let own_peer = tearleads_engine::sync::peer_claim::derive_peer_id_with_optional_key(
-        Some(&peer_seed),
-        1,
-        Some(&user_id),
-        APP_KIND,
-        local_id,
-        row.as_ref().and_then(|r| r.document_id.as_deref()),
-        row.as_ref().and_then(|r| r.recovery_document_id.as_deref()),
-        row.as_ref().and_then(|r| r.peer_salt.as_deref()),
-        Some(&keys.signing_public_key),
+        &tearleads_engine::sync::peer_claim::PeerIdDerivationInput {
+            runtime_seed: Some(&peer_seed),
+            base_peer_id: 1,
+            user_id: Some(&user_id),
+            app_kind: APP_KIND,
+            local_id,
+            document_id: row.as_ref().and_then(|r| r.document_id.as_deref()),
+            recovery_document_id: row.as_ref().and_then(|r| r.recovery_document_id.as_deref()),
+            peer_salt: row.as_ref().and_then(|r| r.peer_salt.as_deref()),
+            device_signing_public_key: Some(&keys.signing_public_key),
+        },
     )
     .ok();
     Ok(read_document_attribution_ledger(

@@ -331,12 +331,14 @@ pub(crate) fn restore_document_content_core<H: EngineHostCallbacks>(
     let writer = crate::sync_stored_device::resolve_record_writer_for_signer(
         &mut storage,
         &mut rng,
-        DOCUMENTS_APP_KIND,
-        local_id,
-        existing.as_ref().and_then(|d| d.document_id.as_deref()),
-        runtime_seed,
-        resolved_user_id,
-        claim_signer.as_ref().map(|s| s.public_key.as_slice()),
+        &tearleads_engine::sync::RecordWriterScope {
+            app_kind: DOCUMENTS_APP_KIND,
+            local_id,
+            document_id_hint: existing.as_ref().and_then(|d| d.document_id.as_deref()),
+            runtime_seed,
+            user_id: resolved_user_id,
+            device_signing_public_key: claim_signer.as_ref().map(|s| s.public_key.as_slice()),
+        },
     )?;
 
     let mut blobs = state

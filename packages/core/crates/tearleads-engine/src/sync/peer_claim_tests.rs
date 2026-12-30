@@ -35,7 +35,8 @@ use crate::sync::peer_claim::{
     resolve_all_verified_peer_claims_in_doc, verified_peer_author_for_claim,
 };
 use crate::sync::peer_rebase::{
-    PeerRefusalKind, PeerRefusalRecovery, plan_peer_refusal_recovery_with_claim,
+    PeerRefusalBounds, PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds,
+    plan_peer_refusal_recovery_with_claim,
 };
 use crate::test_support::TestRng;
 
@@ -235,6 +236,10 @@ fn peer_rebase_with_claim_embeds_fresh_peer_claim_without_carrying_refused_claim
     live.commit();
 
     let live_vv = encode_version_vector(&live);
+    let queued = [QueuedRangeBounds {
+        partial_start_version_vector: empty_version_vector(),
+        partial_end_version_vector: live_vv,
+    }];
     let plan = plan_peer_refusal_recovery_with_claim(
         &live,
         new_peer,
@@ -243,12 +248,11 @@ fn peer_rebase_with_claim_embeds_fresh_peer_claim_without_carrying_refused_claim
             peer_id: old_peer.to_string(),
             committed_end_counter: 0,
         }],
-        None,
-        &[None],
-        &[crate::sync::peer_rebase::QueuedRangeBounds {
-            partial_start_version_vector: empty_version_vector(),
-            partial_end_version_vector: live_vv,
-        }],
+        &PeerRefusalBounds {
+            committed_version: None,
+            pending_bases: &[None],
+            queued: &queued,
+        },
         Some(RebasePeerClaim {
             document_id: doc_id,
             peer_salt: new_salt,
@@ -302,6 +306,10 @@ fn peer_rebase_with_claim_succeeds_on_container_metadata_doc_without_metadata_ro
     live.commit();
 
     let live_vv = encode_version_vector(&live);
+    let queued = [QueuedRangeBounds {
+        partial_start_version_vector: empty_version_vector(),
+        partial_end_version_vector: live_vv,
+    }];
     let plan = plan_peer_refusal_recovery_with_claim(
         &live,
         new_peer,
@@ -310,12 +318,11 @@ fn peer_rebase_with_claim_succeeds_on_container_metadata_doc_without_metadata_ro
             peer_id: old_peer.to_string(),
             committed_end_counter: 0,
         }],
-        None,
-        &[None],
-        &[crate::sync::peer_rebase::QueuedRangeBounds {
-            partial_start_version_vector: empty_version_vector(),
-            partial_end_version_vector: live_vv,
-        }],
+        &PeerRefusalBounds {
+            committed_version: None,
+            pending_bases: &[None],
+            queued: &queued,
+        },
         Some(RebasePeerClaim {
             document_id: doc_id,
             peer_salt: new_salt,

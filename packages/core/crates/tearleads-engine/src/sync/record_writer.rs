@@ -10,7 +10,7 @@ use crate::crdt::derive_peer_id;
 
 use super::SyncError;
 use super::document_write::random_uuid_v4;
-use super::peer_claim::derive_peer_id_with_optional_key;
+use super::peer_claim::{PeerIdDerivationInput, derive_peer_id_with_optional_key};
 
 /// Derives the legacy CRDT peer ID using the `recordPeerSeed` JSON array layout
 /// (`JSON.stringify([runtimeSeed, userId ?? "", localId, ...optionalPeerSalt])`).
@@ -81,6 +81,23 @@ pub fn new_record_writer(
     )
 }
 
+/// Scope parameters for [`resolve_record_writer_for_signer`].
+#[derive(Debug, Clone, Copy)]
+pub struct RecordWriterScope<'a> {
+    /// Application kind (`"documents"` or `"container-metadata"`).
+    pub app_kind: &'a str,
+    /// Local record identifier.
+    pub local_id: &'a str,
+    /// Optional server document ID hint before the row exists.
+    pub document_id_hint: Option<&'a str>,
+    /// Runtime peer seed for legacy seed derivation.
+    pub runtime_seed: &'a str,
+    /// Authenticated user ID, if known.
+    pub user_id: Option<&'a str>,
+    /// Full ML-DSA-87 public key when enrolled.
+    pub device_signing_public_key: Option<&'a [u8]>,
+}
+
 /// Like [`new_record_writer`], deriving the peer ID via HKDF-SHA256 bound to
 /// `device_signing_public_key` when an enrolled ML-DSA-87 public key is supplied.
 ///
@@ -96,17 +113,17 @@ pub fn new_record_writer_for_signer(
     device_signing_public_key: Option<&[u8]>,
 ) -> Result<RecordWriter, SyncError> {
     let salt = random_uuid_v4(rng)?;
-    let peer_id = derive_peer_id_with_optional_key(
-        Some(runtime_seed),
-        1,
+    let peer_id = derive_peer_id_with_optional_key(&PeerIdDerivationInput {
+        runtime_seed: Some(runtime_seed),
+        base_peer_id: 1,
         user_id,
         app_kind,
         local_id,
         document_id,
-        None,
-        Some(&salt),
+        recovery_document_id: None,
+        peer_salt: Some(&salt),
         device_signing_public_key,
-    )?;
+    })?;
     Ok(RecordWriter {
         peer_id,
         new_row_salt: Some(salt.clone()),
@@ -129,54 +146,50 @@ pub fn resolve_record_writer<S: StoragePort + ?Sized>(
     resolve_record_writer_for_signer(
         storage,
         rng,
-        app_kind,
-        local_id,
-        None,
-        runtime_seed,
-        user_id,
-        None,
+        &RecordWriterScope {
+            app_kind,
+            local_id,
+            document_id_hint: None,
+            runtime_seed,
+            user_id,
+            device_signing_public_key: None,
+        },
     )
 }
 
 /// Like [`resolve_record_writer`], using HKDF-SHA256 bound to
-/// `device_signing_public_key` whenever an enrolled ML-DSA-87 key and salt exist.
+/// `scope.device_signing_public_key` whenever an enrolled ML-DSA-87 key and salt exist.
 ///
 /// # Errors
 /// Returns [`SyncError`] if the row cannot be read or there are no random bytes.
-#[allow(clippy::too_many_arguments)]
 pub fn resolve_record_writer_for_signer<S: StoragePort + ?Sized>(
     storage: &mut S,
     rng: &mut dyn RngPort,
-    app_kind: &str,
-    local_id: &str,
-    document_id_hint: Option<&str>,
-    runtime_seed: &str,
-    user_id: Option<&str>,
-    device_signing_public_key: Option<&[u8]>,
+    scope: &RecordWriterScope<'_>,
 ) -> Result<RecordWriter, SyncError> {
-    let Some(row) = get_document(storage, app_kind, local_id)? else {
+    let Some(row) = get_document(storage, scope.app_kind, scope.local_id)? else {
         return new_record_writer_for_signer(
             rng,
-            app_kind,
-            local_id,
-            document_id_hint,
-            runtime_seed,
-            user_id,
-            device_signing_public_key,
+            scope.app_kind,
+            scope.local_id,
+            scope.document_id_hint,
+            scope.runtime_seed,
+            scope.user_id,
+            scope.device_signing_public_key,
         );
     };
-    let doc_id = row.document_id.as_deref().or(document_id_hint);
-    let peer_id = derive_peer_id_with_optional_key(
-        Some(runtime_seed),
-        1,
-        user_id,
-        app_kind,
-        local_id,
-        doc_id,
-        row.recovery_document_id.as_deref(),
-        row.peer_salt.as_deref(),
-        device_signing_public_key,
-    )?;
+    let doc_id = row.document_id.as_deref().or(scope.document_id_hint);
+    let peer_id = derive_peer_id_with_optional_key(&PeerIdDerivationInput {
+        runtime_seed: Some(scope.runtime_seed),
+        base_peer_id: 1,
+        user_id: scope.user_id,
+        app_kind: scope.app_kind,
+        local_id: scope.local_id,
+        document_id: doc_id,
+        recovery_document_id: row.recovery_document_id.as_deref(),
+        peer_salt: row.peer_salt.as_deref(),
+        device_signing_public_key: scope.device_signing_public_key,
+    })?;
     Ok(RecordWriter {
         peer_id,
         new_row_salt: None,

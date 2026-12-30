@@ -140,43 +140,69 @@ pub fn derive_signed_record_peer_id(
         .map_err(|err| SyncError::Crypto(err.to_string()))
 }
 
+/// Inputs for [`derive_peer_id_with_optional_key`].
+#[derive(Debug, Clone, Copy)]
+pub struct PeerIdDerivationInput<'a> {
+    /// Optional runtime peer seed for legacy seed derivation.
+    pub runtime_seed: Option<&'a str>,
+    /// Fallback base peer ID when `runtime_seed` is absent.
+    pub base_peer_id: u64,
+    /// Authenticated user ID, if known.
+    pub user_id: Option<&'a str>,
+    /// Application kind (`"documents"` or `"container-metadata"`).
+    pub app_kind: &'a str,
+    /// Local record identifier.
+    pub local_id: &'a str,
+    /// Server document ID, if known.
+    pub document_id: Option<&'a str>,
+    /// Recovery document ID, if any.
+    pub recovery_document_id: Option<&'a str>,
+    /// Per-document `peer_salt`, if assigned.
+    pub peer_salt: Option<&'a str>,
+    /// Full 2,592-byte ML-DSA-87 public key when enrolled.
+    pub device_signing_public_key: Option<&'a [u8]>,
+}
+
 /// Derives a record peer ID using HKDF-SHA256 bound to `device_signing_public_key`
 /// whenever a full ML-DSA-87 key, a document scope ID, and a non-empty
 /// `peer_salt` are available; otherwise falls back to legacy seed derivation.
 ///
 /// # Errors
 /// Returns [`SyncError`] on HKDF or seed serialization failure.
-#[allow(clippy::too_many_arguments)]
 pub fn derive_peer_id_with_optional_key(
-    runtime_seed: Option<&str>,
-    base_peer_id: u64,
-    user_id: Option<&str>,
-    app_kind: &str,
-    local_id: &str,
-    document_id: Option<&str>,
-    recovery_document_id: Option<&str>,
-    peer_salt: Option<&str>,
-    device_signing_public_key: Option<&[u8]>,
+    input: &PeerIdDerivationInput<'_>,
 ) -> Result<u64, SyncError> {
-    let salt = peer_salt.filter(|s| !s.is_empty());
+    let salt = input.peer_salt.filter(|s| !s.is_empty());
     if let (Some(pk), Some(s), Some(doc_id)) = (
-        device_signing_public_key.filter(|k| k.len() == ML_DSA87_PUBLIC_KEY_BYTES),
+        input
+            .device_signing_public_key
+            .filter(|k| k.len() == ML_DSA87_PUBLIC_KEY_BYTES),
         salt,
-        resolve_peer_claim_document_id(app_kind, local_id, document_id, recovery_document_id),
+        resolve_peer_claim_document_id(
+            input.app_kind,
+            input.local_id,
+            input.document_id,
+            input.recovery_document_id,
+        ),
     ) {
         return derive_signed_record_peer_id(pk, &doc_id, s);
     }
-    if let Some(seed) = runtime_seed.filter(|s| !s.is_empty()) {
-        return super::record_writer::derive_record_peer_id(seed, user_id, local_id, salt);
+    if let Some(seed) = input.runtime_seed.filter(|s| !s.is_empty()) {
+        return super::record_writer::derive_record_peer_id(
+            seed,
+            input.user_id,
+            input.local_id,
+            salt,
+        );
     }
     match salt {
         Some(s) => super::record_writer::derive_salted_peer_id(
-            base_peer_id,
-            user_id.unwrap_or(""),
-            local_id,
+            input.base_peer_id,
+            input.user_id.unwrap_or(""),
+            input.local_id,
             s,
         ),
-        None => Ok(base_peer_id),
+        None => Ok(input.base_peer_id),
     }
 }
 

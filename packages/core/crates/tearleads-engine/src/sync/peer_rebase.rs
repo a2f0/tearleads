@@ -84,6 +84,17 @@ impl std::fmt::Debug for PeerRefusalRecovery {
     }
 }
 
+/// Committed and unsent version bounds supplied to [`plan_peer_refusal_recovery_with_claim`].
+#[derive(Debug, Clone, Copy)]
+pub struct PeerRefusalBounds<'a> {
+    /// Known server-committed version vector, if any.
+    pub committed_version: Option<&'a str>,
+    /// Pending base version vectors covering in-flight edits.
+    pub pending_bases: &'a [Option<&'a str>],
+    /// Partial counter ranges of queued local updates.
+    pub queued: &'a [QueuedRangeBounds],
+}
+
 /// Plans recovery from a `409 document_sync_peer_owned` or
 /// `409 document_sync_dependency_uncommitted` refusal (`peerRefusalRecovery.ts`).
 ///
@@ -109,9 +120,11 @@ pub fn plan_peer_refusal_recovery(
         new_peer,
         refusal_kind,
         refusal_frontiers,
-        committed_version,
-        pending_bases,
-        queued,
+        &PeerRefusalBounds {
+            committed_version,
+            pending_bases,
+            queued,
+        },
         None,
     )
 }
@@ -123,15 +136,12 @@ pub fn plan_peer_refusal_recovery(
 /// # Errors
 /// Returns [`SyncError`] if `new_peer` already authored ops in `live`, if
 /// causal closure would cut committed ops, or on Loro/signing error.
-#[allow(clippy::too_many_arguments)]
 pub fn plan_peer_refusal_recovery_with_claim(
     live: &LoroDoc,
     new_peer: PeerID,
     refusal_kind: PeerRefusalKind,
     refusal_frontiers: &[DocumentPeerFrontier],
-    committed_version: Option<&str>,
-    pending_bases: &[Option<&str>],
-    queued: &[QueuedRangeBounds],
+    bounds: &PeerRefusalBounds<'_>,
     rebase_claim: Option<RebasePeerClaim<'_>>,
 ) -> Result<PeerRefusalRecovery, SyncError> {
     if refusal_frontiers.is_empty() {
@@ -139,8 +149,8 @@ pub fn plan_peer_refusal_recovery_with_claim(
     }
     live.commit();
     let live_vv = vv_to_map(&live.oplog_vv());
-    let unsent_start = compute_unsent_start(&live_vv, pending_bases, queued)?;
-    let committed_map = vv_to_map(&decode_version_vector(committed_version)?);
+    let unsent_start = compute_unsent_start(&live_vv, bounds.pending_bases, bounds.queued)?;
+    let committed_map = vv_to_map(&decode_version_vector(bounds.committed_version)?);
     let known_committed = compute_known_committed(&live_vv, &committed_map, &unsent_start);
 
     let mut refused_map: PeerCounterList = Vec::new();
