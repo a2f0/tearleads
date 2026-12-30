@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use serde_json::{Value, json};
-use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
-};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
@@ -13,13 +13,12 @@ use super::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for, status_resp,
 };
-use super::sync_document_stale_heal_keyring_helpers::assert_corrupt_inline_keyring_fails_hard;
+use super::sync_document_stale_heal_keyring_helpers::{
+    CapturedHealedBundle, assert_corrupt_inline_keyring_fails_hard, push_stale_heal_bundle,
+    push_stale_heal_bundle_with_http, queue_local_note_update, sync_ok_resp,
+};
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
-use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
-use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
-};
 use crate::sync::SyncError;
 use crate::sync::crypto_dek::{
     DocumentDekPredecessorBridgeInput, open_document_dek_keyring,
@@ -28,8 +27,7 @@ use crate::sync::crypto_dek::{
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::document_stale_heal::{
-    DocumentHealedPushResult, is_content_key_bundle_stale, plan_stale_document_content_key_heal,
-    push_queued_document_updates_with_heal,
+    is_content_key_bundle_stale, push_queued_document_updates_with_heal,
 };
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::mutations::{
@@ -92,29 +90,15 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
         make_stale_doc_projection(&doc_plan, &root_v2, 2, &stale_ckb);
     assert!(is_content_key_bundle_stale(&stale_doc_proj).unwrap());
 
-    // Heal stale DEK bundle (epoch 1 -> 2) with empty known_keks:
-    // unwraps root_v2 via Alice's ML-KEM secret key and opens root_v2's keyring for root_v1!
-    let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
-    let healed2 = {
-        let mut c_noop = authed_mock_client(&mut http_noop, &clock);
-        plan_stale_document_content_key_heal(
-            &mut c_noop,
-            &crypto,
-            &mut rng,
-            &stale_doc_proj,
-            &alice.author,
-            &caller_keys,
-            &known_keks,
-            &signer_keys,
-            &group_policies,
-            ctx.now_iso,
-        )
-        .unwrap()
-    };
+    // Heal stale DEK bundle (epoch 1 -> 2) with empty known_keks through the
+    // blocking push path: unwraps root_v2 via Alice's ML-KEM secret key and
+    // opens root_v2's keyring for root_v1!
+    let healed2 =
+        push_stale_heal_bundle(&mut rng, &clock, &stale_doc_proj, &ctx, &known_keks, None).unwrap();
     assert_eq!(healed2.content_key_epoch, 2);
-    assert_ne!(*healed2.new_dek, *doc_plan.document_dek);
 
-    verify_healed_epoch2_bundle(&alice, &doc_plan, &root_v2, &healed2);
+    let healed2_dek = verify_healed_epoch2_bundle(&alice, &doc_plan, &root_v2, &healed2);
+    assert_ne!(*healed2_dek, *doc_plan.document_dek);
     verify_dek_log_fallback_epoch3(
         &mut rng,
         &clock,
@@ -122,6 +106,7 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
         &doc_plan,
         &root_v2,
         &healed2,
+        &healed2_dek,
         &ctx,
         &known_keks,
     );
@@ -142,10 +127,9 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
     let refused = push("older.db", &before_the_rekey(&stale_doc_proj, &root)).map(drop);
     assert_refused("document", refused, KeyingVerificationCode::Rollback);
 
-    let res = push("client.db", &stale_doc_proj).unwrap();
-    assert!(res.healed_material.is_some());
+    let outcome = push("client.db", &stale_doc_proj).unwrap();
     assert!(matches!(
-        res.outcome,
+        outcome,
         DocumentPushOutcome::Synced {
             settled_count: 1,
             ..
@@ -205,8 +189,8 @@ fn verify_healed_epoch2_bundle(
     alice: &UserActor,
     doc_plan: &crate::sync::mutations::MetadataDocumentCreatePlan,
     root_v2: &crate::sync::mutations::ContainerRotationPlan,
-    healed2: &crate::sync::document_stale_heal::ResolvedStaleHealMaterial,
-) {
+    healed2: &CapturedHealedBundle,
+) -> zeroize::Zeroizing<[u8; 32]> {
     let crypto = &PureRustBulkCrypto;
     let doc_id = &doc_plan.document_id;
     let _ = verify_signed_document_content_key_bundle(
@@ -230,7 +214,6 @@ fn verify_healed_epoch2_bundle(
     )
     .unwrap()
     .unwrap();
-    assert_eq!(*unwrapped_new, *healed2.new_dek);
     let kr = &healed2.response_bundle["sealedKeyring"];
     let opened_kr = open_document_dek_keyring(
         crypto,
@@ -239,7 +222,7 @@ fn verify_healed_epoch2_bundle(
         &healed2.content_key_commitment,
         kr["iv"].as_str().unwrap(),
         kr["sealed"].as_str().unwrap(),
-        &healed2.new_dek,
+        &unwrapped_new,
     )
     .unwrap();
     assert_eq!(*opened_kr[0].key_material, *doc_plan.document_dek);
@@ -255,10 +238,11 @@ fn verify_healed_epoch2_bundle(
             iv_b64: br["iv"].as_str().unwrap(),
             wrapped_key_b64: br["wrappedKey"].as_str().unwrap(),
         },
-        &healed2.new_dek,
+        &unwrapped_new,
     )
     .unwrap();
     assert_eq!(*bridge_dek, *doc_plan.document_dek);
+    unwrapped_new
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -268,7 +252,8 @@ fn verify_dek_log_fallback_epoch3(
     alice: &UserActor,
     doc_plan: &crate::sync::mutations::MetadataDocumentCreatePlan,
     root_v2: &crate::sync::mutations::ContainerRotationPlan,
-    healed2: &crate::sync::document_stale_heal::ResolvedStaleHealMaterial,
+    healed2: &CapturedHealedBundle,
+    healed2_dek: &zeroize::Zeroizing<[u8; 32]>,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
@@ -301,50 +286,60 @@ fn verify_dek_log_fallback_epoch3(
     let ep2_comm = healed2.content_key_commitment.clone();
     let ep2_bridge = healed2.response_bundle["predecessorBridge"].clone();
     let did_for_log = doc_id.clone();
-    let mut http_log = DynamicMockHttp::new(move |req| {
-        assert!(req.url.contains("/dek-log"));
-        json_resp(
-            200,
-            &json!({
-                "documentId": did_for_log,
-                "hasMore": false,
-                "epochs": [
-                    {
-                        "contentKeyEpoch": 1,
-                        "contentKeyCommitment": ep1_comm,
-                        "predecessorBridge": Value::Null,
-                        "sealedKeyring": Value::Null,
-                        "targets": [],
-                    },
-                    {
-                        "contentKeyEpoch": 2,
-                        "contentKeyCommitment": ep2_comm,
-                        "predecessorBridge": ep2_bridge,
-                        "sealedKeyring": Value::Null,
-                        "targets": [],
-                    },
-                ],
-            }),
-        )
-    });
-    let healed3 = {
-        let mut c_log = authed_mock_client(&mut http_log, clock);
-        plan_stale_document_content_key_heal(
-            &mut c_log,
-            crypto,
-            rng,
-            &stale_ep2_proj,
-            &alice.author,
-            ctx.caller_keys,
-            known_keks,
-            ctx.signer_public_keys,
-            ctx.group_policies,
-            ctx.now_iso,
-        )
-        .unwrap()
-    };
+    let dek_log_calls = Rc::new(Cell::new(0_usize));
+    let dek_log_calls_ref = Rc::clone(&dek_log_calls);
+    let healed3 = push_stale_heal_bundle_with_http(
+        rng,
+        clock,
+        &stale_ep2_proj,
+        ctx,
+        known_keks,
+        None,
+        move |req| {
+            assert!(req.url.contains("/dek-log"), "unexpected HTTP {}", req.url);
+            dek_log_calls_ref.set(dek_log_calls_ref.get() + 1);
+            json_resp(
+                200,
+                &json!({
+                    "documentId": did_for_log,
+                    "hasMore": false,
+                    "epochs": [
+                        {
+                            "contentKeyEpoch": 1,
+                            "contentKeyCommitment": ep1_comm,
+                            "predecessorBridge": Value::Null,
+                            "sealedKeyring": Value::Null,
+                            "targets": [],
+                        },
+                        {
+                            "contentKeyEpoch": 2,
+                            "contentKeyCommitment": ep2_comm,
+                            "predecessorBridge": ep2_bridge,
+                            "sealedKeyring": Value::Null,
+                            "targets": [],
+                        },
+                    ],
+                }),
+            )
+        },
+    )
+    .unwrap();
     assert_eq!(healed3.content_key_epoch, 3);
-    assert_eq!(http_log.requests.len(), 1);
+    assert_eq!(dek_log_calls.get(), 1);
+    let mut v3_keks = StringMap::new();
+    v3_keks.insert(
+        root_v3.container_key_epoch_id.clone(),
+        root_v3.container_kek.clone(),
+    );
+    let healed3_dek = unwrap_document_dek_from_targets(
+        doc_id,
+        3,
+        &healed3.content_key_commitment,
+        healed3.response_bundle["targets"].as_array(),
+        &v3_keks,
+    )
+    .unwrap()
+    .unwrap();
     let kr3 = &healed3.response_bundle["sealedKeyring"];
     let opened_kr3 = open_document_dek_keyring(
         crypto,
@@ -353,12 +348,12 @@ fn verify_dek_log_fallback_epoch3(
         &healed3.content_key_commitment,
         kr3["iv"].as_str().unwrap(),
         kr3["sealed"].as_str().unwrap(),
-        &healed3.new_dek,
+        &healed3_dek,
     )
     .unwrap();
     assert_eq!(opened_kr3.len(), 2);
     assert_eq!(*opened_kr3[0].key_material, *doc_plan.document_dek);
-    assert_eq!(*opened_kr3[1].key_material, *healed2.new_dek);
+    assert_eq!(*opened_kr3[1].key_material, **healed2_dek);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -373,33 +368,10 @@ fn push_again_after_409(
     v2_target_hash: &str,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &mut StringMap<zeroize::Zeroizing<[u8; 32]>>,
-) -> Result<DocumentHealedPushResult, SyncError> {
+) -> Result<DocumentPushOutcome, SyncError> {
     let crypto = &PureRustBulkCrypto;
-    let loro = create_document_with_peer_id(101).unwrap();
-    initialize_document_kind(&loro, "note").unwrap();
-    set_document_text(&loro, "Healed note").unwrap();
-    let blob = export_updates_since(&loro, None).unwrap();
-    let vv = encode_version_vector(&loro);
     let update_id = "22222222-2222-4222-8222-222222222222";
-    append_history_updates(
-        db,
-        &[DocumentHistoryUpdate {
-            id: "hist-heal-1".to_owned(),
-            app_kind: "note".to_owned(),
-            local_id: "local-note-1".to_owned(),
-            update_data: encode_base64(&blob),
-            created_at: ctx.now_iso.to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id: update_id.to_owned(),
-                partial: Some(PartialVersionRange {
-                    start_version_vector: String::new(),
-                    end_version_vector: vv,
-                }),
-                rekey_count: 0,
-            },
-        }],
-    )
-    .unwrap();
+    queue_local_note_update(db, "local-note-1", update_id, ctx.now_iso);
 
     let proj_for_retry = refreshed.clone();
     let mut first_sync = true;
@@ -421,23 +393,7 @@ fn push_again_after_409(
             );
         }
         assert_eq!(body["contentKeyBundle"]["contentKeyEpoch"], 2);
-        json_resp(
-            200,
-            &json!({
-                "documentId": did_push,
-                "acceptedOutgoingUpdateIds": [update_id],
-                "commitLsn": "0/100",
-                "commitLsnMode": "tracked",
-                "contentKeyBundles": [],
-                "pullPage": {
-                    "hasMore": false,
-                    "nextCursor": Value::Null,
-                    "throughUpdateCount": 0,
-                    "throughUpdateId": Value::Null,
-                },
-                "updates": [],
-            }),
-        )
+        sync_ok_resp(&did_push, update_id, "0/100")
     });
     let mut c_push = authed_mock_client(&mut http_push, clock);
     let frontier = DocumentPullFrontier {

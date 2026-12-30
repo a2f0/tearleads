@@ -4,9 +4,6 @@ use std::cell::RefCell;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
-use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
-};
 use tearleads_core::canonical::StringMap;
 
 use super::sync_container_query_helpers::{
@@ -16,12 +13,9 @@ use super::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
     make_ctx, make_root_plan, signer_keys_for,
 };
+use super::sync_document_stale_heal_keyring_helpers::{queue_local_note_update, sync_ok_resp};
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
-use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
-use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
-};
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::document_stale_heal::push_queued_document_updates_with_heal;
@@ -104,37 +98,6 @@ fn build_stale_mid_and_doc(
     stale_mid["path"][0] = root_v2.writer_projection["path"][0].clone();
     stale_mid["containerKeks"][0] = root_v2.writer_projection["containerKeks"][0].clone();
     (stale_mid, DocPlanSnapshot::from_plan(&doc_plan))
-}
-
-fn queue_note_update(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    update_id: &str,
-    now: &str,
-) {
-    let loro = create_document_with_peer_id(303).unwrap();
-    initialize_document_kind(&loro, "note").unwrap();
-    set_document_text(&loro, "Rekeyed ancestor then healed").unwrap();
-    let blob = export_updates_since(&loro, None).unwrap();
-    let vv = encode_version_vector(&loro);
-    append_history_updates(
-        db,
-        &[DocumentHistoryUpdate {
-            id: "hist-real-rekey-1".to_owned(),
-            app_kind: "note".to_owned(),
-            local_id: "local-note-rekey".to_owned(),
-            update_data: encode_base64(&blob),
-            created_at: now.to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id: update_id.to_owned(),
-                partial: Some(PartialVersionRange {
-                    start_version_vector: String::new(),
-                    end_version_vector: vv,
-                }),
-                rekey_count: 0,
-            },
-        }],
-    )
-    .unwrap();
 }
 
 fn build_doc_proj_for_mid(doc: &DocPlanSnapshot, mid_proj: &Value, mid_key_epoch: u32) -> Value {
@@ -242,21 +205,7 @@ fn build_rekey_and_sync_http(
         assert!(req.url.contains("/sync"), "unexpected url {}", req.url);
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         assert_eq!(body["contentKeyBundle"]["contentKeyEpoch"], 2);
-        json_resp(
-            200,
-            &json!({
-                "documentId": doc.document_id,
-                "acceptedOutgoingUpdateIds": [update_id],
-                "commitLsn": "0/400",
-                "commitLsnMode": "tracked",
-                "contentKeyBundles": [],
-                "pullPage": {
-                    "hasMore": false, "nextCursor": Value::Null,
-                    "throughUpdateCount": 0, "throughUpdateId": Value::Null,
-                },
-                "updates": [],
-            }),
-        )
+        sync_ok_resp(&doc.document_id, update_id, "0/400")
     })
 }
 
@@ -288,7 +237,7 @@ fn document_push_heal_actually_rekeys_stale_ancestor_refetches_and_heals() {
         ctx.now_iso,
     );
     let update_id = "88888888-8888-4888-8888-888888888888";
-    queue_note_update(&mut db, update_id, ctx.now_iso);
+    queue_local_note_update(&mut db, "local-note-rekey", update_id, ctx.now_iso);
     let stale_doc_proj = build_doc_proj_for_mid(&doc, &stale_mid, 1);
 
     let mut http = build_rekey_and_sync_http(stale_mid, doc.clone(), update_id);
@@ -307,7 +256,7 @@ fn document_push_heal_actually_rekeys_stale_ancestor_refetches_and_heals() {
     };
     let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
-    let res = push_queued_document_updates_with_heal(
+    let outcome = push_queued_document_updates_with_heal(
         &mut db,
         &mut client,
         &crypto,
@@ -323,10 +272,8 @@ fn document_push_heal_actually_rekeys_stale_ancestor_refetches_and_heals() {
         &mut known_keks,
     )
     .unwrap();
-    assert_eq!(res.repaired_containers, vec!["ctr-mid".to_owned()]);
-    assert!(res.healed_material.is_some());
     assert!(matches!(
-        res.outcome,
+        outcome,
         DocumentPushOutcome::Synced {
             settled_count: 1,
             ..

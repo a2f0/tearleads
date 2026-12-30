@@ -525,7 +525,7 @@
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_stale_heal.rs": {
-      "rustTooManyArguments": 4
+      "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_stale_heal_seal.rs": {
       "rustTooManyArguments": 1
