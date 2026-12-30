@@ -15,68 +15,74 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 #[cfg(test)]
 use crate::{
-    commands_backup::{
+    backup::commands_backup::{
         cmd_delete_blob, cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup,
         cmd_write_blob,
     },
-    commands_backup_stream::{
+    backup::commands_backup_stream::{
         cmd_abort_backup_session, cmd_append_backup_restore_chunk, cmd_begin_backup_export,
         cmd_begin_backup_restore, cmd_finish_backup_export, cmd_finish_backup_restore,
         cmd_read_backup_export_chunk,
     },
-    commands_blob_info::cmd_list_blob_info,
+    blobs::commands_blob_info::cmd_list_blob_info,
+    blobs::commands_thumbnails::{
+        cmd_clear_blob_thumbnails, cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail,
+        cmd_list_blobs_needing_thumbnails, cmd_record_blob_thumbnail,
+    },
     commands_bootstrap::{
         cmd_bootstrap_local_root_container, cmd_get_bound_user_id,
         cmd_get_database_characteristics, cmd_set_identity_account_binding,
     },
-    commands_calendar_queries::{cmd_list_calendar_sources, cmd_query_calendar},
-    commands_contacts::{cmd_list_contact_identity_candidates, cmd_list_contacts},
-    commands_container_mutations::dispatch_mutation_or_seed_method,
-    commands_containers::{cmd_get_container, cmd_list_containers, cmd_upsert_container},
-    commands_doc_lifecycle::{
+    commands_slices::{cmd_get_slice_snapshot, cmd_list_slice_revisions, dirty_slices_for_command},
+    containers::commands_container_mutations::dispatch_mutation_or_seed_method,
+    containers::commands_containers::{
+        cmd_get_container, cmd_list_containers, cmd_upsert_container,
+    },
+    containers::commands_held_places::cmd_confirm_held_place,
+    documents::commands_doc_lifecycle::{
         cmd_delete_document, cmd_list_document_container_links, cmd_list_document_history,
     },
-    commands_documents::{cmd_list_documents, cmd_read_document, cmd_save_document},
-    commands_held_places::cmd_confirm_held_place,
-    commands_org::{
+    documents::commands_documents::{cmd_list_documents, cmd_read_document, cmd_save_document},
+    documents::commands_projection::{
+        cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
+        cmd_list_recovery_folders, cmd_set_container_primary_document,
+    },
+    documents::commands_sessions::{
+        cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
+        cmd_open_document_session, cmd_run_index_backfill_batch,
+    },
+    org::commands_org::{
         cmd_get_device_enrollment, cmd_list_local_intents, cmd_list_local_sync_notices,
         cmd_list_org_sync_pauses, cmd_list_security_incidents, cmd_record_security_incident,
         cmd_set_org_sync_pause,
     },
-    commands_org_read_model::cmd_get_org_read_model,
-    commands_pending_writes::json::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes},
-    commands_projection::{
-        cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
-        cmd_list_recovery_folders, cmd_set_container_primary_document,
-    },
-    commands_queries::{cmd_list_all_documents, cmd_load_document_summary, cmd_search_documents},
-    commands_remote::{
-        cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
-    },
-    commands_remote_org_local::{
+    org::commands_org_read_model::cmd_get_org_read_model,
+    org::commands_remote_org_local::{
         cmd_abandon_policy_journal, cmd_discard_unreadable_policy_journal,
         cmd_get_policy_journal_status, cmd_measure_org_device_data_usage,
     },
-    commands_remote_reset::cmd_clear_remote_sync_state,
-    commands_sessions::{
-        cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
-        cmd_open_document_session, cmd_run_index_backfill_batch,
+    queries::commands_calendar_queries::{cmd_list_calendar_sources, cmd_query_calendar},
+    queries::commands_contacts::{cmd_list_contact_identity_candidates, cmd_list_contacts},
+    queries::commands_pending_writes::json::{
+        cmd_dismiss_local_sync_notice, cmd_list_pending_writes,
     },
-    commands_slices::{cmd_get_slice_snapshot, cmd_list_slice_revisions, dirty_slices_for_command},
-    commands_sync::{
+    queries::commands_queries::{
+        cmd_list_all_documents, cmd_load_document_summary, cmd_search_documents,
+    },
+    remote::commands_remote::{
+        cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
+    },
+    remote::commands_remote_reset::cmd_clear_remote_sync_state,
+    remote::remote_secrets::cmd_take_remote_workflow_result,
+    sync::commands_sync::{
         cmd_clear_session, cmd_install_blob_key, cmd_sync_http_error, cmd_sync_http_response,
         cmd_sync_init, cmd_sync_logout, cmd_sync_refresh_root_lane, cmd_sync_request_attachment,
         cmd_sync_request_crawl, cmd_sync_request_document, cmd_sync_set_online,
         cmd_sync_set_session, cmd_sync_status, cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close,
         cmd_sync_ws_frame, cmd_sync_ws_open,
     },
-    commands_sync_creds::cmd_sync_install_credentials,
-    commands_thumbnails::{
-        cmd_clear_blob_thumbnails, cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail,
-        cmd_list_blobs_needing_thumbnails, cmd_record_blob_thumbnail,
-    },
-    remote_secrets::cmd_take_remote_workflow_result,
-    sync_download_history::{cmd_clear_download_history, cmd_list_download_history},
+    sync::commands_sync_creds::cmd_sync_install_credentials,
+    sync::sync_download_history::{cmd_clear_download_history, cmd_list_download_history},
 };
 
 /// Stateless convenience dispatcher creating an ephemeral [`WasmEngineState`]

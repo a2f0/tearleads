@@ -7,7 +7,7 @@ use tearleads_engine::blobs::envelope::ENCRYPTED_BLOB_MAGIC;
 use tearleads_engine::crdt::{decode_version_vector, derive_peer_id};
 use tearleads_engine::sync::hex_lower;
 
-use crate::commands_documents::derive_record_peer_id;
+use crate::documents::commands_documents::derive_record_peer_id;
 use crate::test_host::{NativeCallbackHost, call_cmd, call_cmd_raw};
 
 pub(crate) fn test_blob_key_b64() -> String {

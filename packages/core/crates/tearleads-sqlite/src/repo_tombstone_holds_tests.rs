@@ -216,8 +216,11 @@ const NAMES_ALL_LINKS: [(&str, usize); 27] = [
     ("tearleads-engine/src/sync/local_root_reconcile_fold.rs", 4),
     ("tearleads-engine/src/sync/remote_reset_clear.rs", 2),
     ("tearleads-engine/src/sync/remote_reset_scope.rs", 1),
-    ("tearleads-runtime/src/sync_intent_documents.rs", 1),
-    ("tearleads-runtime/src/sync_workflow_codec.rs", 1),
+    (
+        "tearleads-runtime/src/sync/intents/sync_intent_documents.rs",
+        1,
+    ),
+    ("tearleads-runtime/src/sync/sync_workflow_codec.rs", 1),
 ];
 
 #[test]

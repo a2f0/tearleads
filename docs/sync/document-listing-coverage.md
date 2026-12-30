@@ -92,7 +92,7 @@ adding an update. The mechanism is the one
   no document
   ([restart and reconnect](./request-budgets.md#restart-and-reconnect)). It also
   asks again for every read still owed
-  ([`enqueue_owed_document_reads`](../../packages/core/crates/tearleads-runtime/src/sync_durable_recovery.rs)),
+  ([`enqueue_owed_document_reads`](../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_durable_recovery.rs)),
   except where the last sync failed: that record waits for another trigger. The
   TypeScript runtime listed every lane's heads once a launch, which also
   noticed a record whose cursor or head had fallen behind a row it was served
