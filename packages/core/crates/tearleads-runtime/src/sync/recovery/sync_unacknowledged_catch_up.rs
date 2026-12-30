@@ -259,25 +259,32 @@ impl WasmSyncRuntime {
     }
 
     /// Releases unsettled extra admitted parent-lane scheduler tokens (skipping
-    /// index 0, which `start_parent_lane`'s caller fails, and skipping any lane
-    /// `build_active_parent_lanes` already settled as paused or tombstoned) and
-    /// settles any unadmitted catch-up sweep if `"root"` was in the batch.
-    pub(crate) fn on_unbuilt_parent_batch_failed(
+    /// index 0, which `start_parent_lane`'s caller fails unless already settled,
+    /// and skipping any lane `build_active_parent_lanes` already settled as
+    /// paused or tombstoned), settles any unadmitted catch-up sweep if `"root"`
+    /// was in the batch, and suppresses caller failure when index 0 was already
+    /// settled.
+    pub(crate) fn handle_unbuilt_parent_batch(
         &mut self,
         batch_admitted: &[(AdmittedLane, Option<String>)],
-        settled_mask: u32,
+        settled: &[bool],
         now_ms: u64,
-        err: &(&'static str, String),
-    ) {
+        err: (&'static str, String),
+    ) -> Result<crate::sync::sync_lanes::LaneStartOutcome, (&'static str, String)> {
         let sync_err = SyncError::Protocol(format!("{}: {}", err.0, err.1));
         for (idx, (extra, _)) in batch_admitted.iter().enumerate().skip(1) {
-            if idx < 32 && (settled_mask & (1_u32 << idx)) != 0 {
+            if settled.get(idx).copied().unwrap_or(false) {
                 continue;
             }
             self.fail_live_lane(&extra.key, extra.token, now_ms, &sync_err);
         }
         if batch_admitted.iter().any(|(_, pid)| pid.is_none()) {
             self.settle_unadmitted_unacknowledged_catch_up(now_ms);
+        }
+        if settled.first().copied().unwrap_or(false) {
+            Ok(crate::sync::sync_lanes::LaneStartOutcome::Settled)
+        } else {
+            Err(err)
         }
     }
 
@@ -292,6 +299,11 @@ impl WasmSyncRuntime {
     fn note_root_crawl_started(&mut self, crawl_id: u64, now_ms: u64) {
         match self.unacknowledged_catch_up.phase {
             CatchUpPhase::Stopped => {}
+            CatchUpPhase::Scheduled { .. } if self.pending_ack_discovery_recovery => {
+                // Keep the original 60-second deadline ticking while deferred
+                // startup discovery is still pending on a hung first socket so
+                // external refreshes cannot starve it indefinitely.
+            }
             CatchUpPhase::AwaitingCrawl { run_id } => {
                 self.unacknowledged_catch_up.phase = CatchUpPhase::Crawling { run_id, crawl_id };
             }

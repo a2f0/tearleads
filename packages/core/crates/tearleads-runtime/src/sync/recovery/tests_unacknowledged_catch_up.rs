@@ -46,6 +46,10 @@ struct CatchUpHarness {
 
 impl CatchUpHarness {
     fn new(allow_ws: bool) -> Self {
+        Self::build(allow_ws, false)
+    }
+
+    fn build(allow_ws: bool, drop_pauses: bool) -> Self {
         let host = NativeCallbackHost::open_memory().unwrap();
         let mut state = WasmEngineState::new();
         let _: MigrateSchemaResponse = call_proto(
@@ -55,6 +59,13 @@ impl CatchUpHarness {
             &MigrateSchemaRequest {},
         )
         .unwrap();
+        if drop_pauses {
+            crate::queries::tests_query_ops::exec_sql(
+                &host,
+                r#"DROP TABLE "organization_sync_pauses""#,
+                Vec::new(),
+            );
+        }
         let _: SyncInitResponse = call_proto(
             &host,
             &mut state,
@@ -110,14 +121,14 @@ impl CatchUpHarness {
         }
     }
 
-    fn seed_owed_container(&self, container_id: &str) {
+    fn seed_container(&self, container_id: &str, org_id: &str) {
         let now_iso = "2026-04-07T00:00:00.000Z";
         let mut storage = HostStoragePort::new(&self.host);
         upsert_container(
             &mut storage,
             &ContainerRecord {
                 id: container_id.to_owned(),
-                organization_id: "org-1".to_owned(),
+                organization_id: org_id.to_owned(),
                 parent_id: None,
                 metadata_document_id: None,
                 system_slot: None,
@@ -132,12 +143,17 @@ impl CatchUpHarness {
             },
         )
         .unwrap();
+    }
+
+    fn seed_owed_container(&self, container_id: &str) {
+        self.seed_container(container_id, "org-1");
+        let mut storage = HostStoragePort::new(&self.host);
         request_document_lane_revalidations(
             &mut storage,
             &[DocumentLaneRevalidation {
                 container_id: container_id.to_owned(),
                 revision: "rev-1".to_owned(),
-                requested_at: now_iso.to_owned(),
+                requested_at: "2026-04-07T00:00:00.000Z".to_owned(),
             }],
         )
         .unwrap();
@@ -148,6 +164,45 @@ impl CatchUpHarness {
             .sync
             .as_ref()
             .and_then(crate::sync::sync_runtime::WasmSyncRuntime::unacknowledged_catch_up_wakeup_ms)
+    }
+
+    fn assert_wakeup(&self, expected: Option<u64>) {
+        assert_eq!(self.wakeup_ms(), expected);
+    }
+
+    fn pending_ack_recovery(&self) -> bool {
+        self.state
+            .sync
+            .as_ref()
+            .unwrap()
+            .pending_ack_discovery_recovery
+    }
+
+    fn first_http_request_id(status: &SyncStatus) -> u64 {
+        status
+            .effects
+            .iter()
+            .find_map(|fx| match fx.effect.as_ref() {
+                Some(Effect::SendHttp(http)) => Some(http.request_id),
+                _ => None,
+            })
+            .expect("expected SendHttp effect")
+    }
+
+    fn has_parent_lane_query(status: &SyncStatus) -> bool {
+        status.effects.iter().any(|fx| {
+            matches!(
+                fx.effect.as_ref(),
+                Some(Effect::SendHttp(http)) if http.url.ends_with("/containers/parent-lanes/query")
+            )
+        })
+    }
+
+    fn fire_catch_up_at(&mut self, due_ms: u64) -> SyncStatus {
+        self.advance_and_drive_to(due_ms - 1);
+        self.host.advance_ms(1);
+        let (timer_id, _) = self.active_timer.expect("60s timer armed");
+        self.fire_timer(timer_id)
     }
 
     fn record_timer(&mut self, status: &SyncStatus) {
@@ -279,15 +334,11 @@ impl CatchUpHarness {
                         queue.push(self.deliver_json(http.request_id, code, &body));
                     }
                     Some(Effect::ConnectWebSocket(_)) => {
-                        let resp: SyncOnWsOpenResponse = call_proto(
-                            &self.host,
-                            &mut self.state,
-                            &format!("{SYNC_SVC}/SyncOnWsOpen"),
+                        let st = self.call_sync(
+                            "SyncOnWsOpen",
                             &SyncOnWsOpenRequest {},
-                        )
-                        .unwrap();
-                        let st = resp.status.unwrap();
-                        self.record_timer(&st);
+                            |r: SyncOnWsOpenResponse| r.status,
+                        );
                         queue.push(st);
                     }
                     Some(Effect::SendWebSocket(ws)) => {
@@ -300,17 +351,13 @@ impl CatchUpHarness {
                         let mut frame: Value = serde_json::from_str(text).unwrap();
                         frame["type"] = json!(format!("{}_ack", frame["type"].as_str().unwrap()));
                         frame["authorized"] = json!(true);
-                        let resp: SyncOnWsFrameResponse = call_proto(
-                            &self.host,
-                            &mut self.state,
-                            &format!("{SYNC_SVC}/SyncOnWsFrame"),
+                        let st = self.call_sync(
+                            "SyncOnWsFrame",
                             &SyncOnWsFrameRequest {
                                 text: frame.to_string(),
                             },
-                        )
-                        .unwrap();
-                        let st = resp.status.unwrap();
-                        self.record_timer(&st);
+                            |r: SyncOnWsFrameResponse| r.status,
+                        );
                         queue.push(st);
                     }
                     _ => {}
@@ -386,10 +433,7 @@ fn unacknowledged_start_arms_and_polls_every_60s_across_flapping_reconnects() {
     h.drive(initial);
     assert_eq!(h.ws_ticket_requests, 1);
     assert_eq!(h.parent_lane_queries, 0);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 
     // Flapping ws-ticket failures over the next 59.999s must neither run an
     // early crawl nor reset the 60s catch-up deadline.
@@ -400,10 +444,7 @@ fn unacknowledged_start_arms_and_polls_every_60s_across_flapping_reconnects() {
         h.ws_ticket_requests
     );
     assert_eq!(h.parent_lane_queries, 0);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
     assert_eq!(
         h.active_timer.map(|(_, due)| due),
         Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
@@ -413,18 +454,12 @@ fn unacknowledged_start_arms_and_polls_every_60s_across_flapping_reconnects() {
     // and schedules the next catch-up at +120s.
     h.advance_and_drive_to(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
     assert_eq!(h.parent_lane_queries, 1);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t0 + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t0 + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 
     // A second 60s interval triggers a second periodic crawl.
     h.advance_and_drive_to(t0 + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
     assert_eq!(h.parent_lane_queries, 2);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t0 + 3 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t0 + 3 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 }
 
 #[test]
@@ -433,13 +468,13 @@ fn acknowledged_ws_cancels_catch_up_and_disconnect_rearms_60s_timer() {
     let initial = h.step();
     h.drive(initial);
     let crawls_after_ack = h.parent_lane_queries;
-    assert_eq!(h.wakeup_ms(), None);
+    h.assert_wakeup(None);
 
     // While acknowledged, advancing 120s must not schedule or fire catch-up crawls.
     let t_ack = h.host.now_ms();
     h.advance_and_drive_to(t_ack + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
     assert_eq!(h.parent_lane_queries, crawls_after_ack);
-    assert_eq!(h.wakeup_ms(), None);
+    h.assert_wakeup(None);
 
     // Drop the connection and block reconnects: 60s catch-up arms immediately
     // without forcing a crawl before 60s.
@@ -448,26 +483,20 @@ fn acknowledged_ws_cancels_catch_up_and_disconnect_rearms_60s_timer() {
     let closed = h.close_ws();
     h.drive(closed);
     assert_eq!(h.parent_lane_queries, crawls_after_ack);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t_drop + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t_drop + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 
     h.advance_and_drive_to(t_drop + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS - 1);
     assert_eq!(h.parent_lane_queries, crawls_after_ack);
 
     h.advance_and_drive_to(t_drop + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
     assert_eq!(h.parent_lane_queries, crawls_after_ack + 1);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t_drop + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t_drop + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 
     // Re-acknowledging WS cancels the armed catch-up timer.
     h.allow_ws = true;
     let t_reopen = h.host.now_ms();
     h.advance_and_drive_to(t_reopen + 35_000);
-    assert_eq!(h.wakeup_ms(), None);
+    h.assert_wakeup(None);
 }
 
 #[test]
@@ -477,22 +506,16 @@ fn external_root_refresh_resets_60s_interval_without_double_polling() {
     let initial = h.step();
     h.drive(initial);
     assert_eq!(h.parent_lane_queries, 0);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 
     // At +40s, run an explicit root refresh: the +60s timer must be canceled
     // while the refresh is in flight and rescheduled for +100s once it settles.
     h.advance_and_drive_to(t0 + 40_000);
     let refreshed = h.refresh_root();
-    assert_eq!(h.wakeup_ms(), None);
+    h.assert_wakeup(None);
     h.drive(refreshed);
     assert_eq!(h.parent_lane_queries, 1);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t0 + 40_000 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t0 + 40_000 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 
     // Crossing the old +60s mark must NOT fire a duplicate catch-up crawl.
     h.advance_and_drive_to(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
@@ -511,24 +534,21 @@ fn offline_cancels_timer_online_rearms_and_logout_stops_catch_up() {
 
     let offline = h.set_online(false);
     h.drive(offline);
-    assert_eq!(h.wakeup_ms(), None);
+    h.assert_wakeup(None);
     let crawls_offline = h.parent_lane_queries;
     let t_off = h.host.now_ms();
     h.advance_and_drive_to(t_off + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
     assert_eq!(h.parent_lane_queries, crawls_offline);
-    assert_eq!(h.wakeup_ms(), None);
+    h.assert_wakeup(None);
 
     let t_on = h.host.now_ms();
     let online = h.set_online(true);
     h.drive(online);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t_on + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t_on + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 
     let logged_out = h.logout();
     h.drive(logged_out);
-    assert_eq!(h.wakeup_ms(), None);
+    h.assert_wakeup(None);
 }
 
 #[test]
@@ -537,14 +557,7 @@ fn ws_close_before_ack_starts_catch_up_and_401_renewal_pauses_then_resumes() {
     let t0 = h.host.now_ms();
     // Issue ws-ticket -> 200 -> open WS -> close BEFORE known_containers_ack!
     let step = h.step();
-    let ticket_id = step
-        .effects
-        .iter()
-        .find_map(|fx| match fx.effect.as_ref() {
-            Some(Effect::SendHttp(http)) => Some(http.request_id),
-            _ => None,
-        })
-        .expect("ws-ticket request");
+    let ticket_id = CatchUpHarness::first_http_request_id(&step);
     let connected = h.deliver_json(ticket_id, 200, &json!({ "ticket": "ws-unacked" }));
     assert!(
         connected
@@ -557,28 +570,18 @@ fn ws_close_before_ack_starts_catch_up_and_401_renewal_pauses_then_resumes() {
     assert_eq!(h.parent_lane_queries, 0);
     // The unacknowledged close arms the 60s periodic catch-up timer.
     h.drive(closed);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 
     // A 401 session_refresh_required pauses sync and cancels the 60s catch-up timer.
     h.host.advance_ms(1_000);
     let expired_step = h.step();
-    let next_ticket_id = expired_step
-        .effects
-        .iter()
-        .find_map(|fx| match fx.effect.as_ref() {
-            Some(Effect::SendHttp(http)) => Some(http.request_id),
-            _ => None,
-        })
-        .expect("ws-ticket reconnect request");
+    let next_ticket_id = CatchUpHarness::first_http_request_id(&expired_step);
     let _ = h.deliver_json(
         next_ticket_id,
         401,
         &json!({ "code": "session_refresh_required", "error": "expired" }),
     );
-    assert_eq!(h.wakeup_ms(), None);
+    h.assert_wakeup(None);
 
     // Installing a fresh session token resumes sync and re-arms the 60s catch-up timer.
     let t_renew = h.host.now_ms();
@@ -596,10 +599,7 @@ fn ws_close_before_ack_starts_catch_up_and_401_renewal_pauses_then_resumes() {
     .unwrap();
     let resumed = h.step();
     h.drive(resumed);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t_renew + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t_renew + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 }
 
 #[test]
@@ -614,41 +614,20 @@ fn hung_first_ws_without_ack_releases_deferred_discovery_and_polls_owed_lanes_at
     // yet the 60s catch-up deadline is armed so the session cannot stall forever.
     let initial = h.step();
     h.drive(initial);
-    assert!(
-        h.state
-            .sync
-            .as_ref()
-            .unwrap()
-            .pending_ack_discovery_recovery
-    );
+    assert!(h.pending_ack_recovery());
     assert_eq!(h.parent_lane_queries, 0);
     assert_eq!(h.document_lane_queries, Vec::<String>::new());
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 
     h.advance_and_drive_to(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS - 1);
-    assert!(
-        h.state
-            .sync
-            .as_ref()
-            .unwrap()
-            .pending_ack_discovery_recovery
-    );
+    assert!(h.pending_ack_recovery());
     assert_eq!(h.parent_lane_queries, 0);
     assert_eq!(h.document_lane_queries, Vec::<String>::new());
 
     // At +60s, catch-up fires, releases deferred discovery, crawls the root
     // parent lane, and lists the owed container document lane.
     h.advance_and_drive_to(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
-    assert!(
-        !h.state
-            .sync
-            .as_ref()
-            .unwrap()
-            .pending_ack_discovery_recovery
-    );
+    assert!(!h.pending_ack_recovery());
     assert_eq!(h.parent_lane_queries, 1);
     assert!(
         h.document_lane_queries
@@ -657,9 +636,27 @@ fn hung_first_ws_without_ack_releases_deferred_discovery_and_polls_owed_lanes_at
         "expected owed container document lane to be listed, got {:?}",
         h.document_lane_queries
     );
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t0 + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
+    h.assert_wakeup(Some(t0 + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
+
+    // An external refresh at +40s on a hung first socket must NOT delay
+    // releasing deferred startup discovery beyond the original +60s deadline.
+    let mut h2 = CatchUpHarness::new(true);
+    h2.allow_ws_ack = false;
+    h2.seed_owed_container("ctr-hung-refresh");
+    let t2 = h2.host.now_ms();
+    let init2 = h2.step();
+    h2.drive(init2);
+    h2.advance_and_drive_to(t2 + 40_000);
+    let refreshed = h2.refresh_root();
+    h2.drive(refreshed);
+    assert!(h2.pending_ack_recovery());
+    h2.assert_wakeup(Some(t2 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
+    h2.advance_and_drive_to(t2 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
+    assert!(!h2.pending_ack_recovery());
+    assert!(
+        h2.document_lane_queries
+            .iter()
+            .any(|cid| cid == "ctr-hung-refresh")
     );
 }
 
@@ -669,13 +666,7 @@ fn periodic_60s_sweep_lists_owed_document_lane_after_initial_recovery() {
     let t0 = h.host.now_ms();
     let initial = h.step();
     h.drive(initial);
-    assert!(
-        !h.state
-            .sync
-            .as_ref()
-            .unwrap()
-            .pending_ack_discovery_recovery
-    );
+    assert!(!h.pending_ack_recovery());
     assert_eq!(h.document_lane_queries, Vec::<String>::new());
 
     // Seed a durable owed document lane AFTER startup recovery already ran; the
@@ -702,93 +693,96 @@ fn non_200_offline_parked_and_batch_build_error_all_rearm_catch_up() {
     h.fail_parent_lanes = true;
     h.advance_and_drive_to(t0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
     assert_eq!(h.parent_lane_queries, 1);
-    assert_eq!(
-        h.wakeup_ms(),
-        Some(t0 + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h.assert_wakeup(Some(t0 + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 
     // 2. Going offline mid-sweep (while parent-lanes/query is in flight), then
     // back online, settles the interrupted crawl and re-arms at +60s.
-    h.fail_parent_lanes = false;
     let mut h_off = CatchUpHarness::new(false);
     let t_off0 = h_off.host.now_ms();
     let init_off = h_off.step();
     h_off.drive(init_off);
-    h_off.advance_and_drive_to(t_off0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS - 1);
-    h_off.host.advance_ms(1);
-    let (timer_id, _) = h_off.active_timer.expect("60s timer armed");
-    let mid_sweep = h_off.fire_timer(timer_id);
+    let mid_sweep = h_off.fire_catch_up_at(t_off0 + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
     assert!(
-        mid_sweep.effects.iter().any(|fx| matches!(
-            fx.effect.as_ref(),
-            Some(Effect::SendHttp(http)) if http.url.ends_with("/containers/parent-lanes/query")
-        )),
+        CatchUpHarness::has_parent_lane_query(&mid_sweep),
         "expected in-flight root crawl"
     );
-    assert_eq!(h_off.wakeup_ms(), None);
+    h_off.assert_wakeup(None);
     let _ = h_off.set_online(false);
-    assert_eq!(h_off.wakeup_ms(), None);
+    h_off.assert_wakeup(None);
     let t_back = h_off.host.now_ms();
     let back = h_off.set_online(true);
     h_off.drive(back);
-    assert_eq!(
-        h_off.wakeup_ms(),
-        Some(t_back + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
-    );
+    h_off.assert_wakeup(Some(t_back + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
 
-    // 3. Unadmitted root crawl (pauses unreadable) and mid-batch build errors
-    // both settle AwaitingCrawl and avoid failing already-settled paused lanes.
-    let rt = h_off.state.sync.as_mut().unwrap();
-    let now = h_off.host.now_ms();
-    rt.unacknowledged_catch_up.phase = super::CatchUpPhase::AwaitingCrawl { run_id: 77 };
-    rt.on_parent_lane_not_admitted(None, now);
-    assert_eq!(
-        rt.unacknowledged_catch_up_wakeup_ms(),
-        Some(now + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
+    // 3. Dispatched unreadable pauses (`pause_read_state != Read`) park `"root"`
+    // and settle AwaitingCrawl back to +60s without stranding catch-up.
+    let mut h_pause = CatchUpHarness::build(false, true);
+    let pause_start_ms = h_pause.host.now_ms();
+    let init_pause = h_pause.step();
+    h_pause.drive(init_pause);
+    let parked_status =
+        h_pause.fire_catch_up_at(pause_start_ms + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS);
+    assert!(
+        !CatchUpHarness::has_parent_lane_query(&parked_status),
+        "unreadable pauses must park root lane instead of sending HTTP"
     );
+    h_pause.assert_wakeup(Some(
+        pause_start_ms + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS,
+    ));
 
-    rt.engine
-        .request_container_crawl(Some("ctr-prim".to_owned()));
-    rt.engine
-        .request_container_crawl(Some("ctr-paused".to_owned()));
-    rt.engine.request_container_crawl(None);
-    let admitted = rt
-        .engine
-        .scheduler_mut()
-        .admit_ready_container_parents(now, 3);
-    assert_eq!(admitted.len(), 3);
-    let batch: Vec<_> = admitted
-        .into_iter()
-        .map(|lane| {
-            let pid = match &lane.kind {
-                tearleads_engine::sync::coordinator::SyncLaneKind::ContainerParent {
-                    parent_id,
-                } => parent_id.clone(),
-                other => panic!("unexpected lane {other:?}"),
-            };
-            (lane, pid)
-        })
-        .collect();
-    // Mark index 1 (paused extra) as already settled via bit 1; index 2 ("root") stays unsettled.
-    let paused_key = batch[1].0.key.clone();
-    rt.engine.settle_lane(&batch[1].0.key, batch[1].0.token);
-    rt.unacknowledged_catch_up.phase = super::CatchUpPhase::AwaitingCrawl { run_id: 88 };
-    rt.on_unbuilt_parent_batch_failed(
-        &batch,
-        1_u32 << 1,
-        now,
-        &("repo_error", "simulated sqlite error".to_owned()),
+    // 4. Dispatched batch build error: primary lane in a paused org is settled
+    // cleanly (no false lane error), a subsequent unpaused lane hits a real
+    // SQLite failure in `build_active_parent_lanes`, and the `"root"` extra
+    // settles AwaitingCrawl without leaking `Crawling` reconnect state.
+    let mut h_err = CatchUpHarness::new(false);
+    let init_err = h_err.step();
+    h_err.drive(init_err);
+    h_err.seed_container("ctr-paused-prim", "org-paused");
+    h_err.seed_container("ctr-unpaused-boom", "org-1");
+    let _ = call_ok(
+        &h_err.host,
+        &mut h_err.state,
+        "setOrgSyncPause",
+        &json!({ "organizationId": "org-paused", "paused": true }),
     );
-    assert_eq!(
-        rt.unacknowledged_catch_up_wakeup_ms(),
-        Some(now + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS)
+    let err_start_ms = h_err.host.now_ms();
+    h_err.advance_and_drive_to(err_start_ms + UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS - 1);
+    crate::queries::tests_query_ops::exec_sql(
+        &h_err.host,
+        r#"DROP TABLE "container_hydration_tombstones""#,
+        Vec::new(),
+    );
+    {
+        let rt = h_err.state.sync.as_mut().unwrap();
+        rt.engine
+            .request_container_crawl(Some("ctr-paused-prim".to_owned()));
+        rt.engine
+            .request_container_crawl(Some("ctr-unpaused-boom".to_owned()));
+    }
+    h_err.host.advance_ms(1);
+    let (e_timer, _) = h_err.active_timer.expect("60s timer armed");
+    let _ = h_err.fire_timer(e_timer);
+    h_err.assert_wakeup(Some(err_start_ms + 2 * UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS));
+    let rt_err = h_err.state.sync.as_ref().unwrap();
+    assert!(
+        rt_err
+            .engine
+            .lane_errors()
+            .all(|(k, _)| k != "struct:parent:ctr-paused-prim"),
+        "already-settled paused primary lane must not record a false lane error"
     );
     assert!(
-        rt.engine.lane_errors().all(|(k, _)| k != paused_key),
-        "already-settled paused lane must not record a false lane failure"
+        rt_err
+            .engine
+            .lane_errors()
+            .any(|(k, _)| k == "struct:parent:ctr-unpaused-boom"),
+        "failing unpaused extra lane must record its error and release its token"
     );
     assert!(
-        rt.engine.lane_errors().any(|(k, _)| k == batch[2].0.key),
-        "unsettled extra lane must be failed and released"
+        rt_err
+            .engine
+            .lane_errors()
+            .any(|(k, _)| k == "struct:parent:root"),
+        "unsettled root extra lane must release its scheduler token"
     );
 }

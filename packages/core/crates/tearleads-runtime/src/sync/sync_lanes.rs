@@ -291,7 +291,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         batch_admitted: &[(AdmittedLane, Option<String>)],
-        settled_mask: &mut u32,
+        settled: &mut [bool],
     ) -> Result<BuiltParentLaneBatch, (&'static str, String)> {
         let mut rng = HostRng::new(host);
         let revalidation_revision =
@@ -321,8 +321,8 @@ impl WasmSyncRuntime {
                     self.on_parent_lane_failed(Some(p), refresh_epoch);
                     self.engine
                         .settle_lane(&lane_admitted.key, lane_admitted.token);
-                    if idx < 32 {
-                        *settled_mask |= 1_u32 << idx;
+                    if let Some(slot) = settled.get_mut(idx) {
+                        *slot = true;
                     }
                     continue;
                 }
@@ -427,15 +427,16 @@ impl WasmSyncRuntime {
             }
         }
 
-        let mut settled_mask = 0_u32;
+        let mut settled = vec![false; batch_admitted.len()];
         let BuiltParentLaneBatch {
             lanes: mut active_lanes,
             root_membership,
-        } = self
-            .build_active_parent_lanes(host, &batch_admitted, &mut settled_mask)
-            .inspect_err(|err| {
-                self.on_unbuilt_parent_batch_failed(&batch_admitted, settled_mask, now_ms, err);
-            })?;
+        } = match self.build_active_parent_lanes(host, &batch_admitted, &mut settled) {
+            Ok(batch) => batch,
+            Err(err) => {
+                return self.handle_unbuilt_parent_batch(&batch_admitted, &settled, now_ms, err);
+            }
+        };
         self.note_batch_root_crawl_started(&batch_admitted, &mut active_lanes, now_ms);
         if active_lanes.is_empty() {
             return Ok(LaneStartOutcome::Settled);
