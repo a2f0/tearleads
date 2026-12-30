@@ -320,9 +320,10 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let signers = verify.held.effective_signers_for_org(deps.exec, None);
-        let verified_claims = super::super::peer_claim::resolve_all_verified_peer_claims_in_doc(
+        let verified_claims = super::super::peer_claim::resolve_verified_peer_claims_for_credited(
             &verify.signed,
             &self.document_id,
+            &verify.credited,
             &signers,
         );
         let replacement_attribution = build_verified_incoming_updates_from_credited(

@@ -12,7 +12,7 @@ use tearleads_client::repos::document_attribution::{
     record_document_verified_attribution,
 };
 use tearleads_client::repos::own_device_labels::{
-    OwnDeviceLabelRecord, list_own_device_labels, upsert_own_device_labels,
+    OwnDeviceLabelRecord, list_own_device_labels, replace_own_device_labels,
 };
 use tearleads_client::schema::{
     CANONICAL_LOCAL_SCHEMA_MIGRATIONS, LOCAL_SCHEMA_LATEST_VERSION, ensure_full_database_schema,
@@ -81,12 +81,14 @@ fn migration_v37_to_v38_adds_author_columns_and_own_device_labels_table() {
     let spans = list_document_verified_attribution(&mut conn, "documents", "loc-pre").unwrap();
     assert_eq!(spans.len(), 1);
     assert_eq!(spans[0].authority_kind, AttributionAuthorityKind::Direct);
+    assert_eq!(spans[0].writer_user_id, "alice");
     assert_eq!(spans[0].author_user_id, "");
-    assert_eq!(spans[0].effective_author_user_id(), "alice");
 
     // Verify new `own_device_labels` table exists and roundtrips cleanly.
-    upsert_own_device_labels(
+    replace_own_device_labels(
         &mut conn,
+        "domain-1",
+        "alice",
         &[OwnDeviceLabelRecord {
             identity_trust_domain: "domain-1".to_owned(),
             user_id: "alice".to_owned(),
@@ -155,31 +157,36 @@ fn attribution_repo_roundtrips_authored_and_relayed_spans_and_updates_own_device
     assert_eq!(relayed.authority_kind, AttributionAuthorityKind::Relayed);
     assert_eq!(relayed.writer_user_id, "bob");
     assert_eq!(relayed.author_user_id, "alice");
-    assert_eq!(relayed.effective_author_user_id(), "alice");
     assert_eq!(authored.authority_kind, AttributionAuthorityKind::Authored);
-    assert_eq!(authored.effective_author_user_id(), "bob");
+    assert_eq!(authored.writer_user_id, "bob");
+    assert_eq!(authored.author_user_id, "bob");
 
-    // Upsert preserves non-null descriptor when updated with newer label.
-    upsert_own_device_labels(
+    // Replacing own_device_labels from an authoritative chain head clears
+    // removed/cleared labels instead of keeping stale cached values.
+    replace_own_device_labels(
         &mut db,
+        "d1",
+        "alice",
+        &[OwnDeviceLabelRecord {
+            identity_trust_domain: "d1".to_owned(),
+            user_id: "alice".to_owned(),
+            device_id: "dev-1".to_owned(),
+            label: Some("Alice iPhone".to_owned()),
+            descriptor_json: Some("{\"platform\":\"ios\"}".to_owned()),
+            updated_at: "2026-04-12T10:00:00Z".to_owned(),
+        }],
+    )
+    .unwrap();
+    replace_own_device_labels(
+        &mut db,
+        "d1",
+        "alice",
         &[OwnDeviceLabelRecord {
             identity_trust_domain: "d1".to_owned(),
             user_id: "alice".to_owned(),
             device_id: "dev-1".to_owned(),
             label: None,
             descriptor_json: Some("{\"platform\":\"ios\"}".to_owned()),
-            updated_at: "2026-04-12T10:00:00Z".to_owned(),
-        }],
-    )
-    .unwrap();
-    upsert_own_device_labels(
-        &mut db,
-        &[OwnDeviceLabelRecord {
-            identity_trust_domain: "d1".to_owned(),
-            user_id: "alice".to_owned(),
-            device_id: "dev-1".to_owned(),
-            label: Some("Alice iPhone".to_owned()),
-            descriptor_json: None,
             updated_at: "2026-04-12T10:01:00Z".to_owned(),
         }],
     )
@@ -187,10 +194,16 @@ fn attribution_repo_roundtrips_authored_and_relayed_spans_and_updates_own_device
     let labels = list_own_device_labels(&mut db, "d1", "alice").unwrap();
     assert_eq!(labels.len(), 1);
     let d1 = labels.get("dev-1").unwrap();
-    assert_eq!(d1.label.as_deref(), Some("Alice iPhone"));
+    assert_eq!(d1.label, None);
     assert_eq!(
         d1.descriptor_json.as_deref(),
         Some("{\"platform\":\"ios\"}")
+    );
+    replace_own_device_labels(&mut db, "d1", "alice", &[]).unwrap();
+    assert!(
+        list_own_device_labels(&mut db, "d1", "alice")
+            .unwrap()
+            .is_empty()
     );
     let _ = SqlValue::Null;
 }

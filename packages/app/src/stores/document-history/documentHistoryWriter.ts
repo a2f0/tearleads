@@ -1,25 +1,11 @@
 import type { DocumentHistoryStop } from "@tearleads/client-sdk";
 
 interface AttributionSegment {
-  readonly authorKeyFingerprint?: string | null | undefined;
-  readonly authorUserId?: string | null | undefined;
   readonly endCounter: number;
   readonly peerId: string;
   readonly startCounter: number;
   readonly writerKeyFingerprint: string;
   readonly writerUserId: string;
-}
-
-function effectiveWriterUserId(segment: AttributionSegment): string {
-  return segment.authorUserId && segment.authorUserId.length > 0
-    ? segment.authorUserId
-    : segment.writerUserId;
-}
-
-function effectiveWriterKeyFingerprint(segment: AttributionSegment): string {
-  return segment.authorKeyFingerprint && segment.authorKeyFingerprint.length > 0
-    ? segment.authorKeyFingerprint
-    : segment.writerKeyFingerprint;
 }
 
 export type DocumentHistoryAttributionSegments =
@@ -47,9 +33,8 @@ function segmentContinuesWriter(
   coveredThrough: number,
 ): boolean {
   return (
-    effectiveWriterUserId(segment) === effectiveWriterUserId(first) &&
-    effectiveWriterKeyFingerprint(segment) ===
-      effectiveWriterKeyFingerprint(first) &&
+    segment.writerUserId === first.writerUserId &&
+    segment.writerKeyFingerprint === first.writerKeyFingerprint &&
     segment.startCounter <= coveredThrough
   );
 }
@@ -81,8 +66,8 @@ function resolveStopWriterFromOrderedSegments(
 
   return first !== null && coveredThrough >= stop.endCounter
     ? {
-        writerKeyFingerprint: effectiveWriterKeyFingerprint(first),
-        writerUserId: effectiveWriterUserId(first),
+        writerKeyFingerprint: first.writerKeyFingerprint,
+        writerUserId: first.writerUserId,
       }
     : null;
 }

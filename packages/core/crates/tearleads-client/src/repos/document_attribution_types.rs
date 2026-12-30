@@ -110,41 +110,6 @@ pub struct VerifiedAttributionSpan {
     pub transparency: TransparencyProofCoords,
 }
 
-impl VerifiedAttributionSpan {
-    /// Effective cryptographic author user ID (`author_user_id` when a
-    /// `PeerClaim` verified, else `writer_user_id`).
-    #[must_use]
-    pub fn effective_author_user_id(&self) -> &str {
-        if self.author_user_id.is_empty() {
-            &self.writer_user_id
-        } else {
-            &self.author_user_id
-        }
-    }
-
-    /// Effective cryptographic author device ID (`author_device_id` when a
-    /// `PeerClaim` verified, else `writer_device_id`).
-    #[must_use]
-    pub fn effective_author_device_id(&self) -> &str {
-        if self.author_device_id.is_empty() {
-            &self.writer_device_id
-        } else {
-            &self.author_device_id
-        }
-    }
-
-    /// Effective cryptographic author key fingerprint (`author_key_fingerprint`
-    /// when a `PeerClaim` verified, else `writer_key_fingerprint`).
-    #[must_use]
-    pub fn effective_author_key_fingerprint(&self) -> &str {
-        if self.author_key_fingerprint.is_empty() {
-            &self.writer_key_fingerprint
-        } else {
-            &self.author_key_fingerprint
-        }
-    }
-}
-
 /// One half-open counter span `[start_counter, end_counter)` carried by an incoming update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncomingAttributionSpan {

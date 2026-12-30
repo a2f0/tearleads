@@ -92,6 +92,12 @@ pub struct RestoreDocumentInput<'a> {
     pub author_user_id: &'a str,
     /// Deterministic CRDT peer id for the restoring device/user.
     pub peer_id: PeerID,
+    /// Per-document peer salt paired with `peer_id` for `PeerClaim` binding.
+    pub peer_salt: Option<&'a str>,
+    /// Newly sampled `peer_salt` to persist on `documents.peer_salt` when previously absent.
+    pub new_row_salt: Option<&'a str>,
+    /// Optional enrolled device signer for embedding a signed `PeerClaim`.
+    pub claim_signer: Option<&'a crate::sync::peer_claim::PeerClaimSigner>,
     /// ISO-8601 commit timestamp.
     pub now_iso: &'a str,
 }
@@ -258,6 +264,75 @@ fn apply_restore_payload<R: RngPort + ?Sized, B: BlobStorePort + ?Sized>(
     })
 }
 
+#[inline(never)]
+fn maybe_embed_restore_peer_claim<R: RngPort + ?Sized>(
+    doc: &loro::LoroDoc,
+    rng: &mut R,
+    doc_row: &tearleads_client::repos::documents::DocumentRecord,
+    input: &RestoreDocumentInput<'_>,
+) {
+    if let (Some(signer), Some(salt), Some(scope_doc_id)) = (
+        input.claim_signer,
+        input.peer_salt,
+        crate::sync::peer_claim::resolve_peer_claim_document_id(
+            DOCUMENTS_APP_KIND,
+            input.local_id,
+            doc_row.document_id.as_deref(),
+            doc_row.recovery_document_id.as_deref(),
+        ),
+    ) {
+        let mut hedge = zeroize::Zeroizing::new([0_u8; 32]);
+        if rng.fill_bytes(&mut *hedge).is_ok() {
+            let _ = crate::sync::peer_claim::ensure_peer_claim_in_doc_with_hedge(
+                doc,
+                input.peer_id,
+                &scope_doc_id,
+                salt,
+                signer,
+                input.now_iso,
+                &hedge,
+            );
+        }
+    }
+}
+
+#[inline(never)]
+fn persist_restored_document<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    doc: &loro::LoroDoc,
+    doc_row: &tearleads_client::repos::documents::DocumentRecord,
+    history_row: Option<&tearleads_client::repos::history::DocumentHistoryUpdate>,
+    replaced_files: &[DocumentAttachment],
+    input: &RestoreDocumentInput<'_>,
+) -> Result<ProjectionSliceChanges, EditingError> {
+    let proj = get_document_projection(storage, input.local_id)?;
+    let icon = read_stored_document_icon(doc);
+    let slice_changes = run_in_savepoint(storage, "restore_document_content", |tx| {
+        let _ = upsert_document(tx, doc_row)?;
+        if let Some(row) = history_row {
+            append_history_updates(tx, std::slice::from_ref(row))?;
+        }
+        let mat = materialize_document_projections(
+            tx,
+            doc,
+            &DocumentMaterializationInput {
+                local_id: input.local_id,
+                document_id: doc_row.document_id.as_deref(),
+                container_id: proj.as_ref().and_then(|p| p.container_id.as_deref()),
+                organization_id: proj.as_ref().and_then(|p| p.organization_id.as_deref()),
+                icon: icon.as_deref(),
+                updated_at: input.now_iso,
+            },
+        )?;
+        if !replaced_files.is_empty() {
+            let rows = files::restored_file_rows(input.local_id, replaced_files, input.now_iso);
+            persist_attachment_projections_in_tx(tx, doc, input.local_id, &rows, input.now_iso)?;
+        }
+        Ok(mat.slice_changes)
+    })?;
+    Ok(slice_changes)
+}
+
 /// Restores a live document's content forward-only (preserving full history and
 /// assigning fresh UUIDs to re-added rows), updates local projections/FTS5/
 /// calendar/contacts, and queues a local sync update atomically. A replaced file
@@ -320,6 +395,7 @@ where
         });
     }
 
+    maybe_embed_restore_peer_claim(&doc, rng, &doc_row, input);
     doc.commit();
     let end_vv = encode_version_vector(&doc);
     let mut delta = export_updates_since(&doc, Some(&before_vv))?;
@@ -336,35 +412,23 @@ where
         },
     )?;
 
+    if doc_row.peer_salt.is_none()
+        && let Some(salt) = input.new_row_salt
+    {
+        doc_row.peer_salt = Some(salt.to_owned());
+    }
     doc_row.snapshot_end_version.clone_from(&end_vv);
     doc_row.pending_base_version = Some(end_vv.clone());
     input.now_iso.clone_into(&mut doc_row.updated_at);
 
-    let proj = get_document_projection(storage, input.local_id)?;
-    let icon = read_stored_document_icon(&doc);
-    let slice_changes = run_in_savepoint(storage, "restore_document_content", |tx| {
-        let _ = upsert_document(tx, &doc_row)?;
-        if let Some(ref row) = history_row {
-            append_history_updates(tx, std::slice::from_ref(row))?;
-        }
-        let mat = materialize_document_projections(
-            tx,
-            &doc,
-            &DocumentMaterializationInput {
-                local_id: input.local_id,
-                document_id: doc_row.document_id.as_deref(),
-                container_id: proj.as_ref().and_then(|p| p.container_id.as_deref()),
-                organization_id: proj.as_ref().and_then(|p| p.organization_id.as_deref()),
-                icon: icon.as_deref(),
-                updated_at: input.now_iso,
-            },
-        )?;
-        if !replaced_files.is_empty() {
-            let rows = files::restored_file_rows(input.local_id, &replaced_files, input.now_iso);
-            persist_attachment_projections_in_tx(tx, &doc, input.local_id, &rows, input.now_iso)?;
-        }
-        Ok(mat.slice_changes)
-    })?;
+    let slice_changes = persist_restored_document(
+        storage,
+        &doc,
+        &doc_row,
+        history_row.as_ref(),
+        &replaced_files,
+        input,
+    )?;
 
     let live_slot_ids: Vec<String> = list_document_attachments(&doc)
         .into_iter()

@@ -256,18 +256,13 @@ pub fn judge_and_apply_pulled_document_page<S: StoragePort + ?Sized, C: BulkCryp
     judge_and_apply_pulled_document_page_in_window(storage, crypto, response, input, None)
 }
 
-/// Outcome of judging a pulled page before transactional SQLite commit.
 pub(super) enum PulledPageApplyResult {
-    /// Page judged and committed to SQLite.
     Applied(AppliedPullPageOutcome),
-    /// Decrypted updates contained `PeerClaim`s naming author user IDs whose
-    /// `UserDeviceState` chains have not been warmed yet.
     NeedWarmClaimAuthors(Vec<String>),
 }
 
-/// Like [`judge_and_apply_pulled_document_page`], wrapping scratch-Loro
-/// judging and save in a durable `document_loro_windows` read window
-/// (`VoidUpdateProgress.tla`, `RecordBeforeImport`) when `window` is supplied.
+/// Like [`judge_and_apply_pulled_document_page`], wrapped in a durable
+/// `document_loro_windows` read window when `window` is supplied.
 ///
 /// # Errors
 /// As for [`judge_and_apply_pulled_document_page`].
@@ -300,7 +295,7 @@ pub(super) fn try_judge_and_apply_pulled_document_page_in_window<
     response: &DocumentSyncResponseWire,
     input: &ApplyPulledPageInput<'_>,
     window: Option<LoroReadWindowScope<'_>>,
-    warmed_users: Option<&tearleads_core::canonical::StringSet>,
+    claim_warmup: Option<(Option<&str>, &tearleads_core::canonical::StringSet)>,
 ) -> Result<PulledPageApplyResult, SyncError> {
     if get_document_purge_checkpoint(storage, &response.document_id)?.is_some() {
         return Err(SyncError::Protocol(format!(
@@ -372,17 +367,23 @@ pub(super) fn try_judge_and_apply_pulled_document_page_in_window<
         }
     };
 
-    if let Some(warmed) = warmed_users
+    if let Some((org_id, warmed)) = claim_warmup
         && !judged.accepted.is_empty()
     {
-        let missing: Vec<String> = super::peer_claim::collect_all_missing_peer_claim_authors(
-            &judged.scratch,
-            &response.document_id,
-            input.writer_public_keys,
-        )
-        .into_iter()
-        .filter(|uid| !warmed.contains(uid.as_str()))
-        .collect();
+        let mut ranges = judged
+            .accepted
+            .iter()
+            .map(|u| (u.partial_start_vv.as_str(), u.partial_end_vv.as_str()));
+        let missing: Vec<String> =
+            super::peer_claim::collect_missing_peer_claim_authors_for_ranges(
+                &judged.scratch,
+                &response.document_id,
+                &mut ranges,
+                input.writer_public_keys,
+            )
+            .into_iter()
+            .filter(|uid| !warmed.contains(&super::executor::scoped_user_key(org_id, uid)))
+            .collect();
         if !missing.is_empty() {
             if let Some(scope) = opened_window {
                 let _ = close_loro_window(storage, input.app_kind, input.local_id, scope);

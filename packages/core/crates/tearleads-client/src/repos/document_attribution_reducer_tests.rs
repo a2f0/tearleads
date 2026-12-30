@@ -329,16 +329,15 @@ fn authored_and_relayed_spans_in_one_update_preserve_author_and_relayer() {
     assert_eq!(rows[0].authority_kind, AttributionAuthorityKind::Relayed);
     assert_eq!(rows[0].writer_user_id, "alice");
     assert_eq!(rows[0].author_user_id, "bob");
-    assert_eq!(rows[0].effective_author_user_id(), "bob");
     assert_eq!(rows[0].receive_order, 1);
 
     assert_eq!(rows[1].authority_kind, AttributionAuthorityKind::Authored);
+    assert_eq!(rows[1].writer_user_id, "alice");
     assert_eq!(rows[1].author_user_id, "alice");
-    assert_eq!(rows[1].effective_author_user_id(), "alice");
     assert_eq!(rows[1].receive_order, 1);
 
     assert_eq!(rows[2].authority_kind, AttributionAuthorityKind::Direct);
+    assert_eq!(rows[2].writer_user_id, "alice");
     assert_eq!(rows[2].author_user_id, "");
-    assert_eq!(rows[2].effective_author_user_id(), "alice");
     assert_eq!(rows[2].receive_order, 1);
 }

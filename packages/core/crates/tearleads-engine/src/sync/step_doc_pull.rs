@@ -190,6 +190,7 @@ impl DrainPullPagesStep {
                 is_first_page: true,
                 page_count: 0,
                 held: HeldPeople::default(),
+                warmed_claim_authors: false,
             })),
         }
     }
@@ -408,6 +409,7 @@ impl DrainPullPagesStep {
                     is_first_page: true,
                     page_count: 0,
                     held: HeldPeople::default(),
+                    warmed_claim_authors: false,
                 }));
                 return Ok(None);
             }
@@ -462,6 +464,7 @@ impl DrainPullPagesStep {
                     is_first_page: true,
                     page_count: 0,
                     held: HeldPeople::default(),
+                    warmed_claim_authors: false,
                 }));
                 Ok(())
             }

@@ -132,8 +132,10 @@ test("authored and relayed spans display cryptographic author, authority labels,
     name: EXPLORER_LABELS.documentInfoEditRangesHeading,
   });
 
-  // Both rows credit the verified cryptographic author (Alice), not the relayer (Bob).
-  expect(within(table).getAllByText("Alice")).toHaveLength(2);
+  // Authored row credits Alice; relayed row credits verified WriteHeader uploader Bob
+  // in the table while exposing the PeerClaim holder (Alice) in row details.
+  expect(within(table).getByText("Alice")).toBeTruthy();
+  expect(within(table).getByText("Bob")).toBeTruthy();
   expect(getFoldedSecondaryTexts(table)).toEqual([
     [
       `${EXPLORER_LABELS.documentInfoEditRangePeerColumn}: ${compactId("peer-alice")}`,

@@ -8,7 +8,7 @@ use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     TransparencyProofCoords, VerifiedPeerAuthor, replace_document_verified_attribution,
 };
-use tearleads_client::repos::own_device_labels::{OwnDeviceLabelRecord, upsert_own_device_labels};
+use tearleads_client::repos::own_device_labels::{OwnDeviceLabelRecord, replace_own_device_labels};
 use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_proto::engine::v1::{
     InspectDocumentBlameRequest, InspectDocumentBlameResponse, InspectDocumentHistoryRequest,
@@ -90,8 +90,10 @@ fn setup_relayed_note_fixture() -> TestRes<(ProtoHarness, String)> {
         &hist_req,
     )?;
     let mut storage = HostStoragePort::new(&h.host);
-    upsert_own_device_labels(
+    replace_own_device_labels(
         &mut storage,
+        "https://api.example",
+        "user-alice",
         &[
             OwnDeviceLabelRecord {
                 identity_trust_domain: "https://api.example".to_owned(),
@@ -155,12 +157,14 @@ fn relayed_attribution_credits_verified_author_and_attaches_own_device_labels() 
     assert_eq!(span.author_key_fingerprint.as_deref(), Some("fp-alice"));
     assert_eq!(span.author_device_label.as_deref(), Some("MacBook Pro"));
     assert_eq!(span.writer_device_label, None);
+    // Blame, contributors, and peer_writers continue crediting the verified
+    // WriteHeader uploader (Bob), while the span surfaces the PeerClaim holder (Alice).
     assert_eq!(
         listed
             .peer_writers
             .get(&peer_id)
             .map(|w| w.writer_user_id.as_str()),
-        Some("user-alice")
+        Some("user-bob")
     );
 
     let blame: InspectDocumentBlameResponse = h.call(
@@ -174,10 +178,10 @@ fn relayed_attribution_credits_verified_author_and_attaches_own_device_labels() 
     )?;
     let report = blame.blame.expect("blame report");
     assert_eq!(report.contributors.len(), 1);
-    assert_eq!(report.contributors[0].writer_user_id, "user-alice");
+    assert_eq!(report.contributors[0].writer_user_id, "user-bob");
     let text_blame = report.text_blame.expect("text blame");
     assert_eq!(text_blame.writers.len(), 1);
-    assert_eq!(text_blame.writers[0].writer_user_id, "user-alice");
+    assert_eq!(text_blame.writers[0].writer_user_id, "user-bob");
 
     // Sibling own-device relay populates BOTH authorDeviceLabel AND writerDeviceLabel!
     seed_relayed_span(

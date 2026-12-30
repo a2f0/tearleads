@@ -23,13 +23,13 @@ use tearleads_engine::crdt::{
 };
 use tearleads_engine::editing::{DOCUMENTS_APP_KIND, resolve_export_base_version};
 use tearleads_engine::materializer::DocumentMaterializationSummary;
+use tearleads_engine::sync;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::peer_claim::{
     ensure_peer_claim_in_doc, resolve_peer_claim_document_id,
 };
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
-use tearleads_engine::sync::{self, derive_record_peer_id as engine_derive_record_peer_id};
 use zeroize::Zeroize as _;
 
 #[cfg(test)]
@@ -43,23 +43,6 @@ use crate::commands_doc_mutations::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
-
-/// Derives the CRDT peer ID using the exact `recordPeerSeed` JSON array layout
-/// from `packages/client-sdk/src/data/sync/crdtPeerSeed.ts`:
-/// `JSON.stringify([runtimeSeed, userId ?? "", recordId, ...optionalPeerSalt])`.
-///
-/// The `runtimeSeed` never enters SQLite or `.tbu` backups, keeping distinct
-/// devices, tabs, and users on non-colliding CRDT peer IDs while honoring any
-/// record-scoped `peer_salt` already persisted in `documents.peer_salt`.
-pub(crate) fn derive_record_peer_id(
-    runtime_seed: &str,
-    user_id: Option<&str>,
-    local_id: &str,
-    peer_salt: Option<&str>,
-) -> Result<u64, (&'static str, String)> {
-    engine_derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)
-        .map_err(crate::cmd_errors::crdt_err)
-}
 
 /// The writer number for an edit that may create the record's row.
 pub(crate) fn resolve_record_writer<H: EngineHostCallbacks>(

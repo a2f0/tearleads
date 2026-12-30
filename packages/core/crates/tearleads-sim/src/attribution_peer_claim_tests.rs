@@ -19,7 +19,11 @@ use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
     append_history_updates, list_queued_history_updates, save_history_checkpoint_cas,
 };
-use tearleads_core::keying::document::peer_claim::peer_claim_metadata_key;
+use tearleads_core::canonical::device_signer_name;
+use tearleads_core::keying::document::peer_claim::{
+    DOCUMENT_PEER_CLAIM_VERSION, DocumentPeerClaimPayload, SignedDocumentPeerClaim,
+    encode_signed_document_peer_claim, peer_claim_metadata_key,
+};
 use tearleads_engine::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
 use tearleads_engine::crdt::{
     decode_base64, encode_base64, encode_version_vector, export_all_updates, export_updates_since,
@@ -151,8 +155,75 @@ fn find_document_folder_id(
     }
 }
 
+fn make_forged_claim_json(doc_id: &str, peer_id: u64, author_user_id: &str) -> String {
+    encode_signed_document_peer_claim(&SignedDocumentPeerClaim {
+        payload: DocumentPeerClaimPayload {
+            author_device_id: device_signer_name(
+                "99999999-9999-4999-8999-999999999999",
+                &"9".repeat(64),
+            )
+            .unwrap(),
+            author_key_fingerprint: "0".repeat(64),
+            author_user_id: author_user_id.to_owned(),
+            document_id: doc_id.to_owned(),
+            peer_id: peer_id.to_string(),
+            peer_salt: "forged-salt".to_owned(),
+            signed_at: "2026-04-12T12:00:00Z".to_owned(),
+            version: DOCUMENT_PEER_CLAIM_VERSION,
+        },
+        signature: "AAAA".to_owned(),
+    })
+    .unwrap()
+}
+
+fn build_claimed_peer_update(
+    peer_id: u64,
+    claim_json: &str,
+    text: &str,
+) -> Result<Vec<u8>, SimError> {
+    let doc = tearleads_engine::crdt::create_document_with_peer_id(peer_id)
+        .map_err(|e| SimError::Internal(format!("create_document_with_peer_id: {e}")))?;
+    doc.get_map(DOCUMENT_METADATA_MAP_KEY)
+        .insert(&peer_claim_metadata_key(peer_id), claim_json)
+        .unwrap();
+    doc.get_text("text").insert(0, text).unwrap();
+    doc.commit();
+    export_all_updates(&doc).map_err(|e| SimError::Internal(format!("export_all_updates: {e}")))
+}
+
+fn assert_text_blame_credits_users(
+    dev: &mut crate::app_device::AppDevice,
+    local_id: &str,
+    expected_users: &[&str],
+) -> Result<(), SimError> {
+    let blame_resp: pb::InspectDocumentBlameResponse = dev.call(
+        rpc!(Document, InspectDocumentBlame),
+        &pb::InspectDocumentBlameRequest {
+            local_id: local_id.to_owned(),
+            app_kind: None,
+            max_characters: None,
+            stop_index: None,
+        },
+    )?;
+    let text_blame = blame_resp
+        .blame
+        .expect("blame report")
+        .text_blame
+        .expect("text blame");
+    assert_eq!(text_blame.writers.len(), expected_users.len());
+    for uid in expected_users {
+        assert!(
+            text_blame.writers.iter().any(|w| w.writer_user_id == *uid),
+            "expected writer {uid} in text blame: {:?}",
+            text_blame.writers
+        );
+    }
+    assert_eq!(text_blame.unattributed_character_count, 0);
+    Ok(())
+}
+
 #[test]
-fn relayed_peer_claim_with_tampered_metadata_credits_author_and_matches_verify_history()
+fn relayed_peer_claim_with_tampered_metadata_preserves_author_and_credits_uploader()
 -> Result<(), SimError> {
     let SharedNoteWorld {
         mut world,
@@ -180,17 +251,19 @@ fn relayed_peer_claim_with_tampered_metadata_credits_author_and_matches_verify_h
     let (phone_peer_id, _) =
         extract_peer_claim_entry(world.device(PHONE)?, &doc_id, &phone_signer_id)?;
 
-    // 2. BOB_LAPTOP obtains PHONE's unsynced Loro update, tampers with PHONE's
-    //    `metadata["peerClaim:<phone_peer>"]` LWW key, and uploads the merged
-    //    batch under Bob's WriteHeader (attempting to squat PHONE's unowned peer!).
+    // 2. BOB_LAPTOP obtains PHONE's unsynced Loro update, overwrites PHONE's
+    //    `metadata["peerClaim:<phone_peer>"]` LWW key with a WELL-FORMED forged
+    //    SignedDocumentPeerClaim (matching peerId & documentId, bogus signature),
+    //    and uploads the merged batch under Bob's WriteHeader!
     let claim_key = peer_claim_metadata_key(phone_peer_id);
+    let forged_lww = make_forged_claim_json(&doc_id, phone_peer_id, "user-nonexistent-forger");
     queue_relayed_delta_on_device(
         world.device(BOB_LAPTOP)?,
         &doc_id,
         &phone_update_bytes,
         |doc| {
             doc.get_map(DOCUMENT_METADATA_MAP_KEY)
-                .insert(&claim_key, "forged-claim-overwrite-by-bob")
+                .insert(&claim_key, forged_lww.as_str())
                 .unwrap();
         },
     )?;
@@ -226,34 +299,10 @@ fn relayed_peer_claim_with_tampered_metadata_credits_author_and_matches_verify_h
     assert_eq!(relayed_span.author_user_id, alice_uid);
     assert_eq!(relayed_span.author_device_id, phone_signer_id);
 
-    // InspectDocumentBlame must credit Alice (NOT Bob) for the relayed text!
-    let blame_resp: pb::InspectDocumentBlameResponse = world.device(LAPTOP)?.call(
-        rpc!(Document, InspectDocumentBlame),
-        &pb::InspectDocumentBlameRequest {
-            local_id: note_local.clone(),
-            app_kind: None,
-            max_characters: None,
-            stop_index: None,
-        },
-    )?;
-    let text_blame = blame_resp
-        .blame
-        .expect("blame report")
-        .text_blame
-        .expect("text blame");
-    // Blame groups by (userId, keyFingerprint): both Alice's Laptop ("Genesis")
-    // and Alice's Phone ("\nOffline by Alice Phone") are credited to Alice,
-    // and ZERO characters are credited to relayer Bob!
-    assert_eq!(text_blame.writers.len(), 2);
-    assert!(
-        text_blame
-            .writers
-            .iter()
-            .all(|w| w.writer_user_id == alice_uid),
-        "relayer Bob must not receive blame credit: {:?}",
-        text_blame.writers
-    );
-    assert_eq!(text_blame.unattributed_character_count, 0);
+    // Blame credits Alice for her authored Genesis text and Bob (the verified
+    // WriteHeader uploader) for the relayed suffix — never letting a colluding
+    // relayer spoof Alice's blame attribution via an unverified relayed payload.
+    assert_text_blame_credits_users(world.device(LAPTOP)?, &note_local, &[&alice_uid, &bob_uid])?;
 
     // Incremental ledger matches verifyHistory 13-tuple parity!
     let verify_laptop = run_verify_history(&mut world, LAPTOP, &note_local, &doc_id)?;
@@ -358,26 +407,7 @@ fn cross_document_peer_claim_replay_is_refused_and_falls_back_to_uploader() -> R
 
     let (alice_peer_a, alice_claim_a) =
         extract_peer_claim_entry(world.device(BOB_LAPTOP)?, &source_doc_id, "")?;
-
-    // Bob creates an update on Note B under `alice_peer_a` carrying Alice's
-    // replayed PeerClaim from Note A, and uploads it!
-    let replayed_doc = tearleads_engine::crdt::create_document_with_peer_id(alice_peer_a)
-        .map_err(|e| SimError::Internal(format!("create_document_with_peer_id: {e}")))?;
-    replayed_doc
-        .get_map(DOCUMENT_METADATA_MAP_KEY)
-        .insert(
-            &peer_claim_metadata_key(alice_peer_a),
-            alice_claim_a.as_str(),
-        )
-        .unwrap();
-    replayed_doc
-        .get_text("text")
-        .insert(0, "Spoofed on B")
-        .unwrap();
-    replayed_doc.commit();
-    let replayed_bytes = export_all_updates(&replayed_doc)
-        .map_err(|e| SimError::Internal(format!("export_all_updates: {e}")))?;
-
+    let replayed_bytes = build_claimed_peer_update(alice_peer_a, &alice_claim_a, "Spoofed on B")?;
     queue_relayed_delta_on_device(
         world.device(BOB_LAPTOP)?,
         &target_doc_id,
@@ -413,6 +443,54 @@ fn cross_document_peer_claim_replay_is_refused_and_falls_back_to_uploader() -> R
     assert_eq!(
         verify_report_to_parity(&verify_b),
         ledger_to_parity(&laptop_b_ledger)
+    );
+    Ok(())
+}
+
+#[test]
+fn unresolvable_peer_claim_author_terminates_and_commits_as_direct() -> Result<(), SimError> {
+    let SharedNoteWorld {
+        mut world,
+        bob_uid,
+        note_local,
+        doc_id,
+        ..
+    } = setup_shared_note_world(0xA771_2B04, "UnresolvableClaim", "Genesis")?;
+
+    // Collaborator Bob embeds a well-formed SignedDocumentPeerClaim naming a
+    // nonexistent author user ID on an arbitrary peer and uploads it.
+    let rogue_peer = 888_424_242_u64;
+    let bogus_claim =
+        make_forged_claim_json(&doc_id, rogue_peer, "00000000-0000-4000-8000-000000000099");
+    let rogue_bytes = build_claimed_peer_update(rogue_peer, &bogus_claim, "Bogus claim text")?;
+    queue_relayed_delta_on_device(world.device(BOB_LAPTOP)?, &doc_id, &rogue_bytes, |_| {})?;
+    world
+        .device(BOB_LAPTOP)?
+        .request_document_sync(&doc_id, &doc_id)?;
+    world.device(BOB_LAPTOP)?.step()?;
+
+    // LAPTOP pulls the page: must NOT spin infinitely on NeedWarmClaimAuthors,
+    // and must settle the span as Direct credited to uploader Bob.
+    world.settle()?;
+
+    let laptop_ledger = list_document_verified_attribution(
+        world.device(LAPTOP)?.database()?,
+        APP_KIND,
+        &note_local,
+    )?;
+    let rogue_span = laptop_ledger
+        .iter()
+        .find(|s| s.peer_id == rogue_peer.to_string())
+        .expect("rogue peer span must settle in LAPTOP ledger");
+    assert_eq!(rogue_span.authority_kind, AttributionAuthorityKind::Direct);
+    assert_eq!(rogue_span.writer_user_id, bob_uid);
+    assert_eq!(rogue_span.author_user_id, "");
+
+    let verify_laptop = run_verify_history(&mut world, LAPTOP, &note_local, &doc_id)?;
+    assert_eq!(verify_laptop["status"], "verified");
+    assert_eq!(
+        verify_report_to_parity(&verify_laptop),
+        ledger_to_parity(&laptop_ledger)
     );
     Ok(())
 }

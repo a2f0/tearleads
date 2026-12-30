@@ -63,6 +63,7 @@ impl DrainPullPagesStep {
             is_first_page: false,
             page_count,
             held: HeldPeople::default(),
+            warmed_claim_authors: false,
         }));
         Ok(())
     }
@@ -88,6 +89,7 @@ impl DrainPullPagesStep {
                     is_first_page: true,
                     page_count: 0,
                     held: HeldPeople::default(),
+                    warmed_claim_authors: false,
                 }));
                 Ok(())
             }
@@ -315,9 +317,10 @@ impl DrainPullPagesStep {
                 PulledPageStepOutcome::Done => None,
                 PulledPageStepOutcome::NextPage(next) => Some(*next),
                 PulledPageStepOutcome::NeedWarmClaimAuthors {
-                    page,
+                    mut page,
                     missing_users,
                 } => {
+                    page.warmed_claim_authors = true;
                     let org_id = projection_org_id(&self.doc_projection);
                     let warmup =
                         PeerChainWarmupStep::new_in(org_id, missing_users, warmed_users).holding();

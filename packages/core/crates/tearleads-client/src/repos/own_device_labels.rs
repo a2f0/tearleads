@@ -42,37 +42,44 @@ fn decode_row(row: &SqlRow) -> Result<OwnDeviceLabelRecord, RepoError> {
     })
 }
 
-/// Upserts decrypted own-device label/descriptor entries atomically.
-///
-/// Preserves existing non-null `label` or `descriptor_json` when an incremental
-/// entry carries `None` for that field unless overwritten with a newer non-null value.
+/// Replaces all cached own-device label/descriptor entries for
+/// `(identity_trust_domain, user_id)` atomically from an authoritative chain
+/// head or device list, removing cleared labels and revoked/removed devices.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
-pub fn upsert_own_device_labels<S: StoragePort + ?Sized>(
+pub fn replace_own_device_labels<S: StoragePort + ?Sized>(
     storage: &mut S,
+    identity_trust_domain: &str,
+    user_id: &str,
     records: &[OwnDeviceLabelRecord],
 ) -> Result<(), RepoError> {
-    if records.is_empty() {
+    if identity_trust_domain.is_empty() || user_id.is_empty() {
         return Ok(());
     }
-    run_in_savepoint(storage, "upsert_own_device_labels", |tx| {
+    run_in_savepoint(storage, "replace_own_device_labels", |tx| {
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "own_device_labels"
+               WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
+            vec![
+                SqlValue::Text(identity_trust_domain.to_owned()),
+                SqlValue::Text(user_id.to_owned()),
+            ],
+        )?;
         for rec in records {
-            if rec.identity_trust_domain.is_empty()
-                || rec.user_id.is_empty()
-                || rec.device_id.is_empty()
+            if rec.device_id.is_empty()
+                || (rec.label.is_none() && rec.descriptor_json.is_none())
+                || rec.identity_trust_domain != identity_trust_domain
+                || rec.user_id != user_id
             {
                 continue;
             }
             let _ = exec_sql(
                 tx,
-                r#"INSERT INTO "own_device_labels" (
+                r#"INSERT OR REPLACE INTO "own_device_labels" (
                     identity_trust_domain, user_id, device_id, label, descriptor_json, updated_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                ON CONFLICT (identity_trust_domain, user_id, device_id) DO UPDATE SET
-                    label = COALESCE(excluded.label, own_device_labels.label),
-                    descriptor_json = COALESCE(excluded.descriptor_json, own_device_labels.descriptor_json),
-                    updated_at = excluded.updated_at"#,
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
                 vec![
                     SqlValue::Text(rec.identity_trust_domain.clone()),
                     SqlValue::Text(rec.user_id.clone()),

@@ -150,9 +150,14 @@ pub(super) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?Sized>(
         },
     )?;
     if !judged.accepted.is_empty() {
-        let verified_claims = super::peer_claim::resolve_all_verified_peer_claims_in_doc(
+        let mut ranges = judged
+            .accepted
+            .iter()
+            .map(|acc| (acc.partial_start_vv.as_str(), acc.partial_end_vv.as_str()));
+        let verified_claims = super::peer_claim::resolve_verified_peer_claims_for_ranges(
             &judged.scratch,
             &response.document_id,
+            &mut ranges,
             input.writer_public_keys,
         );
         let mut incoming = Vec::with_capacity(judged.accepted.len());

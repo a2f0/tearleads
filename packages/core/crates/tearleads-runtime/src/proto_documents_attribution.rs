@@ -82,10 +82,10 @@ pub(crate) fn read_runtime_document_attribution_spans<H: EngineHostCallbacks>(
 /// Projects SQLite [`VerifiedAttributionSpan`] rows into the counter intervals
 /// consumed by Rust blame, contributor, and peer-writer summarizers.
 ///
-/// Uses [`VerifiedAttributionSpan::effective_author_user_id`] /
-/// [`VerifiedAttributionSpan::effective_author_key_fingerprint`] so `"relayed"`
-/// spans credit the cryptographically verified `PeerClaim` author rather than
-/// the relaying uploader.
+/// Credits the cryptographically verified `WriteHeader` uploader (`writer_user_id`
+/// / `writer_key_fingerprint`) because `PeerClaim` binds the peer key to the
+/// document rather than signing individual relayed operation payloads; `"relayed"`
+/// spans expose the claimed peer holder separately via `author_*` fields.
 #[must_use]
 pub(crate) fn spans_to_attribution_intervals(
     spans: &[VerifiedAttributionSpan],
@@ -96,8 +96,8 @@ pub(crate) fn spans_to_attribution_intervals(
             peer_id: span.peer_id.clone(),
             start_counter: span.start_counter,
             end_counter: span.end_counter,
-            writer_user_id: span.effective_author_user_id().to_owned(),
-            writer_key_fingerprint: span.effective_author_key_fingerprint().to_owned(),
+            writer_user_id: span.writer_user_id.clone(),
+            writer_key_fingerprint: span.writer_key_fingerprint.clone(),
             authority_kind: span.authority_kind.as_str().to_owned(),
         })
         .collect()

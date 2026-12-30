@@ -104,9 +104,6 @@ fn collect_queued_range_bounds(queued: &[DocumentHistoryUpdate]) -> Vec<QueuedRa
 
 pub(super) use super::record_writer::apply_recovery_frontier_override;
 
-/// Runs [`plan_peer_refusal_recovery`] with a CSPRNG-sampled per-document
-/// `peer_salt` (persisted atomically in `documents.peer_salt` only when the
-/// history checkpoint CAS succeeds) and commits either a `Rebase` or `Relay`.
 fn build_rebase_peer_claim<'a, R: RngPort + ?Sized>(
     rng: &mut R,
     signer: Option<&'a PeerClaimSigner>,
@@ -128,6 +125,9 @@ fn build_rebase_peer_claim<'a, R: RngPort + ?Sized>(
     }))
 }
 
+/// Runs [`plan_peer_refusal_recovery`] with a CSPRNG-sampled per-document
+/// `peer_salt` (persisted atomically in `documents.peer_salt` only when the
+/// history checkpoint CAS succeeds) and commits either a `Rebase` or `Relay`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,

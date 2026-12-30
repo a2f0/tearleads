@@ -219,9 +219,10 @@ impl DocumentSyncStepMachine {
             return Err(damage);
         }
         let signers = read.held.effective_signers_for_org(deps.exec, None);
-        let verified_claims = super::peer_claim::resolve_all_verified_peer_claims_in_doc(
+        let verified_claims = super::peer_claim::resolve_verified_peer_claims_for_credited(
             &read.signed,
             &self.document_id,
+            &read.credited,
             &signers,
         );
         let incoming_attr =

@@ -2,19 +2,14 @@
 //! oplog extraction, verification against `WriterKeyMap` / `TrustedUserChainHistory`,
 //! HKDF record peer derivation, and own-device label caching (`#4643` Phase 2b).
 
-use loro::{
-    ContainerID, ContainerType, JsonMapOp, JsonOpContent, LoroDoc, LoroValue, ValueOrContainer,
-    VersionVector,
-};
+use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use tearleads_client::ports::RngPort;
-use tearleads_client::repos::document_attribution::{AttributionAuthorityKind, VerifiedPeerAuthor};
-use tearleads_core::canonical::{ArtifactSigner, StringMap, StringSet, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::document::peer_claim::{
-    DOCUMENT_PEER_CLAIM_VERSION, DocumentPeerClaimPayload, SignedDocumentPeerClaim,
-    classify_peer_claim_authority, derive_peer_claim_peer_id, encode_signed_document_peer_claim,
-    is_peer_claim_metadata_key, parse_signed_document_peer_claim, peer_claim_metadata_key,
-    sign_document_peer_claim, verify_document_peer_claim,
+    DOCUMENT_PEER_CLAIM_VERSION, DocumentPeerClaimPayload, derive_peer_claim_peer_id,
+    encode_signed_document_peer_claim, parse_signed_document_peer_claim, peer_claim_metadata_key,
+    sign_document_peer_claim,
 };
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SECRET_KEY_BYTES};
 use zeroize::Zeroizing;
@@ -24,9 +19,12 @@ use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
 
 pub use super::own_device_labels::{cache_own_device_labels_from_entries, format_own_device_label};
 
-use super::document_sync_wire::WriterKeyIdentity;
+#[path = "peer_claim_resolve.rs"]
+mod resolve;
+pub(crate) use resolve::*;
+
 use super::mutations::ContainerMutationAuthor;
-use super::{SyncError, WriterKeyMap, hex_lower};
+use super::{SyncError, hex_lower};
 
 /// Signing credentials for emitting an ML-DSA-87 [`SignedDocumentPeerClaim`].
 #[derive(Clone)]
@@ -287,214 +285,4 @@ pub(crate) fn ensure_peer_claim_in_doc_with_hedge(
     meta.insert(&key, json.as_str())
         .map_err(crate::crdt::EngineCrdtError::from)?;
     Ok(true)
-}
-
-fn lookup_signer_key<'a>(
-    writer_public_keys: &'a WriterKeyMap,
-    user_id: &str,
-    device_id: &str,
-    fingerprint: &str,
-) -> Option<&'a Vec<u8>> {
-    let key_id = WriterKeyIdentity::new(user_id, device_id, fingerprint);
-    writer_public_keys
-        .get(&key_id)
-        .or_else(|| match parse_artifact_signer(device_id) {
-            ArtifactSigner::Root => {
-                writer_public_keys.get(&WriterKeyIdentity::new(user_id, "root", fingerprint))
-            }
-            ArtifactSigner::Device { .. } => None,
-        })
-}
-
-/// Extracts candidate [`SignedDocumentPeerClaim`] entries for `peer_ids` from
-/// `doc`. Reads root `metadata["peerClaim:<peerId>"]` first, then falls back
-/// to scanning `doc`'s oplog for each missing peer's own `MapSet` op so a
-/// collaborator overwriting or deleting the LWW map key cannot hide a peer's
-/// original signed claim.
-#[inline(never)]
-pub(crate) fn extract_raw_peer_claims_from_doc(
-    doc: &LoroDoc,
-    peer_ids: &[&str],
-) -> StringMap<SignedDocumentPeerClaim> {
-    let mut found = StringMap::new();
-    let mut missing_peers: StringMap<String> = StringMap::new();
-    let meta = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
-    for &peer_str in peer_ids {
-        if peer_str.is_empty() || found.contains_key(peer_str) {
-            continue;
-        }
-        let key = format!("peerClaim:{peer_str}");
-        if let Some(ValueOrContainer::Value(LoroValue::String(raw))) = meta.get(&key)
-            && let Ok(parsed) = parse_signed_document_peer_claim(&raw)
-            && parsed.payload.peer_id == peer_str
-        {
-            let _ = found.insert(peer_str.to_owned(), parsed);
-        } else {
-            let _ = missing_peers.insert(peer_str.to_owned(), key);
-        }
-    }
-    if missing_peers.is_empty() {
-        return found;
-    }
-    let Ok(schema) =
-        doc.export_json_updates_without_peer_compression(&VersionVector::new(), &doc.state_vv())
-    else {
-        return found;
-    };
-    for change in &schema.changes {
-        let change_peer = change.id.peer.to_string();
-        let Some(expected_key) = missing_peers.get(&change_peer) else {
-            continue;
-        };
-        if found.contains_key(&change_peer) {
-            continue;
-        }
-        for op in &change.ops {
-            if !matches!(
-                &op.container,
-                ContainerID::Root {
-                    name,
-                    container_type: ContainerType::Map,
-                } if name.as_str() == DOCUMENT_METADATA_MAP_KEY
-            ) {
-                continue;
-            }
-            if let JsonOpContent::Map(JsonMapOp::Insert { key, value }) = &op.content
-                && key == expected_key
-                && let LoroValue::String(raw) = value
-                && let Ok(parsed) = parse_signed_document_peer_claim(raw)
-                && parsed.payload.peer_id == change_peer
-            {
-                let _ = found.insert(change_peer.clone(), parsed);
-                break;
-            }
-        }
-    }
-    found
-}
-
-/// Returns deduplicated `authorUserId`s named by well-formed `PeerClaim`s in
-/// `doc` for `document_id` whose verifying key is not yet in `writer_public_keys`.
-#[inline(never)]
-pub(crate) fn collect_missing_peer_claim_authors(
-    doc: &LoroDoc,
-    document_id: &str,
-    peer_ids: &[&str],
-    writer_public_keys: &WriterKeyMap,
-) -> Vec<String> {
-    let raw = extract_raw_peer_claims_from_doc(doc, peer_ids);
-    let mut missing = StringSet::new();
-    for (peer_id, claim) in &raw {
-        if claim.payload.document_id != document_id || claim.payload.peer_id != *peer_id {
-            continue;
-        }
-        if lookup_signer_key(
-            writer_public_keys,
-            &claim.payload.author_user_id,
-            &claim.payload.author_device_id,
-            &claim.payload.author_key_fingerprint,
-        )
-        .is_none()
-        {
-            missing.insert(claim.payload.author_user_id.clone());
-        }
-    }
-    missing.into_iter().collect()
-}
-
-/// Cryptographically verifies all `PeerClaim`s in `doc` for `peer_ids` against
-/// `document_id` and `writer_public_keys` (which already enforces historical
-/// `UserDeviceState` revocation windows).
-#[inline(never)]
-pub(crate) fn resolve_verified_peer_claims_in_doc(
-    doc: &LoroDoc,
-    document_id: &str,
-    peer_ids: &[&str],
-    writer_public_keys: &WriterKeyMap,
-) -> StringMap<SignedDocumentPeerClaim> {
-    if document_id.is_empty() || peer_ids.is_empty() {
-        return StringMap::new();
-    }
-    let raw = extract_raw_peer_claims_from_doc(doc, peer_ids);
-    let mut verified = StringMap::new();
-    for (peer_id, claim) in raw {
-        let Some(pk) = lookup_signer_key(
-            writer_public_keys,
-            &claim.payload.author_user_id,
-            &claim.payload.author_device_id,
-            &claim.payload.author_key_fingerprint,
-        ) else {
-            continue;
-        };
-        if verify_document_peer_claim(&claim, document_id, &peer_id, pk).is_ok() {
-            let _ = verified.insert(peer_id, claim);
-        }
-    }
-    verified
-}
-
-/// Resolves verified `PeerClaim`s for every peer currently in `doc`'s oplog.
-#[inline(never)]
-pub(crate) fn resolve_all_verified_peer_claims_in_doc(
-    doc: &LoroDoc,
-    document_id: &str,
-    writer_public_keys: &WriterKeyMap,
-) -> StringMap<SignedDocumentPeerClaim> {
-    let peers: Vec<String> = doc.oplog_vv().keys().map(ToString::to_string).collect();
-    let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
-    resolve_verified_peer_claims_in_doc(doc, document_id, &peer_refs, writer_public_keys)
-}
-
-/// Collects uncached `PeerClaim` author user IDs across all peers in `doc`'s oplog.
-#[inline(never)]
-pub(crate) fn collect_all_missing_peer_claim_authors(
-    doc: &LoroDoc,
-    document_id: &str,
-    writer_public_keys: &WriterKeyMap,
-) -> Vec<String> {
-    let peers: Vec<String> = doc.oplog_vv().keys().map(ToString::to_string).collect();
-    let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
-    collect_missing_peer_claim_authors(doc, document_id, &peer_refs, writer_public_keys)
-}
-
-/// Classifies a verified [`SignedDocumentPeerClaim`] relative to a verified
-/// `WriteHeader` uploader (`"authored"` when same device/user/key, `"relayed"` otherwise).
-#[must_use]
-pub(crate) fn verified_peer_author_for_claim(
-    claim: &SignedDocumentPeerClaim,
-    writer_user_id: &str,
-    writer_device_id: &str,
-    writer_key_fingerprint: &str,
-) -> VerifiedPeerAuthor {
-    let is_authored = classify_peer_claim_authority(
-        claim,
-        writer_user_id,
-        writer_device_id,
-        writer_key_fingerprint,
-    );
-    VerifiedPeerAuthor {
-        author_user_id: claim.payload.author_user_id.clone(),
-        author_device_id: claim.payload.author_device_id.clone(),
-        author_key_fingerprint: claim.payload.author_key_fingerprint.clone(),
-        authority_kind: if is_authored {
-            AttributionAuthorityKind::Authored
-        } else {
-            AttributionAuthorityKind::Relayed
-        },
-    }
-}
-
-/// Strips `metadata["peerClaim:*"]` entries from a `LoroValue` tree so
-/// `peer_rebase.rs` can verify content equality ignoring per-peer claims.
-#[inline(never)]
-pub(crate) fn strip_peer_claims_from_deep_value(value: &mut LoroValue) {
-    let LoroValue::Map(root_map) = value else {
-        return;
-    };
-    let root = root_map.make_mut();
-    let Some(LoroValue::Map(meta_map)) = root.get_mut(DOCUMENT_METADATA_MAP_KEY) else {
-        return;
-    };
-    let meta = meta_map.make_mut();
-    meta.retain(|k, _| !is_peer_claim_metadata_key(k));
 }

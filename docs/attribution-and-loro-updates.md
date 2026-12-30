@@ -122,11 +122,14 @@ Each resolved span carries:
   the same authoring device).
 - `authorityKind: "relayed"` when a verified server-committed upload delivers
   operations for a peer carrying a valid `PeerClaim` signed by a different
-  device or user (for example, offline merged history or a billing-purge relay).
-  The span records both the uploader (`writerUserId`, `writerDeviceId`,
-  `writerKeyFingerprint`) and the verified cryptographic author
-  (`authorUserId`, `authorDeviceId`, `authorKeyFingerprint`), and blame,
-  contributors, and history views credit the verified author.
+  device or user (for example, offline merged history). The span records both
+  the verified `WriteHeader` uploader (`writerUserId`, `writerDeviceId`,
+  `writerKeyFingerprint`) and the peer-claim holder (`authorUserId`,
+  `authorDeviceId`, `authorKeyFingerprint`). Because `PeerClaim` binds the
+  peer key to the document rather than signing individual relayed operations,
+  blame, contributors, peer writers, and history stops continue to credit the
+  verified `WriteHeader` uploader while edit-range details surface the claimed
+  peer author alongside `authorityKind: "relayed"`.
 - `authorityKind: "direct"` for verified server-committed uploads on peers
   without a verified `PeerClaim` (for example, pre-`PeerClaim` historical
   updates or unsigned local drafts uploaded later).
@@ -252,7 +255,11 @@ local history, and produces locally verified per-upload ranges
   that `peerId` to this `documentId` within its valid `UserDeviceState`
   revocation window (authenticated client-side on pull, push-ack, and
   `verifyHistory`, subject to the server-omission and transparency limits
-  below).
+  below). On `"authored"` spans, the verified `WriteHeader` uploader and the
+  verified `PeerClaim` holder are the same device; on `"relayed"` spans,
+  `PeerClaim` does not sign individual relayed operations, so blame,
+  contributors, and history stops credit the verified `WriteHeader` uploader
+  while surfacing the peer-claim holder separately.
 - **Legacy unclaimed peers (`"direct"`)**: for pre-`PeerClaim` historical
   updates or drafts created without an enrolled signing key, attribution proves
   only which authorized key uploaded the batch, not who typed every embedded

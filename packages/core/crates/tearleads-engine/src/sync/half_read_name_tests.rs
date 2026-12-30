@@ -71,6 +71,7 @@ impl Name {
             is_first_page: next.is_some(),
             page_count: 0,
             held: super::held_people::HeldPeople::default(),
+            warmed_claim_authors: false,
         };
         let mut deps = StepRuntimeDeps::<
             ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,

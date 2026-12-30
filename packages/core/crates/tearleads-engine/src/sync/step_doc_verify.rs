@@ -336,9 +336,10 @@ impl VerifyDocumentHistoryStepMachine {
         let signers = scratch
             .held
             .effective_signers_for_org(deps.exec, self.organization_id.as_deref());
-        let verified_claims = super::peer_claim::resolve_all_verified_peer_claims_in_doc(
+        let verified_claims = super::peer_claim::resolve_verified_peer_claims_for_credited(
             &scratch.signed,
             &self.document_id,
+            &scratch.credited,
             &signers,
         );
         build_verify_history_report(
@@ -444,11 +445,13 @@ impl VerifyDocumentHistoryStepMachine {
                                 deps.exec,
                                 self.organization_id.as_deref(),
                             );
-                            let missing = super::peer_claim::collect_all_missing_peer_claim_authors(
-                                &scratch.signed,
-                                &self.document_id,
-                                &signers,
-                            );
+                            let missing =
+                                super::peer_claim::collect_missing_peer_claim_authors_for_credited(
+                                    &scratch.signed,
+                                    &self.document_id,
+                                    &scratch.credited,
+                                    &signers,
+                                );
                             let warmup = super::executor_peer_warmup::PeerChainWarmupStep::new_in(
                                 self.organization_id.as_deref(),
                                 missing,

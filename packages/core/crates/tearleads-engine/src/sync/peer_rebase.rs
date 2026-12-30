@@ -2,18 +2,18 @@
 //! `packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts` and
 //! `peerRefusalRecovery.ts`).
 
-use loro::{ID, LoroDoc, PeerID, VersionVector};
+use loro::{ID, LoroDoc, LoroValue, PeerID, VersionVector};
+use tearleads_core::keying::document::peer_claim::is_peer_claim_metadata_key;
 use zeroize::Zeroizing;
 
+use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
 use crate::crdt::{
     carry_edits, decode_version_vector, encode_encoded_version_vector, export_updates_since,
 };
 
 use super::SyncError;
 use super::document_sync_wire::DocumentPeerFrontier;
-use super::peer_claim::{
-    RebasePeerClaim, ensure_peer_claim_in_doc_with_hedge, strip_peer_claims_from_deep_value,
-};
+use super::peer_claim::{RebasePeerClaim, ensure_peer_claim_in_doc_with_hedge};
 pub(super) use super::record_writer::split_recovery_and_live_peers;
 
 /// Which 409 peer refusal rule triggered recovery.
@@ -271,6 +271,28 @@ fn finalize_rebased_fork(
         fork,
         update_bytes: Zeroizing::new(update_bytes),
     })
+}
+
+/// Strips `metadata["peerClaim:*"]` entries (removing `metadata` when empty,
+/// e.g. on `container_metadata` docs with only a `container` root) so rebase
+/// content equality ignores per-peer claims.
+#[inline(never)]
+fn strip_peer_claims_from_deep_value(value: &mut LoroValue) {
+    let LoroValue::Map(root_map) = value else {
+        return;
+    };
+    let root = root_map.make_mut();
+    let remove_empty_meta = match root.get_mut(DOCUMENT_METADATA_MAP_KEY) {
+        Some(LoroValue::Map(meta_map)) => {
+            let meta = meta_map.make_mut();
+            meta.retain(|k, _| !is_peer_claim_metadata_key(k));
+            meta.is_empty()
+        }
+        _ => false,
+    };
+    if remove_empty_meta {
+        let _ = root.remove(DOCUMENT_METADATA_MAP_KEY);
+    }
 }
 
 type PeerCounterList = Vec<(PeerID, i32)>;

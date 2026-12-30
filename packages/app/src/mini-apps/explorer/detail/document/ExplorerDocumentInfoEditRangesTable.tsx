@@ -42,14 +42,12 @@ function getEditRangeAuthorityLabel(item: EditRangeItem): string {
   }
 }
 
-function getEffectiveAuthorIdentity(item: EditRangeItem) {
-  return item.authorUserId
-    ? {
-        writerKeyFingerprint:
-          item.authorKeyFingerprint ?? item.writerKeyFingerprint,
-        writerUserId: item.authorUserId,
-      }
-    : item;
+function getClaimedAuthorIdentity(item: EditRangeItem) {
+  return {
+    writerKeyFingerprint:
+      item.authorKeyFingerprint ?? item.writerKeyFingerprint,
+    writerUserId: item.authorUserId ?? item.writerUserId,
+  };
 }
 
 /**
@@ -134,7 +132,7 @@ export function getEditRangeDetail(
           id: "author",
           label: EXPLORER_LABELS.infoRowDetailAuthorRow,
           value: getExplorerAttributionWriterLabel(
-            getEffectiveAuthorIdentity(item),
+            getClaimedAuthorIdentity(item),
             attributionUserLabelResolver,
           ),
         },
@@ -236,9 +234,8 @@ function EditRangeRow(params: {
   openers: ExplorerInfoRowDetailOpeners;
 }) {
   const { attributionUserLabelResolver, compact, item, openers } = params;
-  const authorIdentity = getEffectiveAuthorIdentity(item);
   const title = getExplorerAttributionWriterTitle(
-    authorIdentity,
+    item,
     attributionUserLabelResolver,
   );
   const writer = {
@@ -246,7 +243,7 @@ function EditRangeRow(params: {
       <ExplorerInfoRowDetailButton
         openers={openers}
         text={getExplorerAttributionWriterLabel(
-          authorIdentity,
+          item,
           attributionUserLabelResolver,
         )}
         title={title}

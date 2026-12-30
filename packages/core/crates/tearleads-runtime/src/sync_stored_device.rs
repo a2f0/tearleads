@@ -222,8 +222,7 @@ pub(crate) fn cache_device_list_labels<H: EngineHostCallbacks>(
             },
         )
         .collect();
-    if !records.is_empty() {
-        let _ =
-            tearleads_client::repos::own_device_labels::upsert_own_device_labels(storage, &records);
-    }
+    let _ = tearleads_client::repos::own_device_labels::replace_own_device_labels(
+        storage, api_origin, uid, &records,
+    );
 }

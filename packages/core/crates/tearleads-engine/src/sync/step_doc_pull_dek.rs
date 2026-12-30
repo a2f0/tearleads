@@ -43,6 +43,9 @@ pub(super) struct PullPageContext {
     pub(super) is_first_page: bool,
     pub(super) page_count: u32,
     pub(super) held: HeldPeople,
+    /// Ensures at most one `PeerClaim` author-chain warmup attempt per page so
+    /// an unresolvable claim author can never spin `DrainPullPagesStep`.
+    pub(super) warmed_claim_authors: bool,
 }
 
 pub(super) struct DekRecoveryState {
@@ -343,7 +346,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
             now_iso: deps.env.now_iso,
         },
         window_scope.as_ref().map(OwnedLoroWindowScope::as_ref),
-        Some(warmed_users),
+        (!page.warmed_claim_authors).then_some((Some(organization_id.as_str()), warmed_users)),
     );
     drop(writer_public_keys);
     if window_scope.is_some() {

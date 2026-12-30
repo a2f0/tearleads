@@ -11,7 +11,9 @@ use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::entry::UserDeviceEntry;
 use tearleads_core::keying::document::peer_claim::{
-    derive_peer_claim_peer_id, peer_claim_metadata_key, verify_document_peer_claim,
+    DOCUMENT_PEER_CLAIM_VERSION, DocumentPeerClaimPayload, SignedDocumentPeerClaim,
+    derive_peer_claim_peer_id, encode_signed_document_peer_claim, peer_claim_metadata_key,
+    verify_document_peer_claim,
 };
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -29,8 +31,8 @@ use crate::sync::document_sync_wire::{DocumentPeerFrontier, WriterKeyIdentity, W
 use crate::sync::hex_lower;
 use crate::sync::peer_claim::{
     PeerClaimSigner, RebasePeerClaim, cache_own_device_labels_from_entries,
-    ensure_peer_claim_in_doc, format_own_device_label, resolve_all_verified_peer_claims_in_doc,
-    verified_peer_author_for_claim,
+    collect_all_missing_peer_claim_authors, ensure_peer_claim_in_doc, format_own_device_label,
+    resolve_all_verified_peer_claims_in_doc, verified_peer_author_for_claim,
 };
 use crate::sync::peer_rebase::{
     PeerRefusalKind, PeerRefusalRecovery, plan_peer_refusal_recovery_with_claim,
@@ -49,6 +51,42 @@ fn make_signer(seed: u8, user_id: &str, device_uuid: &str, state_hash: &str) -> 
         public_key,
         secret_key: Zeroizing::new(secret_key),
         key_fingerprint: fp,
+    }
+}
+
+fn make_forged_claim_json(doc_id: &str, peer_id: u64) -> String {
+    encode_signed_document_peer_claim(&SignedDocumentPeerClaim {
+        payload: DocumentPeerClaimPayload {
+            author_device_id: device_signer_name(
+                "99999999-9999-4999-8999-999999999999",
+                &"9".repeat(64),
+            )
+            .unwrap(),
+            author_key_fingerprint: "0".repeat(64),
+            author_user_id: "user-nonexistent".to_owned(),
+            document_id: doc_id.to_owned(),
+            peer_id: peer_id.to_string(),
+            peer_salt: "forged-salt".to_owned(),
+            signed_at: "2026-04-12T10:05:00Z".to_owned(),
+            version: DOCUMENT_PEER_CLAIM_VERSION,
+        },
+        signature: "AAAA".to_owned(),
+    })
+    .unwrap()
+}
+
+fn make_device_entry(
+    device_id: &str,
+    encrypted_label: Option<String>,
+    encrypted_descriptor: Option<String>,
+) -> UserDeviceEntry {
+    UserDeviceEntry {
+        device_id: device_id.to_owned(),
+        signing_key_fingerprint: String::new(),
+        encapsulation_key_fingerprint: String::new(),
+        added_at: "2026-04-12T00:00:00Z".to_owned(),
+        encrypted_label,
+        encrypted_descriptor,
     }
 }
 
@@ -108,6 +146,26 @@ fn tampered_or_deleted_metadata_peer_claim_recovers_from_loro_oplog() {
         .get(&alice_peer.to_string())
         .expect("oplog fallback must recover overwritten PeerClaim");
     assert_eq!(claim.payload.author_user_id, "user-alice");
+
+    // Well-formed forged LWW overwrite (matching peerId & documentId, bogus sig)
+    // must NOT bypass oplog fallback for warmup or verification!
+    let forged_json = make_forged_claim_json(doc_id, alice_peer);
+    doc_b
+        .get_map(DOCUMENT_METADATA_MAP_KEY)
+        .insert(&claim_key, forged_json.as_str())
+        .unwrap();
+    doc_b.commit();
+    let missing = collect_all_missing_peer_claim_authors(&doc_b, doc_id, &WriterKeyMap::new());
+    assert!(missing.iter().any(|u| u == "user-alice"), "{missing:?}");
+    let after_forged = resolve_all_verified_peer_claims_in_doc(&doc_b, doc_id, &keys);
+    assert_eq!(
+        after_forged
+            .get(&alice_peer.to_string())
+            .unwrap()
+            .payload
+            .author_user_id,
+        "user-alice"
+    );
 
     // Deleted key: oplog fallback still recovers Alice's authentic signed claim!
     doc_b
@@ -224,6 +282,63 @@ fn peer_rebase_with_claim_embeds_fresh_peer_claim_without_carrying_refused_claim
 }
 
 #[test]
+fn peer_rebase_with_claim_succeeds_on_container_metadata_doc_without_metadata_root() {
+    let alice = make_signer(
+        3,
+        "user-alice",
+        "11111111-1111-4111-8111-111111111111",
+        &"d".repeat(64),
+    );
+    let doc_id = "doc-container-meta-rebase";
+    let new_salt = "salt-meta-new";
+    let old_peer = 42_001_u64;
+    let new_peer = derive_peer_claim_peer_id(&alice.public_key, doc_id, new_salt).unwrap();
+
+    // Container metadata docs only have a `container` root (no `metadata` root).
+    let live = create_document_with_peer_id(old_peer).unwrap();
+    live.get_map("container")
+        .insert("name", "Engineering")
+        .unwrap();
+    live.commit();
+
+    let live_vv = encode_version_vector(&live);
+    let plan = plan_peer_refusal_recovery_with_claim(
+        &live,
+        new_peer,
+        PeerRefusalKind::PeerOwned,
+        &[DocumentPeerFrontier {
+            peer_id: old_peer.to_string(),
+            committed_end_counter: 0,
+        }],
+        None,
+        &[None],
+        &[crate::sync::peer_rebase::QueuedRangeBounds {
+            partial_start_version_vector: empty_version_vector(),
+            partial_end_version_vector: live_vv,
+        }],
+        Some(RebasePeerClaim {
+            document_id: doc_id,
+            peer_salt: new_salt,
+            signer: &alice,
+            signed_at: "2026-04-12T10:02:00Z",
+            hedge: Zeroizing::new([0x55_u8; 32]),
+        }),
+    )
+    .expect("container_metadata rebase with PeerClaimSigner must succeed");
+
+    let PeerRefusalRecovery::Rebase { fork, .. } = plan else {
+        panic!("expected Rebase plan");
+    };
+    assert_eq!(
+        fork.get_map("container").get("name").and_then(|v| match v {
+            loro::ValueOrContainer::Value(loro::LoroValue::String(s)) => Some((*s).clone()),
+            _ => None,
+        }),
+        Some("Engineering".to_owned())
+    );
+}
+
+#[test]
 fn cache_own_device_labels_decrypts_multi_epoch_and_formats_fallbacks() {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, 1000).unwrap();
@@ -255,22 +370,8 @@ fn cache_own_device_labels_decrypts_multi_epoch_and_formats_fallbacks() {
     .unwrap();
 
     let entries = vec![
-        UserDeviceEntry {
-            device_id: "dev-1".to_owned(),
-            signing_key_fingerprint: String::new(),
-            encapsulation_key_fingerprint: String::new(),
-            added_at: "2026-04-12T00:00:00Z".to_owned(),
-            encrypted_label: Some(dev1_label),
-            encrypted_descriptor: None,
-        },
-        UserDeviceEntry {
-            device_id: "dev-2".to_owned(),
-            signing_key_fingerprint: String::new(),
-            encapsulation_key_fingerprint: String::new(),
-            added_at: "2026-04-12T00:00:00Z".to_owned(),
-            encrypted_label: None,
-            encrypted_descriptor: Some(dev2_desc),
-        },
+        make_device_entry("dev-1", Some(dev1_label), None),
+        make_device_entry("dev-2", None, Some(dev2_desc)),
     ];
 
     cache_own_device_labels_from_entries(
@@ -286,11 +387,12 @@ fn cache_own_device_labels_decrypts_multi_epoch_and_formats_fallbacks() {
 
     let rows = list_own_device_labels(&mut db, "trust-1", "user-alice").unwrap();
     assert_eq!(rows.len(), 2);
-    let d1 = rows.get("dev-1").unwrap();
-    let d2 = rows.get("dev-2").unwrap();
-    assert_eq!(format_own_device_label(d1).as_deref(), Some("MacBook Pro"));
     assert_eq!(
-        format_own_device_label(d2).as_deref(),
+        format_own_device_label(rows.get("dev-1").unwrap()).as_deref(),
+        Some("MacBook Pro")
+    );
+    assert_eq!(
+        format_own_device_label(rows.get("dev-2").unwrap()).as_deref(),
         Some("Desktop (macOS)")
     );
     assert_eq!(
@@ -304,5 +406,28 @@ fn cache_own_device_labels_decrypts_multi_epoch_and_formats_fallbacks() {
         })
         .as_deref(),
         Some("Web")
+    );
+
+    // Clearing a device's label in the authoritative chain head removes it from cache.
+    let cleared_entries = vec![
+        make_device_entry("dev-1", None, None),
+        make_device_entry("dev-2", None, entries[1].encrypted_descriptor.clone()),
+    ];
+    cache_own_device_labels_from_entries(
+        &mut db,
+        &crypto,
+        "trust-1",
+        "user-alice",
+        &cleared_entries,
+        &[&epoch1, &epoch2],
+        "2026-04-12T10:05:00Z",
+    )
+    .unwrap();
+    let after_clear = list_own_device_labels(&mut db, "trust-1", "user-alice").unwrap();
+    assert!(!after_clear.contains_key("dev-1"));
+    assert_eq!(after_clear.len(), 1);
+    assert_eq!(
+        format_own_device_label(after_clear.get("dev-2").unwrap()).as_deref(),
+        Some("Desktop (macOS)")
     );
 }

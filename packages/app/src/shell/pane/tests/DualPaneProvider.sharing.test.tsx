@@ -46,9 +46,10 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // when post-share settle finishes inside RECITE_SPACING_MS (250 ms) so the
   // second descendant recitation lands after selectSharedRoot starts (+2
   // parent-lanes/query = +703 request bytes), plus an extra sync/projection.
-  // Includes ML-KEM-1024 wraps and ML-DSA-87 signed content-key bundles (#3588).
+  // Includes ML-KEM-1024 wraps, ML-DSA-87 signed content-key bundles (#3588),
+  // and ML-DSA-87 PeerClaim peer-key bindings embedded on first commit (#4643).
   total: 41,
-  bodyBytes: { request: 146_000, response: 415_000 },
+  bodyBytes: { request: 156_000, response: 415_000 },
   byRequest: {
     "GET /principals/history": 0,
     "POST /documents/writer-projections/query": 8,
