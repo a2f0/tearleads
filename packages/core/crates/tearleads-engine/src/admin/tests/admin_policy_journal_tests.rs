@@ -1,8 +1,19 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use serde_json::json;
-use tearleads_client::ports::{HttpMethod, SqlQuery, StoragePort};
+use tearleads_client::ports::{
+    HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, SqlQuery, SqlQueryResult,
+    StoragePort,
+};
+use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::transparency::{
+    PrincipalPolicyHeadLeaf, TransparencyLeaf, TransparencyProofEnvelope,
+    TransparencyTrustManifest, TransparencyVerificationPolicy,
+};
 
 use super::admin_policy_tests::TestIdentityKeys;
 use crate::admin::http::AdminHttpClient;
@@ -22,6 +33,13 @@ use crate::sync::SyncError;
 use crate::sync::http::SessionContext;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::transparency::transparency_enforce_tests::{
+    EngineLogFixture, GLOBAL_LOG, envelope_to_json, make_manifest,
+};
+use crate::transparency::{
+    TransparencyEnforcementContext, capture_all_manifest_transparency_pins,
+    enforce_transparency_proof_and_commit,
+};
 
 const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const ADMIN_GRP: &str = "22222222-2222-4222-8222-222222222222";
@@ -427,6 +445,199 @@ fn journal_two_factor_refusal_and_http_preparation_exhausted_or_ambiguous() {
         client_ex.get_json("/test", true),
         Err(SyncError::PreparationExhausted(ex)) if ex.attempts == 2
     ));
+}
+
+struct SharedStorage<S>(Rc<RefCell<S>>);
+
+impl<S: StoragePort> StoragePort for SharedStorage<S> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        self.0.borrow_mut().exec(query)
+    }
+    fn exec_batch(&mut self, queries: &[SqlQuery]) -> Result<Vec<SqlQueryResult>, PortError> {
+        self.0.borrow_mut().exec_batch(queries)
+    }
+}
+
+struct ConcurrentPinFollowupHttp {
+    post_response: HttpResponse,
+    followup_response: HttpResponse,
+    on_post: Option<Box<dyn FnOnce()>>,
+    seen: Vec<(HttpMethod, String)>,
+}
+
+impl HttpPort for ConcurrentPinFollowupHttp {
+    fn send(&mut self, req: &HttpRequest) -> Result<HttpResponse, PortError> {
+        self.seen.push((req.method, req.url.clone()));
+        if req.url.contains("/proofs/consistency") {
+            return Ok(self.followup_response.clone());
+        }
+        if let Some(hook) = self.on_post.take() {
+            hook();
+        }
+        Ok(self.post_response.clone())
+    }
+}
+
+fn commit_pin_step(
+    db: &mut dyn StoragePort,
+    fx: &EngineLogFixture,
+    manifest: &TransparencyTrustManifest,
+    (size, prev, idx): (usize, usize, usize),
+    leaf: &TransparencyLeaf,
+    now_unix: u64,
+) {
+    let cap = capture_all_manifest_transparency_pins(db, manifest).unwrap();
+    let env = TransparencyProofEnvelope {
+        logs: vec![fx.bundle((size, size), (prev, prev), now_unix - 5, &[idx], size)],
+    };
+    let ctx = TransparencyEnforcementContext {
+        manifest,
+        captured: &cap,
+        envelope: &env,
+        required_leaves: std::slice::from_ref(leaf),
+        required_log_ids: &[],
+        policy: TransparencyVerificationPolicy::default(),
+        trust_domain: Some("https://api.tearleads.test"),
+        operation: "test.pin_seed",
+        organization_id: None,
+        now_unix_seconds: now_unix,
+        now_iso: SIGNED_AT,
+    };
+    let _ = enforce_transparency_proof_and_commit(db, &ctx).unwrap();
+}
+
+fn policy_leaf_from_head(head: &serde_json::Value) -> TransparencyLeaf {
+    let kind = if head["principalType"].as_str() == Some("organization") {
+        ManagedPrincipalKind::Organization
+    } else {
+        ManagedPrincipalKind::Group
+    };
+    TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
+        organization_id: ORG_ID.to_owned(),
+        principal_type: kind,
+        principal_id: head["principalId"].as_str().unwrap().to_owned(),
+        policy_version: head["version"].as_u64().unwrap(),
+        prev_hash: None,
+        key_epoch: head["keyEpoch"].as_u64().unwrap(),
+        state_hash: head["stateHash"].as_str().unwrap().to_owned(),
+        key_fingerprint: head["keyFingerprint"].as_str().unwrap().to_owned(),
+    })
+}
+
+fn seed_group_policy_leaf(tag: u8) -> TransparencyLeaf {
+    TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
+        organization_id: ORG_ID.to_owned(),
+        principal_type: ManagedPrincipalKind::Group,
+        principal_id: format!("seed-grp-{tag}"),
+        policy_version: 1,
+        prev_hash: None,
+        key_epoch: 1,
+        state_hash: format!("{tag:02x}").repeat(32),
+        key_fingerprint: format!("{:02x}", tag + 10).repeat(32),
+    })
+}
+
+#[test]
+fn journal_committed_mutation_with_401_or_409_transparency_followup_keeps_journal() {
+    for (followup_status, followup_code) in [(401_u16, "unauthorized"), (409_u16, "conflict")] {
+        let dir = TempTestDir::new("admin-pj-tf");
+        let db_name = format!("pj-tf-{followup_status}.db");
+        let db_rc = Rc::new(RefCell::new(open_chacha_db(&dir, &db_name, 81)));
+        let mut db = SharedStorage(Rc::clone(&db_rc));
+        let mut db_concurrent = SharedStorage(Rc::clone(&db_rc));
+        let clock = FixedClock(1_765_000_000_000);
+        let now_unix = clock.0 / 1_000;
+        let mut rng = TestRng(0x81);
+        let alice = TestIdentityKeys::generate(&mut rng, ALICE);
+        let (scope, create_mut, mut create_resp, _, _) = build_journal_fixture(&mut rng, &alice);
+
+        let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x41; 32], "wit-1", [0x42; 32]);
+        let manifest = make_manifest(&fx, None);
+        let (l0, l1) = (seed_group_policy_leaf(1), seed_group_policy_leaf(2));
+        let l_grp = policy_leaf_from_head(&create_resp["initialGroupPolicy"]["head"]);
+        let l_org = policy_leaf_from_head(&create_resp["organizationPolicy"]["head"]);
+        let (i0, i1, ig, io) = (
+            fx.append(&l0),
+            fx.append(&l1),
+            fx.append(&l_grp),
+            fx.append(&l_org),
+        );
+
+        commit_pin_step(&mut db, &fx, &manifest, (1, 0, i0), &l0, now_unix);
+        create_resp["group"]["currentState"] = create_resp["initialGroupPolicy"]["head"].clone();
+        create_resp["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
+            logs: vec![fx.bundle((4, 4), (1, 1), now_unix - 5, &[ig, io], 4)],
+        });
+
+        let manifest_bg = manifest.clone();
+        let mut http = ConcurrentPinFollowupHttp {
+            post_response: json_resp(200, &create_resp),
+            followup_response: json_resp(
+                followup_status,
+                &json!({ "code": followup_code, "error": "proof follow-up failed" }),
+            ),
+            on_post: Some(Box::new(move || {
+                commit_pin_step(
+                    &mut db_concurrent,
+                    &fx,
+                    &manifest_bg,
+                    (2, 1, i1),
+                    &l1,
+                    now_unix,
+                );
+            })),
+            seen: Vec::new(),
+        };
+        let mut client =
+            AdminHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
+        client
+            .set_session(SessionContext {
+                user_id: ALICE.to_owned(),
+                token: "tok-pol".to_owned(),
+                issued_at_ms: clock.0,
+                login_ws_ticket: None,
+            })
+            .unwrap();
+        client
+            .as_sync_client_mut()
+            .set_transparency_manifest(Some(manifest));
+        let outcome = submit_journaled_principal_mutation(
+            &mut db,
+            &mut client,
+            &mut rng,
+            &scope,
+            &create_mut,
+            JournalSigningKeypair {
+                public_key: &alice.dsa_pk,
+                secret_key: &alice.dsa_sk,
+            },
+            None,
+        )
+        .unwrap();
+        drop(client);
+        assert_eq!(http.seen.len(), 2, "expected POST + consistency follow-up");
+        assert!(
+            http.seen[1]
+                .1
+                .contains("/proofs/consistency?first=2&second=4")
+        );
+        assert!(
+            matches!(
+                outcome,
+                JournalSubmitOutcome::OutcomeUnknown {
+                    error: SyncError::TransparencyFollowupFailed(_)
+                }
+            ),
+            "follow-up {followup_status} must return OutcomeUnknown(TransparencyFollowupFailed), got {outcome:?}"
+        );
+        assert!(
+            matches!(
+                read_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk).unwrap(),
+                JournalReadResult::Pending(_)
+            ),
+            "follow-up {followup_status} must keep pending journal row"
+        );
+    }
 }
 
 #[path = "admin_policy_journal_restored_tests.rs"]

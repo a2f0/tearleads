@@ -114,7 +114,9 @@ impl TransparencyFollowupMachine {
         response: &HttpResponse,
     ) -> Result<WireVerifyStep, SyncError> {
         if !(200..300).contains(&response.status) {
-            return Err(classify_http_error(response));
+            return Err(SyncError::TransparencyFollowupFailed(Box::new(
+                classify_http_error(response),
+            )));
         }
         let body = parse_json_response_body(response)?;
         match self.phase {

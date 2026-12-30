@@ -680,3 +680,121 @@ fn proto_202_preparation_pending_retries_and_unexpected_202_fails_closed() -> Te
     );
     Ok(())
 }
+
+fn commit_doc_lane_pin(
+    host: &crate::test_host::NativeCallbackHost,
+    fx: &ProtoLogFixture,
+    manifest: &TransparencyTrustManifest,
+    (size, prev, idx): (usize, usize, usize),
+    leaf: &TransparencyLeaf,
+    (now_unix, now_iso): (u64, &str),
+) {
+    let mut storage = HostStoragePort::new(host);
+    let cap = capture_all_manifest_transparency_pins(&mut storage, manifest).unwrap();
+    let env = TransparencyProofEnvelope {
+        logs: vec![fx.bundle(size, prev, now_iso, now_unix - 10, idx)],
+    };
+    let ctx = TransparencyEnforcementContext {
+        manifest,
+        captured: &cap,
+        envelope: &env,
+        required_leaves: std::slice::from_ref(leaf),
+        required_log_ids: &[],
+        policy: TransparencyVerificationPolicy::default(),
+        trust_domain: Some(API_ORIGIN),
+        operation: "test.seed",
+        organization_id: None,
+        now_unix_seconds: now_unix,
+        now_iso,
+    };
+    let _ = enforce_transparency_proof_and_commit(&mut storage, &ctx).unwrap();
+}
+
+#[test]
+fn doc_lane_404_on_transparency_followup_is_not_classified_as_access_loss() {
+    use crate::documents::tests_child_projection_fixtures::build_container_fixture_impl;
+    use crate::host_bridge::{EngineHostCallbacks as _, HostRng, format_epoch_ms_iso};
+    use crate::remote::tests_mutations::ROOT_ID;
+    use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
+    use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+    use tearleads_core::transparency::{AccessManifestHeadLeaf, TransparencyManifestObjectKind};
+
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let (now_unix, now_iso) = (host.now_ms() / 1_000, format_epoch_ms_iso(host.now_ms()));
+    let mut fx = ProtoLogFixture::new([0x83; 32], [0x84; 32]);
+    let manifest = fx.manifest();
+    state
+        .sync
+        .as_mut()
+        .unwrap()
+        .set_transparency_manifest(Some(manifest.clone()));
+    let mk = |id: &str, mh: String| {
+        TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+            object_kind: TransparencyManifestObjectKind::Container,
+            object_id: id.to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            epoch: 1,
+            prev_hash: None,
+            manifest_hash: mh,
+        })
+    };
+    let (l0, l1) = (mk("seed-0", "1".repeat(64)), mk("seed-1", "2".repeat(64)));
+    let root_ctr = build_container_fixture_impl(
+        &mut HostRng::new(&host),
+        ORG_ID,
+        ROOT_ID,
+        None,
+        None,
+        &actor,
+        None,
+    );
+    let l_root = mk(ROOT_ID, root_ctr.manifest_hash.clone());
+    let (i0, i1, i_root) = (fx.append(&l0), fx.append(&l1), fx.append(&l_root));
+    commit_doc_lane_pin(&host, &fx, &manifest, (1, 0, i0), &l0, (now_unix, &now_iso));
+
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncRequestDocumentSync",
+        &json!({ "localId": "local-404", "documentId": "doc-404" }),
+    );
+    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (proj_req_id, _, url, _) = find_http_effect(&step).expect("doc writer-projections query");
+    assert!(url.contains("/documents/writer-projections/query"));
+    commit_doc_lane_pin(&host, &fx, &manifest, (2, 1, i1), &l1, (now_unix, &now_iso));
+
+    let mut proj_resp = json!({
+        "bundles": { root_ctr.manifest_hash.clone(): root_ctr.bundle },
+        "omittedBundles": [], "policyEvidenceByOrganization": {},
+        "results": [{
+            "documentId": "doc-404",
+            "failure": { "status": 404, "code": "document_not_found", "error": "not found" }
+        }],
+    });
+    proj_resp["transparencyProof"] =
+        bundle_envelope_json(&fx.bundle(3, 1, &now_iso, now_unix - 5, i_root));
+    let pending = deliver_http_json(&host, &mut state, proj_req_id, 200, &proj_resp);
+    let (followup_id, method, f_url, _) =
+        find_http_effect(&pending).expect("expected /proofs/consistency follow-up");
+    assert_eq!(method, "GET");
+    assert!(
+        f_url.contains("/proofs/consistency?first=2&second=3"),
+        "{f_url}"
+    );
+
+    let after_404 = deliver_http_json(
+        &host,
+        &mut state,
+        followup_id,
+        404,
+        &json!({ "error": "tree size exceeds signed frontier" }),
+    );
+    assert!(
+        after_404["primaryAttention"].is_null(),
+        "404 on transparency follow-up must not classify lane as access-loss: {after_404}"
+    );
+    assert!(
+        after_404["lastLaneErrors"]["doc:doc-404"].is_string(),
+        "{after_404}"
+    );
+}

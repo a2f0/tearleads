@@ -390,7 +390,24 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
                     return Ok(());
                 }
                 WireVerifyStep::NeedFollowup { request, machine } => {
-                    let sub_resp = self.send_step_http_request(&request)??;
+                    let sub_resp = match self.send_step_http_request(&request) {
+                        Ok(Ok(resp)) => resp,
+                        Ok(Err(port_err)) => {
+                            let err = SyncError::Port(port_err);
+                            return Err(if err.is_step_http_yield() {
+                                err
+                            } else {
+                                SyncError::TransparencyFollowupFailed(Box::new(err))
+                            });
+                        }
+                        Err(sync_err) => {
+                            return Err(if sync_err.is_step_http_yield() {
+                                sync_err
+                            } else {
+                                SyncError::TransparencyFollowupFailed(Box::new(sync_err))
+                            });
+                        }
+                    };
                     step = machine.advance(storage, &sub_resp)?;
                 }
             }

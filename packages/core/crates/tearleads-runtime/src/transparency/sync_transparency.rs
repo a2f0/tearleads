@@ -238,7 +238,9 @@ impl WasmSyncRuntime {
                     ),
                 }
             }
-            Err(port_err) => SyncError::Port(port_err),
+            Err(port_err) => {
+                SyncError::TransparencyFollowupFailed(Box::new(SyncError::Port(port_err)))
+            }
         };
         self.fail_http_op_with_transparency_error(host, waiting, err, effects)
     }
@@ -260,10 +262,10 @@ impl WasmSyncRuntime {
         let sub_resp = match response {
             Ok(r) => r,
             Err(err) => {
-                return InboundTransparencyOutcome::Deliver {
-                    op: original_op,
-                    response: Err(err),
-                };
+                let wrapped = SyncError::TransparencyFollowupFailed(Box::new(SyncError::Port(err)));
+                return InboundTransparencyOutcome::Failed(
+                    self.fail_http_op_with_transparency_error(host, original_op, wrapped, effects),
+                );
             }
         };
         let step = {

@@ -84,6 +84,13 @@ pub enum SyncError {
     /// availability outage (transient, never logged as a security incident).
     #[error("transparency witness freshness expired: {0}")]
     TransparencyWitnessFreshnessExpired(String),
+    /// Non-2xx HTTP status or transport failure on a transparency proof follow-up
+    /// (`GET /transparency/logs/{logId}/proofs/{inclusion,consistency}`) after the
+    /// original request already returned 2xx. Kept distinct from [`Self::HttpStatus`]
+    /// so callers never mistake a proof-fetch status for a refusal or 404 of the
+    /// original request.
+    #[error("transparency proof follow-up failed: {0}")]
+    TransparencyFollowupFailed(Box<SyncError>),
     /// Low-level cryptographic primitive failure (AEAD, KEM, HKDF, key length, commitment).
     #[error("crypto error: {0}")]
     Crypto(String),
@@ -229,7 +236,9 @@ impl SyncError {
             Self::Repo(err) => err.is_storage_full(),
             Self::Blob(err) => err.is_storage_full(),
             Self::FolderKeyNotRenewed { reason, .. } => reason.is_storage_full(),
-            Self::AmbiguousPreparationOutcome(inner) => inner.is_storage_full(),
+            Self::AmbiguousPreparationOutcome(inner) | Self::TransparencyFollowupFailed(inner) => {
+                inner.is_storage_full()
+            }
             _ => false,
         }
     }
@@ -255,6 +264,7 @@ impl SyncError {
                     | Self::AccountSuspended(_)
                     | Self::SessionActorChanged(_)
                     | Self::TransparencyWitnessFreshnessExpired(_)
+                    | Self::TransparencyFollowupFailed(_)
             )
             || matches!(
                 self,
@@ -285,7 +295,8 @@ impl SyncError {
             | Self::MembersChanged
             | Self::ReadDeferred(_)
             | Self::ContainerKekRepairRequired { .. }
-            | Self::TransparencyWitnessFreshnessExpired(_) => true,
+            | Self::TransparencyWitnessFreshnessExpired(_)
+            | Self::TransparencyFollowupFailed(_) => true,
             Self::HttpStatus(http) => matches!(http.status, 401 | 408 | 429 | 500..=599),
             _ => false,
         }
@@ -313,6 +324,7 @@ impl SyncError {
                     | Self::AccountSuspended(_)
                     | Self::SessionActorChanged(_)
                     | Self::TransparencyWitnessFreshnessExpired(_)
+                    | Self::TransparencyFollowupFailed(_)
             )
             || matches!(
                 self,
