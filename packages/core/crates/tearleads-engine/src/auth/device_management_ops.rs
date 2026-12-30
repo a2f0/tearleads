@@ -71,7 +71,7 @@ where
         )?;
         let signer = actor.state_signer(&snap.chain, true, false)?;
         let Some(mut secrets) =
-            recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
+            recover_secrets_for_mutation(storage, client, crypto, &snap, actor, attempt)?
         else {
             continue;
         };
@@ -110,7 +110,7 @@ where
                 now_iso,
             )?;
         }
-        match commit_device_state_bundle(client, &authored) {
+        match commit_device_state_bundle(storage, client, &authored) {
             Ok(()) => {
                 let scrubbed = persist_chain_head_and_enrollment(
                     storage,
@@ -187,7 +187,7 @@ where
         )?;
         let signer = actor.state_signer(&snap.chain, true, false)?;
         let Some(mut secrets) =
-            recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
+            recover_secrets_for_mutation(storage, client, crypto, &snap, actor, attempt)?
         else {
             continue;
         };
@@ -222,7 +222,7 @@ where
             i64::from(authored.key_epoch),
             now_iso,
         )?;
-        match commit_device_state_bundle(client, &authored) {
+        match commit_device_state_bundle(storage, client, &authored) {
             Ok(()) => {
                 let _ = persist_chain_head_and_enrollment(
                     storage,

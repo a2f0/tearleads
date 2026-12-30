@@ -1,7 +1,10 @@
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
-import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
+import {
+  MAX_ENVELOPE_REQUIRED_LEAVES,
+  type TransparencyDrainGuard,
+} from "../../workflows/transparency/proofEnvelope";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   buildExpectedAttachmentBindLeaf,
@@ -24,6 +27,7 @@ async function resolveCommittedManifestLeavesByHash(
   runtime: ApiServiceRuntime,
   logId: string,
   manifestHashes: readonly string[],
+  drainGuard?: TransparencyDrainGuard | undefined,
 ): Promise<Map<string, CanonicalTransparencyLeaf>> {
   const leaves = await loadAccessManifestLeavesByHash(
     runtime.db,
@@ -49,6 +53,7 @@ async function resolveCommittedManifestLeavesByHash(
     runtime,
     logId,
     prepared.map((entry) => entry.leafHash),
+    drainGuard,
   );
   return new Map(
     prepared
@@ -71,6 +76,7 @@ export async function filterProvableRecoverableAttachments<
   input: {
     readonly attachments: readonly TAttachment[];
     readonly documentId: string;
+    readonly drainGuard?: TransparencyDrainGuard | undefined;
   },
 ): Promise<{
   readonly attachments: TAttachment[];
@@ -104,6 +110,7 @@ export async function filterProvableRecoverableAttachments<
     activeLogId,
     uniqueExpected,
     true,
+    input.drainGuard,
   );
   const bindingSurviving = paired.filter((entry) =>
     matchedBindings.has(entry.key),
@@ -117,6 +124,7 @@ export async function filterProvableRecoverableAttachments<
           bindingSurviving.map(
             (entry) => entry.attachment.documentManifestHash,
           ),
+          input.drainGuard,
         );
   const provable = bindingSurviving.filter((entry) =>
     committedManifests.has(entry.attachment.documentManifestHash),

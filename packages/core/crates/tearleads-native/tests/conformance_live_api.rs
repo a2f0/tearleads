@@ -313,6 +313,7 @@ fn live_api_black_box_c_abi_auth_ws_org_and_sync() {
             app_kind: Some("note".to_owned()),
             user_id: alice.user_id.clone(),
             device_id: alice.device_id.clone(),
+            transparency_trust_manifest_json: None,
             loro_lifetime: None,
         },
     );

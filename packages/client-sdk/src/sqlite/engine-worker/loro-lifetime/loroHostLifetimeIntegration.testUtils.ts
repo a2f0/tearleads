@@ -130,7 +130,7 @@ export function decodeSyncInitLoroLifetime(rpcReqBytes: Uint8Array): {
     const [tag, p] = readVarint(payload, j);
     if ((tag & 7) !== 2) break;
     const [len, start] = readVarint(payload, p);
-    if (tag >>> 3 === 5) {
+    if (tag >>> 3 === 6) {
       const sub = payload.subarray(start, start + len);
       let s = 0;
       while (s < sub.length) {

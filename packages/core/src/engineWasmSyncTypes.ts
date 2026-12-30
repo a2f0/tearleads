@@ -24,6 +24,7 @@ export interface EngineWasmSyncConfig {
   readonly userId: string;
   readonly deviceId: string;
   readonly loroLifetime?: EngineWasmSyncLoroLifetimeConfig | undefined;
+  readonly transparencyTrustManifestJson?: string;
 }
 
 export interface EngineWasmSyncLoginWsTicket {

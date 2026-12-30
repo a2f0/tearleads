@@ -48,6 +48,7 @@ pub(crate) fn sync_init_req(user_id: &str, device_id: &str) -> SyncInitRequest {
         app_kind: Some("documents".to_owned()),
         user_id: user_id.to_owned(),
         device_id: device_id.to_owned(),
+        transparency_trust_manifest_json: None,
         loro_lifetime: None,
     }
 }

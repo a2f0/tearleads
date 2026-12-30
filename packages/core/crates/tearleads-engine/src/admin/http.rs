@@ -4,7 +4,8 @@
 //! [`crate::sync::http::SyncHttpClient`].
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpMethod, HttpPort};
+use tearleads_client::ports::{ClockPort, HttpMethod, HttpPort, StoragePort};
+use tearleads_core::transparency::TransparencyTrustManifest;
 
 use crate::sync::SyncError;
 use crate::sync::http::{SessionContext, SyncHttpClient};
@@ -164,6 +165,76 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> AdminHttpClient<'a, H, K> 
     ) -> Result<Value, SyncError> {
         self.inner
             .send_json_with_prep_retry(HttpMethod::Put, path_and_query, body, authenticated)
+    }
+
+    /// Installs or clears the optional Gate 3 [`TransparencyTrustManifest`].
+    pub fn set_transparency_manifest(&mut self, manifest: Option<TransparencyTrustManifest>) {
+        self.inner.set_transparency_manifest(manifest);
+    }
+
+    /// Configured Gate 3 [`TransparencyTrustManifest`], if enabled.
+    #[must_use]
+    pub fn transparency_manifest(&self) -> Option<&TransparencyTrustManifest> {
+        self.inner.transparency_manifest()
+    }
+
+    /// Sends a JSON `GET` request with Gate 3 transparency enforcement.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on transport, HTTP error, or transparency failure.
+    pub fn get_json_verified<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        path_and_query: &str,
+        authenticated: bool,
+    ) -> Result<Value, SyncError> {
+        self.inner
+            .get_json_verified(storage, path_and_query, authenticated)
+    }
+
+    /// Sends a JSON `POST` request with Gate 3 transparency enforcement.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on transport, HTTP error, or transparency failure.
+    pub fn post_json_verified<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        path_and_query: &str,
+        body: Option<&Value>,
+        authenticated: bool,
+    ) -> Result<Value, SyncError> {
+        self.inner
+            .post_json_verified(storage, path_and_query, body, authenticated)
+    }
+
+    /// Sends a JSON `PUT` request with Gate 3 transparency enforcement.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on transport, HTTP error, or transparency failure.
+    pub fn put_json_verified<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        path_and_query: &str,
+        body: Option<&Value>,
+        authenticated: bool,
+    ) -> Result<Value, SyncError> {
+        self.inner
+            .put_json_verified(storage, path_and_query, body, authenticated)
+    }
+
+    /// Sends a JSON `DELETE` request with Gate 3 transparency enforcement.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on transport, HTTP error, or transparency failure.
+    pub fn delete_json_verified<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        path_and_query: &str,
+        body: Option<&Value>,
+        authenticated: bool,
+    ) -> Result<Value, SyncError> {
+        self.inner
+            .delete_json_verified(storage, path_and_query, body, authenticated)
     }
 
     /// Sends a JSON `DELETE` request with an optional JSON body.

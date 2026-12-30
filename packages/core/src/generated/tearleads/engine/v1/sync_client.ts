@@ -43,6 +43,7 @@ export function createEngineSyncServiceClient(transport: CoreWasmTransport): Eng
       assertWellFormedString("app kind", request?.appKind);
       assertWellFormedString("user id", request?.userId);
       assertWellFormedString("device id", request?.deviceId);
+      assertWellFormedString("transparency trust manifest json", request?.transparencyTrustManifestJson);
       assertWellFormedString("loro lifetime.lifetime id", request?.loroLifetime?.lifetimeId);
       for (const item of request?.loroLifetime?.confirmedVisibleLifetimes ?? []) {
         assertWellFormedString("loro lifetime.confirmed visible lifetimes", item);
@@ -216,6 +217,7 @@ export function createAsyncEngineSyncServiceClient(transport: CoreAsyncTransport
       assertWellFormedString("app kind", request?.appKind);
       assertWellFormedString("user id", request?.userId);
       assertWellFormedString("device id", request?.deviceId);
+      assertWellFormedString("transparency trust manifest json", request?.transparencyTrustManifestJson);
       assertWellFormedString("loro lifetime.lifetime id", request?.loroLifetime?.lifetimeId);
       for (const item of request?.loroLifetime?.confirmedVisibleLifetimes ?? []) {
         assertWellFormedString("loro lifetime.confirmed visible lifetimes", item);

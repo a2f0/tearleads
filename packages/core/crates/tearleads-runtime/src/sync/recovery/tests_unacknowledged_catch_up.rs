@@ -1,6 +1,5 @@
-//! Protobuf-dispatched runtime tests for periodic 60-second unacknowledged
-//! watermarked catch-up (`DiscoveryLaneResumption.tla`: `PollUnacknowledged`),
-//! owed document-lane listing, and hung-socket startup recovery.
+//! Protobuf-dispatched runtime tests for 60s unacknowledged catch-up
+//! (`DiscoveryLaneResumption.tla`), owed document listing, and startup recovery.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -76,6 +75,7 @@ impl CatchUpHarness {
                 app_kind: Some("documents".to_owned()),
                 user_id: "user-1".to_owned(),
                 device_id: "dev-1".to_owned(),
+                transparency_trust_manifest_json: None,
                 loro_lifetime: None,
             },
         )

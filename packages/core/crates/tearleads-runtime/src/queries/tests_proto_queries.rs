@@ -390,6 +390,7 @@ fn query_service_pending_writes_downloads_history_and_notice_dismissal() -> Test
             app_kind: None,
             user_id: "u-1".to_owned(),
             device_id: "d-1".to_owned(),
+            transparency_trust_manifest_json: None,
             loro_lifetime: None,
         },
     )?;

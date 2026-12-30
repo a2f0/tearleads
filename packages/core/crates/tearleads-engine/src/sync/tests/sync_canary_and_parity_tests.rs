@@ -346,7 +346,7 @@ fn same_page_older_unlink_preserves_relink_and_paginated_log_refuses_two_keyring
     );
 
     assert!(matches!(
-        fetch_document_dek_log(&mut client, "doc-kr", None, None),
+        fetch_document_dek_log(&mut db, &mut client, "doc-kr", None, None),
         Err(SyncError::Protocol(_))
     ));
 }

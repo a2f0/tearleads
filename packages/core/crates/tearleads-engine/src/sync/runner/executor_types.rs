@@ -7,6 +7,20 @@ use zeroize::Zeroizing;
 
 use crate::sync::documents::document_write::DocumentCreateAck;
 
+impl fmt::Debug for super::executor::DefaultSyncLaneExecutor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DefaultSyncLaneExecutor")
+            .field("author", &self.author)
+            .field("default_app_kind", &self.default_app_kind)
+            .field("peer_id", &self.peer_id)
+            .field("trusted_signers", &self.signer_public_keys.len())
+            .field("trusted_chains", &self.trusted_user_chains.len())
+            .field("known_keks", &self.known_container_keks.len())
+            .field("stats", &self.stats)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Diagnostic counters recorded by [`crate::sync::runner::executor::DefaultSyncLaneExecutor`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncExecutorStats {

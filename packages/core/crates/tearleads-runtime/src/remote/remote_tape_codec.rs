@@ -79,6 +79,33 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
                 "errorCode": "storage_busy",
             }
         }
+        SyncError::TransparencySecurityViolation { .. } => json_obj! {
+            "error": err.to_string(),
+            "errorCode": "transparency_security_violation",
+        },
+        SyncError::TransparencyWitnessFreshnessExpired { .. } => json_obj! {
+            "error": err.to_string(),
+            "errorCode": "transparency_witness_freshness_expired",
+        },
+        SyncError::TransparencyProofRefused(_) => json_obj! {
+            "error": err.to_string(),
+            "errorCode": "transparency_proof_refused",
+        },
+        SyncError::TransparencyFollowupFailed(inner) => match inner.as_ref() {
+            SyncError::HttpStatus(http)
+                if http.code.as_deref() == Some("session_refresh_required") =>
+            {
+                json_obj! {
+                    "error": &http.message,
+                    "status": http.status,
+                    "errorCode": "session_refresh_required",
+                }
+            }
+            _ => json_obj! {
+                "error": err.to_string(),
+                "errorCode": "transparency_followup_failed",
+            },
+        },
         other => json_obj! { "error": other.to_string() },
     };
     if server_may_have_committed && let Some(map) = payload.as_object_mut() {

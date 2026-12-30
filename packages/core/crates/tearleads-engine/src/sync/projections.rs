@@ -3,7 +3,7 @@
 //! (`GET /containers/{id}/kek-log`, `GET /documents/{id}/dek-log`).
 
 use serde_json::{Map, Value};
-use tearleads_client::ports::{ClockPort, HttpPort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::StringSet;
 
 use super::http::SyncHttpClient;
@@ -48,11 +48,12 @@ pub const MAX_CONTAINER_KEK_WRAPS_PER_EPOCH: usize = 16;
 /// # Errors
 /// Returns [`SyncError`] on invalid input, HTTP error, or malformed response.
 pub fn query_container_writer_projections(
+    storage: &mut (impl StoragePort + ?Sized),
     client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
     container_ids: &[String],
     held: &mut HeldProjectionCitations,
 ) -> Result<DecodedContainerProjectionBatch, SyncError> {
-    query_containers(client, container_ids, None, held)
+    query_containers(storage, client, container_ids, None, held)
 }
 
 /// As [`query_container_writer_projections`], and asks for the proof of every container
@@ -60,28 +61,28 @@ pub fn query_container_writer_projections(
 ///
 /// # Errors
 /// As [`query_container_writer_projections`].
-pub fn query_containers_or_deletions<H, K>(
-    client: &mut SyncHttpClient<'_, H, K>,
+pub fn query_containers_or_deletions(
+    storage: &mut (impl StoragePort + ?Sized),
+    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
     container_ids: &[String],
     held: &mut HeldProjectionCitations,
-) -> Result<DecodedContainerProjectionBatch, SyncError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    query_containers(client, container_ids, Some(INCLUDE_DELETION_PROOFS), held)
+) -> Result<DecodedContainerProjectionBatch, SyncError> {
+    query_containers(
+        storage,
+        client,
+        container_ids,
+        Some(INCLUDE_DELETION_PROOFS),
+        held,
+    )
 }
 
-fn query_containers<H, K>(
-    client: &mut SyncHttpClient<'_, H, K>,
+fn query_containers(
+    storage: &mut (impl StoragePort + ?Sized),
+    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
     container_ids: &[String],
     extra: Option<&str>,
     held: &mut HeldProjectionCitations,
-) -> Result<DecodedContainerProjectionBatch, SyncError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
+) -> Result<DecodedContainerProjectionBatch, SyncError> {
     let unique = deduplicate_non_empty(container_ids, "containerIds")?;
     let mut all = Vec::with_capacity(unique.len());
     let mut used = UsedHeldCitations::default();
@@ -99,7 +100,8 @@ where
         if let Some(c) = citations {
             body.insert("knownCitations".to_owned(), c);
         }
-        let resp = client.post_json(
+        let resp = client.post_json_verified(
+            storage,
             "/containers/writer-projections/query",
             Some(&Value::Object(body.clone())),
             true,
@@ -109,7 +111,8 @@ where
             Err(_) if has_citations => {
                 evict_cited_or_clear(&resp, held);
                 let _ = body.remove("knownCitations");
-                let retry_resp = client.post_json(
+                let retry_resp = client.post_json_verified(
+                    storage,
                     "/containers/writer-projections/query",
                     Some(&Value::Object(body)),
                     true,
@@ -137,15 +140,12 @@ where
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid input, HTTP error, or malformed response.
-pub fn query_document_writer_projections<H, K>(
-    client: &mut SyncHttpClient<'_, H, K>,
+pub fn query_document_writer_projections(
+    storage: &mut (impl StoragePort + ?Sized),
+    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
     document_ids: &[String],
     held: &mut HeldProjectionCitations,
-) -> Result<DecodedDocumentProjectionBatch, SyncError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
+) -> Result<DecodedDocumentProjectionBatch, SyncError> {
     let unique = deduplicate_non_empty(document_ids, "documentIds")?;
     let mut all = Vec::with_capacity(unique.len());
     let mut used = UsedHeldCitations::default();
@@ -160,7 +160,8 @@ where
         if let Some(c) = citations {
             body.insert("knownCitations".to_owned(), c);
         }
-        let resp = client.post_json(
+        let resp = client.post_json_verified(
+            storage,
             "/documents/writer-projections/query",
             Some(&Value::Object(body.clone())),
             true,
@@ -170,7 +171,8 @@ where
             Err(_) if has_citations => {
                 evict_cited_or_clear(&resp, held);
                 let _ = body.remove("knownCitations");
-                let retry_resp = client.post_json(
+                let retry_resp = client.post_json_verified(
+                    storage,
                     "/documents/writer-projections/query",
                     Some(&Value::Object(body)),
                     true,
@@ -366,8 +368,9 @@ pub(super) fn parse_key_log_page(
     Ok(true)
 }
 
-fn fetch_key_log_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut SyncHttpClient<'_, H, K>,
+fn fetch_key_log_pages(
+    storage: &mut (impl StoragePort + ?Sized),
+    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
     spec: &KeyLogSpec<'_>,
     after_key_epoch: Option<u32>,
     keyring_for_epoch: Option<u32>,
@@ -379,7 +382,7 @@ fn fetch_key_log_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 
     for _ in 0..MAX_KEY_LOG_PAGES {
         let path = build_key_log_path(&spec.base_path, cursor, keyring_for_epoch);
-        let resp = client.get_json(&path, true)?;
+        let resp = client.get_json_verified(storage, &path, true)?;
         let has_more = parse_key_log_page(
             spec,
             &resp,
@@ -403,14 +406,16 @@ fn fetch_key_log_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, malformed page, or pagination overflow.
-pub fn fetch_container_kek_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut SyncHttpClient<'_, H, K>,
+pub fn fetch_container_kek_log(
+    storage: &mut (impl StoragePort + ?Sized),
+    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
     container_id: &str,
     after_key_epoch: Option<u32>,
     keyring_for_epoch: Option<u32>,
 ) -> Result<Vec<Value>, SyncError> {
     validate_path_segment(container_id, "containerId")?;
     fetch_key_log_pages(
+        storage,
         client,
         &KeyLogSpec {
             label: "container KEK log",
@@ -430,14 +435,16 @@ pub fn fetch_container_kek_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, malformed page, or pagination overflow.
-pub fn fetch_document_dek_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut SyncHttpClient<'_, H, K>,
+pub fn fetch_document_dek_log(
+    storage: &mut (impl StoragePort + ?Sized),
+    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
     document_id: &str,
     after_key_epoch: Option<u32>,
     keyring_for_epoch: Option<u32>,
 ) -> Result<Vec<Value>, SyncError> {
     validate_path_segment(document_id, "documentId")?;
     fetch_key_log_pages(
+        storage,
         client,
         &KeyLogSpec {
             label: "document DEK log",

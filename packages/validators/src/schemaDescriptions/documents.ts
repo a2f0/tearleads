@@ -81,6 +81,8 @@ describeSchema(
       "Document link-set manifest the targets were derived from.",
     predecessorBridge:
       "Write-once predecessor DEK bridge for epoch >= 2, or null at epoch 1.",
+    previousBundleHash:
+      "Optional 64-character lowercase hex bundleHash of contentKeyEpoch - 1 (or null at epoch 1) supplied when a batch exceeds the inline transparencyProof inclusion cap so clients can compute overflow DEK leaf hashes for /proofs/inclusion verification.",
     sealedKeyring:
       "Sealed predecessor DEK keyring for epoch >= 2 on writer projections, or null at epoch 1 and on historical sync-page bundles.",
     signedBundle:

@@ -12,9 +12,11 @@ import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/l
 import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
 import type { ApiServiceRuntime } from "../runtime";
 import {
+  attachOverflowPolicyEvidencePrevStateHashes,
   type DocumentContentKeyEpochRef,
   dekRefKey,
   loadDocumentContentKeyBundleLeaves,
+  loadDocumentContentKeyPreviousHashes,
   resolveCommittedLeafHashesOrThrow,
   uniqueOrderedStrings,
 } from "./objectLeafLoaders";
@@ -62,6 +64,49 @@ function collectOrderedPurgePolicyRefs(
   return { historicalPolicyRefs, primaryPolicyRefs };
 }
 
+function budgetDocumentPurgeLeafRefs(response: DocumentPurgeProofResponse) {
+  const primaryManifests = uniqueOrderedStrings([
+    response.documentManifest.manifestHash,
+    ...response.authorizingContainerPath.map((bundle) => bundle.manifestHash),
+  ]);
+  const primaryManifestSet = new Set(primaryManifests);
+  const remainingManifests = uniqueOrderedStrings([
+    ...response.documentManifestPredecessors.map(
+      (bundle) => bundle.manifestHash,
+    ),
+    ...response.documentContainerManifestHistory.map(
+      (bundle) => bundle.manifestHash,
+    ),
+    ...response.documentManifestContainerPaths
+      .flat()
+      .map((bundle) => bundle.manifestHash),
+  ]).filter((hash) => !primaryManifestSet.has(hash));
+  const { historicalPolicyRefs, primaryPolicyRefs } =
+    collectOrderedPurgePolicyRefs(response.policyEvidence);
+
+  let budget = MAX_ENVELOPE_REQUIRED_LEAVES - 1;
+  const take = <T>(items: readonly T[]): readonly T[] => {
+    const taken = items.slice(0, budget);
+    budget -= taken.length;
+    return taken;
+  };
+  const budgetedPrimaryManifests = take(primaryManifests);
+  const budgetedPrimaryPolicies = take(primaryPolicyRefs);
+  const budgetedHistoricalPolicies = take(historicalPolicyRefs);
+  const budgetedRemainingManifests = take(remainingManifests);
+  return {
+    manifestHashes: [
+      ...budgetedPrimaryManifests,
+      ...budgetedRemainingManifests,
+    ],
+    overflowPolicyRefs: [
+      ...primaryPolicyRefs.slice(budgetedPrimaryPolicies.length),
+      ...historicalPolicyRefs.slice(budgetedHistoricalPolicies.length),
+    ],
+    policyRefs: [...budgetedPrimaryPolicies, ...budgetedHistoricalPolicies],
+  };
+}
+
 /**
  * Resolves a priority-budgeted Gate 3 transparency proof for
  * `POST /documents/{documentId}/purge` (`postCommit: true`) and
@@ -70,13 +115,16 @@ function collectOrderedPurgePolicyRefs(
  * primary policy heads -> historical org policy payloads -> predecessor and
  * container manifest history up to `MAX_ENVELOPE_REQUIRED_LEAVES` (1,024).
  */
-export async function resolveDocumentPurgeTransparencyProof(
+export async function resolveDocumentPurgeWithTransparencyProof(
   runtime: ApiServiceRuntime,
   response: DocumentPurgeProofResponse,
   options: TransparencyProofResolutionOptions = {},
-): Promise<TransparencyProofEnvelope | undefined> {
+): Promise<{
+  readonly policyEvidence: ProjectionPolicyEvidenceResponse;
+  readonly transparencyProof?: TransparencyProofEnvelope | undefined;
+}> {
   if (resolveRuntimeActiveTransparencyLogId(runtime) === null) {
-    return undefined;
+    return { policyEvidence: response.policyEvidence };
   }
   const postCommit = options.postCommit ?? false;
   try {
@@ -102,51 +150,26 @@ export async function resolveDocumentPurgeTransparencyProof(
       prevHash: response.documentManifest.manifestHash,
       sourceContainerId: null,
     };
-    const primaryManifests = uniqueOrderedStrings([
-      response.documentManifest.manifestHash,
-      ...response.authorizingContainerPath.map((bundle) => bundle.manifestHash),
-    ]);
-    const primaryManifestSet = new Set(primaryManifests);
-    const remainingManifests = uniqueOrderedStrings([
-      ...response.documentManifestPredecessors.map(
-        (bundle) => bundle.manifestHash,
-      ),
-      ...response.documentContainerManifestHistory.map(
-        (bundle) => bundle.manifestHash,
-      ),
-      ...response.documentManifestContainerPaths
-        .flat()
-        .map((bundle) => bundle.manifestHash),
-    ]).filter((hash) => !primaryManifestSet.has(hash));
-    const { historicalPolicyRefs, primaryPolicyRefs } =
-      collectOrderedPurgePolicyRefs(response.policyEvidence);
-
-    let budget = MAX_ENVELOPE_REQUIRED_LEAVES - 1;
-    const take = <T>(items: readonly T[]): readonly T[] => {
-      const taken = items.slice(0, budget);
-      budget -= taken.length;
-      return taken;
-    };
-    const budgetedPrimaryManifests = take(primaryManifests);
-    const budgetedPrimaryPolicies = take(primaryPolicyRefs);
-    const budgetedHistoricalPolicies = take(historicalPolicyRefs);
-    const budgetedRemainingManifests = take(remainingManifests);
+    const { manifestHashes, overflowPolicyRefs, policyRefs } =
+      budgetDocumentPurgeLeafRefs(response);
 
     const [policyLeaves, manifestLeaves] = await Promise.all([
-      loadPrincipalPolicyLeaves(runtime.db, [
-        ...budgetedPrimaryPolicies,
-        ...budgetedHistoricalPolicies,
-      ]),
-      loadAccessManifestLeavesByHash(runtime.db, [
-        ...budgetedPrimaryManifests,
-        ...budgetedRemainingManifests,
-      ]),
+      loadPrincipalPolicyLeaves(runtime.db, policyRefs),
+      loadAccessManifestLeavesByHash(runtime.db, manifestHashes),
     ]);
-    return await resolveServiceTransparencyProof(
-      runtime,
-      [purgeLeaf, ...policyLeaves, ...manifestLeaves],
-      options,
-    );
+    const [transparencyProof, policyEvidence] = await Promise.all([
+      resolveServiceTransparencyProof(
+        runtime,
+        [purgeLeaf, ...policyLeaves, ...manifestLeaves],
+        options,
+      ),
+      attachOverflowPolicyEvidencePrevStateHashes(
+        runtime.db,
+        response.policyEvidence,
+        overflowPolicyRefs,
+      ),
+    ]);
+    return { policyEvidence, transparencyProof };
   } catch (error) {
     if (postCommit) {
       throw wrapPostCommitProofError(error);
@@ -222,6 +245,42 @@ async function resolveCommittedPullDekKeys(
   );
 }
 
+async function attachOverflowPreviousBundleHashes(
+  runtime: ApiServiceRuntime,
+  currentResults: readonly DocumentPullBatchResultItem[],
+  allDekRefs: readonly DocumentContentKeyEpochRef[],
+): Promise<DocumentPullBatchResultItem[]> {
+  if (allDekRefs.length <= MAX_ENVELOPE_REQUIRED_LEAVES) {
+    return [...currentResults];
+  }
+  const prevHashes = await loadDocumentContentKeyPreviousHashes(
+    runtime.db,
+    allDekRefs.slice(MAX_ENVELOPE_REQUIRED_LEAVES),
+  );
+  return currentResults.map((item) => {
+    if (!("sync" in item) || item.sync.contentKeyBundles.length === 0) {
+      return item;
+    }
+    return {
+      ...item,
+      sync: {
+        ...item.sync,
+        contentKeyBundles: item.sync.contentKeyBundles.map((bundle) => {
+          const prev = prevHashes.get(
+            dekRefKey({
+              contentKeyEpoch: bundle.contentKeyEpoch,
+              documentId: item.documentId,
+            }),
+          );
+          return prev === undefined
+            ? bundle
+            : { ...bundle, previousBundleHash: prev };
+        }),
+      },
+    };
+  });
+}
+
 /**
  * Attaches a priority-budgeted transparency proof to `POST /documents/pulls/query`
  * with per-item `409` quarantine/race isolation: healthy batches resolve in one
@@ -260,9 +319,14 @@ export async function resolveDocumentPullBatchWithIsolation(
         dekLeaves,
         { knownCheckpoints: input.knownCheckpoints },
       );
+      const finalResults = await attachOverflowPreviousBundleHashes(
+        runtime,
+        currentResults,
+        allDekRefs,
+      );
       return transparencyProof === undefined
-        ? { results: currentResults }
-        : { results: currentResults, transparencyProof };
+        ? { results: finalResults }
+        : { results: finalResults, transparencyProof };
     } catch (error) {
       if (
         attempt > 0 ||

@@ -166,6 +166,7 @@ impl LiveClient {
             .clone()
             .expect("verified own chain head state");
         let recovered = fetch_and_open_user_device_keys(
+            store.db_mut(),
             &mut client,
             &crypto,
             &own_chain,

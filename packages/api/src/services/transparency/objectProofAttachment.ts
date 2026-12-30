@@ -7,6 +7,7 @@ import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/lea
 import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
 import type { ApiServiceRuntime } from "../runtime";
 import {
+  attachOverflowPolicyEvidenceByOrgPrevStateHashes,
   type DocumentContentKeyEpochRef,
   dekRefKey,
   loadContainerDeletePurgeLeaves,
@@ -210,7 +211,7 @@ function collectOrderedPolicyRefs(
  * -> current org/group policy heads -> historical org directory payload refs
  * -> remaining cited/omitted manifest history.
  */
-export async function resolveWriterProjectionBatchTransparencyProof(
+export async function resolveWriterProjectionBatchWithTransparencyProof(
   runtime: ApiServiceRuntime,
   input: {
     readonly containerDeletions?:
@@ -228,9 +229,17 @@ export async function resolveWriterProjectionBatchTransparencyProof(
     readonly priorityManifestHashes: readonly string[];
   },
   options: TransparencyProofResolutionOptions = {},
-): Promise<TransparencyProofEnvelope | undefined> {
+): Promise<{
+  readonly policyEvidenceByOrganization: Record<
+    string,
+    ProjectionPolicyEvidenceWireResponse
+  >;
+  readonly transparencyProof?: TransparencyProofEnvelope | undefined;
+}> {
   if (resolveRuntimeActiveTransparencyLogId(runtime) === null) {
-    return undefined;
+    return {
+      policyEvidenceByOrganization: { ...input.policyEvidenceByOrganization },
+    };
   }
   const deletions = input.containerDeletions ?? [];
   const uniqueDeks = [
@@ -252,7 +261,9 @@ export async function resolveWriterProjectionBatchTransparencyProof(
     historicalPolicyRefs.length === 0 &&
     remainingManifests.length === 0
   ) {
-    return undefined;
+    return {
+      policyEvidenceByOrganization: { ...input.policyEvidenceByOrganization },
+    };
   }
 
   let budget = MAX_ENVELOPE_REQUIRED_LEAVES;
@@ -267,6 +278,10 @@ export async function resolveWriterProjectionBatchTransparencyProof(
   const budgetedPrimaryPolicies = take(primaryPolicyRefs);
   const budgetedHistoricalPolicies = take(historicalPolicyRefs);
   const budgetedRemainingManifests = take(remainingManifests);
+  const overflowPolicyRefs = [
+    ...primaryPolicyRefs.slice(budgetedPrimaryPolicies.length),
+    ...historicalPolicyRefs.slice(budgetedHistoricalPolicies.length),
+  ];
 
   const [purgeLeaves, dekLeaves, policyLeaves, manifestLeaves] =
     await Promise.all([
@@ -281,9 +296,17 @@ export async function resolveWriterProjectionBatchTransparencyProof(
         ...budgetedRemainingManifests,
       ]),
     ]);
-  return resolveServiceTransparencyProof(
-    runtime,
-    [...purgeLeaves, ...dekLeaves, ...policyLeaves, ...manifestLeaves],
-    options,
-  );
+  const [transparencyProof, policyEvidenceByOrganization] = await Promise.all([
+    resolveServiceTransparencyProof(
+      runtime,
+      [...purgeLeaves, ...dekLeaves, ...policyLeaves, ...manifestLeaves],
+      options,
+    ),
+    attachOverflowPolicyEvidenceByOrgPrevStateHashes(
+      runtime.db,
+      input.policyEvidenceByOrganization,
+      overflowPolicyRefs,
+    ),
+  ]);
+  return { policyEvidenceByOrganization, transparencyProof };
 }

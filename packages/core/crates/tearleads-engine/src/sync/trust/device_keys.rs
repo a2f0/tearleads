@@ -3,7 +3,7 @@
 //! verified [`UserDeviceState`] before ML-KEM-1024 unwrapping and keyring opening.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::envelopes::{
@@ -176,7 +176,8 @@ impl std::fmt::Debug for RecoveredUserKeyEpochs {
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, head/commitment mismatch, ML-KEM
 /// unwrap failure, keyring tampering, incomplete epochs, or fingerprint mismatch.
-pub fn fetch_and_open_user_device_keys<H, K, C>(
+pub fn fetch_and_open_user_device_keys<S, H, K, C>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     verified_chain: &UserDeviceChain,
@@ -184,12 +185,13 @@ pub fn fetch_and_open_user_device_keys<H, K, C>(
     device_encapsulation_secret_key: &[u8],
 ) -> Result<RecoveredUserKeyEpochs, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
     let _ = assert_head_state_matches_chain(verified_chain, verified_head_state)?;
-    let resp = client.get_json("/auth/device-state/keys", true)?;
+    let resp = client.get_json_verified(storage, "/auth/device-state/keys", true)?;
     open_user_device_keys_response(
         &resp,
         crypto,

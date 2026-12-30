@@ -135,7 +135,7 @@ where
             ctx.now_iso,
         )?;
         match client
-            .post_json(&path, Some(&plan.request), true)
+            .post_json_verified(storage, &path, Some(&plan.request), true)
             .map_err(classify_container_mutation_http_error)
         {
             Ok(resp) => {

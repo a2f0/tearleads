@@ -1,7 +1,7 @@
 //! Attachment blob content-key rewrapping helper for document link-set mutations.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ML_KEM1024_PUBLIC_KEY_BYTES;
 use zeroize::Zeroizing;
@@ -16,7 +16,8 @@ use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::transport::http::SyncHttpClient;
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::sync) fn wrap_missing_blob_targets<H, K, C, R>(
+pub(in crate::sync) fn wrap_missing_blob_targets<S, H, K, C, R>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
@@ -32,6 +33,7 @@ pub(in crate::sync) fn wrap_missing_blob_targets<H, K, C, R>(
     hydrated_history: &mut bool,
 ) -> Result<Vec<Value>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -60,6 +62,7 @@ where
             {
                 for auth_path in auth_paths {
                     let _ = crate::sync::runner::executor_keys::unwrap_and_cache_container_keks(
+                        storage,
                         client,
                         crypto,
                         auth_path,

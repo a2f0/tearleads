@@ -81,7 +81,7 @@ pub(crate) fn init_sync_runtime_core(
     state: &mut WasmEngineState,
     cfg: SyncEngineConfig,
     loro_lifetime: Option<SyncLoroLifetimeHostConfig>,
-) -> &WasmSyncRuntime {
+) -> &mut WasmSyncRuntime {
     let mut runtime = WasmSyncRuntime::new(cfg);
     let has_explicit_loro_config = loro_lifetime.is_some();
     if let Some(loro_cfg) = loro_lifetime {
@@ -475,12 +475,8 @@ mod tests {
             })
             .ok_or("expected settled remote workflow success")?;
         assert!(ok_wf.ok);
-        assert!(
-            ok_wf
-                .data_json
-                .as_deref()
-                .is_some_and(|j| j.contains("\"enabled\":false"))
-        );
+        let data = ok_wf.data_json.as_deref().unwrap_or("");
+        assert!(data.contains("\"enabled\":false"));
         Ok(())
     }
 }

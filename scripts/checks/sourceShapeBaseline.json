@@ -498,7 +498,7 @@
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_link_set.rs": {
-      "rustTooManyArguments": 2
+      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_link_set_blobs.rs": {
       "rustTooManyArguments": 1
@@ -517,9 +517,6 @@
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_loro_isolation.rs": {
       "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-engine/src/sync/documents/document_pull_settle.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/documents/document_push_seed.rs": {
       "rustTooManyArguments": 1

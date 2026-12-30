@@ -413,6 +413,7 @@ where
         return Err(OwnDeviceFault::StillRegistered.into());
     }
     let recovered = fetch_and_open_user_device_keys(
+        storage,
         client,
         crypto,
         &snap.chain,

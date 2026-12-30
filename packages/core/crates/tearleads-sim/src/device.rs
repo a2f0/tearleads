@@ -292,7 +292,7 @@ impl SimDevice {
         if let Some(sess) = self.engine.session().cloned() {
             client.set_session(sess)?;
         }
-        let proof = fetch_document_purge_proof(&mut client, doc_id, None)?;
+        let proof = fetch_document_purge_proof(&mut self.db, &mut client, doc_id, None)?;
         let trust = &self.executor.trust;
         let org_id = OrganizationId::new(&trust.organization_id);
         // A purge counts only for heads that the device has verified. It reads no

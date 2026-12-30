@@ -490,6 +490,7 @@ fn native_engine_clean_close_clears_own_loro_windows_and_preserves_foreign_orpha
                 app_kind: Some("documents".to_owned()),
                 user_id: "u-1".to_owned(),
                 device_id: "d-1".to_owned(),
+                transparency_trust_manifest_json: None,
                 loro_lifetime: Some(SyncLoroLifetimeConfig {
                     policy: LoroWindowPolicy::CountVisibleDeaths.into(),
                     lifetime_id: Some(lid.to_owned()),

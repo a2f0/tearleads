@@ -17,6 +17,17 @@ use tearleads_client::repos::verified_manifests::{
 };
 use tearleads_core::canonical::compare_canonical_strings;
 
+use super::executor::DefaultSyncLaneExecutor;
+use super::executor_doc_adopt::adopt_conflicted_document_manifest;
+use super::executor_doc_adopt_cleanup::{
+    discard_unedited_auto_self_contact_duplicate, discard_unedited_discovery_shell,
+    is_foreign_document_create_failure, is_refuted_folder_role_failure,
+};
+use super::executor_doc_adopt_move::{
+    AdoptedLinksSpec, apply_adopted_links_and_optional_move,
+    build_primed_doc_projection_from_create, resolve_local_move_target,
+};
+use super::executor_doc_ops::{SignedDocumentCreatePlan, build_document_create_plan_with_id};
 use crate::auth::derive_stable_document_id;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -32,19 +43,6 @@ use crate::sync::documents::document_write::{
 use crate::sync::folders::folder_key_currency::new_document::FolderForNewDocument;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::provenance::access_records::record_verified_bundle_event;
-use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::runner::executor_doc_adopt::adopt_conflicted_document_manifest;
-use crate::sync::runner::executor_doc_adopt_cleanup::{
-    discard_unedited_auto_self_contact_duplicate, discard_unedited_discovery_shell,
-    is_foreign_document_create_failure, is_refuted_folder_role_failure,
-};
-use crate::sync::runner::executor_doc_adopt_move::{
-    AdoptedLinksSpec, apply_adopted_links_and_optional_move,
-    build_primed_doc_projection_from_create, resolve_local_move_target,
-};
-use crate::sync::runner::executor_doc_ops::{
-    SignedDocumentCreatePlan, build_document_create_plan_with_id,
-};
 use crate::sync::transport::http::SyncHttpClient;
 
 /// Outcome of promoting an existing local-only document via `POST /documents`.
@@ -261,7 +259,10 @@ fn finalize_promoted_local_document<S: StoragePort + ?Sized, R: RngPort + ?Sized
         && committed_doc_id.as_deref() == Some(prepared.plan.document_id.as_str())
         && create_ack.accepted_seed_update_id.as_deref() == Some(s.update_id.as_str())
     {
-        let seed_attr = s.to_committed_attribution(&create_ack.created_at);
+        let coords = exec
+            .verified_transparency_coords()
+            .get_for_doc_epoch(&prepared.plan.document_id, 1);
+        let seed_attr = s.to_committed_attribution(&create_ack.created_at, coords);
         settle_committed_initial_seed_update(
             storage,
             doc_spec.app_kind,
@@ -363,7 +364,10 @@ where
             },
             None,
         ) {
-            Ok(ack) => break (prepared, ack),
+            Ok(ack) => {
+                exec.merge_transparency_coords(client.transparency_coords());
+                break (prepared, ack);
+            }
             Err(SyncError::HttpStatus(http))
                 if http.status == 409
                     && http.code.as_deref() == Some("document_manifest_already_exists") =>
@@ -463,21 +467,11 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
         live.sync_failure = DocumentSyncFailure::None;
         now_iso.clone_into(&mut live.updated_at);
         let server_linked = vec![doc_spec.container_id.to_owned()];
-        let local_move_target = resolve_local_move_target(
-            tx,
-            doc_spec.local_id,
-            doc_spec.container_id,
-            &server_linked,
-            false,
-        )?;
-        let _ = discard_unedited_discovery_shell(
-            tx,
-            doc_spec.app_kind,
-            doc_spec.local_id,
-            document_id,
-        )?;
+        let (kind, lid, cid) = (doc_spec.app_kind, doc_spec.local_id, doc_spec.container_id);
+        let local_move_target = resolve_local_move_target(tx, lid, cid, &server_linked, false)?;
+        let _ = discard_unedited_discovery_shell(tx, kind, lid, document_id)?;
         let _ = upsert_document(tx, &live)?;
-        clear_document_create_targets(tx, doc_spec.app_kind, doc_spec.local_id)?;
+        clear_document_create_targets(tx, kind, lid)?;
         apply_adopted_links_and_optional_move(
             tx,
             &AdoptedLinksSpec {

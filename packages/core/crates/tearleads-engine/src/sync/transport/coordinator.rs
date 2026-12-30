@@ -2,7 +2,10 @@
 //! policy sync, container discovery, document/attachment lanes, held projection
 //! citations, fail-closed organization sync pauses, and realtime WebSocket hints.
 
+use std::sync::Arc;
+
 use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::transparency::TransparencyTrustManifest;
 
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
@@ -54,21 +57,7 @@ pub struct SyncEngine {
     pub(in crate::sync) attachment_repair_document_ids: StringSet,
     pub(in crate::sync) restoration_pace: RestorationPace,
     pub(in crate::sync) tree_ready: bool,
-    pub(in crate::sync) transparency_manifest:
-        Option<tearleads_core::transparency::TransparencyTrustManifest>,
-}
-
-impl std::fmt::Debug for SyncEngine {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SyncEngine")
-            .field("config", &self.config)
-            .field("lifecycle", &self.lifecycle)
-            .field("session", &self.session)
-            .field("realtime_state", self.realtime.connection_state())
-            .field("pause_read", &self.pause_gate.read_state())
-            .field("tree_ready", &self.tree_ready)
-            .finish_non_exhaustive()
-    }
+    pub(in crate::sync) transparency_manifest: Option<Arc<TransparencyTrustManifest>>,
 }
 
 impl SyncEngine {
@@ -346,11 +335,13 @@ impl SyncEngine {
 
     /// Requests immediate sync for one document lane.
     pub fn request_document_sync(&mut self, local_id: String, document_id: String) {
-        let kind = SyncLaneKind::DocumentSync {
-            local_id,
-            document_id,
-        };
-        self.scheduler.request_immediate(kind, None);
+        self.scheduler.request_immediate(
+            SyncLaneKind::DocumentSync {
+                local_id,
+                document_id,
+            },
+            None,
+        );
     }
 
     /// Requests immediate sync for one `container-metadata` document lane.
@@ -362,14 +353,13 @@ impl SyncEngine {
         self.scheduler.request_immediate(kind, None);
     }
 
-    /// Requests replay of queued `local_intents` (`container.create`, `container.move`, `document.placement`).
+    /// Requests replay of queued `local_intents`.
     pub fn request_local_intents_replay(&mut self) {
         self.scheduler
             .request_immediate(SyncLaneKind::LocalIntents, None);
     }
 
-    /// Schedules delayed replay of queued `local_intents` no earlier than
-    /// `not_before_at_ms` without placing the shared lane into `BackingOff`.
+    /// Schedules delayed replay of queued `local_intents` no earlier than `not_before_at_ms`.
     pub fn request_local_intents_replay_after(&mut self, not_before_at_ms: u64) {
         self.scheduler
             .request_after(SyncLaneKind::LocalIntents, not_before_at_ms);
@@ -377,11 +367,13 @@ impl SyncEngine {
 
     /// Requests immediate sync for one attachment lane.
     pub fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
-        let kind = SyncLaneKind::AttachmentSync {
-            local_id,
-            document_id,
-        };
-        self.scheduler.request_immediate(kind, None);
+        self.scheduler.request_immediate(
+            SyncLaneKind::AttachmentSync {
+                local_id,
+                document_id,
+            },
+            None,
+        );
     }
 
     /// Handles the realtime WebSocket opening.

@@ -200,7 +200,7 @@ impl WasmSyncRuntime {
         pick: fn(&TapeRun) -> Option<u64>,
     ) -> Option<u64> {
         self.driver.ops().find_map(|op| {
-            let PendingHttpOp::RemoteWorkflow(wf) = op else {
+            let PendingHttpOp::RemoteWorkflow(wf) = op.inner() else {
                 return None;
             };
             let RemoteWorkflowOpState::Tape(st) = wf.as_ref() else {
@@ -215,8 +215,8 @@ impl WasmSyncRuntime {
         expired_at_ms: Option<u64>,
         pick: fn(&TapeRun) -> Option<u64>,
     ) -> Option<Box<TapeWorkflowOpState>> {
-        let op = self.driver.take_http_where(|op| {
-            let PendingHttpOp::RemoteWorkflow(wf) = op else {
+        let op = self.take_http_op_where(|op| {
+            let PendingHttpOp::RemoteWorkflow(wf) = op.inner() else {
                 return false;
             };
             let RemoteWorkflowOpState::Tape(st) = wf.as_ref() else {
@@ -225,7 +225,7 @@ impl WasmSyncRuntime {
             st.slot == TapeSlot::Exclusive
                 && pick(&st.run).is_some_and(|d| expired_at_ms.is_none_or(|now| d <= now))
         })?;
-        match op {
+        match op.into_inner() {
             PendingHttpOp::RemoteWorkflow(wf) => match *wf {
                 RemoteWorkflowOpState::Tape(st) => Some(st),
                 _ => None,
@@ -252,11 +252,10 @@ impl WasmSyncRuntime {
             return delivered;
         }
         // Defense in depth: never leave a follow-up HTTP request queued after interruption.
-        self.driver
-            .take_http_where(|op| {
-                matches!(op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
-            })
-            .and_then(|op| cancel_workflow(host, op, CancelReason::Stopped, effects))
+        self.take_http_op_where(|op| {
+            matches!(op.inner(), PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
+        })
+        .and_then(|op| cancel_workflow(host, op, CancelReason::Stopped, effects))
     }
 
     pub(crate) fn expire_exclusive_tape<H: EngineHostCallbacks>(

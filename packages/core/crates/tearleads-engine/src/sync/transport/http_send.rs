@@ -98,6 +98,30 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
         authenticated: bool,
         extra_headers: &[HttpHeader],
     ) -> Result<Value, SyncError> {
+        let has_known_checkpoints = extra_headers.iter().any(|h| {
+            h.name
+                .eq_ignore_ascii_case(crate::transparency::KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER)
+        });
+        if self.transparency_manifest.is_some()
+            && !has_known_checkpoints
+            && crate::transparency::classify_transparency_route(method, path_and_query).is_some()
+        {
+            return Err(SyncError::Protocol(format!(
+                "unverified HTTP helper called for transparency-enforced route ({method:?} {})",
+                crate::transparency::extract_pathname(path_and_query),
+            )));
+        }
+        self.send_json_with_headers_raw(method, path_and_query, body, authenticated, extra_headers)
+    }
+
+    pub(super) fn send_json_with_headers_raw(
+        &mut self,
+        method: HttpMethod,
+        path_and_query: &str,
+        body: Option<&Value>,
+        authenticated: bool,
+        extra_headers: &[HttpHeader],
+    ) -> Result<Value, SyncError> {
         let encoded_body = encode_optional_json_body(body)?;
         let url = self.build_url(path_and_query);
         let mut prep_state = PrepAttemptState::Initial;

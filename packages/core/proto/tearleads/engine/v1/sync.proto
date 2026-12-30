@@ -55,7 +55,10 @@ message SyncInitRequest {
   optional string app_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
   string user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
   string device_id = 4 [(tearleads.core.v1.require_well_formed) = true];
-  optional SyncLoroLifetimeConfig loro_lifetime = 5;
+  // Optional canonical JSON TransparencyTrustManifest enabling Gate 3
+  // transparency proof enforcement and X-Tearleads-Known-Checkpoints headers.
+  optional string transparency_trust_manifest_json = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional SyncLoroLifetimeConfig loro_lifetime = 6;
 }
 
 message SyncInitResponse {

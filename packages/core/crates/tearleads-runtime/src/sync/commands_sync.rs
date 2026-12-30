@@ -69,6 +69,9 @@ pub(crate) fn cmd_sync_init(
         .to_owned();
     let user_id = req_str(params, "userId")?.to_owned();
     let device_id = req_str(params, "deviceId")?.to_owned();
+    let manifest = crate::transparency::sync_transparency::parse_opt_transparency_manifest(
+        opt_str(params, "transparencyTrustManifestJson")?,
+    )?;
     let rt = crate::sync::proto_sync::init_sync_runtime_core(
         state,
         SyncEngineConfig {
@@ -79,6 +82,9 @@ pub(crate) fn cmd_sync_init(
         },
         None,
     );
+    if let Some(manifest) = manifest {
+        rt.set_transparency_manifest(Some(manifest));
+    }
     Ok(rt.status_json(&[]))
 }
 

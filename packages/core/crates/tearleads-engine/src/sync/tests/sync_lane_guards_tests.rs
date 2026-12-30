@@ -307,15 +307,15 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
         ..frontier.clone()
     };
     assert!(matches!(
-        query_document_pulls(&mut client, std::slice::from_ref(&frontier)),
+        query_document_pulls(&mut db, &mut client, std::slice::from_ref(&frontier)),
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(
-        query_document_pulls(&mut client, std::slice::from_ref(&frontier)),
+        query_document_pulls(&mut db, &mut client, std::slice::from_ref(&frontier)),
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(
-        query_document_pulls(&mut client, &[frontier, frontier2]),
+        query_document_pulls(&mut db, &mut client, &[frontier, frontier2]),
         Err(SyncError::Protocol(_))
     ));
 }

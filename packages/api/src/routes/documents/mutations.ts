@@ -327,10 +327,13 @@ async function respondWithDocumentSync(
       });
     }
 
+    const requestedContentKeyEpoch =
+      input.request.contentKeyBundle?.contentKeyEpoch;
     const hasWrites =
       input.request.outgoingUpdates.length > 0 ||
       containerRekeys.length > 0 ||
-      createdContentKeyEpoch !== undefined;
+      createdContentKeyEpoch !== undefined ||
+      requestedContentKeyEpoch !== undefined;
     const transparencyProof = await resolveContainerManifestTransparencyProof(
       input.runtime,
       {
@@ -338,6 +341,9 @@ async function respondWithDocumentSync(
           ...(createdContentKeyEpoch === undefined
             ? []
             : [{ contentKeyEpoch: createdContentKeyEpoch, documentId }]),
+          ...(requestedContentKeyEpoch === undefined
+            ? []
+            : [{ contentKeyEpoch: requestedContentKeyEpoch, documentId }]),
           ...response.contentKeyBundles.map((bundle) => ({
             contentKeyEpoch: bundle.contentKeyEpoch,
             documentId,

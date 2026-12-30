@@ -401,12 +401,28 @@ impl WasmSyncRuntime {
                 crate::remote::remote_tape::encode_sync_error_payload(&err, may_have_committed);
             return Some(self.finish_tape_workflow(host, &st, false, payload, &[], effects));
         }
-        self.schedule_remote_http(RemoteWorkflowOpState::Tape(st), request, effects);
+        self.schedule_remote_http(host, RemoteWorkflowOpState::Tape(st), request, effects);
         None
     }
 
-    pub(crate) fn schedule_remote_http(
+    pub(crate) fn try_schedule_remote_http<H: EngineHostCallbacks>(
         &mut self,
+        host: &H,
+        op: RemoteWorkflowOpState,
+        request: HttpRequest,
+        effects: &mut Vec<HostEffect>,
+    ) -> Result<(), SyncError> {
+        let request_id = op.request_id();
+        self.driver.transition(
+            DriverEvent::StartHttp(PendingHttpOp::RemoteWorkflow(Box::new(op))),
+            effects,
+        );
+        self.try_emit_send_http(host, request_id, request, effects)
+    }
+
+    pub(crate) fn schedule_remote_http<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
         op: RemoteWorkflowOpState,
         request: HttpRequest,
         effects: &mut Vec<HostEffect>,
@@ -416,10 +432,7 @@ impl WasmSyncRuntime {
             DriverEvent::StartHttp(PendingHttpOp::RemoteWorkflow(Box::new(op))),
             effects,
         );
-        effects.push(HostEffect::SendHttp {
-            request_id,
-            request,
-        });
+        self.emit_send_http(host, request_id, request, effects);
     }
 
     /// Resumes an in-flight remote workflow with one delivered HTTP response/error.

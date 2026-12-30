@@ -209,7 +209,7 @@ where
     K: ClockPort + ?Sized,
 {
     let ids = vec![document_id.to_owned()];
-    let batch = query_document_writer_projections(client, &ids, held)?;
+    let batch = query_document_writer_projections(storage, client, &ids, held)?;
     for item in batch.results {
         match item {
             DecodedDocumentProjectionItem::Projection {

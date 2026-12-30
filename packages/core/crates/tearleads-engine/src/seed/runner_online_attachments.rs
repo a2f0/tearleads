@@ -476,7 +476,7 @@ where
             .iter()
             .any(|att| !held_slots.contains(att.intent.slot_id.as_str()))
     {
-        for remote in list_document_attachments(sync_client, document_id)? {
+        for remote in list_document_attachments(storage, sync_client, document_id)? {
             let _ = held_slots.insert(remote.slot_id);
         }
     }

@@ -340,7 +340,7 @@ where
         "body": body,
         "event": signed.event,
     };
-    let proof = match submit_document_purge(client, document_id, &req_body) {
+    let proof = match submit_document_purge(storage, client, document_id, &req_body) {
         Ok(proof) => proof,
         // The document or a folder above it changed after the head was read.
         Err(ref err) if err.is_http_status(409) && !is_already_purged_or_missing_doc_error(err) => {

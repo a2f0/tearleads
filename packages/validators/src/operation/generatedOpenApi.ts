@@ -2406,6 +2406,8 @@ export type components = {
             documentManifestHash: string;
             /** @description Binding this one replaced, or null. */
             previousBindingId: string | null;
+            /** @description Predecessor slot event hash committed as `prevHash` on the binding's transparency leaf (null on initial bind), attached on >1,024-leaf overflow items so clients can verify inclusion via `/proofs/inclusion`. */
+            previousEventHash?: string | null;
             slotId: string;
             /** @description Key targets the blob's write was authorized against. Its `targets` are omitted when its `blobKeyTargetHash` equals `blobKekTargets.blobKeyTargetHash`; the reader refills them from `blobKekTargets.targets` and re-hashes them. */
             writeAuthorization: {
@@ -3127,6 +3129,7 @@ export type components = {
             manifestHead: {
                 epoch: number;
                 manifestHash: string;
+                previousManifestHash?: string | null;
             } & {
                 [key: string]: unknown;
             };
@@ -3172,6 +3175,7 @@ export type components = {
             manifestHead: {
                 epoch: number;
                 manifestHash: string;
+                previousManifestHash?: string | null;
             } & {
                 [key: string]: unknown;
             };
@@ -3253,6 +3257,7 @@ export type components = {
             manifestHead: {
                 epoch: number;
                 manifestHash: string;
+                previousManifestHash?: string | null;
             } & {
                 [key: string]: unknown;
             };
@@ -3283,6 +3288,7 @@ export type components = {
             manifestHead: {
                 epoch: number;
                 manifestHash: string;
+                previousManifestHash?: string | null;
             } & {
                 [key: string]: unknown;
             };
@@ -3612,6 +3618,8 @@ export type components = {
             linkSetManifestHash: string;
             /** @description Write-once predecessor DEK bridge for epoch >= 2, or null at epoch 1. */
             predecessorBridge: components["schemas"]["DocumentContentKeyPredecessorBridgeWireRecord"] | null;
+            /** @description Optional 64-character lowercase hex bundleHash of contentKeyEpoch - 1 (or null at epoch 1) supplied when a batch exceeds the inline transparencyProof inclusion cap so clients can compute overflow DEK leaf hashes for /proofs/inclusion verification. */
+            previousBundleHash?: string | null;
             /** @description Sealed predecessor DEK keyring for epoch >= 2 on writer projections, or null at epoch 1 and on historical sync-page bundles. */
             sealedKeyring: components["schemas"]["DocumentContentKeyKeyringWireRecord"] | null;
             /** @description Write-once ML-DSA-87 writer-signed commitment that opened this content-key epoch. */
@@ -5325,6 +5333,8 @@ export type components = {
             /** @description Opaque read grant bound to the caller, an object they can read, and this head; it is not verification evidence. */
             grant: string;
             head: components["schemas"]["ReferencedPrincipalStateResponse"];
+            /** @description Optional predecessor policy state hash (`prevStateHash`) attached on >1,024-leaf overflow heads so clients can verify inclusion via `/proofs/inclusion`. */
+            previousStateHash?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -5499,6 +5509,7 @@ export type components = {
             organization: components["schemas"]["PrincipalPolicyHistorySourceResponse"] | null;
             organizationPayloads: ({
                 payload: components["schemas"]["PrincipalStatePayloadResponse"];
+                previousStateHash?: string | null;
                 reference: components["schemas"]["ReferencedPrincipalStateResponse"];
             } & {
                 [key: string]: unknown;
@@ -5512,6 +5523,7 @@ export type components = {
             organization: components["schemas"]["PrincipalPolicyHistorySourceResponse"] | null;
             organizationPayloads: ({
                 payload: components["schemas"]["PrincipalStatePayloadResponse"] | null;
+                previousStateHash?: string | null;
                 reference: components["schemas"]["ReferencedPrincipalStateResponse"];
             } & {
                 [key: string]: unknown;
@@ -5763,6 +5775,8 @@ export type components = {
             documentManifestHash: string;
             /** @description Binding this one replaced, or null. */
             previousBindingId: string | null;
+            /** @description Predecessor slot event hash committed as `prevHash` on the binding's transparency leaf (null on initial bind), attached on >1,024-leaf overflow items so clients can verify inclusion via `/proofs/inclusion`. */
+            previousEventHash?: string | null;
             slotId: string;
             /** @description Key targets the blob's write was authorized against. Its `targets` are omitted when its `blobKeyTargetHash` equals `blobKekTargets.blobKeyTargetHash`; the reader refills them from `blobKekTargets.targets` and re-hashes them. */
             writeAuthorization: {
@@ -6780,6 +6794,8 @@ export type components = {
         TransparencyInclusionProofEntry: {
             /** @description Ordered 64-character lowercase hex RFC 6962 sibling hashes from leaf to root. */
             auditPath: string[];
+            /** @description Optional canonical UTF-8 JSON preimage of the logged `v1` transparency leaf payload; clients hash `{"domain":"tearleads.keying.transparency-leaf","payload":<canonicalLeafJson>}` under RFC 6962 (`0x00 || frame`) and verify equality with `leafHash` before reading any field. */
+            canonicalLeafJson?: string;
             /** @description 64-character lowercase hex RFC 6962 leaf digest. */
             leafHash: string;
             /** @description Zero-based dense leaf index in the transparency log. */

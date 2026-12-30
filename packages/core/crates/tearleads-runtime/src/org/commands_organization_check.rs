@@ -240,6 +240,16 @@ impl WasmSyncRuntime {
         self.check_again(st.run);
     }
 
+    /// Settles a background organization check whose HTTP response failed transparency verification.
+    pub(crate) fn fail_organization_check_transparency(
+        &mut self,
+        st: &OrganizationCheckOpState,
+        now_ms: u64,
+    ) {
+        self.finish_names(&st.run, None, now_ms);
+        self.finish_warm(&st.run, Some(&PolicyWarmOutcome::Retry), now_ms);
+    }
+
     fn check_again(&mut self, run: OrganizationCheckRun) {
         match run.check {
             OrganizationCheck::LeaveRequests => {
@@ -284,7 +294,7 @@ impl WasmSyncRuntime {
             request_digest: http_request_digest(&request),
             run,
         }));
-        self.schedule_remote_http(op, request, effects);
+        self.schedule_remote_http(host, op, request, effects);
     }
 
     /// Runs the check with the answers it has. Returns the request it needs next, and what it

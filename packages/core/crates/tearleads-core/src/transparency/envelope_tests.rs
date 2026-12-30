@@ -139,6 +139,7 @@ impl TestLogFixture {
             leaf_hash: encode_lower_hex(&self.leaf_hashes[leaf_index]),
             leaf_index: u64::try_from(leaf_index).unwrap(),
             audit_path: path.iter().map(|d| encode_lower_hex(d)).collect(),
+            canonical_leaf_json: None,
         }
     }
 
@@ -439,4 +440,66 @@ fn bundle_refuses_equivocation_rollback_ordering_bad_consistency_and_bad_inclusi
         .unwrap_err();
         assert_eq!(refusal_code(&err), want_code);
     }
+}
+
+#[test]
+fn verify_canonical_leaves_indexes_prev_hashes_and_rejects_tamper() {
+    let mut fx = TestLogFixture::new(
+        GLOBAL_LOG,
+        [0x71; 32],
+        "wit-idx",
+        [0x72; 32],
+        GenesisSnapshotAnchor::greenfield(),
+    );
+    let sh1 = encode_lower_hex(&[0x11; 32]);
+    let sh2 = encode_lower_hex(&[0x22; 32]);
+    let l1 = TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
+        organization_id: "org-idx".to_owned(),
+        principal_type: ManagedPrincipalKind::Organization,
+        principal_id: "org-idx".to_owned(),
+        policy_version: 1,
+        prev_hash: None,
+        key_epoch: 1,
+        state_hash: sh1.clone(),
+        key_fingerprint: encode_lower_hex(&[0xaa; 32]),
+    });
+    let l2 = TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
+        organization_id: "org-idx".to_owned(),
+        principal_type: ManagedPrincipalKind::Organization,
+        principal_id: "org-idx".to_owned(),
+        policy_version: 2,
+        prev_hash: Some(sh1.clone()),
+        key_epoch: 1,
+        state_hash: sh2.clone(),
+        key_fingerprint: encode_lower_hex(&[0xaa; 32]),
+    });
+    let _ = fx.append_leaf(&l1);
+    let _ = fx.append_leaf(&l2);
+    let mut bundle = fx.build_bundle((2, 2), (0, 0), 1_000, &[0, 1], 2);
+    bundle.inclusions[0].canonical_leaf_json =
+        Some(crate::keying::canonical_text(l1.draft()).unwrap());
+    bundle.inclusions[1].canonical_leaf_json =
+        Some(crate::keying::canonical_text(l2.draft()).unwrap());
+
+    let env = TransparencyProofEnvelope {
+        logs: vec![bundle.clone()],
+    };
+    let index = env.verify_canonical_leaves().unwrap();
+    assert_eq!(index.entries().len(), 2);
+    assert_eq!(
+        index.prev_hash_for(super::TransparencyLeafKind::PrincipalPolicyHead, &sh1),
+        Some(None)
+    );
+    assert_eq!(
+        index.prev_hash_for(super::TransparencyLeafKind::PrincipalPolicyHead, &sh2),
+        Some(Some(sh1.as_str()))
+    );
+
+    // Tampering canonicalLeafJson MUST refuse with HashMismatch.
+    bundle.inclusions[1].canonical_leaf_json = bundle.inclusions[0].canonical_leaf_json.clone();
+    let tampered = TransparencyProofEnvelope { logs: vec![bundle] };
+    assert_eq!(
+        refusal_code(&tampered.verify_canonical_leaves().unwrap_err()),
+        KeyingVerificationCode::HashMismatch
+    );
 }

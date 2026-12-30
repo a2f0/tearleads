@@ -67,7 +67,12 @@ pub struct CommittedDocumentPurge {
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid path ID/hash, HTTP failure, or malformed JSON.
-pub fn fetch_document_purge_proof<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub fn fetch_document_purge_proof<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     document_id: &str,
     checkpoint_manifest_hash: Option<&str>,
@@ -84,21 +89,26 @@ pub fn fetch_document_purge_proof<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         }
         None => format!("/documents/{document_id}/purge"),
     };
-    client.get_json(&path, true)
+    client.get_json_verified(storage, &path, true)
 }
 
 /// Submits a signed `document.purge` mutation via `POST /documents/{documentId}/purge`.
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid path ID or HTTP error.
-pub fn submit_document_purge<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub fn submit_document_purge<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     document_id: &str,
     request_body: &Value,
 ) -> Result<Value, SyncError> {
     validate_path_segment(document_id, "documentId")?;
     let path = format!("/documents/{document_id}/purge");
-    client.post_json(&path, Some(request_body), true)
+    client.post_json_verified(storage, &path, Some(request_body), true)
 }
 
 struct ExtractedPurgeProof<'a> {

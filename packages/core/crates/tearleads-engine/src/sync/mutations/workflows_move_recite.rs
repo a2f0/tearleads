@@ -65,7 +65,7 @@ where
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/recite", plan.head.container_id);
     let resp = client
-        .post_json(&endpoint, Some(&plan.request), true)
+        .post_json_verified(storage, &endpoint, Some(&plan.request), true)
         .map_err(classify_container_mutation_http_error)?;
     let ack = parse_and_verify_container_recite_ack(&plan.head, &resp)?;
     let pin_refs: Vec<(&str, &str, u64, &str)> = plan
@@ -224,7 +224,7 @@ where
         return Ok(false);
     };
     let resp = match client
-        .post_json(&endpoint, Some(&plan.request), true)
+        .post_json_verified(storage, &endpoint, Some(&plan.request), true)
         .map_err(classify_container_mutation_http_error)
     {
         Ok(resp) => resp,

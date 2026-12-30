@@ -124,6 +124,7 @@ impl WasmSyncRuntime {
             attempts: 1,
         }));
         self.start_foreground_http(
+            host,
             PendingHttpOp::RemoteWorkflow(Box::new(op)),
             request,
             now_ms,
@@ -171,7 +172,7 @@ impl WasmSyncRuntime {
                 st.request_id = self.driver.alloc_request_id();
                 st.asked = request.clone();
                 let op = RemoteWorkflowOpState::SteppedRead(Box::new(st));
-                self.schedule_remote_http(op, request, effects);
+                self.schedule_remote_http(host, op, request, effects);
                 None
             }
             Ok(SyncStepProgress::Done(payload)) => {

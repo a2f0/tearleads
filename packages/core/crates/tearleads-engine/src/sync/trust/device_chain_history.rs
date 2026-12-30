@@ -208,7 +208,7 @@ where
         &root_signing_fp,
         &root_recovery_fp,
     )?;
-    let pages = match fetch_device_chain_pages(client, user_id, 0) {
+    let pages = match fetch_device_chain_pages(storage, client, user_id, 0) {
         Ok(p) => p,
         Err(SyncError::HttpStatus(http)) if http.status == 404 => {
             if stored_cp.is_some() {

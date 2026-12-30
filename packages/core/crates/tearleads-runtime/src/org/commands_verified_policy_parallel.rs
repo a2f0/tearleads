@@ -110,6 +110,7 @@ impl WasmSyncRuntime {
         let headers = step.slot_request_headers(slot_id);
         let mut effects = Vec::new();
         let workflow_id = match self.start_initial_admin_get(
+            host,
             now_ms,
             &path,
             &headers,
@@ -172,11 +173,16 @@ impl WasmSyncRuntime {
             return match self.capture_verified_read_get(now_ms, &st.path, &st.headers) {
                 Ok(request) => {
                     st.request_id = self.driver.alloc_request_id();
-                    self.schedule_remote_http(
+                    let wf_id = st.workflow_id;
+                    if let Err(err) = self.try_schedule_remote_http(
+                        host,
                         RemoteWorkflowOpState::PolicyHistorySlot(Box::new(st)),
                         request,
                         effects,
-                    );
+                    ) {
+                        let _ = self.cancel_parallel_policy_read(wf_id, effects);
+                        return Some(names.finished(Some(wf_id), Err(err), effects));
+                    }
                     None
                 }
                 Err(err) => {
@@ -252,9 +258,7 @@ impl WasmSyncRuntime {
                 reset_siblings,
             }) => {
                 if reset_siblings {
-                    let _ = self
-                        .driver
-                        .drop_remote_workflow_removing_effects(workflow_id, effects);
+                    let _ = self.drop_remote_workflow_removing_effects(workflow_id, effects);
                 }
                 if progressed {
                     push_invalidation_effect(effects, &[ORG_POLICY_HISTORY_PROGRESS_KEY]);
@@ -264,7 +268,8 @@ impl WasmSyncRuntime {
                     match self.capture_verified_read_get(now_ms, &path, &headers) {
                         Ok(request) => {
                             let request_id = self.driver.alloc_request_id();
-                            self.schedule_remote_http(
+                            if let Err(err) = self.try_schedule_remote_http(
+                                host,
                                 RemoteWorkflowOpState::PolicyHistorySlot(Box::new(
                                     PolicyHistorySlotOpState {
                                         workflow_id,
@@ -277,12 +282,19 @@ impl WasmSyncRuntime {
                                 )),
                                 request,
                                 effects,
-                            );
+                            ) {
+                                let _ = self
+                                    .drop_remote_workflow_removing_effects(workflow_id, effects);
+                                return Some(wf.names.finished(
+                                    Some(workflow_id),
+                                    Err(err),
+                                    effects,
+                                ));
+                            }
                         }
                         Err(err) => {
-                            let _ = self
-                                .driver
-                                .drop_remote_workflow_removing_effects(workflow_id, effects);
+                            let _ =
+                                self.drop_remote_workflow_removing_effects(workflow_id, effects);
                             return Some(wf.names.finished(Some(workflow_id), Err(err), effects));
                         }
                     }
@@ -294,9 +306,7 @@ impl WasmSyncRuntime {
                 if progressed {
                     push_invalidation_effect(effects, &[ORG_POLICY_HISTORY_PROGRESS_KEY]);
                 }
-                let _ = self
-                    .driver
-                    .drop_remote_workflow_removing_effects(workflow_id, effects);
+                let _ = self.drop_remote_workflow_removing_effects(workflow_id, effects);
                 Some(
                     wf.names
                         .finished(Some(workflow_id), Ok((page, Vec::new())), effects),
@@ -305,9 +315,7 @@ impl WasmSyncRuntime {
             Err(err) => {
                 let mut storage = HostStoragePort::new(host);
                 record_policy_read_incident(&mut storage, &api_origin, &step_now_iso, &err);
-                let _ = self
-                    .driver
-                    .drop_remote_workflow_removing_effects(workflow_id, effects);
+                let _ = self.drop_remote_workflow_removing_effects(workflow_id, effects);
                 Some(wf.names.finished(Some(workflow_id), Err(err), effects))
             }
         }
@@ -323,9 +331,7 @@ impl WasmSyncRuntime {
         workflow_id: u64,
         effects: &mut Vec<HostEffect>,
     ) -> bool {
-        let _ = self
-            .driver
-            .drop_remote_workflow_removing_effects(workflow_id, effects);
+        let _ = self.drop_remote_workflow_removing_effects(workflow_id, effects);
         self.parallel_policy_reads.remove(&workflow_id).is_some()
     }
 
@@ -341,7 +347,7 @@ impl WasmSyncRuntime {
         op: &PendingHttpOp,
         drop_siblings: Option<&mut Vec<HostEffect>>,
     ) -> bool {
-        let PendingHttpOp::RemoteWorkflow(wf) = op else {
+        let PendingHttpOp::RemoteWorkflow(wf) = op.inner() else {
             return true;
         };
         let RemoteWorkflowOpState::PolicyHistorySlot(st) = wf.as_ref() else {

@@ -192,6 +192,11 @@ export function buildSyncInitRequest(config: EngineWasmSyncConfig) {
     ...(config.loroLifetime !== undefined
       ? { loroLifetime: buildSyncLoroLifetimeConfig(config.loroLifetime) }
       : {}),
+    ...(config.transparencyTrustManifestJson !== undefined
+      ? {
+          transparencyTrustManifestJson: config.transparencyTrustManifestJson,
+        }
+      : {}),
     userId: config.userId,
   };
 }

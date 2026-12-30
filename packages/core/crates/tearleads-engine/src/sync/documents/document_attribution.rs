@@ -74,6 +74,7 @@ pub(in crate::sync) struct VerifiedSpanUpdateInput<'a> {
     pub(in crate::sync) writer_key_fingerprint: &'a str,
     pub(in crate::sync) signed_at: &'a str,
     pub(in crate::sync) server_created_at: &'a str,
+    pub(in crate::sync) transparency: Option<&'a TransparencyProofCoords>,
     pub(in crate::sync) peer_claims: Option<&'a StringMap<SignedDocumentPeerClaim>>,
 }
 
@@ -103,7 +104,7 @@ pub(in crate::sync) fn build_verified_incoming_update(
         authority_kind: AttributionAuthorityKind::Direct,
         signed_at: input.signed_at.to_owned(),
         server_created_at: input.server_created_at.to_owned(),
-        transparency: TransparencyProofCoords::default(),
+        transparency: input.transparency.cloned().unwrap_or_default(),
         spans,
     })
 }
@@ -126,6 +127,7 @@ pub(in crate::sync) fn build_verified_incoming_updates_from_credited(
             writer_key_fingerprint: &item.writer_key_fingerprint,
             signed_at: &item.signed_at,
             server_created_at: &item.created_at,
+            transparency: None,
             peer_claims,
         })?);
     }

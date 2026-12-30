@@ -53,11 +53,15 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         let user_id = require_non_empty(&request.user_id, "userId")?.to_owned();
         let device_id = require_non_empty(&request.device_id, "deviceId")?.to_owned();
         let loro_lifetime = parse_loro_lifetime_config(request.loro_lifetime.as_ref())?;
+        let manifest = crate::transparency::sync_transparency::parse_opt_transparency_manifest(
+            request.transparency_trust_manifest_json.as_deref(),
+        )
+        .map_err(EngineProtoError::from_cmd_err)?;
         let retained_loro_visible_lifetimes = match loro_lifetime.as_ref() {
             Some(cfg) => reconcile_loro_lifetimes_in_storage(self.host, cfg)?,
             None => Vec::new(),
         };
-        let _ = init_sync_runtime_core(
+        let rt = init_sync_runtime_core(
             self.state,
             SyncEngineConfig {
                 api_origin,
@@ -67,6 +71,9 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             },
             loro_lifetime,
         );
+        if let Some(manifest) = manifest {
+            rt.set_transparency_manifest(Some(manifest));
+        }
         let status = status_after_credential_change(self.state)?;
         Ok(SyncInitResponse {
             status,

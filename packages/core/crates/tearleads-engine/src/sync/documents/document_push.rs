@@ -181,8 +181,15 @@ where
     mark_queued_history_updates_push_attempted(storage, req.app_kind, req.local_id, &sent_ids)?;
     let path = format!("/documents/{}/sync", req.frontier.document_id);
 
-    match client.post_json(&path, Some(&body_val), true) {
-        Ok(resp_val) => settle_push_success(storage, req, &resp_val, &sent_meta, queued.len()),
+    match client.post_json_verified(storage, &path, Some(&body_val), true) {
+        Ok(resp_val) => settle_push_success(
+            storage,
+            req,
+            &resp_val,
+            &sent_meta,
+            queued.len(),
+            Some(client.transparency_coords()),
+        ),
         Err(SyncError::HttpStatus(http))
             if http.status == 400
                 && http.code.as_deref() == Some("document_sync_content_key_epoch_ahead") =>
