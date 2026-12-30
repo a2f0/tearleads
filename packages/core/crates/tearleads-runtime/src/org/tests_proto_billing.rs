@@ -228,8 +228,10 @@ fn proto_billing_service_remote_root_billing_admin() -> Result<(), Box<dyn std::
 #[cfg(not(feature = "billing"))]
 #[test]
 fn proto_billing_service_unimplemented_in_oss_build() -> Result<(), Box<dyn std::error::Error>> {
-    use serde_json::{Value, json};
-    use tearleads_proto::engine::v1::GetVersionRequest;
+    use tearleads_proto::engine::v1::{
+        GetVersionRequest, RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest,
+        RemoteRootAdminRequest,
+    };
 
     let mut h = ProtoHarness::open_migrated()?;
     for method in [
@@ -242,7 +244,7 @@ fn proto_billing_service_unimplemented_in_oss_build() -> Result<(), Box<dyn std:
 
     // OSS `RemoteRootAdmin` only carries OSS operations (1..=16); out-of-range
     // operation ordinals are rejected as `InvalidArgument`.
-    let mut bad_root = tearleads_proto::engine::v1::RemoteRootAdminRequest::default();
+    let mut bad_root = RemoteRootAdminRequest::default();
     bad_root.is_root = true;
     bad_root.operation = 17;
     h.expect_err(
@@ -251,53 +253,21 @@ fn proto_billing_service_unimplemented_in_oss_build() -> Result<(), Box<dyn std:
         ErrorCode::InvalidArgument,
     )?;
 
-    for (method, params) in [
-        (
-            "remoteOrgWorkflow",
-            json!({
-                "operation": "billing",
-                "organizationId": "org-b1",
-                "action": "getStatus",
-            }),
-        ),
-        (
-            "remoteOrgWorkflow",
-            json!({
-                "operation": "createOrganization",
-                "finalizeReplacement": true,
-                "nativeSubscriptionRestore": true,
-                "userId": "u-1",
-                "organizationId": "org-1",
-            }),
-        ),
-        (
-            "remoteOrgWorkflow",
-            json!({
-                "operation": "provisionOrganization",
-                "userId": "u-1",
-                "nativeSubscriptionRestore": true,
-            }),
-        ),
-    ] {
-        let req = serde_json::to_vec(&json!({ "method": method, "params": params }))?;
-        let resp: Value = serde_json::from_slice(
-            &crate::commands::dispatch_engine_command_with_state(&h.host, &mut h.state, &req),
-        )?;
-        assert_eq!(resp["ok"], false);
-        assert_eq!(resp["code"], "invalid_params");
-    }
+    // Out-of-range `RemoteOrgWorkflow` operation ordinals are rejected as `InvalidArgument`.
+    let mut bad_org_op = RemoteOrgWorkflowRequest::default();
+    bad_org_op.operation = 99;
+    bad_org_op.organization_id = Some("org-b1".to_owned());
+    h.expect_err(
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
+        &bad_org_op,
+        ErrorCode::InvalidArgument,
+    )?;
 
     for (op, finalize) in [
-        (
-            tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::ProvisionOrganization,
-            false,
-        ),
-        (
-            tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::CreateOrganization,
-            true,
-        ),
+        (RemoteOrgWorkflowOperation::ProvisionOrganization, false),
+        (RemoteOrgWorkflowOperation::CreateOrganization, true),
     ] {
-        let mut restore_req = tearleads_proto::engine::v1::RemoteOrgWorkflowRequest::default();
+        let mut restore_req = RemoteOrgWorkflowRequest::default();
         restore_req.set_operation(op);
         restore_req.user_id = Some("u-1".to_owned());
         restore_req.organization_id = Some("org-1".to_owned());

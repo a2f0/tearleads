@@ -1,37 +1,107 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
 use crate::test_host::{
-    call_state_ok as call_ok, call_state_raw as call_state, init_sync_session, setup_migrated_host,
+    assert_proto_cmd_err_tag, call_proto, call_proto_err, deliver_http_json_proto,
+    find_send_http_effect, init_sync_session, last_remote_workflow_result, save_doc_proto_req,
+    setup_migrated_host, sync_step_proto,
 };
 
 #[test]
 fn logout_emits_cancelled_workflow_result_and_invalid_limit_rejected() {
     let (host, mut state) = setup_migrated_host();
-    let bad_limit = call_state(
+    let zero_limit = call_proto_err(
         &host,
         &mut state,
-        "listContacts",
-        &json!({ "limit": "bad" }),
+        "tearleads.engine.v1.EngineQueryService/ListContacts",
+        &pb::ListContactsRequest {
+            container_id: None,
+            limit: Some(0),
+        },
     );
-    assert_eq!(bad_limit["code"], "invalid_params");
-    let zero_limit = call_state(&host, &mut state, "listContacts", &json!({ "limit": 0 }));
-    assert_eq!(zero_limit["code"], "invalid_params");
+    assert_eq!(zero_limit.code, i32::from(ErrorCode::InvalidArgument));
 
     init_sync_session(&host, &mut state, "u-1", "d-1", Some("tok-1"));
-    let _ = call_ok(
+    let mut list_sessions = pb::RemoteAuthWorkflowRequest::default();
+    list_sessions.set_operation(pb::RemoteAuthWorkflowOperation::ListSessions);
+    let _: pb::RemoteAuthWorkflowResponse = call_proto(
         &host,
         &mut state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "listSessions" }),
-    );
-    let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
+        &list_sessions,
+    )
+    .unwrap();
+    let logged_out: pb::SyncLogoutResponse = call_proto(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineSyncService/SyncLogout",
+        &pb::SyncLogoutRequest {
+            revoke_session: None,
+        },
+    )
+    .unwrap();
+    let status = logged_out.status.unwrap();
+    let wf = last_remote_workflow_result(&status);
     assert_eq!(
-        logged_out["result"]["lastWorkflowResult"]["kind"],
-        "remoteAuthWorkflow"
+        wf.kind,
+        i32::from(pb::RemoteWorkflowKind::RemoteAuthWorkflow)
     );
-    assert_eq!(logged_out["result"]["lastWorkflowResult"]["ok"], false);
+    assert!(!wf.ok);
+}
+
+fn assert_inflight_create_guards(
+    host: &crate::test_host::NativeCallbackHost,
+    state: &mut crate::session_state::WasmEngineState,
+    container_id: &str,
+    sibling: &str,
+) {
+    let busy = (ErrorCode::InvalidArgument, "container_create_in_flight");
+    assert_proto_cmd_err_tag(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/MoveContainer",
+        &pb::MoveContainerRequest {
+            container_id: container_id.to_owned(),
+            target_parent_id: sibling.to_owned(),
+        },
+        busy.0,
+        busy.1,
+    );
+    assert_proto_cmd_err_tag(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/DiscardBlockedContainerCreate",
+        &pb::DiscardBlockedContainerCreateRequest {
+            container_id: container_id.to_owned(),
+        },
+        busy.0,
+        busy.1,
+    );
+    assert_proto_cmd_err_tag(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/DeleteContainer",
+        &pb::DeleteContainerRequest {
+            container_id: container_id.to_owned(),
+            required_ancestor_id: None,
+        },
+        busy.0,
+        busy.1,
+    );
+    assert_proto_cmd_err_tag(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/PurgeContainer",
+        &pb::PurgeContainerRequest {
+            container_id: container_id.to_owned(),
+            continuation: None,
+        },
+        busy.0,
+        busy.1,
+    );
 }
 
 #[test]
@@ -39,7 +109,6 @@ fn awaiting_parent_listing_releases_on_empty_parent_page_and_guards_inflight_cre
     use crate::remote::tests_mutations::ROOT_ID;
     use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
     use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-    use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect};
 
     let (host, mut state, _actor) = setup_authed_engine(true);
     let sibling = "20000000-0000-4000-8000-000000000088";
@@ -47,48 +116,44 @@ fn awaiting_parent_listing_releases_on_empty_parent_page_and_guards_inflight_cre
     upsert_synced_ctr(&host, &mut state, sibling, Some(ROOT_ID), "Other", None);
 
     // #3946 flow: create local-only system folder, then promote with awaitParentListing: true.
-    let created = call_ok(
-        &host,
-        &mut state,
-        "ensureSystemContainer",
-        &json!({
-            "parentId": ROOT_ID, "organizationId": ORG_ID, "systemSlot": "contacts",
-            "name": "Contacts", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    )["result"]
-        .clone();
-    let contacts_id = created["container"]["id"].as_str().unwrap().to_owned();
-    let promoted = call_ok(
-        &host,
-        &mut state,
-        "ensureSystemContainer",
-        &json!({
-            "parentId": ROOT_ID, "organizationId": ORG_ID, "systemSlot": "contacts",
-            "name": "Contacts", "promoteLocalOnly": true, "awaitParentListing": true,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    )["result"]
-        .clone();
-    assert_eq!(promoted["promoted"], true);
-    assert_eq!(promoted["intentEnqueued"], true);
+    let mut ensure_req = pb::EnsureSystemContainerRequest::default();
+    ensure_req.parent_id = ROOT_ID.to_owned();
+    ensure_req.organization_id = ORG_ID.to_owned();
+    ensure_req.system_slot = "contacts".to_owned();
+    ensure_req.name = "Contacts".to_owned();
+    ensure_req.defer_remote_sync = true;
+    ensure_req.runtime_peer_seed = RUNTIME_SEED.to_owned();
+    let ensure_method = "tearleads.engine.v1.EngineContainerService/EnsureSystemContainer";
+    let created: pb::EnsureSystemContainerResponse =
+        call_proto(&host, &mut state, ensure_method, &ensure_req).unwrap();
+    let contacts_id = created.container.unwrap().id;
+    ensure_req.defer_remote_sync = false;
+    ensure_req.promote_local_only = true;
+    ensure_req.await_parent_listing = true;
+    let promoted: pb::EnsureSystemContainerResponse =
+        call_proto(&host, &mut state, ensure_method, &ensure_req).unwrap();
+    assert!(promoted.promoted && promoted.intent_enqueued);
 
     // awaiting_parent_listing is an active sync wait, NOT a blocked/discardable create.
-    let discard_waiting = call_state(
+    let _discard_waiting = call_proto_err(
         &host,
         &mut state,
-        "discardBlockedContainerCreate",
-        &json!({ "containerId": contacts_id }),
+        "tearleads.engine.v1.EngineContainerService/DiscardBlockedContainerCreate",
+        &pb::DiscardBlockedContainerCreateRequest {
+            container_id: contacts_id.clone(),
+        },
     );
-    assert_eq!(discard_waiting["ok"], false);
 
     // First syncStep must crawl ROOT_ID's parent lane before posting create.
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}))["result"].clone();
-    let (crawl_req, method1, url1, _) = find_http_effect(&step1).expect("parent crawl request");
-    assert_eq!(method1, "POST");
+    let step1 = sync_step_proto(&host, &mut state);
+    let crawl_http = find_send_http_effect(&step1).expect("parent crawl request");
+    assert_eq!(crawl_http.method, i32::from(pb::SyncHttpMethod::Post));
     assert!(
-        url1.contains("/containers/parent-lanes/query"),
-        "unexpected {url1}"
+        crawl_http.url.contains("/containers/parent-lanes/query"),
+        "unexpected {}",
+        crawl_http.url
     );
+    let crawl_req = crawl_http.request_id;
 
     // Advance clock and deliver an EMPTY parent page (nextWatermark: null).
     host.advance_ms(1_000);
@@ -98,59 +163,28 @@ fn awaiting_parent_listing_releases_on_empty_parent_page_and_guards_inflight_cre
             "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null },
         }],
     });
-    let after_empty = deliver_http_json(&host, &mut state, crawl_req, 200, &empty_page);
+    let after_empty = deliver_http_json_proto(&host, &mut state, crawl_req, 200, &empty_page);
 
     // Next HTTP effect must immediately advance to container.create replay
     // (writer-projections query), NOT loop back to /containers/sync/query!
-    let next_status = if find_http_effect(&after_empty).is_some() {
+    let next_status = if find_send_http_effect(&after_empty).is_some() {
         after_empty
     } else {
-        call_ok(&host, &mut state, "syncStep", &json!({}))["result"].clone()
+        sync_step_proto(&host, &mut state)
     };
-    let (_replay_req, _m2, url2, _) =
-        find_http_effect(&next_status).expect("expected create replay HTTP request");
+    let replay_http =
+        find_send_http_effect(&next_status).expect("expected create replay HTTP request");
     assert!(
-        url2.contains("/containers/writer-projections/query"),
-        "expected intent replay projection fetch after empty parent crawl, got {url2}"
+        replay_http
+            .url
+            .contains("/containers/writer-projections/query"),
+        "expected intent replay projection fetch after empty parent crawl, got {}",
+        replay_http.url
     );
 
     // While container.create replay is in flight, moving, discarding, deleting,
     // or purging the local folder must refuse so the server never retains an orphan.
-    let move_busy = call_state(
-        &host,
-        &mut state,
-        "moveContainer",
-        &json!({ "containerId": contacts_id, "targetParentId": sibling }),
-    );
-    assert_eq!(move_busy["ok"], false);
-    assert_eq!(move_busy["code"], "container_create_in_flight");
-
-    let discard_busy = call_state(
-        &host,
-        &mut state,
-        "discardBlockedContainerCreate",
-        &json!({ "containerId": contacts_id }),
-    );
-    assert_eq!(discard_busy["ok"], false);
-    assert_eq!(discard_busy["code"], "container_create_in_flight");
-
-    let delete_busy = call_state(
-        &host,
-        &mut state,
-        "deleteContainer",
-        &json!({ "containerId": contacts_id }),
-    );
-    assert_eq!(delete_busy["ok"], false);
-    assert_eq!(delete_busy["code"], "container_create_in_flight");
-
-    let purge_busy = call_state(
-        &host,
-        &mut state,
-        "purgeContainer",
-        &json!({ "containerId": contacts_id }),
-    );
-    assert_eq!(purge_busy["ok"], false);
-    assert_eq!(purge_busy["code"], "container_create_in_flight");
+    assert_inflight_create_guards(&host, &mut state, &contacts_id, sibling);
 }
 
 #[test]
@@ -158,7 +192,6 @@ fn cancel_container_move_refuses_while_move_intent_replay_is_in_flight() {
     use crate::remote::tests_mutations::ROOT_ID;
     use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
     use crate::sync::tests_live_sync::setup_authed_engine;
-    use crate::sync::tests_live_sync_fixtures::find_http_effect;
 
     let (host, mut state, _actor) = setup_authed_engine(true);
     let src = "20000000-0000-4000-8000-000000000091";
@@ -169,35 +202,44 @@ fn cancel_container_move_refuses_while_move_intent_replay_is_in_flight() {
     upsert_synced_ctr(&host, &mut state, dst, Some(ROOT_ID), "Dst", None);
     upsert_synced_ctr(&host, &mut state, folder, Some(src), "Mover", None);
 
-    let _ = call_ok(
+    let move_method = "tearleads.engine.v1.EngineContainerService/MoveContainer";
+    let _: pb::MoveContainerResponse = call_proto(
         &host,
         &mut state,
-        "moveContainer",
-        &json!({ "containerId": folder, "targetParentId": dst }),
-    );
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}))["result"].clone();
+        move_method,
+        &pb::MoveContainerRequest {
+            container_id: folder.to_owned(),
+            target_parent_id: dst.to_owned(),
+        },
+    )
+    .unwrap();
+    let step = sync_step_proto(&host, &mut state);
     assert!(
-        find_http_effect(&step).is_some(),
+        find_send_http_effect(&step).is_some(),
         "expected in-flight move replay"
     );
 
-    let cancel_busy = call_state(
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
-        "cancelContainerMove",
-        &json!({ "containerId": folder }),
+        "tearleads.engine.v1.EngineContainerService/CancelContainerMove",
+        &pb::CancelContainerMoveRequest {
+            container_id: folder.to_owned(),
+        },
+        ErrorCode::InvalidArgument,
+        "container_move_in_flight",
     );
-    assert_eq!(cancel_busy["ok"], false);
-    assert_eq!(cancel_busy["code"], "container_move_in_flight");
-
-    let move_back_busy = call_state(
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
-        "moveContainer",
-        &json!({ "containerId": folder, "targetParentId": src }),
+        move_method,
+        &pb::MoveContainerRequest {
+            container_id: folder.to_owned(),
+            target_parent_id: src.to_owned(),
+        },
+        ErrorCode::InvalidArgument,
+        "container_move_in_flight",
     );
-    assert_eq!(move_back_busy["ok"], false);
-    assert_eq!(move_back_busy["code"], "container_move_in_flight");
 }
 
 #[test]
@@ -205,7 +247,6 @@ fn relink_document_refuses_while_placement_intent_replay_is_in_flight() {
     use crate::remote::tests_mutations::ROOT_ID;
     use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
     use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-    use crate::sync::tests_live_sync_fixtures::find_http_effect;
 
     let (host, mut state, _actor) = setup_authed_engine(true);
     let src = "20000000-0000-4000-8000-000000000094";
@@ -215,37 +256,52 @@ fn relink_document_refuses_while_placement_intent_replay_is_in_flight() {
     upsert_synced_ctr(&host, &mut state, src, Some(ROOT_ID), "Src", None);
     upsert_synced_ctr(&host, &mut state, dst, Some(ROOT_ID), "Dst", None);
     let saved_sync = state.sync.take();
-    let _ = call_ok(
+    let mut save_req = save_doc_proto_req(
+        "doc-relink-busy",
+        RUNTIME_SEED,
+        Some(src),
+        Some(ORG_ID),
+        None,
+        Some("hello"),
+    );
+    save_req.document_id = Some(doc_id.to_owned());
+    let _: pb::SaveDocumentResponse = call_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-relink-busy", "documentId": doc_id,
-            "containerId": src, "organizationId": ORG_ID,
-            "runtimePeerSeed": RUNTIME_SEED, "text": "hello",
-        }),
-    );
+        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
+        &save_req,
+    )
+    .unwrap();
     state.sync = saved_sync;
-    let _ = call_ok(
+    let relink_method = "tearleads.engine.v1.EngineDocumentService/RelinkDocument";
+    let _: pb::RelinkDocumentResponse = call_proto(
         &host,
         &mut state,
-        "relinkDocument",
-        &json!({ "localId": "doc-relink-busy", "addContainerIds": [dst] }),
-    );
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}))["result"].clone();
+        relink_method,
+        &pb::RelinkDocumentRequest {
+            local_id: Some("doc-relink-busy".to_owned()),
+            add_container_ids: vec![dst.to_owned()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let step = sync_step_proto(&host, &mut state);
     assert!(
-        find_http_effect(&step).is_some(),
+        find_send_http_effect(&step).is_some(),
         "expected in-flight document.placement replay"
     );
-
-    let relink_busy = call_state(
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
-        "relinkDocument",
-        &json!({ "localId": "doc-relink-busy", "removeContainerIds": [dst] }),
+        relink_method,
+        &pb::RelinkDocumentRequest {
+            local_id: Some("doc-relink-busy".to_owned()),
+            remove_container_ids: vec![dst.to_owned()],
+            ..Default::default()
+        },
+        ErrorCode::InvalidArgument,
+        "document_relink_in_flight",
     );
-    assert_eq!(relink_busy["ok"], false);
-    assert_eq!(relink_busy["code"], "document_relink_in_flight");
 }
 
 #[test]
@@ -276,29 +332,52 @@ fn bare_404_without_code_is_not_already_gone_and_noop_restore_keeps_slice_revisi
     assert!(is_already_deleted_container_error(&explicit_ctr_404));
 
     let (host, mut state) = crate::remote::tests_mutations::setup_local_root();
-    let _ = call_ok(
+    let _: pb::SaveDocumentResponse = call_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-noop", "containerId": crate::remote::tests_mutations::ROOT_ID,
-            "organizationId": "org-1", "runtimePeerSeed": "seed-1", "text": "Same text",
-        }),
-    );
-    let revs_before =
-        call_ok(&host, &mut state, "listSliceRevisions", &json!({}))["result"]["revisions"].clone();
-    let noop = call_ok(
+        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
+        &save_doc_proto_req(
+            "doc-noop",
+            "seed-1",
+            Some(crate::remote::tests_mutations::ROOT_ID),
+            Some("org-1"),
+            None,
+            Some("Same text"),
+        ),
+    )
+    .unwrap();
+    let rev_method = "tearleads.engine.v1.EngineSliceService/ListSliceRevisions";
+    let revs_before: pb::ListSliceRevisionsResponse = call_proto(
         &host,
         &mut state,
-        "restoreDocumentContent",
-        &json!({
-            "localId": "doc-noop", "runtimePeerSeed": "seed-1",
-            "content": { "text": "Same text" },
-        }),
-    )["result"]
-        .clone();
-    assert_eq!(noop["changed"], false);
-    let revs_after =
-        call_ok(&host, &mut state, "listSliceRevisions", &json!({}))["result"]["revisions"].clone();
-    assert_eq!(revs_before, revs_after);
+        rev_method,
+        &pb::ListSliceRevisionsRequest {},
+    )
+    .unwrap();
+    let mut restore_payload = pb::RestoreDocumentPayload::default();
+    restore_payload.text = "Same text".to_owned();
+    let noop: pb::RestoreDocumentContentResponse = call_proto(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineDocumentService/RestoreDocumentContent",
+        &pb::RestoreDocumentContentRequest {
+            local_id: "doc-noop".to_owned(),
+            source: Some(pb::restore_document_content_request::Source::Content(
+                restore_payload,
+            )),
+            runtime_peer_seed: "seed-1".to_owned(),
+            user_id: None,
+            author_user_id: None,
+        },
+    )
+    .unwrap();
+    assert!(!noop.changed);
+    let revs_after: pb::ListSliceRevisionsResponse = call_proto(
+        &host,
+        &mut state,
+        rev_method,
+        &pb::ListSliceRevisionsRequest {},
+    )
+    .unwrap();
+    assert_eq!(revs_before.revisions, revs_after.revisions);
 }
