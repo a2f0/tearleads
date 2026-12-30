@@ -108,12 +108,7 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
 
     // Unsigned root sweep trying to downgrade sub-g to "read" or inflate to "admin"
     // leaves verified sub-g pinned at "write".
-    let _ = reconcile(
-        &mut db,
-        &[("root-f", "read"), ("sub-g", "read")],
-        &none,
-        T2,
-    );
+    let _ = reconcile(&mut db, &[("root-f", "read"), ("sub-g", "read")], &none, T2);
     assert_eq!(ctr_lvl(&mut db, "sub-g"), "write");
     let _ = reconcile(
         &mut db,

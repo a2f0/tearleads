@@ -134,9 +134,10 @@ fn query_org_directory_display_entries<S: StoragePort + ?Sized>(
     filter_user_ids_json: Option<&str>,
 ) -> Result<Vec<DirDisplayEntry>, RepoError> {
     let filter_bind = filter_user_ids_json.map_or(SqlValue::Null, |s| SqlValue::Text(s.to_owned()));
-    let roster_slot_bind = derive_organization_roster_profile_container_system_slot(organization_id)
-        .ok()
-        .map_or(SqlValue::Null, SqlValue::Text);
+    let roster_slot_bind =
+        derive_organization_roster_profile_container_system_slot(organization_id)
+            .ok()
+            .map_or(SqlValue::Null, SqlValue::Text);
     let res = exec_sql(
         storage,
         ORG_DIR_DISPLAY_SQL,

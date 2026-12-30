@@ -320,7 +320,10 @@ fn resolve_display_identities_treats_you_placeholder_as_unnamed_for_peers() {
     assert_eq!(peer_view.users.len(), 1);
     assert!(!peer_view.users[0].is_self);
     assert_eq!(peer_view.users[0].display_name, None);
-    assert_eq!(peer_view.users[0].fallback_label, short_display_id(SELF_UID));
+    assert_eq!(
+        peer_view.users[0].fallback_label,
+        short_display_id(SELF_UID)
+    );
 
     // Self view: still falls back to "You".
     let self_view = resolve_users(&mut conn, SELF_UID, &ids);
@@ -490,5 +493,21 @@ fn resolve_display_identities_resolves_own_device_labels_and_signer_fallbacks() 
     assert_eq!(
         resolved.devices[3].fallback_label,
         format!("Device {}", short_display_id(DEV_UNKNOWN))
+    );
+}
+
+#[test]
+fn format_own_device_label_rejects_numeric_descriptor_values() {
+    let rec = OwnDeviceLabelRecord {
+        identity_trust_domain: DOMAIN.to_owned(),
+        user_id: SELF_UID.to_owned(),
+        device_id: DEV_OTHER.to_owned(),
+        label: None,
+        descriptor_json: Some(r#"{"platform":"desktop","version":1}"#.to_owned()),
+        updated_at: "2026-04-02T00:00:00Z".to_owned(),
+    };
+    assert_eq!(
+        tearleads_client::repos::own_device_labels::format_own_device_label(&rec),
+        None
     );
 }

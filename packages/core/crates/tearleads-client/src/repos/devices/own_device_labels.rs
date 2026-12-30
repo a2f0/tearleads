@@ -143,6 +143,13 @@ pub fn format_own_device_label(rec: &OwnDeviceLabelRecord) -> Option<String> {
     let CanonicalJson::Object(obj) = parse_canonical_json(raw).ok()? else {
         return None;
     };
+    if obj
+        .entries()
+        .iter()
+        .any(|(_, value)| value.as_str().is_none())
+    {
+        return None;
+    }
     let platform = obj.get("platform").and_then(CanonicalJson::as_str)?;
     let nice_platform = match platform {
         "ios" => "iOS",

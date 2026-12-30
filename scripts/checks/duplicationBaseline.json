@@ -234,7 +234,7 @@
     "packages/website/src": 131,
     "scripts/architecture": 1195,
     "scripts/checks": 351,
-    "scripts/deploy/softReset": 336,
+    "scripts/deploy/softReset": 344,
     "scripts/dev": 458,
     "scripts/localstack": 108,
     "scripts/protocol": 949,

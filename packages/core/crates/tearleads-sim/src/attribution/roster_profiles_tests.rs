@@ -4,6 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::container_roles::{
+    SignedContainerIdentity, confirm_container_identity, find_container_role_claim,
+};
 use tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot;
 use tearleads_proto::engine::v1::{
     GetOrgReadModelRequest, GetOrgReadModelResponse, RemoteOrgWorkflowOperation,
@@ -174,6 +177,48 @@ fn assert_stray_share_rejected(
     Ok(())
 }
 
+fn seed_bob_roster_profile_row(
+    world: &mut AppWorld,
+    cid: &str,
+    org_id: &str,
+    alice_uid: &str,
+    roster_slot: &str,
+) -> Result<(), SimError> {
+    let profile_doc_id = "00000000-0000-4000-8000-000000000499";
+    let bob = world.device(BOB_LAPTOP)?;
+    let conn = bob.database()?;
+    assert_eq!(
+        find_container_role_claim(conn, cid).unwrap().as_deref(),
+        Some(roster_slot),
+        "unverified listing must stay in container_role_claims until signed head is verified"
+    );
+    let _ = conn
+        .exec_json(
+            r#"UPDATE "organization_read_model_directory_users"
+               SET profile_document_id = ?1
+               WHERE organization_id = ?2 AND user_id = ?3"#,
+            Some(&json!([profile_doc_id, org_id, alice_uid])),
+            tearleads_sqlite::RowMode::Array,
+        )
+        .unwrap();
+    let _ = conn
+        .exec_json(
+            r#"INSERT INTO "document_projection" (
+                 local_id, document_id, container_id, organization_id, document_kind,
+                 title, updated_at
+               ) VALUES (?1, ?2, ?3, ?4, 'contact', 'Alice Admin', '2026-04-05T00:00:00.000Z')"#,
+            Some(&json!([
+                format!("org-profile:{org_id}:{alice_uid}"),
+                profile_doc_id,
+                cid,
+                org_id,
+            ])),
+            tearleads_sqlite::RowMode::Array,
+        )
+        .unwrap();
+    Ok(())
+}
+
 fn assert_member_resolves_display_identities(
     world: &mut AppWorld,
     cid: &str,
@@ -189,36 +234,47 @@ fn assert_member_resolves_display_identities(
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
         &rm_req,
     )?;
+    world.device(BOB_LAPTOP)?.sync_now()?;
     world.settle()?;
 
-    let profile_doc_id = "00000000-0000-4000-8000-000000000499";
+    let roster_slot = derive_organization_roster_profile_container_system_slot(org_id).unwrap();
+    let meta_doc_id = world.server()?.containers[cid].metadata_document_id.clone();
+    seed_bob_roster_profile_row(world, cid, org_id, alice_uid, &roster_slot)?;
+
+    // Before Roster Profiles' signed head is confirmed, the unproven role claim
+    // must NOT be trusted for display-name resolution.
+    let unconfirmed_rm: GetOrgReadModelResponse = world.device(BOB_LAPTOP)?.call(
+        "tearleads.engine.v1.EngineOrgService/GetOrgReadModel",
+        &GetOrgReadModelRequest {
+            organization_id: org_id.to_owned(),
+            requester_user_id: Some(bob_uid.to_owned()),
+        },
+    )?;
+    let unconfirmed_alice = unconfirmed_rm
+        .read_model
+        .expect("bob org read model before confirmation")
+        .directory_users
+        .into_iter()
+        .find(|u| u.user_id == alice_uid)
+        .expect("alice in bob directory");
+    assert_eq!(unconfirmed_alice.display_name, None);
+
+    // Confirming the signed container head promotes the verified system_slot.
     {
         let bob = world.device(BOB_LAPTOP)?;
         let conn = bob.database()?;
-        let _ = conn
-            .exec_json(
-                r#"UPDATE "organization_read_model_directory_users"
-                   SET profile_document_id = ?1
-                   WHERE organization_id = ?2 AND user_id = ?3"#,
-                Some(&json!([profile_doc_id, org_id, alice_uid])),
-                tearleads_sqlite::RowMode::Array,
-            )
-            .unwrap();
-        let _ = conn
-            .exec_json(
-                r#"INSERT INTO "document_projection" (
-                     local_id, document_id, container_id, organization_id, document_kind,
-                     title, updated_at
-                   ) VALUES (?1, ?2, ?3, ?4, 'contact', 'Alice Admin', '2026-04-05T00:00:00.000Z')"#,
-                Some(&json!([
-                    format!("org-profile:{org_id}:{alice_uid}"),
-                    profile_doc_id,
-                    cid,
-                    org_id,
-                ])),
-                tearleads_sqlite::RowMode::Array,
-            )
-            .unwrap();
+        let _ = confirm_container_identity(
+            conn,
+            &SignedContainerIdentity {
+                container_id: cid,
+                organization_id: org_id,
+                parent_id: None,
+                metadata_document_id: &meta_doc_id,
+                system_slot: Some(roster_slot.as_str()),
+            },
+        )
+        .unwrap();
+        assert_eq!(find_container_role_claim(conn, cid).unwrap(), None);
     }
 
     let bob_rm: GetOrgReadModelResponse = world.device(BOB_LAPTOP)?.call(

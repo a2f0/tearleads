@@ -72,7 +72,9 @@ fn names_slot(org: &str) -> TestRes<String> {
 }
 
 fn roster_slot(org: &str) -> TestRes<String> {
-    Ok(derive_organization_roster_profile_container_system_slot(org)?)
+    Ok(derive_organization_roster_profile_container_system_slot(
+        org,
+    )?)
 }
 
 fn claim(h: &ProtoHarness, folder_id: &str, slot: Option<&str>) -> TestRes {

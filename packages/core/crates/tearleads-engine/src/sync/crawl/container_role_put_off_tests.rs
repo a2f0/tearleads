@@ -157,11 +157,10 @@ fn a_check_streams_past_64_pages_and_respects_configured_update_cap() {
         // does not collide with any earlier update ID (including those from
         // `renamed_elsewhere`), regardless of how many RNG bytes sync draws.
         loop {
-            let candidate =
-                crate::sync::document_write::random_uuid_v4(&mut crate::test_support::TestRng(
-                    next_seed,
-                ))
-                .unwrap();
+            let candidate = crate::sync::document_write::random_uuid_v4(
+                &mut crate::test_support::TestRng(next_seed),
+            )
+            .unwrap();
             let seed = next_seed;
             next_seed = next_seed.wrapping_add(1);
             if !server.updates.iter().any(|u| u["id"] == candidate) {
