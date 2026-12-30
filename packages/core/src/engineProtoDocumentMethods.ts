@@ -28,10 +28,12 @@ import {
   buildInspectDeletedRowsRequest,
   buildInspectFieldHistoryRequest,
   buildInspectRowHistoryRequest,
+  buildVerifyProvenanceBundleRequest,
   mapInspectDeletedRegionsResponse,
   mapInspectDeletedRowsResponse,
   mapInspectFieldHistoryResponse,
   mapInspectRowHistoryResponse,
+  mapVerifyProvenanceBundleResponse,
 } from "./engineProtoDocumentOplog";
 import {
   buildInspectDocumentBlameRequest,
@@ -60,7 +62,8 @@ export type EngineProtoDocumentMethodKey =
   | "inspectFieldHistory"
   | "inspectRowHistory"
   | "inspectDeletedRegions"
-  | "inspectDeletedRows";
+  | "inspectDeletedRows"
+  | "verifyProvenanceBundle";
 
 type EngineDocumentMethods = Pick<
   EngineDomainMethods,
@@ -75,7 +78,8 @@ type AttributionMethodKey =
   | "inspectFieldHistory"
   | "inspectRowHistory"
   | "inspectDeletedRegions"
-  | "inspectDeletedRows";
+  | "inspectDeletedRows"
+  | "verifyProvenanceBundle";
 
 function createDocumentAttributionProtoMethods(
   clients: EngineProtoClients,
@@ -120,6 +124,13 @@ function createDocumentAttributionProtoMethods(
       return mapListDocumentAttributionResponse(
         clients.documents.listDocumentAttribution(
           buildListDocumentAttributionRequest(params),
+        ),
+      );
+    },
+    verifyProvenanceBundle(params) {
+      return mapVerifyProvenanceBundleResponse(
+        clients.documents.verifyProvenanceBundle(
+          buildVerifyProvenanceBundleRequest(params),
         ),
       );
     },
@@ -169,6 +180,13 @@ function createAsyncDocumentAttributionProtoMethods(
       return mapListDocumentAttributionResponse(
         await clients.documents.listDocumentAttribution(
           buildListDocumentAttributionRequest(params),
+        ),
+      );
+    },
+    async verifyProvenanceBundle(params) {
+      return mapVerifyProvenanceBundleResponse(
+        await clients.documents.verifyProvenanceBundle(
+          buildVerifyProvenanceBundleRequest(params),
         ),
       );
     },

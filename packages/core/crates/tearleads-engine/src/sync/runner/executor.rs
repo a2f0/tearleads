@@ -79,7 +79,7 @@ pub struct DefaultSyncLaneExecutor {
         crate::sync::documents::document_loro_isolation::LoroLifetimeState,
     pub(in crate::sync) signed_access_side_effects: SignedAccessSideEffects,
     pub(in crate::sync) verified_transparency_coords: VerifiedTransparencyCoordsCache,
-    pub(in crate::sync) transparency_manifest: Option<TransparencyTrustManifest>,
+    pub(crate) transparency_manifest: Option<TransparencyTrustManifest>,
     pub(in crate::sync) transparency_tape: Option<TransparencyStepTape>,
     pub(super) stats: SyncExecutorStats,
 }

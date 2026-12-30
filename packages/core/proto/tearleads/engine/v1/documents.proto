@@ -27,6 +27,7 @@ service EngineDocumentService {
   rpc InspectDeletedRegions(InspectDeletedRegionsRequest) returns (InspectDeletedRegionsResponse);
   rpc InspectDeletedRows(InspectDeletedRowsRequest) returns (InspectDeletedRowsResponse);
   rpc CheckDocumentFiles(CheckDocumentFilesRequest) returns (CheckDocumentFilesResponse);
+  rpc VerifyProvenanceBundle(VerifyProvenanceBundleRequest) returns (VerifyProvenanceBundleResponse);
 }
 
 // Wrapper preserving explicit null (delete field) vs empty string in map<string, NullableStringValue>.

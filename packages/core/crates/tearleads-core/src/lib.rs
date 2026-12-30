@@ -16,6 +16,8 @@ pub mod identity;
 pub mod keying;
 /// FIPS 203 ML-KEM-1024 and FIPS 204 ML-DSA-87 post-quantum primitives.
 pub mod pqc;
+/// Offline-verifiable `.tlproof` v1 provenance bundles.
+pub mod provenance;
 pub mod transparency;
 /// Keying verification refusal codes.
 pub mod verification;

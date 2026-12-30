@@ -4,45 +4,6 @@ const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
 const MAX_IDENTITY_KEY_BYTES = 8 * 1024;
 const MAX_ORG_IDS = 1_000;
 
-export const WORKFLOW_ENGINE_METHODS = new Set<string>([
-  "openIdentity",
-  "closeIdentity",
-  "beginBackupExport",
-  "readBackupExportChunk",
-  "finishBackupExport",
-  "beginBackupRestore",
-  "appendBackupRestoreChunk",
-  "finishBackupRestore",
-  "abortBackupSession",
-  "setContainerPrimaryDocument",
-  "listRecoveryFolders",
-  "discardRecoveryFolder",
-  "listPendingDownloads",
-  "listDownloadHistory",
-  "clearDownloadHistory",
-  "listBlobInfo",
-  "listBlobAttribution",
-  "listContainerAttribution",
-  "listDocumentAttribution",
-  "inspectDocumentBlame",
-  "inspectFieldHistory",
-  "inspectRowHistory",
-  "inspectDeletedRegions",
-  "inspectDeletedRows",
-  "measureOrgDeviceDataUsage",
-  "clearRemoteSyncState",
-  "getPolicyJournalStatus",
-  "abandonPolicyJournal",
-  "discardUnreadablePolicyJournal",
-  "remoteContainerMutation",
-  "remoteAuthWorkflow",
-  "remoteOrgWorkflow",
-  "remoteRootAdmin",
-  "remoteBillingWorkflow",
-  "remoteRootBillingAdmin",
-  "takeRemoteWorkflowResult",
-]);
-
 function prop(obj: Record<string, unknown>, key: string): unknown {
   return obj[key];
 }
@@ -387,6 +348,19 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
   ["inspectDeletedRegions", (obj) => isOplogInspectionParams(obj)],
   ["inspectDeletedRows", (obj) => isOplogInspectionParams(obj)],
   [
+    "verifyProvenanceBundle",
+    (obj) => {
+      const p = prop(obj, "params");
+      return (
+        isPlainRecord(p) &&
+        isNonEmptyString(prop(p, "bundleJson")) &&
+        isOptStr(prop(p, "trustManifestJson")) &&
+        isOptNonNegInt(prop(p, "nowUnixSeconds")) &&
+        isOptBool(prop(p, "allowExpiredFreshness"))
+      );
+    },
+  ],
+  [
     "measureOrgDeviceDataUsage",
     (obj) => isNonEmptyString(prop(obj, "organizationId")),
   ],
@@ -479,6 +453,10 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
       isValidClaimToken(prop(obj, "claimToken")),
   ],
 ]);
+
+export const WORKFLOW_ENGINE_METHODS: ReadonlySet<string> = new Set<string>(
+  WORKFLOW_METHOD_VALIDATORS.keys(),
+);
 
 export function hasValidWorkflowMethodPayload(
   obj: Record<string, unknown>,

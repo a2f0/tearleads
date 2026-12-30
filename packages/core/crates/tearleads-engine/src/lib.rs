@@ -26,6 +26,8 @@ pub mod materializer;
 /// All 26 Tearleads document projectors (titles, validation, search, calendar,
 /// and `contact_projection` row extraction).
 pub mod projectors;
+/// Offline `.tlproof` v1 provenance bundle export and verification.
+pub mod provenance;
 /// Continuity & demo dataset seeding, deterministic derivations, `verify-seed`,
 /// and `seed-sync-refusals` fixture generation.
 pub mod seed;

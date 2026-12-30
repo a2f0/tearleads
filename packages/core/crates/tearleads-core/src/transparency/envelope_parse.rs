@@ -381,7 +381,10 @@ fn parse_inclusion_entry(
     })
 }
 
-fn parse_log_proof_bundle_value(value: &CanonicalJson<'_>) -> KeyingResult<LogProofBundle> {
+fn parse_log_proof_bundle_value(
+    value: &CanonicalJson<'_>,
+    max_inclusions_per_log: usize,
+) -> KeyingResult<LogProofBundle> {
     let rec = expect_exact_object(value, &BUNDLE_KEYS, BUNDLE_LABEL)?;
     let log_id = read_string(rec, "logId", BUNDLE_LABEL)?;
     validate_c2sp_origin(&log_id)?;
@@ -423,7 +426,7 @@ fn parse_log_proof_bundle_value(value: &CanonicalJson<'_>) -> KeyingResult<LogPr
             "transparency log proof bundle.inclusions must be an array",
         );
     };
-    if raw_inclusions.len() > MAX_ENVELOPE_INCLUSIONS {
+    if raw_inclusions.len() > max_inclusions_per_log {
         return refuse(
             KeyingVerificationCode::InvalidShape,
             "transparency log proof bundle.inclusions exceeds maximum cap",
@@ -444,16 +447,26 @@ fn parse_log_proof_bundle_value(value: &CanonicalJson<'_>) -> KeyingResult<LogPr
     })
 }
 
-/// Strictly parses a unified multi-log Gate 3 [`TransparencyProofEnvelope`]
-/// from JSON.
+/// Strictly parses a unified multi-log Gate 3 [`TransparencyProofEnvelope`].
 ///
 /// # Errors
-///
-/// Refuses with `invalid_shape`, `invalid_domain`, `hash_mismatch`, or
-/// `signature_mismatch`.
+/// Refuses with `invalid_shape`, `invalid_domain`, `hash_mismatch`, or `signature_mismatch`.
 pub fn parse_transparency_proof_envelope(json: &str) -> KeyingResult<TransparencyProofEnvelope> {
     let value = parse_canonical_json_within(json, MAX_ENVELOPE_JSON_VALUES)?;
-    let rec = expect_exact_object(&value, &ENVELOPE_KEYS, ENVELOPE_LABEL)?;
+    parse_transparency_proof_envelope_value(&value)
+}
+
+pub(crate) fn parse_transparency_proof_envelope_value(
+    value: &CanonicalJson<'_>,
+) -> KeyingResult<TransparencyProofEnvelope> {
+    parse_transparency_proof_envelope_value_with_cap(value, MAX_ENVELOPE_INCLUSIONS)
+}
+
+pub(crate) fn parse_transparency_proof_envelope_value_with_cap(
+    value: &CanonicalJson<'_>,
+    max_inclusions_per_log: usize,
+) -> KeyingResult<TransparencyProofEnvelope> {
+    let rec = expect_exact_object(value, &ENVELOPE_KEYS, ENVELOPE_LABEL)?;
     let Some(CanonicalJson::Array(items)) = rec.get("logs") else {
         return refuse(
             KeyingVerificationCode::InvalidShape,
@@ -466,9 +479,9 @@ pub fn parse_transparency_proof_envelope(json: &str) -> KeyingResult<Transparenc
             "transparency proof envelope.logs exceeds maximum log count of 64",
         );
     }
-    let mut logs = Vec::with_capacity(items.len());
-    for item in items {
-        logs.push(parse_log_proof_bundle_value(item)?);
-    }
+    let logs = items
+        .iter()
+        .map(|item| parse_log_proof_bundle_value(item, max_inclusions_per_log))
+        .collect::<KeyingResult<Vec<_>>>()?;
     Ok(TransparencyProofEnvelope { logs })
 }

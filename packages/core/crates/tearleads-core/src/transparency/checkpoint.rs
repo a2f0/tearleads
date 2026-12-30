@@ -237,6 +237,10 @@ impl SignedTransparencyCheckpoint {
     ///
     /// Refuses on invalid checkpoint or signature syntax.
     pub fn to_canonical_json(&self) -> KeyingResult<String> {
+        canonical_text(self.draft_signed()?)
+    }
+
+    pub(crate) fn draft_signed(&self) -> KeyingResult<Draft<'_>> {
         let _ = self.unsigned.validate()?;
         if decode_canonical_signature(&self.signature).is_none() {
             return refuse(
@@ -244,8 +248,8 @@ impl SignedTransparencyCheckpoint {
                 "transparency checkpoint ML-DSA-87 signature is invalid",
             );
         }
-        if let Some(c2sp_sig) = self.c2sp_note_signature.as_deref()
-            && decode_canonical_base64_of_length(c2sp_sig, ED25519_SIGNATURE_BYTES).is_none()
+        if let Some(note_sig) = &self.c2sp_note_signature
+            && decode_canonical_base64_of_length(note_sig, ED25519_SIGNATURE_BYTES).is_none()
         {
             return refuse(
                 KeyingVerificationCode::SignatureMismatch,
@@ -266,7 +270,11 @@ impl SignedTransparencyCheckpoint {
             .iter()
             .map(WitnessCosignature::draft)
             .collect();
-        canonical_text(Draft::object([
+        Ok(self.draft_with_cosigs(cosig_drafts))
+    }
+
+    fn draft_with_cosigs<'a>(&'a self, cosig_drafts: Vec<Draft<'a>>) -> Draft<'a> {
+        Draft::object([
             ("version", f64::from(TRANSPARENCY_CHECKPOINT_VERSION).into()),
             ("logId", self.unsigned.log_id.as_str().into()),
             ("treeSize", safe_u64_to_f64(self.unsigned.tree_size).into()),
@@ -280,7 +288,7 @@ impl SignedTransparencyCheckpoint {
             ("signature", self.signature.as_str().into()),
             ("c2spNoteSignature", self.c2sp_note_signature.clone().into()),
             ("witnessCosignatures", Draft::Array(cosig_drafts)),
-        ]))
+        ])
     }
 }
 

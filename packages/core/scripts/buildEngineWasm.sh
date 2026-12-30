@@ -138,17 +138,21 @@ build_engine() {
 # (`ed25519-dalek` + RFC 9162 + tape-replay pin/incident durability), to
 # 2,528,000B (#4643) for schema v40 cross-surface blob/container verified
 # provenance tables, sync persistence hooks, and `ListBlobAttribution`/
-# `ListContainerAttribution` Protobuf RPCs, and to 2,578,000B (#3771) when
+# `ListContainerAttribution` Protobuf RPCs, to 2,578,000B (#3771) when
 # wiring full multi-route client transparency verification (all classified
 # routes, canonical leaf extractors, overflow inclusion / concurrent
-# consistency follow-ups, and attribution coordinates).
+# consistency follow-ups, and attribution coordinates), and to 2,635,000B
+# (#4643) for Phase 5 `document_content_head` live-sync extraction,
+# strict-witnessed `.tlproof` v1 export & offline verification (Loro replay +
+# `PeerClaim` + earliest-span attribution), and `VerifyProvenanceBundle` /
+# `ExportDocumentProvenance` Protobuf RPCs.
 if [ "$MODE" = "app" ] || [ "$MODE" = "all" ]; then
-  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2578000}"
+  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2635000}"
 fi
 # Not what people download to work with, so its limit is its own: the app
-# budget plus ~83 KB for `dev-services` (`EngineVfsService` and syncable local
+# budget plus ~87 KB for `dev-services` (`EngineVfsService` and syncable local
 # Continuity seeding), so fixes can use the headroom freed in the app engine
 # without failing here.
 if [ "$MODE" = "dev" ] || [ "$MODE" = "all" ]; then
-  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2661000}" --features dev-services
+  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2722000}" --features dev-services
 fi

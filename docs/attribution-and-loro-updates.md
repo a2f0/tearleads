@@ -255,6 +255,79 @@ local history, and produces locally verified per-upload ranges
 [raw history verification](../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs),
 [history verification](developer/client-sdk/document-history.md#verifying-history)).
 
+### Transparency content heads and offline `.tlproof` bundles
+
+When the transparency log is active, every committed `POST /documents` seed
+update and `POST /documents/{documentId}/sync` update atomically enqueues a
+`document_content_head` transparency leaf under
+`content:<organizationId>:<documentId>`, committing the update's `sequence`,
+`prevHash` (prior `writeHeaderHash`), `writeHeaderHash`, and
+`committedVersionVectorHash` (domain
+`tearleads.keying.transparency-content-version-vector` over the sorted
+cumulative committed `(peerId, counter)` frontier;
+[content-head writer](../packages/api/src/workflows/transparency/contentHeadLeaf.ts),
+[leaf framing](../packages/core/crates/tearleads-core/src/transparency/leaf.rs)).
+Create and sync responses return additive `contentHead` coordinates alongside
+`document_content_head` inclusion proofs inside the response's transparency
+proof envelope, and `tearleads-client` atomically backfills
+`(transparency_log_id, transparency_tree_size, transparency_leaf_index)` onto
+existing `document_verified_attribution` rows
+([attribution repository](../packages/core/crates/tearleads-client/src/repos/document_attribution.rs)).
+
+For portable third-party audit, authorized readers can export a
+self-contained, strict-witnessed `.tlproof` v1 provenance bundle via the app's
+Document History panel (`Export .tlproof`) or `tearleads provenance export`
+([export step machine](../packages/core/crates/tearleads-engine/src/provenance/export.rs)).
+Export fails closed unless every cited `root_identity_pop`,
+`user_device_state_head`, `principal_policy_head`, `access_manifest_head`,
+`document_content_key_bundle`, and `document_content_head` leaf is already
+included directly inside a witness-cosigned `witnessedCheckpoint` (zero
+unwitnessed-suffix risk), and self-verifies the assembled bundle before saving.
+Anyone holding the bundle and a pinned transparency trust manifest can verify
+it completely offline — with zero network, keychain, or local store access —
+via `tearleads provenance verify` or the app's `Verify .tlproof` control
+([core verifier](../packages/core/crates/tearleads-core/src/provenance/verify.rs),
+[offline replay verifier](../packages/core/crates/tearleads-engine/src/provenance/verify.rs)):
+
+- Authenticates every cited principal policy chain, container and document
+  `AccessManifest` chain (requiring every cited `referencedPrincipalHead`,
+  `previousManifestHash`, `dependencyManifestHash`, `linkSetManifestHash`,
+  `authorizingManifestHash`, and `openingContainerManifestHash` to be present
+  and verified), and every unwrapped 32-byte document DEK in `contentKeys`
+  against its witnessed `SignedDocumentContentKeyBundle.contentKeyCommitment`
+  before checking every update's keyed HMAC-SHA-256 `plaintextHash` and
+  ML-DSA-87 `WriteHeader` signature against the verified `UserDeviceState`
+  revocation window. Offline verification reports `writerAclEvaluated: false`
+  because it proves cryptographic and transparency closure without re-evaluating
+  container grant ACL membership (online `verifyHistory` checks live container
+  write authorization).
+- Replays the Loro updates in ascending `sequence` order, recomputes each step's
+  cumulative `committedVersionVectorHash`, checks every `PeerClaim` signature
+  and HKDF peer binding strictly, and checks every RFC 9162 inclusion proof and
+  optional historical checkpoint consistency proof against the witness quorum.
+- Reports each update's authenticated **witnessed upper-bound timestamp**
+  (`created <= T_witnessed`, taken from the earliest verified witnessed
+  checkpoint covering that leaf) alongside its authenticated **causal
+  dependency partial order** (`causalDependencyUpdateIds`), without overclaiming
+  a wall-clock lower bound across witness lag.
+
+### Non-repudiable provenance versus plausible deniability
+
+Tearleads deliberately chooses **non-repudiable cryptographic provenance** over
+plausible deniability. Unlike off-the-record messaging protocols that rely on
+ephemeral Diffie–Hellman shared secrets and symmetric MACs so participants can
+deny past transcripts, Tearleads signs `RootIdentityPop`, `UserDeviceState`,
+`PrincipalPolicyState`, `AccessEvent`, `SignedDocumentContentKeyBundle`,
+`WriteHeader`, and `PeerClaim` artifacts with durable ML-DSA-87 keys and logs
+their commitments in a witness-cosigned RFC 9162 transparency log. Once an
+authorized reader exports a `.tlproof` v1 bundle (which includes the decrypted
+Loro update stream and `contentKeys` bound to `contentKeyCommitment`), any
+third party holding the pinned transparency trust manifest can independently
+verify that the cited signing keys produced those artifacts and that the log
+witnesses cosigned their inclusion by `T_witnessed`. Users and organizations
+requiring plausible deniability should treat Tearleads' signed document history
+and `.tlproof` export as incompatible with deniable authoring by design.
+
 ### What attribution proves and does not prove
 
 - **Proves**: which signing key signed the upload that first delivered a range
@@ -262,24 +335,37 @@ local history, and produces locally verified per-upload ranges
   commit order, and — whenever a verified `PeerClaim` is present (`"authored"`
   or `"relayed"`) — which enrolled device signing key cryptographically bound
   that `peerId` to this `documentId` within its valid `UserDeviceState`
-  revocation window (authenticated client-side on pull, push-ack, and
-  `verifyHistory`, subject to the server-omission and transparency limits
-  below). On `"authored"` spans, the verified `WriteHeader` uploader and the
-  verified `PeerClaim` holder are the same device; on `"relayed"` spans,
-  `PeerClaim` does not sign individual relayed operations, so blame,
-  contributors, and history stops credit the verified `WriteHeader` uploader
-  while surfacing the peer-claim holder separately.
+  revocation window (authenticated client-side on pull, push-ack,
+  `verifyHistory`, and offline `.tlproof` verification, subject to the
+  server-omission and transparency limits below). On `"authored"` spans, the
+  verified `WriteHeader` uploader and the verified `PeerClaim` holder are the
+  same device; on `"relayed"` spans, `PeerClaim` does not sign individual
+  relayed operations, so blame, contributors, and history stops credit the
+  verified `WriteHeader` uploader while surfacing the peer-claim holder
+  separately.
 - **Legacy unclaimed peers (`"direct"`)**: for pre-`PeerClaim` historical
   updates or drafts created without an enrolled signing key, attribution proves
   only which authorized key uploaded the batch, not who typed every embedded
   operation.
-- **Does not detect server omission or split views alone**: a server that
-  withholds updates or serves split `UserDeviceState` heads to cold devices is
-  bounded by local checkpoints and requires transparency-log witnessing
+- **Does not detect server omission or trailing truncation**: offline
+  `.tlproof` bundles require direct inclusion in a witness-cosigned checkpoint
+  (closing log split views within the external C2SP Ed25519 witness quorum
+  bound for every included leaf), but dropping trailing updates after sequence
+  `N` still verifies cleanly — a `.tlproof` bundle proves a verified **prefix**
+  of history (complete only through the highest exported update sequence), not
+  the absence of newer or omitted trailing updates. Online sync reads outside
+  the identity gate likewise remain bounded by local checkpoints until full
+  `#3771` Gate 3 client enforcement lands
   ([security boundaries](security-guarantees/boundaries.md#availability-is-out-of-scope)).
 - **Does not verify timestamps from below**: `signedAt` and Loro change times
   are self-reported by the writing device, and `createdAt` is the server's
-  unsigned clock; `createdAt` bounds a change time from above only.
+  unsigned clock; `createdAt` and the Byzantine-fault-tolerant witnessed upper
+  bound (`T_witnessed` in `.tlproof` reports, computed as the
+  `(maxColludingFaults + 1)`-th smallest distinct verified witness timestamp
+  across the main and consistent historical checkpoints so `<= f` colluding
+  witnesses cannot backdate it) bound creation time from **above** only
+  (`created <= T_witnessed`), paired with causal partial ordering via
+  `dependencyVersionVector`.
 
 For deeper protocol details, see the
 [Loro E2EE sync protocol](sync/loro-e2ee-sync-protocol.md),

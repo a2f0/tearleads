@@ -28,8 +28,9 @@ use crate::sync::transport::origin::canonical_auth_origin;
 
 #[path = "step_http_blocking.rs"]
 mod blocking;
+pub(crate) use blocking::run_step_machine_blocking;
 pub(in crate::sync) use blocking::{
-    ReciteSnapshotTape, run_step_machine_blocking, run_step_machine_blocking_with_blobs,
+    ReciteSnapshotTape, run_step_machine_blocking_with_blobs,
     run_step_machine_blocking_with_recite_tape,
 };
 

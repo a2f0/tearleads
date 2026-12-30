@@ -12,6 +12,13 @@ import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/l
 import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
 import type { ApiServiceRuntime } from "../runtime";
 import {
+  collectKeptContentHeadLeaves,
+  type DocumentContentHeadLeaf,
+  enrichPullBatchResults,
+  loadContentHeadsByUpdateIds,
+  resolveCommittedContentHeadHashes,
+} from "./contentHeadLeaves";
+import {
   attachOverflowPolicyEvidencePrevStateHashes,
   type DocumentContentKeyEpochRef,
   dekRefKey,
@@ -30,6 +37,7 @@ import {
   TransparencyProofServiceError,
   wrapPostCommitProofError,
 } from "./proofAttachment";
+import { deferItemsExceedingEnvelopeLeafBudget } from "./pullBatchDeferral";
 
 const TRANSPARENCY_PROOF_UNAVAILABLE_MESSAGE =
   "Required transparency proof is unavailable for this item";
@@ -249,13 +257,14 @@ async function attachOverflowPreviousBundleHashes(
   runtime: ApiServiceRuntime,
   currentResults: readonly DocumentPullBatchResultItem[],
   allDekRefs: readonly DocumentContentKeyEpochRef[],
+  provenDekCount: number,
 ): Promise<DocumentPullBatchResultItem[]> {
-  if (allDekRefs.length <= MAX_ENVELOPE_REQUIRED_LEAVES) {
+  if (allDekRefs.length <= provenDekCount) {
     return [...currentResults];
   }
   const prevHashes = await loadDocumentContentKeyPreviousHashes(
     runtime.db,
-    allDekRefs.slice(MAX_ENVELOPE_REQUIRED_LEAVES),
+    allDekRefs.slice(provenDekCount),
   );
   return currentResults.map((item) => {
     if (!("sync" in item) || item.sync.contentKeyBundles.length === 0) {
@@ -281,14 +290,104 @@ async function attachOverflowPreviousBundleHashes(
   });
 }
 
+function isolateUnprovablePullBatchItems(
+  currentResults: readonly DocumentPullBatchResultItem[],
+  committedDekKeys: ReadonlySet<string>,
+  committedContentHeadHashes: ReadonlySet<string>,
+  contentHeadsByUpdateId: ReadonlyMap<string, DocumentContentHeadLeaf>,
+): {
+  readonly isolatedAny: boolean;
+  readonly nextResults: DocumentPullBatchResultItem[];
+} {
+  let isolatedAny = false;
+  const nextResults: DocumentPullBatchResultItem[] = currentResults.map(
+    (item) => {
+      if (!("sync" in item)) return item;
+      const allDeksProvable = item.sync.contentKeyBundles.every((bundle) =>
+        committedDekKeys.has(
+          dekRefKey({
+            contentKeyEpoch: bundle.contentKeyEpoch,
+            documentId: item.documentId,
+          }),
+        ),
+      );
+      const allHeadsProvable = item.sync.updates.every((update) => {
+        const leaf = contentHeadsByUpdateId.get(update.id);
+        return (
+          leaf === undefined ||
+          committedContentHeadHashes.has(leaf.writeHeaderHash)
+        );
+      });
+      if (allDeksProvable && allHeadsProvable) return item;
+      isolatedAny = true;
+      return {
+        documentId: item.documentId,
+        failure: {
+          body: {
+            code: DOCUMENT_SYNC_ERROR_CODES.conflict,
+            error: TRANSPARENCY_PROOF_UNAVAILABLE_MESSAGE,
+          },
+          status: 409 as const,
+        },
+      };
+    },
+  );
+  return { isolatedAny, nextResults };
+}
+
+async function resolvePullBatchEnvelopeAttempt(
+  runtime: ApiServiceRuntime,
+  params: {
+    readonly allDekRefs: readonly DocumentContentKeyEpochRef[];
+    readonly contentHeadsByUpdateId: ReadonlyMap<
+      string,
+      DocumentContentHeadLeaf
+    >;
+    readonly currentResults: readonly DocumentPullBatchResultItem[];
+    readonly keptContentHeadLeaves: readonly DocumentContentHeadLeaf[];
+    readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
+  },
+): Promise<QueryDocumentPullsResponse> {
+  const budgetedContentHeadLeaves = params.keptContentHeadLeaves.slice(
+    0,
+    MAX_ENVELOPE_REQUIRED_LEAVES,
+  );
+  const budgetedDekRefs = params.allDekRefs.slice(
+    0,
+    Math.max(
+      0,
+      MAX_ENVELOPE_REQUIRED_LEAVES - budgetedContentHeadLeaves.length,
+    ),
+  );
+  const dekLeaves = await loadDocumentContentKeyBundleLeaves(
+    runtime.db,
+    budgetedDekRefs,
+  );
+  const transparencyProof = await resolveServiceTransparencyProof(
+    runtime,
+    [...dekLeaves, ...budgetedContentHeadLeaves],
+    { knownCheckpoints: params.knownCheckpoints },
+  );
+  const withPrevHashes = await attachOverflowPreviousBundleHashes(
+    runtime,
+    params.currentResults,
+    params.allDekRefs,
+    budgetedDekRefs.length,
+  );
+  const enrichedResults = enrichPullBatchResults(
+    withPrevHashes,
+    params.contentHeadsByUpdateId,
+  );
+  return transparencyProof === undefined
+    ? { results: enrichedResults }
+    : { results: enrichedResults, transparencyProof };
+}
+
 /**
  * Attaches a priority-budgeted transparency proof to `POST /documents/pulls/query`
- * with per-item `409` quarantine/race isolation: healthy batches resolve in one
- * envelope call; if a document's historical DEK leaf is missing or quarantined,
- * pending leaves are drained (still returning `503` for unwitnessed or
- * pending/unsigned infrastructure states) and only affected documents are
- * mapped to per-item `409 document_sync_conflict` failures while sibling
- * documents still resolve with verified proofs.
+ * with per-item `409` quarantine/race isolation and `{ deferred: true }`
+ * backpressure whenever additional documents would exceed the 1,024-leaf
+ * envelope cap.
  */
 export async function resolveDocumentPullBatchWithIsolation(
   runtime: ApiServiceRuntime,
@@ -298,35 +397,37 @@ export async function resolveDocumentPullBatchWithIsolation(
   },
 ): Promise<QueryDocumentPullsResponse> {
   const activeLogId = resolveRuntimeActiveTransparencyLogId(runtime);
-  if (activeLogId === null) {
-    return input.response;
-  }
-  let currentResults = input.response.results;
+  if (activeLogId === null) return input.response;
+  const initialUpdateIds = input.response.results.flatMap((item) =>
+    "sync" in item ? item.sync.updates.map((update) => update.id) : [],
+  );
+  const loadedContentHeads = await loadContentHeadsByUpdateIds(
+    runtime.db,
+    activeLogId,
+    initialUpdateIds,
+  );
+  let currentResults = deferItemsExceedingEnvelopeLeafBudget(
+    input.response.results,
+    loadedContentHeads.byUpdateId,
+  );
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const allDekRefs = collectPrioritizedPullBatchDekRefs(currentResults);
-    if (allDekRefs.length === 0) {
+    const keptContentHeadLeaves = collectKeptContentHeadLeaves(
+      currentResults,
+      loadedContentHeads.byUpdateId,
+    );
+    if (allDekRefs.length === 0 && keptContentHeadLeaves.length === 0) {
       return { results: currentResults };
     }
-    const budgetedDekRefs = allDekRefs.slice(0, MAX_ENVELOPE_REQUIRED_LEAVES);
     try {
-      const dekLeaves = await loadDocumentContentKeyBundleLeaves(
-        runtime.db,
-        budgetedDekRefs,
-      );
-      const transparencyProof = await resolveServiceTransparencyProof(
-        runtime,
-        dekLeaves,
-        { knownCheckpoints: input.knownCheckpoints },
-      );
-      const finalResults = await attachOverflowPreviousBundleHashes(
-        runtime,
-        currentResults,
+      return await resolvePullBatchEnvelopeAttempt(runtime, {
         allDekRefs,
-      );
-      return transparencyProof === undefined
-        ? { results: finalResults }
-        : { results: finalResults, transparencyProof };
+        contentHeadsByUpdateId: loadedContentHeads.byUpdateId,
+        currentResults,
+        keptContentHeadLeaves,
+        knownCheckpoints: input.knownCheckpoints,
+      });
     } catch (error) {
       if (
         attempt > 0 ||
@@ -337,40 +438,19 @@ export async function resolveDocumentPullBatchWithIsolation(
       }
     }
 
-    const committedDekKeys = await resolveCommittedPullDekKeys(
-      runtime,
-      activeLogId,
-      allDekRefs,
-    );
-    let isolatedAny = false;
-    const nextResults: DocumentPullBatchResultItem[] = currentResults.map(
-      (item) => {
-        if (!("sync" in item) || item.sync.contentKeyBundles.length === 0) {
-          return item;
-        }
-        const allProvable = item.sync.contentKeyBundles.every((bundle) =>
-          committedDekKeys.has(
-            dekRefKey({
-              contentKeyEpoch: bundle.contentKeyEpoch,
-              documentId: item.documentId,
-            }),
-          ),
-        );
-        if (allProvable) {
-          return item;
-        }
-        isolatedAny = true;
-        return {
-          documentId: item.documentId,
-          failure: {
-            body: {
-              code: DOCUMENT_SYNC_ERROR_CODES.conflict,
-              error: TRANSPARENCY_PROOF_UNAVAILABLE_MESSAGE,
-            },
-            status: 409 as const,
-          },
-        };
-      },
+    const [committedDekKeys, committedContentHeadHashes] = await Promise.all([
+      resolveCommittedPullDekKeys(runtime, activeLogId, allDekRefs),
+      resolveCommittedContentHeadHashes(
+        runtime,
+        activeLogId,
+        keptContentHeadLeaves,
+      ),
+    ]);
+    const { isolatedAny, nextResults } = isolateUnprovablePullBatchItems(
+      currentResults,
+      committedDekKeys,
+      committedContentHeadHashes,
+      loadedContentHeads.byUpdateId,
     );
     if (!isolatedAny) {
       throw new TransparencyProofServiceError(

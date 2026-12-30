@@ -77,6 +77,7 @@ export const ENGINE_WORKFLOW_POLICIES: {
     startTrial: "exclusive",
   },
   remoteContainerMutation: {
+    exportDocumentProvenance: "concurrent",
     readDocumentAccess: "concurrent",
     readFolderAccess: "concurrent",
     recoverDetachedAttachments: "exclusive",

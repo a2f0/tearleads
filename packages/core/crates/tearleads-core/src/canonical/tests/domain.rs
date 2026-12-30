@@ -22,7 +22,7 @@ fn every_domain_frames_and_hashes_as_typescript_did() {
         .map(|domain| domain.as_str())
         .collect();
     assert_eq!(declared, listed);
-    assert_eq!(declared.len(), 42);
+    assert_eq!(declared.len(), 43);
 
     for row in &rows {
         let [name, payload, frame, digest] = row.as_slice() else {

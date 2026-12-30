@@ -126,8 +126,6 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
     let mut count = 0_u32;
     let mut committed_vvs: Vec<&str> = Vec::new();
     let mut verified_incoming = Vec::with_capacity(response.accepted_outgoing_update_ids.len());
-    let epoch_coords = transparency_coords
-        .map(|c| c.get_for_doc_epoch(&req.frontier.document_id, req.frontier.content_key_epoch));
     let accepted_meta: Vec<&SentUpdateMeta> = response
         .accepted_outgoing_update_ids
         .iter()
@@ -151,6 +149,13 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
                 .map(String::as_str)
                 .or_else(|| echoed_created_at.get(acc_id.as_str()).copied())
                 .unwrap_or("");
+            let update_coords = transparency_coords.map(|c| {
+                c.get_for_update_or_doc_epoch(
+                    &meta.update_id,
+                    &req.frontier.document_id,
+                    req.frontier.content_key_epoch,
+                )
+            });
             verified_incoming.push(build_verified_incoming_update(&VerifiedSpanUpdateInput {
                 update_id: &meta.update_id,
                 partial_start_vv: &meta.partial_start_vv,
@@ -160,7 +165,7 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
                 writer_key_fingerprint: &meta.writer_key_fingerprint,
                 signed_at: &meta.signed_at,
                 server_created_at,
-                transparency: epoch_coords.as_ref(),
+                transparency: update_coords.as_ref(),
                 peer_claims: verified_claims.as_ref(),
             })?);
         }

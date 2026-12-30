@@ -19,6 +19,8 @@ import { loadOwnedActiveBlobStage } from "../../workflows/blobs/stageAccess";
 import { publishAppliedContainerRekeyEvents } from "../containers/rekeyEvents";
 import type { ApiServiceRuntime } from "../runtime";
 import { resolveAttachmentMutationTransparencyProof } from "../transparency/attachmentProofAttachment";
+import * as contentHeadLeaves from "../transparency/contentHeadLeaves";
+import { wrapPostCommitProofError } from "../transparency/proofAttachment";
 import {
   createDeferredEnvelopeReader,
   summarizeBlobEnvelopeStage,
@@ -198,6 +200,12 @@ async function finalizeAttachmentMutation<TResponse extends object>(
     readonly createdDocumentDekRef?: Parameters<
       typeof resolveAttachmentMutationTransparencyProof
     >[1]["createdDocumentDekRef"];
+    readonly enrichAfterPublish?: () => Promise<{
+      readonly extraLeaves: Parameters<
+        typeof resolveAttachmentMutationTransparencyProof
+      >[1]["extraLeaves"];
+      readonly response: TResponse;
+    }>;
     readonly event: PublishedRealtimeEvent;
     readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
     readonly origin: AttachmentMutationOrigin;
@@ -216,6 +224,21 @@ async function finalizeAttachmentMutation<TResponse extends object>(
     event: input.event,
     publish: runtime.eventPublisher.publish,
   });
+  let enrichedResponse = input.response;
+  let extraLeaves:
+    | Parameters<
+        typeof resolveAttachmentMutationTransparencyProof
+      >[1]["extraLeaves"]
+    | undefined;
+  if (input.enrichAfterPublish) {
+    try {
+      const enriched = await input.enrichAfterPublish();
+      enrichedResponse = enriched.response;
+      extraLeaves = enriched.extraLeaves;
+    } catch (error) {
+      throw wrapPostCommitProofError(error);
+    }
+  }
   const transparencyProof = await resolveAttachmentMutationTransparencyProof(
     runtime,
     {
@@ -226,12 +249,13 @@ async function finalizeAttachmentMutation<TResponse extends object>(
       ...(input.createdDocumentDekRef === undefined
         ? {}
         : { createdDocumentDekRef: input.createdDocumentDekRef }),
+      ...(extraLeaves && extraLeaves.length > 0 ? { extraLeaves } : {}),
     },
     { knownCheckpoints: input.knownCheckpoints },
   );
   return transparencyProof === undefined
-    ? input.response
-    : { ...input.response, transparencyProof };
+    ? enrichedResponse
+    : { ...enrichedResponse, transparencyProof };
 }
 
 export async function bindBlobAttachment(
@@ -257,6 +281,7 @@ export async function bindBlobAttachment(
   const documentContentKeyEpoch =
     result.createdDocumentContentKeyEpoch ??
     workflowInput.request.documentSync?.contentKeyBundle?.contentKeyEpoch;
+  const docSyncSeed = result.response.documentSync;
   return finalizeAttachmentMutation(runtime, {
     attachmentLeaf: result.attachmentTransparencyLeaf,
     containerRekeys: result.containerRekeys,
@@ -266,6 +291,22 @@ export async function bindBlobAttachment(
           createdDocumentDekRef: {
             contentKeyEpoch: documentContentKeyEpoch,
             documentId: result.response.documentId,
+          },
+        }),
+    ...(docSyncSeed === undefined
+      ? {}
+      : {
+          enrichAfterPublish: async () => {
+            const enriched =
+              await contentHeadLeaves.enrichDocumentSeedWithContentHeads(
+                runtime,
+                docSyncSeed,
+                { postCommit: true },
+              );
+            return {
+              extraLeaves: enriched.leaves,
+              response: { ...result.response, documentSync: enriched.seed },
+            };
           },
         }),
     event: createAttachmentBindDocumentEvent({

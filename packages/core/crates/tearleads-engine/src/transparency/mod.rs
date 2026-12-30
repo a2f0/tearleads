@@ -9,6 +9,7 @@
 mod enforce;
 mod extract;
 mod extract_containers;
+mod extract_content_heads;
 mod extract_documents;
 mod extract_principals;
 mod extract_provisioning;

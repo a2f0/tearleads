@@ -5,8 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { CheckDocumentFilesResponse, CopyDocumentResponse, DeleteDocumentResponse, InspectDocumentBlameResponse, ListDocumentAttributionResponse, ListDocumentContainerLinksResponse, ListDocumentHistoryResponse, ListDocumentsResponse, PurgeDocumentResponse, ReadDocumentResponse, RelinkDocumentResponse, RestoreDocumentContentResponse, RunIndexBackfillBatchResponse, SaveDocumentResponse } from "./documents_pb";
 import { CheckDocumentFilesRequestSchema, CheckDocumentFilesResponseSchema, CopyDocumentRequestSchema, CopyDocumentResponseSchema, DeleteDocumentRequestSchema, DeleteDocumentResponseSchema, InspectDocumentBlameRequestSchema, InspectDocumentBlameResponseSchema, ListDocumentAttributionRequestSchema, ListDocumentAttributionResponseSchema, ListDocumentContainerLinksRequestSchema, ListDocumentContainerLinksResponseSchema, ListDocumentHistoryRequestSchema, ListDocumentHistoryResponseSchema, ListDocumentsRequestSchema, ListDocumentsResponseSchema, PurgeDocumentRequestSchema, PurgeDocumentResponseSchema, ReadDocumentRequestSchema, ReadDocumentResponseSchema, RelinkDocumentRequestSchema, RelinkDocumentResponseSchema, RestoreDocumentContentRequestSchema, RestoreDocumentContentResponseSchema, RunIndexBackfillBatchRequestSchema, RunIndexBackfillBatchResponseSchema, SaveDocumentRequestSchema, SaveDocumentResponseSchema } from "./documents_pb";
-import type { InspectDeletedRegionsResponse, InspectDeletedRowsResponse, InspectFieldHistoryResponse, InspectRowHistoryResponse } from "./documents_blame_pb";
-import { InspectDeletedRegionsRequestSchema, InspectDeletedRegionsResponseSchema, InspectDeletedRowsRequestSchema, InspectDeletedRowsResponseSchema, InspectFieldHistoryRequestSchema, InspectFieldHistoryResponseSchema, InspectRowHistoryRequestSchema, InspectRowHistoryResponseSchema } from "./documents_blame_pb";
+import type { InspectDeletedRegionsResponse, InspectDeletedRowsResponse, InspectFieldHistoryResponse, InspectRowHistoryResponse, VerifyProvenanceBundleResponse } from "./documents_blame_pb";
+import { InspectDeletedRegionsRequestSchema, InspectDeletedRegionsResponseSchema, InspectDeletedRowsRequestSchema, InspectDeletedRowsResponseSchema, InspectFieldHistoryRequestSchema, InspectFieldHistoryResponseSchema, InspectRowHistoryRequestSchema, InspectRowHistoryResponseSchema, VerifyProvenanceBundleRequestSchema, VerifyProvenanceBundleResponseSchema } from "./documents_blame_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -34,6 +34,7 @@ export interface EngineDocumentServiceClient {
   readonly inspectDeletedRegions: (request?: MessageInitShape<typeof InspectDeletedRegionsRequestSchema>) => InspectDeletedRegionsResponse;
   readonly inspectDeletedRows: (request?: MessageInitShape<typeof InspectDeletedRowsRequestSchema>) => InspectDeletedRowsResponse;
   readonly checkDocumentFiles: (request?: MessageInitShape<typeof CheckDocumentFilesRequestSchema>) => CheckDocumentFilesResponse;
+  readonly verifyProvenanceBundle: (request?: MessageInitShape<typeof VerifyProvenanceBundleRequestSchema>) => VerifyProvenanceBundleResponse;
 }
 
 export function createEngineDocumentServiceClient(transport: CoreWasmTransport): EngineDocumentServiceClient {
@@ -174,6 +175,11 @@ export function createEngineDocumentServiceClient(transport: CoreWasmTransport):
       }
       return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/CheckDocumentFiles", CheckDocumentFilesRequestSchema, CheckDocumentFilesResponseSchema, request);
     },
+    verifyProvenanceBundle(request) {
+      assertWellFormedString("bundle json", request?.bundleJson);
+      assertWellFormedString("trust manifest json", request?.trustManifestJson);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/VerifyProvenanceBundle", VerifyProvenanceBundleRequestSchema, VerifyProvenanceBundleResponseSchema, request);
+    },
   };
 }
 
@@ -201,6 +207,7 @@ export interface AsyncEngineDocumentServiceClient {
   readonly inspectDeletedRegions: (request?: MessageInitShape<typeof InspectDeletedRegionsRequestSchema>) => Promise<InspectDeletedRegionsResponse>;
   readonly inspectDeletedRows: (request?: MessageInitShape<typeof InspectDeletedRowsRequestSchema>) => Promise<InspectDeletedRowsResponse>;
   readonly checkDocumentFiles: (request?: MessageInitShape<typeof CheckDocumentFilesRequestSchema>) => Promise<CheckDocumentFilesResponse>;
+  readonly verifyProvenanceBundle: (request?: MessageInitShape<typeof VerifyProvenanceBundleRequestSchema>) => Promise<VerifyProvenanceBundleResponse>;
 }
 
 export function createAsyncEngineDocumentServiceClient(transport: CoreAsyncTransport): AsyncEngineDocumentServiceClient {
@@ -340,6 +347,11 @@ export function createAsyncEngineDocumentServiceClient(transport: CoreAsyncTrans
         assertWellFormedString("files.content sha256", item?.contentSha256);
       }
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/CheckDocumentFiles", CheckDocumentFilesRequestSchema, CheckDocumentFilesResponseSchema, request);
+    },
+    async verifyProvenanceBundle(request) {
+      assertWellFormedString("bundle json", request?.bundleJson);
+      assertWellFormedString("trust manifest json", request?.trustManifestJson);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/VerifyProvenanceBundle", VerifyProvenanceBundleRequestSchema, VerifyProvenanceBundleResponseSchema, request);
     },
   };
 }

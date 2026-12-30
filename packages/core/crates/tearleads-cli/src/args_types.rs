@@ -60,6 +60,33 @@ pub(crate) enum HistoryCommand {
     },
 }
 
+/// Sub-action for `tearleads provenance <action>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProvenanceCommand {
+    /// Export and self-verify a strict-witnessed `.tlproof` v1 provenance bundle.
+    Export {
+        /// VFS path, local document ID, or server document ID.
+        target: String,
+        /// Destination `.tlproof` file path (`-o` / `--output`).
+        output: PathBuf,
+        /// Optional pinned transparency trust manifest JSON file (`--trust-manifest`).
+        trust_manifest: Option<PathBuf>,
+        /// Overwrite an existing output file (`--force`).
+        force: bool,
+        /// Emit structured JSON summary instead of human-readable text.
+        json: bool,
+    },
+    /// Cryptographically verify a `.tlproof` v1 provenance bundle offline.
+    Verify {
+        /// Path to the `.tlproof` v1 bundle file.
+        bundle: PathBuf,
+        /// Optional pinned transparency trust manifest JSON file (`--trust-manifest`).
+        trust_manifest: Option<PathBuf>,
+        /// Emit structured JSON report instead of human-readable text.
+        json: bool,
+    },
+}
+
 /// Sub-action for `tearleads fs <action>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FsCommand {
@@ -178,6 +205,8 @@ pub(crate) enum Command {
     },
     /// Inspect or cryptographically verify document update history.
     History(HistoryCommand),
+    /// Export or offline-verify `.tlproof` v1 cryptographic provenance bundles.
+    Provenance(ProvenanceCommand),
     /// Restore a matrix-secrets directory into a new folder under the personal root.
     RestoreMatrixSecrets {
         /// Local matrix-secrets directory path to read.

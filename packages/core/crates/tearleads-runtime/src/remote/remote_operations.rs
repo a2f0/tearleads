@@ -160,6 +160,7 @@ remote_operations! {
         Share = "share" => EXCLUSIVE,
         Revoke = "revoke" => EXCLUSIVE,
         VerifyDocumentHistory = "verifyDocumentHistory" => READ_AND_STORE,
+        ExportDocumentProvenance = "exportDocumentProvenance" => READ_AND_STORE,
         // Verified folder, document, and recovery operations.
         ReadFolderAccess = "readFolderAccess" => READ_AND_STORE,
         ReadDocumentAccess = "readDocumentAccess" => READ_AND_STORE,

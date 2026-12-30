@@ -283,3 +283,56 @@
 .explorer-document-history-actions:empty {
   display: none;
 }
+
+.explorer-document-history-provenance {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.explorer-document-history-provenance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.explorer-document-history-provenance-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.explorer-document-history-provenance-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--border);
+  border-radius: var(--app-radius-control);
+}
+
+.explorer-document-history-provenance-report {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.explorer-document-history-provenance-report > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-sm);
+}
+
+.explorer-document-history-provenance-report dt {
+  opacity: var(--opacity-muted);
+}
+
+.explorer-document-history-provenance-report dd {
+  margin: 0;
+  word-break: break-word;
+}

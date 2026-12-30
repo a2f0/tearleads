@@ -40,6 +40,7 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "inspectRowHistory",
   "inspectDeletedRegions",
   "inspectDeletedRows",
+  "verifyProvenanceBundle",
   "measureOrgDeviceDataUsage",
   "getPolicyJournalStatus",
   "checkDocumentFiles",

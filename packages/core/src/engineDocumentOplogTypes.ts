@@ -99,3 +99,14 @@ export interface EngineInspectDeletedRowsResult {
   readonly localId: string;
   readonly rows: ReadonlyArray<EngineDeletedRowTombstone>;
 }
+
+export interface EngineVerifyProvenanceBundleInput {
+  readonly bundleJson: string;
+  readonly trustManifestJson?: string;
+  readonly nowUnixSeconds?: number;
+  readonly allowExpiredFreshness?: boolean;
+}
+
+export interface EngineVerifyProvenanceBundleResult {
+  readonly reportJson: string;
+}

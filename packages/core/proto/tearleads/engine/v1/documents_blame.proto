@@ -107,3 +107,19 @@ message InspectDeletedRowsResponse {
   string local_id = 1;
   repeated DeletedRowTombstoneProto rows = 2;
 }
+
+// Offline cryptographic & strict-witnessed verification of a `.tlproof` v1
+// provenance bundle (zero network, keychain, or SQLite state required).
+message VerifyProvenanceBundleRequest {
+  string bundle_json = 1 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional string trust_manifest_json = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint64 now_unix_seconds = 3;
+  bool allow_expired_freshness = 4;
+}
+
+message VerifyProvenanceBundleResponse {
+  string report_json = 1 [(tearleads.core.v1.zeroize) = true];
+}

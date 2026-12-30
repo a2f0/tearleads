@@ -36,6 +36,8 @@ enum RemoteContainerMutationOperation {
   REMOTE_CONTAINER_MUTATION_OPERATION_READ_FOLDER_ACCESS = 8;
   // Verified document manifest, authorizing paths, keys, and active attachment bindings.
   REMOTE_CONTAINER_MUTATION_OPERATION_READ_DOCUMENT_ACCESS = 9;
+  // Exports and self-verifies a strict-witnessed `.tlproof` v1 provenance bundle.
+  REMOTE_CONTAINER_MUTATION_OPERATION_EXPORT_DOCUMENT_PROVENANCE = 10;
 }
 
 message RemoteDetachedAttachmentTarget {
@@ -73,6 +75,8 @@ message RemoteContainerMutationRequest {
   optional string document_id = 28 [(tearleads.core.v1.require_well_formed) = true];
   optional string app_kind = 29 [(tearleads.core.v1.require_well_formed) = true];
   repeated RemoteDetachedAttachmentTarget attachments = 30;
+  // Optional pinned TransparencyTrustManifest JSON override for `exportDocumentProvenance`.
+  optional string trust_manifest_json = 32 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteContainerMutationResponse {

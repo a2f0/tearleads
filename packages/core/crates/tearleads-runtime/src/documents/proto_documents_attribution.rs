@@ -16,9 +16,13 @@ use tearleads_client::repos::own_device_labels::list_own_device_labels;
 use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::document::canonical_peer_owner_device_id;
+use tearleads_core::transparency::serialize_transparency_trust_manifest;
 use tearleads_engine::editing::{
     DOCUMENTS_APP_KIND, DocumentAttributionInterval, summarize_document_contributors,
     writer_by_peer_id,
+};
+use tearleads_engine::provenance::{
+    verify_provenance_bundle_offline, verify_provenance_report_to_json,
 };
 use tearleads_engine::sync::document_attribution::{
     read_attribution_baseline_spans, read_document_attribution_ledger,
@@ -27,7 +31,8 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::peer_claim::format_own_device_label;
 use tearleads_proto::engine::v1::{
     DocumentBlameContributor, DocumentVerifiedAttributionSpan, ListDocumentAttributionRequest,
-    ListDocumentAttributionResponse, PeerWriterAttribution,
+    ListDocumentAttributionResponse, PeerWriterAttribution, VerifyProvenanceBundleRequest,
+    VerifyProvenanceBundleResponse,
 };
 
 use crate::blobs::proto_provenance::{
@@ -353,4 +358,47 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
         link_events,
         attachment_events,
     })
+}
+
+/// Offline `.tlproof` v1 cryptographic & strict-witnessed verification RPC.
+///
+/// When `request.trust_manifest_json` is omitted, falls back to the runtime's
+/// pinned transparency trust manifest (if configured) before allowing
+/// unpinned embedded-manifest verification (`status: "verified_unpinned"`).
+pub(crate) fn handle_verify_provenance_bundle<H: EngineHostCallbacks>(
+    ctx: &EngineDispatchCtx<'_, H>,
+    request: &VerifyProvenanceBundleRequest,
+) -> Result<VerifyProvenanceBundleResponse, EngineProtoError> {
+    let bundle_json = require_non_empty(&request.bundle_json, "bundleJson")?;
+    let explicit_manifest_json =
+        validate_opt_non_empty(request.trust_manifest_json.as_deref(), "trustManifestJson")?;
+    let pinned_manifest_json = if explicit_manifest_json.is_some() {
+        None
+    } else if let Some(pinned) = ctx
+        .state
+        .sync
+        .as_ref()
+        .and_then(|rt| rt.transparency_manifest())
+    {
+        Some(
+            serialize_transparency_trust_manifest(pinned).map_err(|err| {
+                EngineProtoError::from_cmd_err(crate::cmd_errors::sync_err(
+                    tearleads_engine::sync::SyncError::Keying(err),
+                ))
+            })?,
+        )
+    } else {
+        None
+    };
+    let effective_manifest_json = explicit_manifest_json.or(pinned_manifest_json.as_deref());
+    let report = verify_provenance_bundle_offline(
+        bundle_json,
+        effective_manifest_json,
+        request.now_unix_seconds,
+        request.allow_expired_freshness,
+    )
+    .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::sync_err(err)))?;
+    let report_json = serde_json::to_string(&verify_provenance_report_to_json(&report))
+        .map_err(|err| EngineProtoError::from_cmd_err(("encode_error", err.to_string())))?;
+    Ok(VerifyProvenanceBundleResponse { report_json })
 }

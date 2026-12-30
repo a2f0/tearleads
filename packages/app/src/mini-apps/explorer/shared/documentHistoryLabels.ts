@@ -71,6 +71,46 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
   documentHistoryUploadedBy: "Uploaded by",
   documentHistoryUnavailable:
     "This document has no history on this device yet.",
+  documentHistoryProvenanceClearAction: "Dismiss",
+  documentHistoryProvenanceContributorsLabel: "Verified contributors",
+  documentHistoryProvenanceDocumentLabel: "Verified document",
+  documentHistoryProvenanceDocumentMismatchDescription: (
+    bundleDocId: string,
+    openDocId: string,
+  ) =>
+    `This verified .tlproof bundle proves document ${bundleDocId}, not the currently open document (${openDocId}).`,
+  documentHistoryProvenanceDocumentMismatchTitle:
+    "Bundle belongs to a different document",
+  documentHistoryProvenanceEmbeddedNotice:
+    "Unpinned trust: verified only against the bundle's embedded trust manifest, not an externally pinned trust anchor.",
+  documentHistoryProvenanceExportAction: "Export .tlproof",
+  documentHistoryProvenanceExported: (fileName: string) =>
+    `Exported and self-verified ${fileName}.`,
+  documentHistoryProvenanceExporting: "Exporting witnessed .tlproof...",
+  documentHistoryProvenanceExportSensitivityNotice:
+    "Exported .tlproof files contain plaintext document history and epoch content encryption keys; store and share carefully.",
+  documentHistoryProvenanceLogsLabel: "Witnessed transparency logs",
+  documentHistoryProvenancePinnedNotice:
+    "Verified against pinned trust manifest.",
+  documentHistoryProvenancePrefixNote: (maxSeq: number) =>
+    `Complete only through sequence ${maxSeq}; omitted trailing updates are not ruled out.`,
+  documentHistoryProvenanceScopeLabel: "Offline scope",
+  documentHistoryProvenanceSummary: (
+    updates: number,
+    leaves: number,
+    peers: number,
+  ) =>
+    `${updates} update(s), ${leaves} witnessed leaf(s), ${peers} replayed peer(s).`,
+  documentHistoryProvenanceUpdatesLabel: "Witnessed upper bounds",
+  documentHistoryProvenanceVerified: (fileName: string) =>
+    `Verified ${fileName} offline.`,
+  documentHistoryProvenanceVerifiedUnpinned: (fileName: string) =>
+    `Verified ${fileName} offline (unpinned trust manifest).`,
+  documentHistoryProvenanceVerifyAction: "Verify .tlproof",
+  documentHistoryProvenanceVerifying: (fileName: string) =>
+    `Verifying ${fileName} offline...`,
+  documentHistoryProvenanceWriterAclNotice:
+    "Write-ACL policy is not evaluated offline (signatures, revocations, and witnessed log inclusion only).",
   documentHistoryVerifyAction: "Verify history",
   documentHistoryVerifyAgainAction: "Check again",
   /** Null before the first page of uploads is read. */

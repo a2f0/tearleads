@@ -11,7 +11,7 @@ Part of the [security guarantees](../security-guarantees.md).
 | **First-contact identity trust** | Exact durable full-bundle pins (`self`/`link`), signed `identityBundleFingerprint` in `projectionRoot`, anchored `Members` vouching chains | Observed first-sight pins for signers; careless or malicious vouching admins; a restored backup, which adds identities only as `observed` pins, but whose [waiting work](../backup-and-restore.md#restore-a-backup) the device signs and sends (a password keeps out changes by anybody who does not know it, but shows only that the writer of the file knew it) |
 | **Projection rows** | Derived targets recomputed from signed manifests and verified principal policies | Clients that trust projection rows directly remain outside the guarantee |
 | **Principal shrink atomicity** | Client authors complete container batch; API compares signed `grantRoot` union and rejects incomplete batches atomically | Removed members retain already-learned historical keys |
-| **Transparency proofs** | RFC 6962 inclusion/consistency proofs, canonical `v1` leaves, lineage checks, C2SP checkpoints, witness quorum/freshness, and trust-manifest routing in `tearleads-core`, required end-to-end `root_identity_pop` registration/verification, Gate 2 API log publication/sequencing/witnessing, Gate 3 Rust client `transparency_log_pins`, `.tbu` anchor merge, fail-closed engine enforcement across sync/auth/admin routes (verified in witnessed live-API parity and `tearleads-sim` threat matrix), plus host trust-manifest wiring across `@tearleads/client-sdk`, [`packages/app`](../../packages/app/), web, Electrobun, and Capacitor foreground/headless-mobile sync | Active only when a deployment supplies its tier trust manifest (`BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON` / `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON`; staging/production manifest publication and external witness rollout remain pending); classical Ed25519 external witness boundary, `24h + 5m` skew unwitnessed bound, cold-start witness expiry, and withholding remain per the transparency ADR |
+| **Transparency proofs** | RFC 6962 inclusion/consistency proofs, canonical `v1` leaves (including `document_content_head`), lineage checks, C2SP checkpoints, witness quorum/freshness, and trust-manifest routing in `tearleads-core`, required end-to-end `root_identity_pop` registration/verification, Gate 2 API log publication/sequencing/witnessing, Gate 3 Rust client `transparency_log_pins`, `.tbu` anchor merge, fail-closed engine enforcement across sync/auth/admin routes (verified in witnessed live-API parity and `tearleads-sim` threat matrix), host trust-manifest wiring across `@tearleads/client-sdk`, [`packages/app`](../../packages/app/), web, Electrobun, and Capacitor foreground/headless-mobile sync, and strict-witnessed offline `.tlproof` v1 export/verification (`#4643`) | Active only when a deployment supplies its tier trust manifest (`BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON` / `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON`; staging/production manifest publication and external witness rollout remain pending); classical Ed25519 external witness boundary, `24h + 5m` skew unwitnessed bound, cold-start witness expiry, and withholding remain per the transparency ADR |
 | **Availability** | Fail-closed refusal, peer-ownership checks, 3-lifetime Loro failure ledger, DEK/KEK wrap backstops | Server withholding/omission, browser shared-process tab crashes, malicious authorized writers signing undecryptable artifacts |
 
 ### No Universal Compromised-Server Detection
@@ -220,20 +220,21 @@ can tell. Otherwise it stays, and the user sees which folder was left out.
 ### Transparency Requires A Pinned View Or Witnessing
 
 The shared verifier provides RFC 6962 inclusion-proof, consistency-proof,
-canonical `v1` leaf, lineage-validation, `root_identity_pop`, C2SP signed
-checkpoint, witness cosignature quorum/freshness, bounded unwitnessed queue,
-and versioned trust-manifest primitives in `tearleads-core`. The API implements
-Gate 2 log storage, read/proof/monitor routes, sequencing, checkpoint signing,
-external C2SP witnessing, `root_identity_pop` registration/readback, and
-business-route pending-leaf writers, and Gate 3 adds client
-`transparency_log_pins`, `.tbu` anchor merge, and fail-closed verification
-across sync, auth, and admin routes, plus host trust-manifest wiring across
-`@tearleads/client-sdk`, web, Electrobun, and Capacitor foreground/headless
-sync (staging/production tier manifest publication and external witness rollout
-remain pending). Even with an active trust manifest, Merkle proofs prove
-inclusion in a logged view and consistency with a prior pin; they do not
-prevent withholding or first-contact split views without a prior checkpoint,
-witness quorum, or gossip peer. See the
+canonical `v1` leaf (including `document_content_head`), lineage-validation,
+`root_identity_pop`, C2SP signed checkpoint, witness cosignature
+quorum/freshness, bounded unwitnessed queue, versioned trust-manifest, and
+strict-witnessed offline `.tlproof` v1 export/verification primitives in
+`tearleads-core` and `tearleads-engine`. The API implements Gate 2 log storage,
+read/proof/monitor routes, sequencing, checkpoint signing, external C2SP
+witnessing, `root_identity_pop` registration/readback, and business-route
+pending-leaf writers, and Gate 3 adds client `transparency_log_pins`, `.tbu`
+anchor merge, and fail-closed verification across sync, auth, and admin routes,
+plus host trust-manifest wiring across `@tearleads/client-sdk`, web,
+Electrobun, and Capacitor foreground/headless sync (staging/production tier
+manifest publication and external witness rollout remain pending). Even with an
+active trust manifest, Merkle proofs prove inclusion in a logged view and
+consistency with a prior pin; they do not prevent withholding or first-contact
+split views without a prior checkpoint, witness quorum, or gossip peer. See the
 [transparency architecture ADR](../keying-design/transparency-adr.md).
 
 ### Availability Is Out Of Scope

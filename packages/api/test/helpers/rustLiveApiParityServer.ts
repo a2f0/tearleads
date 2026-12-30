@@ -256,6 +256,20 @@ async function main(): Promise<void> {
         }
         return new Response("WebSocket upgrade failed", { status: 400 });
       }
+      if (
+        request.method === "GET" &&
+        new URL(request.url).pathname.endsWith("/checkpoint")
+      ) {
+        await drainTransparencyLogForEnvelope(
+          { db, signingKey: provisionedLog.signingKey },
+          provisionedLog.logId,
+        );
+        await witnessCurrentFrontierForTest(
+          provisionedLog,
+          localWitness,
+          new Date(),
+        );
+      }
       return app.fetch(request);
     },
     websocket: {
