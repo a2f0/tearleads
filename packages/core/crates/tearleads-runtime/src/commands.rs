@@ -85,15 +85,6 @@ use crate::{
     sync::sync_download_history::{cmd_clear_download_history, cmd_list_download_history},
 };
 
-/// Stateless convenience dispatcher creating an ephemeral [`WasmEngineState`]
-/// (retained strictly for `#[cfg(test)]` Rust unit tests).
-#[cfg(test)]
-#[must_use]
-pub fn dispatch_engine_command<H: EngineHostCallbacks>(host: &H, req_bytes: &[u8]) -> Vec<u8> {
-    let mut state = WasmEngineState::new();
-    dispatch_engine_command_with_state(host, &mut state, req_bytes)
-}
-
 #[cfg(test)]
 fn is_sync_delta_method(method: &str) -> bool {
     matches!(

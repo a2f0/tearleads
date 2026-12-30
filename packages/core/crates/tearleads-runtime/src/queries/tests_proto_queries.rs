@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 
-use serde_json::json;
 use tearleads_client::repos::intents::{LocalSyncNoticeRecord, record_local_sync_notice};
 use tearleads_proto::engine::v1::{
     ClearDownloadHistoryRequest, ClearDownloadHistoryResponse, DismissLocalSyncNoticeRequest,
@@ -16,12 +15,13 @@ use tearleads_proto::engine::v1::{
     QueryCalendarRequest, QueryCalendarResponse, QueryScopeFilter, QueryScopeKind,
     SaveDocumentRequest, SaveDocumentResponse, SearchDocumentsRequest, SearchDocumentsResponse,
     SearchItemKind, SearchItemKindFilter, SearchSortDirection, SearchSortKey, SearchSortOption,
-    StringListFilter, completed_download_item, search_result_item,
+    StringListFilter, SyncInitRequest, SyncInitResponse, completed_download_item,
+    search_result_item,
 };
 use tearleads_proto::v1::ErrorCode;
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child, run_json_cmd};
+use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child};
 use crate::documents::tests_proto_documents::doc_rpc;
 use crate::host_bridge::HostStoragePort;
 use crate::sync::sync_download_history::CompletedDownloadItem;
@@ -383,14 +383,14 @@ fn query_service_pending_writes_downloads_history_and_notice_dismissal() -> Test
     )?;
     assert_eq!(downloads.items.len(), 0);
 
-    let _ = run_json_cmd(
-        &mut h,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.example.test",
-            "userId": "u-1",
-            "deviceId": "d-1",
-        }),
+    let _: SyncInitResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncInit",
+        &SyncInitRequest {
+            api_origin: "https://api.example.test".to_owned(),
+            app_kind: None,
+            user_id: "u-1".to_owned(),
+            device_id: "d-1".to_owned(),
+        },
     )?;
     if let Some(sync) = h.state.sync.as_mut() {
         sync.download_history
