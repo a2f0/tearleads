@@ -14,6 +14,7 @@ use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
+use crate::sync::crawl::cited_paths::container_path_entry_from_bundle;
 use crate::sync::deletions::purge::DocumentPurgeLocalMode;
 use crate::sync::deletions::purge_standing::{contradiction, identity_of};
 use crate::sync::mutations::author::{
@@ -77,7 +78,9 @@ impl VerifiedContainerPath {
     /// Verifies that `entries` is a non-empty JSON array of container bundles
     /// belonging to `organization_id`, that every entry's `state` derives its
     /// `manifestHash`, and that each container head matches the device's pinned
-    /// local `access_manifest_checkpoints` row.
+    /// local `access_manifest_checkpoints` row, rebuilding canonical
+    /// `{ manifestHash, state, principals }` entries so unhashed sibling fields
+    /// are stripped.
     ///
     /// # Errors
     /// Returns [`SyncError::Protocol`] on malformed JSON, [`SyncError::Keying`]
@@ -87,12 +90,13 @@ impl VerifiedContainerPath {
     pub fn verify_against_checkpoints<S: StoragePort + ?Sized>(
         storage: &mut S,
         organization_id: OrganizationId<'_>,
-        entries: Value,
+        entries: &Value,
     ) -> Result<Self, SyncError> {
         let items = entries
             .as_array()
             .filter(|items| !items.is_empty())
             .ok_or_else(|| SyncError::protocol("invalid verified container path"))?;
+        let mut verified = Vec::with_capacity(items.len());
         for bundle in items {
             let state = bundle
                 .get("state")
@@ -108,7 +112,11 @@ impl VerifiedContainerPath {
                     "container path manifestHash disagrees with state",
                 ));
             }
-            let (container_id, org_id, hash, epoch) = identity_of(bundle, "containerId")?;
+            let entry = container_path_entry_from_bundle(&crate::json_obj! {
+                "manifestHash": head.manifest_hash,
+                "state": head.state,
+            })?;
+            let (container_id, org_id, hash, epoch) = identity_of(&entry, "containerId")?;
             if org_id != organization_id.as_str() {
                 return Err(contradiction(
                     KeyingVerificationCode::ObjectMismatch,
@@ -119,8 +127,9 @@ impl VerifiedContainerPath {
             if pin.is_none_or(|p| p.manifest_hash != hash || p.epoch != epoch) {
                 return Err(SyncError::MissingPurgeProof);
             }
+            verified.push(entry);
         }
-        Ok(Self(entries))
+        Ok(Self(Value::Array(verified)))
     }
 
     /// Extracts and validates the authorizing container path from an already
@@ -258,9 +267,11 @@ mod tests {
     use std::mem::size_of;
 
     use serde_json::{Value, json};
+    use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
     use tearleads_core::pqc::ml_dsa87_keygen;
 
     use super::{DocumentId, DocumentPurgeCommitContext, OrganizationId, VerifiedContainerPath};
+    use crate::sync::SyncError;
     use crate::sync::tests::sync_projections_verify_tests::build_signed_root_container_bundle;
     use crate::sync::tests::sync_purge_tests::pin_head;
     use crate::test_support::{TempTestDir, open_chacha_db};
@@ -305,7 +316,10 @@ mod tests {
         let ctr_bundle = build_signed_root_container_bundle(
             "ctr-1",
             "org-1",
-            &json!([{ "subjectType": "user", "subjectId": "u-admin", "accessLevel": "admin" }]),
+            &json!([
+                { "subjectType": "user", "subjectId": "u-admin", "accessLevel": "admin" },
+                { "subjectType": "user", "subjectId": "u-writer", "accessLevel": "write" },
+            ]),
             "u-admin",
             &pk,
             &sk,
@@ -318,29 +332,71 @@ mod tests {
             VerifiedContainerPath::verify_against_checkpoints(
                 &mut db,
                 OrganizationId::new("org-1"),
-                valid_entries.clone(),
+                &valid_entries,
             )
             .is_err()
         );
 
         pin_head(&mut db, "container", &ctr_bundle);
 
-        // Pinned path with matching derived hash and organization succeeds.
+        // Pinned path with matching derived hash and organization succeeds and
+        // rebuilds canonical `{ manifestHash, state, principals }` entries.
+        let expected_rebuilt = json!([{
+            "manifestHash": ctr_hash,
+            "state": ctr_bundle["state"],
+            "principals": [],
+        }]);
         let verified = VerifiedContainerPath::verify_against_checkpoints(
             &mut db,
             OrganizationId::new("org-1"),
-            valid_entries.clone(),
+            &valid_entries,
         )
         .expect("pinned container path must succeed");
-        assert_eq!(verified.as_value(), &valid_entries);
+        assert_eq!(verified.as_value(), &expected_rebuilt);
         assert_eq!(verified.as_slice().len(), 1);
+
+        // Forged sibling authority fields (`level`, `principals`) outside the
+        // manifest hash MUST be stripped rather than passed to core verifiers.
+        let forged_siblings = json!([{
+            "manifestHash": ctr_hash,
+            "state": ctr_bundle["state"],
+            "level": "admin",
+            "principals": [["group", "grp-forged", true]],
+        }]);
+        let stripped = VerifiedContainerPath::verify_against_checkpoints(
+            &mut db,
+            OrganizationId::new("org-1"),
+            &forged_siblings,
+        )
+        .expect("pinned entry with extra sibling fields must normalize safely");
+        assert_eq!(stripped.as_value(), &expected_rebuilt);
+        assert!(stripped.as_slice()[0].get("level").is_none());
+
+        // Pinned manifestHash paired with an altered state (elevating u-writer
+        // from write -> admin) MUST fail specifically with HashMismatch.
+        let mut tampered_state = ctr_bundle["state"].clone();
+        tampered_state["directGrants"][1]["accessLevel"] = json!("admin");
+        let hash_err = VerifiedContainerPath::verify_against_checkpoints(
+            &mut db,
+            OrganizationId::new("org-1"),
+            &json!([{ "manifestHash": ctr_hash, "state": tampered_state }]),
+        )
+        .expect_err("altered state with pinned manifestHash must fail");
+        assert!(
+            matches!(
+                &hash_err,
+                SyncError::Keying(refusal)
+                    if refusal.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
+            ),
+            "expected HashMismatch, got {hash_err:?}"
+        );
 
         // Wrong organization is refused.
         assert!(
             VerifiedContainerPath::verify_against_checkpoints(
                 &mut db,
                 OrganizationId::new("org-other"),
-                valid_entries,
+                &valid_entries,
             )
             .is_err()
         );
@@ -357,7 +413,7 @@ mod tests {
                 VerifiedContainerPath::verify_against_checkpoints(
                     &mut db,
                     OrganizationId::new("org-1"),
-                    invalid.clone(),
+                    &invalid,
                 )
                 .is_err(),
                 "expected refusal for {invalid}"

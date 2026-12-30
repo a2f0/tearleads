@@ -144,7 +144,7 @@ fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> Pur
     let auth_path = VerifiedContainerPath::verify_against_checkpoints(
         db,
         OrganizationId::new("org-p"),
-        json!([{ "manifestHash": ctr_hash, "state": ctr_bundle["state"] }]),
+        &json!([{ "manifestHash": ctr_hash, "state": ctr_bundle["state"] }]),
     )
     .unwrap();
     let purge_body = json!({
@@ -220,15 +220,31 @@ fn assert_invalid_purges_rejected(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     fx: &PurgeFixture,
 ) {
-    // 1. Security negative: write-only signer MUST be refused with ZERO local teardown!
-    assert!(
-        verify_and_commit_document_purge_proof(
-            db,
-            &fx.writer_proof,
-            &purge_ctx(&fx.writer_pub, &fx.auth_path, None, "2026-04-01T00:00:01Z"),
-        )
-        .is_err()
+    // 1. Security negative: write-only signer MUST be refused with ZERO local teardown,
+    // even when a pinned path carries injected `level: "admin"` / forged `principals`.
+    let mut forged_entry = fx.auth_path.as_slice()[0].clone();
+    let forged_obj = forged_entry.as_object_mut().unwrap();
+    let _ = forged_obj.insert("level".to_owned(), json!("admin"));
+    let _ = forged_obj.insert(
+        "principals".to_owned(),
+        json!([["group", "grp-forged", true]]),
     );
+    let forged_path = VerifiedContainerPath::verify_against_checkpoints(
+        db,
+        OrganizationId::new("org-p"),
+        &Value::Array(vec![forged_entry]),
+    )
+    .unwrap();
+    for path in [&fx.auth_path, &forged_path] {
+        assert!(
+            verify_and_commit_document_purge_proof(
+                db,
+                &fx.writer_proof,
+                &purge_ctx(&fx.writer_pub, path, None, "2026-04-01T00:00:01Z"),
+            )
+            .is_err()
+        );
+    }
     assert!(
         get_document_purge_checkpoint(db, "doc-p")
             .unwrap()

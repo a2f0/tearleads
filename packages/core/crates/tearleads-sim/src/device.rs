@@ -321,7 +321,7 @@ impl SimDevice {
         let auth_path = VerifiedContainerPath::verify_against_checkpoints(
             &mut self.db,
             org_id,
-            trust.authorizing_container_path_json(),
+            &trust.authorizing_container_path_json(),
         )?;
         let commit_ctx = DocumentPurgeCommitContext {
             document_id: DocumentId::new(doc_id),
