@@ -495,9 +495,8 @@ fn hydrated_create_targeting_parked_local_parent_adopts_and_allows_discard() {
     );
     let mv = json!({ "containerId": f, "targetParentId": ROOT_ID });
     let _ = call_ok(&host, &mut state, "moveContainer", &mv);
-    let disc = json!({ "containerId": g });
     assert_eq!(
-        call_ok(&host, &mut state, "discardBlockedContainerCreate", &disc)["discarded"],
-        true
+        crate::test_host::discard_blocked_container_create_proto(&host, &mut state, &g),
+        Ok(true)
     );
 }

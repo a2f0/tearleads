@@ -12,17 +12,8 @@ use crate::session_state::WasmEngineState;
 
 use super::{
     SeedLocalCommonCore, build_memory_assets_raw, seed_local_continuity_core,
-    seed_local_sync_refusals_core, seed_verify_local_core,
+    seed_verify_local_core,
 };
-
-#[inline(never)]
-fn json_str_obj(entries: &[(&str, &str)]) -> Value {
-    let mut map = Map::with_capacity(entries.len());
-    for &(k, v) in entries {
-        map.insert(k.to_owned(), Value::String(v.to_owned()));
-    }
-    Value::Object(map)
-}
 
 #[inline(never)]
 fn json_u64_fields(map: &mut Map<String, Value>, entries: &[(&str, u64)]) {
@@ -127,89 +118,6 @@ pub(crate) fn cmd_seed_local_continuity<H: EngineHostCallbacks>(
             ("noteAdditionsApplied", r.note_additions_applied as u64),
             ("fileAdditionsApplied", r.file_additions_applied as u64),
         ],
-    );
-    Ok(Value::Object(out))
-}
-
-#[inline(never)]
-pub(crate) fn cmd_seed_local_sync_refusals<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let root_id = req_str(params, "rootId")?;
-    let target_folder_id = opt_str(params, "targetFolderId")?.unwrap_or(root_id);
-    let signing_key = req_b64_secret(params, "signingPrivateKeyBase64")?;
-    let r = seed_local_sync_refusals_core(
-        host,
-        state,
-        req_str(params, "organizationId")?,
-        root_id,
-        target_folder_id,
-        &signing_key,
-        opt_bool(params, "includeLocalSyncNotice", true)?,
-    )?;
-    let mut out = Map::with_capacity(7);
-    out.insert(
-        "blockedContainerCreateIds".to_owned(),
-        json_str_obj(&[
-            (
-                "foreignParent",
-                &r.blocked_container_create_ids.foreign_parent,
-            ),
-            ("pathTooDeep", &r.blocked_container_create_ids.path_too_deep),
-        ]),
-    );
-    out.insert(
-        "detachedOrganizationId".to_owned(),
-        Value::String(r.detached_organization_id),
-    );
-    out.insert(
-        "detachedPendingFolderMoveId".to_owned(),
-        Value::String(r.detached_pending_folder_move_id),
-    );
-    out.insert(
-        "detachedRetainedFolderId".to_owned(),
-        Value::String(r.detached_retained_folder_id),
-    );
-    out.insert(
-        "documentLocalIds".to_owned(),
-        json_str_obj(&[
-            ("activeOrphan", &r.document_local_ids.active_orphan),
-            ("detachedOrphan", &r.document_local_ids.detached_orphan),
-            (
-                "incomingQuarantined",
-                &r.document_local_ids.incoming_quarantined,
-            ),
-            ("moveAccessDenied", &r.document_local_ids.move_access_denied),
-            (
-                "moveDestinationDeleted",
-                &r.document_local_ids.move_destination_deleted,
-            ),
-            (
-                "movePartiallyApplied",
-                &r.document_local_ids.move_partially_applied,
-            ),
-            ("rekeyExhausted", &r.document_local_ids.rekey_exhausted),
-            ("remotelyPurged", &r.document_local_ids.remotely_purged),
-            ("requestTooLarge", &r.document_local_ids.request_too_large),
-            (
-                "twoFactorRequired",
-                &r.document_local_ids.two_factor_required,
-            ),
-            (
-                "writeAccessDenied",
-                &r.document_local_ids.write_access_denied,
-            ),
-        ]),
-    );
-    out.insert(
-        "fixtureCount".to_owned(),
-        Value::from(r.fixture_count as u64),
-    );
-    out.insert(
-        "noticeId".to_owned(),
-        r.notice_id.map_or(Value::Null, Value::String),
     );
     Ok(Value::Object(out))
 }

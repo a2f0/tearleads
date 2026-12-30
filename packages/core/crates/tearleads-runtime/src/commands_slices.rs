@@ -1,7 +1,5 @@
 //! Slice badge count caching and dirty-slice re-exports for `tearleads-engine-wasm`.
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::documents::commands_projection::{count_pending_downloads, count_recovery_folders};
@@ -10,16 +8,6 @@ use crate::queries::commands_pending_writes::count_orphaned_documents;
 use crate::session_state::WasmEngineState;
 #[cfg(test)]
 pub(crate) use crate::slice_dirty::{dirty_slices_for_command, dirty_slices_for_save_document};
-
-#[cfg(test)]
-pub(crate) fn cmd_list_slice_revisions(state: &WasmEngineState) -> Value {
-    let entries: Vec<Value> = state
-        .all_slice_revisions()
-        .into_iter()
-        .map(|(slice, rev)| json!({ "slice": slice.key(), "revision": rev.0 }))
-        .collect();
-    json!({ "revisions": entries })
-}
 
 fn badge_revision_key(state: &WasmEngineState) -> (u64, u64, u64) {
     (

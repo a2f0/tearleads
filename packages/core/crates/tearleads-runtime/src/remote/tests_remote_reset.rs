@@ -11,6 +11,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::auth::tests_remote_auth_ops::{call_ok, call_raw, setup_sync};
 use crate::host_bridge::HostStoragePort;
+use crate::test_host::{get_container_proto, list_slice_revisions_proto};
 
 const ORIGIN: &str = "https://api.example";
 const OLD_ORG: &str = "11111111-1111-4111-8111-111111111111";
@@ -82,9 +83,8 @@ fn local_data_moves_only_to_a_replacement_that_the_user_is_known_to_have_founded
         });
         let refused = call_raw(&host, &mut state, "clearRemoteSyncState", &reset);
         assert_eq!(refused["code"], "replacement_unverified", "{founder:?}");
-        let kept = json!({ "id": OLD_ROOT });
-        let kept = call_ok(&host, &mut state, "getContainer", &kept);
-        assert_eq!(kept["container"]["organizationId"], OLD_ORG, "{kept}");
+        let kept = get_container_proto(&host, &mut state, OLD_ROOT).unwrap();
+        assert_eq!(kept.organization_id, OLD_ORG, "{kept:?}");
     }
 }
 
@@ -139,7 +139,7 @@ fn clear_remote_sync_state_fails_closed_without_enrollment_and_rebinds_when_enro
     enroll_test_device(&host, USER_ID, &epoch_secret);
     pin_founder(&host, NEW_ORG, USER_ID);
 
-    let before_revs = call_ok(&host, &mut state, "listSliceRevisions", &json!({}));
+    let before_revs = list_slice_revisions_proto(&host, &mut state);
     let res = call_ok(
         &host,
         &mut state,
@@ -159,7 +159,7 @@ fn clear_remote_sync_state_fails_closed_without_enrollment_and_rebinds_when_enro
     assert_eq!(res["queuedContainerCreateCount"], 1);
     assert_eq!(res["queuedDocumentUpdateCount"], 1);
 
-    let after_revs = call_ok(&host, &mut state, "listSliceRevisions", &json!({}));
+    let after_revs = list_slice_revisions_proto(&host, &mut state);
     assert_ne!(before_revs, after_revs);
 
     // Confirm remapped container ID exists under NEW_ORG with parent NEW_ROOT.

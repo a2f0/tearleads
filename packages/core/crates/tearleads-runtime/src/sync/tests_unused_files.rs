@@ -255,11 +255,14 @@ fn deleting_the_local_copy_of_a_note_queues_nothing() {
         let mut device = Device::new();
         let _ = device.open_note();
         let _ = device.attach(&["a"], Immediate, None);
-        let deleted = device.call(
-            "deleteDocument",
-            &json!({ "localId": "l-note", "force": true, "purgeBlobs": deletes_files }),
+        let deleted = crate::test_host::delete_document_proto(
+            &device.host,
+            &mut device.state,
+            "l-note",
+            true,
+            deletes_files,
         );
-        assert_eq!(deleted["deleted"], true, "{deleted}");
+        assert!(deleted.deleted, "{deleted:?}");
         assert_eq!(device.queued(), Vec::<String>::new());
         assert_eq!(device.has(&key_of("a")), is_left);
     }

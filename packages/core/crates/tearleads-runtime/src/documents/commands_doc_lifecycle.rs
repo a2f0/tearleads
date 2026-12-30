@@ -1,8 +1,6 @@
 //! Document deletion and history-state classification helpers for
 //! `tearleads-engine-wasm`.
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
@@ -20,8 +18,6 @@ use tearleads_engine::sync::attachments::purge_blob_thumbnails;
 use tearleads_proto::engine::v1::LocalCopyCondition;
 
 use crate::backup::commands_backup::HostEncryptedBlobStore;
-#[cfg(test)]
-use crate::commands::{opt_bool, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
@@ -214,40 +210,6 @@ pub(crate) fn delete_document_core<H: EngineHostCallbacks>(
         only_if,
         blob_store,
     )
-}
-
-/// Local-only document purge (removes local SQLite document, projection,
-/// intent, revalidation, and discovery rows plus unreferenced blobs; does not
-/// queue a server-side delete mutation).
-#[cfg(test)]
-pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let purge_blobs = opt_bool(params, "purgeBlobs", false)?;
-    let force = opt_bool(params, "force", false)?;
-    let blob_store = if purge_blobs {
-        Some(state.open_encrypted_blob_store(host, params)?)
-    } else {
-        None
-    };
-    let out = delete_document_with_store(
-        host,
-        state,
-        local_id,
-        purge_blobs,
-        force,
-        LocalCopyCondition::Unspecified,
-        blob_store,
-    )?;
-    Ok(json!({
-        "localId": local_id,
-        "deleted": out.deleted,
-        "purgedBlobCount": out.purged_blob_count,
-        "failedBlobKeys": out.failed_blob_keys,
-    }))
 }
 
 pub(crate) fn history_update_state_parts(

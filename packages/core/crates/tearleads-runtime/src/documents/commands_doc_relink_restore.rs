@@ -1,23 +1,16 @@
 //! Command handlers for durable device-first document relink (`relinkDocument`)
-//! and forward-only document content restore (`restoreDocumentContent`).
-
-#[cfg(test)]
-use tearleads_core::canonical::StringMap;
+//! and forward-only document content restore (`RestoreDocumentContent`).
 
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
-#[cfg(test)]
-use tearleads_engine::crdt::document_shape::DocumentAttachment;
 use tearleads_engine::editing::{
     DOCUMENTS_APP_KIND, RelinkDocumentInput, RelinkDocumentResult, RestoreDocumentInput,
     RestoreDocumentResult, RestoreDocumentSource, relink_document, restore_document_content,
 };
-#[cfg(test)]
-use tearleads_engine::editing::{RestoreDocumentPayload, RestoreDocumentRow};
 
 #[cfg(test)]
-use crate::commands::{opt_bool, opt_str, req_str};
+use crate::commands::{opt_bool, opt_str};
 use crate::containers::commands_container_mutations::auto_enqueue_local_intents;
 use crate::documents::commands_documents::auto_enqueue_document_sync;
 use crate::documents::commands_sessions_parse::map_editing_error;
@@ -46,139 +39,6 @@ fn parse_opt_str_list(params: &Value, field: &str) -> Result<Vec<String>, (&'sta
             format!("optional field '{field}' must be an array of strings"),
         )),
     }
-}
-
-#[cfg(test)]
-fn parse_restore_attachments(
-    raw: Option<&Value>,
-) -> Result<Option<Vec<DocumentAttachment>>, (&'static str, String)> {
-    match raw {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Array(arr)) => {
-            let mut list = Vec::with_capacity(arr.len());
-            for item in arr {
-                let slot_id = req_str(item, "slotId")?.to_owned();
-                let content_sha256 = req_str(item, "contentSha256")?.to_owned();
-                let name = req_str(item, "name")?.to_owned();
-                let byte_length =
-                    item.get("byteLength")
-                        .and_then(Value::as_u64)
-                        .ok_or_else(|| {
-                            (
-                                "invalid_params",
-                                "attachment missing 'byteLength'".to_owned(),
-                            )
-                        })?;
-                let mime_type = opt_str(item, "mimeType")?.map(str::to_owned);
-                list.push(DocumentAttachment {
-                    slot_id,
-                    content_sha256,
-                    name,
-                    byte_length,
-                    mime_type,
-                });
-            }
-            Ok(Some(list))
-        }
-        Some(_) => Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "'content.attachments' must be an array",
-        )),
-    }
-}
-
-#[cfg(test)]
-fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'static str, String)> {
-    let Some(obj) = raw.as_object() else {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "'content' must be a JSON object",
-        ));
-    };
-    let Some(text) = obj.get("text").and_then(Value::as_str).map(str::to_owned) else {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "'content.text' must be a string",
-        ));
-    };
-    let mut structured_fields = StringMap::new();
-    if let Some(fields_raw) = obj.get("structuredFields").or_else(|| obj.get("fields"))
-        && !fields_raw.is_null()
-    {
-        let Some(fmap) = fields_raw.as_object() else {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "'content.structuredFields' must be an object",
-            ));
-        };
-        for (k, v) in fmap {
-            let Some(s) = v.as_str() else {
-                return Err((
-                    "invalid_params",
-                    format!("structured field '{k}' must be a string"),
-                ));
-            };
-            structured_fields.insert(k.clone(), s.to_owned());
-        }
-    }
-    let mut rows = Vec::new();
-    if let Some(rows_raw) = obj.get("rows")
-        && !rows_raw.is_null()
-    {
-        let Some(arr) = rows_raw.as_array() else {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "'content.rows' must be an array",
-            ));
-        };
-        for entry in arr {
-            let id = req_str(entry, "id")?.to_owned();
-            let mut rfields = StringMap::new();
-            if let Some(fields_val) = entry.get("fields")
-                && !fields_val.is_null()
-            {
-                let Some(fmap) = fields_val.as_object() else {
-                    return Err((
-                        "invalid_params",
-                        format!("row '{id}' fields must be an object"),
-                    ));
-                };
-                for (k, v) in fmap {
-                    let Some(s) = v.as_str() else {
-                        return Err((
-                            "invalid_params",
-                            format!("row '{id}' field '{k}' must be a string"),
-                        ));
-                    };
-                    rfields.insert(k.clone(), s.to_owned());
-                }
-            }
-            rows.push(RestoreDocumentRow {
-                id,
-                fields: rfields,
-            });
-        }
-    }
-    let icon = match obj.get("icon") {
-        None => None,
-        Some(Value::Null) => Some(None),
-        Some(Value::String(s)) if s.trim().is_empty() => Some(None),
-        Some(Value::String(s)) => Some(Some(s.clone())),
-        Some(_) => {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "'content.icon' must be a string or null",
-            ));
-        }
-    };
-    let attachments = parse_restore_attachments(obj.get("attachments"))?;
-    Ok(RestoreDocumentPayload {
-        text,
-        structured_fields,
-        rows,
-        icon,
-        attachments,
-    })
 }
 
 pub(crate) struct RelinkDocumentCoreInput<'a> {
@@ -375,61 +235,4 @@ pub(crate) fn restore_document_content_core<H: EngineHostCallbacks>(
         );
     }
     Ok(res)
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_restore_document_content<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let runtime_seed = req_str(params, "runtimePeerSeed")?;
-    let user_id = opt_str(params, "userId")?;
-    let author_user_id = opt_str(params, "authorUserId")?;
-    let has_stop = params.get("stopIndex").is_some_and(|v| !v.is_null());
-    let has_content = params.get("content").is_some_and(|v| !v.is_null());
-    if has_stop == has_content {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "restoreDocumentContent requires exactly one of 'stopIndex' or 'content'",
-        ));
-    }
-    let source = if has_stop {
-        let idx_i64 = params
-            .get("stopIndex")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "'stopIndex' must be an integer >= -1".to_owned(),
-                )
-            })?;
-        let stop_index = isize::try_from(idx_i64)
-            .map_err(|_| ("invalid_params", "'stopIndex' out of range".to_owned()))?;
-        RestoreDocumentSource::HistoryStop { stop_index }
-    } else {
-        RestoreDocumentSource::Explicit(parse_restore_payload(
-            params.get("content").unwrap_or(&Value::Null),
-        )?)
-    };
-    let res = restore_document_content_core(
-        host,
-        state,
-        local_id,
-        runtime_seed,
-        user_id,
-        author_user_id,
-        source,
-    )?;
-    Ok(json!({
-        "localId": res.local_id,
-        "documentId": res.document_id,
-        "changed": res.changed,
-        "queuedUpdateId": res.queued_update_id,
-        "versionVector": res.version_vector,
-        "contactChanged": res.slice_changes.contact,
-        "calendarChanged": res.slice_changes.calendar,
-    }))
 }

@@ -46,19 +46,6 @@ pub(crate) fn cmd_install_blob_key(
     Ok(json!({ "installed": true }))
 }
 
-pub(crate) fn cmd_clear_session<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-) -> Value {
-    let _ = crate::documents::commands_sessions_history::flush_deferred_search_indexes_core(
-        host,
-        &mut state.editing_sessions,
-    );
-    state.backup_sessions.cleanup_all(host);
-    state.clear();
-    json!({ "cleared": true })
-}
-
 pub(crate) fn cmd_sync_init(
     state: &mut WasmEngineState,
     params: &Value,
@@ -227,24 +214,6 @@ pub(crate) fn cmd_sync_ws_frame<H: EngineHostCallbacks>(
     })?;
     let (runtime, mut sync_deps) = split_sync(state)?;
     let effects = runtime.on_ws_frame(host, &mut sync_deps, text)?;
-    Ok(runtime.status_json(&effects))
-}
-
-pub(crate) fn cmd_sync_ws_close<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    if params.get("code").is_some_and(|raw| {
-        !raw.is_null() && raw.as_u64().and_then(|v| u16::try_from(v).ok()).is_none()
-    }) {
-        return Err((
-            "invalid_params",
-            "'code' must be a 16-bit integer".to_owned(),
-        ));
-    }
-    let (runtime, sync_deps) = split_sync(state)?;
-    let effects = runtime.on_ws_close(host, sync_deps.editing_sessions);
     Ok(runtime.status_json(&effects))
 }
 

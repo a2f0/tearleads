@@ -99,9 +99,12 @@ impl Harness {
     }
 
     fn delete(&mut self, local_id: &str) {
-        let _ = self.call(
-            "deleteDocument",
-            &json!({ "localId": local_id, "force": true }),
+        let _ = crate::test_host::delete_document_proto(
+            &self.host,
+            &mut self.state,
+            local_id,
+            true,
+            false,
         );
     }
 

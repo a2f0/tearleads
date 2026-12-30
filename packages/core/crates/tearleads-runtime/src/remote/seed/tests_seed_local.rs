@@ -22,7 +22,7 @@ use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
 use crate::sync::tests_live_sync_fixtures::{LiveActor, call_cmd, call_ok};
 use crate::sync::tests_proto_sync_remote::{init_authed_sync, remote_rpc};
-use crate::test_host::{NativeCallbackHost, call_proto_ok};
+use crate::test_host::{NativeCallbackHost, call_proto_ok, clear_session_proto};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 #[path = "tests_seed_sync.rs"]
@@ -115,8 +115,8 @@ fn assert_default_seed_blocked_and_non_escalatable(
     let esc1 = call_cmd(host, state, "installBlobKey", &esc_params);
     assert_eq!(esc1["ok"], false);
     assert_eq!(esc1["code"], "local_seeding_disabled");
-    // SECURITY: even after `clearSession`, the latched false policy cannot escalate!
-    let _ = call_ok(host, state, "clearSession", &json!({}));
+    // SECURITY: even after `ClearSession`, the latched false policy cannot escalate!
+    clear_session_proto(host, state);
     let esc2 = call_cmd(host, state, "installBlobKey", &esc_params);
     assert_eq!(esc2["ok"], false);
     assert_eq!(esc2["code"], "local_seeding_disabled");
@@ -208,23 +208,25 @@ fn local_continuity_seed_refusals_and_tamper_sensitive_verify() {
     assert!(reason.contains("Fixture content differs"), "{reason}");
 
     // Local sync refusals seeds all 17 fixtures (16 scenarios + notice) cleanly!
-    let refusals = call_ok(
+    let refusals: SeedLocalSyncRefusalsResponse = call_proto_ok(
         &host,
         &mut state,
-        "seedLocalSyncRefusals",
-        &json!({
-            "organizationId": ORG_ID,
-            "rootId": ROOT_ID,
-            "signingPrivateKeyBase64": signing_sk_b64,
-            "includeLocalSyncNotice": true,
-        }),
+        &remote_rpc("SeedLocalSyncRefusals"),
+        &SeedLocalSyncRefusalsRequest {
+            organization_id: ORG_ID.to_owned(),
+            root_id: ROOT_ID.to_owned(),
+            target_folder_id: None,
+            signing_private_key: actor.author.signer_secret_key.to_vec(),
+            include_local_sync_notice: Some(true),
+        },
     );
-    assert_eq!(refusals["fixtureCount"], 17);
-    assert!(refusals["noticeId"].as_str().is_some());
+    assert_eq!(refusals.fixture_count, 17);
+    assert!(refusals.notice_id.is_some());
     assert!(
-        refusals["blockedContainerCreateIds"]["foreignParent"]
-            .as_str()
-            .is_some()
+        refusals
+            .blocked_container_create_ids
+            .as_ref()
+            .is_some_and(|ids| !ids.foreign_parent.is_empty())
     );
 }
 

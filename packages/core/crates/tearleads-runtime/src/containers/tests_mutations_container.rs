@@ -1,7 +1,7 @@
 //! Companion device-first container mutation tests covering rename/icon/primary
 //! doc metadata updates, move/cancel cycle guards, and blocked-create discard.
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 
 use crate::host_bridge::HostStoragePort;
@@ -10,7 +10,10 @@ use crate::remote::tests_mutations::{
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
-use crate::test_host::set_container_primary_doc_proto;
+use crate::test_host::{
+    delete_document_proto, discard_blocked_container_create_proto, get_container_proto,
+    set_container_icon_proto, set_container_primary_doc_proto,
+};
 
 #[test]
 fn rename_icon_and_primary_doc_update_metadata_without_relaxing_session_guard() {
@@ -58,20 +61,17 @@ fn rename_icon_and_primary_doc_update_metadata_without_relaxing_session_guard() 
     );
 
     // Icon update works and clearing icon works.
-    let icon_set = call_ok(
+    let icon_set = set_container_icon_proto(
         &host,
         &mut state,
-        "setContainerIcon",
-        &json!({ "containerId": cid, "icon": "lucide:star", "runtimePeerSeed": RUNTIME_SEED }),
+        &cid,
+        Some("lucide:star"),
+        RUNTIME_SEED,
+        None,
     );
-    assert_eq!(icon_set["container"]["icon"], "lucide:star");
-    let icon_cleared = call_ok(
-        &host,
-        &mut state,
-        "setContainerIcon",
-        &json!({ "containerId": cid, "icon": Value::Null, "runtimePeerSeed": RUNTIME_SEED }),
-    );
-    assert!(icon_cleared["container"]["icon"].is_null());
+    assert_eq!(icon_set.icon.as_deref(), Some("lucide:star"));
+    let icon_cleared = set_container_icon_proto(&host, &mut state, &cid, None, RUNTIME_SEED, None);
+    assert!(icon_cleared.icon.is_none());
 
     // openDocumentSession MUST still reject container-metadata!
     let bad_session = call_cmd(
@@ -173,24 +173,8 @@ fn discard_blocked_container_create_enforces_state_and_empty_guards() {
     mark_container_synced(&host, &a_id, "meta-a");
 
     // SECURITY: discardBlockedContainerCreate refuses synced, pending, or non-empty folders.
-    assert_eq!(
-        call_cmd(
-            &host,
-            &mut state,
-            "discardBlockedContainerCreate",
-            &json!({ "containerId": a_id })
-        )["ok"],
-        false
-    );
-    assert_eq!(
-        call_cmd(
-            &host,
-            &mut state,
-            "discardBlockedContainerCreate",
-            &json!({ "containerId": b_id })
-        )["ok"],
-        false
-    );
+    assert!(discard_blocked_container_create_proto(&host, &mut state, &a_id).is_err());
+    assert!(discard_blocked_container_create_proto(&host, &mut state, &b_id).is_err());
     {
         let mut storage = HostStoragePort::new(&host);
         let _ = storage
@@ -212,29 +196,11 @@ fn discard_blocked_container_create_enforces_state_and_empty_guards() {
             "text": "Keep me"
         }),
     );
+    assert!(discard_blocked_container_create_proto(&host, &mut state, &b_id).is_err());
+    let _ = delete_document_proto(&host, &mut state, "doc-in-b", true, false);
     assert_eq!(
-        call_cmd(
-            &host,
-            &mut state,
-            "discardBlockedContainerCreate",
-            &json!({ "containerId": b_id })
-        )["ok"],
-        false
+        discard_blocked_container_create_proto(&host, &mut state, &b_id),
+        Ok(true)
     );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "deleteDocument",
-        &json!({ "localId": "doc-in-b", "force": true }),
-    );
-    let discarded = call_ok(
-        &host,
-        &mut state,
-        "discardBlockedContainerCreate",
-        &json!({ "containerId": b_id }),
-    );
-    assert_eq!(discarded["discarded"], true);
-    assert!(
-        call_ok(&host, &mut state, "getContainer", &json!({ "id": b_id }))["container"].is_null()
-    );
+    assert!(get_container_proto(&host, &mut state, &b_id).is_none());
 }

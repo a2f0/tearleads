@@ -2,8 +2,6 @@
 //! ID-scoped chunked SQL queries, strict error propagation, and fingerprint-keyed
 //! caching of container-metadata Loro reads.
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::ContainerRecord;
@@ -15,7 +13,7 @@ use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::queries::commands_query_scope::{sql_placeholders, sql_str, sql_u64};
 use crate::session_state::{ContainerPrimaryDocCache, PrimaryDocCacheLookup};
 
-/// Materialized container sync badge classification shared by JSON and Protobuf encoders.
+/// Materialized container sync badge classification for Protobuf container summaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContainerSyncStateKind {
     LocalOnly,
@@ -24,49 +22,12 @@ pub(crate) enum ContainerSyncStateKind {
     Blocked,
 }
 
-impl ContainerSyncStateKind {
-    #[cfg(test)]
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::LocalOnly => "local-only",
-            Self::Pending => "pending",
-            Self::Synced => "synced",
-            Self::Blocked => "blocked",
-        }
-    }
-}
-
 /// Enriched container summary computed once from SQLite + primary-doc Loro cache.
 pub(crate) struct EnrichedContainerSummary<'a> {
     pub(crate) record: &'a ContainerRecord,
     pub(crate) claimed_system_slot: Option<String>,
     pub(crate) primary_document_id: Option<String>,
     pub(crate) sync_state: ContainerSyncStateKind,
-}
-
-#[cfg(test)]
-fn encode_container_summary_with(
-    c: &ContainerRecord,
-    primary_document_id: Option<&str>,
-    sync_state: &str,
-) -> Value {
-    json!({
-        "id": c.id,
-        "organizationId": c.organization_id,
-        "parentId": c.parent_id,
-        "metadataDocumentId": c.metadata_document_id,
-        "displayName": c.display_name,
-        "icon": c.icon,
-        "systemSlot": c.system_slot,
-        "effectiveAccessLevel": c.effective_access_level,
-        "rootLaneMember": c.root_lane_member,
-        "localCreatedAt": c.local_created_at,
-        "localUpdatedAt": c.local_updated_at,
-        "serverCreatedAt": c.server_created_at,
-        "serverUpdatedAt": c.server_updated_at,
-        "primaryDocumentId": primary_document_id,
-        "syncState": sync_state,
-    })
 }
 
 fn read_container_primary_document_id<S: StoragePort + ?Sized>(
@@ -305,25 +266,4 @@ pub(crate) fn build_container_summaries<'a, S: StoragePort + ?Sized>(
         });
     }
     Ok(out)
-}
-
-/// JSON encoder wrapper over [`build_container_summaries`].
-#[inline(never)]
-#[cfg(test)]
-pub(crate) fn encode_container_summaries<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    containers: &[ContainerRecord],
-    cache: &mut ContainerPrimaryDocCache,
-) -> Result<Vec<Value>, (&'static str, String)> {
-    let summaries = build_container_summaries(storage, containers, cache)?;
-    Ok(summaries
-        .into_iter()
-        .map(|item| {
-            encode_container_summary_with(
-                item.record,
-                item.primary_document_id.as_deref(),
-                item.sync_state.as_str(),
-            )
-        })
-        .collect())
 }

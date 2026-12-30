@@ -213,16 +213,13 @@ fn remote_auth_login_with_enrolled_device_key() {
     let root_fp = hex_lower(&sha256_bytes(&root_pub));
 
     // Enrolled-device login resolves bound userId by rootSigningKeyFingerprint and signs with device key.
-    let _ = call_ok(
+    crate::test_host::set_identity_account_binding_proto(
         &host,
         &mut state,
-        "setIdentityAccountBinding",
-        &json!({
-            "identityTrustDomain": "https://api.example",
-            "userId": "u-1",
-            "signingPublicKeyBase64": encode_canonical_base64(&root_pub),
-            "encapsulationPublicKeyBase64": encode_canonical_base64(&root_kem_pub),
-        }),
+        "https://api.example",
+        "u-1",
+        (&root_pub, &root_kem_pub),
+        tearleads_proto::engine::v1::IdentityPinProvenance::Self_,
     );
     let dev_fp = enroll_signing_device(&host, "dev-enrolled-9");
 

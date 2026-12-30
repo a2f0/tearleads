@@ -53,14 +53,14 @@ impl Install {
     /// Its database names the account of the root key.
     fn knowing_its_account(mut self) -> Self {
         let (kem, _) = ml_kem1024_keygen(&[0x32_u8; 64]).unwrap();
-        let binding = json!({
-            "identityTrustDomain": ORIGIN,
-            "userId": USER_ID,
-            "signingPublicKeyBase64": encode_canonical_base64(&self.root_public),
-            "encapsulationPublicKeyBase64": encode_canonical_base64(&kem),
-        });
-        let set = "setIdentityAccountBinding";
-        let _ = call_ok(&self.host, &mut self.state, set, &binding);
+        crate::test_host::set_identity_account_binding_proto(
+            &self.host,
+            &mut self.state,
+            ORIGIN,
+            USER_ID,
+            (&self.root_public, &kem),
+            tearleads_proto::engine::v1::IdentityPinProvenance::Self_,
+        );
         self
     }
 

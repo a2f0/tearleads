@@ -28,11 +28,17 @@ pub(crate) use crate::test_host_proto::{
     upsert_child_container_proto, upsert_container_proto, upsert_container_req_proto,
     write_blob_proto,
 };
+// Grouped into short domain re-exports (non-sync helpers, then sync/workflow helpers)
+// to stay readable and avoid multi-line import-list clone matches.
 pub(crate) use crate::test_host_sync::{
-    acknowledge_ws_proto, clear_download_history_proto, deliver_http_raw_proto,
+    acknowledge_ws_proto, bootstrap_local_root_proto, clear_download_history_proto,
+    clear_session_proto, deliver_http_raw_proto, discard_blocked_container_create_proto,
     find_scheduled_timer_effect, find_send_http_by_url, find_send_ws_text_effect,
+};
+pub(crate) use crate::test_host_sync::{
     list_download_history_proto, list_security_incidents_proto, open_identity_proto,
-    parse_workflow_data_json, record_security_incident_proto,
+    parse_workflow_data_json, record_security_incident_proto, restore_document_content_proto,
+    set_container_icon_proto, set_identity_account_binding_proto,
 };
 pub(crate) use crate::test_host_sync::{
     remote_auth_proto, remote_container_mutation_proto, remote_org_proto, require_send_http_effect,

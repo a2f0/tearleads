@@ -313,11 +313,9 @@ impl SharedFolder {
     }
 
     /// Changes when `view` has to read again.
-    fn revision(&mut self, view: &str) -> Value {
+    fn revision(&mut self, view: &str) -> u64 {
         let Groups { host, state, .. } = &mut self.groups;
-        let revisions = call_ok(host, state, "listSliceRevisions", &json!({}));
-        let mut views = revisions["revisions"].as_array().unwrap().iter();
-        views.find(|it| it["slice"] == view).unwrap()["revision"].clone()
+        crate::test_host::slice_rev(host, state, view)
     }
 
     fn incidents(&self) -> usize {

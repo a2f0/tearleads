@@ -1,12 +1,10 @@
-//! Container upsert for `tearleads-engine-wasm`, and the test-only read
-//! commands that remaining legacy tests share.
+//! Container upsert for `tearleads-engine-wasm`, and the test-only upsert
+//! command that remaining legacy tests share.
 
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
 use tearleads_client::ports::StoragePort;
-#[cfg(test)]
-use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers, upsert_container};
 use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_client::repos::run_in_savepoint;
@@ -18,12 +16,8 @@ use tearleads_core::canonical::StringSet;
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
 #[cfg(test)]
-pub(crate) use crate::containers::commands_containers_summary::encode_container_summaries;
-#[cfg(test)]
 use crate::host_bridge::format_epoch_ms_iso;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-#[cfg(test)]
-use crate::session_state::WasmEngineState;
 
 pub(crate) fn upsert_container_core<H: EngineHostCallbacks>(
     host: &H,
@@ -77,33 +71,6 @@ pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
     };
     upsert_container_core(host, &record)?;
     Ok(json!({ "id": id }))
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_get_container<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let id = req_str(params, "id")?;
-    let mut storage = HostStoragePort::new(host);
-    let found = get_container(&mut storage, id).map_err(crate::cmd_errors::repo_err)?;
-    let encoded = match found {
-        Some(c) => Some(
-            encode_container_summaries(
-                &mut storage,
-                std::slice::from_ref(&c),
-                &mut state.primary_doc_cache,
-            )?
-            .into_iter()
-            .next()
-            .unwrap_or(Value::Null),
-        ),
-        None => None,
-    };
-    Ok(json!({
-        "container": encoded,
-    }))
 }
 
 /// The folders that the page may show, see [`without_refused_roots`].

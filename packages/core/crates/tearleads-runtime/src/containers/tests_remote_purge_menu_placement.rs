@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
 use tearleads_client::repos::documents::update_document_projection_container;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
 use tearleads_engine::sync::hex_lower;
 
@@ -244,11 +243,11 @@ fn device_first_pre_registration_trash_local_purge_matches_planned_trash_slot() 
     let mut state = crate::session_state::WasmEngineState::new();
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
     let root_id = "20000000-0000-4000-8000-0000000000d0";
-    let _ = call_ok(
+    let _ = crate::test_host::bootstrap_local_root_proto(
         &host,
         &mut state,
-        "bootstrapLocalRootContainer",
-        &json!({ "containerId": root_id, "runtimePeerSeed": RUNTIME_SEED }),
+        Some(root_id),
+        Some(RUNTIME_SEED),
     );
     let planned_org_id = tearleads_engine::auth::derive_registration_organization_id(root_id);
     let trash_slot = derive_organization_trash_system_slot(&planned_org_id);
@@ -334,12 +333,7 @@ fn local_only_attachment_purge_requires_blob_key_and_deletes_blob_when_installed
         "blobNamespace": "ns-local-purge",
     });
     let _ = call_ok(&host, &mut state, "installBlobKey", &key_params);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "writeBlob",
-        &json!({ "storageKey": storage_key, "dataBase64": encode_canonical_base64(plaintext) }),
-    );
+    crate::test_host::write_blob_proto(&host, &mut state, storage_key, plaintext);
     let _ = call_ok(
         &host,
         &mut state,
