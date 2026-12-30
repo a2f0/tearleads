@@ -765,79 +765,79 @@
     "packages/core/crates/tearleads-native/src/sync/worker.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_container_delete_purge.rs": {
+    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_doc_lifecycle.rs": {
+    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth_pairing.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth_removal.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_auth.rs": {
+    "packages/core/crates/tearleads-runtime/src/containers/commands_container_delete_purge.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_auth_pairing.rs": {
+    "packages/core/crates/tearleads-runtime/src/containers/commands_remote_containers.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_auth_removal.rs": {
+    "packages/core/crates/tearleads-runtime/src/containers/tests_remote_purge_fixtures.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/documents/commands_doc_lifecycle.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_containers.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_dispatch.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_admission.rs": {
+    "packages/core/crates/tearleads-runtime/src/documents/tests_child_projection_fixtures.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_group_basis.rs": {
+    "packages/core/crates/tearleads-runtime/src/org/commands_remote_org.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_group_folders.rs": {
+    "packages/core/crates/tearleads-runtime/src/org/commands_remote_org_admission.rs": {
+      "rustTooManyArguments": 2
+    },
+    "packages/core/crates/tearleads-runtime/src/org/commands_remote_org_leave.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_groups.rs": {
+    "packages/core/crates/tearleads-runtime/src/org/commands_remote_org_mutations.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/org/commands_remote_rotation_marker.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_group_basis.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_group_folders.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_groups.rs": {
       "rustTooManyArguments": 4
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_leave.rs": {
+    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_remat_plan.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_mutations.rs": {
+    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_remat_staged.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_remat_plan.rs": {
+    "packages/core/crates/tearleads-runtime/src/remote/commands_remote_dispatch.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_remat_staged.rs": {
+    "packages/core/crates/tearleads-runtime/src/remote/seed/tests_seed_sync_server.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_rotation_marker.rs": {
+    "packages/core/crates/tearleads-runtime/src/sync/intents/sync_intent_select.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/sync_intent_select.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/sync_lanes.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/sync_root_membership.rs": {
+    "packages/core/crates/tearleads-runtime/src/sync/recovery/sync_root_membership.rs": {
       "rustTooManyArguments": 4
     },
-    "packages/core/crates/tearleads-runtime/src/sync_step_lanes.rs": {
+    "packages/core/crates/tearleads-runtime/src/sync/sync_lanes.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/sync_step_setup.rs": {
+    "packages/core/crates/tearleads-runtime/src/sync/sync_step_lanes.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/tests_child_projection_fixtures.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-runtime/src/tests_remote_purge_fixtures.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/tests_seed_sync_server.rs": {
+    "packages/core/crates/tearleads-runtime/src/sync/sync_step_setup.rs": {
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-sim/src/app_authz_parity_tests.rs": {

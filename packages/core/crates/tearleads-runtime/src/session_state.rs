@@ -14,15 +14,15 @@ use tearleads_viewmodels::slice::{SliceId, SliceRevision};
 use zeroize::Zeroize as _;
 use zeroize::Zeroizing;
 
-use crate::backup_stream_store::BackupStreamSessionStore;
+use crate::auth::proto_identity::InstalledRootIdentity;
+use crate::backup::backup_stream_store::BackupStreamSessionStore;
+use crate::backup::commands_backup::HostEncryptedBlobStore;
 #[cfg(test)]
 use crate::commands::req_str;
-use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
-use crate::proto_identity::InstalledRootIdentity;
-use crate::sync_runtime::WasmSyncRuntime;
+use crate::sync::sync_runtime::WasmSyncRuntime;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::sync_runtime::shared_org_rotation_retry::SharedKeyRotationTimingMs;
+use crate::sync::sync_runtime::shared_org_rotation_retry::SharedKeyRotationTimingMs;
 
 /// Blob encryption key + namespace installed once per WASM instance.
 #[derive(Clone)]
@@ -366,7 +366,7 @@ impl WasmEngineState {
     ) -> Option<tearleads_proto::engine::v1::SyncStatus> {
         self.sync
             .as_ref()
-            .map(|s| crate::proto_sync_status::encode_sync_status_proto(s, &[], None))
+            .map(|s| crate::sync::proto_sync_status::encode_sync_status_proto(s, &[], None))
     }
 
     /// Opens an [`EncryptedBlobStore`] wrapping [`HostBlobStore`] using the

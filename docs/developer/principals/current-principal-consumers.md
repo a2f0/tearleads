@@ -80,7 +80,7 @@ directory payload with the hash in the signed entry of its version, persisting
 verified directory ciphertexts in `organization_policy_directories` (always
 re-hashed against the signed `payloadCiphertextHash` before reuse). For the
 active, unpaused organization, a low-priority background warmer
-([`sync_org_policy_warm.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_org_policy_warm.rs))
+([`sync_org_policy_warm.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_org_policy_warm.rs))
 checks local warmth with zero HTTP once realtime is acknowledged and sync is
 quiet, warming only the latest display window and unread custom group names
 when missing; foreign organizations and older `beforeVersion` pages remain

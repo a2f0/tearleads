@@ -73,7 +73,7 @@ A failure that every change could meet, such as a `5xx`, backs off the whole
 lane, so a server in trouble gets no more requests however much waits. The
 failure can still belong to one folder, move, or new note. So the next try goes
 to a change that has not failed yet, and those that have take turns
-([`sync_failed_tries.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_failed_tries.rs)).
+([`sync_failed_tries.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/intents/sync_failed_tries.rs)).
 What is put into something new or moved still waits for it, because that is read
 from the stored state and not from the order. The device keeps this in memory
 only. The write queue shows the error and the time of the last try, and the

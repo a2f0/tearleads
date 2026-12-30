@@ -94,11 +94,11 @@ share, a move, a revoke and a rekey (`child/mutationSubmit.ts:208` in
 
 | Change | Signs the folders below again | Where |
 | --- | --- | --- |
-| Share with a user or a group | Yes | [`execute_share`](../../../packages/core/crates/tearleads-runtime/src/commands_remote_containers_share.rs) |
-| Group change | Yes | [`commands_remote_org_remat.rs`](../../../packages/core/crates/tearleads-runtime/src/commands_remote_org_remat.rs) |
+| Share with a user or a group | Yes | [`execute_share`](../../../packages/core/crates/tearleads-runtime/src/containers/commands_remote_containers_share.rs) |
+| Group change | Yes | [`commands_remote_org_remat.rs`](../../../packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_remat.rs) |
 | Key change of a personal organization | Yes | [`personal_org_rotation_acks.rs`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_acks.rs) |
 | Move | Yes. Sync recites locally pinned descendants after the server acknowledges the move | [`replay_container_move_intent`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs) |
-| Revoke | Yes. Recites locally pinned descendants after a direct grant revoke | [`execute_revoke`](../../../packages/core/crates/tearleads-runtime/src/commands_remote_containers_rotate.rs) |
+| Revoke | Yes. Recites locally pinned descendants after a direct grant revoke | [`execute_revoke`](../../../packages/core/crates/tearleads-runtime/src/containers/commands_remote_containers_rotate.rs) |
 | Rekey | Yes. Recites locally pinned descendants after synchronous and resumable ancestor KEK repairs | [`ancestor_repair.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs), [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_recite.rs) |
 
 `commands_remote_containers_rotate.rs` also had a direct move and a direct
@@ -116,9 +116,9 @@ of the engine. All of this is read, not run.
 
 | Lost | What a user notices | Suggested fix |
 | --- | --- | --- |
-| The list of finished downloads. The engine records them ([`sync_download_history.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_download_history.rs)), while the panel used to read the SDK's own list | Explorer's Downloads panel never showed a finished download | **Fixed.** [`domainDownloadHistory.ts`](../../../packages/app/src/providers/sdk/domainDownloadHistory.ts) reads and clears the engine's list via `listDownloadHistory` / `clearDownloadHistory`, and the dead in-memory SDK store in [`downloadHistory.ts`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts) was removed |
-| The security incident for a group whose signed name differs from the shown one. Previously [`engineContainerContentsOps.ts:350`](../../../packages/client-sdk/src/engine-workflows/containers/engineContainerContentsOps.ts) only logged it and returned `false` | The share failed without a reason, and System Monitor listed no incident | **Fixed.** The engine verifies `chosenGroupName` and records an `object_mismatch` incident on mismatch ([`tests_remote_org_group_share_by_intent.rs`](../../../packages/core/crates/tearleads-runtime/src/tests_remote_org_group_share_by_intent.rs)) |
-| Text in an open note that could not be saved, when another device purges the note. Previously the engine kept a purged note only if something in the database was unsent ([`purge.rs:236`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs)), without asking the open note | The note closed and unsaved text was lost after a failed save just before a remote purge | **Fixed.** Purge settlement flushes dirty open sessions into Recovery before teardown (`flushed_dirty_session` in [`purge.rs`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs), covered by [`tests_open_note_unsaved_purge.rs`](../../../packages/core/crates/tearleads-runtime/src/tests_open_note_unsaved_purge.rs)) |
+| The list of finished downloads. The engine records them ([`sync_download_history.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_download_history.rs)), while the panel used to read the SDK's own list | Explorer's Downloads panel never showed a finished download | **Fixed.** [`domainDownloadHistory.ts`](../../../packages/app/src/providers/sdk/domainDownloadHistory.ts) reads and clears the engine's list via `listDownloadHistory` / `clearDownloadHistory`, and the dead in-memory SDK store in [`downloadHistory.ts`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts) was removed |
+| The security incident for a group whose signed name differs from the shown one. Previously [`engineContainerContentsOps.ts:350`](../../../packages/client-sdk/src/engine-workflows/containers/engineContainerContentsOps.ts) only logged it and returned `false` | The share failed without a reason, and System Monitor listed no incident | **Fixed.** The engine verifies `chosenGroupName` and records an `object_mismatch` incident on mismatch ([`tests_remote_org_group_share_by_intent.rs`](../../../packages/core/crates/tearleads-runtime/src/org/groups/tests_remote_org_group_share_by_intent.rs)) |
+| Text in an open note that could not be saved, when another device purges the note. Previously the engine kept a purged note only if something in the database was unsent ([`purge.rs:236`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs)), without asking the open note | The note closed and unsaved text was lost after a failed save just before a remote purge | **Fixed.** Purge settlement flushes dirty open sessions into Recovery before teardown (`flushed_dirty_session` in [`purge.rs`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs), covered by [`tests_open_note_unsaved_purge.rs`](../../../packages/core/crates/tearleads-runtime/src/containers/tests_open_note_unsaved_purge.rs)) |
 
 One command that was taken out is no loss. `rotateDeviceKeyEpoch` renewed a
 user's key without removing a device. The old client (commit `337225559`) had no
@@ -143,7 +143,7 @@ The old client kept a queue of documents it had heard of and not read yet
 `list_due_pending_discoveries`, `acknowledge_pending_discoveries`,
 `next_pending_discovery_retry_at`). The engine keeps no such queue. At start it
 asks for every document it has no content for (`enqueue_unhydrated_documents`,
-[`sync_durable_recovery.rs:373`](../../../packages/core/crates/tearleads-runtime/src/sync_durable_recovery.rs)).
+[`sync_durable_recovery.rs:373`](../../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_durable_recovery.rs)).
 It missed a newer version of a document it did hold. That was entry 4, and
 `enqueue_owed_document_reads` in the same file asks for those now.
 
@@ -180,7 +180,7 @@ behind.
 
 `delete_matching_org_resume_resets` removed a note that said "list this
 organization from the start". The engine writes the notes
-([`sync_memberships.rs:100`](../../../packages/core/crates/tearleads-runtime/src/sync_memberships.rs))
+([`sync_memberships.rs:100`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_memberships.rs))
 and nothing acts on them. It does not have to: folders of a paused organization
 are not listed, so their positions do not move, and resuming lists the root
 folders without a position. The notes are dead data and can go as well, but not
@@ -191,7 +191,7 @@ that the engine reports carry them too.
 
 `run_index_backfill_batch` is a wrapper. The app calls
 `run_index_backfill_batch_with_cursor` through
-[`commands_sessions_history.rs:254`](../../../packages/core/crates/tearleads-runtime/src/commands_sessions_history.rs).
+[`commands_sessions_history.rs:254`](../../../packages/core/crates/tearleads-runtime/src/documents/commands_sessions_history.rs).
 `read_index_backfill_progress` and the coordinator in
 [`document_index_coordinator.rs`](../../../packages/core/crates/tearleads-client/src/subsystems/document_index_coordinator.rs)
 (`on_runtime_ready_changed`, `report_outcome`, `request_refresh`) are dead. The
@@ -215,11 +215,11 @@ app has its own in `engineDocumentIndexes.ts`.
 | --- | --- |
 | `verify_remote_history_against_local`, `verify_update_sequence_in_scratch` | `VerifyDocumentHistoryStepMachine` ([`step_doc_verify.rs:152`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)) |
 | `fetch_and_verify_purge_proof` | `RecoverDocumentPurgeStep` ([`step_doc_purge.rs:70`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_purge.rs)) |
-| `take_purge_hint_document_ids` | [`sync_runtime_events.rs:133`](../../../packages/core/crates/tearleads-runtime/src/sync_runtime_events.rs) |
+| `take_purge_hint_document_ids` | [`sync_runtime_events.rs:133`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_runtime_events.rs) |
 | `set_removed_slot_states` | The slot states are saved ([`step_attach_detach.rs:125`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_detach.rs)) |
-| `list_user_devices` | `DeviceListReadStep` ([`commands_verified_device_read.rs:196`](../../../packages/core/crates/tearleads-runtime/src/commands_verified_device_read.rs)) |
-| `load_document_summary` | `load_document_summary_core` ([`commands_queries.rs:286`](../../../packages/core/crates/tearleads-runtime/src/commands_queries.rs)) |
-| `load_local_organization_data_usage`, `load_org_profile_document_ids` | Both come with the read model ([`commands_org_read_model.rs`](../../../packages/core/crates/tearleads-runtime/src/commands_org_read_model.rs)) |
+| `list_user_devices` | `DeviceListReadStep` ([`commands_verified_device_read.rs:196`](../../../packages/core/crates/tearleads-runtime/src/auth/commands_verified_device_read.rs)) |
+| `load_document_summary` | `load_document_summary_core` ([`commands_queries.rs:286`](../../../packages/core/crates/tearleads-runtime/src/queries/commands_queries.rs)) |
+| `load_local_organization_data_usage`, `load_org_profile_document_ids` | Both come with the read model ([`commands_org_read_model.rs`](../../../packages/core/crates/tearleads-runtime/src/org/commands_org_read_model.rs)) |
 | `replace_document_attachment`, `remove_document_attachments`, `delete_document_row`, `list_recorded_attachment_slot_ids` | The versions in [`session_ops.rs`](../../../packages/core/crates/tearleads-engine/src/editing/session_ops.rs) that leave the commit to the caller |
 | `settle_local_intent_cas`, `list_local_intents_by_lane_status` | The settle functions in [`intent_ops.rs`](../../../packages/core/crates/tearleads-client/src/repos/intent_ops.rs), and the bounded list |
 
@@ -336,7 +336,7 @@ the SQLite tables intact for database compatibility and cache clearing via
   ([`session_root_proof.rs`](../../../packages/core/crates/tearleads-engine/src/sync/session_root_proof.rs),
   [`workflows_recite_pinned.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs),
   covered by
-  [`tests_restored_backup_proofs.rs`](../../../packages/core/crates/tearleads-runtime/src/tests_restored_backup_proofs.rs)).
+  [`tests_restored_backup_proofs.rs`](../../../packages/core/crates/tearleads-runtime/src/backup/tests_restored_backup_proofs.rs)).
 
 ## Documents that name these functions
 

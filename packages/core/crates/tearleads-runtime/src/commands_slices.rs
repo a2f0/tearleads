@@ -17,31 +17,33 @@ use tearleads_viewmodels::slice::SliceId;
 #[cfg(test)]
 use crate::commands::{opt_limit, opt_str, req_str};
 #[cfg(test)]
-use crate::commands_calendar_queries::cmd_query_calendar;
-#[cfg(test)]
-use crate::commands_contacts::cmd_list_contacts;
-#[cfg(test)]
-use crate::commands_containers::{
+use crate::containers::commands_containers::{
     cmd_list_containers, cmd_search_containers, encode_container_summaries, shown_container_ids,
 };
 #[cfg(test)]
-use crate::commands_doc_lifecycle::{cmd_list_document_container_links, cmd_list_document_history};
+use crate::documents::commands_doc_lifecycle::{
+    cmd_list_document_container_links, cmd_list_document_history,
+};
 #[cfg(test)]
-use crate::commands_documents::{cmd_list_documents, cmd_read_document};
+use crate::documents::commands_documents::{cmd_list_documents, cmd_read_document};
+use crate::documents::commands_projection::{count_pending_downloads, count_recovery_folders};
+use crate::host_bridge::EngineHostCallbacks;
 #[cfg(test)]
-use crate::commands_org::{
+use crate::host_bridge::HostStoragePort;
+#[cfg(test)]
+use crate::org::commands_org::{
     cmd_list_local_intents, cmd_list_local_sync_notices, cmd_list_org_sync_pauses,
     cmd_list_security_incidents,
 };
 #[cfg(test)]
-use crate::commands_org_read_model::cmd_get_org_read_model;
-use crate::commands_pending_writes::count_orphaned_documents;
-use crate::commands_projection::{count_pending_downloads, count_recovery_folders};
+use crate::org::commands_org_read_model::cmd_get_org_read_model;
 #[cfg(test)]
-use crate::commands_queries::{cmd_search_documents, encode_rich_document_summaries};
-use crate::host_bridge::EngineHostCallbacks;
+use crate::queries::commands_calendar_queries::cmd_query_calendar;
 #[cfg(test)]
-use crate::host_bridge::HostStoragePort;
+use crate::queries::commands_contacts::cmd_list_contacts;
+use crate::queries::commands_pending_writes::count_orphaned_documents;
+#[cfg(test)]
+use crate::queries::commands_queries::{cmd_search_documents, encode_rich_document_summaries};
 use crate::session_state::WasmEngineState;
 #[cfg(test)]
 pub(crate) use crate::slice_dirty::{dirty_slices_for_command, dirty_slices_for_save_document};

@@ -1,0 +1,334 @@
+//! Exhaustive field-level and negative decoder assertions for group commits and
+//! the roster and rotation `RemoteOrgWorkflowRequest` operations.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use tearleads_engine::admin::group_commit::GroupCommitChange;
+use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
+use tearleads_engine::auth::enrolled_signer::EnrolledSigner;
+use tearleads_proto::engine::v1::{
+    RemoteDeviceActor, RemoteDeviceActorKind, RemoteGroupCommit, RemoteOrgWorkflowOperation,
+    RemoteOrgWorkflowRequest,
+};
+use tearleads_proto::v1::ErrorCode;
+use zeroize::Zeroizing;
+
+use crate::auth::commands_remote_auth_parse::OwnedDeviceActor;
+use crate::auth::tests_remote_auth_parse::{actor_with, sample_open_root_identity};
+use crate::containers::tests_remote_container_proto::{HEX64_A, sample_author};
+use crate::org::commands_remote_org_local::OrgWorkflowSpec;
+use crate::org::groups::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
+use crate::org::proto_remote_org::{DecodedRemoteOrgWorkflow, decode_remote_org_workflow_request};
+use crate::org::tests_remote_org_proto::{decode_spec, org_req, sample_scope, sample_signer};
+use crate::remote::remote_tape::RemoteTapeSpec;
+
+/// Every field set, whichever operation reads it.
+fn sample_commit() -> RemoteGroupCommit {
+    RemoteGroupCommit {
+        scope: Some(sample_scope()),
+        group_id: "grp-1".to_owned(),
+        read_model_cursor: Some("cur-1".to_owned()),
+        author: Some(sample_author()),
+        user_id: Some("u-2".to_owned()),
+        container_id: Some("c-1".to_owned()),
+        access_level: Some("write".to_owned()),
+        name: Some("Family".to_owned()),
+        chosen_group_name: Some("Friends".to_owned()),
+    }
+}
+
+fn group_commit_req(
+    operation: RemoteOrgWorkflowOperation,
+    build: impl FnOnce(&mut RemoteGroupCommit),
+) -> RemoteOrgWorkflowRequest {
+    let mut commit = sample_commit();
+    build(&mut commit);
+    org_req(operation, |r| r.group_commit = Some(commit))
+}
+
+fn decode_commit(operation: RemoteOrgWorkflowOperation) -> GroupCommitSpec {
+    let spec = decode_spec(&group_commit_req(operation, |_| {}));
+    let wire_name = spec.operation_name();
+    let OrgWorkflowSpec::GroupCommit(commit) = spec else {
+        panic!("expected a group commit for {wire_name}");
+    };
+    *commit
+}
+
+#[test]
+fn group_commit_decoder_preserves_every_field() {
+    let commit = decode_commit(RemoteOrgWorkflowOperation::DeleteGroup);
+    assert_eq!(
+        commit.change,
+        RequestedGroupChange::Edit(GroupCommitChange::Delete)
+    );
+    assert_eq!(commit.scope.organization_id, "org-1");
+    assert_eq!(commit.scope.user_id, "u-1");
+    assert_eq!(commit.group_id, "grp-1");
+    assert_eq!(commit.read_model_cursor.as_deref(), Some("cur-1"));
+    assert_eq!(commit.chosen_group_name.as_deref(), Some("Friends"));
+    assert_eq!(commit.author.identity().1, "u-1");
+
+    let user_id = || "u-2".to_owned();
+    let container_id = || "c-1".to_owned();
+    for (operation, change) in [
+        (
+            RemoteOrgWorkflowOperation::RemoveUserFromGroup,
+            GroupCommitChange::RemoveUser { user_id: user_id() },
+        ),
+        (
+            RemoteOrgWorkflowOperation::SetGrant,
+            GroupCommitChange::SetGrant(PrincipalGrantEntry {
+                container_id: container_id(),
+                access_level: "write".to_owned(),
+            }),
+        ),
+        (
+            RemoteOrgWorkflowOperation::RevokeGrant,
+            GroupCommitChange::RevokeGrant {
+                container_id: container_id(),
+            },
+        ),
+    ] {
+        assert_eq!(
+            decode_commit(operation).change,
+            RequestedGroupChange::Edit(change)
+        );
+    }
+    assert_eq!(
+        decode_commit(RemoteOrgWorkflowOperation::AddUserToGroup).change,
+        RequestedGroupChange::AddUser { user_id: user_id() }
+    );
+    assert_eq!(
+        decode_commit(RemoteOrgWorkflowOperation::CreateGroup).change,
+        RequestedGroupChange::Create {
+            name: Zeroizing::new("Family".to_owned()),
+        }
+    );
+}
+
+#[test]
+fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
+    let req = group_commit_req(RemoteOrgWorkflowOperation::DeleteGroup, |c| {
+        let author = c.author.as_mut().unwrap();
+        author.use_enrolled_device_signer = true;
+        author.signer_device_id = Some("d-1".to_owned());
+        author.signer_public_key = None;
+        author.signer_secret_key = None;
+    });
+    let mut spec = RemoteTapeSpec::OrgWorkflow(Box::new(decode_spec(&req)));
+    let awaited = spec.awaited_signer().unwrap();
+    assert_eq!(
+        (awaited.user_id.as_str(), awaited.device_id.as_deref()),
+        ("u-1", Some("d-1"))
+    );
+    let signer = EnrolledSigner {
+        device_id: "d-1".to_owned(),
+        signer_name: "device:d-1:head".to_owned(),
+        signing_public_key: vec![1; 4],
+        signing_secret_key: Zeroizing::new(vec![2; 4]),
+        user_secret_keys_by_fingerprint: [(HEX64_A.to_owned(), Zeroizing::new(vec![9; 4]))].into(),
+    };
+    let fingerprint = signer.fingerprint();
+    spec.load_signer(signer);
+    assert!(spec.awaited_signer().is_none());
+    let RemoteTapeSpec::OrgWorkflow(loaded) = spec else {
+        panic!("expected an organization workflow");
+    };
+    let OrgWorkflowSpec::GroupCommit(commit) = *loaded else {
+        panic!("expected a group commit");
+    };
+    let author = commit.author.loaded().unwrap();
+    assert_eq!(author.signer_device_id, "device:d-1:head");
+    assert_eq!(author.signer_secret_key.to_vec(), vec![2; 4]);
+    // A commit that is saved now can be opened only with the key that signs it.
+    assert_eq!(commit.scope.signing_fingerprint, fingerprint);
+    assert_eq!(
+        commit.scope.device_signer.as_ref().unwrap().fingerprint,
+        fingerprint
+    );
+    let keys = &commit.caller_keys.user_secret_keys_by_fingerprint;
+    assert!(keys.contains_key(HEX64_A));
+
+    let leave = |edit: fn(&mut RemoteOrgWorkflowRequest)| {
+        org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
+            r.organization_id = Some("org-1".to_owned());
+            r.user_id = Some("u-1".to_owned());
+            r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
+            edit(r);
+        })
+    };
+    let spec = RemoteTapeSpec::OrgWorkflow(Box::new(decode_spec(&leave(|_| {}))));
+    assert_eq!(spec.awaited_signer().unwrap().user_id, "u-1");
+    for bad in [
+        leave(|r| r.user_id = None),
+        leave(|r| r.signer = Some(sample_signer())),
+        leave(|r| r.withdraw = true),
+        leave(|r| r.actor = Some(RemoteDeviceActor::default())),
+    ] {
+        let refused = decode_remote_org_workflow_request(&bad, None);
+        assert!(matches!(refused, Err(err) if err.code == ErrorCode::InvalidArgument));
+    }
+}
+
+#[test]
+fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
+    type Edit = fn(&mut RemoteGroupCommit);
+    let edits: [(RemoteOrgWorkflowOperation, Edit); 12] = [
+        (RemoteOrgWorkflowOperation::DeleteGroup, |c| c.scope = None),
+        (RemoteOrgWorkflowOperation::DeleteGroup, |c| c.author = None),
+        (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
+            c.group_id = String::new();
+        }),
+        // Another organization's or another user's author for this scope.
+        (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
+            c.author.as_mut().unwrap().organization_id = "org-2".to_owned();
+        }),
+        (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
+            c.author.as_mut().unwrap().signer_user_id = "u-9".to_owned();
+        }),
+        (RemoteOrgWorkflowOperation::CreateGroup, |c| {
+            c.name = None;
+        }),
+        (RemoteOrgWorkflowOperation::AddUserToGroup, |c| {
+            c.user_id = None;
+        }),
+        (RemoteOrgWorkflowOperation::RemoveUserFromGroup, |c| {
+            c.user_id = Some(String::new());
+        }),
+        (RemoteOrgWorkflowOperation::SetGrant, |c| {
+            c.container_id = None;
+        }),
+        (RemoteOrgWorkflowOperation::SetGrant, |c| {
+            c.access_level = None;
+        }),
+        (RemoteOrgWorkflowOperation::RevokeGrant, |c| {
+            c.container_id = None;
+        }),
+        (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
+            c.read_model_cursor = Some(String::new());
+        }),
+    ];
+    let mut cases: Vec<_> = edits
+        .into_iter()
+        .map(|(operation, edit)| group_commit_req(operation, edit))
+        .collect();
+    cases.push(org_req(RemoteOrgWorkflowOperation::CreateGroup, |_| {}));
+    for (index, case) in cases.iter().enumerate() {
+        assert!(
+            matches!(decode_remote_org_workflow_request(case, None), Err(e) if e.code == ErrorCode::InvalidArgument),
+            "case {index}"
+        );
+    }
+}
+
+#[test]
+fn org_decoder_preserves_rotation_fields() {
+    let open = sample_open_root_identity();
+    let mut rot_req = org_req(RemoteOrgWorkflowOperation::FlushPersonalOrgRotation, |r| {
+        r.organization_id = Some("org-1".to_owned());
+        r.user_id = Some("u-1".to_owned());
+    });
+    rot_req.root_signing_public_key = Some(open.keys().signing_public_key.clone());
+    rot_req.root_recovery_public_key = Some(open.keys().recovery_public_key.clone());
+    rot_req.actor = Some(actor_with(RemoteDeviceActorKind::Root, |a| {
+        a.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
+    }));
+    rot_req.current_key_epoch = Some(2);
+    rot_req.include_all_members = true;
+    let DecodedRemoteOrgWorkflow::Spec(spec) =
+        decode_remote_org_workflow_request(&rot_req, Some(&open)).unwrap()
+    else {
+        panic!("expected OrgWorkflowSpec");
+    };
+    let OrgWorkflowSpec::FlushPersonalOrgRotation(rot) = *spec else {
+        panic!("expected FlushPersonalOrgRotation");
+    };
+    assert!(matches!(rot.actor, OwnedDeviceActor::Root(_)));
+    assert_eq!(rot.explicit_current_key_epoch, Some(2));
+    assert!(rot.include_all_members);
+
+    // Fails closed if open root identity is missing or public keys mismatch.
+    let mut bad_pub_req = rot_req.clone();
+    bad_pub_req.root_signing_public_key = Some(vec![9; 4]);
+    for (req, held) in [(&rot_req, None), (&bad_pub_req, Some(&open))] {
+        assert!(matches!(
+            decode_remote_org_workflow_request(req, held),
+            Err(err) if err.code == ErrorCode::InvalidArgument
+        ));
+    }
+}
+
+#[test]
+fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
+    let bad_org_cases = vec![
+        RemoteOrgWorkflowRequest::default(),
+        org_req(
+            RemoteOrgWorkflowOperation::UpdateOrganizationMembership,
+            |r| r.organization_id = Some("org-1".to_owned()),
+        ),
+        org_req(
+            RemoteOrgWorkflowOperation::SetRosterTwoFactorRequired,
+            |r| {
+                r.organization_id = Some("org-1".to_owned());
+                r.user_id = Some("u-1".to_owned());
+            },
+        ),
+        org_req(RemoteOrgWorkflowOperation::UpdateOrgProfile, |r| {
+            r.organization_id = Some("org-1".to_owned());
+        }),
+        org_req(RemoteOrgWorkflowOperation::UpdateOrgProfile, |r| {
+            r.organization_id = Some("org-1".to_owned());
+            r.profile_document_id = Some("doc-1".to_owned());
+            r.clear_profile_document_id = true;
+        }),
+        org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
+            r.organization_id = Some("org-1".to_owned());
+            r.withdraw = true;
+            r.signer = Some(sample_signer());
+        }),
+        org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
+            r.organization_id = Some("org-1".to_owned());
+        }),
+        org_req(RemoteOrgWorkflowOperation::ImportVerifiedUser, |r| {
+            r.user_id = Some("u-1".to_owned());
+            r.provenance = 99;
+        }),
+        org_req(RemoteOrgWorkflowOperation::FlushPersonalOrgRotation, |r| {
+            r.organization_id = Some("org-1".to_owned());
+            r.user_id = Some("u-1".to_owned());
+            r.root_signing_public_key = Some(vec![1; 4]);
+            r.root_recovery_public_key = Some(vec![3; 4]);
+            r.current_key_epoch = Some(0);
+        }),
+    ];
+    for bad_org in bad_org_cases {
+        let Err(err) = decode_remote_org_workflow_request(&bad_org, None) else {
+            panic!("expected invalid_argument for malformed org workflow");
+        };
+        assert_eq!(err.code, ErrorCode::InvalidArgument);
+    }
+    #[cfg(not(feature = "billing"))]
+    {
+        let restore_req = org_req(RemoteOrgWorkflowOperation::CreateOrganization, |r| {
+            r.user_id = Some("u-1".to_owned());
+            r.organization_id = Some("org-1".to_owned());
+            r.finalize_replacement = true;
+            r.native_subscription_restore = true;
+        });
+        let err = decode_remote_org_workflow_request(&restore_req, None).err();
+        assert!(err.is_some_and(|err| err.message.contains("unavailable in this build")));
+    }
+}
+
+#[test]
+fn org_decoder_rejects_empty_optional_bytes() {
+    let bad = org_req(RemoteOrgWorkflowOperation::CreateOrganization, |r| {
+        r.finalize_replacement = true;
+        r.user_id = Some("u-1".to_owned());
+        r.replaces_organization_id = Some("org-old".to_owned());
+        r.replacement_signer_public_key = Some(Vec::new());
+    });
+    let refused = decode_remote_org_workflow_request(&bad, None);
+    assert!(matches!(refused, Err(err) if err.code == ErrorCode::InvalidArgument));
+}

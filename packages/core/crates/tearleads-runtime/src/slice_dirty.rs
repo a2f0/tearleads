@@ -7,11 +7,11 @@ use tearleads_client::execution::HostEffect;
 use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(test)]
-use crate::commands_projection::dirty_slices_for_projection_command;
+use crate::documents::commands_projection::dirty_slices_for_projection_command;
 #[cfg(test)]
-use crate::commands_remote_org_local::dirty_slices_for_policy_journal_command;
+use crate::documents::commands_sessions::dirty_slices_for_session_command;
 #[cfg(test)]
-use crate::commands_sessions::dirty_slices_for_session_command;
+use crate::org::commands_remote_org_local::dirty_slices_for_policy_journal_command;
 
 /// The keys for documents whose access or folders changed, beside a canonical
 /// key. `documents` is not expanded there, and a contact shows its access too.
@@ -153,7 +153,7 @@ fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec
         "ensureSystemContainer"
             if result.get("documentsMoved").and_then(Value::as_bool) == Some(true) =>
         {
-            Some(crate::proto_containers_mutations::DELETE_PURGE_SLICES.to_vec())
+            Some(crate::containers::proto_containers_mutations::DELETE_PURGE_SLICES.to_vec())
         }
         "ensureSystemContainer"
             if result.get("created").and_then(Value::as_bool) == Some(true)

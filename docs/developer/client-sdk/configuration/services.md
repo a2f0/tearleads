@@ -68,14 +68,14 @@ A host that shows an organization's groups asks for them with
 ([`engineGroupNames.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineGroupNames.ts)).
 Sync then reads the names that the device lacks in the background, stores them,
 and reports the `org-manager` slice as changed for each batch
-([`sync_group_names.rs`](../../../../packages/core/crates/tearleads-runtime/src/sync_group_names.rs)).
+([`sync_group_names.rs`](../../../../packages/core/crates/tearleads-runtime/src/sync/sync_group_names.rs)).
 Until then a custom group has an empty `name`. `nameUnreadable` marks one that
 nobody can read.
 
 Group membership add/remove inputs require `expectedGroupName`, captured from
 the label the user selected. The engine verifies the signed policy name before
 recipient resolution or key use
-([`commands_remote_org_group_access.rs`](../../../../packages/core/crates/tearleads-runtime/src/commands_remote_org_group_access.rs),
+([`commands_remote_org_group_access.rs`](../../../../packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_group_access.rs),
 [`group_metadata.rs`](../../../../packages/core/crates/tearleads-engine/src/admin/group_metadata.rs)).
 A mismatch fails closed and is reported as a
 [security incident](../../../security-guarantees/identity-and-policy.md#local-security-incident-detection).
@@ -238,7 +238,7 @@ resolves to `null`
 The same goes for taking a folder away from a group. That changes the group's
 signed policy and gives the group a new key, so the engine first reads the
 organization's policies and whoever in the group it does not know
-([`commands_remote_org_group_basis.rs`](../../../../packages/core/crates/tearleads-runtime/src/commands_remote_org_group_basis.rs)).
+([`commands_remote_org_group_basis.rs`](../../../../packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_group_basis.rs)).
 For many groups or people it does so in several runs, and the SDK asks again
 until it is done.
 The engine signs with the keys of live sync. If that has not started yet, the SDK

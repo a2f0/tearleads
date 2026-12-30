@@ -19,9 +19,9 @@ use tearleads_proto::engine::v1::{
     get_slice_snapshot_response,
 };
 
+use crate::containers::tests_proto_containers::TestRes;
+use crate::documents::tests_proto_attribution_slices::rewind_doc_to_pre_v36_and_migrate;
 use crate::host_bridge::HostStoragePort;
-use crate::tests_proto_attribution_slices::rewind_doc_to_pre_v36_and_migrate;
-use crate::tests_proto_containers::TestRes;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 pub(crate) fn slice_rev_map(h: &mut ProtoHarness) -> TestRes<BTreeMap<String, u64>> {

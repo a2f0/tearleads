@@ -329,7 +329,7 @@ export async function closeEngineRootIdentityIfOpen(
 
 // Keep in sync with `resolve_open_root_identity`,
 // `verify_root_matches_signing_public_key`, and `verify_root_matches_public_keys`
-// in `packages/core/crates/tearleads-runtime/src/proto_remote_auth_shared.rs`.
+// in `packages/core/crates/tearleads-runtime/src/auth/proto_remote_auth_shared.rs`.
 const STALE_OPEN_ROOT_IDENTITY_PATTERN =
   /open root identity (?:is required|does not match)/i;
 
