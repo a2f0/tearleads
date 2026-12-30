@@ -1,6 +1,6 @@
-//! Tests for bounded completed download history (`listDownloadHistory`,
-//! `clearDownloadHistory`, live-sync completion recording, logout reset) and
-//! `remoteContainerMutation` `operation: "recoverDetachedAttachments"`.
+//! Tests for bounded completed download history (`ListDownloadHistory`,
+//! `ClearDownloadHistory`, live-sync completion recording, logout reset) and
+//! `RemoteContainerMutation` `RecoverDetachedAttachments`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -9,18 +9,41 @@ use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_pending_attachments, upsert_attachment_blob_projection,
 };
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::step_attach::HydratedAttachmentDownload;
+use tearleads_proto::engine::v1 as pb;
 
 use crate::host_bridge::HostStoragePort;
+use crate::session_state::WasmEngineState;
 use crate::sync::sync_download_history::{
     CompletedDownloadHistory, CompletedDownloadItem, MAX_COMPLETED_DOWNLOADS,
     record_completed_attachment_downloads,
 };
 use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::call_ok;
-use crate::tests::test_blob_key_b64;
+use crate::test_host::{
+    NativeCallbackHost, clear_download_history_proto, install_blob_key_proto,
+    last_remote_workflow_result, list_download_history_proto, list_slice_revisions_proto,
+    parse_workflow_data_json, remote_container_mutation_proto, save_doc_proto_req,
+    save_document_proto, sync_logout_proto, write_blob_proto,
+};
+
+fn save_synced_note(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    text: &str,
+) {
+    let mut save_req = save_doc_proto_req(
+        local_id,
+        RUNTIME_SEED,
+        Some(CTR_ID),
+        Some(ORG_ID),
+        Some("note"),
+        Some(text),
+    );
+    save_req.document_id = Some(DOC_ID.to_owned());
+    let _ = save_document_proto(host, state, &save_req);
+}
 
 #[test]
 fn download_history_deduplicates_orders_newest_first_and_enforces_2000_cap() {
@@ -45,12 +68,17 @@ fn download_history_deduplicates_orders_newest_first_and_enforces_2000_cap() {
         title: Some("Projects Renamed".to_owned()),
     });
 
-    let encoded = history.encode_newest_first();
-    assert_eq!(encoded.len(), 2);
-    assert_eq!(encoded[0]["objectKind"], "container");
-    assert_eq!(encoded[0]["title"], "Projects Renamed");
-    assert_eq!(encoded[1]["objectKind"], "document");
-    assert_eq!(encoded[1]["localId"], "doc-1");
+    let items: Vec<&CompletedDownloadItem> = history.items_newest_first().collect();
+    assert_eq!(items.len(), 2);
+    assert!(matches!(
+        items[0],
+        CompletedDownloadItem::Container { title, .. }
+            if title.as_deref() == Some("Projects Renamed")
+    ));
+    assert!(matches!(
+        items[1],
+        CompletedDownloadItem::Document { local_id, .. } if local_id == "doc-1"
+    ));
 
     // Verify hard cap of 2,000 items drops the oldest entries.
     for idx in 0..(MAX_COMPLETED_DOWNLOADS + 25) {
@@ -61,19 +89,20 @@ fn download_history_deduplicates_orders_newest_first_and_enforces_2000_cap() {
             container_id: None,
         });
     }
-    let capped = history.encode_newest_first();
+    let capped: Vec<&CompletedDownloadItem> = history.items_newest_first().collect();
     assert_eq!(capped.len(), MAX_COMPLETED_DOWNLOADS);
-    assert_eq!(
-        capped[0]["localId"],
-        format!("cap-{}", MAX_COMPLETED_DOWNLOADS + 24)
-    );
-    assert_eq!(capped[MAX_COMPLETED_DOWNLOADS - 1]["localId"], "cap-25");
+    assert!(matches!(
+        capped[0],
+        CompletedDownloadItem::Document { local_id, .. }
+            if local_id == &format!("cap-{}", MAX_COMPLETED_DOWNLOADS + 24)
+    ));
+    assert!(matches!(
+        capped[MAX_COMPLETED_DOWNLOADS - 1],
+        CompletedDownloadItem::Document { local_id, .. } if local_id == "cap-25"
+    ));
 
     assert!(history.clear());
-    assert_eq!(
-        history.encode_newest_first(),
-        Vec::<serde_json::Value>::new()
-    );
+    assert_eq!(history.items_newest_first().count(), 0);
     assert!(!history.clear());
 }
 
@@ -81,27 +110,11 @@ fn download_history_deduplicates_orders_newest_first_and_enforces_2000_cap() {
 fn download_history_commands_roundtrip_clear_slice_and_reset_on_logout() {
     let (host, mut state, _creds) = setup_authed_engine(true);
 
-    let empty = call_ok(&host, &mut state, "listDownloadHistory", &json!({}));
-    assert_eq!(empty["items"], json!([]));
-    let clear_noop = call_ok(&host, &mut state, "clearDownloadHistory", &json!({}));
-    assert_eq!(clear_noop["cleared"], json!(false));
+    assert_eq!(list_download_history_proto(&host, &mut state).len(), 0);
+    assert!(!clear_download_history_proto(&host, &mut state));
 
     // Seed a projected document so attachment completion resolves title + containerId.
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "saveDocument",
-        &json!({
-            "appKind": "documents",
-            "localId": "local-dl-1",
-            "documentId": DOC_ID,
-            "containerId": CTR_ID,
-            "organizationId": ORG_ID,
-            "documentKind": "note",
-            "text": "Field Notes\nBody",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
+    save_synced_note(&host, &mut state, "local-dl-1", "Field Notes\nBody");
 
     {
         let mut storage = HostStoragePort::new(&host);
@@ -120,28 +133,26 @@ fn download_history_commands_roundtrip_clear_slice_and_reset_on_logout() {
         );
     }
 
-    let listed = call_ok(&host, &mut state, "listDownloadHistory", &json!({}));
-    assert_eq!(listed["items"].as_array().unwrap().len(), 1);
-    assert_eq!(listed["items"][0]["objectKind"], "attachment");
-    assert_eq!(listed["items"][0]["slotId"], "slot-a");
-    assert_eq!(listed["items"][0]["fileName"], "photo.png");
-    assert_eq!(listed["items"][0]["title"], "Field Notes");
-    assert_eq!(listed["items"][0]["containerId"], CTR_ID);
-    assert_eq!(listed["items"][0]["storageKey"], "blob-b1");
-    assert_eq!(listed["items"][0]["blobId"], "b1");
+    let listed = list_download_history_proto(&host, &mut state);
+    assert_eq!(listed.len(), 1);
+    let Some(pb::completed_download_item::Item::Attachment(att)) = &listed[0].item else {
+        panic!("expected attachment download item, got {:?}", listed[0]);
+    };
+    assert_eq!(att.slot_id, "slot-a");
+    assert_eq!(att.file_name, "photo.png");
+    assert_eq!(att.title, "Field Notes");
+    assert_eq!(att.container_id.as_deref(), Some(CTR_ID));
+    assert_eq!(att.storage_key, "blob-b1");
+    assert_eq!(att.blob_id.as_deref(), Some("b1"));
 
-    // clearDownloadHistory bumps sync-queues slice revision.
-    let before_revs = call_ok(&host, &mut state, "listSliceRevisions", &json!({}));
-    let cleared = call_ok(&host, &mut state, "clearDownloadHistory", &json!({}));
-    assert_eq!(cleared["cleared"], json!(true));
-    let after_revs = call_ok(&host, &mut state, "listSliceRevisions", &json!({}));
+    // ClearDownloadHistory bumps sync-queues slice revision.
+    let before_revs = list_slice_revisions_proto(&host, &mut state);
+    assert!(clear_download_history_proto(&host, &mut state));
+    let after_revs = list_slice_revisions_proto(&host, &mut state);
     assert_ne!(before_revs, after_revs);
-    assert_eq!(
-        call_ok(&host, &mut state, "listDownloadHistory", &json!({}))["items"],
-        json!([])
-    );
+    assert_eq!(list_download_history_proto(&host, &mut state).len(), 0);
 
-    // Re-record an item and verify syncLogout wipes download history.
+    // Re-record an item and verify SyncLogout wipes download history.
     state
         .sync
         .as_mut()
@@ -152,58 +163,20 @@ fn download_history_commands_roundtrip_clear_slice_and_reset_on_logout() {
             document_id: "meta-doc".to_owned(),
             title: Some("Root".to_owned()),
         });
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncLogout",
-        &json!({ "revokeSession": false }),
-    );
-    assert_eq!(
-        call_ok(&host, &mut state, "listDownloadHistory", &json!({}))["items"],
-        json!([])
-    );
+    let _ = sync_logout_proto(&host, &mut state);
+    assert_eq!(list_download_history_proto(&host, &mut state).len(), 0);
 }
 
 #[test]
 fn remote_container_mutation_recover_detached_attachments_recovers_local_and_enqueues_sync() {
     let (host, mut state, _creds) = setup_authed_engine(true);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "installBlobKey",
-        &json!({
-            "blobKeyBase64": test_blob_key_b64(),
-            "blobNamespace": "ns-recover-test"
-        }),
-    );
+    install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "ns-recover-test");
 
     let plaintext = b"restored from local encrypted blob store";
     let sha = hex_lower(&sha256_bytes(plaintext));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "writeBlob",
-        &json!({
-            "storageKey": "blob-prior-1",
-            "dataBase64": encode_canonical_base64(plaintext)
-        }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "saveDocument",
-        &json!({
-            "appKind": "documents",
-            "localId": "local-rec-1",
-            "documentId": DOC_ID,
-            "containerId": CTR_ID,
-            "organizationId": ORG_ID,
-            "documentKind": "note",
-            "title": "Restored Note",
-            "text": "hello",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
+    write_blob_proto(&host, &mut state, "blob-prior-1", plaintext);
+    save_synced_note(&host, &mut state, "local-rec-1", "Restored Note\nhello");
+
     {
         let mut storage = HostStoragePort::new(&host);
         upsert_attachment_blob_projection(
@@ -223,33 +196,29 @@ fn remote_container_mutation_recover_detached_attachments_recovers_local_and_enq
         .unwrap();
     }
 
-    let res = call_ok(
-        &host,
-        &mut state,
-        "remoteContainerMutation",
-        &json!({
-            "operation": "recoverDetachedAttachments",
-            "localId": "local-rec-1",
-            "documentId": DOC_ID,
-            "attachments": [{
-                "slotId": "slot-r1",
-                "name": "doc.txt",
-                "mimeType": "text/plain",
-                "byteLength": plaintext.len(),
-                "contentSha256": sha,
-            }]
-        }),
-    );
-    let wf = &res["lastWorkflowResult"];
-    assert_eq!(wf["ok"], json!(true));
-    assert_eq!(wf["operation"], "recoverDetachedAttachments");
-    assert_eq!(wf["data"]["recovered"][0]["slotId"], "slot-r1");
-    assert_eq!(wf["data"]["recovered"][0]["source"], "local");
+    let mut req = pb::RemoteContainerMutationRequest::default();
+    req.set_operation(pb::RemoteContainerMutationOperation::RecoverDetachedAttachments);
+    req.local_id = Some("local-rec-1".to_owned());
+    req.document_id = Some(DOC_ID.to_owned());
+    req.attachments = vec![pb::RemoteDetachedAttachmentTarget {
+        slot_id: "slot-r1".to_owned(),
+        name: "doc.txt".to_owned(),
+        mime_type: Some("text/plain".to_owned()),
+        byte_length: u64::try_from(plaintext.len()).unwrap(),
+        content_sha256: sha.clone(),
+    }];
+    let status = remote_container_mutation_proto(&host, &mut state, &req);
+    let wf = last_remote_workflow_result(&status);
+    assert!(wf.ok);
+    assert_eq!(wf.operation, "recoverDetachedAttachments");
+    let data = parse_workflow_data_json(wf);
+    assert_eq!(data["recovered"][0]["slotId"], "slot-r1");
+    assert_eq!(data["recovered"][0]["source"], "local");
     assert_eq!(
-        wf["data"]["recovered"][0]["storageKey"],
+        data["recovered"][0]["storageKey"],
         format!("blob-local-{sha}")
     );
-    assert_eq!(wf["data"]["unrecoveredSlotIds"], json!([]));
+    assert_eq!(data["unrecoveredSlotIds"], json!([]));
 
     let mut storage = HostStoragePort::new(&host);
     let pending = list_pending_attachments(&mut storage, "local-rec-1").unwrap();

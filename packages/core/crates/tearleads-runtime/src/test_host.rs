@@ -21,20 +21,26 @@ pub(crate) use crate::test_host_proto::{
     deliver_http_json_proto, find_send_http_effect, get_blob_thumbnail_proto, get_container_proto,
     install_blob_key_proto, last_remote_workflow_result, list_slice_revisions_proto,
     nullable_fields, open_new_session_proto, open_session_proto, open_session_req,
-    purge_container_proto, queue_attachment_sync_proto, queue_doc_sync_proto, read_blob_proto,
-    record_blob_thumbnail_proto, save_doc_proto_req, save_document_proto, save_note_proto,
-    search_documents_proto, set_container_primary_doc_proto, set_org_sync_pause_proto,
-    set_text_edit, sync_step_proto, upsert_and_save_note_proto, upsert_child_container_proto,
-    upsert_container_proto, upsert_container_req_proto, write_blob_proto,
+    purge_container_proto, queue_attachment_sync_proto, queue_doc_sync_if_needed_proto,
+    queue_doc_sync_proto, read_blob_proto, record_blob_thumbnail_proto, save_doc_proto_req,
+    save_document_proto, save_note_proto, search_documents_proto, set_container_primary_doc_proto,
+    set_org_sync_pause_proto, set_text_edit, sync_step_proto, upsert_and_save_note_proto,
+    upsert_child_container_proto, upsert_container_proto, upsert_container_req_proto,
+    write_blob_proto,
 };
 pub(crate) use crate::test_host_sync::{
-    acknowledge_ws_proto, deliver_http_raw_proto, find_scheduled_timer_effect,
-    find_send_ws_text_effect, open_identity_proto, parse_workflow_data_json, remote_auth_proto,
-    remote_org_proto, require_send_http_effect, send_known_containers_ack_proto,
-    sync_deliver_http_error_proto, sync_init_origin_proto, sync_install_basic_author_proto,
-    sync_logout_proto, sync_on_timer_proto, sync_on_ws_close_proto, sync_on_ws_frame_proto,
-    sync_on_ws_open_proto, sync_request_crawl_proto, sync_set_online_proto, sync_set_session_proto,
-    sync_status_proto, take_remote_result_proto,
+    acknowledge_ws_proto, clear_download_history_proto, deliver_http_raw_proto,
+    find_scheduled_timer_effect, find_send_http_by_url, find_send_ws_text_effect,
+    list_download_history_proto, list_security_incidents_proto, open_identity_proto,
+    parse_workflow_data_json, record_security_incident_proto,
+};
+pub(crate) use crate::test_host_sync::{
+    remote_auth_proto, remote_container_mutation_proto, remote_org_proto, require_send_http_effect,
+    send_known_containers_ack_proto, sync_deliver_http_error_proto, sync_init_origin_proto,
+    sync_install_basic_author_proto, sync_logout_proto, sync_on_timer_proto,
+    sync_on_ws_close_proto, sync_on_ws_frame_proto, sync_on_ws_open_proto,
+    sync_request_crawl_proto, sync_set_online_proto, sync_set_session_proto, sync_status_proto,
+    take_remote_result_proto,
 };
 
 pub(crate) struct NativeCallbackHost {

@@ -55,35 +55,36 @@ pub(crate) fn open_identity_proto(
     )
 }
 
-pub(crate) fn remote_auth_proto(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
-    req: &pb::RemoteAuthWorkflowRequest,
-) -> pb::SyncStatus {
-    status_rpc(
-        host,
-        state,
-        REMOTE_SVC,
-        "RemoteAuthWorkflow",
-        req,
-        |r: pb::RemoteAuthWorkflowResponse| r.status,
-    )
+macro_rules! remote_status_rpc {
+    ($fn_name:ident, $rpc:literal, $req:ident, $resp:ident) => {
+        pub(crate) fn $fn_name(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            req: &pb::$req,
+        ) -> pb::SyncStatus {
+            status_rpc(host, state, REMOTE_SVC, $rpc, req, |r: pb::$resp| r.status)
+        }
+    };
 }
 
-pub(crate) fn remote_org_proto(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
-    req: &pb::RemoteOrgWorkflowRequest,
-) -> pb::SyncStatus {
-    status_rpc(
-        host,
-        state,
-        REMOTE_SVC,
-        "RemoteOrgWorkflow",
-        req,
-        |r: pb::RemoteOrgWorkflowResponse| r.status,
-    )
-}
+remote_status_rpc!(
+    remote_auth_proto,
+    "RemoteAuthWorkflow",
+    RemoteAuthWorkflowRequest,
+    RemoteAuthWorkflowResponse
+);
+remote_status_rpc!(
+    remote_org_proto,
+    "RemoteOrgWorkflow",
+    RemoteOrgWorkflowRequest,
+    RemoteOrgWorkflowResponse
+);
+remote_status_rpc!(
+    remote_container_mutation_proto,
+    "RemoteContainerMutation",
+    RemoteContainerMutationRequest,
+    RemoteContainerMutationResponse
+);
 
 pub(crate) fn take_remote_result_proto(
     host: &dyn EngineHostCallbacks,
@@ -360,6 +361,95 @@ pub(crate) fn require_send_http_effect(status: &pb::SyncStatus) -> &pb::SendHttp
     find_send_http_effect(status).expect("expected sendHttp effect")
 }
 
+pub(crate) fn find_send_http_by_url<'a>(
+    status: &'a pb::SyncStatus,
+    needle: &str,
+) -> Option<&'a pb::SendHttpEffect> {
+    status.effects.iter().find_map(|eff| match &eff.effect {
+        Some(pb::host_effect::Effect::SendHttp(http)) if http.url.contains(needle) => Some(http),
+        _ => None,
+    })
+}
+
+pub(crate) fn list_security_incidents_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+) -> Vec<pb::SecurityIncidentSummary> {
+    call_proto_ok::<_, pb::ListSecurityIncidentsResponse>(
+        host,
+        state,
+        "tearleads.engine.v1.EngineOrgService/ListSecurityIncidents",
+        &pb::ListSecurityIncidentsRequest { limit: None },
+    )
+    .incidents
+}
+
+pub(crate) fn record_security_incident_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    code: &str,
+    operation: &str,
+    object_kind: &str,
+    object_id: Option<&str>,
+    organization_id: Option<&str>,
+) {
+    let _: pb::RecordSecurityIncidentResponse = call_proto_ok(
+        host,
+        state,
+        "tearleads.engine.v1.EngineOrgService/RecordSecurityIncident",
+        &pb::RecordSecurityIncidentRequest {
+            code: code.to_owned(),
+            operation: operation.to_owned(),
+            object_kind: object_kind.to_owned(),
+            object_id: object_id.map(str::to_owned),
+            organization_id: organization_id.map(str::to_owned),
+            trust_domain: None,
+            evidence_hashes: HashMap::new(),
+            detected_at: None,
+            last_detected_at: None,
+            occurrence_count: None,
+        },
+    );
+}
+
+fn query_empty<Req, Resp, Out>(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    rpc: &str,
+    extract: fn(Resp) -> Out,
+) -> Out
+where
+    Req: tearleads_proto::Message + Default,
+    Resp: tearleads_proto::Message + Default,
+{
+    let method = format!("tearleads.engine.v1.EngineQueryService/{rpc}");
+    extract(call_proto_ok(host, state, &method, &Req::default()))
+}
+
+pub(crate) fn list_download_history_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+) -> Vec<pb::CompletedDownloadItem> {
+    query_empty::<pb::ListDownloadHistoryRequest, pb::ListDownloadHistoryResponse, _>(
+        host,
+        state,
+        "ListDownloadHistory",
+        |r| r.items,
+    )
+}
+
+pub(crate) fn clear_download_history_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+) -> bool {
+    query_empty::<pb::ClearDownloadHistoryRequest, pb::ClearDownloadHistoryResponse, _>(
+        host,
+        state,
+        "ClearDownloadHistory",
+        |r| r.cleared,
+    )
+}
+
 pub(crate) fn find_send_ws_text_effect(status: &pb::SyncStatus) -> Option<&str> {
     status.effects.iter().find_map(|eff| match &eff.effect {
         Some(pb::host_effect::Effect::SendWebSocket(ws)) => match &ws.frame {
@@ -390,9 +480,7 @@ pub(crate) fn acknowledge_ws_proto(
 ) -> pb::SyncStatus {
     let _ = sync_request_crawl_proto(host, state, None, None);
     let mut step = sync_step_proto(host, state);
-    if let Some(http) = find_send_http_effect(&step)
-        && http.url.contains("/auth/ws-ticket")
-    {
+    if let Some(http) = find_send_http_by_url(&step, "/auth/ws-ticket") {
         let req_id = http.request_id;
         step = deliver_http_json_proto(host, state, req_id, 200, &json!({ "ticket": "ws-t1" }));
     }

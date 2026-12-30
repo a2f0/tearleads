@@ -237,18 +237,6 @@ pub(crate) fn dirty_slices_for_command(
         "setIdentityAccountBinding" => {
             vec![SliceId::Runtime, SliceId::Explorer, SliceId::SystemMonitor]
         }
-        "recordSecurityIncident" => vec![SliceId::SystemMonitor],
-        "confirmHeldPlace" if result.get("confirmed").and_then(Value::as_bool) == Some(true) => {
-            vec![
-                SliceId::Explorer,
-                SliceId::DocumentSession,
-                SliceId::SyncQueues,
-                SliceId::SystemMonitor,
-            ]
-        }
-        "clearDownloadHistory" if result.get("cleared").and_then(Value::as_bool) == Some(true) => {
-            vec![SliceId::SyncQueues]
-        }
         "restoreDocumentContent" => {
             if result.get("changed").and_then(Value::as_bool) == Some(false) {
                 Vec::new()
@@ -266,12 +254,6 @@ pub(crate) fn dirty_slices_for_command(
         "openDocumentSession" | "applyDocumentSessionEdit" => {
             dirty_slices_for_session_command(method, result)
         }
-        "setContainerPrimaryDocument" => vec![
-            SliceId::Explorer,
-            SliceId::Favorites,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ],
         "deleteDocument" => vec![
             SliceId::Explorer,
             SliceId::DocumentSession,

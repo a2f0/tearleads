@@ -15,8 +15,6 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_viewmodels::slice::SliceId;
 
-#[cfg(test)]
-use crate::commands::req_str;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{EngineProtoError, require_non_empty};
 use crate::queries::commands_pending_writes::{PendingAttachmentRow, QueuedUpdateRow, opt_text};
@@ -260,21 +258,4 @@ pub(crate) fn held_places_json(items: Vec<HeldPlaceRow>) -> Vec<Value> {
             })
         })
         .collect()
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_confirm_held_place<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let confirmed = confirm_held_place_core(
-        host,
-        state,
-        req_str(params, "appKind")?,
-        req_str(params, "localId")?,
-        req_str(params, "heldPath")?,
-    )?;
-    Ok(json!({ "confirmed": confirmed }))
 }

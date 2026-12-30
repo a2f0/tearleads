@@ -13,8 +13,6 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
 };
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
-#[cfg(test)]
-use tearleads_client::repos::identity_pins::get_bound_user_id_for_signing_key;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
@@ -222,21 +220,6 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
         "containerId": container_id,
         "created": created,
     }))
-}
-
-/// Reads the pinned `userId` bound to `(identityTrustDomain, signingKeyFingerprint)`.
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_get_bound_user_id<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let trust_domain = req_str(params, "identityTrustDomain")?;
-    let signing_fp = req_str(params, "signingKeyFingerprint")?;
-    let mut storage = HostStoragePort::new(host);
-    let user_id = get_bound_user_id_for_signing_key(&mut storage, trust_domain, signing_fp)
-        .map_err(crate::cmd_errors::repo_err)?;
-    Ok(json!({ "userId": user_id }))
 }
 
 /// Persists (or monotonically upgrades provenance of) a verified immutable

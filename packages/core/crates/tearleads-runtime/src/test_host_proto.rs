@@ -603,7 +603,16 @@ pub(crate) fn queue_doc_sync_proto(
     local_id: &str,
     document_id: &str,
 ) {
-    queue_sync_lane_proto(host, state, local_id, document_id, false);
+    queue_sync_lane_proto(host, state, local_id, document_id, false, false);
+}
+
+pub(crate) fn queue_doc_sync_if_needed_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    document_id: &str,
+) {
+    queue_sync_lane_proto(host, state, local_id, document_id, false, true);
 }
 
 pub(crate) fn queue_attachment_sync_proto(
@@ -612,7 +621,7 @@ pub(crate) fn queue_attachment_sync_proto(
     local_id: &str,
     document_id: &str,
 ) {
-    queue_sync_lane_proto(host, state, local_id, document_id, true);
+    queue_sync_lane_proto(host, state, local_id, document_id, true, false);
 }
 
 fn queue_sync_lane_proto(
@@ -621,6 +630,7 @@ fn queue_sync_lane_proto(
     local_id: &str,
     document_id: &str,
     attachment: bool,
+    if_needed: bool,
 ) {
     if attachment {
         let _ = call_proto_ok::<_, pb::SyncRequestAttachmentSyncResponse>(
@@ -640,7 +650,7 @@ fn queue_sync_lane_proto(
             &pb::SyncRequestDocumentSyncRequest {
                 local_id: local_id.to_owned(),
                 document_id: document_id.to_owned(),
-                if_needed: false,
+                if_needed,
             },
         );
     }

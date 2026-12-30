@@ -7,8 +7,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::HashMap;
-
 use serde_json::json;
 use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
@@ -30,6 +28,7 @@ use crate::queries::tests_query_ops::exec_sql;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
     NativeCallbackHost, acknowledge_ws_proto, assert_proto_err_tag, call_proto_err, call_proto_ok,
+    list_security_incidents_proto, queue_doc_sync_if_needed_proto, record_security_incident_proto,
     save_doc_proto_req, save_document_proto, save_note_proto, set_org_sync_pause_proto,
     setup_migrated_host, slice_rev, sync_init_origin_proto, sync_install_basic_author_proto,
     sync_set_online_proto, sync_set_session_proto, sync_step_proto,
@@ -230,24 +229,6 @@ pub(crate) fn covered_document() -> (NativeCallbackHost, WasmEngineState) {
     (host, state)
 }
 
-fn request_doc_sync_if_needed(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    local_id: &str,
-    document_id: &str,
-) {
-    let _: pb::SyncRequestDocumentSyncResponse = call_proto_ok(
-        host,
-        state,
-        "tearleads.engine.v1.EngineSyncService/SyncRequestDocumentSync",
-        &pb::SyncRequestDocumentSyncRequest {
-            local_id: local_id.to_owned(),
-            document_id: document_id.to_owned(),
-            if_needed: true,
-        },
-    );
-}
-
 #[test]
 fn request_document_sync_if_needed_skips_covered_doc_and_queues_uncovered_doc() {
     let (host, mut state) = covered_document();
@@ -261,7 +242,7 @@ fn request_document_sync_if_needed_skips_covered_doc_and_queues_uncovered_doc() 
     )
     .unwrap();
 
-    request_doc_sync_if_needed(&host, &mut state, "loc-cov", "doc-cov");
+    queue_doc_sync_if_needed_proto(&host, &mut state, "loc-cov", "doc-cov");
     let sched_cov = format!("{:?}", state.sync.as_ref().unwrap().engine.scheduler());
     assert!(
         !sched_cov.contains("DocumentSync { local_id: \"loc-cov\""),
@@ -269,7 +250,7 @@ fn request_document_sync_if_needed_skips_covered_doc_and_queues_uncovered_doc() 
     );
     assert!(sched_cov.contains("AttachmentSync { local_id: \"loc-cov\""));
 
-    request_doc_sync_if_needed(&host, &mut state, "loc-uncov", "doc-uncov");
+    queue_doc_sync_if_needed_proto(&host, &mut state, "loc-uncov", "doc-uncov");
     let sched_uncov = format!("{:?}", state.sync.as_ref().unwrap().engine.scheduler());
     assert!(sched_uncov.contains("DocumentSync { local_id: \"loc-uncov\""));
 }
@@ -312,31 +293,17 @@ fn select_meta_prefetch_targets_respects_warm_cids_gating() {
 
 fn assert_incidents_and_org_pause(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     let mon_before = slice_rev(host, state, "system-monitor");
-    let _: pb::RecordSecurityIncidentResponse = call_proto_ok(
+    record_security_incident_proto(
         host,
         state,
-        "tearleads.engine.v1.EngineOrgService/RecordSecurityIncident",
-        &pb::RecordSecurityIncidentRequest {
-            code: "manifest_tampered".to_owned(),
-            operation: "verify".to_owned(),
-            object_kind: "document".to_owned(),
-            object_id: Some("loc-inherit".to_owned()),
-            organization_id: Some("org-alpha".to_owned()),
-            trust_domain: None,
-            evidence_hashes: HashMap::new(),
-            detected_at: None,
-            last_detected_at: None,
-            occurrence_count: None,
-        },
+        "manifest_tampered",
+        "verify",
+        "document",
+        Some("loc-inherit"),
+        Some("org-alpha"),
     );
     assert!(slice_rev(host, state, "system-monitor") > mon_before);
-    let incidents: pb::ListSecurityIncidentsResponse = call_proto_ok(
-        host,
-        state,
-        "tearleads.engine.v1.EngineOrgService/ListSecurityIncidents",
-        &pb::ListSecurityIncidentsRequest { limit: None },
-    );
-    assert_eq!(incidents.incidents.len(), 1);
+    assert_eq!(list_security_incidents_proto(host, state).len(), 1);
 
     for (paused, expected) in [(true, true), (false, false)] {
         set_org_sync_pause_proto(host, state, "org-alpha", paused);

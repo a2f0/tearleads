@@ -15,7 +15,7 @@ use crate::auth::tests_remote_pairing_fixtures::{
 };
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, call_proto_ok};
 
 const ORIGIN: &str = "https://api.tearleads.test";
 
@@ -192,14 +192,22 @@ fn a_removal_is_marked_before_it_is_sent_and_nothing_else_is_stored() {
     assert_eq!(laptop.held_key_epochs(), 1);
     // The page may ask without a user, for whoever is enrolled here.
     for user_id in [TEST_USER_ID, ""] {
-        let asked = json!({ "identityTrustDomain": ORIGIN, "userId": user_id });
-        let found = call_ok(
+        let found: tearleads_proto::engine::v1::GetDeviceEnrollmentResponse = call_proto_ok(
             &laptop.host,
             &mut laptop.state,
-            "getDeviceEnrollment",
-            &asked,
+            "tearleads.engine.v1.EngineOrgService/GetDeviceEnrollment",
+            &tearleads_proto::engine::v1::GetDeviceEnrollmentRequest {
+                identity_trust_domain: ORIGIN.to_owned(),
+                user_id: user_id.to_owned(),
+            },
         );
-        assert_eq!(found["enrollment"]["keyRotationMarked"], true, "{found}");
+        assert!(
+            found
+                .enrollment
+                .as_ref()
+                .is_some_and(|e| e.key_rotation_marked),
+            "{found:?}"
+        );
     }
 
     // The replay after the answer finds the marker, and still sends the same bytes.

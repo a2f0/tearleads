@@ -18,7 +18,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::{ROOT_ID, set_container_access, setup_local_root};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
 use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, call_proto_ok};
 
 fn create_deferred_child(
     host: &NativeCallbackHost,
@@ -234,13 +234,17 @@ fn restore_document_content_preserves_history_and_blocks_dirty_session() {
         "re-added restored rows must receive a fresh UUID"
     );
 
-    let history_listing = call_ok(
+    let history_listing: tearleads_proto::engine::v1::ListDocumentHistoryResponse = call_proto_ok(
         &host,
         &mut state,
-        "listDocumentHistory",
-        &json!({ "localId": "doc-rr" }),
+        "tearleads.engine.v1.EngineDocumentService/ListDocumentHistory",
+        &tearleads_proto::engine::v1::ListDocumentHistoryRequest {
+            local_id: "doc-rr".to_owned(),
+            include_payloads: false,
+            limit: None,
+        },
     );
-    assert_eq!(history_listing["updates"].as_array().unwrap().len(), 3);
+    assert_eq!(history_listing.updates.len(), 3);
 
     let _ = call_ok(
         &host,

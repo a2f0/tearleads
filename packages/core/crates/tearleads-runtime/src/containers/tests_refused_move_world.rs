@@ -27,7 +27,7 @@ use crate::sync::tests_live_sync_fixtures::{
     ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok, deliver_http_json,
     find_http_effect, send_known_containers_ack,
 };
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, call_proto_ok};
 
 pub(crate) const FOLDER: &str = "20000000-0000-4000-8000-000000000071";
 pub(crate) const OTHER: &str = "20000000-0000-4000-8000-000000000072";
@@ -362,6 +362,18 @@ impl World {
         f: impl FnOnce(&NativeCallbackHost, &mut WasmEngineState) -> T,
     ) -> T {
         f(&self.host, &mut self.state)
+    }
+
+    pub(crate) fn list_local_sync_notices(
+        &mut self,
+    ) -> Vec<tearleads_proto::engine::v1::LocalSyncNoticeSummary> {
+        call_proto_ok::<_, tearleads_proto::engine::v1::ListLocalSyncNoticesResponse>(
+            &self.host,
+            &mut self.state,
+            "tearleads.engine.v1.EngineOrgService/ListLocalSyncNotices",
+            &tearleads_proto::engine::v1::ListLocalSyncNoticesRequest {},
+        )
+        .notices
     }
 
     pub(crate) fn host(&self) -> &NativeCallbackHost {

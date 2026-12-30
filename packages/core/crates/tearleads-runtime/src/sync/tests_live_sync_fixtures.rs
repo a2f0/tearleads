@@ -486,19 +486,22 @@ pub(crate) fn send_known_containers_ack(
 
 pub(crate) fn acknowledge_ws(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
     let find_ws = |v: &Value| {
-        v["effects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["type"] == "sendWebSocket")
-            .and_then(|e| e["text"].as_str())
-            .map(str::to_owned)
+        v["effects"].as_array().unwrap().iter().find_map(|e| {
+            (e["type"] == "sendWebSocket")
+                .then(|| e["text"].as_str().map(str::to_owned))
+                .flatten()
+        })
     };
     let _ = call_ok(host, state, "syncRequestCrawl", &json!({}));
     let mut step = call_ok(host, state, "syncStep", &json!({}));
-    if let Some((req_id, _, url, _)) = find_http_effect(&step)
-        && url.contains("/auth/ws-ticket")
-    {
+    let ticket_req = step["effects"].as_array().unwrap().iter().find_map(|e| {
+        let is_ticket = e["type"] == "sendHttp"
+            && e["url"]
+                .as_str()
+                .is_some_and(|u| u.contains("/auth/ws-ticket"));
+        is_ticket.then(|| e["requestId"].as_u64()).flatten()
+    });
+    if let Some(req_id) = ticket_req {
         step = deliver_http_json(host, state, req_id, 200, &json!({ "ticket": "ws-t1" }));
     }
     let open = call_ok(host, state, "syncOnWsOpen", &json!({}));
