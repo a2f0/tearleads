@@ -95,6 +95,14 @@ function useDocumentOrganizationId(input: {
     readonly containerIdsKey: string;
     readonly organizationId: string | null;
   }>({ containerIdsKey: "", organizationId: null });
+  const [containerRevision, setContainerRevision] = useState(0);
+
+  useEffect(() => {
+    if (!isOpen || !engineClient || containerIdsKey.length === 0) return;
+    return engineClient.subscribe("explorer", () =>
+      setContainerRevision((rev) => rev + 1),
+    );
+  }, [containerIdsKey, engineClient, isOpen]);
 
   useEffect(() => {
     if (!isOpen || !engineClient || containerIdsKey.length === 0) return;
@@ -116,13 +124,15 @@ function useDocumentOrganizationId(input: {
     return () => {
       cancelled = true;
     };
-  }, [containerIdsKey, engineClient, isOpen]);
+  }, [containerIdsKey, containerRevision, engineClient, isOpen]);
 
+  // Only unfiled documents fall back to the active org; a document with linked
+  // container IDs whose container is not yet listed resolves to null (compact
+  // IDs) rather than risking lookup against the wrong organization.
   if (containerIdsKey.length === 0) return fallbackOrganizationId;
-  if (listedOrg.containerIdsKey === containerIdsKey) {
-    return listedOrg.organizationId ?? fallbackOrganizationId;
-  }
-  return null;
+  return listedOrg.containerIdsKey === containerIdsKey
+    ? listedOrg.organizationId
+    : null;
 }
 
 function useResolveBlameDisplayNames(input: {

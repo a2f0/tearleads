@@ -171,6 +171,7 @@ export function OrganizationProfileEditor({
   const {
     ensureOrganizationMetadataContainer,
     ensureOrganizationProfileDocument,
+    subscribeToContainers,
   } = useOrgManagerActions();
   const binding = useProfileDocumentBinding({
     documentId: profileDocumentId,
@@ -182,6 +183,8 @@ export function OrganizationProfileEditor({
         : undefined,
     organizationId,
     preferredLocalId: getOrganizationProfileDocumentLocalId({ organizationId }),
+    retryContainer: true,
+    subscribeToContainers,
   });
 
   const { apiRequests } = useTearleads();

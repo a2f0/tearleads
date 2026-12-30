@@ -1,10 +1,11 @@
 import { expect, spyOn, test } from "bun:test";
 import {
+  type ContainerNode,
   createEngineRuntimeShell,
   deriveStableDocumentId,
   ORGANIZATION_PROFILE_DOCUMENT_KIND,
 } from "@tearleads/client-sdk";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { openEngineClientForTest } from "../../../../test/helpers/engineIntegrationHarness";
 import {
   installProfileEditorHost,
@@ -92,6 +93,103 @@ for (const kind of ["roster", "organization"] as const) {
               : ORG_MANAGER_LABELS.organizationProfileUnavailable,
           ),
         ).toBeNull();
+      } finally {
+        view.unmount();
+      }
+    } finally {
+      restoreHost();
+      engineSpy.mockRestore();
+      sdk.dispose();
+      await client.close();
+    }
+  });
+}
+
+for (const mode of ["bound", "unbound"] as const) {
+  test(`the organization editor recovers when Organization Metadata root is listed late (${mode})`, async () => {
+    const client = await openEngineClientForTest();
+    const sdk = createEngineRuntimeShell();
+    sdk.network.setOnline(false);
+    const engineSpy = spyOn(
+      UseIdentityEngineClient,
+      "useIdentityEngineClient",
+    ).mockReturnValue(client);
+    const listeners = new Set<() => void>();
+    let listedContainer: ContainerNode | null = null;
+    const documentId = await deriveStableDocumentId(`late-org-${mode}`);
+    const metadataContainer: ContainerNode = {
+      id: PROFILE_CONTAINER_ID,
+      kind: "container",
+      name: "Organization Metadata",
+      organizationId: PROFILE_ORGANIZATION_ID,
+      parentId: null,
+      syncState: {
+        category: null,
+        lastError: null,
+        pendingAttachmentBytes: 0,
+        pendingAttachmentCount: 0,
+        pendingUpdateCount: 0,
+        refusalCode: null,
+        status: "synced",
+      },
+    };
+    const restoreHost = installProfileEditorHost(sdk, {
+      ensureOrganizationMetadataContainer: async () => listedContainer,
+      ensureOrganizationProfileDocument: async () =>
+        listedContainer ? documentId : null,
+      subscribeToContainers: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    });
+    try {
+      await client.dispatch({
+        method: "upsertContainer",
+        params: {
+          displayName: "Organization Metadata",
+          effectiveAccessLevel: "admin",
+          id: PROFILE_CONTAINER_ID,
+          organizationId: PROFILE_ORGANIZATION_ID,
+        },
+      });
+      await client.dispatch({
+        method: "saveDocument",
+        params: {
+          containerId: PROFILE_CONTAINER_ID,
+          documentId,
+          documentKind: ORGANIZATION_PROFILE_DOCUMENT_KIND,
+          fields: { name: "Acme Late Root" },
+          localId: documentId,
+          text: "",
+        },
+      });
+
+      const view = render(
+        <OrganizationProfileEditor
+          canEdit={mode === "unbound"}
+          onNameChange={() => undefined}
+          organizationId={PROFILE_ORGANIZATION_ID}
+          pending={false}
+          profileDocumentId={mode === "bound" ? documentId : null}
+        />,
+      );
+      try {
+        // Container is not listed yet: editor stays loading, never stuck unavailable.
+        await Promise.resolve();
+        expect(
+          view.queryByText(ORG_MANAGER_LABELS.organizationProfileUnavailable),
+        ).toBeNull();
+
+        // Once the independent root is listed, subscribeToContainers triggers recovery.
+        listedContainer = metadataContainer;
+        act(() => {
+          for (const listener of listeners) listener();
+        });
+        expect(
+          mode === "bound"
+            ? await view.findByText("Acme Late Root")
+            : await view.findByDisplayValue("Acme Late Root"),
+        ).toBeTruthy();
       } finally {
         view.unmount();
       }

@@ -19,13 +19,13 @@ export function getRosterProfileHydrationLocalId(input: {
 }
 
 /**
- * Opens one roster profile on demand and pulls its remote state. Admin devices
+ * Opens one roster profile on demand and pulls its remote state. Member devices
  * normally discover and pull roster profiles in the background via the
- * Roster Profiles container's document lane; this fallback covers profiles
- * opened before background discovery has persisted them locally. A row that
- * already holds the document keeps its local id; otherwise the pull persists
- * it under `getRosterProfileHydrationLocalId`. Resolves true once the pull
- * completed.
+ * Roster Profiles independent root's document lane; this fallback covers
+ * profiles opened before background discovery has persisted them locally. A row
+ * that already holds the document keeps its local id; otherwise the pull
+ * persists it under `getRosterProfileHydrationLocalId`. Resolves true once the
+ * pull completed.
  */
 export async function hydrateRosterProfileDocument(input: {
   readonly containerId: string;

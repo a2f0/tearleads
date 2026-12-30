@@ -201,7 +201,7 @@ async function verifyReadableCandidateDocuments(
   const { linkedContainerIds, verifiedByDocId } =
     await loadVerifiedCandidateDocuments(scope, uniqueDocIds);
   const uniqueContainerIds = uniqueSortedStrings(linkedContainerIds);
-  const containerAccessById =
+  const containerAccessById: ContainerAccessMap =
     uniqueContainerIds.length === 0
       ? new Map()
       : await resolveReadableContainerAccessBatch({

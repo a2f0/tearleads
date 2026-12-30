@@ -66,11 +66,13 @@ function createSlice(
 
 test("useInlineDocumentBlame resolves names for the document org, refreshes on contacts sync, and clears across orgs", async () => {
   const contactsListeners = new Set<() => void>();
+  const explorerListeners = new Set<() => void>();
   const resolveCalls: Array<{
     readonly organizationId: string | null | undefined;
     readonly userIds: ReadonlyArray<string> | undefined;
   }> = [];
   let org2Name: string | null = null;
+  let listHasOrg3 = false;
 
   const client = {
     close: async () => undefined,
@@ -85,7 +87,9 @@ test("useInlineDocumentBlame resolves names for the document org, refreshes on c
         return {
           containers: [
             { id: "ctr-org-2", organizationId: "org-2" },
-            { id: "ctr-org-3", organizationId: "org-3" },
+            ...(listHasOrg3
+              ? [{ id: "ctr-org-3", organizationId: "org-3" }]
+              : []),
           ],
           kind: "containers" as const,
         };
@@ -127,6 +131,10 @@ test("useInlineDocumentBlame resolves names for the document org, refreshes on c
       if (slice === "contacts") {
         contactsListeners.add(listener);
         return () => contactsListeners.delete(listener);
+      }
+      if (slice === "explorer") {
+        explorerListeners.add(listener);
+        return () => explorerListeners.delete(listener);
       }
       return () => undefined;
     },
@@ -198,9 +206,20 @@ test("useInlineDocumentBlame resolves names for the document org, refreshes on c
     expect(result.current.displayNames.get(WRITER_ID)).toBe("Ada Lovelace");
   });
 
-  // Switching to a container in org-3 resolves against org-3 without keeping org-2 names.
+  // Switching to a container not yet listed clears org-2 names and does not
+  // fall back to a wrong org; once explorer lists it, org-3 resolves.
+  const callsBeforeOrg3 = resolveCalls.length;
   slice = createSlice("ctr-org-3", "vv-2");
   rerender();
+  await waitFor(() => {
+    expect(result.current.displayNames.size).toBe(0);
+  });
+  expect(resolveCalls).toHaveLength(callsBeforeOrg3);
+
+  listHasOrg3 = true;
+  act(() => {
+    for (const listener of explorerListeners) listener();
+  });
   await waitFor(() => {
     expect(result.current.displayNames.get(WRITER_ID)).toBe("Org 3 Name");
   });
