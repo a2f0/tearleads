@@ -2,18 +2,32 @@
 
 use serde_json::{Value, json};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
 use crate::remote::remote_secrets::{RemoteResultMeta, SensitiveWorkflowStash};
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
-    NativeCallbackHost, call_state_ok as call_ok, call_state_raw,
-    deliver_json_envelope as deliver_json, first_send_http_id, setup_sync_host,
+    NativeCallbackHost, assert_proto_cmd_err_tag, deliver_http_json_proto, init_sync_session,
+    last_remote_workflow_result, open_identity_proto, remote_auth_proto, require_send_http_effect,
+    setup_migrated_host, setup_sync_host, sync_logout_proto, sync_set_session_proto,
+    take_remote_result_proto,
 };
+#[cfg(feature = "billing")]
+use crate::test_host::{call_proto_ok, parse_workflow_data_json};
 
 fn setup_authed_sync() -> (NativeCallbackHost, WasmEngineState) {
     setup_sync_host("alice", "dev-a", Some("tok-1"))
+}
+
+fn regen_recovery_codes_req(code: &str, claim_token: &str) -> pb::RemoteAuthWorkflowRequest {
+    let mut req = pb::RemoteAuthWorkflowRequest::default();
+    req.set_operation(pb::RemoteAuthWorkflowOperation::TwoFactorRegenerateRecoveryCodes);
+    req.claim_token = Some(claim_token.to_owned());
+    req.two_factor_code = Some(code.to_owned());
+    req.set_two_factor_method(pb::RemoteTwoFactorMethod::Totp);
+    req
 }
 
 #[cfg(feature = "billing")]
@@ -22,42 +36,20 @@ fn start_stripe_checkout_proto(
     state: &mut WasmEngineState,
     claim_token: &str,
 ) -> u64 {
-    use tearleads_proto::Message as _;
-    use tearleads_proto::engine::billing::v1::{
-        BillingWorkflowAction, RemoteBillingWorkflowRequest, RemoteBillingWorkflowResponse,
-    };
-    use tearleads_proto::engine::v1::host_effect;
-    use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
+    use tearleads_proto::engine::billing::v1 as billing_pb;
 
-    let mut req = RemoteBillingWorkflowRequest::default();
+    let mut req = billing_pb::RemoteBillingWorkflowRequest::default();
     req.organization_id = "org-b1".to_owned();
-    req.action = BillingWorkflowAction::CreateStripeCheckout.into();
+    req.action = billing_pb::BillingWorkflowAction::CreateStripeCheckout.into();
     req.price_id = Some("price_pro".to_owned());
     req.claim_token = Some(claim_token.to_owned());
-    let envelope = RpcRequest {
-        method: "tearleads.engine.billing.v1.EngineBillingService/RemoteBillingWorkflow".to_owned(),
-        payload: req.encode_to_vec(),
-    };
-    let resp_bytes = crate::proto_dispatch::dispatch_engine_proto_with_state(
+    let resp: billing_pb::RemoteBillingWorkflowResponse = call_proto_ok(
         host,
         state,
-        &envelope.encode_to_vec(),
+        "tearleads.engine.billing.v1.EngineBillingService/RemoteBillingWorkflow",
+        &req,
     );
-    let rpc_resp = RpcResponse::decode(resp_bytes.as_slice()).unwrap();
-    let Some(rpc_response::Result::Payload(ref payload)) = rpc_resp.result else {
-        panic!("expected RemoteBillingWorkflow payload, got {rpc_resp:?}");
-    };
-    let billing_resp = RemoteBillingWorkflowResponse::decode(payload.as_slice()).unwrap();
-    billing_resp
-        .status
-        .unwrap()
-        .effects
-        .iter()
-        .find_map(|e| match &e.effect {
-            Some(host_effect::Effect::SendHttp(h_eff)) => Some(h_eff.request_id),
-            _ => None,
-        })
-        .expect("expected SendHttp effect")
+    require_send_http_effect(&resp.status.unwrap()).request_id
 }
 
 #[test]
@@ -68,29 +60,24 @@ fn stripe_checkout_and_container_kek_redact_secrets_and_flag_logout() {
     {
         let checkout_claim = "stripe-claim-token-0123456789abcdef";
         let co_id = start_stripe_checkout_proto(&host, &mut state, checkout_claim);
-        let co_done = deliver_json(
+        let co_done = deliver_http_json_proto(
             &host,
             &mut state,
             co_id,
             200,
             &json!({ "subscriptionId": "sub_123", "clientSecret": "pi_secret_xyz" }),
         );
-        let co_wf = &co_done["result"]["lastWorkflowResult"];
-        assert_eq!(co_wf["ok"], true);
-        assert_eq!(co_wf["sensitiveResultAvailable"], true);
-        assert_eq!(co_wf["data"]["subscriptionId"], "sub_123");
-        assert!(co_wf["data"].get("clientSecret").is_none());
-        let co_claimed = call_ok(
-            &host,
-            &mut state,
-            "takeRemoteWorkflowResult",
-            &json!({ "workflowId": co_id, "claimToken": checkout_claim }),
-        );
-        assert_eq!(co_claimed["result"]["found"], true);
-        assert_eq!(
-            co_claimed["result"]["data"]["clientSecret"],
-            "pi_secret_xyz"
-        );
+        let co_wf = last_remote_workflow_result(&co_done);
+        assert!(co_wf.ok);
+        assert_eq!(co_wf.sensitive_result_available, Some(true));
+        let co_data = parse_workflow_data_json(co_wf);
+        assert_eq!(co_data["subscriptionId"], "sub_123");
+        assert!(co_data.get("clientSecret").is_none());
+        let co_claimed = take_remote_result_proto(&host, &mut state, co_id, checkout_claim);
+        assert!(co_claimed.found);
+        let claimed_data: Value =
+            serde_json::from_str(co_claimed.data_json.as_deref().unwrap()).unwrap();
+        assert_eq!(claimed_data["clientSecret"], "pi_secret_xyz");
     }
 
     let mut stash = SensitiveWorkflowStash::default();
@@ -119,24 +106,21 @@ fn stripe_checkout_and_container_kek_redact_secrets_and_flag_logout() {
     assert_eq!(parsed_kek["metadataDocumentDekBase64"], "SECRET_DEK");
 
     let claim = "logout-claim-token-0123456789abcdef";
-    let start = call_ok(
+    let start = remote_auth_proto(
         &host,
         &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "twoFactorRegenerateRecoveryCodes",
-            "claimToken": claim,
-            "code": "123456",
-            "method": "totp",
-        }),
+        &regen_recovery_codes_req("123456", claim),
     );
-    let wf_id = first_send_http_id(&start);
-    let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));
-    let wf = &logged_out["result"]["lastWorkflowResult"];
-    assert_eq!(wf["ok"], false);
-    assert_eq!(wf["requestId"], wf_id);
-    assert_eq!(wf["errorCode"], "logout_cancelled_outcome_unknown");
-    assert_eq!(wf["serverMayHaveCommitted"], true);
+    let wf_id = require_send_http_effect(&start).request_id;
+    let logged_out = sync_logout_proto(&host, &mut state);
+    let wf = last_remote_workflow_result(&logged_out);
+    assert!(!wf.ok);
+    assert_eq!(wf.request_id, Some(wf_id));
+    assert_eq!(
+        wf.error_code.as_deref(),
+        Some("logout_cancelled_outcome_unknown")
+    );
+    assert_eq!(wf.server_may_have_committed, Some(true));
 }
 
 fn stash_sensitive_result_for_alice(
@@ -147,7 +131,7 @@ fn stash_sensitive_result_for_alice(
     #[cfg(feature = "billing")]
     {
         let id = start_stripe_checkout_proto(host, state, claim_token);
-        let _ = deliver_json(
+        let _ = deliver_http_json_proto(
             host,
             state,
             id,
@@ -158,19 +142,13 @@ fn stash_sensitive_result_for_alice(
     }
     #[cfg(not(feature = "billing"))]
     {
-        let start = call_ok(
+        let start = remote_auth_proto(
             host,
             state,
-            "remoteAuthWorkflow",
-            &json!({
-                "operation": "twoFactorRegenerateRecoveryCodes",
-                "code": "123456",
-                "method": "totp",
-                "claimToken": claim_token,
-            }),
+            &regen_recovery_codes_req("123456", claim_token),
         );
-        let id = first_send_http_id(&start);
-        let _ = deliver_json(
+        let id = require_send_http_effect(&start).request_id;
+        let _ = deliver_http_json_proto(
             host,
             state,
             id,
@@ -183,88 +161,68 @@ fn stash_sensitive_result_for_alice(
 
 #[test]
 fn session_actor_transition_aborts_inflight_workflow_and_reinit_wipes_stashed_secrets() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "alice", "deviceId": "dev-a" }),
-    );
+    let (host, mut state) = setup_migrated_host();
+    init_sync_session(&host, &mut state, "alice", "dev-a", None);
+
     // 1. Pre-login unauthenticated workflow starts with session_user_id == None.
     let (signing_pub, signing_sec) = ml_dsa87_keygen(&[0x10_u8; 32]).unwrap();
     let (recovery_pub, recovery_sec) = ml_kem1024_keygen(&[0x20_u8; 64]).unwrap();
-    let reg_start = call_ok(
+    let opened = open_identity_proto(
         &host,
         &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "register",
-            "acceptedLegalTermsVersion": "2026-01-01",
-            "rootKeys": {
-                "signingPublicKeyBase64": encode_canonical_base64(&signing_pub),
-                "signingSecretKeyBase64": encode_canonical_base64(&signing_sec),
-                "recoveryPublicKeyBase64": encode_canonical_base64(&recovery_pub),
-                "recoverySecretKeyBase64": encode_canonical_base64(&recovery_sec),
-            },
-        }),
+        &signing_pub,
+        &signing_sec,
+        &recovery_pub,
+        &recovery_sec,
     );
-    let reg_id = first_send_http_id(&reg_start);
-    // Installing Alice's session mid-flight changes actor None -> Some("alice").
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": "alice",
-            "token": "tok-alice",
-            "issuedAtMs": 1_775_044_800_000_u64,
-            "loginWsTicket": { "ticket": "ws-alice", "issuedAtMs": 1_775_044_800_000_u64 }
-        }),
-    );
-    let aborted = deliver_json(&host, &mut state, reg_id, 200, &json!({}));
-    assert_eq!(aborted["result"]["lastWorkflowResult"]["ok"], false);
-    assert_eq!(
-        aborted["result"]["lastWorkflowResult"]["errorCode"],
-        "replay_diverged_outcome_unknown"
-    );
-    assert_eq!(
-        aborted["result"]["lastWorkflowResult"]["serverMayHaveCommitted"],
-        true
-    );
+    let mut reg_req = pb::RemoteAuthWorkflowRequest::default();
+    reg_req.set_operation(pb::RemoteAuthWorkflowOperation::Register);
+    reg_req.accepted_legal_terms_version = Some("2026-01-01".to_owned());
+    reg_req.root_signing_key_fingerprint = Some(opened.signing_fingerprint);
+    let reg_start = remote_auth_proto(&host, &mut state, &reg_req);
+    let reg_id = require_send_http_effect(&reg_start).request_id;
 
-    // 2. Alice stashes a sensitive workflow result; cross-actor syncSetSession(bob) is rejected.
+    // Installing Alice's session mid-flight changes actor None -> Some("alice").
+    sync_set_session_proto(
+        &host,
+        &mut state,
+        "alice",
+        "tok-alice",
+        1_775_044_800_000_u64,
+        Some("ws-alice"),
+    );
+    let aborted = deliver_http_json_proto(&host, &mut state, reg_id, 200, &json!({}));
+    let aborted_wf = last_remote_workflow_result(&aborted);
+    assert!(!aborted_wf.ok);
+    assert_eq!(
+        aborted_wf.error_code.as_deref(),
+        Some("replay_diverged_outcome_unknown")
+    );
+    assert_eq!(aborted_wf.server_may_have_committed, Some(true));
+
+    // 2. Alice stashes a sensitive workflow result; cross-actor SyncSetSession(bob) is rejected.
     let claim_a = "alice-claim-token-0123456789abcdef";
     let wf_a = stash_sensitive_result_for_alice(&host, &mut state, claim_a);
-    let cross_actor = call_state_raw(
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": "bob",
-            "token": "tok-bob",
-            "issuedAtMs": 1_775_044_801_000_u64,
-            "loginWsTicket": { "ticket": "ws-bob", "issuedAtMs": 1_775_044_801_000_u64 }
-        }),
+        "tearleads.engine.v1.EngineSyncService/SyncSetSession",
+        &pb::SyncSetSessionRequest {
+            user_id: "bob".to_owned(),
+            token: "tok-bob".to_owned(),
+            issued_at_ms: 1_775_044_801_000_u64,
+            login_ws_ticket: Some(pb::SyncLoginWsTicket {
+                ticket: "ws-bob".to_owned(),
+                issued_at_ms: 1_775_044_801_000_u64,
+            }),
+        },
+        ErrorCode::Internal,
+        "sync_error",
     );
-    assert_eq!(cross_actor["ok"], false);
-    assert_eq!(cross_actor["code"], "sync_error");
 
-    // 3. Switching user via syncInit(bob) drops Alice's runtime and wipes stashed secrets.
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "bob", "deviceId": "dev-b" }),
-    );
-    let stale_claim = call_ok(
-        &host,
-        &mut state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": wf_a, "claimToken": claim_a }),
-    );
-    assert_eq!(stale_claim["result"]["found"], false);
+    // 3. Switching user via SyncInit(bob) drops Alice's runtime and wipes stashed secrets.
+    init_sync_session(&host, &mut state, "bob", "dev-b", None);
+    assert!(!take_remote_result_proto(&host, &mut state, wf_a, claim_a).found);
 }
 
 #[test]
@@ -272,45 +230,34 @@ fn mutating_post_200_parse_failure_sets_server_may_have_committed_while_400_does
     let (host, mut state) = setup_authed_sync();
     // 1. Mutating POST returns 200 OK with malformed body (missing recoveryCodes):
     //    local savepoint rolls back and lastWorkflowResult MUST flag serverMayHaveCommitted.
-    let s1 = call_ok(
+    let s1 = remote_auth_proto(
         &host,
         &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "twoFactorRegenerateRecoveryCodes",
-            "claimToken": "parse-fail-claim-0123456789abcdef",
-            "code": "123456",
-            "method": "totp",
-        }),
+        &regen_recovery_codes_req("123456", "parse-fail-claim-0123456789abcdef"),
     );
-    let wf1 = first_send_http_id(&s1);
-    let failed_200 = deliver_json(&host, &mut state, wf1, 200, &json!({ "unexpected": true }));
-    let res1 = &failed_200["result"]["lastWorkflowResult"];
-    assert_eq!(res1["ok"], false);
-    assert_eq!(res1["serverMayHaveCommitted"], true);
+    let wf1 = require_send_http_effect(&s1).request_id;
+    let failed_200 =
+        deliver_http_json_proto(&host, &mut state, wf1, 200, &json!({ "unexpected": true }));
+    let res1 = last_remote_workflow_result(&failed_200);
+    assert!(!res1.ok);
+    assert_eq!(res1.server_may_have_committed, Some(true));
 
     // 2. Clean 400 rejection on the same mutating endpoint proves no server commit occurred.
-    let s2 = call_ok(
+    let s2 = remote_auth_proto(
         &host,
         &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "twoFactorRegenerateRecoveryCodes",
-            "claimToken": "reject-400-claim-0123456789abcdef",
-            "code": "000000",
-            "method": "totp",
-        }),
+        &regen_recovery_codes_req("000000", "reject-400-claim-0123456789abcdef"),
     );
-    let wf2 = first_send_http_id(&s2);
-    let rejected_400 = deliver_json(
+    let wf2 = require_send_http_effect(&s2).request_id;
+    let rejected_400 = deliver_http_json_proto(
         &host,
         &mut state,
         wf2,
         400,
         &json!({ "code": "invalid_totp", "error": "Invalid code" }),
     );
-    let res2 = &rejected_400["result"]["lastWorkflowResult"];
-    assert_eq!(res2["ok"], false);
-    assert_eq!(res2["status"], 400);
-    assert!(res2.get("serverMayHaveCommitted").is_none());
+    let res2 = last_remote_workflow_result(&rejected_400);
+    assert!(!res2.ok);
+    assert_eq!(res2.status, Some(400));
+    assert!(res2.server_may_have_committed.is_none());
 }

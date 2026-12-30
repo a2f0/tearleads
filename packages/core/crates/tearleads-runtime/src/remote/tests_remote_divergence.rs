@@ -3,7 +3,6 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_journal::{
@@ -12,12 +11,15 @@ use tearleads_engine::admin::policy_journal::{
 };
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
-    NativeCallbackHost, call_state_ok as call_ok, call_state_raw,
-    deliver_json_envelope as deliver_json, first_send_http_id, setup_sync_host,
+    NativeCallbackHost, call_proto_err, call_proto_ok, deliver_http_json_proto,
+    find_send_http_effect, last_remote_workflow_result, remote_org_proto, require_send_http_effect,
+    setup_sync_host, sync_status_proto,
 };
 
 struct AlwaysFailHttp;
@@ -48,10 +50,9 @@ fn sample_group_delete_request(scope: &PrincipalMutationJournalScope) -> Value {
 
 struct JournalFixture {
     scope: PrincipalMutationJournalScope,
-    scope_json: Value,
+    scope_proto: pb::PolicyJournalScope,
     pub_key: Vec<u8>,
     sec_key: Vec<u8>,
-    pub_b64: String,
 }
 
 impl JournalFixture {
@@ -65,19 +66,18 @@ impl JournalFixture {
             signing_fingerprint: fp.clone(),
             device_signer: None,
         };
-        let scope_json = json!({
-            "identityTrustDomain": "api.example",
-            "organizationId": "org-div",
-            "userId": "alice",
-            "signingFingerprint": fp,
-        });
-        let pub_b64 = encode_canonical_base64(&pub_key);
+        let scope_proto = pb::PolicyJournalScope {
+            identity_trust_domain: "api.example".to_owned(),
+            organization_id: "org-div".to_owned(),
+            user_id: "alice".to_owned(),
+            signing_fingerprint: fp,
+            device_signer: None,
+        };
         Self {
             scope,
-            scope_json,
+            scope_proto,
             pub_key,
             sec_key,
-            pub_b64,
         }
     }
 
@@ -116,26 +116,35 @@ impl JournalFixture {
         .unwrap();
     }
 
+    fn start_recover(&self, host: &NativeCallbackHost, state: &mut WasmEngineState) -> u64 {
+        let mut req = pb::RemoteOrgWorkflowRequest::default();
+        req.set_operation(pb::RemoteOrgWorkflowOperation::PolicyJournalRecover);
+        req.scope = Some(self.scope_proto.clone());
+        req.signing_public_key = Some(self.pub_key.clone());
+        let start = remote_org_proto(host, state, &req);
+        require_send_http_effect(&start).request_id
+    }
+
     fn abandon_pending(
         &self,
         host: &NativeCallbackHost,
         state: &mut WasmEngineState,
         group_id: &str,
     ) {
-        let _ = call_ok(
+        let _: pb::AbandonPolicyJournalResponse = call_proto_ok(
             host,
             state,
-            "abandonPolicyJournal",
-            &json!({
-                "scope": self.scope_json,
-                "signingPublicKeyBase64": self.pub_b64,
-                "expectedMutation": {
-                    "kind": "group-delete",
-                    "groupId": group_id,
-                    "request": sample_group_delete_request(&self.scope),
-                },
-                "acknowledgeUnknownOutcome": true,
-            }),
+            "tearleads.engine.v1.EngineOrgService/AbandonPolicyJournal",
+            &pb::AbandonPolicyJournalRequest {
+                scope: Some(self.scope_proto.clone()),
+                signing_public_key: self.pub_key.clone(),
+                expected_mutation: Some(pb::AuthoredPrincipalMutation {
+                    kind: pb::AuthoredPrincipalMutationKind::GroupDelete.into(),
+                    group_id: group_id.to_owned(),
+                    request_json: sample_group_delete_request(&self.scope).to_string(),
+                }),
+                acknowledge_unknown_outcome: true,
+            },
         );
     }
 }
@@ -150,43 +159,38 @@ fn remote_workflow_replay_divergence_aborts_on_request_mismatch() {
     // Local SQLite mutates the pending journal entry between HTTP step 1 and delivery,
     // changing the outgoing HTTP request body -> digest mismatch aborts with replay_diverged!
     fx.seed_pending(&host, orig_group);
-    let start = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "policyJournalRecover",
-            "scope": fx.scope_json,
-            "signingPublicKeyBase64": fx.pub_b64,
-        }),
-    );
-    let req_id = first_send_http_id(&start);
+    let req_id = fx.start_recover(&host, &mut state);
 
     fx.abandon_pending(&host, &mut state, orig_group);
     fx.seed_pending(&host, next_group);
 
-    let res = deliver_json(&host, &mut state, req_id, 200, &json!({ "ok": true }));
-    let wf = &res["result"]["lastWorkflowResult"];
-    assert_eq!(wf["ok"], false);
-    assert_eq!(wf["errorCode"], "replay_diverged_outcome_unknown");
-    assert_eq!(wf["serverMayHaveCommitted"], true);
+    let res = deliver_http_json_proto(&host, &mut state, req_id, 200, &json!({ "ok": true }));
+    let wf = last_remote_workflow_result(&res);
+    assert!(!wf.ok);
+    assert_eq!(
+        wf.error_code.as_deref(),
+        Some("replay_diverged_outcome_unknown")
+    );
+    assert_eq!(wf.server_may_have_committed, Some(true));
     assert!(
-        !res["result"]["effects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["type"] == "sendHttp"),
+        find_send_http_effect(&res).is_none(),
         "diverged replay must never emit follow-up HTTP requests"
     );
     // Journal for next_group must remain intact (savepoint rolled back).
-    let status = call_ok(
+    let status: pb::GetPolicyJournalStatusResponse = call_proto_ok(
         &host,
         &mut state,
-        "getPolicyJournalStatus",
-        &json!({ "scope": fx.scope_json, "signingPublicKeyBase64": fx.pub_b64 }),
+        "tearleads.engine.v1.EngineOrgService/GetPolicyJournalStatus",
+        &pb::GetPolicyJournalStatusRequest {
+            scope: Some(fx.scope_proto),
+            signing_public_key: fx.pub_key,
+        },
     );
-    assert_eq!(status["result"]["status"], "pending");
-    assert_eq!(status["result"]["mutation"]["groupId"], next_group);
+    let Some(pb::get_policy_journal_status_response::Outcome::Pending(pending)) = status.outcome
+    else {
+        panic!("expected pending journal outcome, got {:?}", status.outcome);
+    };
+    assert_eq!(pending.mutation.unwrap().group_id, next_group);
 }
 
 #[test]
@@ -197,26 +201,16 @@ fn remote_workflow_replay_divergence_distinguishes_rejected_mutating_post() {
     let next_group = "44444444-4444-4444-8444-444444444444";
 
     fx.seed_pending(&host, orig_group);
-    let start = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "policyJournalRecover",
-            "scope": fx.scope_json,
-            "signingPublicKeyBase64": fx.pub_b64,
-        }),
-    );
-    let req_id = first_send_http_id(&start);
+    let req_id = fx.start_recover(&host, &mut state);
     fx.abandon_pending(&host, &mut state, orig_group);
     fx.seed_pending(&host, next_group);
 
     // 400 rejection means the server definitely did NOT commit -> plain replay_diverged.
-    let res = deliver_json(&host, &mut state, req_id, 400, &json!({ "error": "bad" }));
-    let wf = &res["result"]["lastWorkflowResult"];
-    assert_eq!(wf["ok"], false);
-    assert_eq!(wf["errorCode"], "replay_diverged");
-    assert_eq!(wf["serverMayHaveCommitted"], false);
+    let res = deliver_http_json_proto(&host, &mut state, req_id, 400, &json!({ "error": "bad" }));
+    let wf = last_remote_workflow_result(&res);
+    assert!(!wf.ok);
+    assert_eq!(wf.error_code.as_deref(), Some("replay_diverged"));
+    assert_eq!(wf.server_may_have_committed, Some(false));
 }
 
 #[test]
@@ -228,24 +222,17 @@ fn remote_workflow_replay_divergence_aborts_on_early_return() {
     // Local SQLite clears the pending journal before delivery -> workflow skips
     // request #0 and returns NothingPending early -> caught as replay_diverged_outcome_unknown!
     fx.seed_pending(&host, group_id);
-    let start = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "policyJournalRecover",
-            "scope": fx.scope_json,
-            "signingPublicKeyBase64": fx.pub_b64,
-        }),
-    );
-    let req_id = first_send_http_id(&start);
+    let req_id = fx.start_recover(&host, &mut state);
     fx.abandon_pending(&host, &mut state, group_id);
 
-    let res = deliver_json(&host, &mut state, req_id, 200, &json!({ "ok": true }));
-    let wf = &res["result"]["lastWorkflowResult"];
-    assert_eq!(wf["ok"], false);
-    assert_eq!(wf["errorCode"], "replay_diverged_outcome_unknown");
-    assert_eq!(wf["serverMayHaveCommitted"], true);
+    let res = deliver_http_json_proto(&host, &mut state, req_id, 200, &json!({ "ok": true }));
+    let wf = last_remote_workflow_result(&res);
+    assert!(!wf.ok);
+    assert_eq!(
+        wf.error_code.as_deref(),
+        Some("replay_diverged_outcome_unknown")
+    );
+    assert_eq!(wf.server_may_have_committed, Some(true));
 }
 
 #[test]
@@ -253,33 +240,39 @@ fn secret_returning_workflows_reject_missing_claim_token_before_http() {
     let (host, mut state) = setup_authed_sync();
     // 2FA recovery codes and Stripe checkout clientSecret reject missing
     // claimToken BEFORE emitting any HTTP effect!
-    let cases = [
-        (
-            "remoteAuthWorkflow",
-            json!({
-                "operation": "twoFactorRegenerateRecoveryCodes",
-                "code": "123456",
-                "method": "totp",
-            }),
-        ),
-        #[cfg(feature = "billing")]
-        (
-            "remoteOrgWorkflow",
-            json!({
-                "operation": "billing",
-                "action": "createStripeCheckout",
-                "organizationId": "org-b1",
-                "priceId": "price_pro",
-            }),
-        ),
-    ];
-    for (method, params) in cases {
-        let resp = call_state_raw(&host, &mut state, method, &params);
-        assert_eq!(resp["ok"], false, "expected {method} to require claimToken");
-        assert_eq!(resp["code"], "invalid_params");
+    let mut tf_req = pb::RemoteAuthWorkflowRequest::default();
+    tf_req.set_operation(pb::RemoteAuthWorkflowOperation::TwoFactorRegenerateRecoveryCodes);
+    tf_req.two_factor_code = Some("123456".to_owned());
+    tf_req.set_two_factor_method(pb::RemoteTwoFactorMethod::Totp);
+    let tf_err = call_proto_err(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
+        &tf_req,
+    );
+    assert_eq!(tf_err.code, i32::from(ErrorCode::InvalidArgument));
+
+    #[cfg(feature = "billing")]
+    {
+        use tearleads_proto::engine::billing::v1 as billing_pb;
+
+        let mut bill_req = billing_pb::RemoteBillingWorkflowRequest::default();
+        bill_req.organization_id = "org-b1".to_owned();
+        bill_req.action = billing_pb::BillingWorkflowAction::CreateStripeCheckout.into();
+        bill_req.price_id = Some("price_pro".to_owned());
+        let bill_err = call_proto_err(
+            &host,
+            &mut state,
+            "tearleads.engine.billing.v1.EngineBillingService/RemoteBillingWorkflow",
+            &bill_req,
+        );
+        assert_eq!(bill_err.code, i32::from(ErrorCode::InvalidArgument));
     }
 
     // No HTTP request was scheduled in the sync runtime!
-    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
-    assert!(status["result"]["pendingHttpRequestId"].is_null());
+    assert!(
+        sync_status_proto(&host, &mut state)
+            .pending_http_request_id
+            .is_none()
+    );
 }

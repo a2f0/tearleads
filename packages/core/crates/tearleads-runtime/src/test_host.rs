@@ -6,7 +6,7 @@ use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
 };
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::BlobError;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -26,6 +26,13 @@ pub(crate) use crate::test_host_proto::{
     search_documents_proto, set_container_primary_doc_proto, set_org_sync_pause_proto,
     set_text_edit, sync_step_proto, upsert_and_save_note_proto, upsert_child_container_proto,
     upsert_container_proto, upsert_container_req_proto, write_blob_proto,
+};
+pub(crate) use crate::test_host_sync::{
+    deliver_http_raw_proto, find_scheduled_timer_effect, open_identity_proto,
+    parse_workflow_data_json, remote_auth_proto, remote_org_proto, require_send_http_effect,
+    sync_init_origin_proto, sync_logout_proto, sync_on_timer_proto, sync_on_ws_close_proto,
+    sync_on_ws_frame_proto, sync_on_ws_open_proto, sync_request_crawl_proto,
+    sync_set_session_proto, sync_status_proto, take_remote_result_proto,
 };
 
 pub(crate) struct NativeCallbackHost {
@@ -202,36 +209,16 @@ pub(crate) fn init_sync_session<H: EngineHostCallbacks>(
     device_id: &str,
     token: Option<&str>,
 ) {
-    let _: pb::SyncInitResponse = call_proto(
-        host,
-        state,
-        "tearleads.engine.v1.EngineSyncService/SyncInit",
-        &pb::SyncInitRequest {
-            api_origin: "https://api.example".to_owned(),
-            app_kind: None,
-            user_id: user_id.to_owned(),
-            device_id: device_id.to_owned(),
-            transparency_trust_manifest_json: None,
-            loro_lifetime: None,
-        },
-    )
-    .expect("syncInit proto RPC");
+    let _ = sync_init_origin_proto(host, state, "https://api.example", None, user_id, device_id);
     if let Some(tok) = token {
-        let _: pb::SyncSetSessionResponse = call_proto(
+        sync_set_session_proto(
             host,
             state,
-            "tearleads.engine.v1.EngineSyncService/SyncSetSession",
-            &pb::SyncSetSessionRequest {
-                user_id: user_id.to_owned(),
-                token: tok.to_owned(),
-                issued_at_ms: 1_775_044_800_000_u64,
-                login_ws_ticket: Some(pb::SyncLoginWsTicket {
-                    ticket: "ws-1".to_owned(),
-                    issued_at_ms: 1_775_044_800_000_u64,
-                }),
-            },
-        )
-        .expect("syncSetSession proto RPC");
+            user_id,
+            tok,
+            1_775_044_800_000_u64,
+            Some("ws-1"),
+        );
     }
 }
 
@@ -255,21 +242,6 @@ pub(crate) fn json_http_response_params(request_id: u64, status: u16, body: &Val
     })
 }
 
-pub(crate) fn deliver_json_envelope<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    request_id: u64,
-    status: u16,
-    body: &Value,
-) -> Value {
-    call_state_ok(
-        host,
-        state,
-        "syncDeliverHttpResponse",
-        &json_http_response_params(request_id, status, body),
-    )
-}
-
 pub(crate) fn deliver_json_result<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -283,19 +255,6 @@ pub(crate) fn deliver_json_result<H: EngineHostCallbacks>(
         "syncDeliverHttpResponse",
         &json_http_response_params(request_id, status, body),
     )
-}
-
-pub(crate) fn first_send_http_id(val: &Value) -> u64 {
-    let eff = val["result"]["effects"]
-        .as_array()
-        .expect("effects array")
-        .iter()
-        .find(|e| e["type"] == "sendHttp")
-        .expect("expected sendHttp effect");
-    if let Some(b64) = eff["bodyBase64"].as_str() {
-        let _ = decode_canonical_base64(b64).expect("canonical base64 body");
-    }
-    eff["requestId"].as_u64().expect("requestId u64")
 }
 
 pub(crate) fn slice_rev(

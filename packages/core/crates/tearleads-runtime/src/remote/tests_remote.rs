@@ -1,129 +1,118 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::sync::hex_lower;
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
-    NativeCallbackHost, call_state_ok as call_ok, call_state_raw as call_state,
-    deliver_json_envelope as deliver_json, setup_sync_host,
+    NativeCallbackHost, assert_proto_cmd_err_tag, call_proto_err, call_proto_ok,
+    deliver_http_json_proto, last_remote_workflow_result, open_identity_proto,
+    parse_workflow_data_json, remote_auth_proto, remote_org_proto, require_send_http_effect,
+    save_note_proto, setup_migrated_host, setup_sync_host, sync_logout_proto,
+    take_remote_result_proto, upsert_container_proto,
 };
 
 fn setup_sync(authenticated: bool) -> (NativeCallbackHost, WasmEngineState) {
     setup_sync_host("u-1", "d-1", authenticated.then_some("tok-1"))
 }
 
-fn first_send_http(val: &Value) -> (u64, String, String) {
-    let eff = val["result"]["effects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["type"] == "sendHttp")
-        .expect("expected sendHttp effect");
-    (
-        eff["requestId"].as_u64().unwrap(),
-        eff["method"].as_str().unwrap().to_owned(),
-        eff["url"].as_str().unwrap().to_owned(),
-    )
-}
-
 #[test]
 fn local_org_usage_and_policy_journal_commands_work_and_fail_closed() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    let _ = call_ok(
+    let (host, mut state) = setup_migrated_host();
+    upsert_container_proto(&host, &mut state, "ctr-u1", "org-u1", Some("Work"));
+    save_note_proto(
         &host,
         &mut state,
-        "upsertContainer",
-        &json!({ "id": "ctr-u1", "organizationId": "org-u1", "displayName": "Work" }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-u1",
-            "containerId": "ctr-u1",
-            "runtimePeerSeed": "seed-u1",
-            "text": "hello usage"
-        }),
+        "doc-u1",
+        "ctr-u1",
+        "seed-u1",
+        "hello usage",
     );
 
-    let usage = call_ok(
+    let usage: pb::MeasureOrgDeviceDataUsageResponse = call_proto_ok(
         &host,
         &mut state,
-        "measureOrgDeviceDataUsage",
-        &json!({ "organizationId": "org-u1" }),
+        "tearleads.engine.v1.EngineOrgService/MeasureOrgDeviceDataUsage",
+        &pb::MeasureOrgDeviceDataUsageRequest {
+            organization_id: "org-u1".to_owned(),
+        },
     );
-    assert_eq!(usage["result"]["organizationId"], "org-u1");
-    assert!(
-        usage["result"]["documents"]["documentCount"]
-            .as_u64()
-            .unwrap()
-            >= 1
-    );
-    assert!(usage["result"]["totalByteLength"].as_u64().unwrap() > 0);
+    assert_eq!(usage.organization_id, "org-u1");
+    assert!(usage.documents.unwrap().document_count >= 1);
+    assert!(usage.total_byte_length > 0);
 
     let (sign_pk, _) = ml_dsa87_keygen(&[0x11_u8; 32]).unwrap();
     let fp = hex_lower(&sha256_bytes(&sign_pk));
-    let scope = json!({
-        "identityTrustDomain": "api.example",
-        "organizationId": "org-u1",
-        "userId": "u-1",
-        "signingFingerprint": fp,
-    });
-    let pub_b64 = encode_canonical_base64(&sign_pk);
-    let status = call_ok(
+    let scope = pb::PolicyJournalScope {
+        identity_trust_domain: "api.example".to_owned(),
+        organization_id: "org-u1".to_owned(),
+        user_id: "u-1".to_owned(),
+        signing_fingerprint: fp,
+        device_signer: None,
+    };
+    let status: pb::GetPolicyJournalStatusResponse = call_proto_ok(
         &host,
         &mut state,
-        "getPolicyJournalStatus",
-        &json!({ "scope": scope, "signingPublicKeyBase64": pub_b64 }),
+        "tearleads.engine.v1.EngineOrgService/GetPolicyJournalStatus",
+        &pb::GetPolicyJournalStatusRequest {
+            scope: Some(scope.clone()),
+            signing_public_key: sign_pk.clone(),
+        },
     );
-    assert_eq!(status["result"]["status"], "empty");
+    assert!(matches!(
+        status.outcome,
+        Some(pb::get_policy_journal_status_response::Outcome::Empty(_))
+    ));
 
+    let expected_mutation = pb::AuthoredPrincipalMutation {
+        kind: pb::AuthoredPrincipalMutationKind::GroupCreate.into(),
+        group_id: "g-1".to_owned(),
+        request_json: "{}".to_owned(),
+    };
     // Abandon / discard must fail closed when acknowledgeUnknownOutcome is false.
-    let rejected_abandon = call_state(
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
-        "abandonPolicyJournal",
-        &json!({
-            "scope": scope,
-            "signingPublicKeyBase64": pub_b64,
-            "expectedMutation": { "kind": "group-create", "groupId": "g-1", "request": {} },
-            "acknowledgeUnknownOutcome": false,
-        }),
+        "tearleads.engine.v1.EngineOrgService/AbandonPolicyJournal",
+        &pb::AbandonPolicyJournalRequest {
+            scope: Some(scope.clone()),
+            signing_public_key: sign_pk.clone(),
+            expected_mutation: Some(expected_mutation.clone()),
+            acknowledge_unknown_outcome: false,
+        },
+        ErrorCode::InvalidArgument,
+        "policy_journal_error",
     );
-    assert_eq!(rejected_abandon["ok"], false);
 
-    let ok_abandon = call_ok(
+    let ok_abandon: pb::AbandonPolicyJournalResponse = call_proto_ok(
         &host,
         &mut state,
-        "abandonPolicyJournal",
-        &json!({
-            "scope": scope,
-            "signingPublicKeyBase64": pub_b64,
-            "expectedMutation": { "kind": "group-create", "groupId": "g-1", "request": {} },
-            "acknowledgeUnknownOutcome": true,
-        }),
+        "tearleads.engine.v1.EngineOrgService/AbandonPolicyJournal",
+        &pb::AbandonPolicyJournalRequest {
+            scope: Some(scope.clone()),
+            signing_public_key: sign_pk.clone(),
+            expected_mutation: Some(expected_mutation),
+            acknowledge_unknown_outcome: true,
+        },
     );
-    assert_eq!(ok_abandon["result"]["abandoned"], false);
+    assert!(!ok_abandon.abandoned);
 
-    let ok_discard = call_ok(
+    let ok_discard: pb::DiscardUnreadablePolicyJournalResponse = call_proto_ok(
         &host,
         &mut state,
-        "discardUnreadablePolicyJournal",
-        &json!({
-            "scope": scope,
-            "signingPublicKeyBase64": pub_b64,
-            "expectedRecordId": "rec-1",
-            "acknowledgeUnknownOutcome": true,
-        }),
+        "tearleads.engine.v1.EngineOrgService/DiscardUnreadablePolicyJournal",
+        &pb::DiscardUnreadablePolicyJournalRequest {
+            scope: Some(scope),
+            signing_public_key: sign_pk,
+            expected_record_id: "rec-1".to_owned(),
+            acknowledge_unknown_outcome: true,
+        },
     );
-    assert_eq!(ok_discard["result"]["discarded"], false);
+    assert!(!ok_discard.discarded);
 }
 
 #[test]
@@ -131,63 +120,70 @@ fn remote_auth_register_works_unauthenticated_and_surfaces_legal_terms() {
     let (host_unauth, mut state_unauth) = setup_sync(false);
     let (signing_pub, signing_sec) = ml_dsa87_keygen(&[0x10_u8; 32]).unwrap();
     let (recovery_pub, recovery_sec) = ml_kem1024_keygen(&[0x20_u8; 64]).unwrap();
-    let reg_started = call_ok(
+    let opened = open_identity_proto(
         &host_unauth,
         &mut state_unauth,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "register",
-            "acceptedLegalTermsVersion": "2026-01-01",
-            "rootKeys": {
-                "signingPublicKeyBase64": encode_canonical_base64(&signing_pub),
-                "signingSecretKeyBase64": encode_canonical_base64(&signing_sec),
-                "recoveryPublicKeyBase64": encode_canonical_base64(&recovery_pub),
-                "recoverySecretKeyBase64": encode_canonical_base64(&recovery_sec),
-            },
-        }),
+        &signing_pub,
+        &signing_sec,
+        &recovery_pub,
+        &recovery_sec,
     );
-    let (req_id, method, url) = first_send_http(&reg_started);
-    assert_eq!(method, "POST");
-    assert!(url.ends_with("/auth/register"), "unexpected url {url}");
+    let mut reg_req = pb::RemoteAuthWorkflowRequest::default();
+    reg_req.set_operation(pb::RemoteAuthWorkflowOperation::Register);
+    reg_req.accepted_legal_terms_version = Some("2026-01-01".to_owned());
+    reg_req.root_signing_key_fingerprint = Some(opened.signing_fingerprint);
+    let reg_started = remote_auth_proto(&host_unauth, &mut state_unauth, &reg_req);
+    let http = require_send_http_effect(&reg_started);
+    assert_eq!(http.method, i32::from(pb::SyncHttpMethod::Post));
+    assert!(
+        http.url.ends_with("/auth/register"),
+        "unexpected url {}",
+        http.url
+    );
 
-    let reg_err = deliver_json(
+    let reg_err = deliver_http_json_proto(
         &host_unauth,
         &mut state_unauth,
-        req_id,
+        http.request_id,
         409,
         &json!({ "code": "legal_terms_outdated", "message": "Accept latest terms" }),
     );
-    let wf = &reg_err["result"]["lastWorkflowResult"];
-    assert_eq!(wf["kind"], "remoteAuthWorkflow");
-    assert_eq!(wf["operation"], "register");
-    assert_eq!(wf["ok"], true);
-    assert_eq!(wf["data"]["outcome"], "legal_terms_outdated");
+    let wf = last_remote_workflow_result(&reg_err);
+    assert_eq!(
+        wf.kind,
+        i32::from(pb::RemoteWorkflowKind::RemoteAuthWorkflow)
+    );
+    assert_eq!(wf.operation, "register");
+    assert!(wf.ok);
+    assert_eq!(
+        parse_workflow_data_json(wf)["outcome"],
+        "legal_terms_outdated"
+    );
 }
 
 #[test]
 fn remote_auth_sessions_work() {
     let (host, mut state) = setup_sync(true);
-    let list_start = call_ok(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "listSessions" }),
-    );
-    let (list_id, list_method, list_url) = first_send_http(&list_start);
-    assert_eq!(list_method, "GET");
-    assert!(list_url.ends_with("/auth/sessions"));
+    let mut list_req = pb::RemoteAuthWorkflowRequest::default();
+    list_req.set_operation(pb::RemoteAuthWorkflowOperation::ListSessions);
+    let list_start = remote_auth_proto(&host, &mut state, &list_req);
+    let list_http = require_send_http_effect(&list_start);
+    assert_eq!(list_http.method, i32::from(pb::SyncHttpMethod::Get));
+    assert!(list_http.url.ends_with("/auth/sessions"));
+    let list_id = list_http.request_id;
 
-    let beside = call_ok(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "twoFactorStatus" }),
+    let mut tf_req = pb::RemoteAuthWorkflowRequest::default();
+    tf_req.set_operation(pb::RemoteAuthWorkflowOperation::TwoFactorStatus);
+    let beside = remote_auth_proto(&host, &mut state, &tf_req);
+    assert!(
+        require_send_http_effect(&beside)
+            .url
+            .ends_with("/auth/two-factor")
     );
-    assert!(first_send_http(&beside).2.ends_with("/auth/two-factor"));
 
     let session_hex = "a".repeat(64);
     let fp_hex = "b".repeat(64);
-    let list_done = deliver_json(
+    let list_done = deliver_http_json_proto(
         &host,
         &mut state,
         list_id,
@@ -203,9 +199,10 @@ fn remote_auth_sessions_work() {
             }]
         }),
     );
-    assert_eq!(list_done["result"]["lastWorkflowResult"]["ok"], true);
+    let wf = last_remote_workflow_result(&list_done);
+    assert!(wf.ok);
     assert_eq!(
-        list_done["result"]["lastWorkflowResult"]["data"]["sessions"][0]["id"],
+        parse_workflow_data_json(wf)["sessions"][0]["id"],
         session_hex
     );
 }
@@ -213,37 +210,44 @@ fn remote_auth_sessions_work() {
 #[test]
 fn remote_auth_two_factor_redacts_secrets_and_claims_once() {
     let (signing_pub, signing_sec) = ml_dsa87_keygen(&[0x10_u8; 32]).unwrap();
+    let (recovery_pub, recovery_sec) = ml_kem1024_keygen(&[0x20_u8; 64]).unwrap();
     let (host, mut state) = setup_sync(true);
-    let claim_token = "initiator-claim-nonce-0123456789abcdef";
-    let setup_start = call_ok(
+    let opened = open_identity_proto(
         &host,
         &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "twoFactorSetup",
-            "claimToken": claim_token,
-            "rootSigningPublicKeyBase64": encode_canonical_base64(&signing_pub),
-            "rootSigningSecretKeyBase64": encode_canonical_base64(&signing_sec),
-        }),
+        &signing_pub,
+        &signing_sec,
+        &recovery_pub,
+        &recovery_sec,
     );
-    let (ch_id, _, ch_url) = first_send_http(&setup_start);
-    assert!(ch_url.ends_with("/auth/challenge"));
+    let claim_token = "initiator-claim-nonce-0123456789abcdef";
+    let mut setup_req = pb::RemoteAuthWorkflowRequest::default();
+    setup_req.set_operation(pb::RemoteAuthWorkflowOperation::TwoFactorSetup);
+    setup_req.claim_token = Some(claim_token.to_owned());
+    setup_req.signing_public_key = Some(signing_pub);
+    setup_req.root_signing_key_fingerprint = Some(opened.signing_fingerprint);
+    let setup_start = remote_auth_proto(&host, &mut state, &setup_req);
+    let ch_http = require_send_http_effect(&setup_start);
+    assert!(ch_http.url.ends_with("/auth/challenge"));
+    let ch_id = ch_http.request_id;
+
     let challenge_hex = "c".repeat(64);
-    let step2 = deliver_json(
+    let step2 = deliver_http_json_proto(
         &host,
         &mut state,
         ch_id,
         200,
         &json!({ "challenge": challenge_hex }),
     );
-    let (setup_id, setup_method, setup_url) = first_send_http(&step2);
-    assert_eq!(setup_method, "POST");
-    assert!(setup_url.ends_with("/auth/two-factor/setup"));
+    let setup_http = require_send_http_effect(&step2);
+    assert_eq!(setup_http.method, i32::from(pb::SyncHttpMethod::Post));
+    assert!(setup_http.url.ends_with("/auth/two-factor/setup"));
+
     let setup_challenge_hex = "d".repeat(64);
-    let setup_done = deliver_json(
+    let setup_done = deliver_http_json_proto(
         &host,
         &mut state,
-        setup_id,
+        setup_http.request_id,
         200,
         &json!({
             "secret": "JBSWY3DPEHPK3PXP",
@@ -251,121 +255,99 @@ fn remote_auth_two_factor_redacts_secrets_and_claims_once() {
             "setupChallenge": setup_challenge_hex
         }),
     );
-    let wf = &setup_done["result"]["lastWorkflowResult"];
-    assert_eq!(wf["ok"], true);
-    assert_eq!(wf["requestId"], ch_id);
-    assert_eq!(wf["sensitiveResultAvailable"], true);
-    assert_eq!(wf["data"]["setupChallenge"], setup_challenge_hex);
-    assert!(wf["data"].get("secret").is_none() && wf["data"].get("otpauthUri").is_none());
+    let wf = last_remote_workflow_result(&setup_done);
+    assert!(wf.ok);
+    assert_eq!(wf.request_id, Some(ch_id));
+    assert_eq!(wf.sensitive_result_available, Some(true));
+    let wf_data = parse_workflow_data_json(wf);
+    assert_eq!(wf_data["setupChallenge"], setup_challenge_hex);
+    assert!(wf_data.get("secret").is_none() && wf_data.get("otpauthUri").is_none());
 
     // Wrong claimToken cannot steal OR evict the secret.
-    let wrong = call_ok(
+    let wrong = take_remote_result_proto(
         &host,
         &mut state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": ch_id, "claimToken": "wrong-claim-nonce-0000000000000000" }),
+        ch_id,
+        "wrong-claim-nonce-0000000000000000",
     );
-    assert_eq!(wrong["result"]["found"], false);
+    assert!(!wrong.found);
 
     // Legitimate initiator claims the unredacted TOTP secret once.
-    let claimed = call_ok(
-        &host,
-        &mut state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": ch_id, "claimToken": claim_token }),
-    );
-    assert_eq!(claimed["result"]["found"], true);
-    assert_eq!(claimed["result"]["workflowId"], ch_id);
-    assert_eq!(claimed["result"]["data"]["secret"], "JBSWY3DPEHPK3PXP");
+    let claimed = take_remote_result_proto(&host, &mut state, ch_id, claim_token);
+    assert!(claimed.found);
+    assert_eq!(claimed.workflow_id, ch_id);
+    let claimed_data: serde_json::Value =
+        serde_json::from_str(claimed.data_json.as_deref().unwrap()).unwrap();
+    assert_eq!(claimed_data["secret"], "JBSWY3DPEHPK3PXP");
     assert_eq!(
-        claimed["result"]["data"]["otpauthUri"],
+        claimed_data["otpauthUri"],
         "otpauth://totp/Tearleads?secret=JBSWY3DPEHPK3PXP"
     );
     // Second claim returns found: false (one-shot zeroized).
-    let second = call_ok(
-        &host,
-        &mut state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": ch_id, "claimToken": claim_token }),
-    );
-    assert_eq!(second["result"]["found"], false);
+    assert!(!take_remote_result_proto(&host, &mut state, ch_id, claim_token).found);
 }
 
 #[test]
-fn remote_org_read_model_denial_billing_and_logout_cancel() {
+fn remote_org_read_model_denial_and_logout_cancel() {
     let (host, mut state) = setup_sync(true);
 
     // Org read-model sync handles 403 organization_presentation_access_denied durably.
-    let rm_start = call_ok(
+    let mut rm_req = pb::RemoteOrgWorkflowRequest::default();
+    rm_req.set_operation(pb::RemoteOrgWorkflowOperation::SyncReadModel);
+    rm_req.organization_id = Some("org-denied".to_owned());
+    rm_req.requester_user_id = Some("u-1".to_owned());
+    let rm_start = remote_org_proto(&host, &mut state, &rm_req);
+    let rm_http = require_send_http_effect(&rm_start);
+    assert!(rm_http.url.contains("/organizations/org-denied/read-model"));
+
+    let rm_done = deliver_http_json_proto(
         &host,
         &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "syncReadModel",
-            "organizationId": "org-denied",
-            "requesterUserId": "u-1",
-        }),
-    );
-    let (rm_id, _, rm_url) = first_send_http(&rm_start);
-    assert!(rm_url.contains("/organizations/org-denied/read-model"));
-    let rm_done = deliver_json(
-        &host,
-        &mut state,
-        rm_id,
+        rm_http.request_id,
         403,
         &json!({ "code": "organization_presentation_access_denied", "message": "Forbidden" }),
     );
-    assert_eq!(rm_done["result"]["lastWorkflowResult"]["ok"], true);
-    assert_eq!(
-        rm_done["result"]["lastWorkflowResult"]["data"]["outcome"],
-        "access_denied"
-    );
+    let rm_wf = last_remote_workflow_result(&rm_done);
+    assert!(rm_wf.ok);
+    assert_eq!(parse_workflow_data_json(rm_wf)["outcome"], "access_denied");
     assert!(
-        rm_done["result"]["effects"]
-            .as_array()
-            .unwrap()
+        rm_done
+            .effects
             .iter()
-            .any(|e| e["type"] == "invalidateSlices"),
+            .any(|e| matches!(e.effect, Some(pb::host_effect::Effect::InvalidateSlices(_)))),
         "access denial must invalidate org slices"
     );
 
-    // Billing remote workflows moved to EngineBillingService/RemoteBillingWorkflow;
-    // legacy JSON remoteOrgWorkflow rejects operation: "billing".
-    let bad_billing = call_state(
+    // Unspecified org workflow operation fails closed with InvalidArgument.
+    let bad_org = call_proto_err(
         &host,
         &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "billing",
-            "organizationId": "org-b1",
-            "action": "getStatus",
-        }),
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
+        &pb::RemoteOrgWorkflowRequest::default(),
     );
-    assert_eq!(bad_billing["ok"], false);
-    assert_eq!(bad_billing["code"], "invalid_params");
+    assert_eq!(bad_org.code, i32::from(ErrorCode::InvalidArgument));
 
-    // syncLogout cancels an in-flight remote workflow with a terminal error result.
-    let cancel_start = call_ok(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "twoFactorStatus" }),
+    // SyncLogout cancels an in-flight remote workflow with a terminal error result.
+    let mut cancel_req = pb::RemoteAuthWorkflowRequest::default();
+    cancel_req.set_operation(pb::RemoteAuthWorkflowOperation::TwoFactorStatus);
+    let cancel_start = remote_auth_proto(&host, &mut state, &cancel_req);
+    let cancel_id = require_send_http_effect(&cancel_start).request_id;
+    let logged_out = sync_logout_proto(&host, &mut state);
+    let cancelled_wf = last_remote_workflow_result(&logged_out);
+    assert_eq!(
+        cancelled_wf.kind,
+        i32::from(pb::RemoteWorkflowKind::RemoteAuthWorkflow)
     );
-    let (cancel_id, _, _) = first_send_http(&cancel_start);
-    let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));
-    let cancelled_wf = &logged_out["result"]["lastWorkflowResult"];
-    assert_eq!(cancelled_wf["kind"], "remoteAuthWorkflow");
-    assert_eq!(cancelled_wf["operation"], "twoFactorStatus");
-    assert_eq!(cancelled_wf["requestId"], cancel_id);
-    assert_eq!(cancelled_wf["ok"], false);
+    assert_eq!(cancelled_wf.operation, "twoFactorStatus");
+    assert_eq!(cancelled_wf.request_id, Some(cancel_id));
+    assert!(!cancelled_wf.ok);
 
-    // Container mutation parameter validation rejects unknown operations.
-    let bad_mut = call_state(
+    // Container mutation parameter validation rejects unspecified operations.
+    let bad_mut = call_proto_err(
         &host,
         &mut state,
-        "remoteContainerMutation",
-        &json!({ "operation": "bogus" }),
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteContainerMutation",
+        &pb::RemoteContainerMutationRequest::default(),
     );
-    assert_eq!(bad_mut["ok"], false);
-    assert_eq!(bad_mut["code"], "invalid_params");
+    assert_eq!(bad_mut.code, i32::from(ErrorCode::InvalidArgument));
 }

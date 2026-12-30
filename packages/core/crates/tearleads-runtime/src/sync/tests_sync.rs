@@ -1,280 +1,255 @@
 use serde_json::{Value, json};
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
-use crate::test_host::{FaultySqlHost, NativeCallbackHost};
-use crate::tests::test_blob_key_b64;
-
-fn call_stateful<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Result<Value, String> {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params }))
-        .map_err(|e| e.to_string())?;
-    let resp_bytes = dispatch_engine_command_with_state(host, state, &req);
-    let parsed: Value = serde_json::from_slice(&resp_bytes).map_err(|e| e.to_string())?;
-    if parsed["ok"] == true {
-        Ok(parsed["result"].clone())
-    } else {
-        Err(format!(
-            "[{}] {}",
-            parsed["code"].as_str().unwrap_or("unknown"),
-            parsed["message"].as_str().unwrap_or("failed")
-        ))
-    }
-}
-
-fn json_http_ok(body: &Value) -> Value {
-    let bytes = serde_json::to_vec(body).unwrap_or_default();
-    json!({
-        "status": 200,
-        "headers": [{ "name": "content-type", "value": "application/json" }],
-        "bodyBase64": encode_canonical_base64(&bytes),
-    })
-}
+use crate::test_host::{
+    FaultySqlHost, NativeCallbackHost, assert_proto_err_tag, call_proto_err, call_proto_ok,
+    deliver_http_json_proto, deliver_http_raw_proto, find_scheduled_timer_effect,
+    install_blob_key_proto, read_blob_proto, require_send_http_effect, setup_migrated_host,
+    sync_init_origin_proto, sync_logout_proto, sync_on_timer_proto, sync_on_ws_close_proto,
+    sync_on_ws_frame_proto, sync_on_ws_open_proto, sync_request_crawl_proto,
+    sync_set_session_proto, sync_step_proto, write_blob_proto,
+};
 
 #[test]
-fn installed_blob_key_avoids_per_call_key_params_and_clears_on_clear_session()
--> Result<(), Box<dyn std::error::Error>> {
-    let host = NativeCallbackHost::open_memory()?;
-    let mut state = WasmEngineState::new();
-    let _ = call_stateful(&host, &mut state, "migrateSchema", &json!({}))?;
-    let _ = call_stateful(
-        &host,
-        &mut state,
-        "installBlobKey",
-        &json!({
-            "blobKeyBase64": test_blob_key_b64(),
-            "blobNamespace": "ns-installed",
-        }),
-    )?;
+fn installed_blob_key_avoids_per_call_key_params_and_clears_on_clear_session() {
+    let (host, mut state) = setup_migrated_host();
+    install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "ns-installed");
 
     let secret = b"installed-session-key-secret-blob";
-    let _ = call_stateful(
-        &host,
-        &mut state,
-        "writeBlob",
-        &json!({
-            "storageKey": "k-installed",
-            "dataBase64": encode_canonical_base64(secret),
-        }),
-    )?;
-    let read = call_stateful(
-        &host,
-        &mut state,
-        "readBlob",
-        &json!({ "storageKey": "k-installed" }),
-    )?;
+    write_blob_proto(&host, &mut state, "k-installed", secret);
     assert_eq!(
-        decode_canonical_base64(read["dataBase64"].as_str().unwrap_or("")).as_deref(),
+        read_blob_proto(&host, &mut state, "k-installed").as_deref(),
         Some(secret.as_slice())
     );
 
-    let _ = call_stateful(&host, &mut state, "clearSession", &json!({}))?;
-    assert!(
-        call_stateful(
-            &host,
-            &mut state,
-            "readBlob",
-            &json!({ "storageKey": "k-installed" }),
-        )
-        .is_err()
+    let _: pb::ClearSessionResponse = call_proto_ok(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineSystemService/ClearSession",
+        &pb::ClearSessionRequest {},
     );
-    Ok(())
+    let err = call_proto_err(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineBlobService/ReadBlob",
+        &pb::ReadBlobRequest {
+            storage_key: "k-installed".to_owned(),
+            encryption: None,
+        },
+    );
+    assert_proto_err_tag(&err, ErrorCode::InvalidArgument, "invalid_params");
+    assert!(
+        err.message.contains("blob encryption key is not installed"),
+        "{}",
+        err.message
+    );
 }
 
-fn setup_connected_sync_host()
--> Result<(NativeCallbackHost, WasmEngineState, u64), Box<dyn std::error::Error>> {
-    let host = NativeCallbackHost::open_memory()?;
-    let mut state = WasmEngineState::new();
-    let _ = call_stateful(&host, &mut state, "migrateSchema", &json!({}))?;
+fn setup_connected_sync_host() -> (NativeCallbackHost, WasmEngineState, u64) {
+    let (host, mut state) = setup_migrated_host();
 
-    let init = call_stateful(
+    let init = sync_init_origin_proto(
         &host,
         &mut state,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.tearleads.com",
-            "appKind": "documents",
-            "userId": "user-1",
-            "deviceId": "dev-1",
-        }),
-    )?;
-    assert_eq!(init["lifecycle"], "active");
-    assert_eq!(init["authenticated"], false);
-
-    // Install session with no loginWsTicket so syncStep emits POST /auth/ws-ticket.
-    let _ = call_stateful(
-        &host,
-        &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": "user-1",
-            "token": "bearer-tok-1",
-            "issuedAtMs": host.now_ms(),
-        }),
-    )?;
-    let _ = call_stateful(&host, &mut state, "syncRequestCrawl", &json!({}))?;
-
-    let step1 = call_stateful(&host, &mut state, "syncStep", &json!({}))?;
-    let ticket_req = &step1["effects"][0];
-    assert_eq!(ticket_req["type"], "sendHttp");
-    assert_eq!(
-        ticket_req["url"],
-        "https://api.tearleads.com/auth/ws-ticket"
+        "https://api.tearleads.com",
+        Some("documents"),
+        "user-1",
+        "dev-1",
     );
-    let ticket_req_id = ticket_req["requestId"].as_u64().unwrap_or(0);
+    assert_eq!(init.lifecycle, i32::from(pb::SyncLifecycle::Active));
+    assert!(!init.authenticated);
+
+    // Install session with no loginWsTicket so SyncStep emits POST /auth/ws-ticket.
+    sync_set_session_proto(
+        &host,
+        &mut state,
+        "user-1",
+        "bearer-tok-1",
+        host.now_ms(),
+        None,
+    );
+    let _ = sync_request_crawl_proto(&host, &mut state, None, None);
+
+    let step1 = sync_step_proto(&host, &mut state);
+    let ticket_req = require_send_http_effect(&step1);
+    assert_eq!(ticket_req.url, "https://api.tearleads.com/auth/ws-ticket");
+    let ticket_req_id = ticket_req.request_id;
     assert!(ticket_req_id > 0);
 
     // Stale HTTP response ID is ignored cleanly without clearing pending request.
-    let stale_ignored = call_stateful(
-        &host,
-        &mut state,
-        "syncDeliverHttpResponse",
-        &json!({ "requestId": 9999, "status": 500, "headers": [], "bodyBase64": "" }),
-    )?;
-    assert_eq!(stale_ignored["pendingHttpRequestId"], ticket_req_id);
+    let stale_ignored = deliver_http_raw_proto(&host, &mut state, 9999, 500, Vec::new());
+    assert_eq!(stale_ignored.pending_http_request_id, Some(ticket_req_id));
 
     // Deliver ticket -> emits ConnectWebSocket AND starts queued root parent-lane crawl.
-    let mut ticket_resp = json_http_ok(&json!({ "ticket": "ws-ticket-abc" }));
-    ticket_resp["requestId"] = json!(ticket_req_id);
-    let step2 = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &ticket_resp)?;
-    assert_eq!(step2["realtimeState"], "connecting");
-    let effects2 = step2["effects"]
-        .as_array()
-        .ok_or("expected effects array")?;
-    assert!(effects2.iter().any(|e| {
-        e["type"] == "connectWebSocket"
-            && e["url"] == "wss://api.tearleads.com/events?ticket=ws-ticket-abc"
-    }));
-    let crawl_req = effects2
-        .iter()
-        .find(|e| e["type"] == "sendHttp")
-        .ok_or("expected parent-lane crawl sendHttp")?;
+    let step2 = deliver_http_json_proto(
+        &host,
+        &mut state,
+        ticket_req_id,
+        200,
+        &json!({ "ticket": "ws-ticket-abc" }),
+    );
     assert_eq!(
-        crawl_req["url"],
+        step2.realtime_state,
+        i32::from(pb::RealtimeState::Connecting)
+    );
+    assert!(step2.effects.iter().any(|e| matches!(
+        &e.effect,
+        Some(pb::host_effect::Effect::ConnectWebSocket(ws))
+            if ws.url == "wss://api.tearleads.com/events?ticket=ws-ticket-abc"
+    )));
+    let crawl_req = require_send_http_effect(&step2);
+    assert_eq!(
+        crawl_req.url,
         "https://api.tearleads.com/containers/parent-lanes/query"
     );
-    let crawl_req_id = crawl_req["requestId"].as_u64().unwrap_or(0);
+    let crawl_req_id = crawl_req.request_id;
 
     // Socket opens before tree hydration -> enters awaiting_tree without declaring yet.
-    let ws_open = call_stateful(&host, &mut state, "syncOnWsOpen", &json!({}))?;
-    assert_eq!(ws_open["realtimeState"], "awaiting_tree");
-    Ok((host, state, crawl_req_id))
+    let ws_open = sync_on_ws_open_proto(&host, &mut state);
+    assert_eq!(
+        ws_open.realtime_state,
+        i32::from(pb::RealtimeState::AwaitingTree)
+    );
+    (host, state, crawl_req_id)
+}
+
+fn deliver_two_page_root_crawl(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    crawl_req_id: u64,
+) -> pb::SyncStatus {
+    // Deliver page 1 (hasMore: true) -> emits page 2 sendHttp + InvalidateSlices.
+    let step3 = deliver_http_json_proto(
+        host,
+        state,
+        crawl_req_id,
+        200,
+        &json!({
+            "results": [{
+                "laneId": "root",
+                "page": {
+                    "items": [{
+                        "id": "ctr-1",
+                        "organizationId": "org-1",
+                        "parentId": null,
+                        "effectiveAccessLevel": "admin",
+                        "metadataDocumentId": "meta-doc-1",
+                        "createdAt": "2026-04-01T00:00:00.000Z",
+                        "updatedAt": "2026-04-01T00:00:01.000Z"
+                    }],
+                    "tombstones": [],
+                    "hasMore": true,
+                    "nextWatermark": { "id": "ctr-1", "updatedAt": "2026-04-01T00:00:01.000Z" }
+                }
+            }]
+        }),
+    );
+    assert!(
+        step3
+            .effects
+            .iter()
+            .any(|e| matches!(e.effect, Some(pb::host_effect::Effect::InvalidateSlices(_))))
+    );
+    let page2_req_id = require_send_http_effect(&step3).request_id;
+
+    // Deliver page 2 (hasMore: false) -> marks treeReady, emits known_containers WS frame!
+    deliver_http_json_proto(
+        host,
+        state,
+        page2_req_id,
+        200,
+        &json!({
+            "results": [{
+                "laneId": "root",
+                "page": {
+                    "items": [],
+                    "tombstones": [],
+                    "hasMore": false,
+                    "nextWatermark": { "id": "ctr-1", "updatedAt": "2026-04-01T00:00:01.000Z" }
+                }
+            }]
+        }),
+    )
 }
 
 #[test]
 fn step_driven_sync_drives_ws_ticket_paginated_crawl_ack_reconnect_and_logout()
 -> Result<(), Box<dyn std::error::Error>> {
-    let (host, mut state, crawl_req_id) = setup_connected_sync_host()?;
-
-    // Deliver page 1 (hasMore: true) -> emits page 2 sendHttp + InvalidateSlices.
-    let mut page1 = json_http_ok(&json!({
-        "results": [{
-            "laneId": "root",
-            "page": {
-                "items": [{
-                    "id": "ctr-1",
-                    "organizationId": "org-1",
-                    "parentId": null,
-                    "effectiveAccessLevel": "admin",
-                    "metadataDocumentId": "meta-doc-1",
-                    "createdAt": "2026-04-01T00:00:00.000Z",
-                    "updatedAt": "2026-04-01T00:00:01.000Z"
-                }],
-                "tombstones": [],
-                "hasMore": true,
-                "nextWatermark": { "id": "ctr-1", "updatedAt": "2026-04-01T00:00:01.000Z" }
-            }
-        }]
-    }));
-    page1["requestId"] = json!(crawl_req_id);
-    let step3 = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &page1)?;
-    let effects3 = step3["effects"].as_array().ok_or("expected effects3")?;
-    assert!(effects3.iter().any(|e| e["type"] == "invalidateSlices"));
-    let page2_req_id = effects3
+    let (host, mut state, crawl_req_id) = setup_connected_sync_host();
+    let step4 = deliver_two_page_root_crawl(&host, &mut state, crawl_req_id);
+    assert!(step4.tree_ready);
+    assert_eq!(
+        step4.realtime_state,
+        i32::from(pb::RealtimeState::DeclaringInitial)
+    );
+    let decl_text = step4
+        .effects
         .iter()
-        .find(|e| e["type"] == "sendHttp")
-        .and_then(|e| e["requestId"].as_u64())
-        .ok_or("expected page 2 sendHttp")?;
-
-    // Deliver page 2 (hasMore: false) -> marks treeReady, emits known_containers WS frame!
-    let mut page2 = json_http_ok(&json!({
-        "results": [{
-            "laneId": "root",
-            "page": {
-                "items": [],
-                "tombstones": [],
-                "hasMore": false,
-                "nextWatermark": { "id": "ctr-1", "updatedAt": "2026-04-01T00:00:01.000Z" }
-            }
-        }]
-    }));
-    page2["requestId"] = json!(page2_req_id);
-    let step4 = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &page2)?;
-    assert_eq!(step4["treeReady"], true);
-    assert_eq!(step4["realtimeState"], "declaring_initial");
-    let effects4 = step4["effects"].as_array().ok_or("expected effects4")?;
-    let decl_text = effects4
-        .iter()
-        .find(|e| e["type"] == "sendWebSocket")
-        .and_then(|e| e["text"].as_str())
-        .ok_or("expected known_containers sendWebSocket")?;
+        .find_map(|e| match &e.effect {
+            Some(pb::host_effect::Effect::SendWebSocket(ws)) => match &ws.frame {
+                Some(pb::send_web_socket_effect::Frame::Text(t)) => Some(t.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .ok_or("expected known_containers SendWebSocket")?;
     let decl_json: Value = serde_json::from_str(decl_text)?;
     assert_eq!(decl_json["type"], "known_containers");
     let decl_id = decl_json["declarationId"].as_str().unwrap_or("");
 
     // Acknowledge declaration -> realtimeState transitions to acknowledged!
-    let ack = call_stateful(
+    let ack = sync_on_ws_frame_proto(
         &host,
         &mut state,
-        "syncOnWsFrame",
-        &json!({
-            "text": serde_json::to_string(&json!({
-                "type": "known_containers_ack",
-                "declarationId": decl_id,
-                "containerIds": ["ctr-1"],
-            }))?
-        }),
-    )?;
-    assert_eq!(ack["realtimeState"], "acknowledged");
+        &serde_json::to_string(&json!({
+            "type": "known_containers_ack",
+            "declarationId": decl_id,
+            "containerIds": ["ctr-1"],
+        }))?,
+    );
+    assert_eq!(
+        ack.realtime_state,
+        i32::from(pb::RealtimeState::Acknowledged)
+    );
 
     // Socket closes -> schedules reconnect backoff timer; stale timer is ignored.
-    let closed = call_stateful(&host, &mut state, "syncOnWsClose", &json!({ "code": 1006 }))?;
-    assert_eq!(closed["realtimeState"], "disconnected");
-    let timer_id = closed["effects"]
-        .as_array()
-        .and_then(|a| a.iter().find(|e| e["type"] == "scheduleTimer"))
-        .and_then(|e| e["timerId"].as_u64())
-        .ok_or("expected reconnect scheduleTimer")?;
-    let stale_timer = call_stateful(
-        &host,
-        &mut state,
-        "syncOnTimer",
-        &json!({ "timerId": 9999 }),
-    )?;
-    assert_eq!(stale_timer["effects"].as_array().map(Vec::len), Some(0));
+    let closed = sync_on_ws_close_proto(&host, &mut state, Some(1006));
+    assert_eq!(
+        closed.realtime_state,
+        i32::from(pb::RealtimeState::Disconnected)
+    );
+    let (timer_id, _) =
+        find_scheduled_timer_effect(&closed).ok_or("expected reconnect ScheduleTimer")?;
+    assert_eq!(
+        sync_on_timer_proto(&host, &mut state, 9999).effects.len(),
+        0
+    );
     assert!(timer_id > 0);
 
     // Logout cancels timer, closes WS, emits POST /auth/logout, and enters logged_out permanently.
-    let logged_out = call_stateful(&host, &mut state, "syncLogout", &json!({}))?;
-    assert_eq!(logged_out["lifecycle"], "logged_out");
-    let out_effects = logged_out["effects"]
-        .as_array()
-        .ok_or("expected logout effects")?;
-    assert!(
-        out_effects
-            .iter()
-            .any(|e| e["type"] == "cancelTimer" && e["timerId"] == timer_id)
+    let logged_out = sync_logout_proto(&host, &mut state);
+    assert_eq!(
+        logged_out.lifecycle,
+        i32::from(pb::SyncLifecycle::LoggedOut)
     );
-    assert!(out_effects.iter().any(|e| e["type"] == "closeWebSocket"));
-    assert!(out_effects.iter().any(|e| {
-        e["type"] == "sendHttp" && e["url"] == "https://api.tearleads.com/auth/logout"
-    }));
+    assert!(logged_out.effects.iter().any(|e| matches!(
+        &e.effect,
+        Some(pb::host_effect::Effect::CancelTimer(t)) if t.timer_id == timer_id
+    )));
+    assert!(
+        logged_out
+            .effects
+            .iter()
+            .any(|e| matches!(e.effect, Some(pb::host_effect::Effect::CloseWebSocket(_))))
+    );
+    assert!(logged_out.effects.iter().any(|e| matches!(
+        &e.effect,
+        Some(pb::host_effect::Effect::SendHttp(h))
+            if h.url == "https://api.tearleads.com/auth/logout"
+    )));
     Ok(())
 }
 
@@ -282,46 +257,38 @@ fn setup_faulty_sync_host() -> Result<(FaultySqlHost, WasmEngineState), Box<dyn 
 {
     let host = FaultySqlHost::open_memory()?;
     let mut state = WasmEngineState::new();
-    let _ = call_stateful(&host, &mut state, "migrateSchema", &json!({}))?;
-    let _ = call_stateful(
+    let _: pb::MigrateSchemaResponse = call_proto_ok(
         &host,
         &mut state,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.tearleads.com",
-            "userId": "user-fault",
-            "deviceId": "dev-fault",
-        }),
-    )?;
-    let _ = call_stateful(
+        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
+        &pb::MigrateSchemaRequest {},
+    );
+    let _ = sync_init_origin_proto(
         &host,
         &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": "user-fault",
-            "token": "tok-fault",
-            "issuedAtMs": host.now_ms(),
-            "loginWsTicket": { "ticket": "t-fault", "issuedAtMs": host.now_ms() },
-        }),
-    )?;
+        "https://api.tearleads.com",
+        None,
+        "user-fault",
+        "dev-fault",
+    );
+    sync_set_session_proto(
+        &host,
+        &mut state,
+        "user-fault",
+        "tok-fault",
+        host.now_ms(),
+        Some("t-fault"),
+    );
     Ok((host, state))
 }
 
-fn find_scheduled_timer(status: &Value) -> Option<(u64, u64)> {
-    status["effects"]
-        .as_array()?
-        .iter()
-        .find(|e| e["type"] == "scheduleTimer")
-        .and_then(|e| Some((e["timerId"].as_u64()?, e["delayMs"].as_u64()?)))
-}
-
-fn empty_root_page() -> Value {
-    json_http_ok(&json!({
+fn empty_root_page_body() -> Value {
+    json!({
         "results": [{
             "laneId": "root",
             "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
         }]
-    }))
+    })
 }
 
 #[test]
@@ -329,137 +296,120 @@ fn admitted_lane_settles_and_retries_after_storage_error() -> Result<(), Box<dyn
 {
     let (host, mut state) = setup_faulty_sync_host()?;
     host.fail_matching.set(Some("container_sync_watermarks"));
-    let _ = call_stateful(&host, &mut state, "syncRequestCrawl", &json!({}))?;
-    let faulted = call_stateful(&host, &mut state, "syncStep", &json!({}))?;
-    assert!(faulted["pendingHttpRequestId"].is_null());
-    assert!(faulted["primaryAttention"].is_string());
-    let (fault_timer_id, _) =
-        find_scheduled_timer(&faulted).ok_or("expected backoff timer after storage fault")?;
+    let _ = sync_request_crawl_proto(&host, &mut state, None, None);
+    let faulted = sync_step_proto(&host, &mut state);
+    assert!(faulted.pending_http_request_id.is_none());
+    assert!(faulted.primary_attention.is_some());
+    let (fault_timer_id, _) = find_scheduled_timer_effect(&faulted)
+        .ok_or("expected backoff timer after storage fault")?;
 
-    let _ = call_stateful(&host, &mut state, "syncOnWsOpen", &json!({}))?;
+    let _ = sync_on_ws_open_proto(&host, &mut state);
     host.fail_matching.set(None);
     host.inner.advance_ms(60_000);
-    let retried = call_stateful(
-        &host,
-        &mut state,
-        "syncOnTimer",
-        &json!({ "timerId": fault_timer_id }),
-    )?;
-    let crawl_id = retried["pendingHttpRequestId"]
-        .as_u64()
+    let retried = sync_on_timer_proto(&host, &mut state, fault_timer_id);
+    let crawl_id = retried
+        .pending_http_request_id
         .ok_or("expected retried root crawl HTTP request")?;
-    let mut ok_crawl = empty_root_page();
-    ok_crawl["requestId"] = json!(crawl_id);
-    let finished = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &ok_crawl)?;
-    assert_eq!(finished["treeReady"], true);
+    let finished =
+        deliver_http_json_proto(&host, &mut state, crawl_id, 200, &empty_root_page_body());
+    assert!(finished.tree_ready);
 
-    // syncRequestCrawl must refuse specifying both parentId and containerId.
-    assert!(
-        call_stateful(
-            &host,
-            &mut state,
-            "syncRequestCrawl",
-            &json!({ "parentId": "p1", "containerId": "c1" }),
-        )
-        .is_err()
+    // SyncRequestCrawl must refuse specifying both parentId and containerId.
+    let bad_crawl = call_proto_err(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineSyncService/SyncRequestCrawl",
+        &pb::SyncRequestCrawlRequest {
+            parent_id: Some("p1".to_owned()),
+            container_id: Some("c1".to_owned()),
+            ..Default::default()
+        },
     );
-    // Malformed HTTP response decode still releases the pending HTTP slot instead of wedging sync.
-    let _ = call_stateful(
-        &host,
-        &mut state,
-        "syncRequestCrawl",
-        &json!({ "containerId": "c1" }),
-    )?;
-    let doc_step = call_stateful(&host, &mut state, "syncStep", &json!({}))?;
-    let doc_req = doc_step["pendingHttpRequestId"]
-        .as_u64()
+    assert_eq!(bad_crawl.code, i32::from(ErrorCode::InvalidArgument));
+
+    // Malformed HTTP response body still releases the pending HTTP slot instead of wedging sync.
+    let _ = sync_request_crawl_proto(&host, &mut state, None, Some("c1"));
+    let doc_step = sync_step_proto(&host, &mut state);
+    let doc_req = doc_step
+        .pending_http_request_id
         .ok_or("expected doc HTTP")?;
-    let bad_decode = call_stateful(
-        &host,
-        &mut state,
-        "syncDeliverHttpResponse",
-        &json!({ "requestId": doc_req, "status": 200, "headers": [], "bodyBase64": "%%%invalid%%%" }),
-    )?;
-    assert!(bad_decode["pendingHttpRequestId"].is_null());
+    let bad_decode =
+        deliver_http_raw_proto(&host, &mut state, doc_req, 200, b"%%%invalid%%%".to_vec());
+    assert!(bad_decode.pending_http_request_id.is_none());
     Ok(())
 }
 
 #[test]
 fn ws_close_during_lane_backoff_preserves_both_wakeups() -> Result<(), Box<dyn std::error::Error>> {
     let (host, mut state) = setup_faulty_sync_host()?;
-    let _ = call_stateful(&host, &mut state, "syncRequestCrawl", &json!({}))?;
-    let started = call_stateful(&host, &mut state, "syncStep", &json!({}))?;
-    let _ = call_stateful(&host, &mut state, "syncOnWsOpen", &json!({}))?;
-    let crawl_req_id = started["pendingHttpRequestId"]
-        .as_u64()
+    let _ = sync_request_crawl_proto(&host, &mut state, None, None);
+    let started = sync_step_proto(&host, &mut state);
+    let _ = sync_on_ws_open_proto(&host, &mut state);
+    let crawl_req_id = started
+        .pending_http_request_id
         .ok_or("expected initial root crawl HTTP")?;
 
     // Fail root crawl HTTP 500 -> arms lane backoff; close WS at same tick -> reconnect backoff.
-    let failed_http = call_stateful(
-        &host,
-        &mut state,
-        "syncDeliverHttpResponse",
-        &json!({ "requestId": crawl_req_id, "status": 500, "headers": [], "bodyBase64": "" }),
-    )?;
+    let failed_http = deliver_http_raw_proto(&host, &mut state, crawl_req_id, 500, Vec::new());
     let (lane_timer_id, lane_delay) =
-        find_scheduled_timer(&failed_http).ok_or("expected lane backoff timer")?;
+        find_scheduled_timer_effect(&failed_http).ok_or("expected lane backoff timer")?;
     // First lane retry backoff (2000ms) is strictly later than first WS reconnect (1000ms).
     assert_eq!(lane_delay, 2_000);
 
     // Closing the socket at the same tick reconciles the single timer to the earlier
     // 1000ms WS reconnect without losing the 2000ms lane backoff!
-    let ws_closed = call_stateful(&host, &mut state, "syncOnWsClose", &json!({ "code": 1006 }))?;
-    let ws_closed_effects = ws_closed["effects"].as_array().ok_or("expected effects")?;
-    assert!(
-        ws_closed_effects
-            .iter()
-            .any(|e| e["type"] == "cancelTimer" && e["timerId"] == lane_timer_id)
-    );
+    let ws_closed = sync_on_ws_close_proto(&host, &mut state, Some(1006));
+    assert!(ws_closed.effects.iter().any(|e| matches!(
+        &e.effect,
+        Some(pb::host_effect::Effect::CancelTimer(t)) if t.timer_id == lane_timer_id
+    )));
     let (ws_timer_id, ws_delay) =
-        find_scheduled_timer(&ws_closed).ok_or("expected 1000ms WS reconnect timer")?;
+        find_scheduled_timer_effect(&ws_closed).ok_or("expected 1000ms WS reconnect timer")?;
     assert_eq!(ws_delay, 1_000);
 
     // Fire 1000ms WS reconnect timer -> starts WS ticket mint AND re-arms the remaining 1000ms lane wakeup!
     host.inner.advance_ms(ws_delay);
-    let ws_fired = call_stateful(
-        &host,
-        &mut state,
-        "syncOnTimer",
-        &json!({ "timerId": ws_timer_id }),
-    )?;
-    let ticket_req = ws_fired["pendingHttpRequestId"]
-        .as_u64()
+    let ws_fired = sync_on_timer_proto(&host, &mut state, ws_timer_id);
+    let ticket_req = ws_fired
+        .pending_http_request_id
         .ok_or("expected WS ticket mint HTTP on first timer")?;
-    assert!(ws_fired["effects"].to_string().contains("/auth/ws-ticket"));
+    assert!(
+        require_send_http_effect(&ws_fired)
+            .url
+            .ends_with("/auth/ws-ticket")
+    );
     let (rearmed_lane_timer, remaining_lane_delay) =
-        find_scheduled_timer(&ws_fired).ok_or("expected re-armed lane backoff timer")?;
+        find_scheduled_timer_effect(&ws_fired).ok_or("expected re-armed lane backoff timer")?;
     assert_eq!(remaining_lane_delay, 1_000);
 
-    let mut ticket_resp = json_http_ok(&json!({ "ticket": "t-recovered-2" }));
-    ticket_resp["requestId"] = json!(ticket_req);
-    let after_ticket = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &ticket_resp)?;
-    assert_eq!(after_ticket["realtimeState"], "connecting");
+    let after_ticket = deliver_http_json_proto(
+        &host,
+        &mut state,
+        ticket_req,
+        200,
+        &json!({ "ticket": "t-recovered-2" }),
+    );
+    let connecting = i32::from(pb::RealtimeState::Connecting);
+    assert_eq!(after_ticket.realtime_state, connecting);
 
     // Advance remaining 1000ms -> re-armed lane timer MUST fire and complete the root crawl!
     host.inner.advance_ms(remaining_lane_delay);
-    let lane_fired = call_stateful(
-        &host,
-        &mut state,
-        "syncOnTimer",
-        &json!({ "timerId": rearmed_lane_timer }),
-    )?;
-    let crawl_retry_req = lane_fired["pendingHttpRequestId"]
-        .as_u64()
+    let lane_fired = sync_on_timer_proto(&host, &mut state, rearmed_lane_timer);
+    let crawl_retry_req = lane_fired
+        .pending_http_request_id
         .ok_or("expected root lane retry HTTP on second timer")?;
     assert!(
-        lane_fired["effects"]
-            .to_string()
-            .contains("/containers/parent-lanes/query")
+        require_send_http_effect(&lane_fired)
+            .url
+            .ends_with("/containers/parent-lanes/query")
     );
-    let mut ok_crawl = empty_root_page();
-    ok_crawl["requestId"] = json!(crawl_retry_req);
-    let done = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &ok_crawl)?;
-    assert_eq!(done["treeReady"], true);
-    assert_eq!(done["realtimeState"], "connecting");
+    let done = deliver_http_json_proto(
+        &host,
+        &mut state,
+        crawl_retry_req,
+        200,
+        &empty_root_page_body(),
+    );
+    assert!(done.tree_ready && done.realtime_state == connecting);
     Ok(())
 }
