@@ -17,7 +17,7 @@ Client capabilities:
 | `tearleads.blobs` | local blob byte storage |
 | `tearleads.session` | registration, auth token, personal-org identity, and active context |
 | `tearleads.devices` | device-chain listing, renaming, revocation, seedless public-key pairing (`startPairing`/`inspectPairing`/`approvePairing`/`pollPairing`/`finishPairing`/`cancelPairing`), and explicit cold recovery (`recoverWithSeedPhrase`; see [user device pairing](../../user-device-pairing.md)) |
-| `tearleads.twoFactor` | TOTP two-factor enrollment, confirmation, recovery codes, and status (see [local keyring](../local-keyring.md)) |
+| `tearleads.twoFactor` | TOTP two-factor contract (`TwoFactor`, `TwoFactorStatus`, `TwoFactorSetup`, `TwoFactorAnswer`, `TwoFactorRequestError`); in rust-engine mode its shell methods are retired — use [`engineTwoFactorWorkflow.ts`](../../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) from `@tearleads/client-sdk/engine-workflows` (`getEngineTwoFactorStatus`, `beginEngineTwoFactorSetup`, `enableEngineTwoFactor`, `disableEngineTwoFactor`, `regenerateEngineTwoFactorRecoveryCodes`; see [local keyring](../local-keyring.md)) |
 | `tearleads.network` | online/offline state passed into sync workflows |
 | `tearleads.apiVersion` | latest `X-Tearleads-Api-Version` response header, for diagnostics |
 | `tearleads.subscribeApiNetworkFailures` | every API request that got no response (plain cancellations excluded), with its secret-free [`ApiNetworkFailureDetails`](../../../../packages/api-client/src/networkFailure.ts), for diagnostics (see [API network failures](../../api/api-network-failures.md#reporting-to-sentry)) |

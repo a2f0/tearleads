@@ -11,7 +11,6 @@ import {
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
-import { useIsIdentityEngineOpening } from "../../../providers/engine/useIsIdentityEngineOpening";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -108,10 +107,8 @@ function useOrganizationTwoFactorRequired(
 ): boolean {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
-  const engineOpening = useIsIdentityEngineOpening();
   const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const { logError } = useLog();
-  const status = useTearleadsStoreSnapshot(tearleads.twoFactor);
   const { authToken } = useTearleadsStoreSnapshot(tearleads.session);
   const [engineState, dispatch] = useReducer(
     transitionEngineTwoFactorRequired,
@@ -159,41 +156,16 @@ function useOrganizationTwoFactorRequired(
     };
   }, [apiBaseUrl, authToken, engineClient, logError, signedIn, tearleads]);
 
-  useEffect(() => {
-    if (
-      engineClient ||
-      engineOpening ||
-      !signedIn ||
-      !authToken ||
-      status !== null
-    ) {
-      return;
-    }
-    tearleads.twoFactor.status().catch((error: unknown) => {
-      logError("Failed to load two-factor status", error);
-    });
-  }, [
-    authToken,
-    engineClient,
-    engineOpening,
-    logError,
-    signedIn,
-    status,
-    tearleads,
-  ]);
-
-  if (engineClient) {
-    if (
-      !signedIn ||
-      !authToken ||
-      engineState.status !== "loaded" ||
-      !sameScope(engineState.scope, { authToken, engineClient })
-    ) {
-      return false;
-    }
-    return engineState.requiredOrgIds.includes(organizationId);
+  if (
+    !engineClient ||
+    !signedIn ||
+    !authToken ||
+    engineState.status !== "loaded" ||
+    !sameScope(engineState.scope, { authToken, engineClient })
+  ) {
+    return false;
   }
-  return (status?.requiredByOrganizationIds ?? []).includes(organizationId);
+  return engineState.requiredOrgIds.includes(organizationId);
 }
 
 /** Explains a refusal by the organization's two-factor requirement. */

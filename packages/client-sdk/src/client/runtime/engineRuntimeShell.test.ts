@@ -275,3 +275,46 @@ describe("createEngineRuntimeShell 401 session renewal", () => {
     }
   });
 });
+
+describe("createEngineRuntimeShell retired twoFactor facade", () => {
+  test("fails closed on every async method and keeps a null no-op snapshot store", async () => {
+    const shell = createEngineRuntimeShell({
+      apiBaseUrl: "https://api.example.test",
+      logger: quietLogger,
+    });
+    try {
+      expect(shell.twoFactor.snapshot).toBeNull();
+      const unsubscribe = shell.twoFactor.subscribe(() => undefined);
+      expect(unsubscribe()).toBeUndefined();
+
+      const cases: ReadonlyArray<readonly [string, () => Promise<unknown>]> = [
+        ["status", () => shell.twoFactor.status()],
+        ["beginSetup", () => shell.twoFactor.beginSetup()],
+        ["enable", () => shell.twoFactor.enable("123456")],
+        [
+          "disable",
+          () =>
+            shell.twoFactor.disable({
+              code: "123456",
+              method: "totp",
+            }),
+        ],
+        [
+          "regenerateRecoveryCodes",
+          () =>
+            shell.twoFactor.regenerateRecoveryCodes({
+              code: "123456",
+              method: "totp",
+            }),
+        ],
+      ];
+      for (const [method, invoke] of cases) {
+        await expect(invoke()).rejects.toThrow(
+          `Legacy Tearleads.twoFactor.${method}() is unavailable in rust-engine mode; dispatch via EngineClient instead.`,
+        );
+      }
+    } finally {
+      shell.dispose();
+    }
+  });
+});

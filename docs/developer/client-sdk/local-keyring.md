@@ -193,10 +193,15 @@ renewal of an expired session, then rejects with an error named
 requests stop renewing. Retrying cannot succeed until the suspension is lifted;
 name the reason instead of reporting a generic failure.
 
-An identity can turn on two-factor authentication through `tearleads.twoFactor`
-(`status`, `beginSetup`, `enable`, `disable`, `regenerateRecoveryCodes`; a
-refused call throws `TwoFactorRequestError` with the server's `code`). Its
-sign-in then needs a second factor. `session.login(challengeHex?, twoFactor?)`
+An identity can turn on two-factor authentication through
+[`@tearleads/client-sdk/engine-workflows`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts)
+(`getEngineTwoFactorStatus`, `beginEngineTwoFactorSetup`,
+`enableEngineTwoFactor`, `disableEngineTwoFactor`,
+`regenerateEngineTwoFactorRecoveryCodes`; a refused call throws
+`TwoFactorRequestError` with the server's `code`). On `createEngineRuntimeShell`,
+`tearleads.twoFactor` is retired (matching `tearleads.devices` and
+`tearleads.organizations`) and rejects every method in rust-engine mode. Once
+enabled, sign-in needs a second factor. `session.login(challengeHex?, twoFactor?)`
 takes a
 [`SessionTwoFactorCode`](../../../packages/client-sdk/src/client/session/sessionTypes.ts),
 an authenticator or recovery code with `rememberDevice`. Without one, or with a
@@ -210,16 +215,18 @@ renewal cannot answer it either. A remembered device's token arrives in
 it when the server refuses it or the identity turns two-factor off. Clear it on
 an identity switch, since it names the previous identity's account.
 
-`tearleads.twoFactor` is also a store: `snapshot` holds the status this session
-last learned, and `subscribe` reports changes. A new session token resets it to
-null. `requiredByOrganizationIds` lists the organizations that refuse this
-session until it passes a second factor. Their server routes answer it with 403
-and code `organization_two_factor_required`, which, unlike an access denial,
-keeps the organization's local data. Writes and moves it refuses stay queued,
-not denied, and `enable` retries them once this session passes a second factor.
-An administrator sets the requirement per
-member with `organizations.setRosterTwoFactorRequired(userId, required)`, and
-directory users report it as `twoFactorRequired`.
+`getCachedEngineTwoFactorStatus`, `readCachedEngineTwoFactorStatus`, and
+`subscribeEngineTwoFactorStatus` cache and publish the last learned status per
+`EngineClient` and session token, dropping stale entries whenever the token
+changes or a mutation overtakes an in-flight read. `requiredByOrganizationIds`
+lists the organizations that refuse this session until it passes a second
+factor. Their server routes answer it with 403 and code
+`organization_two_factor_required`, which, unlike an access denial, keeps the
+organization's local data. Writes and moves it refuses stay queued, not denied,
+and `enableEngineTwoFactor` wakes them with `syncNow({ resetBackoff: true })`
+once this session passes a second factor. An administrator sets the requirement
+per member with `organizations.setRosterTwoFactorRequired(userId, required)`,
+and directory users report it as `twoFactorRequired`.
 
 [`prepareStoreRestoreOrganization`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgProvision.ts)
 durably replays one fresh restore organization through the Rust engine. Claim
