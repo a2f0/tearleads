@@ -12,7 +12,7 @@ use crate::sync::mutations::GroupPrincipalPolicyRef;
 
 /// The groups of a folder whose key is not the one this device knows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct NewerGroupKeys<'a> {
+pub(crate) struct NewerGroupKeys<'a> {
     /// Groups with a newer key than the folder has been given. Nothing new may be
     /// sealed or shared under the folder's key.
     pub outdated: Vec<&'a str>,
@@ -24,7 +24,7 @@ pub struct NewerGroupKeys<'a> {
 impl NewerGroupKeys<'_> {
     /// Whether the folder has the current key of every group.
     #[must_use]
-    pub const fn is_current(&self) -> bool {
+    pub(crate) const fn is_current(&self) -> bool {
         self.outdated.is_empty() && self.unread.is_empty()
     }
 }
@@ -40,7 +40,7 @@ impl NewerGroupKeys<'_> {
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if `leaf` does not say which groups it cites.
-pub fn groups_with_a_newer_key<'a>(
+pub(crate) fn groups_with_a_newer_key<'a>(
     leaf: &'a Value,
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<NewerGroupKeys<'a>, SyncError> {

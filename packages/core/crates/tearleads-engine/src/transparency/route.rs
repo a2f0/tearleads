@@ -108,7 +108,7 @@ impl TransparencyRouteKind {
 /// Strips scheme/origin (if present) and query string, returning the canonical
 /// `/...` pathname.
 #[must_use]
-pub fn extract_pathname(url_or_path: &str) -> &str {
+pub(crate) fn extract_pathname(url_or_path: &str) -> &str {
     let without_query = url_or_path.split('?').next().unwrap_or(url_or_path);
     if let Some((_, rest)) = without_query.split_once("://") {
         rest.find('/').map_or("/", |idx| &rest[idx..])
@@ -292,7 +292,7 @@ fn classify_doc_org_principal_route(segs: RouteSegments<'_>) -> Option<Transpare
 /// Percent-encodes a C2SP `logId` for path interpolation into
 /// `/transparency/logs/{logId}/proofs/...`.
 #[must_use]
-pub fn percent_encode_log_id(log_id: &str) -> String {
+pub(crate) fn percent_encode_log_id(log_id: &str) -> String {
     let mut out = String::with_capacity(log_id.len().saturating_add(12));
     for byte in log_id.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
@@ -307,7 +307,7 @@ pub fn percent_encode_log_id(log_id: &str) -> String {
 
 /// Builds `/transparency/logs/{encodedLogId}/proofs/inclusion?treeSize=...&leafHash=...`.
 #[must_use]
-pub fn build_inclusion_proof_path(log_id: &str, tree_size: u64, leaf_hash: &str) -> String {
+pub(super) fn build_inclusion_proof_path(log_id: &str, tree_size: u64, leaf_hash: &str) -> String {
     format!(
         "/transparency/logs/{}/proofs/inclusion?treeSize={tree_size}&leafHash={leaf_hash}",
         percent_encode_log_id(log_id),
@@ -316,7 +316,7 @@ pub fn build_inclusion_proof_path(log_id: &str, tree_size: u64, leaf_hash: &str)
 
 /// Builds `/transparency/logs/{encodedLogId}/proofs/consistency?first=...&second=...`.
 #[must_use]
-pub fn build_consistency_proof_path(
+pub(super) fn build_consistency_proof_path(
     log_id: &str,
     first_tree_size: u64,
     second_tree_size: u64,

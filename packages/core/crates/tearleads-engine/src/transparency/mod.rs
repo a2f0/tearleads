@@ -18,23 +18,25 @@ mod wire;
 mod wire_followup;
 mod wire_verify;
 
-pub use enforce::{
-    CapturedPinRows, capture_all_manifest_transparency_pins,
-    capture_all_manifest_transparency_pins_dyn, capture_expected_transparency_pins,
-    capture_expected_transparency_pins_dyn, capture_expected_transparency_pins_with_rows,
-    capture_transparency_pins_from_snapshot, enforce_transparency_proof_and_commit,
-    enforce_transparency_proof_dyn, enforce_transparency_proof_with_commit,
+pub use enforce::{capture_all_manifest_transparency_pins, enforce_transparency_proof_and_commit};
+pub(crate) use enforce::{
+    capture_expected_transparency_pins, capture_expected_transparency_pins_with_rows,
+    capture_transparency_pins_from_snapshot, enforce_transparency_proof_with_commit,
 };
 pub use extract::{ExtractedObligation, extract_transparency_obligation};
-pub use route::{
-    TransparencyRouteKind, build_consistency_proof_path, build_inclusion_proof_path,
-    classify_transparency_route, extract_pathname, percent_encode_log_id,
+pub(crate) use route::extract_pathname;
+#[cfg(test)]
+pub(crate) use route::percent_encode_log_id;
+pub use route::{TransparencyRouteKind, classify_transparency_route};
+#[cfg(test)]
+pub(crate) use types::TransparencyIncidentReport;
+pub(crate) use types::{
+    CapturedTransparencyPins, TransparencyEnforcementError, TransparencyEnforcementOutcome,
+    TransparencyLogScope, with_storage_dyn,
 };
-pub(crate) use types::with_storage_dyn;
 pub use types::{
-    CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
-    TransparencyEnforcementOutcome, TransparencyIncidentReport, TransparencyLogScope,
-    VerifiedTransparencyCoordsCache, VerifiedTransparencyEnforcement,
+    TransparencyEnforcementContext, VerifiedTransparencyCoordsCache,
+    VerifiedTransparencyEnforcement,
 };
 pub use wire::{
     KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER, TransparencyInFlight, WireVerifyMeta, WireVerifyStep,

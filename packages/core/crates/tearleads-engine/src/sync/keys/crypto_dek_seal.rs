@@ -29,7 +29,7 @@ const KEYRING_FORMAT_VERSION: u32 = 1;
 
 /// One verified predecessor DEK entry supplied to [`seal_document_dek_keyring`].
 #[derive(Clone)]
-pub struct DocumentDekKeyringEntryInput {
+pub(crate) struct DocumentDekKeyringEntryInput {
     /// Positive 1-based predecessor content-key epoch.
     pub content_key_epoch: u32,
     /// Verified 64-hex `contentKeyCommitment`.
@@ -50,7 +50,7 @@ impl fmt::Debug for DocumentDekKeyringEntryInput {
 
 /// Wire representation of a document DEK predecessor bridge.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DocumentDekPredecessorBridgeWire {
+pub(crate) struct DocumentDekPredecessorBridgeWire {
     /// Always `1`.
     pub version: u32,
     /// Always [`DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE`].
@@ -74,7 +74,7 @@ pub struct DocumentDekPredecessorBridgeWire {
 impl DocumentDekPredecessorBridgeWire {
     /// Serializes this predecessor bridge into canonical wire JSON.
     #[must_use]
-    pub fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         crate::json_obj! {
             "version": self.version,
             "wrappingSuite": &self.wrapping_suite,
@@ -91,7 +91,7 @@ impl DocumentDekPredecessorBridgeWire {
 
 /// Wire representation of a sealed document DEK keyring.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DocumentDekKeyringWire {
+pub(crate) struct DocumentDekKeyringWire {
     /// Always `1`.
     pub version: u32,
     /// Always [`DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE`].
@@ -111,7 +111,7 @@ pub struct DocumentDekKeyringWire {
 impl DocumentDekKeyringWire {
     /// Serializes this DEK keyring into canonical wire JSON.
     #[must_use]
-    pub fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         crate::json_obj! {
             "version": self.version,
             "sealingSuite": &self.sealing_suite,
@@ -125,7 +125,7 @@ impl DocumentDekKeyringWire {
 }
 
 /// Inputs for [`seal_document_dek_predecessor_bridge`].
-pub struct SealDocumentDekBridgeInput<'a> {
+pub(crate) struct SealDocumentDekBridgeInput<'a> {
     /// Document identifier.
     pub document_id: &'a str,
     /// Predecessor epoch (`>= 1`, must equal `successor_epoch - 1`).
@@ -162,7 +162,10 @@ impl fmt::Debug for SealDocumentDekBridgeInput<'_> {
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid epochs, key reuse, commitment mismatch, or AEAD failure.
-pub fn seal_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(crate) fn seal_document_dek_predecessor_bridge<
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+>(
     crypto: &C,
     rng: &mut R,
     input: &SealDocumentDekBridgeInput<'_>,
@@ -276,7 +279,7 @@ pub fn seal_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized, R: RngPo
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid epochs/entries, key reuse, commitment mismatch, or AEAD failure.
-pub fn seal_document_dek_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(crate) fn seal_document_dek_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     document_id: &str,

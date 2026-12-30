@@ -60,7 +60,7 @@ fn a_start_looks_for_a_contradiction_with_one_query() {
         };
         let closed = json!({ "method": "syncOnWsClose", "params": { "code": 1006 } });
         let request = serde_json::to_vec(&closed).unwrap();
-        let _ = crate::dispatch_engine_command_with_state(&host, &mut state, &request);
+        let _ = crate::commands::dispatch_engine_command_with_state(&host, &mut state, &request);
         let statements = host.statements.borrow();
         let is_asked = |sql: &&String| sql.contains("document_purge_checkpoints");
         assert_eq!(

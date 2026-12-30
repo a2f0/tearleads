@@ -16,7 +16,7 @@ mod blame_types;
 pub(crate) mod cancelled_moves;
 pub(crate) mod container_metadata_ops;
 /// Container move, cancel-move, and blocked-create discard mutations.
-pub mod container_move;
+pub(crate) mod container_move;
 /// Device-first container create, system-container ensure, rename, and icon mutations.
 pub mod container_mutations;
 mod container_primary_doc;
@@ -24,36 +24,36 @@ mod container_primary_doc;
 pub mod document_relink;
 pub(crate) mod document_relink_intent;
 /// Forward-only CRDT document content restore (`restoreDocumentContent`).
-pub mod document_restore;
+mod document_restore;
 /// Unified typed error model for interactive editing, history, backfill, and projections.
 pub mod error;
 /// Release of documents whose first edits an import held back.
-pub mod held_births;
+mod held_births;
 mod held_documents;
 /// Document history timeline replay (`DocumentHistoryViewer`).
 pub mod history;
 mod history_canonical;
 /// Pure snapshot comparison between adjacent history stops.
-pub mod history_diff;
+mod history_diff;
 mod history_unit_runs;
 /// Founding-update replay and scratch-state history verification.
-pub mod history_verify;
+mod history_verify;
 mod local_copies;
 /// Device-first local projection coordinator (`LocalProjectionStore` semantics).
-pub mod local_projection;
+mod local_projection;
 /// SQLite queries and mutations for container nodes, hydrated summaries, and primary documents.
-pub mod local_projection_queries;
+pub(crate) mod local_projection_queries;
 /// Pending content and attachment download queue queries.
-pub mod pending_downloads;
+mod pending_downloads;
 /// Reconcile signal latches, foreground pause gate, and remote container growth.
-pub mod reconcile_signals;
+mod reconcile_signals;
 /// Dormant recovery folder queries and revision-gated explicit discard.
 pub mod recovery_folders;
 /// Stateful in-memory interactive CRDT document session manager (`DocumentSessionManager`).
 pub mod session;
 mod session_manager;
 /// Fine-grained CRDT edit operators over `LoroDoc` across all 26 kinds.
-pub mod session_ops;
+mod session_ops;
 mod session_ops_validate;
 mod session_persist;
 mod session_refresh;
@@ -61,7 +61,7 @@ mod session_search_flush;
 /// Explicit lifecycle state machine for open interactive document sessions.
 pub mod session_state;
 /// Session options, edit operations, snapshot shapes, and icon/access helpers.
-pub mod session_types;
+mod session_types;
 mod system_container_lookup;
 
 pub use backfill::{

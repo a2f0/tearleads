@@ -18,7 +18,7 @@ const MAX_LINEAGE_STEPS: usize = MAX_HISTORY_CHAIN_STEPS;
 
 /// Lineage floors enforced when reconstructing cited container paths.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct CitedPathFloors<'a> {
+pub(crate) struct CitedPathFloors<'a> {
     /// Container manifest hashes cited by the document manifest and its
     /// predecessors (`collectDocumentManifestFloorHashes`).
     pub floor_manifest_hashes: &'a [String],
@@ -34,7 +34,11 @@ pub struct CitedPathFloors<'a> {
 /// verified `state.previousManifestHash` links in `entries_by_hash`
 /// (`descendsFrom` in `containerAncestorCitations.ts`).
 #[must_use]
-pub fn descends_from(entries_by_hash: &StringMap<&Value>, head: &Value, floor: &Value) -> bool {
+pub(crate) fn descends_from(
+    entries_by_hash: &StringMap<&Value>,
+    head: &Value,
+    floor: &Value,
+) -> bool {
     let Some(floor_mh) = floor.get("manifestHash").and_then(Value::as_str) else {
         return false;
     };
@@ -212,7 +216,7 @@ fn verified_cited_head<'a>(
 /// # Errors
 /// Returns [`SyncError::Keying`] (`MissingDependency`) if a non-null
 /// predecessor hash is missing from `doc_by_hash`.
-pub fn collect_document_manifest_floor_hashes(
+pub(crate) fn collect_document_manifest_floor_hashes(
     head: &Value,
     doc_by_hash: &StringMap<&Value>,
 ) -> Result<Vec<String>, SyncError> {
@@ -256,7 +260,7 @@ pub fn collect_document_manifest_floor_hashes(
 /// Extracts `manifestHash -> event.event.dependencyManifestHashes` for every
 /// container bundle in `ctr_by_hash`.
 #[must_use]
-pub fn collect_container_event_dependencies(
+pub(crate) fn collect_container_event_dependencies(
     ctr_by_hash: &StringMap<&Value>,
 ) -> StringMap<Vec<String>> {
     let mut out = StringMap::new();
@@ -291,7 +295,8 @@ pub fn collect_container_event_dependencies(
 /// # Errors
 /// Returns [`SyncError::Keying`] (`DuplicateEntry`) or [`SyncError::Crypto`] /
 /// [`SyncError::Protocol`] on malformed, cyclic, incomplete, or extraneous history.
-pub fn collect_document_chain_genesis_first<'a>(
+#[cfg(test)]
+pub(crate) fn collect_document_chain_genesis_first<'a>(
     head: &'a Value,
     history: &'a [Value],
 ) -> Result<Vec<&'a Value>, SyncError> {

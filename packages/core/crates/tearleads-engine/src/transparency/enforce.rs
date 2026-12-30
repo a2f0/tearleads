@@ -41,7 +41,7 @@ fn record_captured_log(
 ///
 /// # Errors
 /// Returns [`TransparencyEnforcementError::Refused`] if `manifest` is invalid.
-pub fn capture_transparency_pins_from_snapshot(
+pub(crate) fn capture_transparency_pins_from_snapshot(
     manifest: &TransparencyTrustManifest,
     snapshot: &[(String, Option<TransparencyLogPin>)],
 ) -> Result<CapturedTransparencyPins, TransparencyEnforcementError> {
@@ -54,7 +54,7 @@ pub fn capture_transparency_pins_from_snapshot(
 }
 
 /// Sorted `(log_id, pin)` snapshot rows persisted by tape-replaying workflows.
-pub type CapturedPinRows = Vec<(String, Option<TransparencyLogPin>)>;
+pub(super) type CapturedPinRows = Vec<(String, Option<TransparencyLogPin>)>;
 
 #[inline(never)]
 fn capture_log_ids_dyn(
@@ -93,7 +93,7 @@ fn scope_log_ids<'a>(
 ///
 /// # Errors
 /// Returns [`TransparencyEnforcementError`] on invalid manifest or storage failure.
-pub fn capture_expected_transparency_pins_with_rows<S: StoragePort + ?Sized>(
+pub(crate) fn capture_expected_transparency_pins_with_rows<S: StoragePort + ?Sized>(
     storage: &mut S,
     manifest: &TransparencyTrustManifest,
     scopes: &[TransparencyLogScope],
@@ -107,7 +107,7 @@ pub fn capture_expected_transparency_pins_with_rows<S: StoragePort + ?Sized>(
 /// # Errors
 /// Returns [`TransparencyEnforcementError`] on invalid manifest or storage failure.
 #[inline(never)]
-pub fn capture_expected_transparency_pins_dyn(
+pub(super) fn capture_expected_transparency_pins_dyn(
     storage: &mut dyn StoragePort,
     manifest: &TransparencyTrustManifest,
     scopes: &[TransparencyLogScope],
@@ -120,7 +120,7 @@ pub fn capture_expected_transparency_pins_dyn(
 ///
 /// # Errors
 /// Returns [`TransparencyEnforcementError`] on invalid manifest or storage failure.
-pub fn capture_expected_transparency_pins<S: StoragePort + ?Sized>(
+pub(crate) fn capture_expected_transparency_pins<S: StoragePort + ?Sized>(
     storage: &mut S,
     manifest: &TransparencyTrustManifest,
     scopes: &[TransparencyLogScope],
@@ -135,7 +135,7 @@ pub fn capture_expected_transparency_pins<S: StoragePort + ?Sized>(
 /// # Errors
 /// Returns [`TransparencyEnforcementError`] on invalid manifest or storage failure.
 #[inline(never)]
-pub fn capture_all_manifest_transparency_pins_dyn(
+pub(super) fn capture_all_manifest_transparency_pins_dyn(
     storage: &mut dyn StoragePort,
     manifest: &TransparencyTrustManifest,
 ) -> Result<CapturedTransparencyPins, TransparencyEnforcementError> {
@@ -336,7 +336,7 @@ fn run_savepoint_atomically<S: StoragePort + ?Sized>(
 /// # Errors
 /// Returns [`TransparencyEnforcementError`].
 #[inline(never)]
-pub fn enforce_transparency_proof_dyn(
+pub(super) fn enforce_transparency_proof_dyn(
     storage: &mut dyn StoragePort,
     ctx: &TransparencyEnforcementContext<'_>,
     on_verified: &mut dyn FnMut(
@@ -450,7 +450,7 @@ fn enforce_transparency_proof_with_commit_erased<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`TransparencyEnforcementError`].
-pub fn enforce_transparency_proof_with_commit<S, T, F>(
+pub(crate) fn enforce_transparency_proof_with_commit<S, T, F>(
     storage: &mut S,
     ctx: &TransparencyEnforcementContext<'_>,
     on_verified: F,

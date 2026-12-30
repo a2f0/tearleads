@@ -15,7 +15,7 @@ pub mod documents;
 /// Online provisioning of inbound peer-organization shared folders (`spec.external_shares`).
 pub mod external_shares;
 /// Insertion-order-preserving JSON value and serializer for bit-exact `seedTag` parity.
-pub mod ordered_json;
+pub(crate) mod ordered_json;
 /// Deterministic local and remote `seed-sync-refusals` fixture generator.
 pub mod refusals;
 /// Continuity roster, group, and folder-grant provisioning with pluggable [`roster::MemberRegistrar`].

@@ -17,7 +17,7 @@ use tearleads_core::transparency::{
 use thiserror::Error;
 
 use crate::sync::SyncError;
-pub use crate::sync::error::TransparencyIncidentReport;
+pub(crate) use crate::sync::error::TransparencyIncidentReport;
 use crate::sync::error::TransparencySecurityViolationError;
 
 /// Scope whose authoritative `logId` pin should be captured before an online
@@ -248,7 +248,7 @@ impl TransparencyEnforcementError {
     ///   (transient availability outage, never a security incident);
     /// - `Refused` maps to `TransparencyProofRefused` (non-violation refusal).
     #[must_use]
-    pub fn into_sync_error(self) -> SyncError {
+    pub(crate) fn into_sync_error(self) -> SyncError {
         match self {
             Self::SecurityViolation { refusal, incident } => {
                 SyncError::TransparencySecurityViolation(Box::new(

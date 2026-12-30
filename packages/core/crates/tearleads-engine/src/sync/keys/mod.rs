@@ -17,13 +17,13 @@ pub mod crypto_blobs;
 /// Document DEK commitments, sealed DEK keyrings, and DEK predecessor bridges.
 pub mod crypto_dek;
 /// Document DEK keyring and predecessor bridge sealing.
-pub mod crypto_dek_seal;
+pub(crate) mod crypto_dek_seal;
 /// Document DEK ML-KEM wrapping, writer-signed bundle authoring, and canonical hashing.
 pub mod crypto_dek_wrap;
 /// Container KEK ML-KEM wrapping, sealed KEK keyrings, and predecessor bridges.
 pub mod crypto_kek;
 /// Container KEK keyring & bridge sealing and `keyringEntriesOverride` lineage validation.
-pub mod crypto_kek_seal;
+pub(crate) mod crypto_kek_seal;
 /// Container KEK recipient wrapping/unwrapping and canonical KEK part hashing.
 pub mod crypto_kek_wrap;
 /// Document Loro update record AEAD encryption and decryption.
