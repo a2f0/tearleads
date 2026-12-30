@@ -46,6 +46,20 @@ pub(crate) fn call_proto<
     }
 }
 
+/// Calls the engine through binary Protobuf RPC and panics on RPC failure.
+pub(crate) fn call_proto_ok<
+    Req: tearleads_proto::Message,
+    Resp: tearleads_proto::Message + Default,
+>(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    method: &str,
+    request: &Req,
+) -> Resp {
+    call_proto(host, state, method, request)
+        .unwrap_or_else(|err| panic!("{method} proto RPC failed: {err}"))
+}
+
 /// Calls the engine through binary Protobuf RPC and returns the structured error.
 pub(crate) fn call_proto_err<Req: tearleads_proto::Message>(
     host: &dyn EngineHostCallbacks,
@@ -89,13 +103,12 @@ pub(crate) fn sync_step_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
 ) -> pb::SyncStatus {
-    let resp: pb::SyncStepResponse = call_proto(
+    let resp: pb::SyncStepResponse = call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineSyncService/SyncStep",
         &pb::SyncStepRequest {},
-    )
-    .expect("syncStep proto RPC");
+    );
     resp.status.expect("sync status")
 }
 
@@ -115,7 +128,7 @@ pub(crate) fn deliver_http_json_proto(
     status: u32,
     body: &Value,
 ) -> pb::SyncStatus {
-    let resp: pb::SyncDeliverHttpResponseResponse = call_proto(
+    let resp: pb::SyncDeliverHttpResponseResponse = call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
@@ -128,8 +141,7 @@ pub(crate) fn deliver_http_json_proto(
             }],
             body: serde_json::to_vec(body).expect("serialize test HTTP JSON body"),
         },
-    )
-    .expect("syncDeliverHttpResponse proto RPC");
+    );
     resp.status.expect("sync status")
 }
 
@@ -151,7 +163,7 @@ pub(crate) fn install_blob_key_proto(
     blob_key: &[u8],
     blob_namespace: &str,
 ) {
-    let _: pb::InstallBlobKeyResponse = call_proto(
+    let _: pb::InstallBlobKeyResponse = call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineSystemService/InstallBlobKey",
@@ -160,8 +172,7 @@ pub(crate) fn install_blob_key_proto(
             blob_namespace: blob_namespace.to_owned(),
             allow_local_seeding: false,
         },
-    )
-    .expect("installBlobKey proto RPC");
+    );
 }
 
 pub(crate) fn write_blob_proto(
@@ -170,7 +181,7 @@ pub(crate) fn write_blob_proto(
     storage_key: &str,
     data: &[u8],
 ) {
-    let _: pb::WriteBlobResponse = call_proto(
+    let _: pb::WriteBlobResponse = call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineBlobService/WriteBlob",
@@ -179,8 +190,7 @@ pub(crate) fn write_blob_proto(
             data: data.to_vec(),
             encryption: None,
         },
-    )
-    .expect("writeBlob proto RPC");
+    );
 }
 
 pub(crate) fn read_blob_proto(
@@ -188,7 +198,7 @@ pub(crate) fn read_blob_proto(
     state: &mut WasmEngineState,
     storage_key: &str,
 ) -> Option<Vec<u8>> {
-    let resp: pb::ReadBlobResponse = call_proto(
+    let resp: pb::ReadBlobResponse = call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineBlobService/ReadBlob",
@@ -196,8 +206,7 @@ pub(crate) fn read_blob_proto(
             storage_key: storage_key.to_owned(),
             encryption: None,
         },
-    )
-    .expect("readBlob proto RPC");
+    );
     resp.data.clone()
 }
 
@@ -206,13 +215,12 @@ pub(crate) fn upsert_container_req_proto(
     state: &mut WasmEngineState,
     req: &pb::UpsertContainerRequest,
 ) {
-    let _: pb::UpsertContainerResponse = call_proto(
+    let _: pb::UpsertContainerResponse = call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineContainerService/UpsertContainer",
         req,
-    )
-    .expect("upsertContainer proto RPC");
+    );
 }
 
 pub(crate) fn upsert_container_proto(
@@ -234,6 +242,43 @@ pub(crate) fn upsert_container_proto(
     );
 }
 
+pub(crate) fn upsert_child_container_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    id: &str,
+    organization_id: &str,
+    parent_id: &str,
+    display_name: Option<&str>,
+) {
+    upsert_container_req_proto(
+        host,
+        state,
+        &pb::UpsertContainerRequest {
+            id: id.to_owned(),
+            organization_id: organization_id.to_owned(),
+            parent_id: Some(parent_id.to_owned()),
+            display_name: display_name.map(str::to_owned),
+            ..Default::default()
+        },
+    );
+}
+
+pub(crate) fn purge_container_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    container_id: &str,
+) -> pb::PurgeContainerResponse {
+    call_proto_ok(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/PurgeContainer",
+        &pb::PurgeContainerRequest {
+            container_id: container_id.to_owned(),
+            continuation: None,
+        },
+    )
+}
+
 pub(crate) fn set_container_primary_doc_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
@@ -241,7 +286,7 @@ pub(crate) fn set_container_primary_doc_proto(
     document_id: Option<&str>,
     peer_seed: &str,
 ) -> pb::ProjectionContainerNode {
-    let resp: pb::SetContainerPrimaryDocumentResponse = call_proto(
+    let resp: pb::SetContainerPrimaryDocumentResponse = call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineContainerService/SetContainerPrimaryDocument",
@@ -251,8 +296,7 @@ pub(crate) fn set_container_primary_doc_proto(
             runtime_peer_seed: peer_seed.to_owned(),
             user_id: None,
         },
-    )
-    .expect("setContainerPrimaryDocument proto RPC");
+    );
     resp.container.expect("container")
 }
 
@@ -261,13 +305,12 @@ pub(crate) fn save_document_proto(
     state: &mut WasmEngineState,
     req: &pb::SaveDocumentRequest,
 ) -> pb::SaveDocumentResponse {
-    call_proto(
+    call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineDocumentService/SaveDocument",
         req,
     )
-    .expect("saveDocument proto RPC")
 }
 
 pub(crate) fn save_note_proto(
@@ -298,7 +341,7 @@ pub(crate) fn set_org_sync_pause_proto(
     organization_id: &str,
     paused: bool,
 ) {
-    let _: pb::SetOrgSyncPauseResponse = call_proto(
+    let _: pb::SetOrgSyncPauseResponse = call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineOrgService/SetOrgSyncPause",
@@ -307,8 +350,7 @@ pub(crate) fn set_org_sync_pause_proto(
             paused,
             resume_nonce: None,
         },
-    )
-    .expect("setOrgSyncPause proto RPC");
+    );
 }
 
 pub(crate) fn delete_document_proto(
@@ -318,7 +360,7 @@ pub(crate) fn delete_document_proto(
     force: bool,
     purge_blobs: bool,
 ) -> pb::DeleteDocumentResponse {
-    call_proto(
+    call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineDocumentService/DeleteDocument",
@@ -329,7 +371,6 @@ pub(crate) fn delete_document_proto(
             ..Default::default()
         },
     )
-    .expect("deleteDocument proto RPC")
 }
 
 pub(crate) fn record_blob_thumbnail_proto(
@@ -340,7 +381,7 @@ pub(crate) fn record_blob_thumbnail_proto(
     mime_type: Option<&str>,
     renderer_version: Option<u32>,
 ) -> pb::RecordBlobThumbnailResponse {
-    call_proto(
+    call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineThumbnailService/RecordBlobThumbnail",
@@ -351,7 +392,6 @@ pub(crate) fn record_blob_thumbnail_proto(
             renderer_version,
         },
     )
-    .expect("recordBlobThumbnail proto RPC")
 }
 
 pub(crate) fn get_blob_thumbnail_proto(
@@ -359,15 +399,14 @@ pub(crate) fn get_blob_thumbnail_proto(
     state: &mut WasmEngineState,
     storage_key: &str,
 ) -> Option<pb::BlobThumbnailEntry> {
-    let resp: pb::GetBlobThumbnailResponse = call_proto(
+    let resp: pb::GetBlobThumbnailResponse = call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineThumbnailService/GetBlobThumbnail",
         &pb::GetBlobThumbnailRequest {
             storage_key: storage_key.to_owned(),
         },
-    )
-    .expect("getBlobThumbnail proto RPC");
+    );
     resp.thumbnail
 }
 
@@ -376,13 +415,12 @@ pub(crate) fn get_container_proto(
     state: &mut WasmEngineState,
     id: &str,
 ) -> Option<pb::ContainerSummary> {
-    let resp: pb::GetContainerResponse = call_proto(
+    let resp: pb::GetContainerResponse = call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineContainerService/GetContainer",
         &pb::GetContainerRequest { id: id.to_owned() },
-    )
-    .expect("getContainer proto RPC");
+    );
     resp.container
 }
 
@@ -390,13 +428,12 @@ pub(crate) fn list_slice_revisions_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
 ) -> Vec<pb::SliceRevisionEntry> {
-    let resp: pb::ListSliceRevisionsResponse = call_proto(
+    let resp: pb::ListSliceRevisionsResponse = call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineSliceService/ListSliceRevisions",
         &pb::ListSliceRevisionsRequest {},
-    )
-    .expect("listSliceRevisions proto RPC");
+    );
     resp.revisions
 }
 
@@ -405,13 +442,12 @@ pub(crate) fn search_documents_proto(
     state: &mut WasmEngineState,
     req: &pb::SearchDocumentsRequest,
 ) -> pb::SearchDocumentsResponse {
-    call_proto(
+    call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineQueryService/SearchDocuments",
         req,
     )
-    .expect("searchDocuments proto RPC")
 }
 
 pub(crate) fn nullable_fields(pairs: &[(&str, &str)]) -> HashMap<String, pb::NullableStringValue> {
@@ -426,6 +462,188 @@ pub(crate) fn nullable_fields(pairs: &[(&str, &str)]) -> HashMap<String, pb::Nul
             )
         })
         .collect()
+}
+
+pub(crate) fn open_session_req(
+    local_id: &str,
+    runtime_peer_seed: &str,
+    container_id: Option<&str>,
+    create_if_missing: bool,
+) -> pb::OpenDocumentSessionRequest {
+    let mut req = pb::OpenDocumentSessionRequest::default();
+    local_id.clone_into(&mut req.local_id);
+    runtime_peer_seed.clone_into(&mut req.runtime_peer_seed);
+    req.container_id = container_id.map(str::to_owned);
+    req.create_if_missing = create_if_missing;
+    req
+}
+
+pub(crate) fn open_session_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::OpenDocumentSessionRequest,
+) -> pb::DocumentSessionSnapshot {
+    let resp: pb::OpenDocumentSessionResponse = call_proto_ok(
+        host,
+        state,
+        "tearleads.engine.v1.EngineDocumentSessionService/OpenDocumentSession",
+        req,
+    );
+    resp.snapshot.expect("session snapshot")
+}
+
+pub(crate) fn open_new_session_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    runtime_peer_seed: &str,
+    container_id: Option<&str>,
+    initial_text: Option<&str>,
+) -> pb::DocumentSessionSnapshot {
+    let mut req = open_session_req(local_id, runtime_peer_seed, container_id, true);
+    req.initial_text = initial_text.map(str::to_owned);
+    open_session_proto(host, state, &req)
+}
+
+pub(crate) fn set_text_edit(text: &str) -> pb::document_session_edit::Edit {
+    pb::document_session_edit::Edit::SetText(pb::SetTextSessionEdit {
+        text: text.to_owned(),
+    })
+}
+
+pub(crate) fn apply_session_edit_req(
+    local_id: &str,
+    edit: pb::document_session_edit::Edit,
+    commit_mode: pb::DocumentSessionCommitMode,
+) -> pb::ApplyDocumentSessionEditRequest {
+    pb::ApplyDocumentSessionEditRequest {
+        local_id: local_id.to_owned(),
+        operation: Some(
+            pb::apply_document_session_edit_request::Operation::EditOperation(
+                pb::ApplySessionEditOperation {
+                    edit: Some(pb::DocumentSessionEdit { edit: Some(edit) }),
+                    commit_mode: commit_mode.into(),
+                    user_id: None,
+                    base_version: None,
+                },
+            ),
+        ),
+        encryption: None,
+    }
+}
+
+pub(crate) fn apply_session_edit_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    edit: pb::document_session_edit::Edit,
+    commit_mode: pb::DocumentSessionCommitMode,
+) -> pb::DocumentSessionSnapshot {
+    apply_session_req_proto(
+        host,
+        state,
+        &apply_session_edit_req(local_id, edit, commit_mode),
+    )
+}
+
+pub(crate) fn apply_session_action_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    action: pb::DocumentSessionAction,
+) -> pb::DocumentSessionSnapshot {
+    apply_session_req_proto(
+        host,
+        state,
+        &pb::ApplyDocumentSessionEditRequest {
+            local_id: local_id.to_owned(),
+            operation: Some(pb::apply_document_session_edit_request::Operation::Action(
+                action.into(),
+            )),
+            encryption: None,
+        },
+    )
+}
+
+fn apply_session_req_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::ApplyDocumentSessionEditRequest,
+) -> pb::DocumentSessionSnapshot {
+    call_proto_ok::<_, pb::ApplyDocumentSessionEditResponse>(
+        host,
+        state,
+        "tearleads.engine.v1.EngineDocumentSessionService/ApplyDocumentSessionEdit",
+        req,
+    )
+    .snapshot
+    .expect("session snapshot")
+}
+
+pub(crate) fn close_session_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    discard_unsaved: bool,
+) -> pb::CloseDocumentSessionResponse {
+    call_proto_ok(
+        host,
+        state,
+        "tearleads.engine.v1.EngineDocumentSessionService/CloseDocumentSession",
+        &pb::CloseDocumentSessionRequest {
+            local_id: local_id.to_owned(),
+            discard_unsaved,
+        },
+    )
+}
+
+pub(crate) fn queue_doc_sync_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    document_id: &str,
+) {
+    queue_sync_lane_proto(host, state, local_id, document_id, false);
+}
+
+pub(crate) fn queue_attachment_sync_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    document_id: &str,
+) {
+    queue_sync_lane_proto(host, state, local_id, document_id, true);
+}
+
+fn queue_sync_lane_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    document_id: &str,
+    attachment: bool,
+) {
+    if attachment {
+        let _ = call_proto_ok::<_, pb::SyncRequestAttachmentSyncResponse>(
+            host,
+            state,
+            "tearleads.engine.v1.EngineSyncService/SyncRequestAttachmentSync",
+            &pb::SyncRequestAttachmentSyncRequest {
+                local_id: local_id.to_owned(),
+                document_id: document_id.to_owned(),
+            },
+        );
+    } else {
+        let _ = call_proto_ok::<_, pb::SyncRequestDocumentSyncResponse>(
+            host,
+            state,
+            "tearleads.engine.v1.EngineSyncService/SyncRequestDocumentSync",
+            &pb::SyncRequestDocumentSyncRequest {
+                local_id: local_id.to_owned(),
+                document_id: document_id.to_owned(),
+                if_needed: false,
+            },
+        );
+    }
 }
 
 /// Builds a `SaveDocumentRequest` for `EngineDocumentService/SaveDocument` tests.

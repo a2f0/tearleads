@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::checkpoints::{
     DocumentPurgeCheckpoint, record_document_purge_checkpoint,
@@ -12,70 +12,56 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     LocalSyncNoticeRecord, record_local_sync_notice, upsert_local_intent,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
+use tearleads_proto::Message as _;
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
-    NativeCallbackHost, call_state_raw as call_state, explorer_folder_hits,
-    save_test_device_enrollment, setup_migrated_host,
+    NativeCallbackHost, assert_proto_cmd_err_tag, attachment_input_proto, call_proto_ok,
+    delete_document_proto, deliver_http_json_proto, explorer_folder_hits, find_send_http_effect,
+    get_container_proto, init_sync_session, install_blob_key_proto, last_remote_workflow_result,
+    nullable_fields, purge_container_proto, queue_doc_sync_proto, read_blob_proto,
+    save_doc_proto_req, save_document_proto, save_test_device_enrollment, set_org_sync_pause_proto,
+    setup_migrated_host, sync_step_proto, upsert_child_container_proto, upsert_container_proto,
+    write_blob_proto,
 };
 
 fn setup_host_with_blob_key() -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state) = setup_migrated_host();
-    let key_b64 = encode_canonical_base64(&[0x42_u8; 32]);
-    let install = call_state(
-        &host,
-        &mut state,
-        "installBlobKey",
-        &json!({ "blobKeyBase64": key_b64, "blobNamespace": "test-scope" }),
-    );
-    assert_eq!(install["ok"], true);
+    install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "test-scope");
     (host, state)
 }
 
 #[test]
 fn container_crud_search_and_tree_purge_round_trip() {
     let (host, mut state) = setup_host_with_blob_key();
-    assert_eq!(
-        call_state(
-            &host,
-            &mut state,
-            "upsertContainer",
-            &json!({ "id": "root-1", "organizationId": "org-1", "displayName": "Workspace Root" })
-        )["ok"],
-        true
-    );
-    assert_eq!(
-        call_state(
-            &host,
-            &mut state,
-            "upsertContainer",
-            &json!({
-                "id": "child-1",
-                "organizationId": "org-1",
-                "parentId": "root-1",
-                "displayName": "Quarterly Invoices"
-            })
-        )["ok"],
-        true
-    );
-    let got = call_state(
+    upsert_container_proto(&host, &mut state, "root-1", "org-1", Some("Workspace Root"));
+    upsert_child_container_proto(
         &host,
         &mut state,
-        "getContainer",
-        &json!({ "id": "child-1" }),
+        "child-1",
+        "org-1",
+        "root-1",
+        Some("Quarterly Invoices"),
     );
-    assert_eq!(got["result"]["container"]["parentId"], "root-1");
-    let input = json!({
-        "id": "grand-1", "organizationId": "org-1", "parentId": "child-1",
-        "displayName": "Paid Invoices"
-    });
     assert_eq!(
-        call_state(&host, &mut state, "upsertContainer", &input)["ok"],
-        true
+        get_container_proto(&host, &mut state, "child-1")
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("root-1")
+    );
+    upsert_child_container_proto(
+        &host,
+        &mut state,
+        "grand-1",
+        "org-1",
+        "child-1",
+        Some("Paid Invoices"),
     );
     let mut hits = explorer_folder_hits(&host, &mut state, "Invoices");
     hits.as_array_mut()
@@ -83,20 +69,21 @@ fn container_crud_search_and_tree_purge_round_trip() {
         .sort_by_key(|id| id.as_str().unwrap().to_owned());
     assert_eq!(hits, json!(["child-1", "grand-1"]));
 
-    let purged = call_state(
+    let purged = purge_container_proto(&host, &mut state, "child-1");
+    let Some(pb::purge_container_response::Outcome::Local(local)) = purged.outcome else {
+        panic!("expected local purge outcome");
+    };
+    assert_eq!(local.deleted_container_ids, vec!["grand-1", "child-1"]);
+    let left: pb::ListContainersResponse = call_proto_ok(
         &host,
         &mut state,
-        "purgeContainer",
-        &json!({ "containerId": "child-1" }),
+        "tearleads.engine.v1.EngineContainerService/ListContainers",
+        &pb::ListContainersRequest {
+            organization_id: None,
+        },
     );
-    assert_eq!(
-        purged["result"]["deletedContainerIds"],
-        json!(["grand-1", "child-1"])
-    );
-    let left = call_state(&host, &mut state, "listContainers", &json!({}));
-    let left = left["result"]["containers"].as_array().unwrap();
-    assert_eq!(left.len(), 1);
-    assert_eq!(left[0]["id"], "root-1");
+    assert_eq!(left.containers.len(), 1);
+    assert_eq!(left.containers[0].id, "root-1");
     assert_eq!(
         explorer_folder_hits(&host, &mut state, "Invoices"),
         json!([])
@@ -107,52 +94,42 @@ fn seed_contact_and_shared_blob_docs(host: &NativeCallbackHost, state: &mut Wasm
     let payload = b"shared attachment bytes";
     let sha = hex_lower(&PureRustBulkCrypto.sha256(payload));
     for key in ["blob-shared", "blob-only-1"] {
-        assert_eq!(
-            call_state(
-                host,
-                state,
-                "writeBlob",
-                &json!({ "storageKey": key, "dataBase64": encode_canonical_base64(payload) })
-            )["ok"],
-            true
-        );
+        write_blob_proto(host, state, key, payload);
     }
-    assert_eq!(
-        call_state(
-            host,
-            state,
-            "saveDocument",
-            &json!({
-                "localId": "contact-1",
-                "containerId": "ctr-a",
-                "documentKind": "contact",
-                "runtimePeerSeed": "seed-1",
-                "fields": { "firstName": "Ada", "lastName": "Lovelace" },
-                "attachments": [
-                    { "slotId": "s1", "storageKey": "blob-shared", "name": "a.bin", "byteLength": payload.len(), "contentSha256": sha },
-                    { "slotId": "s2", "storageKey": "blob-only-1", "name": "b.bin", "byteLength": payload.len(), "contentSha256": sha }
-                ]
-            }),
-        )["ok"],
-        true
+    let len = u64::try_from(payload.len()).unwrap();
+    let mut contact = save_doc_proto_req(
+        "contact-1",
+        "seed-1",
+        Some("ctr-a"),
+        None,
+        Some("contact"),
+        None,
     );
-    assert_eq!(
-        call_state(
-            host,
-            state,
-            "saveDocument",
-            &json!({
-                "localId": "note-2",
-                "containerId": "ctr-a",
-                "runtimePeerSeed": "seed-1",
-                "text": "references shared blob",
-                "attachments": [
-                    { "slotId": "s1", "storageKey": "blob-shared", "name": "a.bin", "byteLength": payload.len(), "contentSha256": sha }
-                ]
-            }),
-        )["ok"],
-        true
+    contact.fields = nullable_fields(&[("firstName", "Ada"), ("lastName", "Lovelace")]);
+    contact.attachments = vec![
+        attachment_input_proto("s1", Some("blob-shared"), None, "a.bin", None, len, &sha),
+        attachment_input_proto("s2", Some("blob-only-1"), None, "b.bin", None, len, &sha),
+    ];
+    let _ = save_document_proto(host, state, &contact);
+
+    let mut note = save_doc_proto_req(
+        "note-2",
+        "seed-1",
+        Some("ctr-a"),
+        None,
+        None,
+        Some("references shared blob"),
     );
+    note.attachments = vec![attachment_input_proto(
+        "s1",
+        Some("blob-shared"),
+        None,
+        "a.bin",
+        None,
+        len,
+        &sha,
+    )];
+    let _ = save_document_proto(host, state, &note);
 }
 
 #[test]
@@ -160,67 +137,61 @@ fn document_lifecycle_links_history_contacts_and_shared_blob_purge_guard() {
     let (host, mut state) = setup_host_with_blob_key();
     seed_contact_and_shared_blob_docs(&host, &mut state);
 
-    let contacts = call_state(&host, &mut state, "listContacts", &json!({}));
-    assert_eq!(contacts["result"]["contacts"].as_array().unwrap().len(), 1);
-    assert_eq!(contacts["result"]["contacts"][0]["firstName"], "Ada");
+    let contacts: pb::ListContactsResponse = call_proto_ok(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineQueryService/ListContacts",
+        &pb::ListContactsRequest::default(),
+    );
+    assert_eq!(contacts.contacts.len(), 1);
+    assert_eq!(contacts.contacts[0].first_name, "Ada");
 
     let mut storage = HostStoragePort::new(&host);
     let linked = ["ctr-b", "ctr-c"];
     replace_document_container_links(&mut storage, "contact-1", &linked, "2026-04-02T00:00:00Z")
         .unwrap();
-    let links = call_state(
+    let links: pb::ListDocumentContainerLinksResponse = call_proto_ok(
         &host,
         &mut state,
-        "listDocumentContainerLinks",
-        &json!({ "localId": "contact-1" }),
+        "tearleads.engine.v1.EngineDocumentService/ListDocumentContainerLinks",
+        &pb::ListDocumentContainerLinksRequest {
+            local_id: "contact-1".to_owned(),
+        },
     );
-    assert_eq!(links["result"]["containerIds"], json!(["ctr-b", "ctr-c"]));
+    assert_eq!(links.container_ids, vec!["ctr-b", "ctr-c"]);
 
-    let history = call_state(
+    let history: pb::ListDocumentHistoryResponse = call_proto_ok(
         &host,
         &mut state,
-        "listDocumentHistory",
-        &json!({ "localId": "contact-1", "includePayloads": false }),
+        "tearleads.engine.v1.EngineDocumentService/ListDocumentHistory",
+        &pb::ListDocumentHistoryRequest {
+            local_id: "contact-1".to_owned(),
+            include_payloads: false,
+            limit: None,
+        },
     );
-    assert_eq!(history["result"]["updates"].as_array().unwrap().len(), 1);
-    assert!(history["result"]["updates"][0].get("updateData").is_none());
+    assert_eq!(history.updates.len(), 1);
+    assert!(history.updates[0].update_data.is_none());
 
     // Unsynced local updates refuse non-forced delete; force + purgeBlobs cleans up unreferenced blobs only.
-    let blocked = call_state(
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
-        "deleteDocument",
-        &json!({ "localId": "contact-1", "purgeBlobs": true }),
+        "tearleads.engine.v1.EngineDocumentService/DeleteDocument",
+        &pb::DeleteDocumentRequest {
+            local_id: "contact-1".to_owned(),
+            purge_blobs: true,
+            ..Default::default()
+        },
+        ErrorCode::InvalidArgument,
+        "pending_local_writes",
     );
-    assert_eq!(blocked["ok"], false);
-    assert_eq!(blocked["code"], "pending_local_writes");
 
-    let del = call_state(
-        &host,
-        &mut state,
-        "deleteDocument",
-        &json!({ "localId": "contact-1", "force": true, "purgeBlobs": true }),
-    );
-    assert_eq!(del["result"]["deleted"], true);
-    assert_eq!(del["result"]["purgedBlobCount"], 1);
-    assert!(
-        call_state(
-            &host,
-            &mut state,
-            "readBlob",
-            &json!({ "storageKey": "blob-only-1" })
-        )["result"]["dataBase64"]
-            .is_null()
-    );
-    assert!(
-        call_state(
-            &host,
-            &mut state,
-            "readBlob",
-            &json!({ "storageKey": "blob-shared" })
-        )["result"]["dataBase64"]
-            .is_string()
-    );
+    let del = delete_document_proto(&host, &mut state, "contact-1", true, true);
+    assert!(del.deleted);
+    assert_eq!(del.purged_blob_count, 1);
+    assert!(read_blob_proto(&host, &mut state, "blob-only-1").is_none());
+    assert!(read_blob_proto(&host, &mut state, "blob-shared").is_some());
 }
 
 fn seed_org_runtime_fixtures(host: &NativeCallbackHost) {
@@ -294,84 +265,71 @@ fn org_pauses_intents_incidents_and_redacted_device_enrollment() {
     let (host, mut state) = setup_host_with_blob_key();
     seed_org_runtime_fixtures(&host);
 
-    assert_eq!(
-        call_state(
-            &host,
-            &mut state,
-            "setOrgSyncPause",
-            &json!({ "organizationId": "org-1", "paused": true })
-        )["result"]["paused"],
-        true
-    );
-    let pauses = call_state(&host, &mut state, "listOrgSyncPauses", &json!({}));
-    assert_eq!(pauses["result"]["pausedOrganizationIds"], json!(["org-1"]));
-    let rm = call_state(
+    set_org_sync_pause_proto(&host, &mut state, "org-1", true);
+    let pauses: pb::ListOrgSyncPausesResponse = call_proto_ok(
         &host,
         &mut state,
-        "getOrgReadModel",
-        &json!({ "organizationId": "org-1" }),
+        "tearleads.engine.v1.EngineOrgService/ListOrgSyncPauses",
+        &pb::ListOrgSyncPausesRequest {},
     );
-    assert_eq!(rm["result"]["paused"], true);
-    assert_eq!(
-        call_state(&host, &mut state, "listLocalIntents", &json!({}))["result"]["intents"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        call_state(&host, &mut state, "listLocalSyncNotices", &json!({}))["result"]["notices"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        call_state(&host, &mut state, "listSecurityIncidents", &json!({}))["result"]["incidents"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    let enroll = call_state(
+    assert_eq!(pauses.paused_organization_ids, vec!["org-1"]);
+
+    let rm: pb::GetOrgReadModelResponse = call_proto_ok(
         &host,
         &mut state,
-        "getDeviceEnrollment",
-        &json!({ "identityTrustDomain": "https://api.example", "userId": "alice" }),
+        "tearleads.engine.v1.EngineOrgService/GetOrgReadModel",
+        &pb::GetOrgReadModelRequest {
+            organization_id: "org-1".to_owned(),
+            requester_user_id: None,
+        },
     );
-    let serialized = enroll.to_string();
-    assert_eq!(enroll["result"]["enrollment"]["status"], "enrolled");
-    assert!(!serialized.contains("SECRET-SIGN-KEY"));
-    assert!(!serialized.contains("SECRET-ENC-KEY"));
-    assert!(!serialized.contains("SECRET-EPOCH"));
+    assert!(rm.read_model.unwrap().paused);
+
+    let intents: pb::ListLocalIntentsResponse = call_proto_ok(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineOrgService/ListLocalIntents",
+        &pb::ListLocalIntentsRequest::default(),
+    );
+    assert_eq!(intents.intents.len(), 1);
+
+    let notices: pb::ListLocalSyncNoticesResponse = call_proto_ok(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineOrgService/ListLocalSyncNotices",
+        &pb::ListLocalSyncNoticesRequest {},
+    );
+    assert_eq!(notices.notices.len(), 1);
+
+    let incidents: pb::ListSecurityIncidentsResponse = call_proto_ok(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineOrgService/ListSecurityIncidents",
+        &pb::ListSecurityIncidentsRequest { limit: None },
+    );
+    assert_eq!(incidents.incidents.len(), 1);
+
+    let enroll: pb::GetDeviceEnrollmentResponse = call_proto_ok(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineOrgService/GetDeviceEnrollment",
+        &pb::GetDeviceEnrollmentRequest {
+            identity_trust_domain: "https://api.example".to_owned(),
+            user_id: "alice".to_owned(),
+        },
+    );
+    let encoded = enroll.encode_to_vec();
+    let wire_text = String::from_utf8_lossy(&encoded);
+    assert_eq!(enroll.enrollment.unwrap().status, "enrolled");
+    for secret in ["SECRET-SIGN-KEY", "SECRET-ENC-KEY", "SECRET-EPOCH"] {
+        assert!(!wire_text.contains(secret), "secret leaked: {secret}");
+    }
 }
 
 #[test]
 fn step_driven_sync_workflows_and_purge_checkpoint_skip() {
     let (host, mut state) = setup_host_with_blob_key();
-    assert_eq!(
-        call_state(
-            &host,
-            &mut state,
-            "syncInit",
-            &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "d-1" })
-        )["ok"],
-        true
-    );
-    assert_eq!(
-        call_state(
-            &host,
-            &mut state,
-            "syncSetSession",
-            &json!({
-                "userId": "u-1",
-                "token": "tok-1",
-                "issuedAtMs": 1_775_044_800_000_u64,
-                "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
-            })
-        )["ok"],
-        true
-    );
+    init_sync_session(&host, &mut state, "u-1", "d-1", Some("tok-1"));
     {
         let mut storage = HostStoragePort::new(&host);
         record_document_purge_checkpoint(
@@ -386,47 +344,31 @@ fn step_driven_sync_workflows_and_purge_checkpoint_skip() {
         )
         .unwrap();
     }
-    let _ = call_state(
+    queue_doc_sync_proto(&host, &mut state, "loc-purged", "doc-purged");
+    let stepped = sync_step_proto(&host, &mut state);
+    assert_eq!(stepped.pending_document_syncs.len(), 0);
+
+    let mut auth_req = pb::RemoteAuthWorkflowRequest::default();
+    auth_req.set_operation(pb::RemoteAuthWorkflowOperation::ListSessions);
+    let started: pb::RemoteAuthWorkflowResponse = call_proto_ok(
         &host,
         &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "loc-purged", "documentId": "doc-purged" }),
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
+        &auth_req,
     );
-    let stepped = call_state(&host, &mut state, "syncStep", &json!({}));
+    let status = started.status.unwrap();
+    let req_id = status.pending_http_request_id.unwrap();
+    let http = find_send_http_effect(&status).expect("expected sendHttp effect");
+    assert_eq!(http.url, "https://api.example/auth/sessions");
+
+    let delivered =
+        deliver_http_json_proto(&host, &mut state, req_id, 200, &json!({ "sessions": [] }));
+    let result = last_remote_workflow_result(&delivered);
     assert_eq!(
-        stepped["result"]["pendingDocumentSyncs"]
-            .as_array()
-            .unwrap()
-            .len(),
-        0
+        result.kind,
+        i32::from(pb::RemoteWorkflowKind::RemoteAuthWorkflow)
     );
-
-    let started = call_state(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "listSessions" }),
-    );
-    assert_eq!(started["ok"], true);
-    let req_id = started["result"]["pendingHttpRequestId"].as_u64().unwrap();
-    let effects = started["result"]["effects"].as_array().unwrap();
-    assert_eq!(effects[0]["type"], "sendHttp");
-    assert_eq!(effects[0]["url"], "https://api.example/auth/sessions");
-
-    let answer = serde_json::to_vec(&json!({ "sessions": [] })).unwrap();
-    let delivered = call_state(
-        &host,
-        &mut state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": req_id,
-            "status": 200,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&answer)
-        }),
-    );
-    let result = &delivered["result"]["lastWorkflowResult"];
-    assert_eq!(result["kind"], "remoteAuthWorkflow");
-    assert_eq!(result["ok"], true);
-    assert_eq!(result["data"]["sessions"], json!([]));
+    assert!(result.ok);
+    let data: Value = serde_json::from_str(result.data_json.as_deref().unwrap()).unwrap();
+    assert_eq!(data["sessions"], json!([]));
 }
