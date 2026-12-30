@@ -1,7 +1,6 @@
 //! Custom group creation/membership updates and idempotent folder group grants.
 
-use tearleads_core::canonical::StringMap;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};

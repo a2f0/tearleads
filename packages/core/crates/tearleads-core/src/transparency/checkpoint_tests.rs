@@ -344,17 +344,21 @@ pub(super) fn sign_prod_checkpoint(
     .unwrap()
 }
 
-#[test]
-fn duplicate_witness_public_key_and_cosignature_cap_are_refused() {
-    let fixture = prod_log_fixture();
-    let note_body = C2spCheckpointNote {
+fn test_note_body() -> String {
+    C2spCheckpointNote {
         origin: KAT_LOG_NAME.to_owned(),
         tree_size: 5,
         log_root: [0x55u8; 32],
         map_root: None,
     }
     .to_note_body()
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn duplicate_witness_public_key_and_cosignature_cap_are_refused() {
+    let fixture = prod_log_fixture();
+    let note_body = test_note_body();
     let shared_seed = [0x61u8; 32];
     let shared_pk = ed25519_public_key_from_seed(&shared_seed).to_vec();
     let dup_key_witnesses = vec![
@@ -473,5 +477,41 @@ fn freshness_boundaries_and_persisted_unwitnessed_queue_from_entries_validate() 
             .unwrap()
             .entries(),
         valid.as_slice()
+    );
+}
+
+#[test]
+fn verify_witness_quorum_sorts_verified_witnesses_canonically() {
+    let fixture = prod_log_fixture();
+    let note_body = test_note_body();
+    let cosig = |idx: usize, ts: u64| {
+        let (seed, id) = &fixture.witness_seeds[idx];
+        sign_witness_cosignature_ed25519(id, seed, &note_body, ts).unwrap()
+    };
+
+    let quorum = verify_witness_quorum(
+        &note_body,
+        &[
+            cosig(2, KAT_TS - 20),
+            cosig(0, KAT_TS - 10),
+            cosig(3, KAT_TS - 30),
+        ],
+        &fixture.log.witnesses,
+        fixture.log.required_witnesses,
+        KAT_TS,
+    )
+    .unwrap();
+    let ids: Vec<&str> = quorum
+        .verified_witnesses
+        .iter()
+        .map(|w| w.witness_id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            "w1.tearleads.com/v1",
+            "w3.tearleads.com/v1",
+            "w4.tearleads.com/v1",
+        ]
     );
 }

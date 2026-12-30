@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
+use tearleads_client::ports::{StoragePort, StorageRef};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::document_attribution::TransparencyProofCoords;
 use tearleads_client::repos::transparency_pins::{ExpectedTransparencyPin, TransparencyLogPin};
@@ -273,24 +273,6 @@ impl TransparencyEnforcementError {
             Self::Repo(err) => SyncError::Repo(err),
             Self::CommitFailed(err) => err,
         }
-    }
-}
-
-pub(super) struct StorageRef<'a, S: StoragePort + ?Sized>(pub(super) &'a mut S);
-
-impl<S: StoragePort + ?Sized> StoragePort for StorageRef<'_, S> {
-    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
-        self.0.exec(query)
-    }
-    fn exec_many(
-        &mut self,
-        sql: &str,
-        batch: &[Vec<tearleads_client::ports::SqlValue>],
-    ) -> Result<u64, PortError> {
-        self.0.exec_many(sql, batch)
-    }
-    fn exec_batch(&mut self, queries: &[SqlQuery]) -> Result<Vec<SqlQueryResult>, PortError> {
-        self.0.exec_batch(queries)
     }
 }
 

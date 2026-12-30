@@ -160,7 +160,9 @@ pub use self::error::{
     RepoError, RollbackDetectedError, SavepointRollbackFailedError,
 };
 pub(crate) use self::row_reader::RowReader;
-use crate::ports::{PortError, SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
+use crate::ports::{
+    PortError, SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort, StorageRef,
+};
 
 #[inline(never)]
 pub(crate) fn exec_sql<S: StoragePort + ?Sized>(
@@ -172,22 +174,6 @@ pub(crate) fn exec_sql<S: StoragePort + ?Sized>(
         sql: sql.to_owned(),
         bindings,
     })?)
-}
-
-struct RepoStorageDyn<'a, S: StoragePort + ?Sized>(&'a mut S);
-
-impl<S: StoragePort + ?Sized> StoragePort for RepoStorageDyn<'_, S> {
-    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
-        self.0.exec(query)
-    }
-
-    fn exec_many(&mut self, sql: &str, batch: &[Vec<SqlValue>]) -> Result<u64, PortError> {
-        self.0.exec_many(sql, batch)
-    }
-
-    fn exec_batch(&mut self, queries: &[SqlQuery]) -> Result<Vec<SqlQueryResult>, PortError> {
-        self.0.exec_batch(queries)
-    }
 }
 
 #[inline(never)]
@@ -289,14 +275,14 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, RepoError>,
 {
-    begin_repo_savepoint(&mut RepoStorageDyn(storage), savepoint_name)?;
+    begin_repo_savepoint(&mut StorageRef(storage), savepoint_name)?;
     match operation(storage) {
         Ok(val) => {
-            release_repo_savepoint(&mut RepoStorageDyn(storage), savepoint_name)?;
+            release_repo_savepoint(&mut StorageRef(storage), savepoint_name)?;
             Ok(val)
         }
         Err(err) => Err(abort_repo_savepoint(
-            &mut RepoStorageDyn(storage),
+            &mut StorageRef(storage),
             savepoint_name,
             err,
         )),

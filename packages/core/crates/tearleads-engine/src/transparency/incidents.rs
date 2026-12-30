@@ -15,8 +15,7 @@ use tearleads_core::transparency::{
 };
 
 use super::types::{
-    StorageRef, TransparencyEnforcementContext, TransparencyEnforcementError,
-    TransparencyIncidentReport,
+    TransparencyEnforcementContext, TransparencyEnforcementError, TransparencyIncidentReport,
 };
 use super::wire::{TransparencyInFlight, WireVerifyMeta};
 use crate::backup::IncidentRecordingOutcome;
@@ -320,9 +319,8 @@ pub(super) fn record_wire_security_violation(
         now_unix_seconds: meta.now_unix_seconds,
         now_iso: &meta.now_iso,
     };
-    let mut wrapped = StorageRef(storage);
     record_security_violation(
-        &mut wrapped,
+        storage,
         &ctx,
         &log_id,
         err.refusal,
