@@ -319,7 +319,11 @@ impl DocumentSyncStepMachine {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         }
-        let signers = verify.held.effective_signers_for_org(deps.exec, None);
+        let org_id = self
+            .doc_projection
+            .as_ref()
+            .and_then(super::super::executor::projection_org_id);
+        let signers = verify.held.effective_signers_for_org(deps.exec, org_id);
         let verified_claims = super::super::peer_claim::resolve_verified_peer_claims_for_credited(
             &verify.signed,
             &self.document_id,

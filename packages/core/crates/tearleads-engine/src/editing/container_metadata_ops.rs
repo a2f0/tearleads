@@ -246,7 +246,7 @@ pub(crate) fn persist_container_metadata_edit<S: StoragePort + ?Sized>(
             salt,
             signer,
             now_iso,
-        );
+        )?;
     }
     let updated_meta = export_updated_meta_doc(container, &reconstructed.doc, before_vv)?;
     if !updated_meta.has_delta_ops {

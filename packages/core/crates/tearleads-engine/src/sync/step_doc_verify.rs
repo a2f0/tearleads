@@ -267,10 +267,6 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
 pub(super) enum VerifyPhase {
     FetchProjection(Box<FetchVerifiedProjectionStep>),
     Drain(Box<DrainPullPagesStep>),
-    WarmClaimAuthors {
-        scratch: Box<VerifyScratchState>,
-        warmup: super::executor_peer_warmup::PeerChainWarmupStep,
-    },
     Done,
 }
 
@@ -441,45 +437,10 @@ impl VerifyDocumentHistoryStepMachine {
                         }
                         SyncStepProgress::Done(_) => {
                             let scratch = sub.take_verify_scratch().unwrap_or_default();
-                            let signers = scratch.held.effective_signers_for_org(
-                                deps.exec,
-                                self.organization_id.as_deref(),
-                            );
-                            let missing =
-                                super::peer_claim::collect_missing_peer_claim_authors_for_credited(
-                                    &scratch.signed,
-                                    &self.document_id,
-                                    &scratch.credited,
-                                    &signers,
-                                );
-                            let warmup = super::executor_peer_warmup::PeerChainWarmupStep::new_in(
-                                self.organization_id.as_deref(),
-                                missing,
-                                &self.warmed_users,
-                            )
-                            .holding()
-                            .best_effort();
-                            if !warmup.is_empty() {
-                                self.phase = VerifyPhase::WarmClaimAuthors { scratch, warmup };
-                                continue;
-                            }
                             return self.report(deps, &scratch).map(SyncStepProgress::Done);
                         }
                     }
                 }
-                VerifyPhase::WarmClaimAuthors {
-                    mut scratch,
-                    mut warmup,
-                } => match warmup.step(deps, incoming.take(), &mut self.warmed_users)? {
-                    SyncStepProgress::NeedHttp(req) => {
-                        self.phase = VerifyPhase::WarmClaimAuthors { scratch, warmup };
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    }
-                    SyncStepProgress::Done(()) => {
-                        scratch.held.extend(warmup.take_held());
-                        return self.report(deps, &scratch).map(SyncStepProgress::Done);
-                    }
-                },
                 VerifyPhase::Done => {
                     return Err(SyncError::protocol(
                         "verify document history machine stepped after completion",

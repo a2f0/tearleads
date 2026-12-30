@@ -270,7 +270,7 @@ fn maybe_embed_restore_peer_claim<R: RngPort + ?Sized>(
     rng: &mut R,
     doc_row: &tearleads_client::repos::documents::DocumentRecord,
     input: &RestoreDocumentInput<'_>,
-) {
+) -> Result<(), EditingError> {
     if let (Some(signer), Some(salt), Some(scope_doc_id)) = (
         input.claim_signer,
         input.peer_salt,
@@ -281,19 +281,17 @@ fn maybe_embed_restore_peer_claim<R: RngPort + ?Sized>(
             doc_row.recovery_document_id.as_deref(),
         ),
     ) {
-        let mut hedge = zeroize::Zeroizing::new([0_u8; 32]);
-        if rng.fill_bytes(&mut *hedge).is_ok() {
-            let _ = crate::sync::peer_claim::ensure_peer_claim_in_doc_with_hedge(
-                doc,
-                input.peer_id,
-                &scope_doc_id,
-                salt,
-                signer,
-                input.now_iso,
-                &hedge,
-            );
-        }
+        let _ = crate::sync::peer_claim::ensure_peer_claim_in_doc(
+            doc,
+            rng,
+            input.peer_id,
+            &scope_doc_id,
+            salt,
+            signer,
+            input.now_iso,
+        )?;
     }
+    Ok(())
 }
 
 #[inline(never)]
@@ -395,7 +393,7 @@ where
         });
     }
 
-    maybe_embed_restore_peer_claim(&doc, rng, &doc_row, input);
+    maybe_embed_restore_peer_claim(&doc, rng, &doc_row, input)?;
     doc.commit();
     let end_vv = encode_version_vector(&doc);
     let mut delta = export_updates_since(&doc, Some(&before_vv))?;

@@ -218,6 +218,12 @@ pub(crate) fn handle_account_route(
         return None;
     }
     if let Some(subject) = pathname.strip_prefix("/auth/user-identity/") {
+        if let Some(rem) = srv.faults.transient_503_user_identity.get_mut(subject)
+            && *rem > 0
+        {
+            *rem -= 1;
+            return Some(json_response(503, &json!({ "error": "unavailable" })));
+        }
         if let Some(account) = srv.accounts.get(subject) {
             return Some(json_response(200, &account.identity));
         }
@@ -225,10 +231,7 @@ pub(crate) fn handle_account_route(
         let looks_like_uuid =
             subject.len() == 36 && subject.bytes().filter(|&b| b == b'-').count() == 4;
         if !looks_like_uuid {
-            return Some(json_response(
-                500,
-                &json!({ "error": "invalid input syntax for type uuid" }),
-            ));
+            return Some(json_response(500, &json!({ "error": "invalid uuid" })));
         }
         return Some(not_found());
     }

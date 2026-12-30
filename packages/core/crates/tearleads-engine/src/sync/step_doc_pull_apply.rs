@@ -3,21 +3,17 @@
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
-use tearleads_client::repos::history::has_queued_history_updates;
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 
-use super::document_loro_isolation::{
-    LoroWindowPolicy, max_pull_pages_for, scope_needs_isolated_pull,
-};
-use super::document_sync_types::MAX_DOCUMENT_PULL_BATCH_ITEMS;
-use super::document_sync_wire::{
-    DocumentPullFrontier, DocumentSyncResponseWire, parse_document_sync_response,
-};
+use super::document_loro_isolation::max_pull_pages_for;
+use super::document_sync_wire::{DocumentPullFrontier, parse_document_sync_response};
 use super::executor::projection_org_id;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
-use super::executor_doc_purge::build_current_frontier;
 use super::executor_peer_collect::collect_missing_update_signer_users;
-use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
+use super::executor_peer_warmup::{
+    MAX_CLAIM_AUTHOR_WARMUPS_PER_PAGE, MAX_CLAIM_AUTHOR_WARMUPS_PER_PASS, PeerChainWarmupStep,
+    warm_pinned_root_signers_from_storage,
+};
 use super::held_people::HeldPeople;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_pull::{DrainPullPagesStep, PullPhase};
@@ -148,7 +144,11 @@ impl DrainPullPagesStep {
         }
         let warmup = PeerChainWarmupStep::new_in(org_id, missing, warmed_users).holding();
         if !warmup.is_empty() {
-            self.phase = PullPhase::WarmPagePeers { page, warmup };
+            self.phase = PullPhase::WarmPagePeers {
+                page,
+                warmup,
+                is_claim_authors: false,
+            };
             return Ok(None);
         }
         let need = begin_dek_recovery(
@@ -158,7 +158,7 @@ impl DrainPullPagesStep {
             *page,
             verify_held,
         )?;
-        self.dispatch_dek_need(deps, need, warmed_users)
+        self.dispatch_dek_need(deps, need)
     }
 
     pub(super) fn step_hydrate_current_keks<P: StepPorts>(
@@ -167,7 +167,6 @@ impl DrainPullPagesStep {
         mut state: Box<DekRecoveryState>,
         mut sub: Box<HydrateContainerKeksStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         match sub.step(deps, incoming) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
@@ -184,7 +183,7 @@ impl DrainPullPagesStep {
             &self.doc_projection,
             *state,
         )?;
-        self.dispatch_dek_need(deps, need, warmed_users)
+        self.dispatch_dek_need(deps, need)
     }
 
     pub(super) fn step_hydrate_log_keks<P: StepPorts>(
@@ -222,7 +221,6 @@ impl DrainPullPagesStep {
         state: Box<DekRecoveryState>,
         mut sub: Box<KeyLogFetchStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         match sub.step(deps, incoming)? {
             SyncStepProgress::NeedHttp(req) => {
@@ -237,7 +235,7 @@ impl DrainPullPagesStep {
                     *state,
                     &log_epochs,
                 )?;
-                self.apply_and_step(deps, page, &recovered_deks, warmed_users)
+                self.apply_and_step(deps, page, &recovered_deks)
             }
         }
     }
@@ -246,7 +244,6 @@ impl DrainPullPagesStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         need: DekRecoveryNeed,
-        warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         match need {
             DekRecoveryNeed::NeedCurrentKekLogs(state) => {
@@ -284,9 +281,7 @@ impl DrainPullPagesStep {
                 };
                 Ok(None)
             }
-            DekRecoveryNeed::Ready { page, deks } => {
-                self.apply_and_step(deps, *page, &deks, warmed_users)
-            }
+            DekRecoveryNeed::Ready { page, deks } => self.apply_and_step(deps, *page, &deks),
         }
     }
 
@@ -296,7 +291,6 @@ impl DrainPullPagesStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         page: PullPageContext,
         recovered_deks: &RecoveredDocumentDeks,
-        warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         let doc = PulledDocScope {
             app_kind: &self.app_kind,
@@ -312,7 +306,7 @@ impl DrainPullPagesStep {
                 &doc,
                 page,
                 recovered_deks,
-                warmed_users,
+                &self.warmed_claim_users,
             )? {
                 PulledPageStepOutcome::Done => None,
                 PulledPageStepOutcome::NextPage(next) => Some(*next),
@@ -322,10 +316,17 @@ impl DrainPullPagesStep {
                 } => {
                     page.warmed_claim_authors = true;
                     let org_id = projection_org_id(&self.doc_projection);
-                    let warmup = PeerChainWarmupStep::new_in(org_id, missing_users, warmed_users)
-                        .holding()
-                        .best_effort();
-                    self.phase = PullPhase::WarmPagePeers { page, warmup };
+                    let warmup = PeerChainWarmupStep::for_claim_authors(
+                        org_id,
+                        missing_users,
+                        &self.warmed_claim_users,
+                        MAX_CLAIM_AUTHOR_WARMUPS_PER_PAGE,
+                    );
+                    self.phase = PullPhase::WarmPagePeers {
+                        page,
+                        warmup,
+                        is_claim_authors: true,
+                    };
                     return Ok(None);
                 }
             }
@@ -340,141 +341,30 @@ impl DrainPullPagesStep {
             };
             return Ok(Some(SyncStepProgress::NeedHttp(req)));
         }
+        if let Some(ref verify) = self.verify {
+            let org_id = projection_org_id(&self.doc_projection);
+            let signers = verify.held.effective_signers_for_org(deps.exec, org_id);
+            let missing = super::peer_claim::collect_missing_peer_claim_authors_for_credited(
+                &verify.signed,
+                &self.document_id,
+                &verify.credited,
+                &signers,
+            );
+            let warmup = PeerChainWarmupStep::for_claim_authors(
+                org_id,
+                missing,
+                &self.warmed_claim_users,
+                MAX_CLAIM_AUTHOR_WARMUPS_PER_PASS,
+            );
+            if !warmup.is_empty() {
+                self.phase = PullPhase::WarmVerifyClaimAuthors { warmup };
+                return Ok(None);
+            }
+        }
         Ok(Some(SyncStepProgress::Done(std::mem::take(
             &mut self.doc_projection,
         ))))
     }
-}
-
-pub(super) enum PrimaryBatchOutcome {
-    Sync(Box<DocumentSyncResponseWire>),
-    Deferred,
-    Stale,
-}
-
-#[inline(never)]
-pub(super) fn build_batch_pull_body(
-    frontiers: &[DocumentPullFrontier],
-) -> Result<Value, SyncError> {
-    let mut items = Vec::with_capacity(frontiers.len());
-    for item in frontiers {
-        let mut obj = Map::new();
-        obj.insert(
-            "documentId".to_owned(),
-            Value::String(item.document_id.clone()),
-        );
-        item.write_fields_into(&mut obj)?;
-        items.push(Value::Object(obj));
-    }
-    Ok(crate::json_obj! { "items": items })
-}
-
-pub(super) type CachedExtraPull = (String, Option<String>, u32, DocumentSyncResponseWire);
-
-#[inline(never)]
-pub(super) fn decode_batch_pull_results(
-    resp: &Value,
-    primary_doc_id: &str,
-    primary_epoch: u32,
-    expected_extras: &StringMap<(Option<String>, u32)>,
-) -> Result<(PrimaryBatchOutcome, Vec<CachedExtraPull>), SyncError> {
-    let raw_results = resp
-        .get("results")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty() && a.len() <= MAX_DOCUMENT_PULL_BATCH_ITEMS)
-        .ok_or_else(|| SyncError::protocol("document pulls response missing results"))?;
-    let mut primary = PrimaryBatchOutcome::Deferred;
-    let mut extras = Vec::new();
-    for entry in raw_results {
-        let Some(doc_id) = entry
-            .get("documentId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-        if doc_id == primary_doc_id {
-            if let Some(sync_val) = entry.get("sync") {
-                primary = PrimaryBatchOutcome::Sync(Box::new(parse_document_sync_response(
-                    sync_val,
-                    primary_doc_id,
-                    primary_epoch,
-                )?));
-            } else if let Some(fail_val) = entry.get("failure") {
-                let status = fail_val.get("status").and_then(Value::as_u64);
-                let code = fail_val
-                    .get("body")
-                    .and_then(|b| b.get("code"))
-                    .and_then(Value::as_str);
-                if status == Some(409) && code == Some("document_sync_state_stale") {
-                    primary = PrimaryBatchOutcome::Stale;
-                }
-            }
-        } else if let Some((cursor, epoch)) = expected_extras.get(doc_id)
-            && let Some(sync_val) = entry.get("sync")
-            && let Ok(parsed) = parse_document_sync_response(sync_val, doc_id, *epoch)
-        {
-            extras.push((doc_id.to_owned(), cursor.clone(), *epoch, parsed));
-        }
-    }
-    Ok((primary, extras))
-}
-
-#[allow(clippy::type_complexity)]
-pub(super) fn build_batch_pull_http_request<P: StepPorts>(
-    deps: &mut StepRuntimeDeps<'_, P>,
-    primary_document_id: &str,
-    frontier: &DocumentPullFrontier,
-    extra_targets: Vec<(String, String, String)>,
-) -> Result<Option<(HttpRequest, StringMap<(Option<String>, u32)>)>, SyncError> {
-    let mut batch_frontiers = vec![frontier.clone()];
-    let mut expected_extras = StringMap::new();
-    for (ak, lid, did) in extra_targets {
-        if batch_frontiers.len() >= MAX_DOCUMENT_PULL_BATCH_ITEMS {
-            break;
-        }
-        if did == primary_document_id
-            || expected_extras.contains_key(&did)
-            || deps.exec.has_prefetched_doc_pull(&did)
-        {
-            continue;
-        }
-        let Some(extra_proj) = deps.exec.get_prefetched_doc_projection(&did).cloned() else {
-            continue;
-        };
-        if has_queued_history_updates(deps.storage, &ak, &lid).unwrap_or(true) {
-            continue;
-        }
-        if deps.exec.loro_window_policy() != LoroWindowPolicy::Disabled {
-            let own_lifetime_id = deps.exec.ensure_loro_lifetime_id(deps.env.now_ms);
-            if scope_needs_isolated_pull(deps.storage, &ak, &lid, &did, &own_lifetime_id)
-                .unwrap_or(true)
-            {
-                continue;
-            }
-        }
-        let Ok(extra_peer_id) = deps.exec.peer_id_for_document(deps.storage, &ak, &lid) else {
-            continue;
-        };
-        let Ok((extra_frontier, extra_cursor)) =
-            build_current_frontier(deps.storage, &ak, &lid, &did, &extra_proj, extra_peer_id)
-        else {
-            continue;
-        };
-        let _ = expected_extras.insert(did, (extra_cursor, extra_frontier.content_key_epoch));
-        batch_frontiers.push(extra_frontier);
-    }
-    if expected_extras.is_empty() {
-        return Ok(None);
-    }
-    let body = build_batch_pull_body(&batch_frontiers)?;
-    let req = deps.env.build_json_request(
-        HttpMethod::Post,
-        "/documents/pulls/query",
-        Some(&body),
-        true,
-    )?;
-    Ok(Some((req, expected_extras)))
 }
 
 pub(super) use super::executor_doc_pull::apply_recovery_frontier_override;

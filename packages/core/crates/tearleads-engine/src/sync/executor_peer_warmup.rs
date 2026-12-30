@@ -8,8 +8,8 @@ use std::fmt;
 #[path = "executor_peer_warmup_pins.rs"]
 mod pins;
 pub(crate) use pins::decode_pin_public_keys;
+use pins::{is_skippable_best_effort_error, register_root_signer_keys, store_fetched_observed_pin};
 pub(super) use pins::{lookup_stored_pin, record_refusal, warm_pinned_root_signers_from_storage};
-use pins::{register_root_signer_keys, store_fetched_observed_pin};
 
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
@@ -30,6 +30,10 @@ use super::{SyncError, validate_path_segment};
 
 /// Maximum distinct collaborator user chains warmed during a single sync pass.
 const MAX_PEER_WARMUPS_PER_PASS: usize = 64;
+/// Maximum distinct unverified `PeerClaim` author chains warmed per pulled page.
+pub(super) const MAX_CLAIM_AUTHOR_WARMUPS_PER_PAGE: usize = 8;
+/// Maximum distinct unverified `PeerClaim` author chains warmed across one pull/verify pass.
+pub(super) const MAX_CLAIM_AUTHOR_WARMUPS_PER_PASS: usize = 32;
 
 enum PeerWarmupPhase {
     NextUser,
@@ -79,6 +83,27 @@ impl PeerChainWarmupStep {
     ) -> Self {
         let left = MAX_PEER_WARMUPS_PER_PASS.saturating_sub(attempted_users.len());
         Self::up_to_org(left, organization_id, candidates, attempted_users)
+    }
+
+    /// Warms unverified `PeerClaim` author candidates under a dedicated cap and
+    /// best-effort policy, isolated from the `WriteHeader` signer warmup budget.
+    #[must_use]
+    pub(super) fn for_claim_authors(
+        organization_id: Option<&str>,
+        candidates: Vec<String>,
+        attempted_claim_users: &StringSet,
+        per_page_limit: usize,
+    ) -> Self {
+        let pass_left =
+            MAX_CLAIM_AUTHOR_WARMUPS_PER_PASS.saturating_sub(attempted_claim_users.len());
+        Self::up_to_org(
+            per_page_limit.min(pass_left),
+            organization_id,
+            candidates,
+            attempted_claim_users,
+        )
+        .holding()
+        .best_effort()
     }
 
     /// Reads every candidate in `organization_id`, as none may be left out here.
@@ -419,18 +444,6 @@ impl PeerChainWarmupStep {
             .build_json_request(HttpMethod::Get, &path, None, true)
             .map(SyncStepProgress::NeedHttp)
     }
-}
-
-fn is_skippable_best_effort_error(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::HttpStatus(_)
-            | SyncError::Keying(_)
-            | SyncError::Crypto(_)
-            | SyncError::Protocol(_)
-            | SyncError::EmptyDeviceChain
-            | SyncError::Core(_)
-    )
 }
 
 /// Verified device-chain snapshot stored strictly in `scope` alongside its

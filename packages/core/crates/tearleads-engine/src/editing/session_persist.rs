@@ -159,7 +159,7 @@ fn maybe_embed_initial_peer_claim<R: RngPort + ?Sized>(
     doc: &LoroDoc,
     rng: &mut R,
     options: &OpenDocumentSessionOptions,
-) {
+) -> Result<(), EditingError> {
     if let (Some(signer), Some(salt), Some(scope_doc_id)) = (
         options.peer_claim_signer.as_ref(),
         options.peer_salt.as_deref(),
@@ -177,11 +177,10 @@ fn maybe_embed_initial_peer_claim<R: RngPort + ?Sized>(
         salt,
         signer,
         &options.now_iso,
-    )
-    .unwrap_or(false)
-    {
+    )? {
         doc.commit();
     }
+    Ok(())
 }
 
 pub(super) fn create_and_persist_session<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
@@ -194,7 +193,7 @@ pub(super) fn create_and_persist_session<S: StoragePort + ?Sized, R: RngPort + ?
     let initial_vv = encode_version_vector(&doc);
     let has_birth_ops = !satisfies_version_vector(Some(&empty_vv), &initial_vv).unwrap_or(false);
     if has_birth_ops {
-        maybe_embed_initial_peer_claim(&doc, rng, options);
+        maybe_embed_initial_peer_claim(&doc, rng, options)?;
     }
     let end_vv = encode_version_vector(&doc);
     let (history_row, queued_update_id) = if has_birth_ops {

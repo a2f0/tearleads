@@ -227,7 +227,7 @@ where
         signer,
         now_iso,
     )
-    .unwrap_or(false)
+    .map_err(|err| VfsError::Invalid(err.to_string()))?
     {
         doc.commit();
     }

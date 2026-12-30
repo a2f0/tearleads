@@ -336,6 +336,7 @@ pub(crate) use step_doc_finalize::carry_or_merge_doc_edits;
 mod step_doc_key_trust;
 mod step_doc_pull;
 mod step_doc_pull_apply;
+mod step_doc_pull_batch;
 mod step_doc_pull_dek;
 mod step_doc_purge;
 #[cfg(test)]

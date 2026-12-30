@@ -481,3 +481,7 @@ impl DocumentSyncStepMachine {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "step_doc_finalize_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "step_doc_peer_claim_tests.rs"]
+mod peer_claim_tests;

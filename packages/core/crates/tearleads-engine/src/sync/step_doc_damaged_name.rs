@@ -218,7 +218,11 @@ impl DocumentSyncStepMachine {
         if read.is_incomplete() || !self.holds_signed_name() {
             return Err(damage);
         }
-        let signers = read.held.effective_signers_for_org(deps.exec, None);
+        let org_id = self
+            .doc_projection
+            .as_ref()
+            .and_then(super::executor::projection_org_id);
+        let signers = read.held.effective_signers_for_org(deps.exec, org_id);
         let verified_claims = super::peer_claim::resolve_verified_peer_claims_for_credited(
             &read.signed,
             &self.document_id,

@@ -217,9 +217,10 @@ pub(crate) fn collect_missing_peer_claim_authors(
 }
 
 /// Cryptographically verifies all `PeerClaim`s in `doc` for `peer_ids` against
-/// `document_id` and `writer_public_keys` (enforcing historical
-/// `UserDeviceState` revocation windows). Falls back to each peer's own oplog
-/// ops whenever the current LWW entry is missing or fails verification.
+/// `document_id` and `writer_public_keys` (requiring the cited
+/// `device:<deviceId>:<stateHash>` to fall within the device's verified
+/// `[added_version, removed_version)` chain window). Falls back to each peer's
+/// own oplog ops whenever the current LWW entry is missing or fails verification.
 pub(crate) fn resolve_verified_peer_claims_in_doc(
     doc: &LoroDoc,
     document_id: &str,

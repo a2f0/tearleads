@@ -262,7 +262,7 @@ fn prepare_saved_doc_payload<H: EngineHostCallbacks>(
         writer.peer_salt.as_deref(),
         scope_doc_id.as_deref(),
     ) && ensure_peer_claim_in_doc(&doc, rng, writer.peer_id, doc_id, salt, signer, now_iso)
-        .unwrap_or(false)
+        .map_err(crate::cmd_errors::sync_err)?
     {
         doc.commit();
     }

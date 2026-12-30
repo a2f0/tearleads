@@ -45,7 +45,7 @@ use crate::error::SimError;
 /// Imports raw Loro `imported_bytes` into `relayer`'s local document, optionally
 /// runs `mutate_doc` on `relayer`'s own peer, and queues the combined delta as
 /// an outgoing update signed & uploaded by `relayer`.
-fn queue_relayed_delta_on_device(
+pub(crate) fn queue_relayed_delta_on_device(
     dev: &mut crate::app_device::AppDevice,
     local_id: &str,
     imported_bytes: &[u8],

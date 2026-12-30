@@ -384,8 +384,7 @@ impl DocumentSession {
                 salt,
                 signer,
                 now_iso,
-            )
-            .unwrap_or(false)
+            )?
         {
             self.doc.commit();
         }

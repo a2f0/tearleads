@@ -143,8 +143,14 @@ current LWW value is missing or invalid
 ([peer claim extraction](../packages/core/crates/tearleads-engine/src/sync/peer_claim.rs)).
 Claim signatures are verified against the author's verified
 `UserDeviceState` chain history (warmed on demand during pull and
-`verifyHistory`), enforcing historical device-revocation windows and refusing
-cross-document replay. For the signed-in user's own devices, decrypted labels
+`verifyHistory`), requiring the cited `device:<deviceId>:<stateHash>` head to
+fall within the device's `[added_version, removed_version)` chain activity
+window (refusing pre-enrollment citations, post-removal citations, and
+cross-document replay). Because `PeerClaim.signedAt` has no external timestamp
+until transparency witnesses land, back-citing an active historical state hash
+is bounded by the `WriteHeader` uploader's authorization, which is why relayed
+spans continue to credit the verified uploader for blame and contributors. For
+the signed-in user's own devices, decrypted labels
 from `UserDeviceState` are cached in device-local SQLite (`own_device_labels`)
 and attached to attribution spans as `authorDeviceLabel` and
 `writerDeviceLabel`
