@@ -46,12 +46,20 @@ struct MockLogEntry {
     tamper_json: Option<String>,
 }
 
+#[derive(Clone, Copy, Default)]
+enum ConsistencyFault {
+    #[default]
+    None,
+    Corrupt,
+    Truncate,
+}
+
 #[derive(Clone, Default)]
 struct Faults {
     override_fingerprint: Option<String>,
     drop_witnessed_checkpoint: bool,
     witness_age_override_secs: Option<u64>,
-    corrupt_consistency_proof: bool,
+    consistency_fault: ConsistencyFault,
     corrupt_opaque_entry_hash: bool,
     override_checkpoint_size: Option<usize>,
     witnessed_size_override: Option<usize>,
@@ -312,10 +320,14 @@ impl MockServerState {
         let (first, second) = (query_u64(query, "first"), query_u64(query, "second"));
         let hashes = self.leaf_hashes_prefix(second);
         let mut proof = rfc6962_create_consistency_proof(&hashes, first).unwrap();
-        if self.faults.corrupt_consistency_proof
-            && let Some(node) = proof.first_mut()
-        {
-            node[0] ^= 0xff;
+        match self.faults.consistency_fault {
+            ConsistencyFault::None => {}
+            ConsistencyFault::Truncate => proof.clear(),
+            ConsistencyFault::Corrupt => {
+                if let Some(node) = proof.first_mut() {
+                    node[0] ^= 0xff;
+                }
+            }
         }
         (
             200,

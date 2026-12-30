@@ -15,7 +15,7 @@ use crate::transparency::report::write_audit_report;
 use super::*;
 
 const SHARD_ORG_ID: &str = "org-shard-1";
-const SHARD_LOG_ID: &str = "transparency.tearleads.com/v1/local/org/org-shard-1";
+const SHARD_LOG_ID: &str = "transparency.tearleads.com/v1/local/shards/org-shard-1";
 
 fn org_manifest_leaf(org_id: &str, epoch: u64, prev: Option<&str>, fill: char) -> TransparencyLeaf {
     let repeat = |c: char| std::iter::repeat_n(c, 64).collect::<String>();
@@ -44,11 +44,11 @@ fn verify_corrupt_then_honest_consistency(
     json_args: &[String],
     expected_label: &str,
 ) -> Value {
-    state.lock().unwrap().faults.corrupt_consistency_proof = true;
+    state.lock().unwrap().faults.consistency_fault = ConsistencyFault::Corrupt;
     assert_audit_refused(env, json_args, expected_label, None);
     assert!(incidents_for(env).contains(&"hash_mismatch".to_owned()));
 
-    state.lock().unwrap().faults.corrupt_consistency_proof = false;
+    state.lock().unwrap().faults.consistency_fault = ConsistencyFault::None;
     let mut io = MockIo::new();
     run_cli(json_args, env, &mut io).unwrap();
     serde_json::from_str(&io.stdout_str()).unwrap()
@@ -134,6 +134,7 @@ fn two_log_shard_manifest_warns_on_opaque_shard_leaves_and_refreshes_clock_per_l
     let _ = global.org_shards.insert(SHARD_ORG_ID.to_owned(), shard);
 
     let manifest = global.manifest();
+    manifest.validate().unwrap();
     let state = Arc::new(Mutex::new(global));
 
     let audit_clock = SteppingClock {
@@ -187,7 +188,7 @@ fn two_log_shard_manifest_warns_on_opaque_shard_leaves_and_refreshes_clock_per_l
     assert!(
         text_io
             .stdout_str()
-            .contains("WARNING: org shard 'transparency.tearleads.com/v1/local/org/org-shard-1' returned 1 opaque"),
+            .contains("WARNING: org shard 'transparency.tearleads.com/v1/local/shards/org-shard-1' returned 1 opaque"),
         "expected shard opaque warning:\n{}",
         text_io.stdout_str()
     );
@@ -223,5 +224,50 @@ fn retries_once_from_index_zero_when_visibility_changes_mid_scan() {
             .entries_requests
             .load(Ordering::SeqCst),
         2
+    );
+}
+
+#[test]
+fn global_log_failure_does_not_skip_auditing_org_shards() {
+    let now_secs = NativeClock.now_ms() / 1_000;
+    let mut global = MockServerState::new(now_secs);
+    global.push_visible(pop_leaf("user-monitor", '4'));
+    let mut shard = MockServerState::new_for_log(SHARD_LOG_ID, 0x71, now_secs);
+    let m1 = org_manifest_leaf(SHARD_ORG_ID, 1, None, 'a');
+    let m2 = org_manifest_leaf(SHARD_ORG_ID, 2, Some(m1.commitment_hash()), 'b');
+    shard.push_visible(m1);
+    shard.push_visible(m2);
+    let _ = global.org_shards.insert(SHARD_ORG_ID.to_owned(), shard);
+    let manifest = global.manifest();
+    manifest.validate().unwrap();
+
+    let state = Arc::new(Mutex::new(global));
+    let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
+    let args = audit_args(&manifest_arg);
+    run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+
+    // Now break global log (stale witness) AND roll back org shard (2 -> 1).
+    {
+        let mut s = state.lock().unwrap();
+        s.faults.witness_age_override_secs = Some(MAX_CHECKPOINT_AGE_SECONDS + 60);
+        s.org_shards
+            .get_mut(SHARD_ORG_ID)
+            .unwrap()
+            .faults
+            .override_checkpoint_size = Some(1);
+    }
+    let err = run_cli(&args, &mut env, &mut MockIo::new()).unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("freshness expired"),
+        "expected global error: {msg}"
+    );
+    assert!(
+        msg.contains("rollback"),
+        "expected shard rollback error: {msg}"
+    );
+    assert!(
+        incidents_for(&env).contains(&"rollback".to_owned()),
+        "expected shard rollback incident even though global log failed"
     );
 }

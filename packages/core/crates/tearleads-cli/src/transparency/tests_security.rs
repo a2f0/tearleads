@@ -259,7 +259,7 @@ fn rollback_equivocation_and_consistency_failures_persist_security_incidents() {
             .to_owned();
         s.push_visible(device_leaf(3, Some(&prev), 'c'));
         s.faults = Faults {
-            corrupt_consistency_proof: true,
+            consistency_fault: ConsistencyFault::Corrupt,
             ..Faults::default()
         };
     }
@@ -329,7 +329,7 @@ fn adversarial_attacks_fail_closed_and_leave_durable_pins_unchanged() {
             .to_owned();
         s.push_visible(device_leaf(3, Some(&prev), 'c'));
         s.faults = Faults {
-            corrupt_consistency_proof: true,
+            consistency_fault: ConsistencyFault::Corrupt,
             ..Faults::default()
         };
     }
@@ -373,4 +373,74 @@ fn refuses_tampered_visible_leaf_broken_lineage_and_post_terminal_sibling() {
         let (mut env, _tmp, manifest_arg) = setup_saved_env(state);
         assert_audit_refused(&mut env, &audit_args(&manifest_arg), expected, None);
     }
+}
+
+#[test]
+fn forensic_evasion_rollback_and_genesis_rollback_still_persist_incidents() {
+    let now_secs = NativeClock.now_ms() / 1_000;
+
+    // 1. Stale cosignatures (>24h) + rollback, and missing witnessedCheckpoint + rollback,
+    //    must BOTH still persist a durable rollback incident.
+    for faults in [
+        Faults {
+            override_checkpoint_size: Some(1),
+            witness_age_override_secs: Some(MAX_CHECKPOINT_AGE_SECONDS + 3600),
+            ..Faults::default()
+        },
+        Faults {
+            override_checkpoint_size: Some(1),
+            drop_witnessed_checkpoint: true,
+            ..Faults::default()
+        },
+    ] {
+        let state = state_with_device_chain(now_secs, 2);
+        let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
+        let args = audit_args(&manifest_arg);
+        run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+        state.lock().unwrap().faults = faults;
+        assert_audit_refused(&mut env, &args, "rollback", Some(2));
+        assert_has_audit_incident(&env, "rollback");
+    }
+
+    // 2. Signed checkpoint rolling back below pinned genesisTreeSize must persist rollback incident.
+    {
+        let state = state_with_device_chain(now_secs, 2);
+        {
+            let mut s = state.lock().unwrap();
+            s.push_visible(pop_leaf("user-monitor", '4'));
+            s.genesis_tree_size = 1;
+        }
+        let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
+        state.lock().unwrap().faults.override_checkpoint_size = Some(0);
+        assert_audit_refused(&mut env, &audit_args(&manifest_arg), "genesis", None);
+        assert_has_audit_incident(&env, "rollback");
+    }
+}
+
+#[test]
+fn truncated_consistency_proof_fails_closed_without_writing_security_incident() {
+    let now_secs = NativeClock.now_ms() / 1_000;
+    let state = state_with_device_chain(now_secs, 2);
+    let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
+    let args = audit_args(&manifest_arg);
+    run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+    assert_eq!(current_incidents(&env).len(), 0);
+
+    {
+        let mut s = state.lock().unwrap();
+        let prev = s.entries[1]
+            .visible_leaf
+            .as_ref()
+            .unwrap()
+            .commitment_hash()
+            .to_owned();
+        s.push_visible(device_leaf(3, Some(&prev), 'c'));
+        s.faults.consistency_fault = ConsistencyFault::Truncate;
+    }
+    assert_audit_refused(&mut env, &args, "consistency proof failed", Some(2));
+    assert_eq!(
+        current_incidents(&env).len(),
+        0,
+        "truncated consistency proof must not write false security_incidents row"
+    );
 }
