@@ -19,10 +19,11 @@ use super::bound::{
 use super::listing::{Server, already_exists};
 use super::*;
 use crate::host_bridge::HostRng;
-use crate::queries::tests_query_ops::{exec_sql, slice_rev};
+use crate::queries::tests_query_ops::exec_sql;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{USER_ID, start_authed_engine};
 use crate::sync::tests_live_sync_fixtures::build_doc_projection_for_container;
+use crate::test_host::slice_rev;
 
 /// Ties the note to `doc_id` with an attachment to upload: no text and no other work waits.
 fn let_only_the_attachment_wait(
