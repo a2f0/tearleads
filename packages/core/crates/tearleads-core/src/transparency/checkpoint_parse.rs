@@ -39,7 +39,7 @@ const COSIGNATURE_KEYS: [&str; 4] = [
 
 /// Strictly parses a [`SignedTransparencyCheckpoint`] from an already-parsed
 /// [`CanonicalJson`] value.
-pub(super) fn parse_signed_transparency_checkpoint_value(
+pub(crate) fn parse_signed_transparency_checkpoint_value(
     value: &CanonicalJson<'_>,
 ) -> KeyingResult<SignedTransparencyCheckpoint> {
     let record = expect_exact_object(value, &CHECKPOINT_KEYS, CHECKPOINT_LABEL)?;

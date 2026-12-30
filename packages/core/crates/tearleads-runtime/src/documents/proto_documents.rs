@@ -16,7 +16,7 @@ use tearleads_proto::engine::v1::{
     PurgeDocumentResponse, ReadDocumentRequest, ReadDocumentResponse, RelinkDocumentRequest,
     RelinkDocumentResponse, RestoreDocumentContentRequest, RestoreDocumentContentResponse,
     RunIndexBackfillBatchRequest, RunIndexBackfillBatchResponse, SaveDocumentRequest,
-    SaveDocumentResponse,
+    SaveDocumentResponse, VerifyProvenanceBundleRequest, VerifyProvenanceBundleResponse,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -26,7 +26,9 @@ use crate::documents::commands_document_summaries::list_container_document_summa
 use crate::documents::commands_documents::read_document_core;
 use crate::documents::commands_projection::inspect_document_blame_core;
 use crate::documents::commands_sessions_history::run_index_backfill_batch_core;
-use crate::documents::proto_documents_attribution::handle_list_document_attribution;
+use crate::documents::proto_documents_attribution::{
+    handle_list_document_attribution, handle_verify_provenance_bundle,
+};
 use crate::documents::proto_documents_encode::{
     decode_opt_stop_index, encode_attachment_info, encode_blame_report_proto,
     encode_raw_field_value, encode_row_data, extract_blob_override,
@@ -338,5 +340,12 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         request: InspectDeletedRowsRequest,
     ) -> Result<InspectDeletedRowsResponse, Self::Error> {
         handle_inspect_deleted_rows(self, &request)
+    }
+
+    fn verify_provenance_bundle(
+        &mut self,
+        request: VerifyProvenanceBundleRequest,
+    ) -> Result<VerifyProvenanceBundleResponse, Self::Error> {
+        handle_verify_provenance_bundle(self, &request)
     }
 }

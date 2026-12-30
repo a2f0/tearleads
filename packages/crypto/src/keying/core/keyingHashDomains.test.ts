@@ -44,6 +44,7 @@ const DOMAINS: Record<KeyingHashDomain, true> = {
   "tearleads.keying.root-identity-pop-signing": true,
   "tearleads.keying.transparency-attachment-slot": true,
   "tearleads.keying.transparency-checkpoint-signing": true,
+  "tearleads.keying.transparency-content-version-vector": true,
   "tearleads.keying.transparency-empty-tree": true,
   "tearleads.keying.transparency-leaf": true,
   "tearleads.keying.transparency-node": true,
@@ -62,7 +63,7 @@ function isDomain(value: string): value is KeyingHashDomain {
 const domains = Object.keys(DOMAINS).filter(isDomain);
 
 test("the KeyingHashDomain union is the core's list of domains", () => {
-  expect(domains).toHaveLength(42);
+  expect(domains).toHaveLength(43);
   expect(canonicalClient.listKeyingHashDomains().domains).toEqual(domains);
 });
 

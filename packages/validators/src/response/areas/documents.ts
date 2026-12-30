@@ -9,6 +9,8 @@ export {
   ListContainerDocumentsResponseSchema,
 } from "../document";
 export {
+  type DocumentContentHeadResponse,
+  DocumentContentHeadResponseSchema,
   type DocumentContentKeyBundleResponse,
   DocumentContentKeyBundleResponseSchema,
   type DocumentContentKeyTargetEnvelopeResponse,

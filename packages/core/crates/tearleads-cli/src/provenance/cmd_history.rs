@@ -168,7 +168,7 @@ fn emit_and_check_verify_report<I: CliIo>(
     )))
 }
 
-fn ensure_history_doc_target<
+pub(super) fn ensure_history_doc_target<
     H: tearleads_client::ports::HttpPort + ?Sized,
     K: tearleads_client::ports::ClockPort + ?Sized,
     R: RngPort + ?Sized,

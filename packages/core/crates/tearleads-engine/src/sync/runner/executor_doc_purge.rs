@@ -71,7 +71,7 @@ pub(in crate::sync) fn record_sync_failure<S: StoragePort + ?Sized>(
 /// its KEK after the document's last write, and then the API still permits
 /// read-only pulls bound to it. Whether the key is out of date is a question
 /// for the next write, and only a writer is served what answers it.
-pub(in crate::sync) fn pull_frontier_expectations(
+pub(crate) fn pull_frontier_expectations(
     doc_projection: &Value,
 ) -> Result<(String, String), SyncError> {
     let bundle = doc_projection
@@ -140,7 +140,7 @@ pub(in crate::sync) fn build_current_frontier<S: StoragePort + ?Sized>(
 }
 
 /// Reads the positive `contentKeyEpoch` from a verified `DocumentWriterProjection`.
-pub(in crate::sync) fn read_bundle_epoch(doc_projection: &Value) -> Result<u32, SyncError> {
+pub(crate) fn read_bundle_epoch(doc_projection: &Value) -> Result<u32, SyncError> {
     let ep_u64 = doc_projection
         .get("contentKeyBundle")
         .and_then(|b| b.get("contentKeyEpoch"))

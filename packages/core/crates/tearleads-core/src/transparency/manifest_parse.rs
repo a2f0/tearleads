@@ -232,7 +232,13 @@ fn parse_trusted_log(value: &CanonicalJson<'_>) -> KeyingResult<TrustedTranspare
 /// invalid quorum intersection, or tier mismatch.
 pub fn parse_transparency_trust_manifest(json: &str) -> KeyingResult<TransparencyTrustManifest> {
     let value = parse_canonical_json_within(json, MAX_KEYING_ARTIFACT_VALUES)?;
-    let rec = expect_exact_object(&value, &MANIFEST_KEYS, MANIFEST_LABEL)?;
+    parse_transparency_trust_manifest_value(&value)
+}
+
+pub(crate) fn parse_transparency_trust_manifest_value(
+    value: &CanonicalJson<'_>,
+) -> KeyingResult<TransparencyTrustManifest> {
+    let rec = expect_exact_object(value, &MANIFEST_KEYS, MANIFEST_LABEL)?;
     check_version(rec, TRANSPARENCY_TRUST_MANIFEST_VERSION, MANIFEST_LABEL)?;
     let tier = parse_tier(&read_string(rec, "tier", MANIFEST_LABEL)?)?;
     let Some(global_val) = rec.get("globalLog") else {

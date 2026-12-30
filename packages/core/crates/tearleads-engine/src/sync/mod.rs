@@ -28,6 +28,7 @@ pub(crate) use self::crawl::{cited_paths, containers_wire};
 pub use self::crawl::{container_restorations, containers, local_root_reconcile, refused_moves};
 pub use self::deletions::{purge, purge_placement, purge_run, purge_selection};
 pub(crate) use self::documents::document_stale_heal;
+pub(crate) use self::documents::document_stale_heal_seal::extract_doc_org_id;
 pub use self::documents::{
     adopt_decisions, current_folder, document_attribution, document_link_set,
     document_loro_isolation, document_pull, document_push, document_sync_wire, document_write,
@@ -45,9 +46,12 @@ pub use self::placements::held_placements;
 pub(crate) use self::proj::projections_verify;
 pub use self::proj::{projections_logs, projections_wire};
 pub use self::runner::executor;
+pub(crate) use self::runner::executor_doc_purge::{pull_frontier_expectations, read_bundle_epoch};
 pub(crate) use self::runner::{executor_peer_warmup, executor_trust};
 pub use self::steps::attach::{step_attach, step_attach_recover};
+pub(crate) use self::steps::doc::step_doc_pull_dek::unwrap_current_projection_dek;
 pub use self::steps::doc::{step_doc, step_doc_verify};
+pub(crate) use self::steps::policy::step_projection::FetchVerifiedProjectionStep;
 pub use self::steps::policy::{step_projection_checkpoints, step_self_keys};
 pub(crate) use self::steps::repair::step_recipient_refresh;
 #[cfg(test)]

@@ -14,6 +14,9 @@ use super::extract::{
     push_manifest_bundle_leaf, push_policy_evidence_leaves, req_str, req_u64, shape_refusal,
 };
 use super::extract_containers::push_batch_bundles_and_policies;
+use super::extract_content_heads::{
+    extract_create_content_heads, extract_pulls_content_heads, extract_sync_content_heads,
+};
 use super::route::path_segment;
 use crate::sync::SyncError;
 
@@ -73,6 +76,12 @@ pub(super) fn extract_document_create_link(
         let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
     }
     push_req_rekey_hashes(out, req_body);
+    extract_create_content_heads(
+        out,
+        opt_str(resp_body, "id").or_else(|| path_segment(path_and_query, 1)),
+        req_body,
+        resp_body,
+    )?;
     Ok(())
 }
 
@@ -125,6 +134,7 @@ pub(super) fn extract_document_sync(
         let refs: Vec<&Value> = bundles.iter().collect();
         push_dek_bundle_array(out, &refs, leaf_index)?;
     }
+    extract_sync_content_heads(out, req_body, resp_body)?;
     Ok(())
 }
 
@@ -148,6 +158,7 @@ pub(super) fn extract_document_pulls(
         if !refs.is_empty() {
             push_dek_bundle_array(out, &refs, leaf_index)?;
         }
+        extract_pulls_content_heads(out, results)?;
     }
     Ok(())
 }
@@ -283,6 +294,12 @@ pub(super) fn extract_attachment_bind(
     {
         let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
     }
+    super::extract_content_heads::extract_attachment_bind_content_heads(
+        out,
+        req_str(resp_body, "documentId")?,
+        req_body,
+        resp_body,
+    )?;
     push_req_rekey_hashes(out, req_body);
     Ok(())
 }

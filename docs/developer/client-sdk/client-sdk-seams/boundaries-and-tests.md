@@ -18,16 +18,11 @@ SQLite Runtime and SDK Shared Utilities declare none, so any of their files may
 be imported.
 
 `bun run lint:architecture` fails when an import enters another subsystem
-outside its surface, type-only imports included. Tolerated deep imports are
-listed by target file in [`scripts/architecture/subsystemSurfaceBaseline.json`](../../../../scripts/architecture/subsystemSurfaceBaseline.json).
-The check also fails on an entry whose import is gone, so the list only
-shrinks.
+outside its surface, type-only imports included.
 
-- When you change code that imports through the baseline, import from the
-  surface instead, or export the symbol from a facade, and delete the entry.
-- Add a module to a surface only when it is a deliberate contract. Never add a
-  baseline entry to land new code.
-- When you move a file the baseline names, rename its entries.
+- Import from the target subsystem's surface, or export the symbol from a
+  facade.
+- Add a module to a surface only when it is a deliberate contract.
 
 ## Subsystem layers
 
@@ -45,14 +40,11 @@ own, so the subsystem graph has no cycle. Type-only imports (`import type`,
 all-`type` named imports, `export type … from`, and `import("…")` types) are
 exempt; value, side-effect, and dynamic imports and `export … from` count.
 `bun run lint:architecture` fails on any other import into a subsystem in the
-same or a higher position. The back-edge baseline,
-[`scripts/architecture/subsystemLayerBaseline.json`](../../../../scripts/architecture/subsystemLayerBaseline.json),
-is empty, and the check fails on an entry whose import is gone.
+same or a higher position.
 
 - When new code needs a higher subsystem, move the shared contract down to a
   lower subsystem or pass a host interface. Never weaken a check.
-- Never add a baseline entry to land new code, and never reorder the subsystem
-  layers to make an import pass.
+- Never reorder the subsystem layers to make an import pass.
 
 ## Test tiers
 
@@ -74,12 +66,7 @@ enforce this for the two lowest tiers, with type-only imports allowed:
   `test/helpers/workflows/` load only those and the data tier.
 
 A helper that needs a higher tier moves to that tier's folder; a test that
-needs a workflow belongs beside that workflow. Tests that still break a rule
-are listed by rule in
-[`scripts/architecture/clientSdkTestTierBaseline.json`](../../../../scripts/architecture/clientSdkTestTierBaseline.json).
-`bun run lint:architecture` also fails on an entry that no longer breaks its
-rule or no longer exists, so the list only shrinks. Never add an entry to land
-new code; when you move a file the baseline names, rename or delete its entry.
+needs a workflow belongs beside that workflow.
 
 ## Enforcing a boundary
 

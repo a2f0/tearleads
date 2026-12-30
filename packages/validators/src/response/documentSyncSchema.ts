@@ -142,12 +142,23 @@ export function isDocumentDekLogResponse(
   return DocumentDekLogResponseSchema.safeParse(value).success;
 }
 
+export const DocumentContentHeadResponseSchema = loosePlainObject({
+  committedVersionVectorHash: sha256HexStringSchema,
+  prevHash: sha256HexStringSchema.nullable(),
+  sequence: positiveIntegerSchema,
+});
+
+export type DocumentContentHeadResponse = z.infer<
+  typeof DocumentContentHeadResponseSchema
+>;
+
 export const DocumentSyncUpdateResponseSchema = loosePlainObject({
   accessEpoch: positiveIntegerSchema,
   authorizationTargets: nonEmptyArraySchema(
     DocumentContentKeyTargetResponseSchema,
   ).optional(),
   authorFingerprint: z.string(),
+  contentHead: DocumentContentHeadResponseSchema.optional(),
   createdAt: z.string(),
   dependencyVersionVector: z.string(),
   documentId: z.string(),
@@ -245,6 +256,13 @@ export function addCommitLsnIssues(
 
 export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
   loosePlainObject({
+    acceptedOutgoingContentHeads: plainRecordSchema(
+      DocumentContentHeadResponseSchema,
+      {
+        maxProperties: MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
+        nonEmptyKeys: true,
+      },
+    ).optional(),
     acceptedOutgoingUpdateCreatedAt: plainRecordSchema(nonEmptyStringSchema, {
       maxProperties: MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
       nonEmptyKeys: true,

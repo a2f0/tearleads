@@ -20,11 +20,6 @@ export interface SubsystemImport {
   to: string;
 }
 
-/** Imports that predate a rule: imported file -> importing files. */
-export type SubsystemImportBaseline = Readonly<
-  Record<string, readonly string[]>
->;
-
 export function matchesPath(filePath: string, path: string): boolean {
   return path.endsWith("/") ? filePath.startsWith(path) : filePath === path;
 }

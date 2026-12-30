@@ -43,9 +43,10 @@ pub struct ExtractedObligation {
     pub required_scopes: Vec<TransparencyLogScope>,
     /// True when the response carries domain artifacts that forbid omitting `transparencyProof`.
     pub requires_envelope: bool,
-    /// `(document_id, content_key_epoch, leaf_hash)` records for populating
-    /// `document_verified_attribution` coordinates once inclusion succeeds.
+    /// `(document_id, content_key_epoch, leaf_hash)` for attribution coords.
     pub attribution_dek_leaves: Vec<(String, u32, String)>,
+    /// `(update_id, leaf_hash)` for `document_content_head` attribution coords.
+    pub attribution_content_head_leaves: Vec<(String, String)>,
     seen_leaf_hashes: BTreeSet<String>,
 }
 

@@ -302,7 +302,7 @@ fn baseline_blocks_pre_ledger_overlap_and_backfills_blank_server_created_at() {
     let s2 = apply_reduction_plan_in_memory(&s1, &p2);
     assert_eq!(s2[0].transparency, with_coords.transparency);
 
-    // Once populated, a later conflicting coord update must NOT overwrite.
+    // Once populated, a later conflicting cross-log or lower-index coord update must NOT overwrite.
     let mut other_coords = direct_update("u-push", "mallory", "dev-m", vec![("20", 0, 4)]);
     other_coords.transparency = TransparencyProofCoords {
         log_id: Some("other-log".to_owned()),
@@ -311,6 +311,30 @@ fn baseline_blocks_pre_ledger_overlap_and_backfills_blank_server_created_at() {
     };
     let p3 = reduce_verified_attribution_spans(&s2, &[other_coords]);
     assert!(p3.is_empty());
+
+    // Same-log earlier leaf_index (e.g., DEK fallback) must NOT downgrade an existing content_head.
+    let mut downgrade_coords = direct_update("u-push", "alice", "dev-a", vec![("20", 0, 4)]);
+    downgrade_coords.transparency = TransparencyProofCoords {
+        log_id: Some("transparency.tearleads.com/v1/local".to_owned()),
+        tree_size: Some(42),
+        leaf_index: Some(9),
+    };
+    assert!(reduce_verified_attribution_spans(&s2, &[downgrade_coords]).is_empty());
+
+    // Same-log higher leaf_index (e.g., DEK leaf -> document_content_head leaf) DOES upgrade.
+    let mut upgrade_coords = direct_update("u-push", "alice", "dev-a", vec![("20", 0, 4)]);
+    upgrade_coords.transparency = TransparencyProofCoords {
+        log_id: Some("transparency.tearleads.com/v1/local".to_owned()),
+        tree_size: Some(50),
+        leaf_index: Some(25),
+    };
+    let p4 = reduce_verified_attribution_spans(&s2, &[upgrade_coords.clone()]);
+    assert_eq!(
+        p4.backfill_transparency,
+        vec![("20".to_owned(), 0, upgrade_coords.transparency.clone())]
+    );
+    let s4 = apply_reduction_plan_in_memory(&s2, &p4);
+    assert_eq!(s4[0].transparency, upgrade_coords.transparency);
 }
 
 #[test]

@@ -177,9 +177,9 @@ pub(in crate::sync) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?
         );
         let mut incoming = Vec::with_capacity(judged.accepted.len());
         for acc in &judged.accepted {
-            let coords = ctx
-                .transparency_coords
-                .map(|c| c.get_for_doc_epoch(&response.document_id, acc.content_key_epoch));
+            let coords = ctx.transparency_coords.map(|c| {
+                c.get_for_update_or_doc_epoch(&acc.id, &response.document_id, acc.content_key_epoch)
+            });
             incoming.push(build_verified_incoming_update(&VerifiedSpanUpdateInput {
                 update_id: &acc.id,
                 partial_start_vv: &acc.partial_start_vv,

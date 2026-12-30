@@ -6,6 +6,7 @@ import {
 import type { DocumentHistoryVerificationState } from "../../../../stores/document-history/documentHistoryVerificationMachine";
 import type { DocumentHistoryVerificationControls } from "../../../../stores/document-history/useDocumentHistoryVerification";
 import { EXPLORER_LABELS } from "../../labels";
+import { DocumentHistoryProvenanceBundle } from "../provenance/DocumentHistoryProvenanceBundle";
 
 /** What the status line says about a check, and whether it is a warning. */
 function describeVerification(state: DocumentHistoryVerificationState): {
@@ -98,29 +99,36 @@ export function DocumentHistoryVerification(params: {
       : null;
 
   return (
-    <div className="explorer-document-history-verification">
-      <MiniAppStatus
-        as="span"
-        role="status"
-        title={state.status === "failed" ? state.message : undefined}
-        tone={warning ? "error" : "muted"}
-      >
-        {text}
-      </MiniAppStatus>
-      {signed === null ? null : (
-        <MiniAppButton onClick={() => params.onShowSigned(signed)}>
-          {EXPLORER_LABELS.documentHistoryVerifyShowSignedAction}
-        </MiniAppButton>
+    <>
+      <div className="explorer-document-history-verification">
+        <MiniAppStatus
+          as="span"
+          role="status"
+          title={state.status === "failed" ? state.message : undefined}
+          tone={warning ? "error" : "muted"}
+        >
+          {text}
+        </MiniAppStatus>
+        {signed === null ? null : (
+          <MiniAppButton onClick={() => params.onShowSigned(signed)}>
+            {EXPLORER_LABELS.documentHistoryVerifyShowSignedAction}
+          </MiniAppButton>
+        )}
+        {signedShown ? (
+          <MiniAppButton onClick={params.onShowLocal}>
+            {EXPLORER_LABELS.documentHistoryVerifyShowLocalAction}
+          </MiniAppButton>
+        ) : (
+          <MiniAppButton loading={state.status === "checking"} onClick={verify}>
+            {actionLabel(state)}
+          </MiniAppButton>
+        )}
+      </div>
+      {params.verification.provenance === undefined ? null : (
+        <DocumentHistoryProvenanceBundle
+          provenance={params.verification.provenance}
+        />
       )}
-      {signedShown ? (
-        <MiniAppButton onClick={params.onShowLocal}>
-          {EXPLORER_LABELS.documentHistoryVerifyShowLocalAction}
-        </MiniAppButton>
-      ) : (
-        <MiniAppButton loading={state.status === "checking"} onClick={verify}>
-          {actionLabel(state)}
-        </MiniAppButton>
-      )}
-    </div>
+    </>
   );
 }

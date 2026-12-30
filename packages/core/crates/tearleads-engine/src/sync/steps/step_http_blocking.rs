@@ -63,7 +63,7 @@ impl<B: BlobStorePort + ?Sized> BlobStorePort for BlobStoreRef<'_, B> {
 /// Drives any resumable sync step machine synchronously over a blocking
 /// [`SyncHttpClient`] without a local blob store.
 #[allow(clippy::too_many_arguments)]
-pub(in crate::sync) fn run_step_machine_blocking<T, S, H, C, K, R, F>(
+pub(crate) fn run_step_machine_blocking<T, S, H, C, K, R, F>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,

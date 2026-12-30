@@ -114,6 +114,9 @@ impl WasmSyncRuntime {
         now_ms: u64,
         err: &SyncError,
     ) {
+        if let SyncError::TransparencyWitnessFreshnessExpired(msg) = err {
+            self.transparency_freshness.note_expired_lane_error(msg);
+        }
         self.engine
             .settle_failed_lane(admitted_key, admitted_token, now_ms, err);
     }

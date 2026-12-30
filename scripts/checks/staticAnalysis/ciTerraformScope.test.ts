@@ -11,6 +11,7 @@ const terraformCases: readonly [path: string, expected: boolean][] = [
   ["scripts/checks/checkTerraform.sh", true],
   ["scripts/checks/checkInfrastructureParity.sh", true],
   ["scripts/checks/checkDownloadsDeployment.sh", true],
+  ["scripts/checks/checkStorageDeployment.sh", true],
   ["scripts/deploy/deployStaging.sh", true],
   ["scripts/deploy/deployProduction.sh", true],
   ["scripts/deploy/deployTier.sh", true],
@@ -67,7 +68,7 @@ test("every helper called by checkTerraform.sh and non-terraform file read by ch
       .filter((raw): raw is string => Boolean(raw))
       .map((raw) => `scripts/checks/${raw}`),
   );
-  await assertTerraformFilesExistAndMatch(helperRefs, 2);
+  await assertTerraformFilesExistAndMatch(helperRefs, 3);
 
   const parityScript = await Bun.file(
     `${repoRoot}/scripts/checks/checkInfrastructureParity.sh`,

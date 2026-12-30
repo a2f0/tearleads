@@ -2346,6 +2346,9 @@ export type components = {
             documentManifestHash: string;
             /** @description Present exactly when the request carried `documentSync`; names the accepted update. */
             documentSync?: {
+                acceptedOutgoingContentHeads?: {
+                    [key: string]: components["schemas"]["DocumentContentHeadResponse"];
+                };
                 acceptedOutgoingUpdateIds: string[];
                 commitLsn: string | null;
                 commitLsnMode: "tracked" | "untracked";
@@ -3589,6 +3592,17 @@ export type components = {
         };
         /** @description Current status of a device pairing rendezvous: either pending approval or completed with the authenticated root identity payload. */
         DevicePairingStatusResponse: components["schemas"]["PendingDevicePairingStatusResponse"] | components["schemas"]["CompletedDevicePairingStatusResponse"];
+        /** @description Transparency log `document_content_head` coordinates committed for a document update. */
+        DocumentContentHeadResponse: {
+            /** @description Domain-separated SHA-256 hex digest of the document's cumulative committed version vector through `sequence`. */
+            committedVersionVectorHash: string;
+            /** @description Prior logged `document_content_head` write-header hash for this document, or null on the first logged content head. */
+            prevHash: string | null;
+            /** @description Positive server commit sequence for the update. */
+            sequence: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** @description A content-key bundle: one document content-key epoch wrapped to every linked container's KEK. */
         DocumentContentKeyBundleRequest: {
             /** @description The epoch's content-key commitment: an HKDF output of the wrapped key. It opens an epoch and must repeat the stored one when a link adds targets. */
@@ -3734,6 +3748,9 @@ export type components = {
             id: string;
             /** @description Present exactly when the request carried a seed; names the accepted update and its commit position. */
             initialSync?: {
+                acceptedOutgoingContentHeads?: {
+                    [key: string]: components["schemas"]["DocumentContentHeadResponse"];
+                };
                 acceptedOutgoingUpdateIds: string[];
                 commitLsn: string | null;
                 commitLsnMode: "tracked" | "untracked";
@@ -4110,6 +4127,10 @@ export type components = {
         };
         /** @description The result of a sync: which uploads were accepted, one page of missing updates, and the older-epoch key material to decrypt them. The current epoch's bundle and the key targets are the ones the request named, so they are not echoed. */
         DocumentSyncResponse: {
+            /** @description Optional `document_content_head` transparency leaf coordinates keyed by accepted outgoing update id when an active transparency log is configured. */
+            acceptedOutgoingContentHeads?: {
+                [key: string]: components["schemas"]["DocumentContentHeadResponse"];
+            };
             /** @description Server-recorded ISO-8601 creation timestamps keyed by accepted outgoing update id. */
             acceptedOutgoingUpdateCreatedAt?: {
                 [key: string]: string;
@@ -4146,6 +4167,8 @@ export type components = {
             } & {
                 [key: string]: unknown;
             })[];
+            /** @description Optional `document_content_head` transparency leaf coordinates committed for this update when an active transparency log is configured. */
+            contentHead?: components["schemas"]["DocumentContentHeadResponse"];
             createdAt: string;
             /** @description Version vector of the operations the update depends on outside itself, as its writer signed it; every one was committed when the update was accepted. */
             dependencyVersionVector: string;

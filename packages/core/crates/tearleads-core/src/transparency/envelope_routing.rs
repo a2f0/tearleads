@@ -6,10 +6,64 @@ use std::collections::BTreeSet;
 use super::c2sp::C2spCheckpointNote;
 use super::checkpoint::check_checkpoint_pair_equivocation;
 use super::envelope_parse::{LogProofBundle, MAX_ENVELOPE_LOGS, TransparencyProofEnvelope};
-use super::envelope_types::{CheckpointSlot, ConflictingCheckpointRef, TransparencyProofError};
+use super::envelope_types::{
+    CheckpointSlot, ConflictingCheckpointRef, TransparencyProofError, VerifiedLeafInclusion,
+    map_tree_refusal,
+};
+use super::frame::rfc6962_leaf_hash;
 use super::leaf::TransparencyLeaf;
 use super::manifest::{TransparencyTrustManifest, TrustedTransparencyLog};
-use crate::keying::{KeyingRefusal, KeyingVerificationCode};
+use super::verify::rfc6962_verify_inclusion;
+use super::{Checkpoint, Digest, InclusionProof};
+use crate::canonical::StringMap;
+use crate::encode_lower_hex;
+use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
+
+pub(super) fn verify_required_inclusions(
+    trusted_log: &TrustedTransparencyLog,
+    current_note: &C2spCheckpointNote,
+    witnessed_note: &C2spCheckpointNote,
+    inclusions: &StringMap<(u64, Vec<Digest>)>,
+    required_leaves: &[&TransparencyLeaf],
+    require_witnessed_inclusion: bool,
+) -> KeyingResult<Vec<VerifiedLeafInclusion>> {
+    let target_note = if require_witnessed_inclusion {
+        witnessed_note
+    } else {
+        current_note
+    };
+    let target_cp = Checkpoint {
+        log_id: &trusted_log.log_id,
+        tree_size: target_note.tree_size,
+        root_hash: target_note.log_root,
+    };
+    let mut verified = Vec::with_capacity(required_leaves.len());
+    for leaf in required_leaves {
+        let frame_bytes = leaf.canonical_frame_bytes()?;
+        let leaf_digest = rfc6962_leaf_hash(&frame_bytes);
+        let leaf_hash = encode_lower_hex(&leaf_digest);
+        let Some((leaf_index, audit_path)) = inclusions.get(leaf_hash.as_str()) else {
+            return refuse(
+                KeyingVerificationCode::MissingDependency,
+                "transparency proof bundle is missing an inclusion proof for a required leaf",
+            );
+        };
+        let proof = InclusionProof {
+            tree_size: target_note.tree_size,
+            leaf_index: *leaf_index,
+            audit_path,
+        };
+        rfc6962_verify_inclusion(&leaf_digest, &target_cp, &proof).map_err(map_tree_refusal)?;
+        verified.push(VerifiedLeafInclusion {
+            log_id: trusted_log.log_id.clone(),
+            leaf_hash,
+            tree_size: target_note.tree_size,
+            leaf_index: *leaf_index,
+            included_in_witnessed: *leaf_index < witnessed_note.tree_size,
+        });
+    }
+    Ok(verified)
+}
 
 pub(super) fn dup_notes_for<'a, 'b>(
     dup_seen_notes: &'b mut Vec<(&'a str, Vec<(ConflictingCheckpointRef, C2spCheckpointNote)>)>,

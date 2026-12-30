@@ -17,6 +17,7 @@ import {
   renderPane,
 } from "../../../../test/helpers/paneTestUtils";
 import { WRONG_KEYS_GUIDANCE } from "../../../components/security-incidents/securityIncidentGuidance";
+import * as EngineSlice from "../../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import type { GroupKeyRefusalNotice } from "../../../stores/security-incidents/groupKeyRefusalNotices";
 import * as Incidents from "../../../stores/security-incidents/SecurityIncidentsProvider";
@@ -219,4 +220,51 @@ test("the way out of wrong keys is shown once for several groups", () => {
   notices = notices.map((shown) => ({ ...shown, member: null }));
   view.rerender(<SystemMonitorSecurity />);
   expect(view.queryByText(WRONG_KEYS_GUIDANCE.title)).toBeNull();
+});
+
+test("surfaces degraded and expired transparency witness freshness banners", () => {
+  let freshness: "degraded" | "disabled" | "expired" | "verified" = "degraded";
+  let degradedLogs: ReadonlyArray<string> = [
+    "transparency.tearleads.com/v1/prod",
+  ];
+  let freshnessError: string | null = null;
+  spyOn(RefusalNotices, "useGroupKeyRefusalNotices").mockImplementation(
+    () => [],
+  );
+  spyOn(Incidents, "useSecurityIncidents").mockImplementation(() => ({
+    incidents: [],
+    requestId: 0,
+    status: "ready",
+  }));
+  spyOn(EngineSlice, "useEngineSyncStatus").mockImplementation(
+    () =>
+      ({
+        transparencyDegradedLogIds: degradedLogs,
+        transparencyFreshnessError: freshnessError,
+        transparencyFreshnessStatus: freshness,
+      }) as ReturnType<typeof EngineSlice.useEngineSyncStatus>,
+  );
+
+  const view = render(<SystemMonitorSecurity />);
+  expect(
+    view.getByText("Transparency witness freshness degraded"),
+  ).toBeTruthy();
+  expect(view.container.textContent).toContain(
+    "transparency.tearleads.com/v1/prod",
+  );
+
+  freshness = "expired";
+  degradedLogs = [];
+  freshnessError = "effective lag 90000s";
+  view.rerender(<SystemMonitorSecurity />);
+  expect(view.getByText("Transparency witness freshness expired")).toBeTruthy();
+  expect(view.container.textContent).toContain("effective lag 90000s");
+
+  freshness = "verified";
+  freshnessError = null;
+  view.rerender(<SystemMonitorSecurity />);
+  expect(
+    view.queryByText("Transparency witness freshness degraded"),
+  ).toBeNull();
+  expect(view.queryByText("Transparency witness freshness expired")).toBeNull();
 });

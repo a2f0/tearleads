@@ -79,6 +79,7 @@ keying_hash_domains! {
     RootIdentityPopSigning => "tearleads.keying.root-identity-pop-signing",
     TransparencyAttachmentSlot => "tearleads.keying.transparency-attachment-slot",
     TransparencyCheckpointSigning => "tearleads.keying.transparency-checkpoint-signing",
+    TransparencyContentVersionVector => "tearleads.keying.transparency-content-version-vector",
     TransparencyEmptyTree => "tearleads.keying.transparency-empty-tree",
     TransparencyLeaf => "tearleads.keying.transparency-leaf",
     TransparencyNode => "tearleads.keying.transparency-node",

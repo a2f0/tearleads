@@ -146,27 +146,22 @@ function getClipboardSafeLogMessage(message: string): string | null {
 function formatStatusRows(
   status: SystemStatusSnapshot,
 ): ReadonlyArray<readonly [string, string]> {
-  const rows: Array<readonly [string, string]> = [
+  return [
     [STATUS_LABELS.sqliteWorker, status.sqliteWorker],
     [STATUS_LABELS.id, status.id],
     [STATUS_LABELS.publicKey, status.publicKey],
     [STATUS_LABELS.userId, status.userId],
-  ];
-
-  // Mirrors the Status tab, which drops the row entirely when peer user IDs are
-  // disabled rather than showing an empty one.
-  if (status.peerUserId !== null) {
-    rows.push([STATUS_LABELS.peerUserId, status.peerUserId]);
-  }
-
-  rows.push(
+    ...(status.peerUserId !== null
+      ? ([[STATUS_LABELS.peerUserId, status.peerUserId]] as const)
+      : []),
     [STATUS_LABELS.session, status.session],
     [STATUS_LABELS.network, status.network],
     [STATUS_LABELS.ws, status.ws],
+    ...(status.transparency != null
+      ? ([[STATUS_LABELS.transparency, status.transparency]] as const)
+      : []),
     [STATUS_LABELS.events, formatStatusEventCount(status.events.length)],
-  );
-
-  return rows;
+  ];
 }
 
 /**

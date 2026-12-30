@@ -349,18 +349,38 @@ impl CompactLeafObligation {
 }
 
 const MAX_COORD_CACHE_ENTRIES: usize = 512;
+const MAX_UPDATE_COORD_CACHE_ENTRIES: usize = 4_096;
 
 fn coord_cache_key(document_id: &str, content_key_epoch: u32) -> String {
     format!("{}:{document_id}:{content_key_epoch}", document_id.len())
 }
 
-/// Bounded in-memory cache mapping verified `(document_id, content_key_epoch)`
-/// pairs to committed transparency log inclusion coordinates for
-/// `document_verified_attribution`.
+/// Bounded in-memory cache mapping verified `update_id` (`document_content_head`)
+/// and `(document_id, content_key_epoch)` pairs to committed transparency log
+/// inclusion coordinates for `document_verified_attribution`.
 #[derive(Debug, Default, Clone)]
 pub struct VerifiedTransparencyCoordsCache {
     by_doc_epoch: StringMap<TransparencyProofCoords>,
     insertion_order: VecDeque<String>,
+    by_update_id: StringMap<TransparencyProofCoords>,
+    update_order: VecDeque<String>,
+}
+
+fn resolve_verified_leaf_coords(
+    leaf_hash: &str,
+    verified: &VerifiedTransparencyEnforcement,
+    overflow_coords: &BTreeMap<String, TransparencyProofCoords>,
+) -> Option<TransparencyProofCoords> {
+    verified
+        .verified_leaves
+        .iter()
+        .find(|v| v.leaf_hash == leaf_hash)
+        .map(|v| TransparencyProofCoords {
+            log_id: Some(v.log_id.clone()),
+            tree_size: i64::try_from(v.tree_size).ok(),
+            leaf_index: i64::try_from(v.leaf_index).ok(),
+        })
+        .or_else(|| overflow_coords.get(leaf_hash).cloned())
 }
 
 impl VerifiedTransparencyCoordsCache {
@@ -377,29 +397,36 @@ impl VerifiedTransparencyCoordsCache {
         let _ = self.by_doc_epoch.insert(key, coords);
     }
 
-    /// Records verified DEK inclusion coordinates from an enforced response.
+    fn insert_update_coord(&mut self, update_id: String, coords: TransparencyProofCoords) {
+        if !self.by_update_id.contains_key(&update_id) {
+            while self.by_update_id.len() >= MAX_UPDATE_COORD_CACHE_ENTRIES {
+                let Some(oldest) = self.update_order.pop_front() else {
+                    break;
+                };
+                let _ = self.by_update_id.remove(&oldest);
+            }
+            self.update_order.push_back(update_id.clone());
+        }
+        let _ = self.by_update_id.insert(update_id, coords);
+    }
+
+    /// Records verified DEK and `document_content_head` inclusion coordinates.
     pub fn record_from_verified(
         &mut self,
         obligation: &super::extract::ExtractedObligation,
         verified: &VerifiedTransparencyEnforcement,
         overflow_coords: &BTreeMap<String, TransparencyProofCoords>,
     ) {
-        if obligation.attribution_dek_leaves.is_empty() {
-            return;
-        }
         for (doc_id, epoch, leaf_hash) in &obligation.attribution_dek_leaves {
-            let coords = verified
-                .verified_leaves
-                .iter()
-                .find(|v| v.leaf_hash == *leaf_hash)
-                .map(|v| TransparencyProofCoords {
-                    log_id: Some(v.log_id.clone()),
-                    tree_size: i64::try_from(v.tree_size).ok(),
-                    leaf_index: i64::try_from(v.leaf_index).ok(),
-                })
-                .or_else(|| overflow_coords.get(leaf_hash).cloned());
-            if let Some(coords) = coords {
+            if let Some(coords) = resolve_verified_leaf_coords(leaf_hash, verified, overflow_coords)
+            {
                 self.insert_coord(coord_cache_key(doc_id, *epoch), coords);
+            }
+        }
+        for (update_id, leaf_hash) in &obligation.attribution_content_head_leaves {
+            if let Some(coords) = resolve_verified_leaf_coords(leaf_hash, verified, overflow_coords)
+            {
+                self.insert_update_coord(update_id.clone(), coords);
             }
         }
     }
@@ -417,11 +444,31 @@ impl VerifiedTransparencyCoordsCache {
             .unwrap_or_default()
     }
 
+    /// Looks up verified `document_content_head` coordinates for `update_id`,
+    /// falling back to `(document_id, content_key_epoch)` DEK coordinates.
+    #[must_use]
+    pub fn get_for_update_or_doc_epoch(
+        &self,
+        update_id: &str,
+        document_id: &str,
+        content_key_epoch: u32,
+    ) -> TransparencyProofCoords {
+        if let Some(coords) = self.by_update_id.get(update_id) {
+            return coords.clone();
+        }
+        self.get_for_doc_epoch(document_id, content_key_epoch)
+    }
+
     /// Merges newly verified coordinates from `other` into `self`.
     pub fn merge_from(&mut self, other: &Self) {
         for key in &other.insertion_order {
             if let Some(coords) = other.by_doc_epoch.get(key) {
                 self.insert_coord(key.clone(), coords.clone());
+            }
+        }
+        for update_id in &other.update_order {
+            if let Some(coords) = other.by_update_id.get(update_id) {
+                self.insert_update_coord(update_id.clone(), coords.clone());
             }
         }
     }

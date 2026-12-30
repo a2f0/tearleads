@@ -327,7 +327,7 @@ pub(in crate::sync) fn repair_and_refresh_document_projection<
     fetch_single_document_projection(storage, client, held, document_id, ctx)
 }
 
-pub(in crate::sync) fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncError> {
+pub(crate) fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncError> {
     doc_projection
         .get("documentManifest")
         .and_then(|m| m.get("state"))

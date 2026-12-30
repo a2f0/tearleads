@@ -3,9 +3,10 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::transparency_pins::list_transparency_log_pins;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 
-use crate::host_bridge::EngineHostCallbacks;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::SyncHostDeps;
 use crate::sync::sync_background::DroppedHttpPump;
 use crate::sync::sync_cancelled_workflows::{CancelReason, cancel_workflow};
@@ -13,6 +14,17 @@ use crate::sync::sync_effects::PendingHttpOp;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_state::TakenHttpOp;
 use crate::transparency::sync_transparency::InboundTransparencyOutcome;
+
+#[inline]
+const fn tracks_transparency_pins(op: &PendingHttpOp) -> bool {
+    !matches!(
+        op,
+        PendingHttpOp::MintWsTicket { .. }
+            | PendingHttpOp::Logout { .. }
+            | PendingHttpOp::TransparencyFollowup(_)
+            | PendingHttpOp::RefreshOrganizationMemberships { .. }
+    )
+}
 
 impl WasmSyncRuntime {
     pub(crate) fn deliver_http<H: EngineHostCallbacks>(
@@ -122,7 +134,16 @@ impl WasmSyncRuntime {
             InboundTransparencyOutcome::FollowupScheduled => return None,
             InboundTransparencyOutcome::Failed(wf) => return wf,
         };
-        match op {
+        self.transparency_freshness.reset_op_lane_expired();
+        let manifest = if tracks_transparency_pins(&op) {
+            self.engine.transparency_manifest_arc()
+        } else {
+            None
+        };
+        let before_pins = manifest
+            .as_ref()
+            .and_then(|_| list_transparency_log_pins(&mut HostStoragePort::new(host)).ok());
+        let result = match op {
             PendingHttpOp::MintWsTicket { .. } => {
                 self.finish_mint_ws_ticket(host, response, effects);
                 None
@@ -166,6 +187,29 @@ impl WasmSyncRuntime {
                 None
             }
             PendingHttpOp::Logout { .. } | PendingHttpOp::TransparencyFollowup(_) => None,
+        };
+        if let (Some(manifest), Some(before_pins)) = (manifest, before_pins) {
+            self.finish_transparency_pin_delta(host, &manifest, &before_pins, result.as_ref());
         }
+        result
+    }
+
+    #[inline]
+    fn finish_transparency_pin_delta<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        manifest: &tearleads_core::transparency::TransparencyTrustManifest,
+        before_pins: &[tearleads_client::repos::transparency_pins::TransparencyLogPin],
+        result: Option<&Value>,
+    ) {
+        let after_pins =
+            list_transparency_log_pins(&mut HostStoragePort::new(host)).unwrap_or_default();
+        self.transparency_freshness.record_pin_delta(
+            manifest,
+            before_pins,
+            &after_pins,
+            host.now_ms() / 1_000,
+            result,
+        );
     }
 }

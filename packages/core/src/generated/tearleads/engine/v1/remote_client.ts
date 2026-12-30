@@ -55,6 +55,7 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       for (const item of request?.attachments ?? []) {
         assertWellFormedString("attachments.content sha256", item?.contentSha256);
       }
+      assertWellFormedString("trust manifest json", request?.trustManifestJson);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteContainerMutation", RemoteContainerMutationRequestSchema, RemoteContainerMutationResponseSchema, request);
     },
     remoteAuthWorkflow(request) {
@@ -240,6 +241,7 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       for (const item of request?.attachments ?? []) {
         assertWellFormedString("attachments.content sha256", item?.contentSha256);
       }
+      assertWellFormedString("trust manifest json", request?.trustManifestJson);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteContainerMutation", RemoteContainerMutationRequestSchema, RemoteContainerMutationResponseSchema, request);
     },
     async remoteAuthWorkflow(request) {

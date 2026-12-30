@@ -84,7 +84,7 @@ enum ProjectionStepPhase {
 }
 
 /// Resumable verified projection fetcher (document or container).
-pub(in crate::sync) struct FetchVerifiedProjectionStep {
+pub(crate) struct FetchVerifiedProjectionStep {
     target: ProjectionTarget,
     attempt: u8,
     phase: ProjectionStepPhase,
@@ -127,7 +127,7 @@ impl FetchVerifiedProjectionStep {
     }
 
     #[must_use]
-    pub(in crate::sync) fn document(document_id: impl Into<String>) -> Self {
+    pub(crate) fn document(document_id: impl Into<String>) -> Self {
         Self::new(ProjectionTarget::Document(document_id.into()))
     }
 
@@ -227,7 +227,7 @@ impl FetchVerifiedProjectionStep {
             })
     }
 
-    pub(in crate::sync) fn step<P: StepPorts>(
+    pub(crate) fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,

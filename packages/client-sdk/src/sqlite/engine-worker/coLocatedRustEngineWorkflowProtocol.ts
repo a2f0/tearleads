@@ -49,6 +49,8 @@ import type {
   EngineRemoteWorkflowClaimResult,
   EngineSetContainerPrimaryDocumentInput,
   EngineSetContainerPrimaryDocumentResult,
+  EngineVerifyProvenanceBundleInput,
+  EngineVerifyProvenanceBundleResult,
   EngineWasmBackupRestoreResult,
 } from "@tearleads/core/engine-wasm";
 
@@ -146,6 +148,7 @@ export type CoLocatedRustEngineWorkflowRequest =
   | ParamsRequest<"inspectRowHistory", EngineInspectRowHistoryInput>
   | ParamsRequest<"inspectDeletedRegions", EngineInspectDeletedRegionsInput>
   | ParamsRequest<"inspectDeletedRows", EngineInspectDeletedRowsInput>
+  | ParamsRequest<"verifyProvenanceBundle", EngineVerifyProvenanceBundleInput>
   | {
       readonly id: number;
       readonly method: "measureOrgDeviceDataUsage";
@@ -302,6 +305,10 @@ export type CoLocatedRustEngineWorkflowResultPayload =
   | {
       readonly kind: "deletedRows";
       readonly result: EngineInspectDeletedRowsResult;
+    }
+  | {
+      readonly kind: "provenanceBundleVerified";
+      readonly result: EngineVerifyProvenanceBundleResult;
     }
   | {
       readonly kind: "orgDeviceDataUsage";

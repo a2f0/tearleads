@@ -8,10 +8,12 @@
 use super::Digest;
 use super::frame::rfc6962_leaf_hash;
 use super::leaf_validate::{draft_leaf, validate_key_segment, validate_leaf, validate_non_empty};
-use crate::canonical::KeyingHashDomain;
+use crate::canonical::{KeyingHashDomain, compare_canonical_strings, sort_stable_by};
 use crate::encode_lower_hex;
 use crate::keying::enums::ManagedPrincipalKind;
-use crate::keying::{Draft, KeyingResult, domain_frame, domain_hash};
+use crate::keying::{
+    Draft, KeyingResult, KeyingVerificationCode, domain_frame, domain_hash, refuse,
+};
 
 /// Current wire version of canonical transparency leaves.
 pub const TRANSPARENCY_LEAF_VERSION: u32 = 1;
@@ -130,6 +132,57 @@ pub fn compute_attachment_slot_id_hash(
         ("slotId", slot_id.into()),
     ]);
     let digest = domain_hash(KeyingHashDomain::TransparencyAttachmentSlot, draft)?;
+    Ok(encode_lower_hex(&digest))
+}
+
+/// Computes the domain-separated 64-character lowercase hex
+/// `committedVersionVectorHash` for a [`DocumentContentHeadLeaf`].
+///
+/// Zero-counter entries are omitted; positive `(peerId, endCounter)` entries
+/// are sorted by canonical UTF-16 order ([`compare_canonical_strings`]) and
+/// duplicate positive peer IDs are rejected.
+///
+/// # Errors
+///
+/// Refuses with `invalid_shape` or `duplicate_entry` if any identifier is
+/// malformed or duplicate positive peer IDs are supplied.
+pub fn compute_committed_version_vector_hash(
+    organization_id: &str,
+    document_id: &str,
+    frontier: &[(&str, u32)],
+) -> KeyingResult<String> {
+    validate_key_segment(organization_id, "content head.organizationId")?;
+    validate_key_segment(document_id, "content head.documentId")?;
+    let mut ordered: Vec<(&str, u32)> = Vec::with_capacity(frontier.len());
+    for &(peer_id, counter) in frontier {
+        if counter == 0 {
+            continue;
+        }
+        validate_non_empty(peer_id, "content head.peerId")?;
+        ordered.push((peer_id, counter));
+    }
+    sort_stable_by(&mut ordered, |a, b| compare_canonical_strings(a.0, b.0));
+    for pair in ordered.windows(2) {
+        if let [left, right] = pair
+            && left.0 == right.0
+        {
+            return refuse(
+                KeyingVerificationCode::DuplicateEntry,
+                "committed version vector contains duplicate peerId",
+            );
+        }
+    }
+    let peer_entries: Vec<Draft<'_>> = ordered
+        .into_iter()
+        .map(|(peer_id, counter)| Draft::Array(vec![peer_id.into(), f64::from(counter).into()]))
+        .collect();
+    let draft = Draft::object([
+        ("version", f64::from(TRANSPARENCY_LEAF_VERSION).into()),
+        ("organizationId", organization_id.into()),
+        ("documentId", document_id.into()),
+        ("peers", Draft::Array(peer_entries)),
+    ]);
+    let digest = domain_hash(KeyingHashDomain::TransparencyContentVersionVector, draft)?;
     Ok(encode_lower_hex(&digest))
 }
 
@@ -412,7 +465,6 @@ impl TransparencyLeaf {
     /// Validates all stateless field and per-kind structural invariants.
     ///
     /// # Errors
-    ///
     /// Refuses with `invalid_shape`, `hash_mismatch`, or `object_mismatch`
     /// when any field violates the `v1` leaf contract.
     pub fn validate(&self) -> KeyingResult<()> {
@@ -429,7 +481,6 @@ impl TransparencyLeaf {
     /// `tearleads.keying.transparency-leaf`.
     ///
     /// # Errors
-    ///
     /// Returns any validation or canonical serialization refusal.
     pub fn canonical_frame_bytes(&self) -> KeyingResult<Vec<u8>> {
         self.validate()?;
@@ -440,7 +491,6 @@ impl TransparencyLeaf {
     /// `SHA-256(0x00 || canonical_frame_bytes)`.
     ///
     /// # Errors
-    ///
     /// Returns any validation or canonical serialization refusal.
     pub fn leaf_hash(&self) -> KeyingResult<Digest> {
         Ok(rfc6962_leaf_hash(&self.canonical_frame_bytes()?))

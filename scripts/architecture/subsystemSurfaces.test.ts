@@ -34,7 +34,6 @@ const files = [
 test("imports through a surface, into an open subsystem, or within one pass", () => {
   expect(
     findSurfaceViolations({
-      baseline: {},
       files,
       imports: [
         { from: "pkg/b/open.ts", to: "pkg/a/index.ts" },
@@ -48,41 +47,20 @@ test("imports through a surface, into an open subsystem, or within one pass", ()
   ).toEqual([]);
 });
 
-test("a deep import into another subsystem fails unless it is baselined", () => {
-  const imports = [{ from: "pkg/b/open.ts", to: "pkg/a/internal.ts" }];
+test("a deep import into another subsystem fails", () => {
+  const imports = [
+    { from: "pkg/b/open.ts", to: "pkg/a/internal.ts" },
+    { from: "pkg/b/open.ts", to: "pkg/a/internal.ts" },
+  ];
 
-  expect(
-    findSurfaceViolations({ baseline: {}, files, imports, registry }),
-  ).toEqual([
+  expect(findSurfaceViolations({ files, imports, registry })).toEqual([
     "pkg/b/open.ts imports pkg/a/internal.ts, which is outside Alpha's surface",
-  ]);
-  expect(
-    findSurfaceViolations({
-      baseline: { "pkg/a/internal.ts": ["pkg/b/open.ts"] },
-      files,
-      imports,
-      registry,
-    }),
-  ).toEqual([]);
-});
-
-test("a baseline entry that no longer occurs fails", () => {
-  expect(
-    findSurfaceViolations({
-      baseline: { "pkg/c/impl.ts": ["pkg/a/internal.ts"] },
-      files,
-      imports: [{ from: "pkg/a/internal.ts", to: "pkg/c/index.ts" }],
-      registry,
-    }),
-  ).toEqual([
-    "pkg/a/internal.ts -> pkg/c/impl.ts no longer occurs; delete it from scripts/architecture/subsystemSurfaceBaseline.json",
   ]);
 });
 
 test("surface entries must name files inside their own subsystem", () => {
   expect(
     findSurfaceViolations({
-      baseline: {},
       files,
       imports: [],
       registry: [

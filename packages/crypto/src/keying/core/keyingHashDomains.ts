@@ -32,6 +32,7 @@ export type KeyingHashDomain =
   | "tearleads.keying.root-identity-pop-signing"
   | "tearleads.keying.transparency-attachment-slot"
   | "tearleads.keying.transparency-checkpoint-signing"
+  | "tearleads.keying.transparency-content-version-vector"
   | "tearleads.keying.transparency-empty-tree"
   | "tearleads.keying.transparency-leaf"
   | "tearleads.keying.transparency-node"

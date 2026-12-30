@@ -242,6 +242,7 @@ function AdmittedDocumentHistory(params: {
   const verification = useDocumentHistoryVerification(
     documentSummary.id,
     localDocumentHistory(state),
+    documentSummary.documentId,
   );
   const shown = state.status === "ready" ? state.shown : null;
   const liveOpen = useOpenedOnceReady(state.status === "ready");

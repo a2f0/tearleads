@@ -241,7 +241,8 @@ async function dispatchAsyncDownloadAndAttributionCommand(
         | "inspectFieldHistory"
         | "inspectRowHistory"
         | "inspectDeletedRegions"
-        | "inspectDeletedRows";
+        | "inspectDeletedRows"
+        | "verifyProvenanceBundle";
     }
   >,
 ): Promise<EngineClientCommandResult> {
@@ -306,6 +307,11 @@ async function dispatchAsyncDownloadAndAttributionCommand(
         kind: "deletedRows",
         result: await engine.inspectDeletedRows(command.params),
       };
+    case "verifyProvenanceBundle":
+      return {
+        kind: "provenanceBundleVerified",
+        result: await engine.verifyProvenanceBundle(command.params),
+      };
   }
 }
 
@@ -341,6 +347,7 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "inspectRowHistory":
     case "inspectDeletedRegions":
     case "inspectDeletedRows":
+    case "verifyProvenanceBundle":
       return dispatchAsyncDownloadAndAttributionCommand(engine, command);
     case "setContainerPrimaryDocument": {
       const result = await editFolderThenKickAfterWrite(

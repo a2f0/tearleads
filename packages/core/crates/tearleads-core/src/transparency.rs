@@ -23,6 +23,7 @@ mod checkpoint;
 mod checkpoint_parse;
 mod envelope;
 mod envelope_consistency;
+mod envelope_encode;
 mod envelope_parse;
 mod envelope_routing;
 mod envelope_types;
@@ -86,9 +87,11 @@ pub use checkpoint::{
     sign_transparency_checkpoint, verify_checkpoint_c2sp_note_signature,
     verify_checkpoint_log_signature,
 };
+pub(crate) use checkpoint_parse::parse_signed_transparency_checkpoint_value;
 pub use checkpoint_parse::{
     parse_canonical_signed_transparency_checkpoint, parse_signed_transparency_checkpoint,
 };
+pub(crate) use envelope::verify_transparency_proof_envelope_detailed_with_cap;
 pub use envelope::{
     CheckpointSlot, ConflictingCheckpointRef, ExpectedLogPinAnchor, TransparencyPinAnchor,
     TransparencyProofError, TransparencyProofFailureKind, TransparencyVerificationPolicy,
@@ -96,6 +99,8 @@ pub use envelope::{
     verify_bridge_consistency, verify_checkpoint_pair_consistency, verify_log_proof_bundle,
     verify_transparency_proof_envelope, verify_transparency_proof_envelope_detailed,
 };
+pub use envelope_encode::encode_transparency_proof_envelope_json;
+pub(crate) use envelope_parse::parse_transparency_proof_envelope_value_with_cap;
 pub use envelope_parse::{
     KnownLogCheckpoint, LogProofBundle, MAX_ENVELOPE_INCLUSIONS, MAX_ENVELOPE_LOGS,
     TransparencyInclusionProofEntry, TransparencyProofEnvelope, VerifiedEnvelopeLeafIndex,
@@ -116,6 +121,7 @@ pub use leaf::{
     PurgeProofLeaf, RootIdentityPopLeaf, TRANSPARENCY_LEAF_VERSION,
     TransparencyAttachmentEventType, TransparencyLeaf, TransparencyLeafKind,
     TransparencyManifestObjectKind, UserDeviceStateHeadLeaf, compute_attachment_slot_id_hash,
+    compute_committed_version_vector_hash,
 };
 pub use leaf_parse::{parse_transparency_leaf, parse_transparency_leaf_frame};
 pub use lineage::{
@@ -126,6 +132,7 @@ pub use manifest::{
     GenesisSnapshotAnchor, SourceCheckpointAnchor, TRANSPARENCY_TRUST_MANIFEST_VERSION,
     TransparencyDeploymentTier, TransparencyTrustManifest, TrustedTransparencyLog,
 };
+pub(crate) use manifest_parse::parse_transparency_trust_manifest_value;
 pub use manifest_parse::{
     parse_transparency_trust_manifest, serialize_transparency_trust_manifest,
 };

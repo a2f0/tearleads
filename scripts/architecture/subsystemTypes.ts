@@ -29,9 +29,8 @@ export interface Subsystem {
   /**
    * The files other subsystems may import, written like `paths`: its facade
    * indexes and the contract modules it deliberately exposes. Enforced by the
-   * `subsystem-imports-use-declared-surface` lint check, with older deep
-   * imports listed in `subsystemSurfaceBaseline.json`. Omitted, any file may be
-   * imported, as for platform subsystems such as SQLite Runtime.
+   * `subsystem-imports-use-declared-surface` lint check. Omitted, any file may
+   * be imported, as for platform subsystems such as SQLite Runtime.
    */
   readonly surface?: readonly string[];
 }
@@ -40,7 +39,6 @@ export interface Subsystem {
  * Subsystem names in dependency order: each inner list is one subsystem layer,
  * lowest first, and its names are ordered lowest first too. A production file
  * may import at runtime only from subsystems ranked below its own. Enforced by
- * `subsystem-imports-follow-layer-order`, with older back-edges in
- * `subsystemLayerBaseline.json`.
+ * `subsystem-imports-follow-layer-order`.
  */
 export type SubsystemLayers = readonly (readonly string[])[];

@@ -224,3 +224,61 @@ test("recoveries are listed once each, most urgent first", () => {
   ).toEqual(["restore", "report", "update"]);
   expect(listSecurityIncidentRecoveries([])).toEqual([]);
 });
+
+test("engine-recorded transparency incidents provide tailored rollback, equivocation, and proof refusal guidance", () => {
+  const logEvidence = { logId: "transparency.tearleads.com/v1/prod" };
+  const cases = [
+    [
+      "rollback",
+      "sync.user_identity",
+      "unknown",
+      true,
+      "Transparency log went backwards",
+      "restore",
+    ],
+    [
+      "equivocation",
+      "auth.user_identity",
+      "unknown",
+      true,
+      "Conflicting transparency log history",
+      "restore",
+    ],
+    [
+      "rollback",
+      "organization.group.rotate",
+      "unknown",
+      true,
+      "Transparency log went backwards",
+      "restore",
+    ],
+    [
+      "hash_mismatch",
+      "sync.policy",
+      "unknown",
+      true,
+      "Conflicting transparency log history",
+      "restore",
+    ],
+    [
+      "signature_mismatch",
+      "sync.policy",
+      "unknown",
+      false,
+      "Transparency proof refused",
+      "report",
+    ],
+    ["rollback", "sync.documents", "document", false, "Rollback", "restore"],
+  ] as const;
+
+  for (const [code, op, objectKind, withLog, title, recovery] of cases) {
+    const guidance = getSecurityIncidentGuidance({
+      code,
+      ...(withLog ? { evidenceHashes: logEvidence } : {}),
+      objectKind,
+      operation: op,
+    });
+    expect(guidance.title).toBe(title);
+    expect(guidance.recovery).toBe(recovery);
+  }
+});

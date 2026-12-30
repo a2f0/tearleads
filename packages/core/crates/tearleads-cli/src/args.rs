@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use tearleads_host::targets::{TargetName, validate_api_origin};
 
 pub(crate) use crate::args_types::{
-    Command, FsCommand, GlobalOptions, HistoryCommand, ParsedCli, StorageAction,
+    Command, FsCommand, GlobalOptions, HistoryCommand, ParsedCli, ProvenanceCommand, StorageAction,
 };
 use crate::args_validate::{validate_flag_scoping, validate_global_combinations};
 use crate::error::CliError;
@@ -30,6 +30,8 @@ pub(crate) struct FlagValues {
     pub(crate) name: Option<String>,
     pub(crate) key_file: Option<PathBuf>,
     pub(crate) dataset_dir: Option<PathBuf>,
+    pub(crate) output: Option<PathBuf>,
+    pub(crate) trust_manifest: Option<PathBuf>,
     pub(crate) bits: u16,
     pub(crate) positionals: Vec<String>,
 }
@@ -46,6 +48,8 @@ impl FlagValues {
             || self.name.is_some()
             || self.key_file.is_some()
             || self.dataset_dir.is_some()
+            || self.output.is_some()
+            || self.trust_manifest.is_some()
             || self.global.identity.is_some()
             || self.global.api_url.is_some()
             || self.global.key_stdin
@@ -111,6 +115,8 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
         name: None,
         key_file: None,
         dataset_dir: None,
+        output: None,
+        trust_manifest: None,
         bits: 0,
         positionals: Vec::new(),
     };
@@ -144,7 +150,7 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
             "--skip-remote" => out.bits |= FLAG_SKIP_REMOTE,
             "--json" => out.bits |= FLAG_JSON,
             "--env" | "--identity" | "--api-url" | "--org" | "--label" | "--name"
-            | "--key-file" | "--dataset-dir" => {
+            | "--key-file" | "--dataset-dir" | "-o" | "--output" | "--trust-manifest" => {
                 let raw = take_value(args, &mut idx, arg)?;
                 apply_value_flag(&mut out, arg, &raw)?;
             }
@@ -190,23 +196,20 @@ fn apply_value_flag(out: &mut FlagValues, flag: &str, raw: &str) -> Result<(), C
             }
             out.name = Some(trimmed.to_owned());
         }
-        "--key-file" => {
-            if raw.is_empty() {
-                return Err(CliError::Usage("--key-file cannot be empty".to_owned()));
-            }
-            out.key_file = Some(PathBuf::from(raw));
-        }
-        "--dataset-dir" => {
-            if raw.is_empty() {
-                return Err(CliError::Usage("--dataset-dir cannot be empty".to_owned()));
-            }
-            out.dataset_dir = Some(PathBuf::from(raw));
-        }
-        other => {
-            return Err(CliError::Usage(format!("unknown flag '{other}'")));
-        }
+        "--key-file" => out.key_file = Some(non_empty_path_flag(flag, raw)?),
+        "--dataset-dir" => out.dataset_dir = Some(non_empty_path_flag(flag, raw)?),
+        "-o" | "--output" => out.output = Some(non_empty_path_flag(flag, raw)?),
+        "--trust-manifest" => out.trust_manifest = Some(non_empty_path_flag(flag, raw)?),
+        other => return Err(CliError::Usage(format!("unknown flag '{other}'"))),
     }
     Ok(())
+}
+
+fn non_empty_path_flag(flag: &str, raw: &str) -> Result<PathBuf, CliError> {
+    if raw.is_empty() {
+        return Err(CliError::Usage(format!("{flag} cannot be empty")));
+    }
+    Ok(PathBuf::from(raw))
 }
 
 fn take_value(args: &[String], idx: &mut usize, flag: &str) -> Result<String, CliError> {
@@ -310,7 +313,9 @@ fn build_command(p: &FlagValues) -> Result<Command, CliError> {
         "seed" | "verify-seed" | "seed-sync-refusals" => build_seed_command(cmd, rest, p),
         "storage" => build_storage_command(rest),
         "fs" => build_fs_command(rest),
-        "attribution" | "history" => crate::provenance::build_provenance_command(cmd, rest, p),
+        "attribution" | "history" | "provenance" => {
+            crate::provenance::build_provenance_command(cmd, rest, p)
+        }
         other => Err(CliError::Usage(format!(
             "unknown command '{other}' (run `tearleads --help` for usage)"
         ))),

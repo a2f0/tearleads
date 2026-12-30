@@ -38,6 +38,7 @@ use crate::sync::sync_state::{
     DriverEvent, IntentReplayWaitState, RootListingRefreshEvent, RootListingRefreshState,
     WasmSyncDriverState, transition_root_listing_refresh,
 };
+use crate::transparency::freshness_state::TransparencyFreshnessTracker;
 
 #[path = "sync_after_restore.rs"]
 mod after_restore;
@@ -161,6 +162,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) transparency_in_flight: BTreeMap<u64, TransparencyInFlight>,
     /// Verified DEK inclusion coordinates cached across verified sync responses.
     pub(crate) verified_transparency_coords: VerifiedTransparencyCoordsCache,
+    /// Per-`logId` degraded/expired transparency witness freshness state (`#3771`).
+    pub(crate) transparency_freshness: TransparencyFreshnessTracker,
 }
 
 impl WasmSyncRuntime {
@@ -215,6 +218,7 @@ impl WasmSyncRuntime {
             loro_lifetime: SyncLoroLifetimeHostConfig::default(),
             transparency_in_flight: BTreeMap::new(),
             verified_transparency_coords: VerifiedTransparencyCoordsCache::default(),
+            transparency_freshness: TransparencyFreshnessTracker::default(),
         }
     }
 
@@ -274,6 +278,7 @@ impl WasmSyncRuntime {
             self.hinted_user_key_epochs.clear();
             self.transparency_in_flight.clear();
             self.verified_transparency_coords = VerifiedTransparencyCoordsCache::default();
+            self.transparency_freshness.clear();
             self.checks.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();

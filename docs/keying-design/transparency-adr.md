@@ -111,7 +111,7 @@ the first logged leaf for an `objectKey` under the per-kind rule below):
 | `document_content_key_bundle` | `dek:<organizationId>:<documentId>` | `null` at `contentKeyEpoch == 1`; prior `bundleHash` otherwise | `documentId`, `organizationId`, `contentKeyEpoch`, `bundleHash`, `linkSetManifestHash`, `contentKeyCommitment` |
 | `attachment_binding_event` | `attachment-slot:<organizationId>:<documentId>:<slotIdHash>` | `null` on first bind in the slot; prior slot event's `eventHash` on replacement bind, detach, or re-bind | `organizationId`, `documentId`, `slotIdHash` (domain-separated hash of `slotId`), `blobId`, `bindingId`, `previousBindingId` (`string \| null`; explicitly `null` on initial bind, `attachment.detach`, and post-detach re-bind), `eventType` (`"attachment.bind" \| "attachment.detach"`), `eventHash`, `documentManifestHash` |
 | `purge_proof` | `manifest:<objectKind>:<organizationId>:<objectId>` *(terminal entry on the object's manifest key)* | Non-null last committed `manifestHash` (`terminalManifestHash`) of the purged container or document | `objectKind` (`"container" \| "document"`), `objectId`, `organizationId`, `eventHash`, `sourceContainerId` (`string \| null`; non-null only on `container.delete`-derived folder metadata document purges) |
-| `document_content_head` *(reserved for `#4643` Phase 5)* | `content:<organizationId>:<documentId>` | `null` on first logged head; prior `writeHeaderHash` otherwise | `documentId`, `organizationId`, `sequence`, `writeHeaderHash`, `committedVersionVectorHash` |
+| `document_content_head` | `content:<organizationId>:<documentId>` | `null` on first logged head; prior `writeHeaderHash` otherwise | `documentId`, `organizationId`, `sequence`, `writeHeaderHash`, `committedVersionVectorHash` |
 
 Scope notes:
 
@@ -226,9 +226,9 @@ unauthenticated raw keys.
   - Planned rotations and disaster-recovery `/r2` epochs follow the same
     single-authoritative-`logId` cutover rule: after cutover, live reads and
     writes are accepted only from the new `logId`.
-- **Deferred content heads & post-purge retention:** `document_content_head`
-  is deferred to `#4643` Phase 5 so Gate 2 avoids document-edit contention on
-  the global keying log. An append-only log retains historical leaves after
+- **Content heads & post-purge retention:** `document_content_head` logging
+  and proof serving are active on document create and sync (`#4643` Phase 5).
+  An append-only log retains historical leaves after
   purge (no cleartext ever enters a leaf): client-signed `container.delete`
   and `document.purge` emit terminal `purge_proof` leaves, whereas
   server-initiated billing purge (`organizationPurge` in
@@ -472,11 +472,11 @@ explicit recovery UX.
 - **`tearleads-engine`:** atomic scope-to-`logId`, proof, quorum, dual-timer
   freshness, and dual-pin CAS enforcement before key unwrap, decryption,
   wrapping, mutation publication, or retained-cache publication.
-- **Attribution (`#4643`):** `document_verified_attribution` persists nullable
+- **Attribution (`#4643`):** `document_verified_attribution` persists
   `(transparency_log_id, transparency_tree_size, transparency_leaf_index)`
-  coordinates from Gate 3 verification; Phase 2 device/`PeerClaim` attribution
-  inherits witnessed identity protection; Phase 5 `.tlproof` bundles require
-  direct inclusion in `witnessedCheckpoint`.
+  from Gate 3; device/`PeerClaim` attribution inherits witnessed identity
+  protection; `.tlproof` v1 export/verify requires `witnessedCheckpoint`
+  inclusion of every cited leaf (including `document_content_head`).
 
 ## Upgrade Path: Option A To Option A+ And Option B
 

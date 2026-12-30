@@ -22,6 +22,7 @@ import {
   securityIncidentsStartOver,
   WRONG_KEYS_GUIDANCE,
 } from "../../../components/security-incidents/securityIncidentGuidance";
+import { useEngineSyncStatus } from "../../../providers/engine/useEngineSlice";
 import { useSecurityIncidents } from "../../../stores/security-incidents/SecurityIncidentsProvider";
 import { useGroupKeyRefusalNotices } from "../../../stores/security-incidents/useGroupKeyRefusalNotices";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
@@ -154,6 +155,37 @@ function NoIncidentsPanel({
   }
 }
 
+function TransparencyFreshnessBanner() {
+  const syncStatus = useEngineSyncStatus();
+  const status = syncStatus?.transparencyFreshnessStatus;
+  if (status === "degraded") {
+    const logs = syncStatus?.transparencyDegradedLogIds ?? [];
+    const scope = logs.length > 0 ? ` (${logs.join(", ")})` : "";
+    return (
+      <MiniAppNoticeBanner
+        description={`Writes continue and reads proceed, but transparency witness cosignatures are older than 15 minutes${scope}. Online key-seeding reads will pause if witnesses lag past 24 hours.`}
+        title="Transparency witness freshness degraded"
+        tone="warning"
+      />
+    );
+  }
+  if (status === "expired") {
+    const detail = syncStatus?.transparencyFreshnessError;
+    return (
+      <MiniAppNoticeBanner
+        description={
+          detail
+            ? `Online key-seeding reads are paused because transparency witness freshness exceeded 24 hours (${detail}). Offline reads continue uninterrupted.`
+            : "Online key-seeding reads are paused because transparency witness freshness exceeded 24 hours. Offline reads continue uninterrupted."
+        }
+        title="Transparency witness freshness expired"
+        tone="error"
+      />
+    );
+  }
+  return null;
+}
+
 /**
  * The Security tab: the groups that keep an old key, and the verification
  * failures this device recorded in its local incident ledger, with what each
@@ -162,16 +194,21 @@ function NoIncidentsPanel({
  */
 export function SystemMonitorSecurity() {
   const notices = useGroupKeyRefusalNotices();
+  const syncStatus = useEngineSyncStatus();
   const state = useSecurityIncidents();
   const incidents = state.status === "ready" ? state.incidents : [];
   const recoveries = listSecurityIncidentRecoveries(incidents);
+  const hasFreshnessNotice =
+    syncStatus?.transparencyFreshnessStatus === "degraded" ||
+    syncStatus?.transparencyFreshnessStatus === "expired";
   const mayRememberWrongKeys =
     notices.some(({ member }) => member !== null) ||
     recoveries.includes("report");
   return (
     <>
-      {notices.length > 0 || incidents.length > 0 ? (
+      {hasFreshnessNotice || notices.length > 0 || incidents.length > 0 ? (
         <div className="system-monitor-security">
+          <TransparencyFreshnessBanner />
           {notices.map((notice) => (
             <GroupKeyRefusalBanner
               key={notice.id}

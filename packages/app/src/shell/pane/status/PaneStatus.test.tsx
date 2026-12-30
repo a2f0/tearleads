@@ -12,6 +12,7 @@ afterEach(() => {
 
 function renderStatus(
   events: ReadonlyArray<SystemStatusSnapshot.SystemStatusEvent>,
+  transparency: string | null = null,
 ) {
   const spy = spyOn(
     SystemStatusSnapshot,
@@ -24,6 +25,7 @@ function renderStatus(
     publicKey: "fp-1",
     session: "tok123...",
     sqliteWorker: "ready",
+    transparency,
     userId: "user-1",
     ws: "connected",
   });
@@ -54,4 +56,18 @@ test("Status Events row shows a compact event count instead of duplicating event
   ).toBe("2 events");
   expect(many.queryByText("document_mutation_created")).toBeNull();
   expect(many.queryByText("document_update_created")).toBeNull();
+});
+
+test("Status Transparency row appears only when transparency verification is enabled", () => {
+  const disabled = renderStatus([], null);
+  expect(
+    disabled.queryByRole("rowheader", { name: "Transparency" }),
+  ).toBeNull();
+  cleanup();
+
+  const degraded = renderStatus([], "degraded (1 log)");
+  expect(
+    degraded.getByRole("rowheader", { name: "Transparency" }).nextSibling
+      ?.textContent,
+  ).toBe("degraded (1 log)");
 });

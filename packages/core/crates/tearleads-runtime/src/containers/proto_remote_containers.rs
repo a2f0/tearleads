@@ -28,6 +28,10 @@ pub(crate) enum DecodedRemoteContainerMutation {
     ReadDocumentAccess {
         document_id: String,
     },
+    ExportDocumentProvenance {
+        document_id: String,
+        trust_manifest_json: Option<String>,
+    },
     RecoverDetachedAttachments {
         local_id: String,
         document_id: String,
@@ -64,6 +68,7 @@ fn decode_mutation_op(
         | RemoteContainerMutationOperation::VerifyDocumentHistory
         | RemoteContainerMutationOperation::ReadFolderAccess
         | RemoteContainerMutationOperation::ReadDocumentAccess
+        | RemoteContainerMutationOperation::ExportDocumentProvenance
         | RemoteContainerMutationOperation::RecoverDetachedAttachments => Err(
             EngineProtoError::invalid_argument("unexpected non-mutation container operation"),
         ),
@@ -126,6 +131,15 @@ pub(crate) fn decode_remote_container_mutation_request(
             let document_id = require_opt_non_empty(req.document_id.as_deref(), "documentId")?;
             Ok(DecodedRemoteContainerMutation::ReadDocumentAccess {
                 document_id: document_id.to_owned(),
+            })
+        }
+        RemoteContainerMutationOperation::ExportDocumentProvenance => {
+            let document_id = require_opt_non_empty(req.document_id.as_deref(), "documentId")?;
+            let trust_manifest_json =
+                opt_string(req.trust_manifest_json.as_deref(), "trustManifestJson")?;
+            Ok(DecodedRemoteContainerMutation::ExportDocumentProvenance {
+                document_id: document_id.to_owned(),
+                trust_manifest_json,
             })
         }
         RemoteContainerMutationOperation::RecoverDetachedAttachments => {

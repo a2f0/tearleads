@@ -345,6 +345,7 @@ function dispatchExtraCommand(
     case "inspectRowHistory":
     case "inspectDeletedRegions":
     case "inspectDeletedRows":
+    case "verifyProvenanceBundle":
     case "measureOrgDeviceDataUsage":
     case "clearRemoteSyncState":
     case "getPolicyJournalStatus":

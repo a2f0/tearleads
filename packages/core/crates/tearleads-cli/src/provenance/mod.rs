@@ -3,12 +3,16 @@
 
 mod cmd_attribution;
 mod cmd_history;
+mod cmd_provenance;
 mod format;
+#[cfg(test)]
+mod provenance_cmd_tests;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use self::cmd_attribution::run_attribution;
 pub(crate) use self::cmd_history::run_history;
+pub(crate) use self::cmd_provenance::run_provenance;
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::attachments::{
@@ -23,7 +27,12 @@ use tearleads_core::keying::document::canonical_peer_owner_device_id;
 use tearleads_engine::sync::peer_claim::format_own_device_label;
 use tearleads_host::vfs::{VfsEntryKind, vfs_stat};
 
-use crate::args::{Command, FLAG_JSON, FLAG_OFFLINE, FlagValues, HistoryCommand, expect_one_arg};
+use std::path::PathBuf;
+
+use crate::args::{
+    Command, FLAG_FORCE, FLAG_JSON, FLAG_OFFLINE, FlagValues, HistoryCommand, ProvenanceCommand,
+    expect_one_arg,
+};
 use crate::error::CliError;
 use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 
@@ -62,7 +71,50 @@ pub(crate) fn build_provenance_command(
                 ))),
             }
         }
+        "provenance" => build_provenance_subcommand(rest, p),
         _ => Err(CliError::Usage(format!("unknown command '{cmd}'"))),
+    }
+}
+
+fn build_provenance_subcommand(rest: &[String], p: &FlagValues) -> Result<Command, CliError> {
+    let Some(sub) = rest.first().map(String::as_str) else {
+        return Err(CliError::Usage(
+            "provenance requires a subcommand: export or verify".to_owned(),
+        ));
+    };
+    let tail = rest.get(1..).unwrap_or(&[]);
+    match sub {
+        "export" => {
+            let target = expect_one_arg("provenance export", tail, "<doc>")?;
+            let output = p.output.clone().ok_or_else(|| {
+                CliError::Usage(
+                    "provenance export requires -o / --output <file.tlproof>".to_owned(),
+                )
+            })?;
+            Ok(Command::Provenance(ProvenanceCommand::Export {
+                target,
+                output,
+                trust_manifest: p.trust_manifest.clone(),
+                force: p.has(FLAG_FORCE),
+                json: p.has(FLAG_JSON),
+            }))
+        }
+        "verify" => {
+            let path = expect_one_arg("provenance verify", tail, "<bundle.tlproof>")?;
+            if path.is_empty() {
+                return Err(CliError::Usage(
+                    "provenance verify requires a non-empty <bundle.tlproof> path".to_owned(),
+                ));
+            }
+            Ok(Command::Provenance(ProvenanceCommand::Verify {
+                bundle: PathBuf::from(path),
+                trust_manifest: p.trust_manifest.clone(),
+                json: p.has(FLAG_JSON),
+            }))
+        }
+        other => Err(CliError::Usage(format!(
+            "unknown provenance subcommand '{other}' (expected export or verify)"
+        ))),
     }
 }
 

@@ -12,6 +12,8 @@ import type {
   EngineInspectRowHistoryInput,
   EngineInspectRowHistoryResult,
   EngineRowHistoryEntry,
+  EngineVerifyProvenanceBundleInput,
+  EngineVerifyProvenanceBundleResult,
 } from "./engineDocumentOplogTypes";
 import { toOptionalBigInt } from "./engineProtoBackupMethods";
 import type {
@@ -24,6 +26,7 @@ import type {
   InspectFieldHistoryResponse,
   InspectRowHistoryResponse,
   RowHistoryEntryProto,
+  VerifyProvenanceBundleResponse,
 } from "./generated/tearleads/engine/v1/documents_blame_pb";
 
 function mapOpAttribution(
@@ -179,4 +182,31 @@ export function mapInspectDeletedRowsResponse(
     localId: res.localId,
     rows: res.rows.map(mapDeletedRowTombstone),
   };
+}
+
+export function buildVerifyProvenanceBundleRequest(
+  params: EngineVerifyProvenanceBundleInput,
+) {
+  return {
+    allowExpiredFreshness: params.allowExpiredFreshness === true,
+    bundleJson: params.bundleJson,
+    ...(params.nowUnixSeconds !== undefined
+      ? {
+          nowUnixSeconds: toOptionalBigInt(
+            params.nowUnixSeconds,
+            "nowUnixSeconds",
+            true,
+          ),
+        }
+      : {}),
+    ...(params.trustManifestJson !== undefined
+      ? { trustManifestJson: params.trustManifestJson }
+      : {}),
+  };
+}
+
+export function mapVerifyProvenanceBundleResponse(
+  res: VerifyProvenanceBundleResponse,
+): EngineVerifyProvenanceBundleResult {
+  return { reportJson: res.reportJson };
 }

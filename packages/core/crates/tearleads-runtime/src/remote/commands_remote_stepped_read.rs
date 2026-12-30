@@ -10,6 +10,7 @@ use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::json_obj;
+use tearleads_engine::provenance::ExportProvenanceBundleStepMachine;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::current_folder::document_access::ReadDocumentAccessStepMachine;
 use tearleads_engine::sync::current_folder::folder_access::ReadFolderAccessStepMachine;
@@ -36,6 +37,8 @@ const KIND: &str = "remoteContainerMutation";
 pub(crate) enum SteppedRead {
     /// Verifies signed history and backfills verified attribution when matched.
     DocumentHistory(Box<VerifyDocumentHistoryStepMachine>),
+    /// Exports and self-verifies a strict-witnessed `.tlproof` v1 provenance bundle.
+    DocumentProvenance(Box<ExportProvenanceBundleStepMachine>),
     FolderAccess(Box<ReadFolderAccessStepMachine>),
     DocumentAccess(Box<ReadDocumentAccessStepMachine>),
 }
@@ -44,6 +47,7 @@ impl SteppedRead {
     pub(crate) const fn operation(&self) -> ContainerOperation {
         match self {
             Self::DocumentHistory(_) => ContainerOperation::VerifyDocumentHistory,
+            Self::DocumentProvenance(_) => ContainerOperation::ExportDocumentProvenance,
             Self::FolderAccess(_) => ContainerOperation::ReadFolderAccess,
             Self::DocumentAccess(_) => ContainerOperation::ReadDocumentAccess,
         }
@@ -195,7 +199,7 @@ impl WasmSyncRuntime {
     ) -> Result<Option<String>, SyncError> {
         let mut storage = HostStoragePort::new(host);
         match read {
-            SteppedRead::DocumentHistory(_) => Ok(None),
+            SteppedRead::DocumentHistory(_) | SteppedRead::DocumentProvenance(_) => Ok(None),
             SteppedRead::FolderAccess(folder) => {
                 let id = folder.container_id();
                 let is_paused = self.engine.is_container_org_blocked(&mut storage, id)?;
@@ -264,6 +268,7 @@ impl WasmSyncRuntime {
         };
         match read {
             SteppedRead::DocumentHistory(machine) => machine.step(&mut deps, incoming),
+            SteppedRead::DocumentProvenance(machine) => machine.step(&mut deps, incoming),
             SteppedRead::FolderAccess(machine) => machine.step(&mut deps, incoming),
             SteppedRead::DocumentAccess(machine) => machine.step(&mut deps, incoming),
         }

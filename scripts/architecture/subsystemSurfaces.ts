@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import type { TypeScriptApi } from "../lib/typescriptApi";
 import {
   allModuleSpecifiers,
@@ -7,13 +6,9 @@ import {
   ownerOf,
   readImports,
   type SubsystemImport,
-  type SubsystemImportBaseline,
 } from "./subsystemImports";
 import { subsystems } from "./subsystems";
 import type { Subsystem } from "./subsystemTypes";
-
-export const subsystemSurfaceBaselinePath =
-  "scripts/architecture/subsystemSurfaceBaseline.json";
 
 function isOutsideSurface(
   importer: Subsystem | undefined,
@@ -50,38 +45,29 @@ function unmatchedSurfaceEntries(
 }
 
 /**
- * Imports that enter another subsystem outside its declared surface and are
- * not in the baseline, baseline entries that no longer occur, and surface
- * entries that name nothing in their subsystem.
+ * Imports that enter another subsystem outside its declared surface, plus
+ * surface entries that name nothing in their subsystem.
  */
 export function findSurfaceViolations(params: {
-  baseline: SubsystemImportBaseline;
   files: readonly string[];
   imports: readonly SubsystemImport[];
   registry: readonly Subsystem[];
 }): string[] {
-  const deepImports = new Set<string>();
+  const seen = new Set<string>();
   const violations: string[] = [];
   for (const { from, to } of params.imports) {
     const target = ownerOf(params.registry, to);
-    if (!isOutsideSurface(ownerOf(params.registry, from), target, to)) {
+    const edge = `${from} -> ${to}`;
+    if (
+      !isOutsideSurface(ownerOf(params.registry, from), target, to) ||
+      seen.has(edge)
+    ) {
       continue;
     }
-    deepImports.add(`${from} -> ${to}`);
-    if (!params.baseline[to]?.includes(from)) {
-      violations.push(
-        `${from} imports ${to}, which is outside ${target.name}'s surface`,
-      );
-    }
-  }
-  for (const [to, importers] of Object.entries(params.baseline)) {
-    for (const from of importers) {
-      if (!deepImports.has(`${from} -> ${to}`)) {
-        violations.push(
-          `${from} -> ${to} no longer occurs; delete it from ${subsystemSurfaceBaselinePath}`,
-        );
-      }
-    }
+    seen.add(edge);
+    violations.push(
+      `${from} imports ${to}, which is outside ${target.name}'s surface`,
+    );
   }
   return [
     ...violations.sort(),
@@ -104,11 +90,7 @@ export async function findSubsystemSurfaceViolations(
   api: TypeScriptApi,
 ): Promise<string[]> {
   const files = await listSurfaceCheckedFiles();
-  const baseline = JSON.parse(
-    await readFile(subsystemSurfaceBaselinePath, "utf8"),
-  ) as SubsystemImportBaseline;
   return findSurfaceViolations({
-    baseline,
     files,
     imports: await readImports(api, files, allModuleSpecifiers),
     registry: subsystems,
