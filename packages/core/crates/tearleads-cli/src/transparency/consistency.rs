@@ -1,12 +1,14 @@
 //! Anti-rollback, anti-equivocation, RFC 9162 consistency proof verification,
 //! and durable `security_incidents` persistence for `tearleads transparency audit`.
 
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::transparency_pins::TransparencyLogPin;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_core::transparency::{
     C2spCheckpointNote, Checkpoint, ConsistencyProof, RefusalCode, SignedTransparencyCheckpoint,
-    TrustedTransparencyLog, digest_from_hex, rfc6962_verify_consistency,
+    TrustedTransparencyLog, check_checkpoint_pair_equivocation, digest_from_hex,
+    rfc6962_verify_consistency,
 };
 use tearleads_engine::backup::IncidentRecordingOutcome;
 use tearleads_engine::sync::http::SyncHttpClient;
@@ -14,7 +16,7 @@ use tearleads_engine::transparency::{MonitorSecurityViolation, record_monitor_se
 
 use crate::error::CliError;
 
-use super::http::fetch_consistency_proof;
+use super::http::{extract_optional_checkpoint, fetch_consistency_proof};
 
 pub(super) const AUDIT_INCIDENT_OPERATION: &str = "transparency.audit";
 
@@ -102,6 +104,160 @@ pub(super) fn verify_log_sig_and_genesis<S: StoragePort + ?Sized>(
         })
 }
 
+/// Checks two ML-DSA-87-authenticated checkpoints at the same tree size for
+/// `logRoot` or `mapRoot` disagreement (used both within a pin slot and across
+/// `witnessed` vs `seen` pin slots, where a smaller witnessed size is normal).
+pub(super) fn check_equal_size_equivocation<S: StoragePort + ?Sized>(
+    store: &mut S,
+    vctx: &AuditViolationContext<'_>,
+    anchor: &SignedTransparencyCheckpoint,
+    candidate: &SignedTransparencyCheckpoint,
+    label: &str,
+) -> Result<(), CliError> {
+    let cand_size = candidate.unsigned.tree_size;
+    if cand_size == anchor.unsigned.tree_size
+        && (candidate.unsigned.log_root != anchor.unsigned.log_root
+            || candidate.unsigned.map_root != anchor.unsigned.map_root)
+    {
+        let note = record_audit_violation(store, vctx, KeyingVerificationCode::Equivocation);
+        return Err(CliError::Runtime(format!(
+            "equivocation detected on {label} for '{}' at treeSize {cand_size}{note}",
+            vctx.log_id
+        )));
+    }
+    Ok(())
+}
+
+/// Shared context for pre-parse forensic probing and violation recording.
+pub(super) struct ProbeContext<'a> {
+    pub(super) api_origin: &'a str,
+    pub(super) now_iso: &'a str,
+    pub(super) org_id: Option<&'a str>,
+    pub(super) existing_pin: Option<&'a TransparencyLogPin>,
+}
+
+impl<'a> ProbeContext<'a> {
+    pub(super) const fn violation_ctx(
+        &self,
+        log_id: &'a str,
+        candidate_seen: Option<&'a SignedTransparencyCheckpoint>,
+        candidate_witnessed: Option<&'a SignedTransparencyCheckpoint>,
+    ) -> AuditViolationContext<'a> {
+        AuditViolationContext {
+            log_id,
+            trust_domain: self.api_origin,
+            organization_id: self.org_id,
+            durable_pin: self.existing_pin,
+            candidate_seen,
+            candidate_witnessed,
+            now_iso: self.now_iso,
+        }
+    }
+}
+
+/// Probes any syntactically valid `signedCheckpoint` and/or `witnessedCheckpoint`
+/// in a raw checkpoint response BEFORE strict sibling-field parsing or
+/// witness/freshness checks so a server cannot evade `security_incidents`
+/// recording by pairing a signed rollback/equivocation with missing/malformed
+/// sibling fields, stale cosignatures, or a cross-slot fork.
+pub(super) fn probe_present_checkpoints<S: StoragePort + ?Sized>(
+    store: &mut S,
+    raw_cp: &Value,
+    trusted_log: &TrustedTransparencyLog,
+    input: &ProbeContext<'_>,
+) -> Result<(), CliError> {
+    let log_id = &trusted_log.log_id;
+    let raw_signed = extract_optional_checkpoint(raw_cp, "signedCheckpoint");
+    let raw_witnessed = extract_optional_checkpoint(raw_cp, "witnessedCheckpoint");
+    let mut deferred_err: Option<CliError> = None;
+
+    let signed_note = if let Some(signed_cp) = raw_signed.as_ref() {
+        let vctx = input.violation_ctx(log_id, Some(signed_cp), None);
+        match verify_log_sig_and_genesis(store, trusted_log, signed_cp, &vctx, "signed") {
+            Ok(note) => {
+                if let Some(pin) = input.existing_pin {
+                    check_pin_rollback_or_equivocation(
+                        store,
+                        &vctx,
+                        &pin.latest_seen_checkpoint,
+                        signed_cp,
+                        "seen checkpoint",
+                    )?;
+                    if let Some(prev_wit) = pin.latest_witnessed_checkpoint.as_ref() {
+                        check_equal_size_equivocation(
+                            store,
+                            &vctx,
+                            prev_wit,
+                            signed_cp,
+                            "signed checkpoint against witnessed pin",
+                        )?;
+                    }
+                }
+                Some(note)
+            }
+            Err(err) => {
+                deferred_err = Some(err);
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let witnessed_note = if let Some(witnessed_cp) = raw_witnessed.as_ref() {
+        let vctx = input.violation_ctx(
+            log_id,
+            signed_note.as_ref().and(raw_signed.as_ref()),
+            Some(witnessed_cp),
+        );
+        match verify_log_sig_and_genesis(store, trusted_log, witnessed_cp, &vctx, "witnessed") {
+            Ok(note) => {
+                if let Some(pin) = input.existing_pin {
+                    if let Some(prev_wit) = pin.latest_witnessed_checkpoint.as_ref() {
+                        check_pin_rollback_or_equivocation(
+                            store,
+                            &vctx,
+                            prev_wit,
+                            witnessed_cp,
+                            "witnessed checkpoint",
+                        )?;
+                    }
+                    check_equal_size_equivocation(
+                        store,
+                        &vctx,
+                        &pin.latest_seen_checkpoint,
+                        witnessed_cp,
+                        "witnessed checkpoint against seen pin",
+                    )?;
+                }
+                Some(note)
+            }
+            Err(err) => {
+                if deferred_err.is_none() {
+                    deferred_err = Some(err);
+                }
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    if let Some(err) = deferred_err {
+        return Err(err);
+    }
+    if let (Some(s_note), Some(w_note)) = (signed_note.as_ref(), witnessed_note.as_ref())
+        && let Err(err) = check_checkpoint_pair_equivocation(w_note, s_note)
+    {
+        let pair_vctx = input.violation_ctx(log_id, raw_signed.as_ref(), raw_witnessed.as_ref());
+        let note = record_audit_violation(store, &pair_vctx, KeyingVerificationCode::Equivocation);
+        return Err(CliError::Runtime(format!(
+            "checkpoint pair equivocation for '{log_id}': {err}{note}"
+        )));
+    }
+    Ok(())
+}
+
 /// Checks an ML-DSA-87-authenticated checkpoint against a durable pin for
 /// rollback or equal-size equivocation, persisting a durable incident BEFORE
 /// witness quorum or freshness gates run so an attacker cannot evade incident
@@ -122,16 +278,7 @@ pub(super) fn check_pin_rollback_or_equivocation<S: StoragePort + ?Sized>(
             "rollback detected on {label} for '{log_id}': server treeSize {cand_size} < pinned {prev_size}{note}"
         )));
     }
-    if cand_size == prev_size
-        && (candidate.unsigned.log_root != previous.unsigned.log_root
-            || candidate.unsigned.map_root != previous.unsigned.map_root)
-    {
-        let note = record_audit_violation(store, vctx, KeyingVerificationCode::Equivocation);
-        return Err(CliError::Runtime(format!(
-            "equivocation detected on {label} for '{log_id}' at treeSize {cand_size}{note}"
-        )));
-    }
-    Ok(())
+    check_equal_size_equivocation(store, vctx, previous, candidate, label)
 }
 
 pub(super) fn verify_all_consistency_links<

@@ -77,7 +77,7 @@ pub(super) fn verify_visible_entry(
     lineage.apply_leaf(entry.leaf_index, &leaf).map_err(|err| {
         let code = match err.kind {
             KeyingRefusalKind::Verification(c) => c,
-            _ => KeyingVerificationCode::Equivocation,
+            _ => KeyingVerificationCode::InvalidShape,
         };
         VisibleEntryFailure::Lineage {
             code,

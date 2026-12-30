@@ -91,12 +91,23 @@ fn fetch_log_json<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     Ok(val)
 }
 
-pub(super) fn fetch_checkpoint<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub(super) fn fetch_checkpoint_raw<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     log_id: &str,
-) -> Result<CheckpointApiResponse, CliError> {
-    let val = fetch_log_json(client, log_id, "/checkpoint", false, "checkpoint response")?;
-    parse_checkpoint_response(&val)
+) -> Result<Value, CliError> {
+    fetch_log_json(client, log_id, "/checkpoint", false, "checkpoint response")
+}
+
+/// Best-effort extraction of one checkpoint JSON object from a raw checkpoint
+/// API response so forensic rollback/equivocation probing runs before strict
+/// parsing of unrelated sibling fields.
+pub(super) fn extract_optional_checkpoint(
+    val: &Value,
+    field: &str,
+) -> Option<SignedTransparencyCheckpoint> {
+    parse_optional_checkpoint(val.get(field), field)
+        .ok()
+        .flatten()
 }
 
 pub(super) fn fetch_consistency_proof<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
@@ -156,7 +167,7 @@ pub(super) fn fetch_entries_page<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     })
 }
 
-fn parse_checkpoint_response(val: &Value) -> Result<CheckpointApiResponse, CliError> {
+pub(super) fn parse_checkpoint_response(val: &Value) -> Result<CheckpointApiResponse, CliError> {
     let status = req_str(val, "status", "checkpoint response")?.to_owned();
     let log_key_fingerprint = req_str(val, "logKeyFingerprint", "checkpoint response")?.to_owned();
     let genesis_tree_size = req_u64(val, "genesisTreeSize", "checkpoint response")?;

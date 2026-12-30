@@ -301,7 +301,7 @@ fn adversarial_attacks_fail_closed_and_leave_durable_pins_unchanged() {
         ),
         (
             Faults {
-                drop_witnessed_checkpoint: true,
+                slot_fault: CheckpointSlotFault::DropWitnessed,
                 ..Faults::default()
             },
             "no witnessed checkpoint",
@@ -379,8 +379,8 @@ fn refuses_tampered_visible_leaf_broken_lineage_and_post_terminal_sibling() {
 fn forensic_evasion_rollback_and_genesis_rollback_still_persist_incidents() {
     let now_secs = NativeClock.now_ms() / 1_000;
 
-    // 1. Stale cosignatures (>24h) + rollback, and missing witnessedCheckpoint + rollback,
-    //    must BOTH still persist a durable rollback incident.
+    // 1. Stale cosignatures (>24h) + rollback, missing/malformed witnessedCheckpoint + rollback,
+    //    and null signedCheckpoint + rolled-back witnessedCheckpoint must ALL persist rollback.
     for faults in [
         Faults {
             override_checkpoint_size: Some(1),
@@ -389,7 +389,17 @@ fn forensic_evasion_rollback_and_genesis_rollback_still_persist_incidents() {
         },
         Faults {
             override_checkpoint_size: Some(1),
-            drop_witnessed_checkpoint: true,
+            slot_fault: CheckpointSlotFault::DropWitnessed,
+            ..Faults::default()
+        },
+        Faults {
+            override_checkpoint_size: Some(1),
+            slot_fault: CheckpointSlotFault::MalformedWitnessed,
+            ..Faults::default()
+        },
+        Faults {
+            override_checkpoint_size: Some(1),
+            slot_fault: CheckpointSlotFault::NullSigned,
             ..Faults::default()
         },
     ] {
@@ -443,4 +453,53 @@ fn truncated_consistency_proof_fails_closed_without_writing_security_incident() 
         0,
         "truncated consistency proof must not write false security_incidents row"
     );
+}
+
+#[test]
+fn cross_slot_witnessed_fork_against_seen_pin_persists_equivocation_incident() {
+    let now_secs = NativeClock.now_ms() / 1_000;
+
+    // Pin seen=3 and witnessed=2; then server advances signed=4 while serving a
+    // log-signed witnessed=3 that forks from the seen=3 pin under three evasion modes:
+    // (1) stale cosignatures, (2) truncated consistency proof, (3) mapRoot-only fork.
+    for fork_faults in [
+        Faults {
+            witnessed_size_override: Some(3),
+            witnessed_root_salt: Some(0x77),
+            witness_age_override_secs: Some(MAX_CHECKPOINT_AGE_SECONDS + 3600),
+            ..Faults::default()
+        },
+        Faults {
+            witnessed_size_override: Some(3),
+            witnessed_root_salt: Some(0x77),
+            consistency_fault: ConsistencyFault::Truncate,
+            ..Faults::default()
+        },
+        Faults {
+            witnessed_size_override: Some(3),
+            witnessed_map_root: Some("9".repeat(64)),
+            ..Faults::default()
+        },
+    ] {
+        let state = state_with_device_chain(now_secs, 3);
+        state.lock().unwrap().faults.witnessed_size_override = Some(2);
+        let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
+        let args = audit_args(&manifest_arg);
+        run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+        assert_eq!(current_pin_size(&env), Some(3));
+
+        {
+            let mut s = state.lock().unwrap();
+            let prev = s.entries[2]
+                .visible_leaf
+                .as_ref()
+                .unwrap()
+                .commitment_hash()
+                .to_owned();
+            s.push_visible(device_leaf(4, Some(&prev), 'd'));
+            s.faults = fork_faults;
+        }
+        assert_audit_refused(&mut env, &args, "equivocation", Some(3));
+        assert_has_audit_incident(&env, "equivocation");
+    }
 }

@@ -54,16 +54,27 @@ enum ConsistencyFault {
     Truncate,
 }
 
+#[derive(Clone, Copy, Default)]
+enum CheckpointSlotFault {
+    #[default]
+    Normal,
+    DropWitnessed,
+    MalformedWitnessed,
+    NullSigned,
+}
+
 #[derive(Clone, Default)]
 struct Faults {
     override_fingerprint: Option<String>,
-    drop_witnessed_checkpoint: bool,
+    slot_fault: CheckpointSlotFault,
     witness_age_override_secs: Option<u64>,
     consistency_fault: ConsistencyFault,
     corrupt_opaque_entry_hash: bool,
     override_checkpoint_size: Option<usize>,
     witnessed_size_override: Option<usize>,
     equivocate_root_salt: Option<u8>,
+    witnessed_root_salt: Option<u8>,
+    witnessed_map_root: Option<String>,
     withheld_orgs: Vec<String>,
     hide_first_scan_index: Option<u64>,
 }
@@ -174,7 +185,12 @@ impl MockServerState {
         });
     }
 
-    fn checkpoint_at(&self, size: usize, salt: Option<u8>) -> SignedTransparencyCheckpoint {
+    fn checkpoint_at(
+        &self,
+        size: usize,
+        salt: Option<u8>,
+        map_root: Option<String>,
+    ) -> SignedTransparencyCheckpoint {
         let mut hashes: Vec<Digest> = self.entries[..size].iter().map(|e| e.leaf_hash).collect();
         if let Some(s) = salt
             && let Some(last) = hashes.last_mut()
@@ -187,7 +203,7 @@ impl MockServerState {
             log_id: self.log_id.clone(),
             tree_size: size as u64,
             log_root: root_hex,
-            map_root: None,
+            map_root,
             issued_at,
             log_key_fingerprint: self.trusted_log().log_key_fingerprint(),
         };
@@ -210,7 +226,7 @@ impl MockServerState {
             .faults
             .override_checkpoint_size
             .unwrap_or(self.entries.len());
-        self.checkpoint_at(size, self.faults.equivocate_root_salt)
+        self.checkpoint_at(size, self.faults.equivocate_root_salt, None)
     }
 
     fn target_log_for_path<'a>(&'a self, path: &str) -> &'a Self {
@@ -267,15 +283,29 @@ impl MockServerState {
     fn handle_checkpoint(&self) -> (u16, Value) {
         let trusted = self.trusted_log();
         let cp = self.signed_and_witnessed();
-        let cp_val: Value = serde_json::from_str(&cp.to_canonical_json().unwrap()).unwrap();
-        let (witnessed_val, witnessed_size) = if self.faults.drop_witnessed_checkpoint {
-            (Value::Null, 0)
-        } else if let Some(w_size) = self.faults.witnessed_size_override {
-            let w_cp = self.checkpoint_at(w_size, None);
-            let w_val: Value = serde_json::from_str(&w_cp.to_canonical_json().unwrap()).unwrap();
-            (w_val, w_cp.unsigned.tree_size)
-        } else {
-            (cp_val.clone(), cp.unsigned.tree_size)
+        let cp_val: Value = match self.faults.slot_fault {
+            CheckpointSlotFault::NullSigned => Value::Null,
+            _ => serde_json::from_str(&cp.to_canonical_json().unwrap()).unwrap(),
+        };
+        let (witnessed_val, witnessed_size) = match self.faults.slot_fault {
+            CheckpointSlotFault::DropWitnessed => (Value::Null, 0),
+            CheckpointSlotFault::MalformedWitnessed => (json!({}), 0),
+            _ => {
+                if let Some(w_size) = self.faults.witnessed_size_override {
+                    let w_cp = self.checkpoint_at(
+                        w_size,
+                        self.faults.witnessed_root_salt,
+                        self.faults.witnessed_map_root.clone(),
+                    );
+                    let w_val: Value =
+                        serde_json::from_str(&w_cp.to_canonical_json().unwrap()).unwrap();
+                    (w_val, w_cp.unsigned.tree_size)
+                } else {
+                    let w_val: Value =
+                        serde_json::from_str(&cp.to_canonical_json().unwrap()).unwrap();
+                    (w_val, cp.unsigned.tree_size)
+                }
+            }
         };
         let fp = self
             .faults
