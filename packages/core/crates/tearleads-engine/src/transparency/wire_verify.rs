@@ -7,7 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest, StoragePort};
 use tearleads_client::repos::document_attribution::TransparencyProofCoords;
-use tearleads_client::repos::transparency_pins::{TransparencyLogPin, get_transparency_log_pin};
+use tearleads_client::repos::transparency_pins::{
+    ExpectedTransparencyPin, TransparencyLogPin, TransparencyLogPinAdvance,
+    VerifiedCandidateWitnessed, advance_transparency_log_pin_cas_in_tx, get_transparency_log_pin,
+};
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
     Checkpoint, InclusionProof, MAX_INCLUSION_PATH_LEN, TransparencyFreshnessStatus,
@@ -15,11 +19,11 @@ use tearleads_core::transparency::{
     rfc6962_verify_inclusion, verify_transparency_proof_envelope_detailed,
 };
 
-use super::types::VerifiedTransparencyEnforcement;
+use super::types::{StorageRef, VerifiedTransparencyEnforcement, with_storage_dyn};
 use super::wire::{
     WireVerifyMeta, merkle_refusal_to_sync_error, parse_digest_or_refuse, parse_path_digests,
 };
-use super::wire_followup::{PendingOverflowItem, ReconcileContext};
+use super::wire_followup::{PendingOverflowItem, ReconcileContext, ReconciledLogUpdates};
 use crate::sync::SyncError;
 
 /// Merges previously verified dominated-log enforcement output into `dst`.
@@ -35,6 +39,47 @@ pub(super) fn merge_verified_enforcement(
         }
     }
     dst.verified_leaves.extend(extra.verified_leaves);
+}
+
+fn maybe_advance_dominated_witness_pin(
+    storage: &mut dyn StoragePort,
+    log_id: &str,
+    mut pin: TransparencyLogPin,
+    bundle: &tearleads_core::transparency::VerifiedLogProofBundle,
+    meta: &WireVerifyMeta,
+) -> Result<TransparencyLogPin, SyncError> {
+    let cand_wit_size = bundle.witnessed_checkpoint.unsigned.tree_size;
+    let should_advance_wit = pin
+        .latest_witnessed_checkpoint
+        .as_ref()
+        .is_none_or(|w| cand_wit_size > w.unsigned.tree_size)
+        && cand_wit_size <= pin.latest_seen_checkpoint.unsigned.tree_size;
+    if should_advance_wit {
+        let expected = ExpectedTransparencyPin::from_pin(Some(&pin));
+        let advance = TransparencyLogPinAdvance {
+            expected: &expected,
+            candidate_seen: &pin.latest_seen_checkpoint,
+            candidate_witnessed: Some(VerifiedCandidateWitnessed {
+                checkpoint: &bundle.witnessed_checkpoint,
+                quorum: &bundle.verified_quorum,
+            }),
+            now_unix_seconds: meta.now_unix_seconds,
+            updated_at: &meta.now_iso,
+        };
+        let mut wrapped = StorageRef(storage);
+        match run_in_savepoint(&mut wrapped, "advance_transparency_pin", |tx| {
+            with_storage_dyn(tx, |s| advance_transparency_log_pin_cas_in_tx(s, &advance))
+        }) {
+            Ok(updated) => pin = updated,
+            Err(RepoError::Conflict(_)) => {
+                if let Some(latest) = get_transparency_log_pin(wrapped.0, log_id)? {
+                    pin = latest;
+                }
+            }
+            Err(err) => return Err(SyncError::from(err)),
+        }
+    }
+    Ok(pin)
 }
 
 /// Verifies every dominated log in `dominated_log_ids` as an honest historical
@@ -100,6 +145,7 @@ pub(super) fn accept_dominated_logs_and_prune(
                 "durable transparency pin vanished during reconciliation for {log_id}"
             )));
         };
+        let pin = maybe_advance_dominated_witness_pin(storage, log_id, pin, bundle, &state.meta)?;
         let freshness = evaluate_transparency_freshness(
             bundle.verified_quorum.quorum_cosignature_age_seconds,
             &pin.unwitnessed_checkpoints,
@@ -213,17 +259,28 @@ pub(super) fn verify_overflow_inclusion_json(
     })
 }
 
+fn find_entry<'a, V>(entries: &'a [(String, V)], key: &str) -> Option<&'a V> {
+    entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
 pub(super) fn apply_reconciled_proofs(
     envelope: &mut TransparencyProofEnvelope,
-    seen: &BTreeMap<String, Vec<String>>,
-    wit: &BTreeMap<String, Vec<String>>,
+    updates: &ReconciledLogUpdates,
 ) {
     for bundle in &mut envelope.logs {
-        if let Some(p) = seen.get(&bundle.log_id) {
+        if let Some(p) = find_entry(&updates.seen, &bundle.log_id) {
             bundle.client_consistency_proof = p.clone();
         }
-        if let Some(p) = wit.get(&bundle.log_id) {
+        if let Some(p) = find_entry(&updates.wit, &bundle.log_id) {
             bundle.client_witness_consistency_proof = p.clone();
+        }
+        if let Some(promoted) = find_entry(&updates.promoted_wit, &bundle.log_id) {
+            bundle.witnessed_checkpoint = promoted.clone();
+            if let Some(p) = find_entry(&updates.promoted_wit_to_cur, &bundle.log_id)
+                .or_else(|| find_entry(&updates.seen, &bundle.log_id))
+            {
+                bundle.witness_consistency_proof = p.clone();
+            }
         }
     }
 }

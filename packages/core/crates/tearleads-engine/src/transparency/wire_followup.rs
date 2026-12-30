@@ -9,8 +9,9 @@ use tearleads_client::ports::{HttpResponse, StoragePort};
 use tearleads_client::repos::document_attribution::TransparencyProofCoords;
 use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
 use tearleads_core::transparency::{
-    C2spCheckpointNote, Digest, TransparencyLeaf, TransparencyProofEnvelope,
-    TransparencyTrustManifest, TransparencyVerificationPolicy, verify_bridge_consistency,
+    C2spCheckpointNote, Digest, SignedTransparencyCheckpoint, TransparencyLeaf,
+    TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
+    verify_bridge_consistency,
 };
 
 use super::enforce::{capture_all_manifest_transparency_pins_dyn, enforce_transparency_proof_dyn};
@@ -39,13 +40,42 @@ pub(super) struct PendingOverflowItem {
     pub(super) leaf_hash: String,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum BridgeTarget {
+    Seen,
+    Witnessed,
+    PromotedWitnessToCurrent,
+}
+
 #[derive(Debug)]
 struct PendingBridgeItem {
     log_id: String,
-    is_seen: bool,
+    target: BridgeTarget,
     pin_note: C2spCheckpointNote,
     resp_note: C2spCheckpointNote,
     resp_is_newer: bool,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ReconciledLogUpdates {
+    pub(super) seen: Vec<(String, Vec<String>)>,
+    pub(super) wit: Vec<(String, Vec<String>)>,
+    pub(super) promoted_wit: Vec<(String, SignedTransparencyCheckpoint)>,
+    pub(super) promoted_wit_to_cur: Vec<(String, Vec<String>)>,
+}
+
+fn upsert_entry<V>(entries: &mut Vec<(String, V)>, key: String, value: V) {
+    if let Some((_, slot)) = entries.iter_mut().find(|(k, _)| *k == key) {
+        *slot = value;
+    } else {
+        entries.push((key, value));
+    }
+}
+
+struct BridgePlan {
+    bridges: Vec<PendingBridgeItem>,
+    dominated: BTreeSet<String>,
+    updates: ReconciledLogUpdates,
 }
 
 #[derive(Debug)]
@@ -66,8 +96,7 @@ pub(super) struct ReconcileContext {
 struct BridgeFollowupState {
     remaining: Vec<PendingBridgeItem>,
     current: PendingBridgeItem,
-    reconciled_seen: BTreeMap<String, Vec<String>>,
-    reconciled_wit: BTreeMap<String, Vec<String>>,
+    updates: ReconciledLogUpdates,
     fresh_captured: CapturedTransparencyPins,
     dominated_log_ids: BTreeSet<String>,
 }
@@ -147,12 +176,14 @@ impl TransparencyFollowupMachine {
                 let proof_hex =
                     verify_bridge_or_record_incident(storage, &self.state, &body, &br.current)?;
                 if br.current.resp_is_newer {
-                    let dst = if br.current.is_seen {
-                        &mut br.reconciled_seen
-                    } else {
-                        &mut br.reconciled_wit
+                    let dst = match br.current.target {
+                        BridgeTarget::Seen => &mut br.updates.seen,
+                        BridgeTarget::Witnessed => &mut br.updates.wit,
+                        BridgeTarget::PromotedWitnessToCurrent => {
+                            &mut br.updates.promoted_wit_to_cur
+                        }
                     };
-                    let _ = dst.insert(br.current.log_id, proof_hex);
+                    upsert_entry(dst, br.current.log_id, proof_hex);
                 }
                 if let Some(next) = br.remaining.pop() {
                     let req = build_followup_get(&self.state.meta, &bridge_path(&next));
@@ -179,11 +210,7 @@ impl TransparencyFollowupMachine {
                         overflow_coords: self.state.overflow_coords,
                     });
                 }
-                apply_reconciled_proofs(
-                    &mut self.state.envelope,
-                    &br.reconciled_seen,
-                    &br.reconciled_wit,
-                );
+                apply_reconciled_proofs(&mut self.state.envelope, &br.updates);
                 self.state.in_flight.captured = br.fresh_captured;
                 self.state.concurrency_retries = self.state.concurrency_retries.saturating_add(1);
                 commit_or_start_reconcile(storage, self.state)
@@ -218,27 +245,25 @@ pub(super) fn commit_or_start_reconcile(
             let fresh_captured =
                 capture_all_manifest_transparency_pins_dyn(storage, &state.manifest)
                     .map_err(TransparencyEnforcementError::into_sync_error)?;
-            let (mut bridges, dominated_log_ids) =
-                plan_bridge_queries(storage, &moved_log_ids, &state.envelope)?;
-            if let Some(first) = bridges.pop() {
+            let mut plan = plan_bridge_queries(storage, &moved_log_ids, &state.envelope)?;
+            if let Some(first) = plan.bridges.pop() {
                 let req = build_followup_get(&state.meta, &bridge_path(&first));
                 return Ok(WireVerifyStep::NeedFollowup {
                     request: req,
                     machine: Box::new(TransparencyFollowupMachine {
                         state,
                         phase: FollowupPhase::Bridge(Box::new(BridgeFollowupState {
-                            remaining: bridges,
+                            remaining: plan.bridges,
                             current: first,
-                            reconciled_seen: BTreeMap::new(),
-                            reconciled_wit: BTreeMap::new(),
+                            updates: plan.updates,
                             fresh_captured,
-                            dominated_log_ids,
+                            dominated_log_ids: plan.dominated,
                         })),
                     }),
                 });
             }
-            if !dominated_log_ids.is_empty()
-                && accept_dominated_logs_and_prune(storage, &mut state, &dominated_log_ids)?
+            if !plan.dominated.is_empty()
+                && accept_dominated_logs_and_prune(storage, &mut state, &plan.dominated)?
             {
                 let verified = state.dominated_verified.take().ok_or_else(|| {
                     SyncError::protocol("missing verified dominated transparency enforcement")
@@ -249,6 +274,7 @@ pub(super) fn commit_or_start_reconcile(
                     overflow_coords: state.overflow_coords,
                 });
             }
+            apply_reconciled_proofs(&mut state.envelope, &plan.updates);
             state.in_flight.captured = fresh_captured;
             state.concurrency_retries = state.concurrency_retries.saturating_add(1);
             commit_or_start_reconcile(storage, state)
@@ -287,9 +313,10 @@ fn plan_bridge_queries(
     storage: &mut dyn StoragePort,
     moved_log_ids: &[String],
     envelope: &TransparencyProofEnvelope,
-) -> Result<(Vec<PendingBridgeItem>, BTreeSet<String>), SyncError> {
+) -> Result<BridgePlan, SyncError> {
     let mut bridges = Vec::new();
     let mut dominated = BTreeSet::new();
+    let mut updates = ReconciledLogUpdates::default();
     for log_id in moved_log_ids {
         let Some(bundle) = envelope.logs.iter().find(|b| b.log_id == *log_id) else {
             continue;
@@ -300,22 +327,65 @@ fn plan_bridge_queries(
         let pin_seen = to_note(&pin.latest_seen_checkpoint.unsigned)?;
         let resp_seen = to_note(&bundle.current_checkpoint.unsigned)?;
         let seen_dom = note_dominated_by(&resp_seen, &pin_seen);
-        push_bridge_item(&mut bridges, log_id, true, pin_seen, resp_seen);
+        let seen_advancing = resp_seen.tree_size > pin_seen.tree_size;
+        if pin_seen.tree_size == resp_seen.tree_size {
+            upsert_entry(&mut updates.seen, log_id.clone(), Vec::new());
+        } else {
+            push_bridge_item(
+                &mut bridges,
+                log_id,
+                BridgeTarget::Seen,
+                pin_seen.clone(),
+                resp_seen.clone(),
+            );
+        }
 
-        let wit_dom = if let Some(pin_wit_cp) = &pin.latest_witnessed_checkpoint {
+        let (wit_dom, wit_advancing) = if let Some(pin_wit_cp) = &pin.latest_witnessed_checkpoint {
             let pin_wit = to_note(&pin_wit_cp.unsigned)?;
             let resp_wit = to_note(&bundle.witnessed_checkpoint.unsigned)?;
             let dom = note_dominated_by(&resp_wit, &pin_wit);
-            push_bridge_item(&mut bridges, log_id, false, pin_wit, resp_wit);
-            dom
+            let adv = resp_wit.tree_size > pin_wit.tree_size;
+            if pin_wit.tree_size == resp_wit.tree_size {
+                upsert_entry(&mut updates.wit, log_id.clone(), Vec::new());
+            } else {
+                push_bridge_item(
+                    &mut bridges,
+                    log_id,
+                    BridgeTarget::Witnessed,
+                    pin_wit.clone(),
+                    resp_wit.clone(),
+                );
+            }
+            if seen_advancing && resp_wit.tree_size < pin_wit.tree_size {
+                upsert_entry(
+                    &mut updates.promoted_wit,
+                    log_id.clone(),
+                    pin_wit_cp.clone(),
+                );
+                upsert_entry(&mut updates.wit, log_id.clone(), Vec::new());
+                if pin_wit.tree_size < pin_seen.tree_size {
+                    push_bridge_item(
+                        &mut bridges,
+                        log_id,
+                        BridgeTarget::PromotedWitnessToCurrent,
+                        pin_wit,
+                        resp_seen.clone(),
+                    );
+                }
+            }
+            (dom, adv)
         } else {
-            false
+            (false, true)
         };
-        if seen_dom && wit_dom {
+        if (seen_dom && wit_dom) || (resp_seen.tree_size < pin_seen.tree_size && wit_advancing) {
             let _ = dominated.insert(log_id.clone());
         }
     }
-    Ok((bridges, dominated))
+    Ok(BridgePlan {
+        bridges,
+        dominated,
+        updates,
+    })
 }
 
 fn to_note(
@@ -328,7 +398,7 @@ fn to_note(
 fn push_bridge_item(
     bridges: &mut Vec<PendingBridgeItem>,
     log_id: &str,
-    is_seen: bool,
+    target: BridgeTarget,
     pin_note: C2spCheckpointNote,
     resp_note: C2spCheckpointNote,
 ) {
@@ -341,7 +411,7 @@ fn push_bridge_item(
     let resp_is_newer = resp_note.tree_size > pin_note.tree_size;
     bridges.push(PendingBridgeItem {
         log_id: log_id.to_owned(),
-        is_seen,
+        target,
         pin_note,
         resp_note,
         resp_is_newer,

@@ -52,6 +52,8 @@ mod transparency_enforce_evidence_tests;
 #[cfg(test)]
 pub(crate) mod transparency_enforce_tests;
 #[cfg(test)]
+mod transparency_wire_bridge_tests;
+#[cfg(test)]
 mod transparency_wire_followup_tests;
 #[cfg(test)]
 mod transparency_wire_matrix_tests;
