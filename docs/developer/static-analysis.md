@@ -205,7 +205,7 @@ and
 [`packages/app/src/mini-apps/explorer/shared/`](../../packages/app/src/mini-apps/explorer/shared/)).
 
 Generated and tool-owned outputs (OpenAPI artifacts, Drizzle migrations,
-`test-timings.json`, `subsystemSurfaceBaseline.json`, `duplicationBaseline.json`,
+`test-timings.json`, `duplicationBaseline.json`,
 Lean vectors, Xcode project, and skills in
 [`.agent-tool-skills.json`](../../.agent-tool-skills.json)) are excluded via
 `ignoredPathPatterns` in

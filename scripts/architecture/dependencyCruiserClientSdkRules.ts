@@ -1,9 +1,4 @@
 import type { IConfiguration } from "dependency-cruiser";
-import {
-  baselinedFilePatterns,
-  type ClientSdkTestTierBaseline,
-} from "./clientSdkTestTierBaseline";
-import testTierBaselineJson from "./clientSdkTestTierBaseline.json";
 import { packageSourceRoot, testFilePattern } from "./dependencySourceRoots";
 
 type ForbiddenRule = NonNullable<IConfiguration["forbidden"]>[number];
@@ -12,7 +7,6 @@ const sdkSourceRoot = packageSourceRoot.clientSdk;
 const sdkHelperRoot = sdkSourceRoot.replace(/src\/$/, "test/helpers/");
 const testFiles = testFilePattern.source;
 const testSupportFiles = [testFiles, "\\.(testFixtures|testUtils)\\.[tj]sx?$"];
-const testTierBaseline: ClientSdkTestTierBaseline = testTierBaselineJson;
 
 // Directional tiers, lowest first: data -> workflows -> stores -> sync
 // (background reconciliation) -> client (the facade and composition root).
@@ -46,15 +40,11 @@ function testTierRule(input: {
   readonly from: string;
   readonly allowed: string[];
 }) {
-  const exempt = baselinedFilePatterns(testTierBaseline, input.name);
   return {
     name: input.name,
     severity: "error",
     comment: input.comment,
-    from:
-      exempt.length > 0
-        ? { path: input.from, pathNot: exempt }
-        : { path: input.from },
+    from: { path: input.from },
     to: {
       path: [sdkSourceRoot, sdkHelperRoot],
       pathNot: input.allowed,
@@ -74,7 +64,6 @@ const workflowTierModules = [
 // helpers, so a change above that tier never reruns it. Each rule binds a
 // tier's modules, tests, and test support, and the helpers of that tier, by
 // induction over runtime imports; type-only imports stay allowed.
-// clientSdkTestTierBaseline.json lists the files still exempt.
 export const clientSdkTestTierRules = [
   testTierRule({
     name: "client-sdk-data-tests-load-only-the-data-tier",
