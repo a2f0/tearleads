@@ -476,7 +476,7 @@ test("container info attribution tab renders offline-first verified access event
       /user Bob \(write\) · Alice · Alice Desktop \(dev-alice\) · epoch 2/u,
     ),
   ).toBeTruthy();
-  expect(hydrated).toEqual([["user-alice"]]);
+  expect(hydrated).toEqual([["user-alice", "user-bob"]]);
   expect(view.getByText("3 ops")).toBeTruthy();
   view.unmount();
 

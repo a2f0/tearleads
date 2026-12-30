@@ -12,7 +12,10 @@ import {
 import { EXPLORER_LABELS } from "../../labels";
 import type { ExplorerInfoTabOf } from "../../model/explorerInfoPlace";
 import type { MiniAppWindowPosition } from "../../types";
-import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
+import {
+  type ExplorerAttributionUserLabelResolver,
+  extractExplorerAccessEventUserSubjectId,
+} from "../attributionDisplay";
 import { ExplorerIconTab } from "../ExplorerIconTab";
 import { useExplorerInfoTab } from "../row-detail/ExplorerInfoNavigation";
 import { ExplorerInfoUnlistedRow } from "../row-detail/ExplorerInfoRowDetail";
@@ -341,6 +344,11 @@ function collectContainerAttributionUserIds(
   const ids = new Set<string>();
   for (const ev of attribution.accessEvents) {
     ids.add(ev.signerUserId);
+    const subjectUserId = extractExplorerAccessEventUserSubjectId(
+      ev.eventType,
+      ev.detailJson,
+    );
+    if (subjectUserId) ids.add(subjectUserId);
   }
   for (const contributor of attribution.metadataContributors) {
     ids.add(contributor.writerUserId);

@@ -52,10 +52,10 @@ export interface ExplorerContainerInfoPanelProps {
   readModelRevision?: number | undefined;
   readModelScope?: object | null | undefined;
   peerUserId: string | null;
-  // Roster profile names for user principals; unresolved users show their ID.
   requestAttributionProfileHydration?:
     | ExplorerAttributionProfileHydrationRequester
     | undefined;
+  // Roster profile names for user principals; unresolved users show their ID.
   resolveUserLabel?: ExplorerAttributionUserLabelResolver | undefined;
   setContainerIcon: (
     containerId: string,

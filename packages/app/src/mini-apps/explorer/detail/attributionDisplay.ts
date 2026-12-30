@@ -143,17 +143,17 @@ export function formatExplorerAccessEventEpoch(
 }
 
 function readDetailString(
-  obj: Record<string, unknown>,
+  obj: ReadonlyMap<string, unknown>,
   key: string,
 ): string | null {
-  const value = obj[key];
+  const value = obj.get(key);
   return typeof value === "string" && value.trim().length > 0
     ? value.trim()
     : null;
 }
 
 function formatGrantSubject(
-  obj: Record<string, unknown>,
+  obj: ReadonlyMap<string, unknown>,
   resolveUserLabel?: ExplorerAttributionUserLabelResolver | undefined,
 ): string | null {
   const subjectId = readDetailString(obj, "subjectId");
@@ -166,20 +166,36 @@ function formatGrantSubject(
   return subjectType ? `${subjectType} ${resolved}` : resolved;
 }
 
-function parseDetailObject(detailJson: string): Record<string, unknown> | null {
+function parseDetailObject(
+  detailJson: string,
+): ReadonlyMap<string, unknown> | null {
   try {
     const parsed: unknown = JSON.parse(detailJson);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return null;
     }
-    return parsed as Record<string, unknown>;
+    return new Map(Object.entries(parsed));
   } catch {
     return null;
   }
 }
 
+export function extractExplorerAccessEventUserSubjectId(
+  eventType: string,
+  detailJson: string,
+): string | null {
+  if (eventType !== "container.grant" && eventType !== "container.revoke") {
+    return null;
+  }
+  const obj = parseDetailObject(detailJson);
+  if (!obj || readDetailString(obj, "subjectType") !== "user") {
+    return null;
+  }
+  return readDetailString(obj, "subjectId");
+}
+
 function formatGrantDetail(
-  obj: Record<string, unknown>,
+  obj: ReadonlyMap<string, unknown>,
   resolveUserLabel?: ExplorerAttributionUserLabelResolver | undefined,
 ): string | null {
   const subject = formatGrantSubject(obj, resolveUserLabel);
