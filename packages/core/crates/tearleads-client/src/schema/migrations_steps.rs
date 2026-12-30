@@ -1,5 +1,5 @@
 //! SQL execution bodies for the canonical local SQLite schema migrations (v2
-//! through v37).
+//! through v38).
 //!
 //! Note: steps routed through `add_column_if_missing` and
 //! `drop_column_if_present` inspect `pragma_table_info` before issuing
@@ -17,6 +17,7 @@ use super::migrations_steps_late::{
     step_31_add_leave_request_check_root_keys, step_33_add_organization_policy_directories,
     step_34_add_document_sync_reconcile_lost_ops, step_35_add_container_signed_access,
     step_36_add_document_verified_attribution, step_37_add_transparency_log_pins,
+    step_38_add_peer_claim_attribution_and_device_labels,
 };
 
 const DIRECTORY_USERS_TABLE: &str = "organization_read_model_directory_users";
@@ -107,6 +108,7 @@ pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
         35 => step_35_add_container_signed_access(storage),
         36 => step_36_add_document_verified_attribution(storage),
         37 => step_37_add_transparency_log_pins(storage),
+        38 => step_38_add_peer_claim_attribution_and_device_labels(storage),
         other => Err(SchemaError::UnknownMigrationVersion(other)),
     }
 }

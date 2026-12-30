@@ -87,7 +87,12 @@ export function encodeNullableStringMap(
 function decodeAuthorityKind(
   value: string,
 ): EngineDocumentAttributionAuthorityKind {
-  if (value === "direct" || value === "local_uncommitted") {
+  if (
+    value === "authored" ||
+    value === "relayed" ||
+    value === "direct" ||
+    value === "local_uncommitted"
+  ) {
     return value;
   }
   throw new TearleadsCoreError(
@@ -100,6 +105,10 @@ export function mapVerifiedAttributionSpan(
   span: DocumentVerifiedAttributionSpan,
 ): EngineDocumentVerifiedAttributionSpan {
   return {
+    authorDeviceId: span.authorDeviceId ?? null,
+    authorDeviceLabel: span.authorDeviceLabel ?? null,
+    authorKeyFingerprint: span.authorKeyFingerprint ?? null,
+    authorUserId: span.authorUserId ?? null,
     authorityKind: decodeAuthorityKind(span.authorityKind),
     endCounter: span.endCounter,
     peerId: span.peerId,
@@ -118,6 +127,7 @@ export function mapVerifiedAttributionSpan(
         : null,
     updateId: span.updateId,
     writerDeviceId: span.writerDeviceId,
+    writerDeviceLabel: span.writerDeviceLabel ?? null,
     writerKeyFingerprint: span.writerKeyFingerprint,
     writerUserId: span.writerUserId,
   };

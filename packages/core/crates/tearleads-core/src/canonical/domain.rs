@@ -73,6 +73,7 @@ keying_hash_domains! {
     DocumentLinkSetGrants => "tearleads.keying.document-link-set-grants",
     DocumentLinkSetKeyTarget => "tearleads.keying.document-link-set-key-target",
     DocumentLinkSetStructural => "tearleads.keying.document-link-set-structural",
+    DocumentPeerClaimSigning => "tearleads.keying.document-peer-claim-signing",
     PrincipalHistoryLeaf => "tearleads.keying.principal-history-leaf",
     RootIdentityPop => "tearleads.keying.root-identity-pop",
     RootIdentityPopSigning => "tearleads.keying.root-identity-pop-signing",

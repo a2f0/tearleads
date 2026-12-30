@@ -321,8 +321,22 @@ impl DocumentSyncStepMachine {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         }
-        let replacement_attribution =
-            build_verified_incoming_updates_from_credited(&verify.credited)?;
+        let org_id = self
+            .doc_projection
+            .as_ref()
+            .and_then(crate::sync::runner::executor::projection_org_id);
+        let signers = verify.held.effective_signers_for_org(deps.exec, org_id);
+        let verified_claims =
+            crate::sync::documents::peer_claim::resolve_verified_peer_claims_for_credited(
+                &verify.signed,
+                &self.document_id,
+                &verify.credited,
+                &signers,
+            );
+        let replacement_attribution = build_verified_incoming_updates_from_credited(
+            &verify.credited,
+            Some(&verified_claims),
+        )?;
         self.apply_adopted_seed_reconcile(
             deps,
             &verify.signed,
@@ -365,8 +379,14 @@ impl DocumentSyncStepMachine {
         {
             (None, old_peer)
         } else {
-            let (salt, peer) =
-                sample_fresh_peer_salt_for_step(deps, signed, old_peer, &self.local_id)?;
+            let (salt, peer) = sample_fresh_peer_salt_for_step(
+                deps,
+                signed,
+                old_peer,
+                &self.app_kind,
+                &self.local_id,
+                Some(&self.document_id),
+            )?;
             (Some(salt), peer)
         };
         let working = build_reconciled_working_doc(
@@ -381,6 +401,14 @@ impl DocumentSyncStepMachine {
         let unsent = if working.oplog_vv() == *signed_ops {
             Zeroizing::new(Vec::new())
         } else {
+            let claim_salt = new_salt.as_deref().or(row.peer_salt.as_deref());
+            crate::sync::documents::peer_claim::ensure_step_peer_claim(
+                deps,
+                &working,
+                write_peer,
+                &self.document_id,
+                claim_salt,
+            )?;
             Zeroizing::new(export_updates_since(&working, Some(signed_vv))?)
         };
         let snapshot = Zeroizing::new(export_full_history_snapshot(&working)?);

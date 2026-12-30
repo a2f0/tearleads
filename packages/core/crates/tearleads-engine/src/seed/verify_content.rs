@@ -442,6 +442,9 @@ pub(super) fn stored_metadata_matches(doc: &LoroDoc, kind: &str) -> bool {
     let mut schema_ok = false;
     let mut extra = false;
     meta.for_each(|k, v| {
+        if tearleads_core::keying::document::is_peer_claim_metadata_key(k) {
+            return;
+        }
         entries += 1;
         match k {
             "kind" => {

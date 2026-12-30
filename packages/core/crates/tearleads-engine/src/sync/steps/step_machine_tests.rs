@@ -190,10 +190,10 @@ fn runtime_peer_seed_matches_record_peer_derivation_before_and_after_peer_salt()
         "runtime_peer_seed must not collapse to raw base_peer_id"
     );
 
-    // After 409 peer-refusal rebase writes peer_salt: both helpers must stay identical
+    // After rebase writes peer_salt: non-canonical device id uses seed, canonical enrolled uses HKDF.
     rec.peer_salt = Some("salt-rebase-409".to_owned());
     upsert_document(&mut storage, &rec).unwrap();
-    let expected_salted = derive_record_peer_id(
+    let expected_seed_salted = derive_record_peer_id(
         seed,
         Some("user-self"),
         "doc-local-1",
@@ -203,8 +203,29 @@ fn runtime_peer_seed_matches_record_peer_derivation_before_and_after_peer_salt()
     let actual_salted = exec
         .peer_id_for_document(&mut storage, "documents", "doc-local-1")
         .unwrap();
-    assert_eq!(actual_salted, expected_salted);
+    assert_eq!(actual_salted, expected_seed_salted);
     assert_ne!(actual_salted, expected_unsalted);
+
+    let mut enrolled = make_author(1);
+    enrolled.signer_device_id = format!(
+        "device:11111111-1111-4111-8111-111111111111:{}",
+        "a".repeat(64)
+    );
+    let hkdf_exec =
+        DefaultSyncLaneExecutor::new(enrolled, CallerUnwrapKeys::default(), "documents", 99)
+            .with_runtime_peer_seed(seed);
+    let expected_hkdf = crate::sync::peer_claim::derive_signed_record_peer_id(
+        &hkdf_exec.author().signer_public_key,
+        "doc-srv-1",
+        "salt-rebase-409",
+    )
+    .unwrap();
+    assert_eq!(
+        hkdf_exec
+            .peer_id_for_document(&mut storage, "documents", "doc-local-1")
+            .unwrap(),
+        expected_hkdf
+    );
 
     // Legacy executor without runtime_peer_seed still honors resolve_document_peer_id fallback
     let legacy =
@@ -217,6 +238,7 @@ fn runtime_peer_seed_matches_record_peer_derivation_before_and_after_peer_salt()
         None,
         99,
         "user-self",
+        None,
     )
     .unwrap();
     assert_eq!(legacy, legacy_via_seed);

@@ -76,6 +76,30 @@ impl HeldPeople {
         });
     }
 
+    /// Keeps only people corroborated by `document`'s verified folders and group
+    /// policies. Unvouched `PeerClaim` candidates are dropped so untrusted claim
+    /// metadata can neither abort sync with `HashMismatch` nor bypass corroboration.
+    #[inline(never)]
+    pub(in crate::sync) fn retain_vouched_for_document(
+        &mut self,
+        document: &serde_json::Value,
+        organization_id: &str,
+        groups: &StringMap<crate::sync::mutations::GroupPrincipalPolicyRef>,
+    ) {
+        self.0.retain(|person| {
+            if !person.belongs_to(Some(organization_id)) {
+                return false;
+            }
+            let named = crate::sync::mutations::projection_signers::named_in_verified_document(
+                document,
+                organization_id,
+                person.user_id(),
+                groups,
+            );
+            !named.is_empty() && named.into_iter().all(|it| person.matches(it))
+        });
+    }
+
     /// The keys in `known` and those of everyone here scoped to `organization_id`.
     pub(in crate::sync) fn signers_for_org<'k>(
         &self,

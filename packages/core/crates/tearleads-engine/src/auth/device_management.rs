@@ -138,8 +138,12 @@ pub struct UserDeviceSummary {
     pub added_at: String,
     /// Decrypted optional display label (`None` if unset or unreadable).
     pub label: Option<String>,
+    /// `true` when `encrypted_label` was present on the chain head but failed decryption.
+    pub label_unreadable: bool,
     /// Decrypted optional platform/OS descriptor (`None` if unset or unreadable).
     pub descriptor: Option<UserDeviceDescriptor>,
+    /// `true` when `encrypted_descriptor` was present on the chain head but failed decryption.
+    pub descriptor_unreadable: bool,
     /// Whether this entry matches the caller's `current_device_id`.
     pub is_current_device: bool,
 }

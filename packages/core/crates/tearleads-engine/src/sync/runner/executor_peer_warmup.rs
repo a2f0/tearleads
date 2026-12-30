@@ -8,10 +8,10 @@ use std::fmt;
 #[path = "executor_peer_warmup_pins.rs"]
 mod pins;
 pub(crate) use pins::decode_pin_public_keys;
+use pins::{is_skippable_best_effort_error, register_root_signer_keys, store_fetched_observed_pin};
 pub(in crate::sync) use pins::{
     lookup_stored_pin, record_refusal, warm_pinned_root_signers_from_storage,
 };
-use pins::{register_root_signer_keys, store_fetched_observed_pin};
 
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
@@ -32,6 +32,10 @@ use crate::sync::{SyncError, validate_path_segment};
 
 /// Maximum distinct collaborator user chains warmed during a single sync pass.
 const MAX_PEER_WARMUPS_PER_PASS: usize = 64;
+/// Maximum distinct unverified `PeerClaim` author chains warmed per pulled page.
+pub(in crate::sync) const MAX_CLAIM_AUTHOR_WARMUPS_PER_PAGE: usize = 8;
+/// Maximum distinct unverified `PeerClaim` author chains warmed across one pull/verify pass.
+pub(in crate::sync) const MAX_CLAIM_AUTHOR_WARMUPS_PER_PASS: usize = 32;
 
 enum PeerWarmupPhase {
     NextUser,
@@ -51,6 +55,8 @@ pub(in crate::sync) struct PeerChainWarmupStep {
     named_states: StringMap<Vec<String>>,
     /// Whom this device did not know, unless they are stored right away.
     held: Option<HeldPeople>,
+    /// When `true` (for unverified `PeerClaim` authors), skip per-user errors instead of aborting.
+    best_effort: bool,
     phase: PeerWarmupPhase,
 }
 
@@ -77,6 +83,27 @@ impl PeerChainWarmupStep {
     ) -> Self {
         let left = MAX_PEER_WARMUPS_PER_PASS.saturating_sub(attempted_users.len());
         Self::up_to_org(left, organization_id, candidates, attempted_users)
+    }
+
+    /// Warms unverified `PeerClaim` author candidates under a dedicated best-effort cap.
+    #[must_use]
+    pub(in crate::sync) fn for_claim_authors(
+        organization_id: Option<&str>,
+        mut candidates: Vec<String>,
+        attempted_claim_users: &StringSet,
+        per_page_limit: usize,
+    ) -> Self {
+        let pass_left =
+            MAX_CLAIM_AUTHOR_WARMUPS_PER_PASS.saturating_sub(attempted_claim_users.len());
+        candidates.retain(|uid| tearleads_core::keying::device::fields::is_uuid_v4(uid));
+        Self::up_to_org(
+            per_page_limit.min(pass_left),
+            organization_id,
+            candidates,
+            attempted_claim_users,
+        )
+        .holding()
+        .best_effort()
     }
 
     /// Reads every candidate in `organization_id`, as none may be left out here.
@@ -138,6 +165,7 @@ impl PeerChainWarmupStep {
             remaining,
             named_states: StringMap::new(),
             held: None,
+            best_effort: false,
             phase: PeerWarmupPhase::NextUser,
         }
     }
@@ -146,6 +174,15 @@ impl PeerChainWarmupStep {
     #[must_use]
     pub(in crate::sync) fn holding(mut self) -> Self {
         self.held = Some(HeldPeople::default());
+        self
+    }
+
+    /// Makes per-user identity/chain failures non-fatal (used strictly for
+    /// unverified `PeerClaim` author warmups so malformed IDs or 4xx/5xx/bad
+    /// chains fall back to `direct` instead of stalling sync or `verifyHistory`).
+    #[must_use]
+    pub(super) const fn best_effort(mut self) -> Self {
+        self.best_effort = true;
         self
     }
 
@@ -215,98 +252,108 @@ impl PeerChainWarmupStep {
         attempted_users: &mut StringSet,
     ) -> Result<SyncStepProgress<()>, SyncError> {
         loop {
-            match std::mem::replace(&mut self.phase, PeerWarmupPhase::NextUser) {
-                PeerWarmupPhase::NextUser => {
-                    let Some((organization_id, user_id)) = self.remaining.pop_front() else {
-                        return Ok(SyncStepProgress::Done(()));
-                    };
-                    let key = scoped_user_key(organization_id.as_deref(), &user_id);
-                    if !attempted_users.insert(key) {
-                        continue;
-                    }
-                    if let Some((pin, pin_scope)) = lookup_stored_pin(
-                        deps.storage,
-                        deps.env.api_origin,
-                        organization_id.as_deref(),
-                        &user_id,
-                    )? {
-                        self.phase = sync_pinned_device_chain(
-                            deps.exec,
-                            organization_id,
-                            &pin_scope,
-                            user_id,
-                            &pin,
-                            false,
-                        )?;
-                        continue;
-                    }
-                    let req = deps.env.build_json_request(
-                        HttpMethod::Get,
-                        &format!("/auth/user-identity/{user_id}"),
-                        None,
-                        true,
-                    )?;
-                    self.phase = PeerWarmupPhase::AwaitIdentity {
-                        organization_id,
-                        user_id,
-                    };
-                    return Ok(SyncStepProgress::NeedHttp(req));
+            match self.step_phase(deps, incoming.take(), attempted_users) {
+                Ok(Some(progress)) => return Ok(progress),
+                Ok(None) => {}
+                Err(err) if self.best_effort && is_skippable_best_effort_error(&err) => {
+                    self.phase = PeerWarmupPhase::NextUser;
                 }
-                PeerWarmupPhase::AwaitIdentity {
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    fn step_phase<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        attempted_users: &mut StringSet,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        match std::mem::replace(&mut self.phase, PeerWarmupPhase::NextUser) {
+            PeerWarmupPhase::NextUser => {
+                let Some((organization_id, user_id)) = self.remaining.pop_front() else {
+                    return Ok(Some(SyncStepProgress::Done(())));
+                };
+                let key = scoped_user_key(organization_id.as_deref(), &user_id);
+                if !attempted_users.insert(key) {
+                    return Ok(None);
+                }
+                if let Some((pin, pin_scope)) = lookup_stored_pin(
+                    deps.storage,
+                    deps.env.api_origin,
+                    organization_id.as_deref(),
+                    &user_id,
+                )? {
+                    self.phase = sync_pinned_device_chain(
+                        deps.exec,
+                        organization_id,
+                        &pin_scope,
+                        user_id,
+                        &pin,
+                        false,
+                    )?;
+                    return Ok(None);
+                }
+                let req = deps.env.build_json_request(
+                    HttpMethod::Get,
+                    &format!("/auth/user-identity/{user_id}"),
+                    None,
+                    true,
+                )?;
+                self.phase = PeerWarmupPhase::AwaitIdentity {
                     organization_id,
                     user_id,
-                } => {
-                    let raw = require_incoming_response(incoming.take(), "peer_warmup_identity")?;
-                    let resp = match decode_step_json_response(raw) {
-                        Ok(val) => val,
-                        Err(SyncError::HttpStatus(http)) if http.status == 404 => continue,
-                        Err(err) => return Err(err),
-                    };
-                    if let Some(progress) =
-                        self.handle_fetched_identity(deps, organization_id, user_id, &resp)?
+                };
+                Ok(Some(SyncStepProgress::NeedHttp(req)))
+            }
+            PeerWarmupPhase::AwaitIdentity {
+                organization_id,
+                user_id,
+            } => {
+                let raw = require_incoming_response(incoming, "peer_warmup_identity")?;
+                let resp = match decode_step_json_response(raw) {
+                    Ok(val) => val,
+                    Err(SyncError::HttpStatus(http)) if http.status == 404 => return Ok(None),
+                    Err(err) => return Err(err),
+                };
+                self.handle_fetched_identity(deps, organization_id, user_id, &resp)
+            }
+            PeerWarmupPhase::SyncDeviceChain(state) => Ok(self
+                .step_known_devices(deps, state, incoming)?
+                .map(SyncStepProgress::NeedHttp)),
+            PeerWarmupPhase::AwaitDevices(mut read) => {
+                let raw = require_incoming_response(incoming, "peer_warmup_devices")?;
+                let (person, pages) = &mut *read;
+                let is_last = match decode_step_json_response(raw) {
+                    // The server has no devices of theirs.
+                    Err(SyncError::HttpStatus(http))
+                        if http.status == 404 && pages.is_at_first_page() =>
                     {
-                        return Ok(progress);
+                        true
                     }
+                    page => pages.add_page(&page?)?,
+                };
+                if !is_last {
+                    return self.read_devices(deps, read).map(Some);
                 }
-                PeerWarmupPhase::SyncDeviceChain(state) => {
-                    if let Some(req) = self.step_known_devices(deps, state, incoming.take())? {
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    }
+                let org_id = person.organization_id().map(str::to_owned);
+                let user_id = person.user_id().to_owned();
+                // The app can have stored an identity meanwhile. That one stays.
+                if get_effective_user_identity_pin(
+                    deps.storage,
+                    deps.env.api_origin,
+                    org_id.as_deref(),
+                    &user_id,
+                )?
+                .is_some()
+                {
+                    let _ = attempted_users.remove(&scoped_user_key(org_id.as_deref(), &user_id));
+                    self.remaining.push_front((org_id, user_id));
+                    return Ok(None);
                 }
-                PeerWarmupPhase::AwaitDevices(mut read) => {
-                    let raw = require_incoming_response(incoming.take(), "peer_warmup_devices")?;
-                    let (person, pages) = &mut *read;
-                    let is_last = match decode_step_json_response(raw) {
-                        // The server has no devices of theirs.
-                        Err(SyncError::HttpStatus(http))
-                            if http.status == 404 && pages.is_at_first_page() =>
-                        {
-                            true
-                        }
-                        page => pages.add_page(&page?)?,
-                    };
-                    if !is_last {
-                        return self.read_devices(deps, read);
-                    }
-                    let org_id = person.organization_id().map(str::to_owned);
-                    let user_id = person.user_id().to_owned();
-                    // The app can have stored an identity meanwhile. That one stays.
-                    if get_effective_user_identity_pin(
-                        deps.storage,
-                        deps.env.api_origin,
-                        org_id.as_deref(),
-                        &user_id,
-                    )?
-                    .is_some()
-                    {
-                        let _ =
-                            attempted_users.remove(&scoped_user_key(org_id.as_deref(), &user_id));
-                        self.remaining.push_front((org_id, user_id));
-                        continue;
-                    }
-                    let (person, pages) = *read;
-                    self.finish_newcomer(deps, person, pages, attempted_users)?;
-                }
+                let (person, pages) = *read;
+                self.finish_newcomer(deps, person, pages, attempted_users)?;
+                Ok(None)
             }
         }
     }
@@ -381,7 +428,9 @@ impl PeerChainWarmupStep {
             return HeldPeople::of(person).store_vouched(deps, &vouched);
         }
         added.map_err(|err| of_devices(&user_id, err))?;
-        let _ = attempted_users.remove(&named_key);
+        if !self.best_effort {
+            let _ = attempted_users.remove(&named_key);
+        }
         self.held.get_or_insert_default().add(person);
         Ok(())
     }

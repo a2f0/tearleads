@@ -388,10 +388,18 @@ manifest, authorizing paths, content-key bundle, local checkpoints, and every
 active attachment binding's signature and write authorization before the page
 gets a single field. A tampered or rolled-back answer is refused, Get Info shows
 an error, and keying or attachment-verification refusals are recorded in the
-engine's local security-incident ledger. A server can still withhold a newer
-state, as [above](#rollback-and-split-view). Edit attribution shown on Document
-Info's Attribution tab remains a server-indexed summary filtered locally by this
-device's final void verdicts.
+engine's local security-incident ledger. Edit attribution shown on Document
+Info's Attribution tab, inline blame, and History views is derived locally in
+Rust from `document_verified_attribution` (verified write-header signatures,
+hashes, decoded Loro spans, and ML-DSA-87 `PeerClaim` peer-key bindings verified
+against `UserDeviceState` chains; blame, contributors, and history stops credit
+the verified `WriteHeader` uploader while `"relayed"` spans surface the claimed
+peer holder separately because `PeerClaim` binds the peer key rather than
+signing individual relayed operations); a server can still withhold newer
+updates or serve split `UserDeviceState` heads to cold devices without
+transparency witnessing (see
+[#3771](https://github.com/a2f0/tearleads/issues/3771) Gate 3 and
+[above](#rollback-and-split-view)).
 
 ### Substituted First-Contact Signer Key
 

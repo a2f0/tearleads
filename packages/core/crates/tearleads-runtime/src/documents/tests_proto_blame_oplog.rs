@@ -50,11 +50,11 @@ fn make_update(
         signed_at: "2026-04-12T10:00:00Z".to_owned(),
         server_created_at: "2026-04-12T10:00:01Z".to_owned(),
         transparency: TransparencyProofCoords::default(),
-        spans: vec![IncomingAttributionSpan {
+        spans: vec![IncomingAttributionSpan::plain(
             peer_id,
             start_counter,
             end_counter,
-        }],
+        )],
     }
 }
 

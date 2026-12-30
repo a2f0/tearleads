@@ -290,6 +290,7 @@ fn sync_recovery_and_push_types_redact_debug_output() {
         writer_public_key: &[0x11_u8; 4],
         writer_secret_key: Zeroizing::new(vec![0x8d_u8; 32]),
         content_key_bundle: None,
+        peer_signer_keys: None,
         rekey_only_pass_count: 0,
         now_iso: "2026-04-01T00:00:00Z",
     };

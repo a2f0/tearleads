@@ -1,8 +1,6 @@
 import {
   type DocumentHistory,
   type DocumentHistoryVerification,
-  type DocumentHistoryVerifiedRange,
-  type DocumentHistoryVersion,
   DocumentRawHistoryUnavailableError,
   type EngineClient,
   type Tearleads,
@@ -10,9 +8,10 @@ import {
 import {
   EngineRemoteWorkflowError,
   ensureAuthenticatedEngineSyncSession,
-  isPlainRecord,
   loadEngineDocumentSummary,
   openEngineDocumentHistoryFromSnapshot,
+  parseEngineDocumentHistoryVerifiedRanges,
+  parseEngineHistoryVersion,
   readRecordField,
   runEngineRemoteContainerMutation,
 } from "@tearleads/client-sdk/engine-workflows";
@@ -32,66 +31,6 @@ export interface DocumentHistoryVerificationControls {
   readonly state: DocumentHistoryVerificationState;
   /** Check the capture against the signed uploads the server holds. */
   readonly verify: () => void;
-}
-
-function parseHistoryVersion(value: unknown): DocumentHistoryVersion | null {
-  if (!Array.isArray(value)) return null;
-  const entries: Array<{ readonly counter: number; readonly peerId: string }> =
-    [];
-  for (const item of value) {
-    if (!isPlainRecord(item)) return null;
-    const peerId = readRecordField(item, "peerId");
-    const counter = readRecordField(item, "counter");
-    if (typeof peerId !== "string" || typeof counter !== "number") {
-      return null;
-    }
-    entries.push({ counter, peerId });
-  }
-  return entries;
-}
-
-function parseVerifiedRanges(
-  value: unknown,
-): ReadonlyArray<DocumentHistoryVerifiedRange> | null {
-  if (!Array.isArray(value)) return null;
-  const ranges: DocumentHistoryVerifiedRange[] = [];
-  for (const item of value) {
-    if (!isPlainRecord(item)) return null;
-    const authorityKind = readRecordField(item, "authorityKind");
-    const createdAt = readRecordField(item, "createdAt");
-    const endCounter = readRecordField(item, "endCounter");
-    const peerId = readRecordField(item, "peerId");
-    const signedAt = readRecordField(item, "signedAt");
-    const startCounter = readRecordField(item, "startCounter");
-    const updateId = readRecordField(item, "updateId");
-    const writerKeyFingerprint = readRecordField(item, "writerKeyFingerprint");
-    const writerUserId = readRecordField(item, "writerUserId");
-    if (
-      authorityKind !== "direct" ||
-      typeof createdAt !== "string" ||
-      typeof endCounter !== "number" ||
-      typeof peerId !== "string" ||
-      typeof signedAt !== "string" ||
-      typeof startCounter !== "number" ||
-      typeof updateId !== "string" ||
-      typeof writerKeyFingerprint !== "string" ||
-      typeof writerUserId !== "string"
-    ) {
-      return null;
-    }
-    ranges.push({
-      authorityKind,
-      createdAt,
-      endCounter,
-      peerId,
-      signedAt,
-      startCounter,
-      updateId,
-      writerKeyFingerprint,
-      writerUserId,
-    });
-  }
-  return ranges;
 }
 
 function mapEngineVerifyErrorToUnavailable(
@@ -171,10 +110,12 @@ async function parseEngineVerifyOutcome(
       status: "unavailable",
     };
   }
-  const localVersion = parseHistoryVersion(
+  const localVersion = parseEngineHistoryVersion(
     readRecordField(data, "localVersion"),
   );
-  const ranges = parseVerifiedRanges(readRecordField(data, "ranges"));
+  const ranges = parseEngineDocumentHistoryVerifiedRanges(
+    readRecordField(data, "ranges"),
+  );
   const serverAhead = readRecordField(data, "serverAhead");
   const voidUpdateCount = readRecordField(data, "voidUpdateCount");
   if (

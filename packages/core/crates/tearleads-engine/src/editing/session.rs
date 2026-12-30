@@ -38,6 +38,7 @@ pub struct DocumentSession {
     app_kind: String,
     local_id: String,
     peer_id: PeerID,
+    peer_claim_signer: Option<crate::sync::peer_claim::PeerClaimSigner>,
     pub(super) doc: LoroDoc,
     record: DocumentRecord,
     pub(super) container_id: Option<String>,
@@ -82,6 +83,7 @@ impl DocumentSession {
             app_kind: options.app_kind.clone(),
             local_id: options.local_id.clone(),
             peer_id: options.peer_id,
+            peer_claim_signer: options.peer_claim_signer.clone(),
             doc: loaded.doc,
             record: loaded.record,
             container_id: loaded.container_id,
@@ -363,6 +365,29 @@ impl DocumentSession {
         search_index_mode: SearchIndexMode,
         now_iso: &str,
     ) -> Result<DeltaPersistResult, EditingError> {
+        if self.lifecycle.unsaved_local_edits()
+            && let (Some(signer), Some(salt), Some(scope_doc_id)) = (
+                self.peer_claim_signer.as_ref(),
+                self.record.peer_salt.as_deref(),
+                crate::sync::peer_claim::resolve_peer_claim_document_id(
+                    &self.app_kind,
+                    &self.local_id,
+                    self.record.document_id.as_deref(),
+                    self.record.recovery_document_id.as_deref(),
+                ),
+            )
+            && crate::sync::peer_claim::ensure_peer_claim_in_doc(
+                &self.doc,
+                rng,
+                self.peer_id,
+                &scope_doc_id,
+                salt,
+                signer,
+                now_iso,
+            )?
+        {
+            self.doc.commit();
+        }
         let staged_attachments: Vec<AttachmentBlobProjectionRecord> = self
             .pending_attachment_projections
             .values()

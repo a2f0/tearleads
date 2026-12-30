@@ -103,9 +103,9 @@ pub fn validate_single_name(raw: &str, label: &str) -> Result<String, VfsError> 
 /// Returns [`VfsError`] if the note does not exist, lacks a server
 /// `document_id`, is not a `note`, is read-only (at either container or
 /// document level), was terminally purged, or if `peer_id == 0`.
-pub fn vfs_update_note<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub fn vfs_update_note<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     folder_path: &str,
     file_name: &str,
     content_utf8: &str,
@@ -120,35 +120,56 @@ pub fn vfs_update_note<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     vfs_update_note_with_peer_resolver(
         storage,
         rng,
-        folder_path,
-        file_name,
-        content_utf8,
-        now_iso,
+        &VfsNoteWriteInput {
+            folder_path,
+            file_name,
+            content_utf8,
+            now_iso,
+            claim_signer: None,
+        },
         |_doc| Ok(peer_id),
     )
 }
 
+/// Parameters for [`vfs_update_note_with_peer_resolver`].
+#[derive(Debug, Clone, Copy)]
+pub struct VfsNoteWriteInput<'a> {
+    /// Target folder path inside the VFS.
+    pub folder_path: &'a str,
+    /// Target note filename (with or without `.md`).
+    pub file_name: &'a str,
+    /// Replacement UTF-8 note text.
+    pub content_utf8: &'a str,
+    /// ISO-8601 mutation timestamp.
+    pub now_iso: &'a str,
+    /// Optional enrolled device signer for embedding a signed `PeerClaim`.
+    pub claim_signer: Option<&'a crate::sync::peer_claim::PeerClaimSigner>,
+}
+
 /// Variant of [`vfs_update_note`] that resolves the non-zero Loro `peer_id`
 /// from the matched [`DocumentRecord`] (e.g. honoring its persisted
-/// `peer_salt` and checking session guards before mutating SQLite).
+/// `peer_salt` and checking session guards before mutating SQLite) and
+/// optionally embeds a signed `PeerClaim` when `input.claim_signer` is set.
 ///
 /// # Errors
 /// Returns [`VfsError`] on path/permission/target failure, resolver refusal,
 /// zero `peer_id`, or persistence/CRDT failure.
-pub fn vfs_update_note_with_peer_resolver<S, R, F>(
+pub fn vfs_update_note_with_peer_resolver<S, F>(
     storage: &mut S,
-    rng: &mut R,
-    folder_path: &str,
-    file_name: &str,
-    content_utf8: &str,
-    now_iso: &str,
+    rng: &mut dyn RngPort,
+    input: &VfsNoteWriteInput<'_>,
     resolve_peer: F,
 ) -> Result<VfsWriteOutcome, VfsError>
 where
     S: StoragePort + ?Sized,
-    R: RngPort + ?Sized,
     F: FnOnce(&DocumentRecord) -> Result<u64, VfsError>,
 {
+    let (folder_path, file_name, content_utf8, now_iso) = (
+        input.folder_path,
+        input.file_name,
+        input.content_utf8,
+        input.now_iso,
+    );
     let clean_name = validate_single_name(file_name, "note file")?;
     let normalized_file = if clean_name.to_ascii_lowercase().ends_with(".md") {
         clean_name.clone()
@@ -176,10 +197,10 @@ where
         reconstruct_document_from_storage(storage, "documents", &resolved.local_id, peer_id)?.doc;
     let export_from = resolve_export_base_version(&resolved.doc_row, &doc)?;
     set_document_text(&doc, content_utf8)?;
-    let current_vv = encode_version_vector(&doc);
-    let has_unexported_ops =
-        !satisfies_version_vector(Some(&export_from), &current_vv).unwrap_or(false);
-    if !has_unexported_ops {
+    let before_claim_vv = encode_version_vector(&doc);
+    let has_content_ops =
+        !satisfies_version_vector(Some(&export_from), &before_claim_vv).unwrap_or(false);
+    if !has_content_ops {
         return Ok(VfsWriteOutcome {
             local_id: resolved.local_id,
             document_id: resolved.server_doc_id,
@@ -190,6 +211,27 @@ where
             slice_changes: ProjectionSliceChanges::default(),
         });
     }
+    if let (Some(signer), Some(salt)) = (
+        input.claim_signer,
+        resolved
+            .doc_row
+            .peer_salt
+            .as_deref()
+            .filter(|s| !s.is_empty()),
+    ) && crate::sync::peer_claim::ensure_peer_claim_in_doc(
+        &doc,
+        rng,
+        peer_id,
+        &resolved.server_doc_id,
+        salt,
+        signer,
+        now_iso,
+    )
+    .map_err(|err| VfsError::Invalid(err.to_string()))?
+    {
+        doc.commit();
+    }
+    let current_vv = encode_version_vector(&doc);
 
     persist_vfs_note_delta(
         storage,
@@ -205,9 +247,9 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn persist_vfs_note_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+fn persist_vfs_note_delta<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     container: &ContainerRecord,
     resolved: ResolvedServerNote,
     doc: &loro::LoroDoc,

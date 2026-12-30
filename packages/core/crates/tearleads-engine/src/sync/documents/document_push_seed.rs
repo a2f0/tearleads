@@ -57,6 +57,7 @@ pub(crate) struct CommittedSeedAttribution {
     pub(crate) writer_user_id: String,
     pub(crate) writer_device_id: String,
     pub(crate) writer_key_fingerprint: String,
+    pub(crate) writer_public_key: Vec<u8>,
     pub(crate) signed_at: String,
     pub(crate) server_created_at: String,
 }
@@ -70,6 +71,7 @@ pub(crate) struct PreparedInitialSeedUpdate {
     pub(crate) writer_user_id: String,
     pub(crate) writer_device_id: String,
     pub(crate) writer_key_fingerprint: String,
+    pub(crate) writer_public_key: Vec<u8>,
     pub(crate) signed_at: String,
     pub(crate) recovery_republish: bool,
     pub(crate) wire_json: Value,
@@ -95,6 +97,7 @@ impl PreparedInitialSeedUpdate {
             writer_user_id: self.writer_user_id.clone(),
             writer_device_id: self.writer_device_id.clone(),
             writer_key_fingerprint: self.writer_key_fingerprint.clone(),
+            writer_public_key: self.writer_public_key.clone(),
             signed_at: self.signed_at.clone(),
             server_created_at: server_created_at.to_owned(),
         }
@@ -283,6 +286,7 @@ where
         writer_user_id: input.author.signer_user_id.clone(),
         writer_device_id: input.author.signer_device_id.clone(),
         writer_key_fingerprint,
+        writer_public_key: input.author.signer_public_key.clone(),
         signed_at: input.now_iso.to_owned(),
         recovery_republish: snap.recovery_republish,
         wire_json,
@@ -323,6 +327,8 @@ pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
         }
         let _ = settle_queued_history_update(tx, app_kind, local_id, seed_update_id)?;
         if let Some(attr) = attribution {
+            let verified_claims =
+                resolve_seed_peer_claims(tx, app_kind, local_id, document_id, attr);
             let incoming = build_verified_incoming_update(&VerifiedSpanUpdateInput {
                 update_id: seed_update_id,
                 partial_start_vv: &attr.partial_start_vv,
@@ -332,6 +338,7 @@ pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
                 writer_key_fingerprint: &attr.writer_key_fingerprint,
                 signed_at: &attr.signed_at,
                 server_created_at: &attr.server_created_at,
+                peer_claims: verified_claims.as_ref(),
             })?;
             let _ = record_document_verified_attribution(tx, app_kind, local_id, &[incoming])?;
         }
@@ -353,4 +360,48 @@ pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
         Ok(())
     })?;
     Ok(())
+}
+
+#[inline(never)]
+fn resolve_seed_peer_claims<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    attr: &CommittedSeedAttribution,
+) -> Option<
+    tearleads_core::canonical::StringMap<tearleads_core::keying::document::SignedDocumentPeerClaim>,
+> {
+    if attr.writer_public_key.len() != tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES {
+        return None;
+    }
+    let recon =
+        super::tail_settlement::reconstruct_document_from_storage(tx, app_kind, local_id, 1)
+            .ok()?;
+    let peers: Vec<String> = recon
+        .doc
+        .oplog_vv()
+        .keys()
+        .map(ToString::to_string)
+        .collect();
+    if peers.is_empty() {
+        return None;
+    }
+    let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
+    let mut keys = crate::sync::WriterKeyMap::new();
+    let _ = keys.insert(
+        super::document_sync_wire::WriterKeyIdentity::new(
+            &attr.writer_user_id,
+            &attr.writer_device_id,
+            &attr.writer_key_fingerprint,
+        ),
+        attr.writer_public_key.clone(),
+    );
+    let verified = super::peer_claim::resolve_verified_peer_claims_in_doc(
+        &recon.doc,
+        document_id,
+        &peer_refs,
+        &keys,
+    );
+    (!verified.is_empty()).then_some(verified)
 }

@@ -9,11 +9,13 @@ use tearleads_client::repos::document_attribution::{
     replace_document_verified_attribution,
 };
 use tearleads_client::repos::documents::get_document;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 
 use crate::crdt::{encode_base64, export_full_history_snapshot};
 use crate::editing::{
-    CreditedHistoryUpdate, compare_local_and_signed_docs, credit_document_history_updates,
+    CreditedHistoryUpdate, compare_local_and_signed_docs,
+    credit_document_history_updates_with_claims,
 };
 
 use crate::sync::SyncError;
@@ -22,9 +24,68 @@ use crate::sync::documents::document_attribution::{
     read_committed_and_baseline_spans,
 };
 use crate::sync::documents::document_pull_judge::AcceptedRemoteUpdate;
+use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
 use crate::sync::documents::tail_settlement::reconstruct_document_from_storage;
 use crate::sync::mutations::ContainerMutationAuthor;
+use crate::sync::steps::doc::step_doc_pull_dek::PullPageContext;
+use crate::sync::steps::doc::step_doc_verify::{
+    MAX_CONSECUTIVE_EMPTY_VERIFY_PAGES, VerifyScratchState,
+};
 use crate::sync::transport::remote_reset::run_sync_savepoint;
+
+pub(in crate::sync) fn advance_verify_cursor_after_page(
+    state: &mut VerifyScratchState,
+    page: PullPageContext,
+    deferred_ids: &[String],
+    judged_count: usize,
+) -> Option<(DocumentPullFrontier, DocumentPullFrontier, u32)> {
+    if deferred_ids.is_empty() {
+        let Some(next_cursor) = page.response.pull_page.next_cursor else {
+            state.page_cursor = None;
+            return None;
+        };
+        if !state.seen_cursors.insert(next_cursor.clone()) {
+            state.stop_reason = Some(VerifyStopReason::Rejected);
+            return None;
+        }
+        if judged_count == 0 {
+            state.empty_page_streak = state.empty_page_streak.saturating_add(1);
+            if state.empty_page_streak >= MAX_CONSECUTIVE_EMPTY_VERIFY_PAGES {
+                state.stop_reason = Some(VerifyStopReason::Unsettled);
+                return None;
+            }
+        } else {
+            state.empty_page_streak = 0;
+        }
+        state.page_cursor = Some(next_cursor);
+    } else {
+        if judged_count == 0 {
+            state.stop_reason = Some(VerifyStopReason::Unsettled);
+            return None;
+        }
+        // Known final voids can be recorded after a deferred update, so exclude
+        // deferred updates by id rather than assuming a prefix split.
+        let deferred: StringSet = deferred_ids.iter().map(String::as_str).collect();
+        state.judged_ids.extend(
+            page.response
+                .updates
+                .into_iter()
+                .filter(|update| !deferred.contains(update.id.as_str()))
+                .map(|update| update.id),
+        );
+    }
+    let next_page_count = page.page_count.saturating_add(1);
+    let max_pages = state.max_updates.saturating_mul(2).saturating_add(16);
+    if usize::try_from(next_page_count).is_ok_and(|pages| pages >= max_pages) {
+        state.stop_reason = Some(VerifyStopReason::Unsettled);
+        return None;
+    }
+    let mut next_frontier = page.base_frontier.clone();
+    next_frontier.local_version_vector = None;
+    next_frontier.processed_through_update_id = None;
+    next_frontier.pull_cursor.clone_from(&state.page_cursor);
+    Some((page.base_frontier, next_frontier, next_page_count))
+}
 
 pub(in crate::sync) fn local_author_from_mutation_author(
     author: &ContainerMutationAuthor,
@@ -89,6 +150,11 @@ pub(in crate::sync) struct VerifyHistoryReportInput<'a> {
     pub(in crate::sync) signed: &'a LoroDoc,
     pub(in crate::sync) stop_reason: Option<VerifyStopReason>,
     pub(in crate::sync) credited: &'a [CreditedHistoryUpdate],
+    pub(in crate::sync) peer_claims: Option<
+        &'a tearleads_core::canonical::StringMap<
+            tearleads_core::keying::document::SignedDocumentPeerClaim,
+        >,
+    >,
     pub(in crate::sync) local_author: &'a LocalUncommittedAuthor,
     pub(in crate::sync) served_update_count: usize,
     pub(in crate::sync) void_update_count: usize,
@@ -155,7 +221,8 @@ pub(in crate::sync) fn build_verify_history_report<S: StoragePort + ?Sized>(
     run_sync_savepoint(storage, "verify_doc_history_backfill", |tx| {
         let recon = reconstruct_document_from_storage(tx, input.app_kind, input.local_id, 1)?;
         let comparison = compare_local_and_signed_docs(&recon.doc, input.signed);
-        let ranges = credit_document_history_updates(input.credited)?;
+        let ranges =
+            credit_document_history_updates_with_claims(input.credited, input.peer_claims)?;
         let local_version: Vec<Value> = comparison
             .local_frontiers
             .iter()
@@ -169,7 +236,7 @@ pub(in crate::sync) fn build_verify_history_report<S: StoragePort + ?Sized>(
         let encoded_ranges: Vec<Value> = ranges
             .into_iter()
             .map(|r| {
-                crate::json_obj! {
+                let mut obj = crate::json_obj! {
                     "authorityKind": r.authority_kind,
                     "createdAt": r.created_at,
                     "endCounter": r.end_counter,
@@ -180,7 +247,21 @@ pub(in crate::sync) fn build_verify_history_report<S: StoragePort + ?Sized>(
                     "writerDeviceId": r.writer_device_id,
                     "writerKeyFingerprint": r.writer_key_fingerprint,
                     "writerUserId": r.writer_user_id,
+                };
+                if !r.author_user_id.is_empty()
+                    && let Some(map) = obj.as_object_mut()
+                {
+                    map.insert("authorUserId".to_owned(), Value::String(r.author_user_id));
+                    map.insert(
+                        "authorDeviceId".to_owned(),
+                        Value::String(r.author_device_id),
+                    );
+                    map.insert(
+                        "authorKeyFingerprint".to_owned(),
+                        Value::String(r.author_key_fingerprint),
+                    );
                 }
+                obj
             })
             .collect();
         if comparison.matches {
@@ -223,7 +304,7 @@ fn backfill_verified_attribution_in_tx<S: StoragePort + ?Sized>(
         return Ok(());
     }
     let incoming = clamp_incoming_updates_to_vv(
-        build_verified_incoming_updates_from_credited(input.credited)?,
+        build_verified_incoming_updates_from_credited(input.credited, input.peer_claims)?,
         local_vv,
     );
     let _ = replace_document_verified_attribution(tx, input.app_kind, input.local_id, &incoming)?;
@@ -301,11 +382,7 @@ mod tests {
                 signed_at: "2026-04-12T00:01:00Z".to_owned(),
                 server_created_at: "2026-04-12T00:01:01Z".to_owned(),
                 transparency: TransparencyProofCoords::default(),
-                spans: vec![IncomingAttributionSpan {
-                    peer_id: "20".to_owned(),
-                    start_counter: 0,
-                    end_counter: 4,
-                }],
+                spans: vec![IncomingAttributionSpan::plain("20".to_owned(), 0, 4)],
             }],
         )
         .unwrap();
@@ -329,6 +406,7 @@ mod tests {
                 signed: &signed,
                 stop_reason: None,
                 credited: &credited,
+                peer_claims: None,
                 local_author: &LocalUncommittedAuthor::default(),
                 served_update_count: 1,
                 void_update_count: 0,

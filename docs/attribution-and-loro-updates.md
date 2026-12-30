@@ -13,10 +13,18 @@ Each operation carries a unique `(peerId, counter)` pair, and each change
 records a self-reported commit timestamp inside the encrypted log
 ([change timestamps](../packages/loro/src/changeTimestamps.ts)).
 
-Each writer derives a separate 64-bit numeric `peerId` per user and document
-from a device-local runtime seed that never leaves the device, the signed-in
-user ID, the record ID, and the record's
-[random salt](sync/peer-ownership.md), if it has one
+Each enrolled device derives a cryptographically key-bound 64-bit numeric
+`peerId` per document via HKDF-SHA-256 over its ML-DSA-87 signing public key,
+the deterministic `documentId`, and a CSPRNG per-document
+[random salt](sync/peer-ownership.md) (`documents.peer_salt`), and embeds an
+ML-DSA-87 signed `PeerClaim` (`metadata["peerClaim:<peerId>"]`, domain
+`tearleads.keying.document-peer-claim-signing`) inside the document's encrypted
+Loro metadata before committing edits
+([peer claim keying](../packages/core/crates/tearleads-core/src/keying/document/peer_claim.rs),
+[engine peer claims](../packages/core/crates/tearleads-engine/src/sync/documents/peer_claim.rs)).
+When no enrolled signing key is available (such as signed-out local drafts or
+pre-upgrade records), the writer falls back to deriving a peer ID from the
+device-local runtime seed, user ID, record ID, and optional salt
 ([peer seed derivation](../packages/client-sdk/src/data/sync/crdtPeerSeed.ts),
 [peer ID hashing](../packages/loro/src/document.ts)). An exclusive Web Lock
 prevents two browser tabs from sharing a device seed; a second tab uses a
@@ -107,11 +115,48 @@ credited.
 
 Each resolved span carries:
 
-- `authorityKind: "direct"` for verified server-committed uploads (retaining
-  each upload's `updateId`, server receipt timestamp `serverCreatedAt`, writer
-  `signedAt`, and writer signing identity).
+- `authorityKind: "authored"` when a verified server-committed upload carries a
+  valid `PeerClaim` in the decrypted Loro document whose HKDF-bound `peerId`,
+  `documentId`, and signing identity match the `WriteHeader` uploader (treating
+  `UserDeviceState` state-hash rotations of the same physical device UUID as
+  the same authoring device).
+- `authorityKind: "relayed"` when a verified server-committed upload delivers
+  operations for a peer carrying a valid `PeerClaim` signed by a different
+  device or user (for example, offline merged history). The span records both
+  the verified `WriteHeader` uploader (`writerUserId`, `writerDeviceId`,
+  `writerKeyFingerprint`) and the peer-claim holder (`authorUserId`,
+  `authorDeviceId`, `authorKeyFingerprint`). Because `PeerClaim` binds the
+  peer key to the document rather than signing individual relayed operations,
+  blame, contributors, peer writers, and history stops continue to credit the
+  verified `WriteHeader` uploader while edit-range details surface the claimed
+  peer author alongside `authorityKind: "relayed"`.
+- `authorityKind: "direct"` for verified server-committed uploads on peers
+  without a verified `PeerClaim` (for example, pre-`PeerClaim` historical
+  updates, unsigned local drafts uploaded later, or a newly created local
+  folder's initial birth metadata update created before the server assigns its
+  `metadataDocumentId`).
 - `authorityKind: "local_uncommitted"` synthesized dynamically for unsynced
   edits authored under this signed-in device's own peer ID(s).
+
+To prevent a malicious collaborator from erasing or overwriting another peer's
+`metadata["peerClaim:<peerId>"]` LWW entry, claim verification falls back to
+scanning the Loro oplog for peer `P`'s own `MapSet` operation whenever the
+current LWW value is missing or invalid
+([peer claim extraction](../packages/core/crates/tearleads-engine/src/sync/documents/peer_claim.rs)).
+Claim signatures are verified against the author's verified
+`UserDeviceState` chain history (warmed on demand during pull and
+`verifyHistory`), requiring the cited `device:<deviceId>:<stateHash>` head to
+fall within the device's `[added_version, removed_version)` chain activity
+window (refusing pre-enrollment citations, post-removal citations, and
+cross-document replay). Because `PeerClaim.signedAt` has no external timestamp
+until transparency witnesses land, back-citing an active historical state hash
+is bounded by the `WriteHeader` uploader's authorization, which is why relayed
+spans continue to credit the verified uploader for blame and contributors. For
+the signed-in user's own devices, decrypted labels
+from `UserDeviceState` are cached in device-local SQLite (`own_device_labels`)
+and attached to attribution spans as `authorDeviceLabel` and
+`writerDeviceLabel`
+([own device labels](../packages/core/crates/tearleads-client/src/repos/devices/own_device_labels.rs)).
 
 The Rust runtime serves attribution directly from SQLite via
 `ListDocumentAttribution`, `InspectDocumentBlame`, and the
@@ -213,12 +258,23 @@ local history, and produces locally verified per-upload ranges
 
 - **Proves**: which signing key signed the upload that first delivered a range
   of `(peerId, counter)` operations among the updates the server served in
-  commit order (authenticated client-side when confirmed by `verifyHistory`,
-  subject to the server-omission limit below).
-- **Does not prove who typed an edit**: an authorized uploader's batch can
-  carry operations created by another peer.
-- **Does not detect server omission**: a server that withholds updates is
-  outside the protocol's availability guarantees
+  commit order, and — whenever a verified `PeerClaim` is present (`"authored"`
+  or `"relayed"`) — which enrolled device signing key cryptographically bound
+  that `peerId` to this `documentId` within its valid `UserDeviceState`
+  revocation window (authenticated client-side on pull, push-ack, and
+  `verifyHistory`, subject to the server-omission and transparency limits
+  below). On `"authored"` spans, the verified `WriteHeader` uploader and the
+  verified `PeerClaim` holder are the same device; on `"relayed"` spans,
+  `PeerClaim` does not sign individual relayed operations, so blame,
+  contributors, and history stops credit the verified `WriteHeader` uploader
+  while surfacing the peer-claim holder separately.
+- **Legacy unclaimed peers (`"direct"`)**: for pre-`PeerClaim` historical
+  updates or drafts created without an enrolled signing key, attribution proves
+  only which authorized key uploaded the batch, not who typed every embedded
+  operation.
+- **Does not detect server omission or split views alone**: a server that
+  withholds updates or serves split `UserDeviceState` heads to cold devices is
+  bounded by local checkpoints and requires transparency-log witnessing
   ([security boundaries](security-guarantees/boundaries.md#availability-is-out-of-scope)).
 - **Does not verify timestamps from below**: `signedAt` and Loro change times
   are self-reported by the writing device, and `createdAt` is the server's

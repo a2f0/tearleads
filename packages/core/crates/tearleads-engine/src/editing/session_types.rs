@@ -161,6 +161,9 @@ pub struct OpenDocumentSessionOptions {
     pub peer_id: PeerID,
     /// Salt behind `peer_id`, kept in the row on brand-new creation.
     pub peer_salt: Option<String>,
+    /// Optional enrolled device signing credentials used to embed ML-DSA-87
+    /// `PeerClaim` entries in encrypted Loro metadata on the peer's first commit.
+    pub peer_claim_signer: Option<crate::sync::peer_claim::PeerClaimSigner>,
     /// Document kind used when creating a new document (defaults to `"note"`).
     pub document_kind: String,
     /// Optional server document ID when already known.
@@ -201,6 +204,7 @@ impl OpenDocumentSessionOptions {
             app_kind: DOCUMENTS_APP_KIND.to_owned(),
             peer_id,
             peer_salt: None,
+            peer_claim_signer: None,
             document_kind: DEFAULT_DOCUMENT_KIND.to_owned(),
             document_id: None,
             container_id: None,

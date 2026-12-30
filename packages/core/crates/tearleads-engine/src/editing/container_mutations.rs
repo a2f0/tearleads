@@ -26,7 +26,9 @@ use crate::crdt::{
 };
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
-use crate::sync::{RecordWriter, new_record_writer, resolve_record_writer};
+use crate::sync::{
+    RecordWriter, RecordWriterScope, new_record_writer, resolve_record_writer_for_signer,
+};
 
 use super::container_metadata_ops::{
     MetadataEditSpec, build_next_meta_record, persist_container_metadata_edit,
@@ -330,6 +332,7 @@ fn backfill_system_container_metadata<S: StoragePort + ?Sized>(
     rng: &mut dyn RngPort,
     found: &mut ContainerRecord,
     input: &EnsureSystemContainerInput<'_>,
+    claim_signer: Option<&crate::sync::peer_claim::PeerClaimSigner>,
 ) -> Result<bool, EditingError> {
     // A remote folder whose metadata document has not been downloaded yet holds
     // placeholder null name/icon locally. Do not edit its CRDT before remote
@@ -369,15 +372,25 @@ fn backfill_system_container_metadata<S: StoragePort + ?Sized>(
         }
         Ok(true)
     };
-    let kind = CONTAINER_METADATA_APP_KIND;
-    let (seed, user) = (input.runtime_seed, input.user_id);
-    let writer = resolve_record_writer(storage, rng, kind, &found.id, seed, user)?;
+    let writer = resolve_record_writer_for_signer(
+        storage,
+        rng,
+        &RecordWriterScope {
+            app_kind: CONTAINER_METADATA_APP_KIND,
+            local_id: &found.id,
+            document_id_hint: found.metadata_document_id.as_deref(),
+            runtime_seed: input.runtime_seed,
+            user_id: input.user_id,
+            device_signing_public_key: claim_signer.map(|s| s.public_key.as_slice()),
+        },
+    )?;
     let updated = persist_container_metadata_edit(
         storage,
         rng,
         &MetadataEditSpec {
             container: found,
             writer: &writer,
+            claim_signer,
             now_iso: input.now_iso,
             savepoint_name: "ensure_system_container_meta",
             sync_projection_fields: true,
@@ -396,6 +409,7 @@ pub(super) fn find_or_create_system_container<S: StoragePort + ?Sized>(
     rng: &mut dyn RngPort,
     input: &EnsureSystemContainerInput<'_>,
     local_copy: Option<&LocalCopy>,
+    claim_signer: Option<&crate::sync::peer_claim::PeerClaimSigner>,
 ) -> Result<EnsureSystemContainerResult, EditingError> {
     let slot = input.system_slot.trim();
     if slot.is_empty() {
@@ -454,7 +468,8 @@ pub(super) fn find_or_create_system_container<S: StoragePort + ?Sized>(
         input.now_iso.clone_into(&mut found.local_updated_at);
         upsert_container(storage, &found)?;
     }
-    let metadata_updated = backfill_system_container_metadata(storage, rng, &mut found, input)?;
+    let metadata_updated =
+        backfill_system_container_metadata(storage, rng, &mut found, input, claim_signer)?;
     let mut action = EnsureSystemContainerAction::Existing;
     let mut intent_enqueued = false;
     if found.server_created_at.is_none()

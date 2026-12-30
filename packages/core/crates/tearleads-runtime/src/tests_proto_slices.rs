@@ -254,11 +254,7 @@ fn seed_alice_note_attribution(h: &ProtoHarness, local_id: &str, peer_id: String
             signed_at: "2026-04-10T10:00:00Z".to_owned(),
             server_created_at: "2026-04-10T10:00:01Z".to_owned(),
             transparency: TransparencyProofCoords::default(),
-            spans: vec![IncomingAttributionSpan {
-                peer_id,
-                start_counter: 0,
-                end_counter: 17,
-            }],
+            spans: vec![IncomingAttributionSpan::plain(peer_id, 0, 17)],
         }],
     )?;
     Ok(())

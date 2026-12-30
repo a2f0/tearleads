@@ -48,11 +48,7 @@ fn direct(
         transparency,
         spans: spans
             .into_iter()
-            .map(|(p, s, e)| IncomingAttributionSpan {
-                peer_id: p.to_owned(),
-                start_counter: s,
-                end_counter: e,
-            })
+            .map(|(p, s, e)| IncomingAttributionSpan::plain(p.to_owned(), s, e))
             .collect(),
     }
 }
@@ -204,11 +200,7 @@ fn attribution_repo_roundtrips_transparency_coords_and_upgrades_local() {
         signed_at: String::new(),
         server_created_at: String::new(),
         transparency: TransparencyProofCoords::default(),
-        spans: vec![IncomingAttributionSpan {
-            peer_id: "100".to_owned(),
-            start_counter: 0,
-            end_counter: 10,
-        }],
+        spans: vec![IncomingAttributionSpan::plain("100".to_owned(), 0, 10)],
     };
     assert_eq!(
         record_document_verified_attribution(&mut db, "documents", "loc-1", &[local]).unwrap(),

@@ -2,19 +2,19 @@
 //! `packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts` and
 //! `peerRefusalRecovery.ts`).
 
-use loro::{ID, LoroDoc, PeerID, VersionVector};
-use tearleads_client::repos::history::DocumentHistoryUpdate;
+use loro::{ID, LoroDoc, LoroValue, PeerID, VersionVector};
+use tearleads_core::keying::document::peer_claim::is_peer_claim_metadata_key;
 use zeroize::Zeroizing;
 
+use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
 use crate::crdt::{
-    carry_edits, decode_version_vector, encode_encoded_version_vector, export_updates_in_range,
-    export_updates_since, get_import_blob_metadata,
+    carry_edits, decode_version_vector, encode_encoded_version_vector, export_updates_since,
 };
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_sync_wire::DocumentPeerFrontier;
-use crate::sync::documents::tail_settlement::extract_update_peer_ids;
-use crate::sync::transport::remote_reset_plans::is_recovery_outbox_row_id;
+use crate::sync::documents::peer_claim::{RebasePeerClaim, ensure_peer_claim_in_doc_with_hedge};
+pub(in crate::sync) use crate::sync::documents::record_writer::split_recovery_and_live_peers;
 
 /// Which 409 peer refusal rule triggered recovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +84,17 @@ impl std::fmt::Debug for PeerRefusalRecovery {
     }
 }
 
+/// Committed and unsent version bounds supplied to [`plan_peer_refusal_recovery_with_claim`].
+#[derive(Debug, Clone, Copy)]
+pub struct PeerRefusalBounds<'a> {
+    /// Known server-committed version vector, if any.
+    pub committed_version: Option<&'a str>,
+    /// Pending base version vectors covering in-flight edits.
+    pub pending_bases: &'a [Option<&'a str>],
+    /// Partial counter ranges of queued local updates.
+    pub queued: &'a [QueuedRangeBounds],
+}
+
 /// Plans recovery from a `409 document_sync_peer_owned` or
 /// `409 document_sync_dependency_uncommitted` refusal (`peerRefusalRecovery.ts`).
 ///
@@ -104,13 +115,42 @@ pub fn plan_peer_refusal_recovery(
     pending_bases: &[Option<&str>],
     queued: &[QueuedRangeBounds],
 ) -> Result<PeerRefusalRecovery, SyncError> {
+    plan_peer_refusal_recovery_with_claim(
+        live,
+        new_peer,
+        refusal_kind,
+        refusal_frontiers,
+        &PeerRefusalBounds {
+            committed_version,
+            pending_bases,
+            queued,
+        },
+        None,
+    )
+}
+
+/// Plans recovery from a `409` peer refusal, optionally embedding a newly
+/// signed [`super::peer_claim::RebasePeerClaim`] for `new_peer` on `Rebase`
+/// before committing the forked document.
+///
+/// # Errors
+/// Returns [`SyncError`] if `new_peer` already authored ops in `live`, if
+/// causal closure would cut committed ops, or on Loro/signing error.
+pub fn plan_peer_refusal_recovery_with_claim(
+    live: &LoroDoc,
+    new_peer: PeerID,
+    refusal_kind: PeerRefusalKind,
+    refusal_frontiers: &[DocumentPeerFrontier],
+    bounds: &PeerRefusalBounds<'_>,
+    rebase_claim: Option<RebasePeerClaim<'_>>,
+) -> Result<PeerRefusalRecovery, SyncError> {
     if refusal_frontiers.is_empty() {
         return Ok(PeerRefusalRecovery::NothingToCut);
     }
     live.commit();
     let live_vv = vv_to_map(&live.oplog_vv());
-    let unsent_start = compute_unsent_start(&live_vv, pending_bases, queued)?;
-    let committed_map = vv_to_map(&decode_version_vector(committed_version)?);
+    let unsent_start = compute_unsent_start(&live_vv, bounds.pending_bases, bounds.queued)?;
+    let committed_map = vv_to_map(&decode_version_vector(bounds.committed_version)?);
     let known_committed = compute_known_committed(&live_vv, &committed_map, &unsent_start);
 
     let mut refused_map: PeerCounterList = Vec::new();
@@ -181,17 +221,52 @@ pub fn plan_peer_refusal_recovery(
         .diff(&kept_frontiers, &live.oplog_frontiers())
         .map_err(|e| SyncError::Crdt(e.into()))?;
     carry_edits(&fork, &diff)?;
+    finalize_rebased_fork(
+        live,
+        fork,
+        new_peer,
+        &kept,
+        &unsent_start,
+        &known_committed,
+        rebase_claim,
+    )
+}
+
+fn finalize_rebased_fork(
+    live: &LoroDoc,
+    fork: LoroDoc,
+    new_peer: PeerID,
+    kept: &PeerCounterList,
+    unsent_start: &PeerCounterList,
+    known_committed: &PeerCounterList,
+    rebase_claim: Option<RebasePeerClaim<'_>>,
+) -> Result<PeerRefusalRecovery, SyncError> {
+    if let Some(claim) = rebase_claim {
+        let _ = ensure_peer_claim_in_doc_with_hedge(
+            &fork,
+            new_peer,
+            claim.document_id,
+            claim.peer_salt,
+            claim.signer,
+            claim.signed_at,
+            &claim.hedge,
+        )?;
+    }
     fork.commit();
 
-    if fork.get_deep_value() != live.get_deep_value() {
+    let mut fork_val = fork.get_deep_value();
+    let mut live_val = live.get_deep_value();
+    strip_peer_claims_from_deep_value(&mut fork_val);
+    strip_peer_claims_from_deep_value(&mut live_val);
+    if fork_val != live_val {
         return Err(SyncError::protocol(
             "peer rebase produced a document whose content differs from live",
         ));
     }
 
     let mut unsent_base: PeerCounterList = Vec::new();
-    for &(peer, kept_ctr) in &kept {
-        let base = kept_ctr.min(vv_get(&unsent_start, peer));
+    for &(peer, kept_ctr) in kept {
+        let base = kept_ctr.min(vv_get(unsent_start, peer));
         if base > 0 {
             vv_set(&mut unsent_base, peer, base);
         }
@@ -202,10 +277,32 @@ pub fn plan_peer_refusal_recovery(
         return Ok(PeerRefusalRecovery::NothingToCut);
     }
     Ok(PeerRefusalRecovery::Rebase {
-        committed_version: encode_map_vv(&known_committed),
+        committed_version: encode_map_vv(known_committed),
         fork,
         update_bytes: Zeroizing::new(update_bytes),
     })
+}
+
+/// Strips `metadata["peerClaim:*"]` entries (removing `metadata` when empty,
+/// e.g. on `container_metadata` docs with only a `container` root) so rebase
+/// content equality ignores per-peer claims.
+#[inline(never)]
+fn strip_peer_claims_from_deep_value(value: &mut LoroValue) {
+    let LoroValue::Map(root_map) = value else {
+        return;
+    };
+    let root = root_map.make_mut();
+    let remove_empty_meta = match root.get_mut(DOCUMENT_METADATA_MAP_KEY) {
+        Some(LoroValue::Map(meta_map)) => {
+            let meta = meta_map.make_mut();
+            meta.retain(|k, _| !is_peer_claim_metadata_key(k));
+            meta.is_empty()
+        }
+        _ => false,
+    };
+    if remove_empty_meta {
+        let _ = root.remove(DOCUMENT_METADATA_MAP_KEY);
+    }
 }
 
 type PeerCounterList = Vec<(PeerID, i32)>;
@@ -375,72 +472,6 @@ fn map_to_vv(map: &[(PeerID, i32)]) -> VersionVector {
         }
     }
     vv
-}
-
-/// Partitions a recovery-refusal update blob into `(recovery_bytes, live_bytes)`
-/// using an explicit allowlist: ONLY peers carried by queued `recovery:` rows
-/// (excluding `excluded_live_peer`, e.g. `current_peer` on `Relay` or the
-/// freshly salted `new_peer` on `Rebase`) stay in a `recovery:` outbox row.
-/// Every other peer — the device's live peer, rebased `new_peer`, non-recovery
-/// queued rows, and post-purge sibling peers — goes in an ordinary `outbox:`
-/// row so no live peer is ever tagged with `recoveryRepublish`.
-///
-/// Fails closed to `(None, update_bytes.to_vec())` if no recovery row was
-/// queued or if the range cannot be cleanly separated.
-#[inline(never)]
-pub(in crate::sync) fn split_recovery_and_live_peers(
-    doc: &LoroDoc,
-    update_bytes: &[u8],
-    queued: &[DocumentHistoryUpdate],
-    excluded_live_peer: PeerID,
-) -> Result<(Option<Vec<u8>>, Vec<u8>), SyncError> {
-    let mut recovery_peers: Vec<PeerID> = Vec::new();
-    for row in queued {
-        if is_recovery_outbox_row_id(&row.id) {
-            for pid in extract_update_peer_ids(&row.update_data) {
-                if let Ok(p) = pid.parse::<PeerID>()
-                    && p != excluded_live_peer
-                    && !recovery_peers.contains(&p)
-                {
-                    recovery_peers.push(p);
-                }
-            }
-        }
-    }
-    if recovery_peers.is_empty() {
-        return Ok((None, update_bytes.to_vec()));
-    }
-    let meta = get_import_blob_metadata(update_bytes)?;
-    let start_vv = decode_version_vector(Some(&meta.partial_start_version_vector))?;
-    let end_vv = decode_version_vector(Some(&meta.partial_end_version_vector))?;
-    let mut split_vv = start_vv.clone();
-    for (&peer, &end_ctr) in end_vv.iter() {
-        if recovery_peers.contains(&peer) && end_ctr > start_vv.get(&peer).copied().unwrap_or(0) {
-            split_vv.insert(peer, end_ctr);
-        }
-    }
-    let split_b64 = encode_encoded_version_vector(&split_vv);
-    let has_recovery = split_vv
-        .iter()
-        .any(|(&p, &e)| e > start_vv.get(&p).copied().unwrap_or(0));
-    let has_live = end_vv
-        .iter()
-        .any(|(&p, &e)| e > split_vv.get(&p).copied().unwrap_or(0));
-    if !has_recovery {
-        return Ok((None, update_bytes.to_vec()));
-    }
-    if !has_live {
-        return Ok((Some(update_bytes.to_vec()), Vec::new()));
-    }
-    let Some(rec) = export_updates_in_range(doc, &meta.partial_start_version_vector, &split_b64)?
-    else {
-        return Ok((None, update_bytes.to_vec()));
-    };
-    let Some(live) = export_updates_in_range(doc, &split_b64, &meta.partial_end_version_vector)?
-    else {
-        return Ok((None, update_bytes.to_vec()));
-    };
-    Ok((Some(rec), live))
 }
 
 fn encode_map_vv(map: &[(PeerID, i32)]) -> String {

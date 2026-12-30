@@ -10,6 +10,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections, list_pending_attachments,
 };
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_engine::editing::{
     ApplySessionEditRequest, DOCUMENTS_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit,
@@ -21,7 +22,7 @@ use tearleads_viewmodels::slice::SliceId;
 
 use crate::documents::commands_doc_mutations::verify_attachment_blobs_raw;
 use crate::documents::commands_documents::{
-    auto_enqueue_document_sync, has_durable_attachment_work, resolve_record_writer,
+    auto_enqueue_document_sync, has_durable_attachment_work,
 };
 #[cfg(test)]
 pub(crate) use crate::documents::commands_sessions_history::{
@@ -31,6 +32,9 @@ pub(crate) use crate::documents::commands_sessions_history::{
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
+use crate::sync::sync_stored_device::{
+    resolve_active_peer_claim_signer, resolve_record_writer_for_signer,
+};
 
 pub(crate) struct OpenDocumentSessionCoreInput<'a> {
     pub(crate) local_id: &'a str,
@@ -142,29 +146,28 @@ pub(crate) fn open_document_session_core<H: EngineHostCallbacks>(
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let writer = resolve_record_writer(
-        &mut storage,
-        &mut rng,
-        input.app_kind,
-        input.local_id,
-        input.runtime_seed,
+    let claim_signer = resolve_active_peer_claim_signer(&mut storage, state, user_id);
+    let scope = tearleads_engine::sync::RecordWriterScope {
+        app_kind: input.app_kind,
+        local_id: input.local_id,
+        document_id_hint: input.document_id.as_deref(),
+        runtime_seed: input.runtime_seed,
         user_id,
-    )?;
+        device_signing_public_key: claim_signer.as_ref().map(|s| s.public_key.as_slice()),
+    };
+    let writer = resolve_record_writer_for_signer(&mut storage, &mut rng, &scope)?;
     let existed_before = writer.new_row_salt.is_none();
 
     let mut options = OpenDocumentSessionOptions::new(input.local_id, writer.peer_id, now_iso);
     options.peer_salt = writer.new_row_salt;
+    options.peer_claim_signer = claim_signer;
     input.app_kind.clone_into(&mut options.app_kind);
     options.document_id = input.document_id;
     options.container_id = input.container_id;
     let container_org_id = options
         .container_id
         .as_deref()
-        .and_then(|cid| {
-            tearleads_client::repos::containers::get_container(&mut storage, cid)
-                .ok()
-                .flatten()
-        })
+        .and_then(|cid| get_container(&mut storage, cid).ok().flatten())
         .map(|c| c.organization_id)
         .filter(|org| !org.is_empty());
     options.organization_id = container_org_id.or(input.organization_id);

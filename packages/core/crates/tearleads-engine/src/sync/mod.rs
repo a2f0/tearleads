@@ -31,7 +31,7 @@ pub use self::deletions::{purge, purge_placement, purge_run, purge_selection};
 pub use self::documents::{
     adopt_decisions, current_folder, document_attribution, document_link_set,
     document_loro_isolation, document_pull, document_push, document_stale_heal, document_sync_wire,
-    document_write, peer_rebase, tail_settlement,
+    document_write, peer_claim, peer_rebase, tail_settlement,
 };
 pub use self::folders::{folder_group_keys, folder_key_currency};
 pub use self::keys::{
@@ -69,12 +69,12 @@ pub(crate) use self::trust::{held_people_fixtures, recite_test_fixtures, unread_
 #[cfg(test)]
 pub(crate) use self::crawl::refused_folder::explain_refused_folder;
 pub(crate) use self::deletions::purge_claim::fetch_and_commit_claim;
+pub use self::documents::record_writer::{
+    RecordWriter, RecordWriterScope, derive_record_peer_id, draw_new_row_salt, new_record_writer,
+    new_record_writer_for_signer, resolve_record_writer, resolve_record_writer_for_signer,
+};
 pub use self::runner::executor_authz::build_document_write_authorizations_for_updates;
 pub use self::runner::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
-pub use self::runner::executor_doc_pull::{
-    RecordWriter, derive_record_peer_id, draw_new_row_salt, new_record_writer,
-    resolve_record_writer,
-};
 #[cfg(test)]
 pub(crate) use self::runner::executor_keys::persist_verified_container_path_checkpoints;
 pub(crate) use self::runner::executor_peer_collect::collect_missing_projection_signer_users;
