@@ -268,6 +268,12 @@ fn effective_verification_now(
     if let Some(now) = options.now_unix_seconds {
         return Ok(now);
     }
+    if !options.allow_expired_freshness {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "nowUnixSeconds is required when allowExpiredFreshness is false",
+        );
+    }
     let mut max_ts = 0_u64;
     for log in &bundle.transparency_proof.logs {
         for cosig in &log.witnessed_checkpoint.witness_cosignatures {

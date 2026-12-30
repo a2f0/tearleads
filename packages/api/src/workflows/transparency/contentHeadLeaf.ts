@@ -169,8 +169,13 @@ export async function enqueueCommittedDocumentUpdatesContentHeads(
   if (input.insertedSequenceById.size === 0) return [];
   const insertedUpdates = input.newUpdates.flatMap((update) => {
     const sequence = input.insertedSequenceById.get(update.id);
+    if (sequence === undefined) return [];
     const headerHash = input.acceptedHeaderHashes.get(update.id)?.headerHash;
-    if (sequence === undefined || headerHash === undefined) return [];
+    if (headerHash === undefined) {
+      throw new Error(
+        `Committed document update ${update.id} (sequence ${sequence}) is missing an accepted writeHeaderHash`,
+      );
+    }
     return [
       {
         partialEndVersionVector: update.partialEndVersionVector,

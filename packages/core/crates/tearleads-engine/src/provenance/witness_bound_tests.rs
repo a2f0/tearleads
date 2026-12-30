@@ -241,3 +241,15 @@ fn provenance_bundle_debug_redacts_content_keys_and_plaintext_updates() {
     assert!(update_dbg.contains("<redacted "));
     assert!(!update_dbg.contains(update_b64.as_str()));
 }
+
+#[test]
+fn tlproof_refuses_strict_freshness_without_now_unix_seconds() {
+    let f = build_valid_fixture(false, false);
+    let err = verify_provenance_bundle_offline(&f.bundle_json, Some(&f.manifest_json), None, false)
+        .expect_err("strict freshness verification without nowUnixSeconds must fail closed");
+    assert!(
+        err.to_string()
+            .contains("nowUnixSeconds is required when allowExpiredFreshness is false"),
+        "unexpected error: {err}"
+    );
+}

@@ -81,7 +81,7 @@ pub struct ProvenanceUpdateEntry {
     pub created_at: String,
     /// Canonical base64 plaintext Loro update bytes.
     pub plaintext_base64: String,
-    /// 64-hex SHA-256 digest of the decoded plaintext bytes.
+    /// 64-hex keyed HMAC-SHA-256 digest of the decoded plaintext bytes.
     pub plaintext_hash: String,
     /// Base64 Loro `partialStartVersionVector`.
     pub partial_start_version_vector: String,
@@ -113,7 +113,7 @@ impl fmt::Debug for ProvenanceUpdateEntry {
 
 /// Optional historical witnessed checkpoint bound to the bundle's latest
 /// witnessed checkpoint by an RFC 9162 consistency proof for tighter inclusion
-/// upper-bound and causal lower-bound timestamps.
+/// upper-bound timestamps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProvenanceHistoricalCheckpoint {
     /// Authoritative `logId`.
@@ -252,7 +252,7 @@ pub struct VerifiedUpdateCrypto {
     pub sequence: u64,
     /// Server-recorded ISO-8601 creation timestamp (advisory).
     pub created_at: String,
-    /// Decoded and SHA-256-verified plaintext Loro update bytes.
+    /// Decoded and keyed-HMAC-verified plaintext Loro update bytes.
     pub plaintext_bytes: Vec<u8>,
     /// Verified 64-hex `plaintextHash`.
     pub plaintext_hash: String,

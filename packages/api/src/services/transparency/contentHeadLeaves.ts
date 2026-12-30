@@ -442,6 +442,25 @@ export async function resolveCommittedContentHeadHashes(
   );
 }
 
+export function collectKeptContentHeadLeaves(
+  results: readonly DocumentPullBatchResultItem[],
+  contentHeadsByUpdateId: ReadonlyMap<string, DocumentContentHeadLeaf>,
+): DocumentContentHeadLeaf[] {
+  const seen = new Set<string>();
+  const leaves: DocumentContentHeadLeaf[] = [];
+  for (const item of results) {
+    if (!("sync" in item)) continue;
+    for (const update of item.sync.updates) {
+      const leaf = contentHeadsByUpdateId.get(update.id);
+      if (leaf && !seen.has(leaf.writeHeaderHash)) {
+        seen.add(leaf.writeHeaderHash);
+        leaves.push(leaf);
+      }
+    }
+  }
+  return leaves;
+}
+
 export function enrichPullBatchResults(
   currentResults: readonly DocumentPullBatchResultItem[],
   byUpdateId: ReadonlyMap<string, DocumentContentHeadLeaf>,
