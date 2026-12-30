@@ -120,7 +120,6 @@ export class BlobArea {
       response,
     );
     this.updateCachedDocumentAttachmentList(response.documentId, (list) => ({
-      ...list,
       attachments: [
         ...list.attachments.filter(
           (cachedBinding) => cachedBinding.slotId !== response.slotId,
@@ -134,7 +133,6 @@ export class BlobArea {
     response: BlobAttachmentDetachResponse,
   ): void {
     this.updateCachedDocumentAttachmentList(response.documentId, (list) => ({
-      ...list,
       attachments: list.attachments.filter(
         (binding) => binding.bindingId !== response.bindingId,
       ),

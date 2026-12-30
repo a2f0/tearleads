@@ -329,3 +329,79 @@ testApiClient(
     expect(reads).toBe(3);
   },
 );
+
+testApiClient(
+  "strips stale transparencyProof when bind or detach patches the cached attachment list",
+  async () => {
+    const initialSummary = createBlobAttachmentSummary();
+    const checkpoint = {
+      c2spNoteSignature: null,
+      issuedAt: "2026-12-29T00:00:00.000Z",
+      logId: "tearleads.test/v1",
+      logKeyFingerprint: "c".repeat(64),
+      logRoot: "a".repeat(64),
+      mapRoot: null,
+      signature: "sig",
+      treeSize: 1,
+      version: 1 as const,
+      witnessCosignatures: [],
+    };
+    const staleProof = {
+      logs: [
+        {
+          clientConsistencyProof: [],
+          clientWitnessConsistencyProof: [],
+          currentCheckpoint: checkpoint,
+          inclusions: [],
+          logId: "tearleads.test/v1",
+          witnessConsistencyProof: [],
+          witnessedCheckpoint: checkpoint,
+        },
+      ],
+    };
+    const bindRequest = createBlobAttachmentBindRequest();
+    const bindResponse = createBlobAttachmentBindResponse();
+    server.use(
+      http.get(`${apiBaseUrl}/documents/:documentId/attachments`, () =>
+        HttpResponse.json({
+          attachments: [initialSummary],
+          transparencyProof: staleProof,
+        }),
+      ),
+      http.post(`${apiBaseUrl}/blobs/:blobId/attachment-bindings`, () =>
+        HttpResponse.json(bindResponse),
+      ),
+      http.post(
+        `${apiBaseUrl}/blobs/:blobId/attachment-bindings/:bindingId/detach`,
+        () =>
+          HttpResponse.json({
+            bindingId: bindResponse.bindingId,
+            blobId: bindResponse.blobId,
+            documentId: bindResponse.documentId,
+            slotId: bindResponse.slotId,
+          }),
+      ),
+    );
+    const client = new ApiClient(apiBaseUrl);
+    const initial = await client.listDocumentAttachments("document-1");
+    expect(initial?.transparencyProof).toEqual(staleProof);
+
+    await client.bindBlobAttachment("blob-1", bindRequest);
+    const afterBind = await client.listDocumentAttachments("document-1");
+    expect(afterBind?.transparencyProof).toBeUndefined();
+    expect(afterBind?.attachments).toHaveLength(1);
+
+    // Re-populate with stale proof and verify detach also strips it.
+    const refreshed = await client.listDocumentAttachments("document-1", {
+      refresh: true,
+    });
+    expect(refreshed?.transparencyProof).toEqual(staleProof);
+    await client.detachBlobAttachment(
+      "blob-1",
+      bindResponse.bindingId,
+      createBlobAttachmentDetachRequest(),
+    );
+    const afterDetach = await client.listDocumentAttachments("document-1");
+    expect(afterDetach?.transparencyProof).toBeUndefined();
+  },
+);

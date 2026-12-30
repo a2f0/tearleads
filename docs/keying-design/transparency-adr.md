@@ -334,9 +334,12 @@ Each `LogProofBundle` carries:
   `document_content_key_bundle` / `attachment_binding_event`, queried/primary
   head manifests, current `principal_policy_head`s, historical directory
   policy references, and remaining historical/carried manifests. Clients must
-  verify inclusion proofs for any omitted overflow leaf (policy, manifest,
-  DEK, or attachment) against the same verified `currentCheckpoint` via
-  `GET /transparency/logs/{logId}/proofs/inclusion` before accepting it.
+  verify inclusion proofs for any omitted overflow leaf against the same
+  verified `currentCheckpoint` via
+  `GET /transparency/logs/{logId}/proofs/inclusion` before accepting it
+  (resolving prior-epoch DEK `bundleHash` via
+  `GET /documents/{documentId}/dek-log` or `/entries`, and replaced/re-bound
+  attachment slot `prevHash` via `GET /transparency/logs/{logId}/entries`).
 - **Per-item batch isolation:** on batch queries
   (`POST /containers/writer-projections/query`,
   `POST /documents/writer-projections/query`, `POST /documents/pulls/query`),

@@ -211,7 +211,7 @@ fn drive_attachment_sync_with(
         } else if method == "GET" && url.ends_with(&format!("/documents/{DOC_ID}/attachments")) {
             trace.seen_steps.push("list_attachments");
             during_listing(state);
-            step = deliver_http_json(host, state, rid, 200, &json!([]));
+            step = deliver_http_json(host, state, rid, 200, &json!({ "attachments": [] }));
         } else {
             panic!("unexpected HTTP during attachment sync: {method} {url}");
         }

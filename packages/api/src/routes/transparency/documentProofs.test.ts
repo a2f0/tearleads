@@ -15,7 +15,6 @@ import {
   isQueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import invariant from "invariant";
 import {
   buildCreateRequest,
   withMetadataDocumentForCreate,
@@ -28,11 +27,9 @@ import {
 import { buildDocumentPurgeRequest } from "../../../test/helpers/documentPurge";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
-  accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
   bootstrapRoot,
   createDocumentRequest,
-  kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
 import {
@@ -331,16 +328,6 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
     );
     expect(getPurgeBundle.inclusions.map((i) => i.leafHash)).toContain(
       expectedPurgeLeaf.leafHash,
-    );
-
-    // Also verify child container manifest helper wasn't left unused if needed.
-    invariant(
-      await accessManifestFromContainerResponse(childCreated.container),
-      "expected child manifest",
-    );
-    invariant(
-      await kekStateFromContainerResponse(childCreated.container),
-      "expected child kek",
     );
   });
 });

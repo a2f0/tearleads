@@ -64,7 +64,7 @@ impl Shared {
 fn verified_document_access_is_shown_through_runtime() {
     let mut shared = Shared::new();
     let doc = signed_document_for(&shared);
-    let read = shared.read_document(&doc, &json!([]));
+    let read = shared.read_document(&doc, &json!({ "attachments": [] }));
     assert_eq!(read["ok"], true, "{read}");
     assert_eq!(read["operation"], "readDocumentAccess");
     let data = &read["data"];
@@ -87,7 +87,7 @@ fn a_tampered_document_projection_is_refused_and_recorded() {
         .unwrap()
         .to_owned();
     doc["bundles"][&doc_hash]["state"]["linkedContainerIds"] = json!(["ctr-tampered"]);
-    let read = shared.read_document(&doc, &json!([]));
+    let read = shared.read_document(&doc, &json!({ "attachments": [] }));
     assert_eq!(read["ok"], false, "{read}");
     assert!(read.get("data").is_none(), "{read}");
     assert_eq!(

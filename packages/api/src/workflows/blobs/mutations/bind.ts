@@ -262,17 +262,18 @@ async function promoteOrVerifyBindBlob(input: {
   return stagedBlob;
 }
 
+type LockedBindAuth = Awaited<
+  ReturnType<typeof verifyAndLockBindAuthorization>
+>;
+type LockedBindSlot = Awaited<ReturnType<typeof verifyAndLockBindSlot>>;
+
 async function persistBindAttachmentAndLog(
   input: {
-    readonly activeBinding: Awaited<
-      ReturnType<typeof verifyAndLockBindSlot>
-    >["activeBinding"];
+    readonly activeBinding: LockedBindSlot["activeBinding"];
     readonly bindDocumentVersion: string;
     readonly blobId: string;
     readonly organizationId: string;
-    readonly verifiedBinding: Awaited<
-      ReturnType<typeof verifyAndLockBindSlot>
-    >["verifiedBinding"];
+    readonly verifiedBinding: LockedBindSlot["verifiedBinding"];
   },
   tx: DatabaseTransaction,
 ) {
@@ -297,20 +298,12 @@ async function persistBindAttachmentAndLog(
 
 async function persistBindKeysAndHeaders(
   input: BindBlobAttachmentInput & {
-    readonly activeBinding: Awaited<
-      ReturnType<typeof verifyAndLockBindSlot>
-    >["activeBinding"];
+    readonly activeBinding: LockedBindSlot["activeBinding"];
     readonly organizationId: string;
-    readonly proof: Awaited<
-      ReturnType<typeof verifyAndLockBindAuthorization>
-    >["proof"];
-    readonly signingPublicKey: Awaited<
-      ReturnType<typeof verifyAndLockBindAuthorization>
-    >["signingPublicKey"];
+    readonly proof: LockedBindAuth["proof"];
+    readonly signingPublicKey: LockedBindAuth["signingPublicKey"];
     readonly stagedBlob: Awaited<ReturnType<typeof promoteOrVerifyBindBlob>>;
-    readonly verifiedBinding: Awaited<
-      ReturnType<typeof verifyAndLockBindSlot>
-    >["verifiedBinding"];
+    readonly verifiedBinding: LockedBindSlot["verifiedBinding"];
   },
   tx: DatabaseTransaction,
 ) {
@@ -330,6 +323,9 @@ async function persistBindKeysAndHeaders(
     stagedBlob: input.stagedBlob,
     userId: input.userId,
   });
+  // Intentional verification flag day: a legacy blob without a persisted
+  // signed write header cannot be re-bound because the receiving client would
+  // have no independent proof of who wrote its ciphertext.
   const storedWriteHeader = await requireBlobWriteHeader(input.blobId, tx);
   await registerAttachmentBlobs({
     blobIds: [
@@ -371,6 +367,9 @@ async function bindBlobAttachmentTransaction(
     signingPublicKey,
     tx,
   });
+  // Only once the signed bind is verified, so a caller without write access
+  // learns nothing about the document's updates; still under the document
+  // head lock taken above, so no update commits after it.
   await assertAttachmentDocumentVersionCurrent({
     documentId: bindBody.documentId,
     executor: tx,

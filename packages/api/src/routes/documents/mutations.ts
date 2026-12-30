@@ -156,6 +156,12 @@ async function respondWithDocumentCreate(
       origin,
       publish: input.publish,
     });
+    // Broadcast only when this sync inserted new content. An idempotent retry
+    // re-acknowledges updates that already exist (they stay in the response's
+    // acceptedOutgoingUpdateIds for the caller's own reconciliation), but
+    // inserts nothing new, so re-pinging peers would be a redundant pull. The
+    // updates were already broadcast when first inserted; a peer that missed
+    // that hint recovers on its next reconcile, per the lossy-hint contract.
     if (insertedUpdateIds.length > 0) {
       await publishDocumentUpdateCreatedEvent({
         containerIds: linkedContainerIds,
@@ -308,6 +314,12 @@ async function respondWithDocumentSync(
       origin,
       publish: input.publish,
     });
+    // Broadcast only when this sync inserted new content. An idempotent retry
+    // re-acknowledges updates that already exist (they stay in the response's
+    // acceptedOutgoingUpdateIds for the caller's own reconciliation), but
+    // inserts nothing new, so re-pinging peers would be a redundant pull. The
+    // updates were already broadcast when first inserted; a peer that missed
+    // that hint recovers on its next reconcile, per the lossy-hint contract.
     if (insertedUpdateIds.length > 0) {
       await publishDocumentUpdateCreatedEvent({
         containerIds: linkedContainerIds,
@@ -450,45 +462,30 @@ export function createDocumentMutationsRoute(deps: DocumentMutationsRouteDeps) {
       }),
   );
 
-  route.on(
-    linkDocumentOperation.method,
-    operationRoutePath(linkDocumentOperation),
-    requireAuth,
-    headersValidator(linkDocumentOperation.headers),
-    pathParamsValidator(linkDocumentOperation.params),
-    jsonRequestValidator(linkDocumentOperation.body),
-    (c) =>
-      respondWithDocumentLinkSetMutation(c, {
-        documentId: c.req.valid("param").documentId,
-        eventType: "document.link",
-        knownCheckpoints: readKnownTransparencyCheckpoints(
-          c.req.valid("header"),
-        ),
-        publish,
-        request: c.req.valid("json"),
-        runtime,
-      }),
-  );
-
-  route.on(
-    unlinkDocumentOperation.method,
-    operationRoutePath(unlinkDocumentOperation),
-    requireAuth,
-    headersValidator(unlinkDocumentOperation.headers),
-    pathParamsValidator(unlinkDocumentOperation.params),
-    jsonRequestValidator(unlinkDocumentOperation.body),
-    (c) =>
-      respondWithDocumentLinkSetMutation(c, {
-        documentId: c.req.valid("param").documentId,
-        eventType: "document.unlink",
-        knownCheckpoints: readKnownTransparencyCheckpoints(
-          c.req.valid("header"),
-        ),
-        publish,
-        request: c.req.valid("json"),
-        runtime,
-      }),
-  );
+  for (const [operation, eventType] of [
+    [linkDocumentOperation, "document.link"],
+    [unlinkDocumentOperation, "document.unlink"],
+  ] as const) {
+    route.on(
+      operation.method,
+      operationRoutePath(operation),
+      requireAuth,
+      headersValidator(operation.headers),
+      pathParamsValidator(operation.params),
+      jsonRequestValidator(operation.body),
+      (c) =>
+        respondWithDocumentLinkSetMutation(c, {
+          documentId: c.req.valid("param").documentId,
+          eventType,
+          knownCheckpoints: readKnownTransparencyCheckpoints(
+            c.req.valid("header"),
+          ),
+          publish,
+          request: c.req.valid("json"),
+          runtime,
+        }),
+    );
+  }
 
   registerDocumentSyncRoutes(route, deps);
   registerDocumentPurgeRoutes(route, deps);

@@ -170,17 +170,21 @@ function buildCursorPredicate(input: {
   );
 }
 
-function loadRecoverableAttachmentRows(
-  input: ListRecoverableDocumentAttachmentsWorkflowInput,
-  executor: DatabaseSession,
-) {
-  const pageLimit = Math.min(
+function resolveRecoverablePageLimit(limit: number | undefined): number {
+  return Math.min(
     MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
     Math.max(
       1,
-      Math.trunc(input.limit ?? MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE),
+      Math.trunc(limit ?? MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE),
     ),
   );
+}
+
+function loadRecoverableAttachmentRows(
+  input: ListRecoverableDocumentAttachmentsWorkflowInput,
+  pageLimit: number,
+  executor: DatabaseSession,
+) {
   return executor
     .select({
       attachmentEventHash: attachmentBindings.attachmentEventHash,
@@ -279,10 +283,22 @@ async function buildRecoverableAttachmentSummary(input: {
   };
 }
 
-export async function runListRecoverableDocumentAttachmentsWorkflow(
+export interface RecoverableAttachmentPageCursor {
+  readonly afterBindingId: string;
+  readonly beforeDetachedAt: string;
+}
+
+export interface RecoverableAttachmentPageResult {
+  readonly attachments: RecoverableBlobAttachmentSummary[];
+  readonly exhausted: boolean;
+  readonly nextCursor?: RecoverableAttachmentPageCursor | undefined;
+  readonly pageLimit: number;
+}
+
+export async function runListRecoverableDocumentAttachmentsPage(
   executor: DatabaseSession,
   input: ListRecoverableDocumentAttachmentsWorkflowInput,
-): Promise<ListRecoverableDocumentAttachmentsResponse> {
+): Promise<RecoverableAttachmentPageResult> {
   try {
     await resolveWritableDocumentAccess({
       documentId: input.documentId,
@@ -296,9 +312,18 @@ export async function runListRecoverableDocumentAttachmentsWorkflow(
     throw error;
   }
 
-  const rows = await loadRecoverableAttachmentRows(input, executor);
+  const pageLimit = resolveRecoverablePageLimit(input.limit);
+  const rows = await loadRecoverableAttachmentRows(input, pageLimit, executor);
+  const exhausted = rows.length < pageLimit;
+  const lastRow = rows.at(-1);
+  const nextCursor = lastRow
+    ? {
+        afterBindingId: lastRow.bindingId,
+        beforeDetachedAt: lastRow.detachedAtIso,
+      }
+    : undefined;
   if (rows.length === 0) {
-    return { attachments: [] };
+    return { attachments: [], exhausted: true, pageLimit };
   }
 
   const blobIds = uniqueSortedStrings(rows.map((row) => row.blobId));
@@ -329,5 +354,18 @@ export async function runListRecoverableDocumentAttachmentsWorkflow(
       summaries.push(summary);
     }
   }
-  return { attachments: summaries };
+  return {
+    attachments: summaries,
+    exhausted,
+    ...(nextCursor === undefined ? {} : { nextCursor }),
+    pageLimit,
+  };
+}
+
+export async function runListRecoverableDocumentAttachmentsWorkflow(
+  executor: DatabaseSession,
+  input: ListRecoverableDocumentAttachmentsWorkflowInput,
+): Promise<ListRecoverableDocumentAttachmentsResponse> {
+  const page = await runListRecoverableDocumentAttachmentsPage(executor, input);
+  return { attachments: page.attachments };
 }

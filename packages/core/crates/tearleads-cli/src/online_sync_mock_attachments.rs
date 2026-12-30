@@ -132,7 +132,7 @@ pub(crate) fn build_signed_attachment(
         "blobKeyTargetHash": target_hash, "blobAccessManifestHash": blob_mh,
     });
     Ok(BuiltAttachment {
-        list_json: json!([{
+        list_json: json!({ "attachments": [{
             "bindingId": binding_id, "blobId": BLOB_ATT_ID, "slotId": slot_id,
             "previousBindingId": Value::Null, "documentManifestHash": doc.manifest_hash,
             "bindingEvent": {
@@ -141,7 +141,7 @@ pub(crate) fn build_signed_attachment(
             "writeHeader": hdr.header_json,
             "blobKekTargets": blob_kek_targets, "writeAuthorization": blob_kek_targets,
             "contentKeyBundle": { "contentKeyEpoch": 1, "targetHash": target_hash, "targets": wrapped },
-        }]),
+        }] }),
         download_meta: json!({
             "blobId": BLOB_ATT_ID, "byteLength": plan.encrypted_byte_length,
             "sha256": plan.encrypted_sha256, "source": { "kind": "api" },

@@ -45,7 +45,7 @@ interface ExpectedAttachmentBindLeaf {
   readonly slotIdHash: string;
 }
 
-type ListedAttachmentForProof = Pick<
+export type ListedAttachmentForProof = Pick<
   BlobAttachmentSummary,
   | "bindingEvent"
   | "bindingId"
@@ -56,7 +56,10 @@ type ListedAttachmentForProof = Pick<
   | "slotId"
 >;
 
-function expectedAttachmentKey(objectKey: string, eventHash: string): string {
+export function expectedAttachmentKey(
+  objectKey: string,
+  eventHash: string,
+): string {
   return `${objectKey}:${eventHash}`;
 }
 
@@ -220,11 +223,12 @@ async function hasMatchingInFlightAttachmentLeaf(
   return false;
 }
 
-async function loadAttachmentBindingLeavesFromLog(
+export async function loadMatchedAttachmentBindLeaves(
   runtime: ApiServiceRuntime,
   logId: string,
   expectedList: readonly ExpectedAttachmentBindLeaf[],
-): Promise<CanonicalTransparencyLeaf[]> {
+  isolateMissing: boolean,
+): Promise<Map<string, CanonicalTransparencyLeaf>> {
   const [log] = await runtime.db
     .select({
       status: transparencyLogs.status,
@@ -271,18 +275,38 @@ async function loadAttachmentBindingLeavesFromLog(
         503,
       );
     }
-    throw new TransparencyProofServiceError(
-      "Required attachment binding leaf is unavailable for transparency proof",
-      409,
-    );
+    if (!isolateMissing) {
+      throw new TransparencyProofServiceError(
+        "Required attachment binding leaf is unavailable for transparency proof",
+        409,
+      );
+    }
   }
 
-  return expectedList.flatMap((item) => {
-    const leaf = matched.get(
-      expectedAttachmentKey(item.objectKey, item.eventHash),
-    );
-    return leaf ? [leaf] : [];
-  });
+  return matched;
+}
+
+export function buildExpectedAttachmentBindLeaf(
+  documentId: string,
+  attachment: ListedAttachmentForProof,
+): ExpectedAttachmentBindLeaf {
+  const organizationId = attachment.blobKekTargets.organizationId;
+  const slotIdHash = computeAttachmentSlotIdHash(
+    organizationId,
+    documentId,
+    attachment.slotId,
+  );
+  return {
+    bindingId: attachment.bindingId,
+    blobId: attachment.blobId,
+    documentId,
+    documentManifestHash: attachment.documentManifestHash,
+    eventHash: attachment.bindingEvent.eventHash,
+    objectKey: `attachment-slot:${organizationId}:${documentId}:${slotIdHash}`,
+    organizationId,
+    previousBindingId: attachment.previousBindingId,
+    slotIdHash,
+  };
 }
 
 /**
@@ -336,8 +360,7 @@ export async function resolveAttachmentMutationTransparencyProof(
 
 /**
  * Resolves a priority-budgeted Gate 3 transparency proof for
- * `GET /documents/{documentId}/attachments` and
- * `GET /documents/{documentId}/attachments/recoverable`: prioritizes
+ * `GET /documents/{documentId}/attachments`: prioritizes
  * `attachment_binding_event` leaves (resolved & field-verified from
  * `transparency_log_entries` after draining any pending leaves) before
  * `documentManifestHash` `access_manifest_head` leaves up to
@@ -361,30 +384,12 @@ export async function resolveAttachmentListTransparencyProof(
   );
   const expectedByKey = new Map<string, ExpectedAttachmentBindLeaf>();
   for (const attachment of budgetedAttachments) {
-    const organizationId = attachment.blobKekTargets.organizationId;
-    const slotIdHash = computeAttachmentSlotIdHash(
-      organizationId,
+    const expected = buildExpectedAttachmentBindLeaf(
       input.documentId,
-      attachment.slotId,
+      attachment,
     );
-    const objectKey = `attachment-slot:${organizationId}:${input.documentId}:${slotIdHash}`;
-    const key = expectedAttachmentKey(
-      objectKey,
-      attachment.bindingEvent.eventHash,
-    );
-    if (!expectedByKey.has(key)) {
-      expectedByKey.set(key, {
-        bindingId: attachment.bindingId,
-        blobId: attachment.blobId,
-        documentId: input.documentId,
-        documentManifestHash: attachment.documentManifestHash,
-        eventHash: attachment.bindingEvent.eventHash,
-        objectKey,
-        organizationId,
-        previousBindingId: attachment.previousBindingId,
-        slotIdHash,
-      });
-    }
+    const key = expectedAttachmentKey(expected.objectKey, expected.eventHash);
+    if (!expectedByKey.has(key)) expectedByKey.set(key, expected);
   }
   const expectedBindings = [...expectedByKey.values()];
   const manifestBudget = Math.max(
@@ -395,11 +400,18 @@ export async function resolveAttachmentListTransparencyProof(
     budgetedAttachments.map((attachment) => attachment.documentManifestHash),
   ).slice(0, manifestBudget);
 
-  const bindingLeaves = await loadAttachmentBindingLeavesFromLog(
+  const matched = await loadMatchedAttachmentBindLeaves(
     runtime,
     activeLogId,
     expectedBindings,
+    false,
   );
+  const bindingLeaves = expectedBindings.flatMap((item) => {
+    const leaf = matched.get(
+      expectedAttachmentKey(item.objectKey, item.eventHash),
+    );
+    return leaf ? [leaf] : [];
+  });
   const manifestLeaves = await loadAccessManifestLeavesByHash(
     runtime.db,
     manifestHashes,
