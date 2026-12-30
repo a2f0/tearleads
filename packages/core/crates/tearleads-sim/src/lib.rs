@@ -42,6 +42,8 @@ mod attribution_parity_tests;
 #[cfg(test)]
 mod attribution_peer_claim_tests;
 #[cfg(test)]
+mod attribution_peer_claim_writers_tests;
+#[cfg(test)]
 mod attribution_verify_backfill_tests;
 #[cfg(test)]
 mod bolero_multiuser_tests;

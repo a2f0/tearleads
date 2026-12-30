@@ -122,7 +122,16 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
     let mut count = 0_u32;
     let mut committed_vvs: Vec<&str> = Vec::new();
     let mut verified_incoming = Vec::with_capacity(response.accepted_outgoing_update_ids.len());
-    let verified_claims = resolve_push_peer_claims(tx, req, local_author);
+    let accepted_meta: Vec<&SentUpdateMeta> = response
+        .accepted_outgoing_update_ids
+        .iter()
+        .filter_map(|acc_id| sent_meta.iter().find(|m| m.update_id == *acc_id))
+        .collect();
+    let verified_claims = if accepted_meta.is_empty() {
+        None
+    } else {
+        resolve_push_peer_claims(tx, req, local_author, &accepted_meta)
+    };
     for acc_id in &response.accepted_outgoing_update_ids {
         if settle_queued_history_update(tx, req.app_kind, req.local_id, acc_id)? {
             count = count.saturating_add(1);
@@ -191,6 +200,7 @@ fn resolve_push_peer_claims<S: StoragePort + ?Sized>(
     tx: &mut S,
     req: &DocumentPushRequest<'_>,
     local_author: &LocalUncommittedAuthor,
+    accepted_meta: &[&SentUpdateMeta],
 ) -> Option<
     tearleads_core::canonical::StringMap<tearleads_core::keying::document::SignedDocumentPeerClaim>,
 > {
@@ -201,16 +211,6 @@ fn resolve_push_peer_claims<S: StoragePort + ?Sized>(
         1,
     )
     .ok()?;
-    let peers: Vec<String> = recon
-        .doc
-        .oplog_vv()
-        .keys()
-        .map(ToString::to_string)
-        .collect();
-    if peers.is_empty() {
-        return None;
-    }
-    let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
     let mut keys = super::WriterKeyMap::new();
     if req.writer_public_key.len() == tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES
         && !local_author.writer_user_id.is_empty()
@@ -230,10 +230,13 @@ fn resolve_push_peer_claims<S: StoragePort + ?Sized>(
             let _ = keys.insert(id.clone(), pk.clone());
         }
     }
-    let verified = super::peer_claim::resolve_verified_peer_claims_in_doc(
+    let mut ranges = accepted_meta
+        .iter()
+        .map(|m| (m.partial_start_vv.as_str(), m.partial_end_vv.as_str()));
+    let verified = super::peer_claim::resolve_verified_peer_claims_for_ranges(
         &recon.doc,
         &req.frontier.document_id,
-        &peer_refs,
+        &mut ranges,
         &keys,
     );
     (!verified.is_empty()).then_some(verified)

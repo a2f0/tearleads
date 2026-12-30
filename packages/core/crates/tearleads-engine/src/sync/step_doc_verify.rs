@@ -457,7 +457,8 @@ impl VerifyDocumentHistoryStepMachine {
                                 missing,
                                 &self.warmed_users,
                             )
-                            .holding();
+                            .holding()
+                            .best_effort();
                             if !warmup.is_empty() {
                                 self.phase = VerifyPhase::WarmClaimAuthors { scratch, warmup };
                                 continue;

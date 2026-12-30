@@ -44,19 +44,6 @@ use crate::commands_doc_mutations::{
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
-/// The writer number for an edit that may create the record's row.
-pub(crate) fn resolve_record_writer<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    rng: &mut HostRng<'_, H>,
-    app_kind: &str,
-    local_id: &str,
-    runtime_seed: &str,
-    user_id: Option<&str>,
-) -> Result<sync::RecordWriter, (&'static str, String)> {
-    sync::resolve_record_writer(storage, rng, app_kind, local_id, runtime_seed, user_id)
-        .map_err(crate::cmd_errors::sync_err)
-}
-
 fn load_or_init_document<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,

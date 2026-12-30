@@ -322,8 +322,9 @@ impl DrainPullPagesStep {
                 } => {
                     page.warmed_claim_authors = true;
                     let org_id = projection_org_id(&self.doc_projection);
-                    let warmup =
-                        PeerChainWarmupStep::new_in(org_id, missing_users, warmed_users).holding();
+                    let warmup = PeerChainWarmupStep::new_in(org_id, missing_users, warmed_users)
+                        .holding()
+                        .best_effort();
                     self.phase = PullPhase::WarmPagePeers { page, warmup };
                     return Ok(None);
                 }

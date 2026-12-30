@@ -191,22 +191,40 @@ pub(crate) fn cache_device_list_labels<H: EngineHostCallbacks>(
     let Some(uid) = user_id.filter(|s| !s.is_empty()) else {
         return;
     };
-    let records: Vec<tearleads_client::repos::own_device_labels::OwnDeviceLabelRecord> = devices
-        .iter()
-        .filter(|d| d.label.is_some() || d.descriptor.is_some())
-        .map(
-            |d| tearleads_client::repos::own_device_labels::OwnDeviceLabelRecord {
-                identity_trust_domain: api_origin.to_owned(),
-                user_id: uid.to_owned(),
-                device_id: d.device_id.clone(),
-                label: d.label.clone(),
-                descriptor_json: d.descriptor.as_ref().map(|desc| {
-                    crate::commands_remote_auth_devices::descriptor_json(Some(desc)).to_string()
-                }),
-                updated_at: now_iso.to_owned(),
-            },
-        )
-        .collect();
+    let existing = tearleads_client::repos::own_device_labels::list_own_device_labels(
+        storage, api_origin, uid,
+    )
+    .unwrap_or_default();
+    let mut records = Vec::new();
+    for d in devices {
+        let prev = existing.get(&d.device_id);
+        let label = if d.label.is_some() {
+            d.label.clone()
+        } else if d.label_unreadable {
+            prev.and_then(|p| p.label.clone())
+        } else {
+            None
+        };
+        let descriptor_json = if let Some(desc) = d.descriptor.as_ref() {
+            Some(crate::commands_remote_auth_devices::descriptor_json(Some(desc)).to_string())
+        } else if d.descriptor_unreadable {
+            prev.and_then(|p| p.descriptor_json.clone())
+        } else {
+            None
+        };
+        if label.is_some() || descriptor_json.is_some() {
+            records.push(
+                tearleads_client::repos::own_device_labels::OwnDeviceLabelRecord {
+                    identity_trust_domain: api_origin.to_owned(),
+                    user_id: uid.to_owned(),
+                    device_id: d.device_id.clone(),
+                    label,
+                    descriptor_json,
+                    updated_at: now_iso.to_owned(),
+                },
+            );
+        }
+    }
     let _ = tearleads_client::repos::own_device_labels::replace_own_device_labels(
         storage, api_origin, uid, &records,
     );

@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use tearleads_client::persistence::migrations::LocalSchemaState;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     TransparencyProofCoords, VerifiedPeerAuthor, list_document_verified_attribution,
@@ -205,5 +205,4 @@ fn attribution_repo_roundtrips_authored_and_relayed_spans_and_updates_own_device
             .unwrap()
             .is_empty()
     );
-    let _ = SqlValue::Null;
 }

@@ -29,11 +29,26 @@ pub fn ensure_system_container<S: StoragePort + ?Sized>(
     rng: &mut dyn RngPort,
     input: &EnsureSystemContainerInput<'_>,
 ) -> Result<EnsureSystemContainerResult, EditingError> {
+    ensure_system_container_with_signer(storage, rng, input, None)
+}
+
+/// Like [`ensure_system_container`], deriving HKDF peer IDs and embedding a
+/// signed `PeerClaim` on metadata backfills when `claim_signer` is provided.
+///
+/// # Errors
+/// As for [`ensure_system_container`].
+pub fn ensure_system_container_with_signer<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    rng: &mut dyn RngPort,
+    input: &EnsureSystemContainerInput<'_>,
+    claim_signer: Option<&crate::sync::peer_claim::PeerClaimSigner>,
+) -> Result<EnsureSystemContainerResult, EditingError> {
     let copy = match input.local_copy_id {
         Some(id) => find_local_copy(storage, id, input.organization_id)?,
         None => None,
     };
-    let mut result = find_or_create_system_container(storage, rng, input, copy.as_ref())?;
+    let mut result =
+        find_or_create_system_container(storage, rng, input, copy.as_ref(), claim_signer)?;
     let Some(owner) = get_container(storage, &result.container.id)? else {
         return Ok(result);
     };

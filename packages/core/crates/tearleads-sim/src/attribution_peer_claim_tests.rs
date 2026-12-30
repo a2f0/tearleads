@@ -459,18 +459,25 @@ fn unresolvable_peer_claim_author_terminates_and_commits_as_direct() -> Result<(
 
     // Collaborator Bob embeds a well-formed SignedDocumentPeerClaim naming a
     // nonexistent author user ID on an arbitrary peer and uploads it.
-    let rogue_peer = 888_424_242_u64;
-    let bogus_claim =
-        make_forged_claim_json(&doc_id, rogue_peer, "00000000-0000-4000-8000-000000000099");
-    let rogue_bytes = build_claimed_peer_update(rogue_peer, &bogus_claim, "Bogus claim text")?;
-    queue_relayed_delta_on_device(world.device(BOB_LAPTOP)?, &doc_id, &rogue_bytes, |_| {})?;
+    let rogue_peer_404 = 888_424_242_u64;
+    let rogue_peer_500 = 888_424_243_u64;
+    let claim_404 = make_forged_claim_json(
+        &doc_id,
+        rogue_peer_404,
+        "00000000-0000-4000-8000-000000000099",
+    );
+    let claim_500 = make_forged_claim_json(&doc_id, rogue_peer_500, "not-a-uuid");
+    let bytes_404 = build_claimed_peer_update(rogue_peer_404, &claim_404, "404 claim ")?;
+    let bytes_500 = build_claimed_peer_update(rogue_peer_500, &claim_500, "500 claim")?;
+    queue_relayed_delta_on_device(world.device(BOB_LAPTOP)?, &doc_id, &bytes_404, |_| {})?;
+    queue_relayed_delta_on_device(world.device(BOB_LAPTOP)?, &doc_id, &bytes_500, |_| {})?;
     world
         .device(BOB_LAPTOP)?
         .request_document_sync(&doc_id, &doc_id)?;
     world.device(BOB_LAPTOP)?.step()?;
 
-    // LAPTOP pulls the page: must NOT spin infinitely on NeedWarmClaimAuthors,
-    // and must settle the span as Direct credited to uploader Bob.
+    // LAPTOP pulls the page: neither a 404 nonexistent UUID nor a 500 malformed
+    // `authorUserId` ("not-a-uuid") may spin or abort pull or verifyHistory.
     world.settle()?;
 
     let laptop_ledger = list_document_verified_attribution(
@@ -478,13 +485,15 @@ fn unresolvable_peer_claim_author_terminates_and_commits_as_direct() -> Result<(
         APP_KIND,
         &note_local,
     )?;
-    let rogue_span = laptop_ledger
-        .iter()
-        .find(|s| s.peer_id == rogue_peer.to_string())
-        .expect("rogue peer span must settle in LAPTOP ledger");
-    assert_eq!(rogue_span.authority_kind, AttributionAuthorityKind::Direct);
-    assert_eq!(rogue_span.writer_user_id, bob_uid);
-    assert_eq!(rogue_span.author_user_id, "");
+    for peer in [rogue_peer_404, rogue_peer_500] {
+        let span = laptop_ledger
+            .iter()
+            .find(|s| s.peer_id == peer.to_string())
+            .expect("rogue peer span must settle in LAPTOP ledger");
+        assert_eq!(span.authority_kind, AttributionAuthorityKind::Direct);
+        assert_eq!(span.writer_user_id, bob_uid);
+        assert_eq!(span.author_user_id, "");
+    }
 
     let verify_laptop = run_verify_history(&mut world, LAPTOP, &note_local, &doc_id)?;
     assert_eq!(verify_laptop["status"], "verified");

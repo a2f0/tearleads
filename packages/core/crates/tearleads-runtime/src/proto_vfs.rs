@@ -1,11 +1,12 @@
 //! Stateful Protobuf handlers for `EngineVfsService`.
 
 use tearleads_engine::blobs::{BlobError, BlobStorePort};
+use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
-use tearleads_engine::sync::derive_record_peer_id;
+use tearleads_engine::sync::peer_claim::{PeerIdDerivationInput, derive_peer_id_with_optional_key};
 use tearleads_engine::vfs::{
-    VfsAttr as EngineVfsAttr, VfsEntryKind as EngineVfsEntryKind, VfsError, vfs_read_file_bounded,
-    vfs_readdir, vfs_stat, vfs_update_note_with_peer_resolver,
+    VfsAttr as EngineVfsAttr, VfsEntryKind as EngineVfsEntryKind, VfsError, VfsNoteWriteInput,
+    vfs_read_file_bounded, vfs_readdir, vfs_stat, vfs_update_note_with_peer_resolver,
 };
 use tearleads_proto::engine::v1::{
     EngineVfsServiceHandler, VfsAttr, VfsDirEntry, VfsEntryKind, VfsReadDirRequest,
@@ -126,6 +127,47 @@ fn parse_peer_id_source<'a>(
     }
 }
 
+fn resolve_vfs_peer_for_doc(
+    editing_sessions: &tearleads_engine::editing::DocumentSessionManager,
+    peer_source: &PeerIdSource<'_>,
+    resolved_user_id: Option<&str>,
+    claim_signer: Option<&tearleads_engine::sync::peer_claim::PeerClaimSigner>,
+    doc: &tearleads_client::repos::documents::DocumentRecord,
+) -> Result<u64, VfsError> {
+    if let Some(session) = editing_sessions.get(&doc.local_id) {
+        if session.unsaved_local_edits() {
+            return Err(VfsError::Invalid(format!(
+                "document '{}' has unsaved edits in an open editing session",
+                doc.local_id
+            )));
+        }
+        if !session.can_write() {
+            return Err(VfsError::ReadOnly(format!(
+                "document '{}' has a read-only open editing session",
+                doc.local_id
+            )));
+        }
+    }
+    match *peer_source {
+        PeerIdSource::Explicit(pid) => Ok(pid),
+        PeerIdSource::Seed {
+            runtime_seed,
+            user_id,
+        } => derive_peer_id_with_optional_key(&PeerIdDerivationInput {
+            runtime_seed: Some(runtime_seed),
+            base_peer_id: 1,
+            user_id: user_id.or(resolved_user_id),
+            app_kind: DOCUMENTS_APP_KIND,
+            local_id: &doc.local_id,
+            document_id: doc.document_id.as_deref(),
+            recovery_document_id: doc.recovery_document_id.as_deref(),
+            peer_salt: doc.peer_salt.as_deref(),
+            device_signing_public_key: claim_signer.map(|s| s.public_key.as_slice()),
+        })
+        .map_err(VfsError::from),
+    }
+}
+
 impl<H: EngineHostCallbacks> EngineVfsServiceHandler for EngineDispatchCtx<'_, H> {
     type Error = EngineProtoError;
 
@@ -207,42 +249,46 @@ impl<H: EngineHostCallbacks> EngineVfsServiceHandler for EngineDispatchCtx<'_, H
 
         let mut storage = HostStoragePort::new(self.host);
         let mut rng = HostRng::new(self.host);
+        let resolved_user_id = match peer_source {
+            PeerIdSource::Seed { user_id, .. } => user_id,
+            PeerIdSource::Explicit(_) => None,
+        }
+        .or_else(|| {
+            self.state
+                .sync
+                .as_ref()
+                .map(|rt| rt.engine.config().user_id.as_str())
+                .filter(|s| !s.is_empty())
+        });
+        let claim_signer = match peer_source {
+            PeerIdSource::Seed { .. } => {
+                crate::sync_stored_device::resolve_active_peer_claim_signer(
+                    &mut storage,
+                    self.state,
+                    resolved_user_id,
+                )
+            }
+            PeerIdSource::Explicit(_) => None,
+        };
         let editing_sessions = &self.state.editing_sessions;
         let outcome = vfs_update_note_with_peer_resolver(
             &mut storage,
             &mut rng,
-            folder_path,
-            file_name,
-            &request.content_utf8,
-            &now_iso,
+            &VfsNoteWriteInput {
+                folder_path,
+                file_name,
+                content_utf8: &request.content_utf8,
+                now_iso: &now_iso,
+                claim_signer: claim_signer.as_ref(),
+            },
             |doc| {
-                if let Some(session) = editing_sessions.get(&doc.local_id) {
-                    if session.unsaved_local_edits() {
-                        return Err(VfsError::Invalid(format!(
-                            "document '{}' has unsaved edits in an open editing session",
-                            doc.local_id
-                        )));
-                    }
-                    if !session.can_write() {
-                        return Err(VfsError::ReadOnly(format!(
-                            "document '{}' has a read-only open editing session",
-                            doc.local_id
-                        )));
-                    }
-                }
-                match peer_source {
-                    PeerIdSource::Explicit(pid) => Ok(pid),
-                    PeerIdSource::Seed {
-                        runtime_seed,
-                        user_id,
-                    } => derive_record_peer_id(
-                        runtime_seed,
-                        user_id,
-                        &doc.local_id,
-                        doc.peer_salt.as_deref(),
-                    )
-                    .map_err(VfsError::from),
-                }
+                resolve_vfs_peer_for_doc(
+                    editing_sessions,
+                    &peer_source,
+                    resolved_user_id,
+                    claim_signer.as_ref(),
+                    doc,
+                )
             },
         )
         .map_err(|e| map_vfs_err(&e))?;

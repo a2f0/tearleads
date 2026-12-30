@@ -81,9 +81,7 @@ pub use blame::{
     summarize_text_blame_from_doc, writer_by_peer_id,
 };
 pub use cancelled_moves::is_cancelled;
-pub use container_metadata_ops::{
-    refresh_container_projection_from_metadata, rename_container, set_container_icon,
-};
+pub use container_metadata_ops::refresh_container_projection_from_metadata;
 pub use container_move::{
     CancelContainerMoveResult, MoveContainerResult, cancel_container_move,
     discard_blocked_container_create, move_container,
@@ -92,7 +90,11 @@ pub use container_mutations::{
     CreateChildContainerInput, CreateChildContainerResult, EnsureSystemContainerAction,
     EnsureSystemContainerInput, EnsureSystemContainerResult, create_child_container,
 };
-pub use container_primary_doc::set_container_primary_document;
+pub use container_primary_doc::{
+    rename_container, rename_container_with_signer, set_container_icon,
+    set_container_icon_with_signer, set_container_primary_document,
+    set_container_primary_document_with_signer,
+};
 pub use document_relink::{RelinkDocumentInput, RelinkDocumentResult, relink_document};
 pub use document_restore::{
     RestoreDocumentInput, RestoreDocumentPayload, RestoreDocumentResult, RestoreDocumentRow,
@@ -100,7 +102,10 @@ pub use document_restore::{
 };
 pub use error::EditingError;
 pub use held_births::{MAX_BIRTH_HOLD_MS, release_held_birth};
-pub use held_documents::{SystemFolder, ensure_system_container, release_held_documents};
+pub use held_documents::{
+    SystemFolder, ensure_system_container, ensure_system_container_with_signer,
+    release_held_documents,
+};
 pub use history::{
     DocumentHistoryStop, DocumentHistoryViewer, HistoryVersionEntry, order_history_stops,
     order_history_stops_by_lamport, read_document_history_view,
