@@ -12,19 +12,19 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin_group_commit_fixtures::{CAROL, ORG, SIGNED_AT, TEAM, request_of};
-use crate::admin_invented_identity_fixtures::opens_policy_key;
+use crate::admin::tests::admin_group_commit_fixtures::{CAROL, ORG, SIGNED_AT, TEAM, request_of};
+use crate::admin::tests::admin_invented_identity_fixtures::opens_policy_key;
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };
-use crate::sync_container_stale_projection_helpers::{
+use crate::sync::tests::sync_container_stale_projection_helpers::{
     assert_refused, folder_in, opened_with, rekeyed,
 };
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 use crate::sync::SyncError;

@@ -45,7 +45,7 @@ projection served the lineage under the parent. Restricted to projections served
 under the container's own KEK, the same switch violates nothing: the own-bucket
 check is enough against an honest placement, and the anchor is what defeats a
 relocation.
-[`sync_container_crypto_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_container_crypto_tests.rs)
+[`sync_container_crypto_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_container_crypto_tests.rs)
 exercises the production refusals.
 
 ## Registered configuration

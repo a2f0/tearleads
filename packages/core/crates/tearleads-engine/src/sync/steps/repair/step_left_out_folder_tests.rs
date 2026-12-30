@@ -11,11 +11,13 @@ use tearleads_client::repos::local_sync_notices::{
 };
 use tearleads_core::canonical::StringMap;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
+use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::share_container_to;
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::{SplitMixRng, authed_mock_client, make_root_plan};
+use crate::sync::tests::sync_container_query_helpers::share_container_to;
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::{
+    SplitMixRng, authed_mock_client, make_root_plan,
+};
 use crate::test_support::TestRng;
 
 use crate::sync::SyncError;

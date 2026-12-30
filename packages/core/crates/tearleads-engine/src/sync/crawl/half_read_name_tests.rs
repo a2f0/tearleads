@@ -24,10 +24,10 @@ use crate::sync::steps::doc::step_doc_pull_dek::{
 use crate::sync::steps::doc::step_doc_verify::build_raw_pull_frontier;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
 use crate::sync::steps::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
+use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan};
 use crate::sync::trust::served_organization_tests::fixtures::NOW;
 use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, document_in};
 use crate::sync::{RecordWriter, derive_record_peer_id, resolve_record_writer};
-use crate::sync_container_test_helpers::{UserActor, make_root_plan};
 use crate::test_support::{TestRng, seed_container};
 
 const SEED: &str = "the seed that the browser kept";

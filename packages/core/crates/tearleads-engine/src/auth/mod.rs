@@ -417,3 +417,6 @@ pub(crate) fn is_stale_device_chain_head_key_error(err: &SyncError) -> bool {
         SyncError::Protocol(msg) if msg.contains("does not match verified device chain head")
     )
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -12,8 +12,8 @@ use tearleads_client::repos::principal_policy::get_current_principal_policy_bund
 use crate::admin::policy_mutations::GroupPolicyUpdateContext;
 use crate::admin::policy_mutations_grants::build_set_group_container_grant_policy;
 use crate::admin::policy_types::SignedPrincipalPolicyOutput;
-use crate::admin_policy_tests::snapshot_from_output;
-use crate::admin_roster_vouching_fixtures::{MEMBER_GRP, NOW_ISO, ORG_ID};
+use crate::admin::tests::admin_policy_tests::snapshot_from_output;
+use crate::admin::tests::admin_roster_vouching_fixtures::{MEMBER_GRP, NOW_ISO, ORG_ID};
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 use crate::sync::SyncError;

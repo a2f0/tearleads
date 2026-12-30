@@ -407,9 +407,11 @@ mod tests {
 
     use super::*;
     use crate::sync::device_chain::sync_user_device_chain;
-    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
-    use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
-    use crate::sync_transport_tests::json_resp;
+    use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+    use crate::sync::tests::sync_device_chain_tests::{
+        build_device_chain_fixture, pin_fixture_root_identity,
+    };
+    use crate::sync::tests::sync_transport_tests::json_resp;
     use crate::test_support::FixedClock;
 
     #[test]

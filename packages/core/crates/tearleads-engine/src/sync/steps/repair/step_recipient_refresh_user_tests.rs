@@ -10,20 +10,22 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin_group_commit_fixtures::{Organization, SIGNED_AT};
+use crate::admin::tests::admin_group_commit_fixtures::{Organization, SIGNED_AT};
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::hex_lower;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, share_container_at, share_container_to,
 };
-use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in, opened_with};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_stale_projection_helpers::{
+    assert_refused, folder_in, opened_with,
+};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
 };
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use crate::sync::mutations::{

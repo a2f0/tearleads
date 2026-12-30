@@ -35,12 +35,12 @@ use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::executor_peer_warmup::PeerChainWarmupStep;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::user_identity_step::UserIdentityReadStep;
 use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
-use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{FixedClock, TestRng};
+use crate::transparency::transparency_enforce_tests::{EngineLogFixture, enforce_single};
 use crate::transparency::{TransparencyLogScope, capture_expected_transparency_pins};
-use crate::transparency_enforce_tests::{EngineLogFixture, enforce_single};
 
 type TestDeps<'a> =
     StepRuntimeDeps<'a, ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>>;

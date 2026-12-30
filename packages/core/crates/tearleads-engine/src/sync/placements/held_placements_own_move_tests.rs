@@ -17,7 +17,7 @@ use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
 use crate::sync::documents::document_link_set_helpers::replay_document_placement_intent;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor_doc_adopt_tests::park_move_as_denied;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
 };
 use crate::test_support::{FixedClock, seed_container};

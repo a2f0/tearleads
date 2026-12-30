@@ -16,12 +16,12 @@ use crate::admin::policy_mutations::{
     InitialGroupPolicyInput, MemberEncryptionTarget, PrincipalProjectionEntry, PrincipalSigner,
     build_initial_group_policy,
 };
-use crate::admin_group_commit_fixtures::{BOB, ORG, SIGNED_AT, TEAM};
-use crate::sync_container_query_helpers::{
+use crate::admin::tests::admin_group_commit_fixtures::{BOB, ORG, SIGNED_AT, TEAM};
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };
-use crate::sync_container_stale_projection_helpers::assert_refused;
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor};
+use crate::sync::tests::sync_container_stale_projection_helpers::assert_refused;
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor};
 
 use crate::sync::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;

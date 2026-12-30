@@ -23,7 +23,7 @@ use crate::crdt::document_shape::{
     DocumentAttachment, initialize_document_kind, set_document_text,
 };
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
-use crate::sync_container_test_helpers::{UserActor, make_root_plan, signer_keys_for};
+use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan, signer_keys_for};
 use crate::test_support::{
     AttachmentTestFixture, TestRng, build_signed_attachment_summary_json, seed_document_stub,
 };

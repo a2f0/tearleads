@@ -5,9 +5,9 @@
 use serde_json::{Value, json};
 use tearleads_core::canonical::{StringMap, device_signer_name};
 
-use crate::sync_container_query_helpers::share_container_to;
-use crate::sync_container_stale_projection_helpers::{folder_in, rekeyed};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::share_container_to;
+use crate::sync::tests::sync_container_stale_projection_helpers::{folder_in, rekeyed};
+use crate::sync::tests::sync_container_test_helpers::{
     SplitMixRng, UserActor, make_group_policy, make_root_plan, signer_keys_for,
 };
 use crate::test_support::TestRng;

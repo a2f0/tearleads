@@ -25,10 +25,12 @@ use crate::sync::document_write::{WriteHeaderSignInput, random_uuid_v4, sign_wri
 use crate::sync::hex_lower;
 use crate::sync::mutations::{AccessEventSignInput, sign_access_event};
 use crate::sync::projections::unwrap_document_dek_from_targets;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
-use crate::sync_container_test_helpers::{UserActor, ack_from_mutation_request, status_resp};
+use crate::sync::tests::sync_container_test_helpers::{
+    UserActor, ack_from_mutation_request, status_resp,
+};
 use crate::test_support::TestRng;
 
 use super::tests_doc_recovery::push_served_updates;

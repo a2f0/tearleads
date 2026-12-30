@@ -7,9 +7,9 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use crate::admin_group_commit_fixtures::{BOB, CAROL, SIGNED_AT, TEAM};
+use crate::admin::tests::admin_group_commit_fixtures::{BOB, CAROL, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_test_helpers::authed_mock_client;
+use crate::sync::tests::sync_container_test_helpers::authed_mock_client;
 
 use crate::sync::SyncError;
 use crate::sync::mutations::{ContainerShareRecipient, share_container};

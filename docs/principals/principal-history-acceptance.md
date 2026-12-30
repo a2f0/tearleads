@@ -18,7 +18,7 @@ operation that needs it. Reading a history never authorizes an object by itself.
 | Cold historical access | The same test removes verification hints, restarts the API and creates a fresh SDK database. The surviving member recovers historical document plaintext without another device or a repair write. |
 | Bounded HTTP work | A separate loopback proxy enforces 15 seconds through every response body, including mutation requests. Each request must use fewer than 1,024 SQL statements; mutation responses stay below 200 KB and recovery responses below 400 KB for the fixture's fixed policy sizes. |
 | Interrupted preparation | The isolated fixture kills the API after its first completed preparation response. Durable progress survives, and the original compound mutation completes once after restart. |
-| Uncertain final commit | [`policyCommitOutcome.test.ts`](../../packages/api/src/routes/principals/policyCommitOutcome.test.ts) and [`groupOperationOutcome.test.ts`](../../packages/api/src/routes/organizations/groupOperationOutcome.test.ts) withhold a committed acknowledgement over HTTP, advance the policy, and verify exact receipt replay across compound, organization, creation and deletion operations; client-side crash-recovery journaling is covered by [`admin_policy_journal_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin_policy_journal_tests.rs). |
+| Uncertain final commit | [`policyCommitOutcome.test.ts`](../../packages/api/src/routes/principals/policyCommitOutcome.test.ts) and [`groupOperationOutcome.test.ts`](../../packages/api/src/routes/organizations/groupOperationOutcome.test.ts) withhold a committed acknowledgement over HTTP, advance the policy, and verify exact receipt replay across compound, organization, creation and deletion operations; client-side crash-recovery journaling is covered by [`admin_policy_journal_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_journal_tests.rs). |
 | Moving heads and malicious evidence | API-client page tests enforce pinned artifacts and contiguous cursors. SDK and crypto suites reject substituted pages, disconnected histories, forged authority, rollback, equivocation, expired lifetimes and conflicting dependency pins. |
 | Bounded runtime consumers | Built-in mutations, sharing, name reads, history views and sync read histories in pages. One that cannot be read refuses the operation. Nothing falls back to a history in one response. |
 | Scheduling | Each API process permits two preparation workers per database, one active page per principal, two queued requests per principal and 64 overall. Queue expiry/refusal preserves continuation and does not impose a lifetime history limit. |
@@ -60,7 +60,7 @@ history never replaces a newer one
 ([`principal_history_stages.rs`](../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)).
 Everything that a read saves goes into one transaction, so a conflicting
 [checkpoint](../glossary/sync.md#checkpoint) leaves nothing of it behind
-([`admin_policy_history_security_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin_policy_history_security_tests.rs)).
+([`admin_policy_history_security_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_history_security_tests.rs)).
 
 If a checkpoint advances while a history is read, the engine [reads it
 again](../developer/principals/principal-history-recovery.md#reading-a-history)

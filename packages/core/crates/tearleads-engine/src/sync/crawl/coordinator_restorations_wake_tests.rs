@@ -21,9 +21,9 @@ use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps};
 use crate::sync::coordinator_lanes::SyncLaneKind;
 use crate::sync::crawl::containers_types::ParentLaneCrawlOutcome;
 use crate::sync::http::{LoginWsTicket, SessionContext};
-use crate::sync_coordinator_tests::RecordingExecutor;
-use crate::sync_realtime_tests::MockWs;
-use crate::sync_transport_tests::{ScriptedHttp, json_resp};
+use crate::sync::tests::sync_coordinator_tests::RecordingExecutor;
+use crate::sync::tests::sync_realtime_tests::MockWs;
+use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TestRng, seed_container, seed_document_stub};
 
 const NOW: &str = "2026-06-01T00:00:00.000Z";

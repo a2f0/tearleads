@@ -7,9 +7,9 @@ use tearleads_client::repos::checkpoints::{
 };
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_stale_projection_helpers::NOW;
-use crate::sync_container_test_helpers::{SplitMixRng, make_root_plan};
+use crate::sync::tests::sync_container_query_helpers::share_container_at;
+use crate::sync::tests::sync_container_stale_projection_helpers::NOW;
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, make_root_plan};
 use crate::test_support::{TestRng, seed_container};
 
 use super::fixture::{DOCUMENT, Removed, SUB};

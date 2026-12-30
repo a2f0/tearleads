@@ -6,16 +6,18 @@ use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin_group_commit_fixtures::SIGNED_AT;
+use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
-use crate::sync_container_test_helpers::{DynamicMockHttp, SplitMixRng, authed_mock_client};
+use crate::sync::tests::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, authed_mock_client,
+};
 
 use super::{CLOCK, Repaired};
 

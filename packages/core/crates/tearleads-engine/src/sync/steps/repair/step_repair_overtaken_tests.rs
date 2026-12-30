@@ -12,12 +12,16 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
-use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
-use crate::sync_container_test_helpers::SplitMixRng;
-use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
-use crate::sync_transport_tests::json_resp;
+use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::{assert_refused, folder_in};
+use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
+use crate::sync::tests::sync_device_chain_tests::{
+    build_device_chain_fixture, pin_fixture_root_identity,
+};
+use crate::sync::tests::sync_transport_tests::json_resp;
 
 use crate::sync::SyncError;
 use crate::sync::mutations::{ContainerShareRecipient, rebase_container_writer_projection};

@@ -28,10 +28,10 @@ use crate::sync::manifest_epoch::ManifestEpoch;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
 use crate::sync::root_founders::Founders;
-use crate::sync::vouched_users::accept_signed_document;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, signer_keys_for,
 };
+use crate::sync::vouched_users::accept_signed_document;
 use crate::test_support::FixedClock;
 
 /// The server has accepted that this device changed the note to `head`.

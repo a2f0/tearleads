@@ -7,7 +7,7 @@ use tearleads_client::repos::documents::{DocumentSyncFailure, get_document};
 use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
 use crate::test_support::TestRng;
 
 use crate::sync::SyncError;

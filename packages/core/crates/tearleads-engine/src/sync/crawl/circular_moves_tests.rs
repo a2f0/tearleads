@@ -15,9 +15,11 @@ use tearleads_core::canonical::StringMap;
 use crate::editing::cancelled_moves::is_cancelled;
 use crate::sync::SyncError;
 use crate::sync::mutations::ContainerMoveReplayOutcome;
-use crate::sync_container_query_helpers::encode_container_query_response;
-use crate::sync_container_stale_projection_helpers::{NOW, Op, World, folder_in, run};
-use crate::sync_container_test_helpers::{make_root_plan, signer_keys_for, status_resp};
+use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, Op, World, folder_in, run};
+use crate::sync::tests::sync_container_test_helpers::{
+    make_root_plan, signer_keys_for, status_resp,
+};
 use crate::test_support::{TestRng, seed_container};
 
 use crate::sync::crawl::refused_moves_tests::{

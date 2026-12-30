@@ -11,9 +11,9 @@ use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
-use crate::admin_roster_vouching_fixtures::{MEMBER_GRP as TEAM, ORG_ID as ORG};
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::SplitMixRng;
+use crate::admin::tests::admin_roster_vouching_fixtures::{MEMBER_GRP as TEAM, ORG_ID as ORG};
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 
 use crate::sync::SyncError;
 use crate::sync::WriterKeyMap;

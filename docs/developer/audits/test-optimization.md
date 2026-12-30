@@ -34,9 +34,9 @@ identify leads, not elapsed time. The known expensive files are:
   rotation-carried [rekeys](../../glossary/keys.md#rekey).
 - **Rust core / Client SDK**:
   [`step_machine_repair_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/step_machine_repair_tests.rs),
-  [`admin_policy_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_tests.rs),
+  [`admin_policy_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_history_tests.rs),
   and
-  [`sync_document_ancestor_rekey_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_document_ancestor_rekey_tests.rs)
+  [`sync_document_ancestor_rekey_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_document_ancestor_rekey_tests.rs)
   (which replaced the retired TypeScript SDK suites
   `syncRepairLimits.test.ts`, `projectionAuthorityPageBudget.test.ts`, and
   `syncContainerRekeyPrefix.test.ts`).
@@ -65,7 +65,7 @@ Some of that cost is deliberate:
 ## Techniques that work
 
 - **Build immutable signed fixtures once.** Deep ancestor-rekey suites such as
-  [`sync_document_ancestor_rekey_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_document_ancestor_rekey_tests.rs)
+  [`sync_document_ancestor_rekey_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_document_ancestor_rekey_tests.rs)
   and
   [`step_machine_repair_fixture.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/step_machine_repair_fixture.rs)
   reuse immutable signed ancestor graphs across test cases while opening a fresh

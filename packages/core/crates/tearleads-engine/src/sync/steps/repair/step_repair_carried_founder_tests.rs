@@ -10,7 +10,7 @@ use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
+use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::held_people_fixtures::two_danas;
 use crate::sync::mutations::{
@@ -22,9 +22,11 @@ use crate::sync::steps::repair::step_recipient_refresh_identity_tests::{
     Here, above_and_below_before, introduce_signer,
 };
 use crate::sync::steps::repair::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
-use crate::sync_container_stale_projection_helpers::assert_refused;
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::assert_refused;
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
 use crate::test_support::TestRng;
 
 const ELSEWHERE: &str = "ctr-elsewhere";

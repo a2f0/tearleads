@@ -66,7 +66,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::admin_roster_vouching_fixtures::ORG_ID;
+    use crate::admin::tests::admin_roster_vouching_fixtures::ORG_ID;
     use crate::sync::deletions::purge_world::{CAROL_, OLD, SUB, TRASH, World};
     use crate::sync::deletions::purge_world_people::hash_of;
     use crate::sync::keys::content_key_signer_fixture::DOC;

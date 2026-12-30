@@ -17,15 +17,19 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
-use crate::admin_group_commit_fixtures::{ORG, Organization, SIGNED_AT};
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
-use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in, rekeyed};
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
-use crate::sync_device_chain_tests::{
+use crate::admin::tests::admin_group_commit_fixtures::{ORG, Organization, SIGNED_AT};
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::{
+    assert_refused, folder_in, rekeyed,
+};
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
     pin_fixture_root_identity,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use crate::sync::mutations::{

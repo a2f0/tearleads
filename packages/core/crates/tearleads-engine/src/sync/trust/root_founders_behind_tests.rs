@@ -11,8 +11,8 @@ use crate::admin::policy_mutations::{
     OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
 };
 use crate::admin::policy_types::OrganizationAuthorityDescriptor;
-use crate::admin_policy_tests::snapshot_from_output;
-use crate::admin_roster_vouching_fixtures::{NOW_ISO, RosterUser};
+use crate::admin::tests::admin_policy_tests::snapshot_from_output;
+use crate::admin::tests::admin_roster_vouching_fixtures::{NOW_ISO, RosterUser};
 use crate::test_support::TestRng;
 
 use super::{

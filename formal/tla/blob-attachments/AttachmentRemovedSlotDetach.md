@@ -138,12 +138,12 @@ API regressions in
 refuse a detach behind a committed edit and one while the binding's bind
 version holds an unsent op, and accept one whose bind version names an op
 the detaching client voided. The Rust engine and WASM runtime regressions in
-[`sync_attachments_hydrate_detach_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_hydrate_detach_tests.rs),
+[`sync_attachments_hydrate_detach_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_hydrate_detach_tests.rs),
 [`executor_policy_detach_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_policy_detach_tests.rs),
 [`step_machine_detach_policy_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/step_machine_detach_policy_security_tests.rs),
 [`step_attach_detach_live_slot_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_detach_live_slot_tests.rs),
 [`step_attach_detach_answer_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_detach_answer_tests.rs),
-[`crdt_interop_tests.rs`](../../../packages/core/crates/tearleads-engine/src/crdt_interop_tests.rs),
+[`crdt_interop_tests.rs`](../../../packages/core/crates/tearleads-engine/src/crdt/crdt_interop_tests.rs),
 and
 [`tests_live_sync_attach.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/tests_live_sync_attach.rs)
 detach removed-slot bindings at the persisted document version, persist and

@@ -12,12 +12,12 @@ use crate::admin::policy_mutations_ops::{
     GroupPolicyUpdateContext, RemoveGroupMemberInput, build_remove_group_member_policy,
 };
 use crate::admin::policy_types::{PrincipalSigner, SignedPrincipalPolicyOutput};
-use crate::admin_policy_tests::snapshot_from_output;
-use crate::admin_roster_vouching_fixtures::{
+use crate::admin::tests::admin_policy_tests::snapshot_from_output;
+use crate::admin::tests::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, CAROL, DAVE, EVE, MEMBER_GRP as TEAM, MockRosterHttp, NOW_ISO, ORG_ID as ORG,
     RosterUser, add_member, init_group,
 };
-use crate::sync_container_test_helpers::UserActor;
+use crate::sync::tests::sync_container_test_helpers::UserActor;
 use crate::test_support::TestRng;
 
 use crate::sync::hex_lower;

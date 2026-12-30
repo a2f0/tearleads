@@ -16,18 +16,18 @@ use crate::admin::policy_mutations_ops::{
 };
 use crate::admin::policy_snapshot::group_policy_ref;
 use crate::admin::policy_types::SignedPrincipalPolicyOutput;
-use crate::admin_policy_tests::snapshot_from_output;
-use crate::admin_roster_vouching_fixtures::{
+use crate::admin::tests::admin_policy_tests::snapshot_from_output;
+use crate::admin::tests::admin_roster_vouching_fixtures::{
     ADMIN_GRP, CAROL, DAVE, EVE, MEMBER_GRP, NOW_ISO, ORG_ID, RosterUser, add_member, init_group,
 };
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::step_recipient_refresh_fixtures::CLOCK;
+use crate::sync::tests::sync_container_test_helpers::authed_mock_client;
 use crate::sync::trust::organization_admins_tests::{
     FOREIGN, Install, group_ref, opens, read_on_the_page, read_on_the_page_as, signed_from_outside,
 };
 use crate::sync::verified_read::{is_rollback_refusal, run_verified_read};
 use crate::sync::{SyncError, hex_lower};
-use crate::sync_container_test_helpers::authed_mock_client;
 use crate::test_support::{FixedClock, TestRng, open_chacha_db};
 
 #[path = "organization_admins_restored_tests.rs"]

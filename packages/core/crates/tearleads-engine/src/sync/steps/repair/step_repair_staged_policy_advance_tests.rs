@@ -11,14 +11,16 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort};
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
+use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, ack_from_mutation_request, authed_mock_client, status_resp,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 
 use super::stage_json;
 use crate::sync::mutations::carried_rekey_stages_submit::submit_staged_rotation_carrying_descendants;

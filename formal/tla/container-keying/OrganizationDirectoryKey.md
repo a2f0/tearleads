@@ -31,4 +31,4 @@ organization key, and every removal rotates.
 Signatures, the directory payload, and the group keys are outside the model;
 the transition rule and the builder are covered by
 `principalPolicyTransition` tests and
-[`admin_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_tests.rs).
+[`admin_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_tests.rs).

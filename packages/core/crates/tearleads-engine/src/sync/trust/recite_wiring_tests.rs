@@ -23,13 +23,13 @@ use tearleads_core::canonical::StringMap;
 use crate::admin::granted_folders::renew_returned_ancestor;
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::move_container as queue_move_container;
-use crate::sync_container_query_helpers::encode_container_query_response;
-use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, ack_from_mutation_request, authed_mock_client, make_ctx,
     signer_keys_for,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
 use crate::sync::SyncError;

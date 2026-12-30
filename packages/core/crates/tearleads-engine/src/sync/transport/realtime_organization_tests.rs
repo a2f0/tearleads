@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::WebSocketFrame;
 
 use crate::sync::realtime::RealtimeController;
-use crate::sync_realtime_tests::MockWs;
+use crate::sync::tests::sync_realtime_tests::MockWs;
 
 /// The declaration that was sent last.
 fn declaration(ws: &MockWs) -> String {

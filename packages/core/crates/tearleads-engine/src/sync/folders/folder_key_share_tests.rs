@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use crate::sync::SyncError;
 use crate::sync::mutations::UserEncryptionTarget;
-use crate::sync_container_test_helpers::UserActor;
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_container_test_helpers::UserActor;
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, device_chain_fixture_for,
     pin_fixture_root_identity,
 };

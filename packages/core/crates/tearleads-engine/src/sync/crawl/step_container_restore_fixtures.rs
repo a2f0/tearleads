@@ -18,12 +18,14 @@ use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_all_updates,
 };
 use crate::editing::CONTAINER_METADATA_APP_KIND;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_at};
-use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_at,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, seed_container, seed_document_stub, seed_founder};
 
 use super::containers_batch_entry::LatePages;

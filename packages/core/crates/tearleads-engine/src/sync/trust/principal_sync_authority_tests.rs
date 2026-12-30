@@ -11,12 +11,13 @@ use tearleads_client::repos::org_identity_pins::upsert_org_observed_identity_pin
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use crate::admin_roster_vouching_fixtures::{
+use crate::admin::tests::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, CAROL, DAVE, EVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, RosterUser,
     add_member, init_group,
 };
 use crate::sync::principal_sync::{PrincipalPolicySignerKey, PrincipalPolicySyncOutcome};
 use crate::sync::step_recipient_refresh_fixtures::CLOCK;
+use crate::sync::tests::sync_container_test_helpers::authed_mock_client;
 use crate::sync::trust::organization_admins::OrganizationAdmins;
 use crate::sync::trust::organization_admins_tests::{FOREIGN, founded_by, signed_from_outside};
 use crate::sync::trust::principal_sync_fetch::{
@@ -24,7 +25,6 @@ use crate::sync::trust::principal_sync_fetch::{
     sync_principal_policy_with_resolver,
 };
 use crate::sync::{SyncError, hex_lower};
-use crate::sync_container_test_helpers::authed_mock_client;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 const SPOOF_GRP: &str = "77777777-7777-4777-8777-777777777777";

@@ -20,25 +20,25 @@ use tearleads_core::transparency::{
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::auth::device_enrollment::RootKeyMaterial;
-use crate::auth_device_enrollment_tests::gen_root_keys;
+use crate::auth::tests::auth_device_enrollment_tests::gen_root_keys;
 use crate::sync::auth::{
     ExpectedUserIdentityFingerprints, fetch_and_pin_user_identity,
     fetch_and_pin_user_identity_for_org,
 };
 use crate::sync::error::find_header;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::transparency_gate::{
     KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER, parse_now_unix_seconds,
 };
 use crate::sync::user_identity_step::UserIdentityReadStep;
 use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
 use crate::sync::{SyncError, artifact_from_json};
-use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{FixedClock, TestRng, test_signed_root_identity_json};
-use crate::transparency::{TransparencyLogScope, capture_expected_transparency_pins};
-use crate::transparency_enforce_tests::{
+use crate::transparency::transparency_enforce_tests::{
     EngineLogFixture, GLOBAL_LOG, enforce_single, make_manifest, open_db,
 };
+use crate::transparency::{TransparencyLogScope, capture_expected_transparency_pins};
 
 pub(crate) const ORIGIN: &str = "https://api.tearleads.test";
 pub(crate) const NOW_ISO: &str = "2026-12-29T12:00:00.000Z";

@@ -13,10 +13,10 @@ use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{CreateChildContainerInput, create_child_container};
-use crate::sync_container_query_helpers::share_container_to;
-use crate::sync_container_stale_projection_helpers::{NOW, assert_refused};
-use crate::sync_container_test_helpers::SplitMixRng;
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_container_query_helpers::share_container_to;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, assert_refused};
+use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
     pin_fixture_root_identity,
 };

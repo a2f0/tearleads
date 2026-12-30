@@ -11,7 +11,7 @@ use crate::sync::projections_wire::{
     decode_document_writer_projections_batch,
 };
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
-use crate::sync_container_query_helpers::encode_document_query_response;
+use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
 
 /// Only this device knows when it asked.
 #[test]

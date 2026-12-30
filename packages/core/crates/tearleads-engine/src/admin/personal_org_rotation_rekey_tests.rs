@@ -11,7 +11,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use crate::admin_roster_vouching_fixtures::{
+use crate::admin::tests::admin_roster_vouching_fixtures::{
     ALICE, EVE, MockRosterHttp, NOW_ISO, ORIGIN, RosterUser,
 };
 use crate::blobs::PureRustBulkCrypto;
@@ -22,8 +22,10 @@ use crate::sync::hex_lower;
 use crate::sync::http::SessionContext;
 use crate::sync::mutations::unwrap_container_kek_path_for_mutation;
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
-use crate::sync_container_stale_projection_helpers::{World, folder_in, opened_with};
-use crate::sync_container_test_helpers::{RecordedRequest, SplitMixRng, make_ctx, signer_keys_for};
+use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in, opened_with};
+use crate::sync::tests::sync_container_test_helpers::{
+    RecordedRequest, SplitMixRng, make_ctx, signer_keys_for,
+};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 use super::http::AdminHttpClient;
@@ -175,13 +177,13 @@ fn other_root_keys_than_the_pinned_ones_are_no_refusal_of_the_server() {
 
 fn sync_same_epoch_v2(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
-    dana: &crate::sync_device_chain_tests::DeviceChainFixture,
+    dana: &crate::sync::tests::sync_device_chain_tests::DeviceChainFixture,
 ) -> (crate::sync::device_chain::SyncedUserDeviceChain, String) {
     use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
+    use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+    use crate::sync::tests::sync_device_chain_tests::pin_fixture_root_identity;
+    use crate::sync::tests::sync_transport_tests::json_resp;
     use crate::sync::unread_people_tests::guards::same_epoch_v2_link;
-    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
-    use crate::sync_device_chain_tests::pin_fixture_root_identity;
-    use crate::sync_transport_tests::json_resp;
     use crate::test_support::FixedClock;
 
     pin_fixture_root_identity(db, dana);
@@ -218,8 +220,8 @@ fn a_rotation_rekeys_a_folder_whose_member_advanced_within_the_same_key_epoch() 
     use crate::sync::mutations::{
         ContainerMutationContext, ContainerShareRecipient, UserEncryptionTarget,
     };
-    use crate::sync_container_query_helpers::share_container_to;
-    use crate::sync_device_chain_tests::build_device_chain_fixture;
+    use crate::sync::tests::sync_container_query_helpers::share_container_to;
+    use crate::sync::tests::sync_device_chain_tests::build_device_chain_fixture;
 
     let mut world = World::new();
     let alice = &world.alice;
@@ -312,10 +314,10 @@ fn a_rotation_rekeys_a_folder_whose_member_advanced_within_the_same_key_epoch() 
 fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
     use crate::admin::http::AdminHttpClient;
     use crate::admin::personal_org_rotation_rekey::renew_returned_ancestors;
-    use crate::admin_group_commit_fixtures::SIGNED_AT;
+    use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
     use crate::sync::projections_wire::HeldProjectionCitations;
     use crate::sync::step_left_out_folder_fixtures::{FOLDER, LeftOut, key_epoch_id};
-    use crate::sync_container_test_helpers::authed_mock_client;
+    use crate::sync::tests::sync_container_test_helpers::authed_mock_client;
     use crate::test_support::FixedClock;
 
     let mut left_out = LeftOut::new();
@@ -400,7 +402,7 @@ fn persist_committed_acks_isolates_401_429_500_recite_failures() {
     use super::personal_org_rotation::PersonalOrgRotationEffects;
     use super::personal_org_rotation_acks::persist_committed_acks;
     use crate::sync::recite_test_fixtures::{leaf_bundle, seed_pinned_projection};
-    use crate::sync_container_test_helpers::{
+    use crate::sync::tests::sync_container_test_helpers::{
         DynamicMockHttp, ack_from_mutation_request, authed_mock_client, status_resp,
     };
     use serde_json::json;

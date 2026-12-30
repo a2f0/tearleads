@@ -57,7 +57,7 @@ pending-only slot's key violates `RemovalIsDurable` when startup recovery
 restores it, and dropping a pending upload without queueing violates
 `UnheldCopyQueued`.
 
-[`sync_remote_reset_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_remote_reset_tests.rs)
+[`sync_remote_reset_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_remote_reset_tests.rs)
 and [`unused_files_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/transport/unused_files_tests.rs)
 exercise organization reset, pending-attachment preservation, the queue, and
 reference checks against SQLite. They verify that reset moves active attachment

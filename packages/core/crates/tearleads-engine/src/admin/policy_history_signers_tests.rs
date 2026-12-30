@@ -9,12 +9,12 @@ use tearleads_sqlite::NativeSqliteConnection;
 use super::policy_history_signers::SignerWarmup;
 use super::policy_history_walk::VerifiedPageSlice;
 use crate::sync::held_people_fixtures::has_seen_other_devices;
-use crate::sync::verified_read::{VerifiedReadCall, VerifiedReadProgress};
-use crate::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
 };
-use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use crate::sync::verified_read::{VerifiedReadCall, VerifiedReadProgress};
+use crate::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
 const ORIGIN: &str = "https://api.tearleads.test";
@@ -284,8 +284,8 @@ fn policy_history_signer_warmup_recaptures_on_concurrent_pin_advance() {
     use crate::sync::transparency_gate::transparency_gate_tests::{
         IdentityProofFixture, assert_no_incidents, now_unix, pinned_sizes, setup_log,
     };
+    use crate::transparency::transparency_enforce_tests::enforce_single;
     use crate::transparency::{TransparencyLogScope, capture_expected_transparency_pins};
-    use crate::transparency_enforce_tests::enforce_single;
 
     let (mut db, mut fx, manifest, _) = setup_log(0x42);
     let alice = IdentityProofFixture::new("u-pol-alice", 0x53);
@@ -337,8 +337,8 @@ fn policy_history_signer_warmup_detects_rollback_and_persists_incident() {
     use crate::sync::transparency_gate::transparency_gate_tests::{
         IdentityProofFixture, now_unix, setup_log,
     };
+    use crate::transparency::transparency_enforce_tests::enforce_single;
     use crate::transparency::{TransparencyLogScope, capture_expected_transparency_pins};
-    use crate::transparency_enforce_tests::enforce_single;
 
     let (mut db, mut fx, manifest, _) = setup_log(0x43);
     let alice = IdentityProofFixture::new("u-pol-alice", 0x55);

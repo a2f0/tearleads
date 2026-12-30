@@ -231,7 +231,7 @@ exact authored genesis against the returned summary; deletion checks both
 organization and deleted group IDs.
 
 The engine's
-[journal tests](../../../packages/core/crates/tearleads-engine/src/admin_policy_journal_tests.rs)
+[journal tests](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_journal_tests.rs)
 answer a request with 503, find the row still saved, send it again and see the row
 go with the receipt. The API's tests replay [compound
 requests](../../../packages/api/src/routes/principals/policyCommitOutcome.test.ts)

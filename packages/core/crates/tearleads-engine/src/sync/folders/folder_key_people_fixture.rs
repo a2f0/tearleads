@@ -9,10 +9,10 @@ use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use crate::sync::mutations::{
     ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
-use crate::sync_container_query_helpers::{share_container_at, share_container_to};
-use crate::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with};
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_group_policy};
-use crate::sync_device_chain_tests::{DeviceChainFixture, device_chain_fixture_for};
+use crate::sync::tests::sync_container_query_helpers::{share_container_at, share_container_to};
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with};
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, make_group_policy};
+use crate::sync::tests::sync_device_chain_tests::{DeviceChainFixture, device_chain_fixture_for};
 use crate::test_support::TestRng;
 
 use super::fixture::{DOCUMENT, Removed, SUB, devices_of};

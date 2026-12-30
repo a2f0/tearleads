@@ -35,7 +35,7 @@ use crate::sync::mutations::author::{ContainerMutationAuthor, GroupPrincipalPoli
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
-use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::TestRng;
 
 type TestStepDeps<'a> =

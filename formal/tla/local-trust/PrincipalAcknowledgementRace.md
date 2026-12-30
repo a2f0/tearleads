@@ -42,6 +42,6 @@ independently remove predecessor capture, receipt ancestry, monotonic
 publication, CAS retry, uncovered-pin deferral and the deferred receipt's
 recovery/retry.
 
-[`admin_policy_history_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_security_tests.rs)
+[`admin_policy_history_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_history_security_tests.rs)
 exercises principal policy history checkpoints, rollback refusal, and concurrent
 fork detection in the Rust engine.

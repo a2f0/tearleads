@@ -22,10 +22,10 @@ use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps};
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
 use crate::sync::http::{LoginWsTicket, SessionContext};
 use crate::sync::runner::executor_doc_adopt_tests::park_move_as_denied;
+use crate::sync::tests::sync_container_test_helpers::DynamicMockHttp;
+use crate::sync::tests::sync_realtime_tests::MockWs;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::sync::transport::coordinator_types::SyncStepReport;
-use crate::sync_container_test_helpers::DynamicMockHttp;
-use crate::sync_realtime_tests::MockWs;
-use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
 const LANE: &str = "held:placements";

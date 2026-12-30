@@ -10,9 +10,9 @@ use tearleads_client::repos::intents::upsert_local_intent;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::rebase_container_writer_projection;
-use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_stale_projection_helpers::{NOW, folder_in};
-use crate::sync_container_test_helpers::SplitMixRng;
+use crate::sync::tests::sync_container_query_helpers::share_container_at;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
+use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 use crate::test_support::{TestRng, seed_container};
 
 use super::fixture::{DOCUMENT, HOME, NOTE, Removed, SUB, epoch_id, last_kek, served_in};
