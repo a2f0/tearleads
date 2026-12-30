@@ -34,18 +34,26 @@ describe("bootstrapActiveTransparencyLogWitness", () => {
         witnesses: [witness.target],
       };
 
+      const outageDelays: number[] = [];
+      let outageCalls = 0;
       await expect(
         bootstrapActiveTransparencyLogWitness(isolatedDb, {
-          fetchFn: wrapWorkersFetch(
-            async () => new Response("down", { status: 503 }),
-          ),
+          fetchFn: wrapWorkersFetch(async () => {
+            outageCalls += 1;
+            return new Response("down", { status: 503 });
+          }),
           logId,
           signingKey,
+          sleep: async (ms) => {
+            outageDelays.push(ms);
+          },
           witnessPolicy,
         }),
       ).rejects.toThrow(
-        /Failed to witness initial checkpoint.*status='quorum_failed', 0\/1.*witness\.bootstrap\.test\/v1.*HTTP 503/,
+        /Failed to witness initial checkpoint.*status='quorum_failed', 0\/1, attempts=3\/3.*witness\.bootstrap\.test\/v1.*HTTP 503/,
       );
+      expect(outageCalls).toBe(3);
+      expect(outageDelays).toEqual([1_000, 2_000]);
 
       const cosignRequest = (init: RequestInit) => {
         const bodyText = String(init.body ?? "");
@@ -58,13 +66,24 @@ describe("bootstrapActiveTransparencyLogWitness", () => {
         });
       };
 
+      const transientDelays: number[] = [];
+      let transientAttempts = 0;
       const bootstrapped = await bootstrapActiveTransparencyLogWitness(
         isolatedDb,
         {
-          fetchFn: wrapWorkersFetch(async (_url, init) => cosignRequest(init)),
+          fetchFn: wrapWorkersFetch(async (_url, init) => {
+            transientAttempts += 1;
+            if (transientAttempts === 1) {
+              return new Response("temporary outage", { status: 503 });
+            }
+            return cosignRequest(init);
+          }),
           logId,
           now: new Date(1_780_002_000 * 1000),
           signingKey,
+          sleep: async (ms) => {
+            transientDelays.push(ms);
+          },
           witnessPolicy,
         },
       );
@@ -73,6 +92,8 @@ describe("bootstrapActiveTransparencyLogWitness", () => {
         status: "witnessed",
         witnessedTreeSize: 0,
       });
+      expect(transientAttempts).toBe(2);
+      expect(transientDelays).toEqual([1_000]);
 
       const idempotent = await bootstrapActiveTransparencyLogWitness(
         isolatedDb,
@@ -91,11 +112,21 @@ describe("bootstrapActiveTransparencyLogWitness", () => {
         .from(transparencyLogs)
         .where(eq(transparencyLogs.logId, logId));
       const cronWitnessedAt = new Date(1_780_002_060 * 1000);
-      const runConcurrentCronRace = async (
-        cronTreeSize: number,
-        respond: (init: RequestInit) => Response,
-      ) => {
-        await isolatedDb
+      const makeSimulatedCheckpoint = (treeSize: number) =>
+        ({
+          c2spNoteSignature: null,
+          issuedAt: "2026-05-29T00:01:00.000Z",
+          logId,
+          logKeyFingerprint: "f".repeat(64),
+          logRoot: RFC6962_EMPTY_TREE_HASH,
+          mapRoot: null,
+          signature: "sig",
+          treeSize,
+          version: 1,
+          witnessCosignatures: [],
+        }) as const;
+      const resetUnwitnessed = () =>
+        isolatedDb
           .update(transparencyLogs)
           .set({
             sequencedTreeSize: 0,
@@ -106,31 +137,28 @@ describe("bootstrapActiveTransparencyLogWitness", () => {
             witnessedTreeSize: 0,
           })
           .where(eq(transparencyLogs.logId, logId));
+      const markCronWitnessed = (treeSize: number) => {
+        const checkpoint = makeSimulatedCheckpoint(treeSize);
+        return isolatedDb
+          .update(transparencyLogs)
+          .set({
+            sequencedTreeSize: treeSize,
+            signedCheckpoint: checkpoint,
+            signedTreeSize: treeSize,
+            witnessedAt: cronWitnessedAt,
+            witnessedCheckpoint: checkpoint,
+            witnessedTreeSize: treeSize,
+          })
+          .where(eq(transparencyLogs.logId, logId));
+      };
+      const runConcurrentCronRace = async (
+        cronTreeSize: number,
+        respond: (init: RequestInit) => Response,
+      ) => {
+        await resetUnwitnessed();
         return bootstrapActiveTransparencyLogWitness(isolatedDb, {
           fetchFn: wrapWorkersFetch(async (_url, init) => {
-            const simulatedCheckpoint = {
-              c2spNoteSignature: null,
-              issuedAt: "2026-05-29T00:01:00.000Z",
-              logId,
-              logKeyFingerprint: "f".repeat(64),
-              logRoot: RFC6962_EMPTY_TREE_HASH,
-              mapRoot: null,
-              signature: "sig",
-              treeSize: cronTreeSize,
-              version: 1,
-              witnessCosignatures: [],
-            } as const;
-            await isolatedDb
-              .update(transparencyLogs)
-              .set({
-                sequencedTreeSize: cronTreeSize,
-                signedCheckpoint: simulatedCheckpoint,
-                signedTreeSize: cronTreeSize,
-                witnessedAt: cronWitnessedAt,
-                witnessedCheckpoint: simulatedCheckpoint,
-                witnessedTreeSize: cronTreeSize,
-              })
-              .where(eq(transparencyLogs.logId, logId));
+            await markCronWitnessed(cronTreeSize);
             return respond(init);
           }),
           logId,
@@ -166,6 +194,48 @@ describe("bootstrapActiveTransparencyLogWitness", () => {
         status: "already_witnessed",
         witnessedTreeSize: 2,
       });
+
+      // If a concurrent cron witnesses the checkpoint during retry backoff,
+      // the next loop iteration observes already_witnessed without a 2nd fetch.
+      await resetUnwitnessed();
+      let backoffFetches = 0;
+      const witnessedDuringBackoff =
+        await bootstrapActiveTransparencyLogWitness(isolatedDb, {
+          fetchFn: wrapWorkersFetch(async () => {
+            backoffFetches += 1;
+            return new Response("blip", { status: 503 });
+          }),
+          logId,
+          now: new Date(1_780_002_000 * 1000),
+          signingKey,
+          sleep: async () => {
+            await markCronWitnessed(1);
+          },
+          witnessPolicy,
+        });
+      expect(witnessedDuringBackoff).toEqual({
+        logId,
+        status: "already_witnessed",
+        witnessedTreeSize: 1,
+      });
+      expect(backoffFetches).toBe(1);
+
+      await expect(
+        bootstrapActiveTransparencyLogWitness(isolatedDb, {
+          logId,
+          maxAttempts: 0,
+          signingKey,
+          witnessPolicy,
+        }),
+      ).rejects.toThrow(/Invalid bootstrap witness maxAttempts/);
+      await expect(
+        bootstrapActiveTransparencyLogWitness(isolatedDb, {
+          logId,
+          retryDelayMs: -1,
+          signingKey,
+          witnessPolicy,
+        }),
+      ).rejects.toThrow(/Invalid bootstrap witness retryDelayMs/);
     });
   });
 });

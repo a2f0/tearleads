@@ -96,15 +96,14 @@ tiers (`transparency-config`), builds SQLite/SDK runtime dependencies, prepares
 **devkit configuration only** for website Astro discovery, and prebuilds website
 and both browser variants (missing/stale captures fail before cloud calls).
 
-Before downtime it verifies database/branch, Cloudflare account, blob bucket,
-migration role, hostnames, healthy endpoints, no actionable drift
-([narrow exceptions](soft-reset-drift.md)), read-only TLS DB access, blob
-listings, Worker-held secret guards (export `*_RESET=1` for `soft-reset`), and
-an API Wrangler dry-run. Register any fresh `logId` with witnesses beforehand:
-`deploy-api` bootstraps witnessing (if quorum fails after teardown, manually
-re-run `deployApi.sh` with `*_RESET=1` flags, then finish verification, deploys,
-and lock release). Saved destruction plans match allowlists (database, roles,
-Hyperdrive, blob bucket config/token).
+Before downtime it checks database/branch, Cloudflare account, blob bucket,
+migration role, hostnames, healthy endpoints, drift ([exceptions](soft-reset-drift.md)),
+read-only TLS DB access, blobs, Worker secret guards across target tiers
+(including sibling `prod` in `both` mode; export `*_RESET=1`), and an API
+dry-run. Register fresh `logId`s with witnesses beforehand: `deploy-api` runs
+idempotent `ensureTransparencyLog.ts provision` with retry backoff (if quorum
+fails after teardown, re-run `deployApi.sh` with `*_RESET=1`, then finish
+verification/deploys/lock release). Destruction plans match allowlists.
 
 The explicit data/deploy sequence is:
 

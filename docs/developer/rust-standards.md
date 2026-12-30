@@ -119,7 +119,7 @@ restate the table locally with `unsafe_code = "deny"`:
     transparency checkpoint pin verification,
     live step-driven `DocumentSync` & `AttachmentSync` verification, and
     container/auth/org/root remote workflows) on `pkg/engine/` and
-    `TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES` (default `2582000` bytes, adding
+    `TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES` (default `2595000` bytes, adding
     `dev-services`) on `pkg/engine-dev/` after `wasm-opt -Oz --converge` and two
     rounds of `--flatten --rereloop -Oz -Oz --merge-similar-functions`, which
     build the control flow of each function again from its basic blocks. Before
