@@ -27,7 +27,9 @@ const ORG_DIR_DISPLAY_SQL: &str = r#"SELECT
   cp.last_name
 FROM "organization_read_model_directory_users" u
 LEFT JOIN "document_projection" dp
-  ON u.profile_document_id IS NOT NULL AND dp.document_id = u.profile_document_id
+  ON u.profile_document_id IS NOT NULL
+  AND dp.document_id = u.profile_document_id
+  AND dp.document_kind = 'contact'
 LEFT JOIN "contact_projection" cp
   ON cp.local_id = dp.local_id
 WHERE u.organization_id = ?1

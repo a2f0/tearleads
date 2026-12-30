@@ -201,3 +201,57 @@ for (const mode of ["bound", "unbound"] as const) {
     }
   });
 }
+
+test("a non-admin member viewing an unbound self roster entry sees unavailable instead of an endless spinner", async () => {
+  const client = await openEngineClientForTest();
+  const sdk = createEngineRuntimeShell();
+  sdk.network.setOnline(false);
+  const engineSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(client);
+  const restoreHost = installProfileEditorHost(sdk, {
+    ensureRosterProfileContainer: async () => ({
+      effectiveAccessLevel: "read",
+      id: PROFILE_CONTAINER_ID,
+      kind: "container",
+      name: "Roster Profiles",
+      organizationId: PROFILE_ORGANIZATION_ID,
+      parentId: null,
+      syncState: {
+        category: null,
+        lastError: null,
+        pendingAttachmentBytes: 0,
+        pendingAttachmentCount: 0,
+        pendingUpdateCount: 0,
+        refusalCode: null,
+        status: "synced",
+      },
+    }),
+  });
+  try {
+    const view = render(
+      <RosterProfileEditor
+        canEdit={false}
+        isEditing={false}
+        organizationId={PROFILE_ORGANIZATION_ID}
+        user={{ ...profileEditorUser("unused"), profileDocumentId: null }}
+      />,
+    );
+    try {
+      expect(
+        view.getByText(ORG_MANAGER_LABELS.profileDocumentUnavailable),
+      ).toBeTruthy();
+      expect(
+        view.queryByText(ORG_MANAGER_LABELS.loadingProfileDocument),
+      ).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  } finally {
+    restoreHost();
+    engineSpy.mockRestore();
+    sdk.dispose();
+    await client.close();
+  }
+});

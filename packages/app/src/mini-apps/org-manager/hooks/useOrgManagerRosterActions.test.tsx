@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import type { OrganizationDirectory } from "@tearleads/client-sdk";
 import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { useEffect } from "react";
+import {
+  createDirectoryFixture,
+  createRosterUserFixture,
+} from "../../../../test/helpers/org-manager/directoryFixtures";
 import type { OpenMiniAppRequest } from "../../types";
 import { useOrgManagerRosterActions } from "./useOrgManagerRosterActions";
 
@@ -64,28 +69,70 @@ test("import into contacts imports immediately, not via the import dialog route"
   expect(request?.pathSegments).toBeUndefined();
 });
 
-test("only a user the signed-in user may change opens for editing", () => {
+test("only organization admins with write access on Roster Profiles may open profiles for editing", () => {
+  const selfUser = createRosterUserFixture({
+    profileDocumentId: null,
+    userId: "self",
+  });
+  const peerUser = createRosterUserFixture({
+    profileDocumentId: null,
+    userId: "peer",
+  });
+  const memberDirectory: OrganizationDirectory = createDirectoryFixture({
+    currentUser: { isOrgAdmin: false },
+    users: [selfUser, peerUser],
+  });
+  const adminDirectory: OrganizationDirectory = createDirectoryFixture({
+    currentUser: { isOrgAdmin: true },
+    users: [selfUser, peerUser],
+  });
+
+  // Non-admin members hold read-only access on Roster Profiles (even for self).
   const opened: Array<string | null> = [];
-  const { result } = renderHook(() =>
+  const memberHook = renderHook(() =>
     useOrgManagerRosterActions({
       authUserId: "self",
       canDisableRosterUsers: false,
-      contextMenu: null,
-      directory: null,
+      contextMenu: {
+        id: { kind: "directory-user", userId: "self" },
+        position: { x: 0, y: 0 },
+      },
+      directory: memberDirectory,
       openMiniApp: () => undefined,
       selectUser: (userId) => opened.push(userId),
-      selectedRosterUser: null,
+      selectedRosterUser: selfUser,
     }),
   );
-
-  act(() => result.current.openRosterUserForEditing("peer"));
+  expect(memberHook.result.current.canUpdateSelectedRosterEntry).toBe(false);
+  expect(memberHook.result.current.canEditContextMenuRosterUser).toBe(false);
+  act(() => memberHook.result.current.openRosterUserForEditing("self"));
+  act(() => memberHook.result.current.openRosterUserForEditing("peer"));
   expect(opened).toEqual([]);
-  expect(result.current.rosterProfileEditRequest).toBeNull();
+  expect(memberHook.result.current.rosterProfileEditRequest).toBeNull();
 
-  act(() => result.current.openRosterUserForEditing("self"));
+  // Admins hold admin access on Roster Profiles and may edit any roster user.
+  const adminHook = renderHook(() =>
+    useOrgManagerRosterActions({
+      authUserId: "self",
+      canDisableRosterUsers: true,
+      contextMenu: {
+        id: { kind: "directory-user", userId: "peer" },
+        position: { x: 0, y: 0 },
+      },
+      directory: adminDirectory,
+      openMiniApp: () => undefined,
+      selectUser: (userId) => opened.push(userId),
+      selectedRosterUser: selfUser,
+    }),
+  );
+  expect(adminHook.result.current.canUpdateSelectedRosterEntry).toBe(true);
+  expect(adminHook.result.current.canEditContextMenuRosterUser).toBe(true);
+  act(() => adminHook.result.current.openRosterUserForEditing("self"));
   expect(opened).toEqual(["self"]);
-  expect(result.current.rosterProfileEditRequest?.userId).toBe("self");
+  expect(adminHook.result.current.rosterProfileEditRequest?.userId).toBe(
+    "self",
+  );
 
-  act(() => result.current.clearRosterProfileEditRequest());
-  expect(result.current.rosterProfileEditRequest).toBeNull();
+  act(() => adminHook.result.current.clearRosterProfileEditRequest());
+  expect(adminHook.result.current.rosterProfileEditRequest).toBeNull();
 });

@@ -86,7 +86,7 @@ its level; rotations may rewrap it at the same level
 | --- | --- | --- | --- |
 | **Organization root** (`rootContainerId`) | None (root) | Built-in `Admins` at `admin`; additional grants allowed | Every `Admins` member inherits `admin` across the organization's container tree |
 | **Organization metadata root** (`tearleads.organization-metadata` slot) | None (independent root) | Exactly `Admins` at `admin` and `Members` at `read` (no extra recipients) | All org members can read the organization profile document; only `Admins` can edit it |
-| **Roster Profiles** (`tearleads.organization-roster-profiles` slot) | None (independent root) | Exactly `Admins` at `admin` and `Members` at `read` (no extra recipients) | All org members can read bound roster profile documents for local display-name resolution; only `Admins` can edit other members' profiles |
+| **Roster Profiles** (`tearleads.organization-roster-profiles` slot) | None (independent root) | Exactly `Admins` at `admin` and `Members` at `read` (no extra recipients) | All org members can read bound roster profile documents for local display-name resolution; only `Admins` can edit them |
 | **Trash** (`tearleads.organization-trash` slot) | Organization root | Provisioned with `directGrants: []` ([`register_containers.rs`](../packages/core/crates/tearleads-engine/src/auth/register_containers.rs)) | By default only users inheriting from the root (such as `Admins`) have access unless Trash or the root is explicitly shared |
 
 ### Trash And Deletion Permissions

@@ -258,6 +258,24 @@ fn resolve_display_identities_ranks_canonical_rows_and_filters_placeholders() {
     );
 }
 
+fn resolve_users(
+    conn: &mut NativeSqliteConnection,
+    requester_user_id: &str,
+    user_ids: &[String],
+) -> tearleads_client::repos::display_identities::ResolvedDisplayIdentities {
+    resolve_display_identities(
+        conn,
+        &DisplayIdentityQuery {
+            organization_id: Some(ORG),
+            identity_trust_domain: Some(DOMAIN),
+            requester_user_id: Some(requester_user_id),
+            user_ids,
+            device_ids: &[],
+        },
+    )
+    .unwrap()
+}
+
 #[test]
 fn resolve_display_identities_treats_you_placeholder_as_unnamed_for_peers() {
     let mut conn = open_db();
@@ -281,37 +299,40 @@ fn resolve_display_identities_treats_you_placeholder_as_unnamed_for_peers() {
 
     let ids = vec![SELF_UID.to_owned()];
     // Peer view: unnamed founder must never appear as "You".
-    let peer_view = resolve_display_identities(
-        &mut conn,
-        &DisplayIdentityQuery {
-            organization_id: Some(ORG),
-            identity_trust_domain: Some(DOMAIN),
-            requester_user_id: Some(ADA_UID),
-            user_ids: &ids,
-            device_ids: &[],
-        },
-    )
-    .unwrap();
+    let peer_view = resolve_users(&mut conn, ADA_UID, &ids);
     assert_eq!(peer_view.users.len(), 1);
     assert!(!peer_view.users[0].is_self);
     assert_eq!(peer_view.users[0].display_name, None);
     assert_eq!(peer_view.users[0].fallback_label, short_display_id(SELF_UID));
 
     // Self view: still falls back to "You".
-    let self_view = resolve_display_identities(
-        &mut conn,
-        &DisplayIdentityQuery {
-            organization_id: Some(ORG),
-            identity_trust_domain: Some(DOMAIN),
-            requester_user_id: Some(SELF_UID),
-            user_ids: &ids,
-            device_ids: &[],
-        },
-    )
-    .unwrap();
+    let self_view = resolve_users(&mut conn, SELF_UID, &ids);
     assert!(self_view.users[0].is_self);
     assert_eq!(self_view.users[0].display_name, None);
     assert_eq!(self_view.users[0].fallback_label, "You");
+}
+
+#[test]
+fn resolve_display_identities_ignores_non_contact_profile_documents() {
+    let mut conn = open_db();
+    seed_org_directory(&mut conn);
+    conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "document_projection" (
+             local_id, document_id, container_id, organization_id, document_kind,
+             title, updated_at
+           ) VALUES ('loc-secret-note', 'doc-ada', 'ctr-private', ?1, 'note', 'Secret Note Title', '2026-04-02T00:00:00Z')"#
+            .to_owned(),
+        bindings: vec![SqlValue::Text(ORG.to_owned())],
+    })
+    .unwrap();
+
+    let dir_names = load_org_directory_display_names(&mut conn, ORG).unwrap();
+    assert!(!dir_names.contains_key(ADA_UID));
+
+    let ids = vec![ADA_UID.to_owned()];
+    let resolved = resolve_users(&mut conn, SELF_UID, &ids);
+    assert_eq!(resolved.users[0].display_name, None);
+    assert_eq!(resolved.users[0].fallback_label, short_display_id(ADA_UID));
 }
 
 #[test]
