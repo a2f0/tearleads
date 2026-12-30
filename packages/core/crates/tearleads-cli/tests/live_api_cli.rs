@@ -638,4 +638,59 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
         "expected transparency proof refusal, got stderr:\n{}",
         wrong_log_out.stderr
     );
+
+    // 8. Standalone transparency monitor CLI (`verify-manifest` offline + `audit` live).
+    let verify_manifest = run_bin_offline(
+        &[
+            "transparency",
+            "verify-manifest",
+            "--trust-manifest",
+            &manifest_arg,
+            "--json",
+        ],
+        &offline_dir,
+    );
+    assert_ok(&verify_manifest, "transparency verify-manifest (offline)");
+    let manifest_report: serde_json::Value =
+        serde_json::from_str(&verify_manifest.stdout).expect("parse verify-manifest json");
+    assert_eq!(manifest_report["status"].as_str(), Some("valid"));
+    assert_eq!(manifest_report["tier"].as_str(), Some("local"));
+
+    let live_audit = run_bin(
+        &[
+            "transparency",
+            "audit",
+            "--trust-manifest",
+            &manifest_arg,
+            "--ephemeral",
+            "--key-stdin",
+            "--api-url",
+            &origin,
+            "--json",
+        ],
+        Some(&phrase_input),
+        &data_dir,
+    );
+    assert_ok(&live_audit, "transparency audit (live API)");
+    let audit_report: serde_json::Value =
+        serde_json::from_str(&live_audit.stdout).expect("parse transparency audit json");
+    assert_eq!(audit_report["status"].as_str(), Some("verified"));
+    let audited_logs = audit_report["logs"].as_array().expect("audit logs array");
+    assert_eq!(audited_logs.len(), 1);
+    assert!(
+        audited_logs[0]["signedTreeSize"].as_u64().unwrap_or(0) > 0,
+        "expected non-empty live transparency log: {audit_report}"
+    );
+    assert_eq!(
+        audited_logs[0]["merkleRootVerified"].as_bool(),
+        Some(true),
+        "expected full RFC 6962 Merkle root reconstruction against live API: {audit_report}"
+    );
+    assert!(
+        audited_logs[0]["visibleEntriesVerified"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0,
+        "expected verified visible entries on live API: {audit_report}"
+    );
 }

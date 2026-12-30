@@ -26,6 +26,7 @@ pub(crate) use enforce::{
     capture_transparency_pins_from_snapshot, enforce_transparency_proof_with_commit,
 };
 pub use extract::{ExtractedObligation, extract_transparency_obligation};
+pub use incidents::{MonitorSecurityViolation, record_monitor_security_violation};
 pub(crate) use route::extract_pathname;
 #[cfg(test)]
 pub(crate) use route::percent_encode_log_id;

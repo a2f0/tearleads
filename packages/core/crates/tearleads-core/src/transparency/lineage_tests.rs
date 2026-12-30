@@ -467,3 +467,27 @@ fn lineage_blocks_key_epoch_exceeding_version_and_historical_key_reuse() {
         .apply_leaf(2, &device_leaf(3, Some('2'), '3', 3, 'c'))
         .unwrap();
 }
+
+#[test]
+fn skip_opaque_leaf_preserves_dense_indexing_genesis_boundary_and_visible_lineage() {
+    // Genesis occupies [0, 2): index 0 opaque, index 1 visible genesis device leaf v4.
+    let mut tracker = TransparencyLineageTracker::new(2);
+    assert_refused(
+        tracker.skip_opaque_leaf(1),
+        KeyingVerificationCode::InvalidShape,
+    );
+    tracker.skip_opaque_leaf(0).unwrap();
+    tracker
+        .apply_leaf(1, &device_leaf(4, Some('0'), '4', 2, 'a'))
+        .unwrap();
+    // Post-genesis index 2 opaque; index 3 visible device leaf v5 must chain and keep keyEpoch rules.
+    tracker.skip_opaque_leaf(2).unwrap();
+    assert_refused(
+        tracker.apply_leaf(3, &device_leaf(5, Some('4'), '5', 2, 'b')),
+        KeyingVerificationCode::KeyEpochReuse,
+    );
+    tracker
+        .apply_leaf(3, &device_leaf(5, Some('4'), '5', 3, 'b'))
+        .unwrap();
+    assert_eq!(tracker.tree_size(), 4);
+}

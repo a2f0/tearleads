@@ -6,6 +6,7 @@ use tearleads_host::targets::{TargetName, validate_api_origin};
 
 pub(crate) use crate::args_types::{
     Command, FsCommand, GlobalOptions, HistoryCommand, ParsedCli, ProvenanceCommand, StorageAction,
+    TransparencyCommand,
 };
 use crate::args_validate::{validate_flag_scoping, validate_global_combinations};
 use crate::error::CliError;
@@ -316,6 +317,7 @@ fn build_command(p: &FlagValues) -> Result<Command, CliError> {
         "attribution" | "history" | "provenance" => {
             crate::provenance::build_provenance_command(cmd, rest, p)
         }
+        "transparency" => crate::transparency::build_transparency_command(rest, p),
         other => Err(CliError::Usage(format!(
             "unknown command '{other}' (run `tearleads --help` for usage)"
         ))),
@@ -458,7 +460,7 @@ fn build_fs_command(rest: &[String]) -> Result<Command, CliError> {
     }
 }
 
-fn expect_max_args(name: &str, args: &[String], max: usize) -> Result<(), CliError> {
+pub(crate) fn expect_max_args(name: &str, args: &[String], max: usize) -> Result<(), CliError> {
     if args.len() > max {
         return Err(CliError::Usage(format!(
             "{name} accepts at most {max} positional argument(s)"
