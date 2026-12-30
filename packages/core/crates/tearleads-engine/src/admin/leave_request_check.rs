@@ -156,6 +156,7 @@ where
             Err(
                 err @ (SyncError::Keying(_)
                 | SyncError::Crypto(_)
+                | SyncError::TransparencyProofRefused(_)
                 | SyncError::TransparencySecurityViolation(_)),
             ) => {
                 let _ = report.refusal.get_or_insert(err);

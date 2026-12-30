@@ -60,6 +60,7 @@ pub fn recorded_violation_to_sync_error(
         refusal: rec.refusal.clone(),
         incident: TransparencyIncidentReport {
             log_id: rec.log_id.clone(),
+            organization_id: rec.organization_id.clone(),
             code: rec.code,
             evidence_hashes: rec.evidence_hashes.clone(),
             incident_recording,
@@ -139,6 +140,7 @@ pub(super) fn record_taped_transparency_result<T>(
             TransparencyTapeStepState::SecurityViolation(Box::new(RecordedTransparencyViolation {
                 refusal: violation.refusal.clone(),
                 log_id: violation.incident.log_id.clone(),
+                organization_id: violation.incident.organization_id.clone(),
                 code: violation.incident.code,
                 evidence_hashes: violation.incident.evidence_hashes.clone(),
                 durability: to_durability(&violation.incident.incident_recording),

@@ -226,7 +226,10 @@ impl WasmSyncRuntime {
                 let mut refusals = Vec::new();
                 if keying_incident_code(&err).is_some()
                     || err.is_transparency_violation()
-                    || matches!(err, SyncError::Crypto(_))
+                    || matches!(
+                        err,
+                        SyncError::Crypto(_) | SyncError::TransparencyProofRefused(_)
+                    )
                 {
                     refusals.push((org_id.to_owned(), err));
                 }

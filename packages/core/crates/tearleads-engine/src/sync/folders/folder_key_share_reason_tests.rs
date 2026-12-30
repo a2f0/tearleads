@@ -169,6 +169,7 @@ fn recorded_transparency_violation_is_preserved_for_less_access_share() {
             ),
             incident: TransparencyIncidentReport {
                 log_id: "transparency.tearleads.com/v1/staging".to_owned(),
+                organization_id: None,
                 code: KeyingVerificationCode::Rollback,
                 evidence_hashes: tearleads_core::canonical::StringMap::new(),
                 incident_recording: IncidentRecordingOutcome::Recorded {

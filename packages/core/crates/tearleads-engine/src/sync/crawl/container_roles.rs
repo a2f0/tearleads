@@ -282,6 +282,8 @@ impl ProjectionTarget {
         let is_of_answer = matches!(
             refusal,
             SyncError::Keying(_)
+                | SyncError::TransparencyProofRefused(_)
+                | SyncError::TransparencySecurityViolation(_)
                 | SyncError::Crypto(_)
                 | SyncError::Protocol(_)
                 | SyncError::Core(_)

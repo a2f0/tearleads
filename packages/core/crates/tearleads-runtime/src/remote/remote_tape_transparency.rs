@@ -111,7 +111,11 @@ fn settled_taped_incident_outcome(
         let TransparencyTapeStepState::SecurityViolation(rec) = &snap.state else {
             return None;
         };
-        if rec.log_id != violation.incident.log_id || rec.code != violation.incident.code {
+        if rec.log_id != violation.incident.log_id
+            || rec.organization_id != violation.incident.organization_id
+            || rec.code != violation.incident.code
+            || rec.evidence_hashes != violation.incident.evidence_hashes
+        {
             return None;
         }
         match &rec.durability {
@@ -180,7 +184,6 @@ fn persist_rolled_back_transparency_violations<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     operation: &str,
-    organization_id: Option<&str>,
     now_iso: &str,
     snapshots: &mut [TransparencyTapeSnapshot],
 ) {
@@ -198,7 +201,7 @@ fn persist_rolled_back_transparency_violations<S: StoragePort + ?Sized>(
             operation,
             "principal",
             None,
-            organization_id,
+            rec.organization_id.as_deref(),
             &err,
             now_iso,
         ) {
@@ -237,9 +240,7 @@ pub(crate) fn settle_rolled_back_taped_violations<S: StoragePort + ?Sized>(
     err: Option<&mut SyncError>,
 ) {
     transition_durability_after_savepoint(committed, snapshots);
-    persist_rolled_back_transparency_violations(
-        storage, api_origin, operation, None, now_iso, snapshots,
-    );
+    persist_rolled_back_transparency_violations(storage, api_origin, operation, now_iso, snapshots);
     if let Some(err) = err {
         sync_taped_error_incident_outcome(snapshots, err, committed);
     }

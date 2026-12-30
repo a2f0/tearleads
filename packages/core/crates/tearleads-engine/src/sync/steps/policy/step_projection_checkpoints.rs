@@ -460,7 +460,7 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
                 operation,
                 "unknown",
                 Some(v.incident.log_id.as_str()),
-                organization_id,
+                organization_id.or(v.incident.organization_id.as_deref()),
                 v.incident.evidence_hashes.clone(),
             )
         } else {

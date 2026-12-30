@@ -464,3 +464,6 @@ fn a_primary_batch_http_failure_is_not_retried() {
         assert_eq!(queries.get(), 1, "{status}");
     }
 }
+
+#[path = "refused_extras_transparency_tests.rs"]
+mod transparency_tests;

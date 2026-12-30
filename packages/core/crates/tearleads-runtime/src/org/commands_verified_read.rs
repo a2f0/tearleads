@@ -24,7 +24,7 @@ use tearleads_engine::sync::verified_read::{VerifiedReadProgress, VerifiedReadSt
 
 use crate::auth::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::auth::commands_verified_device_read::prepare_device_list;
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, format_epoch_ms_iso};
 use crate::org::commands_remote_org::OrgWorkflowSpec;
 use crate::org::commands_remote_org_identity::{
     VerifiedReadResult, encode_imported_user, prepare_import_verified_user,
@@ -78,7 +78,6 @@ pub(crate) struct VerifiedReadWorkflow {
     pub(crate) names: ReadNames,
     pub(crate) policy: WorkflowExecutionPolicy,
     session_user_id: Option<String>,
-    now_iso: String,
     read: VerifiedRead,
 }
 
@@ -152,7 +151,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         request: VerifiedReadRequest,
-        now_iso: String,
+        now_iso: &str,
     ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
         self.ensure_remote_session(true)?;
         let now_ms = host.now_ms();
@@ -197,7 +196,6 @@ impl WasmSyncRuntime {
             names,
             policy,
             session_user_id: self.session_user_id(),
-            now_iso,
             read,
         };
         let path = match self.step_verified_read(host, &mut workflow, None) {
@@ -380,13 +378,14 @@ impl WasmSyncRuntime {
         body: Option<Result<Value, SyncError>>,
     ) -> Result<VerifiedReadProgress<ReadOutput>, SyncError> {
         let api_origin = self.engine.config().api_origin.clone();
+        let step_now_iso = format_epoch_ms_iso(host.now_ms());
         let mut storage = HostStoragePort::new(host);
         let answered = body.is_some();
         let progress = if st.read.manages_own_savepoint() {
-            st.read.step(&mut storage, &api_origin, &st.now_iso, body)
+            st.read.step(&mut storage, &api_origin, &step_now_iso, body)
         } else {
             run_in_commit_savepoint(&mut storage, |tx| {
-                st.read.step(tx, &api_origin, &st.now_iso, body)
+                st.read.step(tx, &api_origin, &step_now_iso, body)
             })
         };
         if answered && progress.is_ok() {
@@ -419,7 +418,7 @@ impl WasmSyncRuntime {
                     &mut storage,
                     &api_origin,
                     st.names.operation,
-                    &st.now_iso,
+                    &step_now_iso,
                     refusal,
                 );
                 Err(err)

@@ -140,6 +140,12 @@ impl PolicyHistoryPageReadStep {
         }
     }
 
+    /// Whether online transparency enforcement is configured for this page read.
+    #[must_use]
+    pub const fn has_transparency_manifest(&self) -> bool {
+        self.transparency_manifest.is_some()
+    }
+
     /// Whether the last refusal failed solely because signer identities are not pinned yet.
     #[must_use]
     pub const fn is_unpinned_signers_only(&self) -> bool {

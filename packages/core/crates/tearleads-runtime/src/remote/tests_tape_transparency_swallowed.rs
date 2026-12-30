@@ -344,11 +344,14 @@ fn taped_violation_retries_after_failed_incident_write_and_never_double_counts()
         ),
     ] {
         let env = TapeTestEnv::new(0x8C);
+        let mut evidence_a = StringMap::new();
+        let _ = evidence_a.insert("expectedSeenTreeSize".to_owned(), "2".to_owned());
         let rec = RecordedTransparencyViolation {
             refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
             log_id: LOG_ID.to_owned(),
+            organization_id: Some("org-scope-1".to_owned()),
             code: KeyingVerificationCode::Rollback,
-            evidence_hashes: StringMap::new(),
+            evidence_hashes: evidence_a,
             durability: initial_durability,
         };
         let mut err = recorded_violation_to_sync_error(&rec, false);
@@ -385,8 +388,8 @@ fn taped_violation_retries_after_failed_incident_write_and_never_double_counts()
         );
 
         // Next pass (either another rollback OR a commit): storage recovers ->
-        // persists once, records the real incident_id in Durable(id), and
-        // subsequent record_keying_security_incident(err) does not double-count.
+        // persists once preserving organization_id, records the real
+        // incident_id in Durable(id), and never double-counts `err`.
         let mut ok_storage = HostStoragePort::new(&env.host);
         settle_rolled_back_taped_violations(
             &mut ok_storage,
@@ -399,6 +402,7 @@ fn taped_violation_retries_after_failed_incident_write_and_never_double_counts()
         );
         let stored = list_security_incidents(&mut ok_storage, 10).unwrap();
         assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].organization_id.as_deref(), Some("org-scope-1"));
         assert!(matches!(
             &snaps[0].state,
             TransparencyTapeStepState::SecurityViolation(v)
@@ -416,4 +420,63 @@ fn taped_violation_retries_after_failed_incident_write_and_never_double_counts()
         );
         assert_single_rollback_incident(&env.host);
     }
+}
+
+#[test]
+fn taped_violations_with_distinct_evidence_hashes_do_not_collide() {
+    use tearleads_client::ports::{
+        RecordedTransparencyViolation, TapedIncidentDurability, TransparencyTapeStepState,
+    };
+    use tearleads_core::canonical::StringMap;
+    use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+    use tearleads_engine::sync::transparency_gate::recorded_violation_to_sync_error;
+
+    let env = TapeTestEnv::new(0x8D);
+    let mut evidence_a = StringMap::new();
+    let _ = evidence_a.insert("expectedSeenTreeSize".to_owned(), "2".to_owned());
+    let mut evidence_b = StringMap::new();
+    let _ = evidence_b.insert("expectedSeenTreeSize".to_owned(), "9".to_owned());
+
+    let first = RecordedTransparencyViolation {
+        refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
+        log_id: LOG_ID.to_owned(),
+        organization_id: Some("org-scope-1".to_owned()),
+        code: KeyingVerificationCode::Rollback,
+        evidence_hashes: evidence_a,
+        durability: TapedIncidentDurability::Durable("inc-first".to_owned()),
+    };
+    let mut distinct_err = recorded_violation_to_sync_error(
+        &RecordedTransparencyViolation {
+            evidence_hashes: evidence_b,
+            ..first.clone()
+        },
+        true,
+    );
+    let snaps = vec![TransparencyTapeSnapshot {
+        key: "/auth/user-identity/u-first".to_owned(),
+        captured_pins: Vec::new(),
+        state: TransparencyTapeStepState::SecurityViolation(Box::new(first)),
+    }];
+
+    // A second violation on the same log & code with different evidence must
+    // not inherit the first violation's Durable incident_id.
+    crate::remote::remote_tape_transparency::sync_taped_error_incident_outcome(
+        &snaps,
+        &mut distinct_err,
+        false,
+    );
+    let mut storage = HostStoragePort::new(&env.host);
+    let _ = record_keying_security_incident(
+        &mut storage,
+        Some(RUNTIME_ORIGIN),
+        "principal.group.rotate",
+        "principal",
+        None,
+        None,
+        &distinct_err,
+        &env.now_iso,
+    );
+    let stored = list_security_incidents(&mut storage, 10).unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].organization_id.as_deref(), Some("org-scope-1"));
 }

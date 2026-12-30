@@ -20,9 +20,8 @@ use tearleads_engine::admin::policy_history_page_parallel::{
 use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageReadStep;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::http::DEFAULT_MAX_PREPARATION_ATTEMPTS;
-use tearleads_engine::sync::verified_read::VerifiedReadStep;
 
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::org::commands_verified_read::ReadNames;
 use crate::remote::commands_remote::RemoteTapeRawOutput;
 use crate::remote::remote_tape::{
@@ -43,7 +42,6 @@ pub(crate) const ORG_POLICY_HISTORY_PROGRESS_KEY: &str = "org-policy-history";
 pub(crate) struct ParallelPolicyReadWorkflow {
     pub(crate) names: ReadNames,
     pub(crate) session_user_id: Option<String>,
-    pub(crate) now_iso: String,
     pub(crate) step: PolicyHistoryPageReadStep,
 }
 
@@ -72,7 +70,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         names: ReadNames,
-        now_iso: String,
+        now_iso: &str,
         mut step: PolicyHistoryPageReadStep,
     ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
         let now_ms = host.now_ms();
@@ -84,9 +82,9 @@ impl WasmSyncRuntime {
         };
         let progress = {
             let mut storage = HostStoragePort::new(host);
-            let has_manifest = step.manages_own_savepoint();
+            let has_manifest = step.has_transparency_manifest();
             run_in_transparency_commit_savepoint(&mut storage, has_manifest, |tx| {
-                step.step_parallel(tx, &api_origin, &now_iso, None, 1)
+                step.step_parallel(tx, &api_origin, now_iso, None, 1)
             })
         };
         let (dispatch, progressed) = match progress {
@@ -100,7 +98,7 @@ impl WasmSyncRuntime {
             }) => (dispatch, progressed),
             Err(err) => {
                 let mut storage = HostStoragePort::new(host);
-                record_policy_read_incident(&mut storage, &api_origin, &now_iso, &err);
+                record_policy_read_incident(&mut storage, &api_origin, now_iso, &err);
                 return finish_now(Err(err));
             }
         };
@@ -135,7 +133,6 @@ impl WasmSyncRuntime {
             ParallelPolicyReadWorkflow {
                 names,
                 session_user_id: self.session_user_id(),
-                now_iso,
                 step,
             },
         );
@@ -232,16 +229,17 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
         let now_ms = host.now_ms();
+        let step_now_iso = format_epoch_ms_iso(now_ms);
         let api_origin = self.engine.config().api_origin.clone();
         let free_slots = self.available_parallel_foreground_slots(now_ms);
         let answered = incoming.is_some();
         let mut wf = self.parallel_policy_reads.remove(&workflow_id)?;
         let progress = {
             let mut storage = HostStoragePort::new(host);
-            let has_manifest = wf.step.manages_own_savepoint();
+            let has_manifest = wf.step.has_transparency_manifest();
             run_in_transparency_commit_savepoint(&mut storage, has_manifest, |tx| {
                 wf.step
-                    .step_parallel(tx, &api_origin, &wf.now_iso, incoming, free_slots)
+                    .step_parallel(tx, &api_origin, &step_now_iso, incoming, free_slots)
             })
         };
         if answered && progress.is_ok() {
@@ -306,7 +304,7 @@ impl WasmSyncRuntime {
             }
             Err(err) => {
                 let mut storage = HostStoragePort::new(host);
-                record_policy_read_incident(&mut storage, &api_origin, &wf.now_iso, &err);
+                record_policy_read_incident(&mut storage, &api_origin, &step_now_iso, &err);
                 let _ = self
                     .driver
                     .drop_remote_workflow_removing_effects(workflow_id, effects);

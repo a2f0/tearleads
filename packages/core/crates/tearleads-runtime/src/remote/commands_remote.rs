@@ -132,7 +132,7 @@ pub(crate) fn start_auth_spec_raw<H: EngineHostCallbacks>(
         return require_sync(state)?.start_verified_read(
             host,
             VerifiedReadRequest::Auth(Box::new(parsed)),
-            resolved_now_iso,
+            &resolved_now_iso,
         );
     }
     let spec = RemoteTapeSpec::AuthWorkflow(Box::new(parsed));
@@ -169,7 +169,7 @@ pub(crate) fn start_org_workflow_decoded_raw<H: EngineHostCallbacks>(
                 return require_sync(state)?.start_verified_read(
                     host,
                     VerifiedReadRequest::Org(parsed),
-                    resolved_now_iso,
+                    &resolved_now_iso,
                 );
             }
             start_tape_spec_raw(

@@ -59,6 +59,8 @@ pub struct RecordedTransparencyViolation {
     pub refusal: KeyingRefusal,
     /// Authoritative `logId` where the violation occurred.
     pub log_id: String,
+    /// Optional organization scope recorded with the incident.
+    pub organization_id: Option<String>,
     /// Keying verification refusal code (`rollback`, `equivocation`, etc.).
     pub code: KeyingVerificationCode,
     /// Evidence hashes captured during enforcement.

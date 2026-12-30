@@ -250,6 +250,7 @@ pub(super) fn record_security_violation<S: StoragePort + ?Sized>(
         refusal,
         incident: Box::new(TransparencyIncidentReport {
             log_id: log_id.to_owned(),
+            organization_id: ctx.organization_id.map(str::to_owned),
             code,
             evidence_hashes,
             incident_recording,
@@ -278,6 +279,7 @@ pub(super) fn security_violation_without_write(
         refusal,
         incident: Box::new(TransparencyIncidentReport {
             log_id: log_id.to_owned(),
+            organization_id: ctx.organization_id.map(str::to_owned),
             code,
             evidence_hashes,
             incident_recording: IncidentRecordingOutcome::Failed(rollback_error),

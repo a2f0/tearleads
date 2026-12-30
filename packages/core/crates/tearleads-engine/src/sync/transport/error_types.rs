@@ -88,6 +88,8 @@ pub struct BlobExceedsHydrationLimitError {
 pub struct TransparencyIncidentReport {
     /// Offending `logId`.
     pub log_id: String,
+    /// Optional organization scope recorded with the incident.
+    pub organization_id: Option<String>,
     /// Keying verification refusal code (`rollback`, `equivocation`, etc.).
     pub code: KeyingVerificationCode,
     /// Canonical evidence hash entries persisted with the incident.
