@@ -44,9 +44,90 @@ pub(super) fn extract_provisioning(
         .or_else(|| resp_body.get("organization").and_then(|o| opt_str(o, "id")))
         .or_else(|| opt_str(req, "organizationId"))
         .ok_or_else(|| shape_refusal("provisioning response missing organizationId"))?;
+    let req_org_id = opt_str(req, "organizationId");
+    let req_root_id = opt_str(req, "rootContainerId");
+    let resp_root_id = opt_str(resp_body, "rootContainerId");
+    let adopted_replacement = !include_user_reg
+        && (req_org_id.is_some_and(|r| r != org_id)
+            || req_root_id
+                .zip(resp_root_id)
+                .is_some_and(|(req_r, resp_r)| req_r != resp_r));
+    if adopted_replacement {
+        push_adopted_replacement_obligations(out, req, resp_body, org_id, resp_root_id)?;
+        return push_provisioning_response_manifests(out, resp_body, org_id);
+    }
     push_provisioning_genesis_policies(out, req, org_id)?;
     push_provisioning_response_manifests(out, resp_body, org_id)?;
     push_provisioning_req_deks(out, req, resp_body, leaf_index)
+}
+
+#[inline(never)]
+fn push_adopted_replacement_obligations(
+    out: &mut ExtractedObligation,
+    req: &Value,
+    resp_body: &Value,
+    org_id: &str,
+    resp_root_id: Option<&str>,
+) -> Result<(), SyncError> {
+    if opt_str(req, "replacesOrganizationId").is_none() {
+        return Err(shape_refusal(
+            "provisioning response returned different organization without replacesOrganizationId",
+        ));
+    }
+    let auth = resp_body
+        .get("replacementAuthorization")
+        .filter(|v| v.is_object())
+        .ok_or_else(|| {
+            shape_refusal("adopted replacement response missing replacementAuthorization")
+        })?;
+    if req_str(auth, "organizationId")? != org_id {
+        return Err(shape_refusal(
+            "replacementAuthorization.organizationId disagrees with response organizationId",
+        ));
+    }
+    let auth_root_id = req_str(auth, "rootContainerId")?;
+    if resp_root_id.is_some_and(|rcid| rcid != auth_root_id) {
+        return Err(shape_refusal(
+            "replacementAuthorization.rootContainerId disagrees with response rootContainerId",
+        ));
+    }
+    let auth_root_mh = req_str(auth, "rootManifestHash")?;
+    if let Some(resp_root_mh) = opt_str(resp_body, "rootMetadataAccessStateHash")
+        && resp_root_mh != auth_root_mh
+    {
+        return Err(shape_refusal(
+            "replacementAuthorization.rootManifestHash disagrees with rootMetadataAccessStateHash",
+        ));
+    }
+    for (pid, state_hash) in [
+        (org_id, req_str(auth, "organizationStateHash")?),
+        (
+            req_str(auth, "adminGroupId")?,
+            req_str(auth, "adminGroupStateHash")?,
+        ),
+        (
+            req_str(auth, "memberGroupId")?,
+            req_str(auth, "memberGroupStateHash")?,
+        ),
+    ] {
+        out.push_compact(CompactLeafObligation {
+            leaf_kind: TransparencyLeafKind::PrincipalPolicyHead,
+            object_kind: None,
+            object_id: Some(pid.to_owned()),
+            organization_id: Some(org_id.to_owned()),
+            lineage_hash: state_hash.to_owned(),
+        });
+    }
+    if opt_str(resp_body, "rootMetadataAccessStateHash").is_none() {
+        out.push_compact(CompactLeafObligation {
+            leaf_kind: TransparencyLeafKind::AccessManifestHead,
+            object_kind: Some(TransparencyManifestObjectKind::Container),
+            object_id: Some(auth_root_id.to_owned()),
+            organization_id: Some(org_id.to_owned()),
+            lineage_hash: auth_root_mh.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn push_provisioning_response_manifests(

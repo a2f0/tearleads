@@ -30,6 +30,7 @@ struct AllRoutesFixture {
     dev_state: Value,
     dev_sh: String,
     org_sh: String,
+    grp_sh: String,
     ctr_mh: String,
     doc_mh: String,
     slot_mh: String,
@@ -254,6 +255,7 @@ fn build_all_routes_fixture() -> AllRoutesFixture {
     let dev_user_id = "22222222-2222-4222-8222-222222222222".to_owned();
     let (dev_state, dev_sh) = make_signed_device_state(&dev_user_id);
     let org_sh = h("org-sh-1");
+    let grp_sh = h("grp-sh-1");
     let (ctr_mh, doc_mh, slot_mh) = (h("ctr-mh-1"), h("doc-mh-1"), h("slot-mh-1"));
     let (dek_sb, dek_bh) = make_signed_dek_bundle("doc-1", "org-1", 1, &doc_mh, &h("comm-1"));
     let (del_ev, del_ev_hash) = make_signed_access_event(
@@ -273,6 +275,14 @@ fn build_all_routes_fixture() -> AllRoutesFixture {
         (&dev_user_id, &dev_sh, &org_sh, &ctr_mh, &doc_mh),
         (dek_bh, del_ev_hash),
     );
+    idxs.push(fx.append(&make_policy_leaf(
+        "org-1",
+        ManagedPrincipalKind::Group,
+        "grp-1",
+        1,
+        None,
+        &grp_sh,
+    )));
     idxs.extend(append_attachment_leaves(
         &mut fx,
         &slot_mh,
@@ -287,6 +297,7 @@ fn build_all_routes_fixture() -> AllRoutesFixture {
         dev_state,
         dev_sh,
         org_sh,
+        grp_sh,
         ctr_mh,
         doc_mh,
         slot_mh,
@@ -389,6 +400,14 @@ fn server_shaped_extractors_cover_auth_and_policy_routes() {
                 None,
                 json!({
                     "organizationPolicy": { "head": org_head, "containerMutations": [] },
+                    "group": {
+                        "groupId": "grp-1", "organizationId": "org-1",
+                        "createdAt": "2026-12-29T12:00:00.000Z", "isBuiltin": false,
+                        "currentState": {
+                            "stateHash": f.grp_sh, "version": 1, "keyEpoch": 1,
+                            "keyFingerprint": h("pk-fp"), "memberCount": 1,
+                        },
+                    },
                     "transparencyProof": f.all_proof,
                 }),
             ),

@@ -1,8 +1,10 @@
 //! Auth, user device-state, and principal-policy leaf extractors backing [`super::extract`].
 
 use serde_json::Value;
+use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::transparency::{
-    TransparencyLeaf, TransparencyLeafKind, UserDeviceStateHeadLeaf, VerifiedEnvelopeLeafIndex,
+    PrincipalPolicyHeadLeaf, TransparencyLeaf, TransparencyLeafKind, UserDeviceStateHeadLeaf,
+    VerifiedEnvelopeLeafIndex,
 };
 
 use super::extract::{
@@ -328,13 +330,7 @@ fn extract_principal_or_org_route(
                 "organizationPolicy",
                 leaf_index,
             )?;
-            if let Some(cur) = resp_body
-                .get("group")
-                .and_then(|g| g.get("currentState"))
-                .filter(|v| v.is_object())
-            {
-                push_principal_policy_leaf(out, org_id, cur, leaf_index)?;
-            }
+            push_group_create_summary_leaf(out, org_id, resp_body, leaf_index)?;
         }
         TransparencyRouteKind::OrgGroupDelete => {
             let org_id = req_str(resp_body, "organizationId")?;
@@ -349,6 +345,46 @@ fn extract_principal_or_org_route(
         }
         _ => {}
     }
+    Ok(())
+}
+
+#[inline(never)]
+fn push_group_create_summary_leaf(
+    out: &mut ExtractedObligation,
+    org_id: &str,
+    resp_body: &Value,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
+) -> Result<(), SyncError> {
+    let group = resp_body
+        .get("group")
+        .filter(|v| v.is_object())
+        .ok_or_else(|| shape_refusal("group create response missing group"))?;
+    let group_id = req_str(group, "groupId")?.to_owned();
+    let cur = group
+        .get("currentState")
+        .filter(|v| v.is_object())
+        .ok_or_else(|| shape_refusal("group create response missing group.currentState"))?;
+    let version = req_u64(cur, "version")?;
+    let state_hash = req_str(cur, "stateHash")?.to_owned();
+    let prev_hash = resolve_prev_hash(
+        TransparencyLeafKind::PrincipalPolicyHead,
+        opt_str(cur, "prevStateHash"),
+        version == 1,
+        &state_hash,
+        leaf_index,
+    )?;
+    let _ = out.push_leaf(TransparencyLeaf::PrincipalPolicyHead(
+        PrincipalPolicyHeadLeaf {
+            organization_id: org_id.to_owned(),
+            principal_type: ManagedPrincipalKind::Group,
+            principal_id: group_id,
+            policy_version: version,
+            prev_hash,
+            key_epoch: req_u64(cur, "keyEpoch")?,
+            state_hash,
+            key_fingerprint: req_str(cur, "keyFingerprint")?.to_owned(),
+        },
+    ))?;
     Ok(())
 }
 

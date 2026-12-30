@@ -311,3 +311,208 @@ fn dominated_log_with_stale_witness_returns_transient_freshness_expired() {
     assert!(err.is_transient_failure());
     assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 0);
 }
+
+fn build_adopted_replacement_fixture() -> (
+    EngineLogFixture,
+    Arc<TransparencyTrustManifest>,
+    Vec<usize>,
+    Value,
+    Value,
+) {
+    use super::transparency_wire_matrix_tests::make_genesis_policy_state;
+    use super::transparency_wire_routes_tests::{
+        h, make_manifest_leaf, make_policy_leaf, make_signed_dek_bundle, proof_json,
+    };
+    use tearleads_core::keying::enums::ManagedPrincipalKind;
+    use tearleads_core::transparency::TransparencyManifestObjectKind;
+
+    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0xc1; 32], "wit-1", [0xc2; 32]);
+    let manifest = Arc::new(make_manifest(&fx, None));
+    let (win_org, win_root, win_adm, win_mem) =
+        ("org-winner", "ctr-winner", "grp-win-a", "grp-win-m");
+    let (win_org_sh, win_adm_sh, win_mem_sh) = (h("win-org-sh"), h("win-adm-sh"), h("win-mem-sh"));
+    let (win_root_mh, win_doc_mh) = (h("win-root-mh"), h("win-doc-mh"));
+    let win_idxs = vec![
+        fx.append(&make_policy_leaf(
+            win_org,
+            ManagedPrincipalKind::Organization,
+            win_org,
+            1,
+            None,
+            &win_org_sh,
+        )),
+        fx.append(&make_policy_leaf(
+            win_org,
+            ManagedPrincipalKind::Group,
+            win_adm,
+            1,
+            None,
+            &win_adm_sh,
+        )),
+        fx.append(&make_policy_leaf(
+            win_org,
+            ManagedPrincipalKind::Group,
+            win_mem,
+            1,
+            None,
+            &win_mem_sh,
+        )),
+        fx.append(&make_manifest_leaf(
+            TransparencyManifestObjectKind::Container,
+            win_root,
+            win_org,
+            1,
+            None,
+            &win_root_mh,
+        )),
+        fx.append(&make_manifest_leaf(
+            TransparencyManifestObjectKind::Document,
+            "doc-win-root",
+            win_org,
+            1,
+            None,
+            &win_doc_mh,
+        )),
+    ];
+    let (lose_org_st, _) = make_genesis_policy_state("organization", "org-loser", "org-loser");
+    let (lose_adm_st, _) = make_genesis_policy_state("group", "grp-lose-a", "org-loser");
+    let (lose_mem_st, _) = make_genesis_policy_state("group", "grp-lose-m", "org-loser");
+    let (lose_dek_sb, _) = make_signed_dek_bundle(
+        "doc-lose-root",
+        "org-loser",
+        1,
+        &h("lose-doc-mh"),
+        &h("lose-comm"),
+    );
+    let lose_req = json!({
+        "organizationId": "org-loser",
+        "rootContainerId": "ctr-loser",
+        "replacesOrganizationId": "org-purged",
+        "initialOrganizationPolicy": { "state": lose_org_st },
+        "initialAdminGroup": { "initialGroupPolicy": { "state": lose_adm_st } },
+        "initialMemberGroup": { "initialGroupPolicy": { "state": lose_mem_st } },
+        "initialRootMetadataDocument": { "contentKeyBundle": { "signedBundle": lose_dek_sb } },
+    });
+    let win_resp = json!({
+        "organizationId": win_org,
+        "rootContainerId": win_root,
+        "rootMetadataAccessEpoch": 1,
+        "rootMetadataAccessStateHash": win_root_mh,
+        "rootMetadataDocument": { "id": "doc-win-root", "manifestHash": win_doc_mh },
+        "replacementAuthorization": {
+            "replacesOrganizationId": "org-purged",
+            "organizationId": win_org,
+            "rootContainerId": win_root,
+            "userId": "user-1",
+            "organizationStateHash": win_org_sh,
+            "adminGroupId": win_adm,
+            "adminGroupStateHash": win_adm_sh,
+            "memberGroupId": win_mem,
+            "memberGroupStateHash": win_mem_sh,
+            "rootManifestHash": win_root_mh,
+            "rootMetadataDocumentId": "doc-win-root",
+            "signerDeviceId": "root",
+            "signerKeyFingerprint": h("signer-fp"),
+            "signature": "AAAA",
+        },
+        "transparencyProof": proof_json(&fx, &win_idxs),
+    });
+    (fx, manifest, win_idxs, lose_req, win_resp)
+}
+
+#[test]
+fn adopted_replacement_organization_enforces_response_and_replacement_authorization() {
+    use super::transparency_wire_routes_tests::{proof_json, verify_single_response};
+
+    let (fx, manifest, win_idxs, mut lose_req, win_resp) = build_adopted_replacement_fixture();
+    let post = |req: &Value, resp: &Value| {
+        verify_single_response(
+            &manifest,
+            HttpMethod::Post,
+            "/organizations",
+            Some(req),
+            resp,
+        )
+    };
+    assert!(matches!(
+        post(&lose_req, &win_resp).unwrap(),
+        WireVerifyStep::Complete { .. }
+    ));
+    lose_req["finalizeReplacement"] = Value::Bool(true);
+    assert!(matches!(
+        post(&lose_req, &win_resp).unwrap(),
+        WireVerifyStep::Complete { .. }
+    ));
+
+    for omit in 0..win_idxs.len() {
+        let partial: Vec<usize> = win_idxs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &idx)| (i != omit).then_some(idx))
+            .collect();
+        let mut bad = win_resp.clone();
+        bad["transparencyProof"] = proof_json(&fx, &partial);
+        assert!(
+            matches!(
+                post(&lose_req, &bad).unwrap_err(),
+                SyncError::TransparencyProofRefused(_)
+            ),
+            "omit {omit}"
+        );
+    }
+
+    let mut no_replace = lose_req.clone();
+    no_replace
+        .as_object_mut()
+        .unwrap()
+        .remove("replacesOrganizationId");
+    assert!(matches!(
+        post(&no_replace, &win_resp).unwrap_err(),
+        SyncError::TransparencyProofRefused(_)
+    ));
+    let mut no_auth = win_resp;
+    no_auth["replacementAuthorization"] = Value::Null;
+    assert!(matches!(
+        post(&lose_req, &no_auth).unwrap_err(),
+        SyncError::TransparencyProofRefused(_)
+    ));
+}
+
+#[test]
+fn group_create_missing_summary_fails_closed() {
+    use super::transparency_wire_routes_tests::{
+        h, make_policy_leaf, proof_json, verify_single_response,
+    };
+    use tearleads_core::keying::enums::ManagedPrincipalKind;
+
+    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0xc5; 32], "wit-1", [0xc6; 32]);
+    let manifest = Arc::new(make_manifest(&fx, None));
+    let org_sh = h("grp-missing-org-sh");
+    let i_org = fx.append(&make_policy_leaf(
+        "org-1",
+        ManagedPrincipalKind::Organization,
+        "org-1",
+        1,
+        None,
+        &org_sh,
+    ));
+    let proof = proof_json(&fx, &[i_org]);
+    let org_head = json!({
+        "principalType": "organization", "principalId": "org-1",
+        "version": 1, "stateHash": org_sh, "keyEpoch": 1, "keyFingerprint": h("pk-fp"),
+    });
+    for missing_body in [
+        json!({ "organizationPolicy": { "head": org_head, "containerMutations": [] }, "transparencyProof": proof }),
+        json!({ "organizationPolicy": { "head": org_head, "containerMutations": [] }, "group": { "groupId": "grp-1", "currentState": Value::Null }, "transparencyProof": proof }),
+    ] {
+        let err = verify_single_response(
+            &manifest,
+            HttpMethod::Post,
+            "/organizations/org-1/groups",
+            None,
+            &missing_body,
+        )
+        .unwrap_err();
+        assert!(matches!(err, SyncError::TransparencyProofRefused(_)));
+    }
+}

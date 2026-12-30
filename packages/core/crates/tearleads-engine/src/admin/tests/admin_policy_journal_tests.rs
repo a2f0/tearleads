@@ -147,7 +147,19 @@ fn build_journal_fixture(
         }),
     };
     let create_resp = json!({
-        "group": { "groupId": CUSTOM_GRP, "currentState": { "stateHash": g1.head.state_hash } },
+        "group": {
+            "groupId": CUSTOM_GRP,
+            "organizationId": ORG_ID,
+            "createdAt": SIGNED_AT,
+            "isBuiltin": false,
+            "currentState": {
+                "stateHash": g1.head.state_hash,
+                "version": g1.head.version,
+                "keyEpoch": g1.head.key_epoch,
+                "keyFingerprint": g1.head.key_fingerprint,
+                "memberCount": 1,
+            },
+        },
         "initialGroupPolicy": { "createdAt": SIGNED_AT, "head": g1.head.to_json(), "containerMutations": [] },
         "organizationPolicy": { "createdAt": SIGNED_AT, "head": org1.head.to_json(), "containerMutations": [] },
     });
@@ -564,7 +576,6 @@ fn journal_committed_mutation_with_401_or_409_transparency_followup_keeps_journa
         );
 
         commit_pin_step(&mut db, &fx, &manifest, (1, 0, i0), &l0, now_unix);
-        create_resp["group"]["currentState"] = create_resp["initialGroupPolicy"]["head"].clone();
         create_resp["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
             logs: vec![fx.bundle((4, 4), (1, 1), now_unix - 5, &[ig, io], 4)],
         });
