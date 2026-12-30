@@ -65,13 +65,13 @@ export function createElectrobunHostConfig(
     clearNativeCache: () => input.nativeBridgeClient.wipeStorage(),
     createEngineClient: (options: CreateEngineClientOptions) =>
       createElectrobunNativeEngineClient(input.nativeBridgeClient, {
+        ...options,
         ...(input.transparencyTrustManifestJson !== undefined
           ? {
               transparencyTrustManifestJson:
                 input.transparencyTrustManifestJson,
             }
           : {}),
-        ...options,
       }),
     deleteEngineDatabase: (options: DeleteEngineDatabaseOptions) =>
       deleteElectrobunNativeEngineDatabase(input.nativeBridgeClient, options),

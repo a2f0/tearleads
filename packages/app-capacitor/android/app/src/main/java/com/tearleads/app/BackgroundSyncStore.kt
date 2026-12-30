@@ -149,7 +149,7 @@ internal class BackgroundSyncStore(
     private val keystore: TearleadsNativeKeystore = TearleadsNativeKeystore(),
 ) {
     companion object {
-        const val ENVELOPE_VERSION = 1
+        const val ENVELOPE_VERSION = 2
         // Aligned with TearleadsNativeKeystore.MAX_PLAINTEXT_BYTES (64 KiB)
         // plus base64 + JSON envelope overhead.
         const val MAX_PLAINTEXT_BYTES = TearleadsNativeKeystore.MAX_PLAINTEXT_BYTES

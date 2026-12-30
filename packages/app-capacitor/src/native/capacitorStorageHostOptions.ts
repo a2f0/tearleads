@@ -53,7 +53,7 @@ export function resolveCapacitorStorageHostOptions(
     options: Parameters<typeof createCapacitorWebEngineClient>[0],
   ) =>
     transparencyTrustManifestJson !== undefined
-      ? { transparencyTrustManifestJson, ...options }
+      ? { ...options, transparencyTrustManifestJson }
       : options;
 
   return {

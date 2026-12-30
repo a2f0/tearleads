@@ -85,10 +85,10 @@ const hostConfig = createAppHostConfig({
   createDirectCheckout: createWebDirectCheckout,
   createEngineClient: (options) =>
     createWebEngineClient({
+      ...options,
       ...(transparencyTrustManifestJson !== undefined
         ? { transparencyTrustManifestJson }
         : {}),
-      ...options,
       ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     }),
   ...(allowLocalSeeding

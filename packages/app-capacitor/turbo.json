@@ -26,6 +26,7 @@
       "outputs": []
     },
     "build": {
+      "env": ["VITE_TRANSPARENCY_TRUST_MANIFEST_JSON"],
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/package.json",

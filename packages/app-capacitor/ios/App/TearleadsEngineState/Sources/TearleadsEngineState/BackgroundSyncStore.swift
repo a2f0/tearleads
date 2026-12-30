@@ -103,7 +103,7 @@ private struct SealedBackgroundSyncEnvelope: Codable {
 /// switch, or device reset.
 final class BackgroundSyncStore {
     static let maxEnvelopeBytes = 128 * 1024
-    static let envelopeVersion = 1
+    static let envelopeVersion = 2
     static let scopeHash = tearleadsSha256Hex("tearleads.bg-sync.profile.v1")
     private static let aadBase64 = Data("tearleads.bg-sync.profile.v1".utf8).base64EncodedString()
     private static let fileLabel = "background sync profile"

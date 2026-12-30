@@ -56,6 +56,27 @@ const BASE_SYNC_START: Extract<
   method: "syncStart",
 };
 
+function syncStartWithManifest(
+  manifest: string,
+): Extract<EngineClientCommand, { readonly method: "syncStart" }> {
+  return {
+    ...BASE_SYNC_START,
+    config: {
+      ...BASE_SYNC_START.config,
+      transparencyTrustManifestJson: manifest,
+    },
+  };
+}
+
+async function expectManifestOverrideRejected(
+  transport: { execute(command: EngineClientCommand): Promise<unknown> },
+  override: string,
+): Promise<void> {
+  await expect(
+    transport.execute(syncStartWithManifest(override)),
+  ).rejects.toThrow(/cannot override host-pinned trust manifest/);
+}
+
 function createStubDirectSyncHost(
   seenConfigs: Array<EngineWasmSyncConfig>,
 ): DirectEngineHost {
@@ -104,44 +125,21 @@ describe("host transparencyTrustManifestJson transport pinning", () => {
     }
 
     // Matching explicit manifest is allowed; conflicting or empty override fails closed.
-    const sameOverride: EngineClientCommand = {
-      ...BASE_SYNC_START,
-      config: {
-        ...BASE_SYNC_START.config,
-        transparencyTrustManifestJson: ` ${MANIFEST_V1} `,
-      },
-    };
     const pinnedSame = applyHostTransparencyTrustManifest(
-      sameOverride,
+      syncStartWithManifest(` ${MANIFEST_V1} `),
       MANIFEST_V1,
     );
     if (pinnedSame.method === "syncStart") {
       expect(pinnedSame.config.transparencyTrustManifestJson).toBe(MANIFEST_V1);
     }
-    expect(() =>
-      applyHostTransparencyTrustManifest(
-        {
-          ...BASE_SYNC_START,
-          config: {
-            ...BASE_SYNC_START.config,
-            transparencyTrustManifestJson: MANIFEST_V2,
-          },
-        },
-        MANIFEST_V1,
-      ),
-    ).toThrow(/cannot override host-pinned trust manifest/);
-    expect(() =>
-      applyHostTransparencyTrustManifest(
-        {
-          ...BASE_SYNC_START,
-          config: {
-            ...BASE_SYNC_START.config,
-            transparencyTrustManifestJson: "",
-          },
-        },
-        MANIFEST_V1,
-      ),
-    ).toThrow(/cannot override host-pinned trust manifest/);
+    for (const bad of [MANIFEST_V2, ""]) {
+      expect(() =>
+        applyHostTransparencyTrustManifest(
+          syncStartWithManifest(bad),
+          MANIFEST_V1,
+        ),
+      ).toThrow(/cannot override host-pinned trust manifest/);
+    }
   });
 
   test("DirectEngineTransport pins host manifest onto syncStart and rejects invalid options", async () => {
@@ -159,16 +157,7 @@ describe("host transparencyTrustManifestJson transport pinning", () => {
     await transport.execute(BASE_SYNC_START);
     expect(seen).toHaveLength(1);
     expect(seen[0]?.transparencyTrustManifestJson).toBe(MANIFEST_V1);
-
-    await expect(
-      transport.execute({
-        ...BASE_SYNC_START,
-        config: {
-          ...BASE_SYNC_START.config,
-          transparencyTrustManifestJson: MANIFEST_V2,
-        },
-      }),
-    ).rejects.toThrow(/cannot override host-pinned trust manifest/);
+    await expectManifestOverrideRejected(transport, MANIFEST_V2);
     await transport.close?.();
   });
 
@@ -200,16 +189,7 @@ describe("host transparencyTrustManifestJson transport pinning", () => {
     if (sent?.method === "syncStart") {
       expect(sent.config.transparencyTrustManifestJson).toBe(MANIFEST_V1);
     }
-
-    await expect(
-      transport.execute({
-        ...BASE_SYNC_START,
-        config: {
-          ...BASE_SYNC_START.config,
-          transparencyTrustManifestJson: MANIFEST_V2,
-        },
-      }),
-    ).rejects.toThrow(/cannot override host-pinned trust manifest/);
+    await expectManifestOverrideRejected(transport, MANIFEST_V2);
   });
 
   test("RemoteEngineTransport rejects blank manifests and conflicting syncStart overrides before RPC", async () => {
@@ -229,15 +209,7 @@ describe("host transparencyTrustManifestJson transport pinning", () => {
     const transport = createRemoteEngineTransport(channel, {
       transparencyTrustManifestJson: MANIFEST_V1,
     });
-    await expect(
-      transport.execute({
-        ...BASE_SYNC_START,
-        config: {
-          ...BASE_SYNC_START.config,
-          transparencyTrustManifestJson: MANIFEST_V2,
-        },
-      }),
-    ).rejects.toThrow(/cannot override host-pinned trust manifest/);
+    await expectManifestOverrideRejected(transport, MANIFEST_V2);
     expect(rpcCalls).toBe(0);
     await transport.close?.();
   });
@@ -270,13 +242,7 @@ describe("host transparencyTrustManifestJson transport pinning", () => {
     // Adding a manifest MUST re-run syncInit rather than reusing the unpinned session.
     await dispatchAsyncSyncCommand(
       host as never,
-      {
-        ...BASE_SYNC_START,
-        config: {
-          ...BASE_SYNC_START.config,
-          transparencyTrustManifestJson: MANIFEST_V1,
-        },
-      },
+      syncStartWithManifest(MANIFEST_V1),
       runner,
     );
     expect(initManifests).toEqual([undefined, MANIFEST_V1]);
@@ -284,13 +250,7 @@ describe("host transparencyTrustManifestJson transport pinning", () => {
     // Changing manifest MUST re-run syncInit again.
     await dispatchAsyncSyncCommand(
       host as never,
-      {
-        ...BASE_SYNC_START,
-        config: {
-          ...BASE_SYNC_START.config,
-          transparencyTrustManifestJson: MANIFEST_V2,
-        },
-      },
+      syncStartWithManifest(MANIFEST_V2),
       runner,
     );
     expect(initManifests).toEqual([undefined, MANIFEST_V1, MANIFEST_V2]);

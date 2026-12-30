@@ -222,8 +222,8 @@ export function EngineProvider({ children }: PropsWithChildren) {
       rawCreateEngineClient && transparencyTrustManifestJson !== undefined
         ? (options: Parameters<typeof rawCreateEngineClient>[0]) =>
             rawCreateEngineClient({
-              transparencyTrustManifestJson,
               ...options,
+              transparencyTrustManifestJson,
             })
         : rawCreateEngineClient,
     [rawCreateEngineClient, transparencyTrustManifestJson],

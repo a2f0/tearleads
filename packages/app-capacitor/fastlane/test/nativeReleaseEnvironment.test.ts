@@ -19,21 +19,24 @@ function rubyWordArray(source: string, constantName: string): string[] {
   return body.trim().split(/\s+/);
 }
 
+const DEFAULT_NULL_ENV_KEYS =
+  "ANDROID_KEYSTORE_STORE_PASS SERVER_SECRET NATIVE_TEST_VALUE TEAM_ID VITE_REVENUECAT_ANDROID_API_KEY VITE_REVENUECAT_IOS_API_KEY VITE_REVENUECAT_SYNC_ENTITLEMENT VITE_TRANSPARENCY_TRUST_MANIFEST_JSON VITE_WS_URL".split(
+    " ",
+  );
+
 function expectedEnv(
   overrides: Partial<Record<string, string | null>> = {},
 ): Record<string, string | null> {
-  return {
-    ANDROID_KEYSTORE_STORE_PASS: null,
-    SERVER_SECRET: null,
-    NATIVE_TEST_VALUE: null,
-    TEAM_ID: null,
+  const base: Record<string, string | null> = {
     VITE_API_BASE_URL: "https://api-staging.tearleads.com",
-    VITE_REVENUECAT_ANDROID_API_KEY: null,
-    VITE_REVENUECAT_IOS_API_KEY: null,
-    VITE_REVENUECAT_SYNC_ENTITLEMENT: null,
-    VITE_WS_URL: null,
-    ...overrides,
   };
+  for (const key of DEFAULT_NULL_ENV_KEYS) {
+    base[key] = null;
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value !== undefined) base[key] = value;
+  }
+  return base;
 }
 
 describe("native release environments", () => {
@@ -76,6 +79,48 @@ describe("native release environments", () => {
         VITE_REVENUECAT_SYNC_ENTITLEMENT: "sync",
       }),
     });
+  });
+
+  test("imports tier-scoped VITE_TRANSPARENCY_TRUST_MANIFEST_JSON without leaking production into staging", async () => {
+    const prodManifest = '{"tier":"production"}';
+    const stagingManifest = '{"tier":"staging"}';
+    const prodShared = `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON=${prodManifest}\n`;
+    const stagingApp = `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON=${stagingManifest}\n`;
+
+    const stagingSnap = await readNativeReleaseEnvironment(
+      prodShared,
+      stagingApp,
+    );
+    expect(
+      recordValue(
+        stagingSnap.environment,
+        "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON",
+      ),
+    ).toBe(stagingManifest);
+
+    const stagingWithoutAppOverride = await readNativeReleaseEnvironment(
+      prodShared,
+      "",
+    );
+    expect(
+      recordValue(
+        stagingWithoutAppOverride.environment,
+        "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON",
+      ),
+    ).toBeNull();
+
+    const prodSnap = await readNativeReleaseEnvironment(
+      prodShared,
+      stagingApp,
+      {},
+      null,
+    );
+    expect(
+      recordValue(
+        prodSnap.environment,
+        "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON",
+      ),
+    ).toBe(prodManifest);
   });
 
   test("warns when staging's app.env contains ignored Vite settings", async () => {

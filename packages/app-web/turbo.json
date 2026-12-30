@@ -33,7 +33,11 @@
       ]
     },
     "build": {
-      "env": ["BUN_PUBLIC_APP_VARIANT", "BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING"],
+      "env": [
+        "BUN_PUBLIC_APP_VARIANT",
+        "BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING",
+        "BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON"
+      ],
       "inputs": [
         "$TURBO_EXTENDS$",
         "!e2e-timings.json",

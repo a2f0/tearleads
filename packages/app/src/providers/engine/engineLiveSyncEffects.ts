@@ -110,6 +110,7 @@ async function runStartEffect(
         },
         initialCrawl: false,
         method: "syncStart",
+        // Said also if it is online: a read may have started this sync without a network.
         online,
         session: { issuedAtMs: Date.now(), token: authToken, userId },
       });
