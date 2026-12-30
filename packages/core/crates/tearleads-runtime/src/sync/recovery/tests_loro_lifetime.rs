@@ -1,19 +1,23 @@
 //! Protobuf dispatch tests for host-supplied Loro crash-window policy,
 //! stable lifetime IDs, positive visibility-marker reconciliation
-//! (`confirmed_visible_lifetimes` / `retained_loro_visible_lifetimes`), and
-//! clean-close window cleanup.
+//! (`confirmed_visible_lifetimes` / `retained_loro_visible_lifetimes`),
+//! fail-closed `IsolateOnly` orphan claiming, and clean-close window cleanup.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
 
 use tearleads_client::repos::document_runtime::{
-    DocumentLoroWindow, LoroWindowKind, list_foreign_loro_windows, write_loro_window,
+    DocumentLoroWindow, LoroWindowKind, get_loro_isolation, list_foreign_loro_windows,
+    write_loro_window,
 };
+use tearleads_client::repos::verdicts::list_recorded_import_voids;
 use tearleads_engine::sync::document_loro_isolation::LoroWindowPolicy;
+use tearleads_engine::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use tearleads_proto::engine::v1::{
-    LoroWindowPolicy as ProtoLoroWindowPolicy, SyncInitRequest, SyncInitResponse,
-    SyncLoroLifetimeConfig,
+    LoroWindowPolicy as ProtoLoroWindowPolicy, RemoteContainerMutationOperation,
+    RemoteContainerMutationRequest, RemoteContainerMutationResponse, SyncInitRequest,
+    SyncInitResponse, SyncLoroLifetimeConfig, SyncSetSessionRequest, SyncSetSessionResponse,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -25,7 +29,6 @@ use crate::tests_proto_dispatch::ProtoHarness;
 const APP: &str = "documents";
 const DOC_ID: &str = "doc-loro-1";
 const LOCAL_ID: &str = "loc-loro-1";
-const JUDGE: &str = "void-rules-1:test";
 const NOW: &str = "2026-06-01T00:00:00.000Z";
 
 fn seed_window(
@@ -46,10 +49,53 @@ fn seed_window(
             document_id: DOC_ID.to_owned(),
             update_ids: r#"["u-killer"]"#.to_owned(),
             counts,
-            judge: JUDGE.to_owned(),
+            judge: DOCUMENT_VERDICT_JUDGE.to_owned(),
             opened_at: NOW.to_owned(),
             kind: LoroWindowKind::Read,
         },
+    )?;
+    Ok(())
+}
+
+fn seed_doc_row(h: &mut ProtoHarness, local_id: &str) -> TestRes<()> {
+    let _ = crate::test_host::upsert_and_save_note_proto(
+        &h.host,
+        &mut h.state,
+        &crate::test_host::SeedFolderNote {
+            container_id: "ctr-loro-1",
+            display_name: "Loro Folder",
+            local_id,
+            document_id: DOC_ID,
+            runtime_peer_seed: "seed-loro-note",
+            text: "hello",
+        },
+        Vec::new(),
+    )?;
+    Ok(())
+}
+
+fn auth_and_install_creds(h: &mut ProtoHarness) -> TestRes<()> {
+    let _: SyncSetSessionResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncSetSession",
+        &SyncSetSessionRequest {
+            user_id: "alice".to_owned(),
+            token: "tok-loro".to_owned(),
+            issued_at_ms: 1_775_044_800_000,
+            login_ws_ticket: None,
+        },
+    )?;
+    crate::sync::tests_proto_sync_remote::install_credentials(h)
+}
+
+fn verify_doc_history_proto(h: &mut ProtoHarness, local_id: &str) -> TestRes<()> {
+    let mut req = RemoteContainerMutationRequest::default();
+    req.operation = RemoteContainerMutationOperation::VerifyDocumentHistory.into();
+    req.app_kind = Some(APP.to_owned());
+    req.local_id = Some(local_id.to_owned());
+    req.document_id = Some(DOC_ID.to_owned());
+    let _: RemoteContainerMutationResponse = h.call(
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteContainerMutation",
+        &req,
     )?;
     Ok(())
 }
@@ -71,32 +117,50 @@ fn sync_init_with_loro(
 }
 
 #[test]
-fn sync_init_defaults_to_isolate_only_and_rejects_count_visible_deaths_without_lifetime_id()
--> TestRes<()> {
-    let mut h = ProtoHarness::open_migrated()?;
-    seed_window(&h, LOCAL_ID, "life-prior", "w-1", false)?;
-
-    let res = sync_init_with_loro(&mut h, None)?;
+fn isolate_only_and_omitted_loro_lifetime_never_charge_foreign_counting_windows() -> TestRes<()> {
+    // 1. Omitted loro_lifetime (e.g. cold_start_pump or fallback IsolateOnly) claiming
+    //    a prior counts=true row (e.g. HiddenKill from a CountVisibleDeaths session)
+    //    MUST isolate without recording any loro_runtime attempt!
+    let mut h_none = ProtoHarness::open_migrated()?;
+    seed_doc_row(&mut h_none, "loc-none")?;
+    seed_window(&h_none, "loc-none", "life-prior-hidden", "w-1", true)?;
+    let res = sync_init_with_loro(&mut h_none, None)?;
     assert_eq!(res.retained_loro_visible_lifetimes, Vec::<String>::new());
-    crate::sync::tests_proto_sync_remote::install_credentials(&mut h)?;
-    let exec = h
-        .state
-        .sync
-        .as_ref()
-        .and_then(|rt| rt.executor.as_ref())
-        .expect("installed executor");
-    assert_eq!(exec.loro_window_policy(), LoroWindowPolicy::IsolateOnly);
-    assert!(exec.loro_lifetime_id().is_some());
+    auth_and_install_creds(&mut h_none)?;
+    verify_doc_history_proto(&mut h_none, "loc-none")?;
+    {
+        let mut storage = HostStoragePort::new(&h_none.host);
+        assert_eq!(
+            list_recorded_import_voids(&mut storage, APP, "loc-none", DOCUMENT_VERDICT_JUDGE)?,
+            Vec::new()
+        );
+        assert!(get_loro_isolation(&mut storage, APP, "loc-none")?.is_some());
+    }
 
-    // IsolateOnly default never discards existing foreign isolation rows.
-    let remaining = {
-        let mut storage = HostStoragePort::new(&h.host);
-        list_foreign_loro_windows(&mut storage, APP, LOCAL_ID, "nobody")?
-    };
-    assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0].lifetime_id, "life-prior");
+    // 2. Explicit IsolateOnly claiming a prior counts=true row also records 0 attempts.
+    let mut h_iso = ProtoHarness::open_migrated()?;
+    seed_doc_row(&mut h_iso, "loc-iso")?;
+    seed_window(&h_iso, "loc-iso", "life-prior-hidden", "w-1", true)?;
+    let _ = sync_init_with_loro(
+        &mut h_iso,
+        Some(SyncLoroLifetimeConfig {
+            policy: ProtoLoroWindowPolicy::IsolateOnly.into(),
+            ..Default::default()
+        }),
+    )?;
+    auth_and_install_creds(&mut h_iso)?;
+    verify_doc_history_proto(&mut h_iso, "loc-iso")?;
+    {
+        let mut storage = HostStoragePort::new(&h_iso.host);
+        assert_eq!(
+            list_recorded_import_voids(&mut storage, APP, "loc-iso", DOCUMENT_VERDICT_JUDGE)?,
+            Vec::new()
+        );
+        assert!(get_loro_isolation(&mut storage, APP, "loc-iso")?.is_some());
+    }
 
-    let msg = h.expect_err_message(
+    // 3. Rejects CountVisibleDeaths when lifetime_id is omitted.
+    let msg = h_iso.expect_err_message(
         "tearleads.engine.v1.EngineSyncService/SyncInit",
         &sync_init_req(Some(SyncLoroLifetimeConfig {
             policy: ProtoLoroWindowPolicy::CountVisibleDeaths.into(),
@@ -112,8 +176,10 @@ fn sync_init_defaults_to_isolate_only_and_rejects_count_visible_deaths_without_l
 }
 
 #[test]
-fn sync_init_reconciles_positive_visible_markers_and_returns_retained_lifetimes() -> TestRes<()> {
+fn sync_init_reconciles_positive_visible_markers_counts_confirmed_and_cleans_close() -> TestRes<()>
+{
     let mut h = ProtoHarness::open_migrated()?;
+    seed_doc_row(&mut h, LOCAL_ID)?;
     seed_window(&h, LOCAL_ID, "life-hidden", "w-h", true)?;
     seed_window(&h, LOCAL_ID, "life-visible-crash", "w-v", true)?;
     seed_window(&h, LOCAL_ID, "life-current", "w-self", true)?;
@@ -132,12 +198,11 @@ fn sync_init_reconciles_positive_visible_markers_and_returns_retained_lifetimes(
             ],
         }),
     )?;
-    // Only confirmed lifetimes that still have unclaimed rows are retained.
     assert_eq!(
         res.retained_loro_visible_lifetimes,
         vec!["life-visible-crash".to_owned()]
     );
-    crate::sync::tests_proto_sync_remote::install_credentials(&mut h)?;
+    auth_and_install_creds(&mut h)?;
 
     let exec = h
         .state
@@ -162,6 +227,17 @@ fn sync_init_reconciles_positive_visible_markers_and_returns_retained_lifetimes(
     assert!(!by_life.contains_key("life-hidden"));
     assert_eq!(by_life.get("life-visible-crash"), Some(&true));
     assert_eq!(by_life.get("life-current"), Some(&true));
+
+    // Under CountVisibleDeaths, claiming the confirmed visible crash charges 1 attempt.
+    verify_doc_history_proto(&mut h, LOCAL_ID)?;
+    {
+        let mut storage = HostStoragePort::new(&h.host);
+        let voids =
+            list_recorded_import_voids(&mut storage, APP, LOCAL_ID, DOCUMENT_VERDICT_JUDGE)?;
+        assert_eq!(voids.len(), 1);
+        assert_eq!(voids[0].update_id, "u-killer");
+        assert_eq!(voids[0].attempts, Some(1));
+    }
 
     // Re-SyncInit omitting loro_lifetime carries over the active policy and lifetime_id.
     let _ = sync_init_with_loro(&mut h, None)?;
@@ -191,10 +267,11 @@ fn sync_init_reconciles_positive_visible_markers_and_returns_retained_lifetimes(
     );
 
     // Clean close deletes only this lifetime's own open windows, leaving foreign crashes intact.
+    seed_window(&h, LOCAL_ID, "life-other-crash", "w-o", true)?;
     clear_own_loro_windows_on_clean_close(&h.host, &h.state);
     let mut storage = HostStoragePort::new(&h.host);
     let after_close = list_foreign_loro_windows(&mut storage, APP, LOCAL_ID, "nobody")?;
     let after_ids: Vec<&str> = after_close.iter().map(|w| w.lifetime_id.as_str()).collect();
-    assert_eq!(after_ids, vec!["life-visible-crash"]);
+    assert_eq!(after_ids, vec!["life-other-crash"]);
     Ok(())
 }

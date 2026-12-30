@@ -183,6 +183,7 @@ export function createLoroLifetimeEpochController(
   let active: LoroHostLifetimeTracker | null = null;
   return {
     clearScope() {
+      if (options.persistence === "memory") return;
       if (active) active.clearScope();
       else clearLoroLifetimeMarkers(options.dbName, options.storage);
     },
@@ -208,11 +209,14 @@ export function createLoroLifetimeEpochController(
 
 function createIsolateOnlyTracker(
   dbName: string,
+  allowClearScope: boolean,
   storageOverride?: LoroHostMarkerStorage | null,
 ): LoroHostLifetimeTracker {
   const state: LoroHostLifetimeState = { status: "isolateOnly" };
   return {
-    clearScope: () => clearLoroLifetimeMarkers(dbName, storageOverride),
+    clearScope: () => {
+      if (allowClearScope) clearLoroLifetimeMarkers(dbName, storageOverride);
+    },
     getState: () => state,
     markCleanExit: () => undefined,
     markCrashed: () => undefined,
@@ -339,7 +343,7 @@ export function createLoroHostLifetimeTracker(
   options: CreateLoroHostLifetimeTrackerOptions,
 ): LoroHostLifetimeTracker {
   if (options.persistence === "memory" || options.dbName.length === 0) {
-    return createIsolateOnlyTracker(options.dbName, options.storage);
+    return createIsolateOnlyTracker(options.dbName, false, options.storage);
   }
   const scopeTag = loroMarkerScopeTag(options.dbName);
   const lifetimeId =
@@ -355,7 +359,7 @@ export function createLoroHostLifetimeTracker(
       ? options.visibility
       : defaultBrowserVisibility();
   if (!storage || !visibility || !probeMarkers(storage, scopeTag, lifetimeId)) {
-    return createIsolateOnlyTracker(options.dbName, storage);
+    return createIsolateOnlyTracker(options.dbName, true, storage);
   }
   return createActiveLoroHostLifetimeTracker(
     storage,

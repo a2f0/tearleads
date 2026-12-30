@@ -48,7 +48,10 @@ export function quietly<T>(fn: () => T, fallback: T): T {
   }
 }
 
-/** Detects a poisoned native Rust engine mutex error returned from unwinding builds. */
+const NATIVE_ENGINE_POISONED_LOCK_RE =
+  /(?:native engine (?:instance|sqlite|blob|registry)|handle sync state) lock poisoned/i;
+
+/** Detects a fatal poisoned native Rust engine mutex error returned from unwinding builds. */
 export function isNativeLockPoisonedError(error: unknown): boolean {
   const message =
     error instanceof Error
@@ -56,7 +59,7 @@ export function isNativeLockPoisonedError(error: unknown): boolean {
       : typeof error === "string"
         ? error
         : "";
-  return /lock poisoned/i.test(message);
+  return NATIVE_ENGINE_POISONED_LOCK_RE.test(message);
 }
 
 /** Deterministic 64-bit FNV-1a lowercase hex tag over UTF-8 bytes (zero `:` characters). */

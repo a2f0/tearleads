@@ -135,20 +135,22 @@ its host can distinguish:
   with no interactive hidden-exit distinction, so CLI runs open no read windows
   regardless of the store lock.
 - `LoroWindowPolicy::IsolateOnly` (the default for persistent hosts without
-  hidden-exit attribution): opens read windows with `counts = false`, so an
-  unexpected process death isolates the page's updates into
-  `document_loro_isolation` and pulls one update per page (`maxPageUpdates: 1`,
-  up to 4,096 single-update pages per sync) without charging `loro_runtime`
-  attempts when a user hides or closes the app (`HiddenKill`).
-- `LoroWindowPolicy::CountVisibleDeaths`: for hosts that supply ended-hidden
-  and ended-failed lifetime markers (`note_ended_hidden_lifetime`,
-  `note_ended_failed_lifetime`) and clean-exit attribution. Under this policy,
-  an ended lifetime's read window that held one update, met no runtime failure
-  (`LoroLifetimeStatus::Failed`), and was its lifetime's only open window
-  counts one `loro_runtime` attempt toward that update, voiding a killing
-  payload after three deaths; a window from a hidden lifetime is discarded
-  without counting or isolating; and a window from a failed lifetime or holding
-  multiple updates isolates its updates instead of counting.
+  positive visibility-marker attribution): opens read windows with
+  `counts = false` and never charges foreign rows on claim (even if a prior
+  `CountVisibleDeaths` session left `counts = true`), so an unexpected process
+  death isolates the page's updates into `document_loro_isolation` and pulls
+  one update per page (`maxPageUpdates: 1`, up to 4,096 single-update pages per
+  sync) without charging `loro_runtime` attempts when a user hides or closes
+  the app (`HiddenKill`).
+- `LoroWindowPolicy::CountVisibleDeaths`: for hosts that supply positive
+  visibility markers (`confirmed_visible_lifetimes`) reconciled atomically on
+  `SyncInit`. Under this policy, any foreign window whose lifetime lacks a
+  positive visibility marker is discarded without counting or isolating; a
+  confirmed visible read window that held one update and was its lifetime's
+  only open window counts one `loro_runtime` attempt toward that update,
+  voiding a killing payload after three deaths; and a window holding multiple
+  updates or opened beside another window isolates its updates instead of
+  counting.
 
 Documents sync in parallel, so a window counts only while it is its lifetime's
 only open one: opening a second stops every open window of that lifetime

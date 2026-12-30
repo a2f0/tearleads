@@ -176,9 +176,7 @@ export class CoLocatedRustWorkerClient {
 
     const errorListener = (event: Event) => {
       if (
-        !this.isActiveForFailure() ||
-        this.state.status === "idle" ||
-        this.state.status === "loading" ||
+        !this.isActiveForFailure(this.state) ||
         this.state.generation !== generation
       ) {
         return;
@@ -306,17 +304,22 @@ export class CoLocatedRustWorkerClient {
     }
   }
 
-  private isActiveForFailure(): boolean {
+  private isActiveForFailure(
+    state: WorkerClientState,
+  ): state is Extract<
+    WorkerClientState,
+    { readonly status: "opening" | "ready" | "deleting" }
+  > {
     return (
-      this.state.status === "opening" ||
-      this.state.status === "ready" ||
-      this.state.status === "deleting"
+      state.status === "opening" ||
+      state.status === "ready" ||
+      state.status === "deleting"
     );
   }
 
   private handlePushEvent(event: CoLocatedRustEnginePushEvent): void {
     if (event.event === "engineTrapped") {
-      if (this.isActiveForFailure()) {
+      if (this.isActiveForFailure(this.state)) {
         this.onFailure(event.message);
       }
       return;

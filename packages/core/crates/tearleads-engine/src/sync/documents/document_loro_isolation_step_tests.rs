@@ -245,7 +245,7 @@ fn loro_window_policy_and_lifetime_machine_enforce_hidden_failed_and_disabled_ru
     );
 
     // CountVisibleDeaths: first window counts, concurrent window does not,
-    // closing returns to Idle, and mark_loro_lifetime_failed pins Failed.
+    // and closing returns to Idle.
     let mut vis_exec = make_test_exec()
         .with_loro_lifetime_id("life-vis")
         .with_loro_window_policy(LoroWindowPolicy::CountVisibleDeaths);
@@ -260,120 +260,78 @@ fn loro_window_policy_and_lifetime_machine_enforce_hidden_failed_and_disabled_ru
         LoroLifetimeStatus::Idle { .. }
     ));
 
-    let w3 = vis_exec.begin_loro_read_window(30).unwrap();
-    assert!(w3.as_ref().counts);
-    assert!(open_win(
-        &mut db,
-        "loc-fail",
-        w3.as_ref(),
-        LoroWindowKind::Read,
-        &["u-fail".to_owned()],
-    ));
-    vis_exec.mark_loro_lifetime_failed(&mut db, 30).unwrap();
-    assert!(matches!(
-        vis_exec.loro_lifetime.status,
-        LoroLifetimeStatus::Failed { .. }
-    ));
-    let marked = list_foreign_loro_windows(&mut db, APP, "loc-fail", "life-after").unwrap();
-    assert_eq!(marked.len(), 1);
-    assert!(!marked[0].counts);
-    vis_exec.end_loro_window();
-    let w4 = vis_exec.begin_loro_read_window(40).unwrap();
-    assert!(!w4.as_ref().counts);
-    vis_exec.end_loro_window();
-}
-
-#[test]
-fn hidden_and_failed_ended_lifetimes_and_verify_orphan_claim() {
-    let dir = TempTestDir::new("loro-iso-hidden-failed");
-    let mut db = open_chacha_db(&dir, "loro.db", 0x66);
-    let mut vis_exec = make_test_exec()
-        .with_loro_lifetime_id("life-vis")
-        .with_loro_window_policy(LoroWindowPolicy::CountVisibleDeaths);
-
-    // HiddenKill (`ended_hidden_lifetimes`): discards single-update counting orphan.
-    seed_window(
-        &mut db,
-        APP,
-        "loc-hidden",
-        "hidden-life",
-        r#"["u-honest"]"#,
-        true,
-    );
-    vis_exec.note_ended_hidden_lifetime("hidden-life");
-    let hidden_claim = claim_foreign_loro_windows_for_exec(
-        &mut vis_exec,
-        &mut db,
-        APP,
-        "loc-hidden",
-        DOC_ID,
-        DOCUMENT_VERDICT_JUDGE,
-        50,
-        NOW,
-    )
-    .unwrap();
-    assert_eq!(hidden_claim.discarded_windows, 1);
-    assert_eq!(hidden_claim.counted_attempts, Vec::new());
-    assert_eq!(hidden_claim.isolated_windows, 0);
-    assert_eq!(iso_limit(&mut db, "loc-hidden"), None);
-    assert_eq!(
-        list_recorded_import_voids(&mut db, APP, "loc-hidden", DOCUMENT_VERDICT_JUDGE).unwrap(),
-        Vec::new()
-    );
-    assert_eq!(
-        list_foreign_loro_windows(&mut db, APP, "loc-hidden", "life-vis").unwrap(),
-        Vec::new()
-    );
-
-    // failedInLife (`ended_failed_lifetimes`): isolates instead of counting.
-    seed_window(
-        &mut db,
-        APP,
-        "loc-ended-fail",
-        "failed-life",
-        r#"["u-after-trap"]"#,
-        true,
-    );
-    vis_exec.note_ended_failed_lifetime("failed-life");
-    let failed_claim = claim_foreign_loro_windows_for_exec(
-        &mut vis_exec,
-        &mut db,
-        APP,
-        "loc-ended-fail",
-        DOC_ID,
-        DOCUMENT_VERDICT_JUDGE,
-        60,
-        NOW,
-    )
-    .unwrap();
-    assert_eq!(failed_claim.isolated_windows, 1);
-    assert_eq!(failed_claim.counted_attempts, Vec::new());
-    assert_eq!(iso_limit(&mut db, "loc-ended-fail"), Some(1));
-
-    // carry_over_caches_from preserves Failed status, policy, and ended markers.
-    vis_exec.mark_loro_lifetime_failed(&mut db, 70).unwrap();
+    // carry_over_caches_from preserves CountVisibleDeaths policy and lifetime status.
     let mut carried = make_test_exec();
     carried.carry_over_caches_from(&vis_exec);
     assert_eq!(
         carried.loro_window_policy(),
         LoroWindowPolicy::CountVisibleDeaths
     );
-    assert!(matches!(
-        carried.loro_lifetime.status,
-        LoroLifetimeStatus::Failed { .. }
-    ));
-    assert!(
-        carried
-            .loro_lifetime
-            .ended_hidden_lifetimes
-            .contains("hidden-life")
+    assert_eq!(carried.loro_lifetime_id(), Some("life-vis"));
+}
+
+#[test]
+fn isolate_only_claim_downgrades_foreign_counting_window_without_recording_attempts() {
+    let dir = TempTestDir::new("loro-iso-no-charge");
+    let mut db = open_chacha_db(&dir, "loro.db", 0x66);
+    let mut iso_exec = make_test_exec().with_loro_lifetime_id("life-iso");
+    assert_eq!(iso_exec.loro_window_policy(), LoroWindowPolicy::IsolateOnly);
+
+    // Prior CountVisibleDeaths session left a counts=true row (e.g. HiddenKill
+    // before a cold-start or storage-fallback IsolateOnly session): must isolate
+    // and NEVER charge a loro_runtime attempt!
+    seed_window(
+        &mut db,
+        APP,
+        "loc-iso-no-charge",
+        "prior-life",
+        r#"["u-honest"]"#,
+        true,
     );
-    assert!(
-        carried
-            .loro_lifetime
-            .ended_failed_lifetimes
-            .contains("failed-life")
+    let claim = claim_foreign_loro_windows_for_exec(
+        &mut iso_exec,
+        &mut db,
+        APP,
+        "loc-iso-no-charge",
+        DOC_ID,
+        DOCUMENT_VERDICT_JUDGE,
+        50,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(claim.counted_attempts, Vec::new());
+    assert_eq!(claim.isolated_windows, 1);
+    assert_eq!(iso_limit(&mut db, "loc-iso-no-charge"), Some(1));
+    assert_eq!(
+        list_recorded_import_voids(&mut db, APP, "loc-iso-no-charge", DOCUMENT_VERDICT_JUDGE)
+            .unwrap(),
+        Vec::new()
     );
+
+    // Under CountVisibleDeaths, a confirmed visible counts=true row DOES charge 1 attempt.
+    let mut vis_exec = make_test_exec()
+        .with_loro_lifetime_id("life-vis")
+        .with_loro_window_policy(LoroWindowPolicy::CountVisibleDeaths);
+    seed_window(
+        &mut db,
+        APP,
+        "loc-vis-charge",
+        "prior-vis-crash",
+        r#"["u-killer"]"#,
+        true,
+    );
+    let vis_claim = claim_foreign_loro_windows_for_exec(
+        &mut vis_exec,
+        &mut db,
+        APP,
+        "loc-vis-charge",
+        DOC_ID,
+        DOCUMENT_VERDICT_JUDGE,
+        60,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(vis_claim.counted_attempts, vec![("u-killer".to_owned(), 1)]);
 }
 
 #[test]

@@ -176,6 +176,17 @@ describe("loroMarkerScopeTag and native poisoned-lock detector", () => {
     expect(
       isNativeLockPoisonedError("native engine SQLite lock poisoned"),
     ).toBe(true);
+    expect(isNativeLockPoisonedError("Handle sync state lock poisoned.")).toBe(
+      true,
+    );
+    expect(
+      isNativeLockPoisonedError(
+        new Error("Encrypted blob chunk cache lock poisoned."),
+      ),
+    ).toBe(false);
+    expect(isNativeLockPoisonedError("storage session lock poisoned")).toBe(
+      false,
+    );
     expect(isNativeLockPoisonedError(new Error("network timeout"))).toBe(false);
   });
 });
@@ -185,6 +196,8 @@ describe("createLoroHostLifetimeTracker", () => {
     const storage = createMemoryStorage();
     const page = createFakePage();
 
+    const memScope = loroMarkerScopeTag("vault-1");
+    storage.setItem(`tearleads-loro-visible:${memScope}:persisted-life`, "1");
     const mem = createLoroHostLifetimeTracker({
       dbName: "vault-1",
       persistence: "memory",
@@ -193,6 +206,11 @@ describe("createLoroHostLifetimeTracker", () => {
     });
     expect(mem.getState()).toEqual({ status: "isolateOnly" });
     expect(mem.prepareSyncInit().config).toBeUndefined();
+    mem.clearScope();
+    expect(
+      storage.getItem(`tearleads-loro-visible:${memScope}:persisted-life`),
+    ).toBe("1");
+    storage.removeItem(`tearleads-loro-visible:${memScope}:persisted-life`);
 
     const throwingStorage = createMemoryStorage({ failSet: () => true });
     const broken = createLoroHostLifetimeTracker({
