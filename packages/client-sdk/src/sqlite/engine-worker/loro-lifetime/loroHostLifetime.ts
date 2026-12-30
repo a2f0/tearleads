@@ -9,6 +9,7 @@
  */
 
 import type { EngineWasmSyncLoroLifetimeConfig } from "@tearleads/core/engine-wasm";
+import type { CoLocatedRustEngineCommand } from "../coLocatedRustCommandTypes";
 import {
   type LoroHostLifetimeEffect,
   type LoroHostLifetimeEvent,
@@ -133,22 +134,15 @@ function extractRetainedVisibleLifetimes(
  * caller has not already specified `config.loroLifetime`, and prunes settled
  * foreign markers only after `SyncInit` resolves.
  */
-export async function runWithLoroLifetime<
-  TCommand extends { readonly method: string },
-  TResult,
->(
+export async function runWithLoroLifetime<TResult>(
   tracker: LoroHostLifetimeTracker | null,
-  command: TCommand,
-  run: (enriched: TCommand) => Promise<TResult>,
+  command: CoLocatedRustEngineCommand,
+  run: (enriched: CoLocatedRustEngineCommand) => Promise<TResult>,
 ): Promise<TResult> {
-  if (!tracker || command.method !== "syncStart") {
-    return run(command);
-  }
-  const config = Reflect.get(command, "config");
   if (
-    typeof config !== "object" ||
-    config === null ||
-    Reflect.get(config, "loroLifetime") !== undefined
+    !tracker ||
+    command.method !== "syncStart" ||
+    command.config.loroLifetime !== undefined
   ) {
     return run(command);
   }
@@ -156,10 +150,10 @@ export async function runWithLoroLifetime<
   if (prepared.config === undefined) {
     return run(command);
   }
-  const enriched = {
+  const enriched: CoLocatedRustEngineCommand = {
     ...command,
-    config: { ...config, loroLifetime: prepared.config },
-  } as TCommand;
+    config: { ...command.config, loroLifetime: prepared.config },
+  };
   const result = await run(enriched);
   prepared.ackReconciled(extractRetainedVisibleLifetimes(result));
   return result;
@@ -171,9 +165,9 @@ export interface LoroLifetimeEpochController {
   markCleanExit(): void;
   markCrashed(): void;
   clearScope(): void;
-  runCommand<TCommand extends { readonly method: string }, TResult>(
-    command: TCommand,
-    run: (enriched: TCommand) => Promise<TResult>,
+  runCommand<TResult>(
+    command: CoLocatedRustEngineCommand,
+    run: (enriched: CoLocatedRustEngineCommand) => Promise<TResult>,
   ): Promise<TResult>;
 }
 

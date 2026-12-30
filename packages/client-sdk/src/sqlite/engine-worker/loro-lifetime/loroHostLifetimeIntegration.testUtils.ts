@@ -192,10 +192,8 @@ export function createRealWorkerOverHost(
 ): CoLocatedRustDedicatedWorker {
   let terminated = false;
   const workerListeners = new Set<(event: MessageEvent<unknown>) => void>();
-  const clientListeners = {
-    error: new Set<(event: MessageEvent<unknown>) => void>(),
-    message: new Set<(event: MessageEvent<unknown>) => void>(),
-  };
+  const messageListeners = new Set<(event: MessageEvent<unknown>) => void>();
+  const errorListeners = new Set<(event: Event) => void>();
   const host = createCoLocatedRustEngineWorkerHost({
     backend: createNoopSqliteBackend(),
     blobs: createInMemoryEngineBlobStore(),
@@ -215,17 +213,37 @@ export function createRealWorkerOverHost(
       queueMicrotask(() => {
         if (terminated) return;
         const ev = new MessageEvent("message", { data });
-        for (const fn of [...clientListeners.message]) fn(ev);
+        for (const fn of [...messageListeners]) fn(ev);
       });
     },
     removeEventListener: (_t, fn) => {
       workerListeners.delete(fn);
     },
   });
+  function addWorkerListener(
+    ...args:
+      | [type: "message", listener: (event: MessageEvent<unknown>) => void]
+      | [type: "error", listener: (event: Event) => void]
+  ): void {
+    if (args[0] === "message") {
+      messageListeners.add(args[1]);
+    } else {
+      errorListeners.add(args[1]);
+    }
+  }
+  function removeWorkerListener(
+    ...args:
+      | [type: "message", listener: (event: MessageEvent<unknown>) => void]
+      | [type: "error", listener: (event: Event) => void]
+  ): void {
+    if (args[0] === "message") {
+      messageListeners.delete(args[1]);
+    } else {
+      errorListeners.delete(args[1]);
+    }
+  }
   return {
-    addEventListener(type, fn) {
-      clientListeners[type].add(fn as (e: MessageEvent<unknown>) => void);
-    },
+    addEventListener: addWorkerListener,
     postMessage(msg: CoLocatedRustWorkerRequest, transfer?: Transferable[]) {
       if (terminated) return;
       const data = postedCopy(msg, transfer);
@@ -235,9 +253,7 @@ export function createRealWorkerOverHost(
         for (const fn of [...workerListeners]) fn(ev);
       });
     },
-    removeEventListener(type, fn) {
-      clientListeners[type].delete(fn as (e: MessageEvent<unknown>) => void);
-    },
+    removeEventListener: removeWorkerListener,
     terminate() {
       terminated = true;
       detach();

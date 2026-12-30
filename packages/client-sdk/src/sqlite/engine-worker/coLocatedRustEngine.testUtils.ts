@@ -119,8 +119,9 @@ export function buildScriptedTrappingEngineWasm(
 
   const callInstrs: number[] = [0];
   for (let idx = 0; idx < responses.length; idx += 1) {
-    const resp = responses[idx] as Uint8Array;
-    const ptr = offsets[idx] as number;
+    const resp = responses[idx];
+    const ptr = offsets[idx];
+    if (!resp || ptr === undefined) continue;
     callInstrs.push(
       0x23,
       0x00,
