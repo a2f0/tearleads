@@ -17,6 +17,7 @@ import {
   ContainerShareResponseSchema,
 } from "../response";
 import { expectSchemaPreservesIdentity } from "../response/response.testFixtures";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import {
   ContainerMutationPathParamsSchema,
   createContainerWithMetadataDocumentOperation,
@@ -54,7 +55,10 @@ test("container mutation operations own their complete wire metadata", () => {
       auth: "session",
       failureStatuses: standardFailureStatuses,
       method: "POST",
-      runtimeRefinements: [organizationProvisioningContainerKeyringRefinement],
+      runtimeRefinements: [
+        organizationProvisioningContainerKeyringRefinement,
+        ...transparencyProofOperationRefinements,
+      ],
     });
   }
   // A share may also carry the sharer's read-model delta.
@@ -67,6 +71,7 @@ test("container mutation operations own their complete wire metadata", () => {
     runtimeRefinements: [
       organizationProvisioningContainerKeyringRefinement,
       ...organizationReadModelResponseRuntimeRefinements,
+      ...transparencyProofOperationRefinements,
     ],
   });
   expect(createContainerWithMetadataDocumentOperation).toMatchObject({
@@ -76,6 +81,7 @@ test("container mutation operations own their complete wire metadata", () => {
     runtimeRefinements: [
       organizationProvisioningContainerKeyringRefinement,
       containerCreateMetadataSeedRefinement,
+      ...transparencyProofOperationRefinements,
     ],
   });
   expect(deleteContainerOperation).toMatchObject({
@@ -83,6 +89,7 @@ test("container mutation operations own their complete wire metadata", () => {
     body: ContainerDeleteRequestSchema,
     failureStatuses: standardFailureStatuses,
     method: "POST",
+    runtimeRefinements: [...transparencyProofOperationRefinements],
   });
 });
 
@@ -156,9 +163,10 @@ test("OpenAPI declares the container keyring runtime-only invariant", () => {
     openApiDocument.paths["/containers/{containerId}/rekey"]?.post,
     openApiDocument.paths["/containers/{containerId}/revoke"]?.post,
   ]) {
-    expect(operation?.["x-tearleads-runtime-refinements"]).toEqual(
-      runtimeRefinements,
-    );
+    expect(operation?.["x-tearleads-runtime-refinements"]).toEqual([
+      ...runtimeRefinements,
+      ...transparencyProofOperationRefinements,
+    ]);
   }
   expect(
     openApiDocument.paths["/containers/{containerId}/share"]?.post?.[
@@ -167,13 +175,18 @@ test("OpenAPI declares the container keyring runtime-only invariant", () => {
   ).toEqual([
     ...runtimeRefinements,
     ...organizationReadModelResponseRuntimeRefinements,
+    ...transparencyProofOperationRefinements,
   ]);
   // The metadata seed adds its own rule.
   expect(
     openApiDocument.paths["/containers/with-metadata-document"]?.post?.[
       "x-tearleads-runtime-refinements"
     ],
-  ).toEqual([...runtimeRefinements, containerCreateMetadataSeedRefinement]);
+  ).toEqual([
+    ...runtimeRefinements,
+    containerCreateMetadataSeedRefinement,
+    ...transparencyProofOperationRefinements,
+  ]);
 
   const responseSchema =
     openApiDocument.paths["/containers/{containerId}/move"]?.post?.responses[

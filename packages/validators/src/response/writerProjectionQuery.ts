@@ -42,6 +42,7 @@ import {
   refineManifestBundleReferences,
 } from "./manifestBundleReferences";
 import { ProjectionPolicyEvidenceWireResponseSchema } from "./projectionPolicyEvidence";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 function listed(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
@@ -206,6 +207,7 @@ const QueryContainerWriterProjectionsWireResponseViewSchema = z.strictObject({
     ContainerWriterProjectionBatchResultWireSchema,
     MAX_WRITER_PROJECTION_BATCH_ITEMS,
   ),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 function inspectContainerBatchItem(
@@ -311,6 +313,7 @@ const QueryDocumentWriterProjectionsWireResponseViewSchema = z.strictObject({
     DocumentWriterProjectionBatchResultWireSchema,
     MAX_WRITER_PROJECTION_BATCH_ITEMS,
   ),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 function refineDocumentBatchResults(

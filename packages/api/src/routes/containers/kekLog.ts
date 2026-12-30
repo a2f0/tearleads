@@ -9,9 +9,14 @@ import type { SessionEnv } from "../../middleware/session";
 import { getContainerKekLog } from "../../services/containers/kekLog";
 import { ContainerWriterProjectionError } from "../../services/containers/writerProjection";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { headersValidator } from "../../validators/headers";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { respondToStatusError } from "../errorResponse";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 
 interface ContainerKekLogRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
@@ -28,6 +33,7 @@ export function createContainerKekLogRoute({
     getContainerKekLogOperation.method,
     operationRoutePath(getContainerKekLogOperation),
     requireAuth,
+    headersValidator(getContainerKekLogOperation.headers),
     pathParamsValidator(getContainerKekLogOperation.params),
     queryParamsValidator(getContainerKekLogOperation.query),
     async (c) => {
@@ -41,10 +47,15 @@ export function createContainerKekLogRoute({
             afterKeyEpoch: Number(afterKeyEpoch ?? 0),
             containerId,
             keyringForEpoch: Number(keyringForEpoch ?? 0),
+            knownCheckpoints: readKnownTransparencyCheckpoints(
+              c.req.valid("header"),
+            ),
             userId: session.userId,
           }),
         );
       } catch (error) {
+        const proofResponse = respondToTransparencyProofError(c, error);
+        if (proofResponse) return proofResponse;
         return respondToStatusError(c, error, ContainerWriterProjectionError);
       }
     },

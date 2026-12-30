@@ -79,6 +79,7 @@ export function isCommitOrganizationGroupPolicyResponse(
 export const ContainerShareResponseSchema = loosePlainObject({
   ...ContainerMutationResponseShape,
   readModel: committedReadModel,
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
 export type ContainerShareResponse = z.infer<

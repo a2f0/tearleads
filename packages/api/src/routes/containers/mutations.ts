@@ -11,13 +11,14 @@ import {
 import type {
   ContainerCreateWithMetadataDocumentRequest,
   ContainerRotationRequest,
+  KnownTransparencyCheckpoints,
 } from "@tearleads/validators/request";
 import type {
   ContainerCreateWithMetadataDocumentResponse,
   ContainerRotationResponse,
   ContainerShareResponse,
 } from "@tearleads/validators/response";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
@@ -29,10 +30,16 @@ import {
 import { publishAppliedContainerRekeyEvents } from "../../services/containers/rekeyEvents";
 import { listGroupMemberUserIds } from "../../services/principals/listGroupMemberUserIds";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { resolveContainerManifestTransparencyProof } from "../../services/transparency/objectProofAttachment";
+import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { publishDocumentUpdateCreatedEvent } from "../documents/mutationEvents";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 import {
   publishCarriedContainerRekeys,
   publishContainerMutationCreated,
@@ -57,20 +64,22 @@ interface AddContainerMutationRouteInput extends ContainerMutationsRouteDeps {
   readonly route: Hono<SessionEnv>;
 }
 
-function handleContainerMetadataCreateError(error: unknown) {
+function respondToContainerMutationError(
+  c: Context<SessionEnv>,
+  error: unknown,
+) {
+  const proofResponse = respondToTransparencyProofError(c, error);
+  if (proofResponse) return proofResponse;
   if (error instanceof ContainerMutationError) {
-    return {
-      body: error.body ?? { error: error.message },
-      status: error.status,
-    };
+    return c.json(error.body ?? { error: error.message }, error.status);
   }
-
-  return null;
+  throw error;
 }
 
 interface ContainerMutationRequestInput {
   readonly expectedContainerId: string | undefined;
   readonly expectedEventType: AccessEventType;
+  readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
   readonly readModelCursor?: string | undefined;
   readonly request: ContainerRotationRequest;
   readonly session: {
@@ -119,7 +128,21 @@ async function commitContainerMutation(
     origin: { sessionId: session.id, userId: session.userId },
     publish: deps.publish,
   });
-  return readModel ? { ...response, readModel } : response;
+  const transparencyProof = await resolveContainerManifestTransparencyProof(
+    deps.runtime,
+    {
+      manifestHashes: (response.containerRekeys ?? []).map(
+        (rekey) => rekey.manifestHead.manifestHash,
+      ),
+      priorityManifestHashes: [response.manifestHead.manifestHash],
+    },
+    { knownCheckpoints: input.knownCheckpoints, postCommit: true },
+  );
+  return {
+    ...response,
+    ...(readModel ? { readModel } : {}),
+    ...(transparencyProof === undefined ? {} : { transparencyProof }),
+  };
 }
 
 function addContainerMutationRoute({
@@ -134,6 +157,7 @@ function addContainerMutationRoute({
     operation.method,
     operationRoutePath(operation),
     requireAuth,
+    headersValidator(operation.headers),
     jsonRequestValidator(operation.body),
     pathParamsValidator<ContainerMutationRouteParams>(operation.params),
     async (c) => {
@@ -146,17 +170,16 @@ function addContainerMutationRoute({
               expectedContainerId:
                 "containerId" in params ? params.containerId : undefined,
               expectedEventType,
+              knownCheckpoints: readKnownTransparencyCheckpoints(
+                c.req.valid("header"),
+              ),
               request: c.req.valid("json"),
               session: c.get("session"),
             },
           ),
         );
       } catch (error) {
-        if (error instanceof ContainerMutationError) {
-          return c.json(error.body ?? { error: error.message }, error.status);
-        }
-
-        throw error;
+        return respondToContainerMutationError(c, error);
       }
     },
   );
@@ -173,6 +196,7 @@ function addShareContainerRoute({
     shareContainerOperation.method,
     operationRoutePath(shareContainerOperation),
     requireAuth,
+    headersValidator(shareContainerOperation.headers),
     jsonRequestValidator(shareContainerOperation.body),
     pathParamsValidator(shareContainerOperation.params),
     queryParamsValidator(shareContainerOperation.query),
@@ -184,6 +208,9 @@ function addShareContainerRoute({
             {
               expectedContainerId: c.req.valid("param").containerId,
               expectedEventType: "container.grant",
+              knownCheckpoints: readKnownTransparencyCheckpoints(
+                c.req.valid("header"),
+              ),
               readModelCursor: c.req.valid("query").readModelCursor,
               request: c.req.valid("json"),
               session: c.get("session"),
@@ -191,11 +218,7 @@ function addShareContainerRoute({
           ),
         );
       } catch (error) {
-        if (error instanceof ContainerMutationError) {
-          return c.json(error.body ?? { error: error.message }, error.status);
-        }
-
-        throw error;
+        return respondToContainerMutationError(c, error);
       }
     },
   );
@@ -203,6 +226,7 @@ function addShareContainerRoute({
 
 async function createContainerWithMetadataDocumentResponse(input: {
   readonly fingerprint: string;
+  readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
   readonly publish: ContainerMutationsRouteDeps["publish"];
   readonly request: ContainerCreateWithMetadataDocumentRequest;
   readonly runtime: ApiServiceRuntime;
@@ -249,7 +273,28 @@ async function createContainerWithMetadataDocumentResponse(input: {
     });
   }
 
-  return response;
+  const transparencyProof = await resolveContainerManifestTransparencyProof(
+    input.runtime,
+    {
+      dekRefs: [
+        {
+          contentKeyEpoch: response.metadataDocument.contentKeyEpoch,
+          documentId: response.metadataDocument.id,
+        },
+      ],
+      manifestHashes: metadataContainerRekeys.map(
+        (rekey) => rekey.response.manifestHead.manifestHash,
+      ),
+      priorityManifestHashes: [
+        response.container.manifestHead.manifestHash,
+        response.metadataDocument.manifestHash,
+      ],
+    },
+    { knownCheckpoints: input.knownCheckpoints, postCommit: true },
+  );
+  return transparencyProof === undefined
+    ? response
+    : { ...response, transparencyProof };
 }
 
 export function createContainerMutationsRoute({
@@ -264,6 +309,7 @@ export function createContainerMutationsRoute({
     createContainerWithMetadataDocumentOperation.method,
     operationRoutePath(createContainerWithMetadataDocumentOperation),
     requireAuth,
+    headersValidator(createContainerWithMetadataDocumentOperation.headers),
     jsonRequestValidator(createContainerWithMetadataDocumentOperation.body),
     async (c) => {
       const session = c.get("session");
@@ -273,6 +319,9 @@ export function createContainerMutationsRoute({
         return c.json<ContainerCreateWithMetadataDocumentResponse>(
           await createContainerWithMetadataDocumentResponse({
             fingerprint: session.fingerprint,
+            knownCheckpoints: readKnownTransparencyCheckpoints(
+              c.req.valid("header"),
+            ),
             publish,
             request,
             runtime,
@@ -281,12 +330,7 @@ export function createContainerMutationsRoute({
           }),
         );
       } catch (error) {
-        const mutationError = handleContainerMetadataCreateError(error);
-        if (mutationError) {
-          return c.json(mutationError.body, mutationError.status);
-        }
-
-        throw error;
+        return respondToContainerMutationError(c, error);
       }
     },
   );

@@ -12,8 +12,14 @@ import {
   reciteContainer,
 } from "../../services/containers/mutations";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { resolveContainerManifestTransparencyProof } from "../../services/transparency/objectProofAttachment";
+import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 import { publishContainerMutationCreated } from "./mutationEvents";
 
 export function createContainerReciteRoute(input: {
@@ -27,6 +33,7 @@ export function createContainerReciteRoute(input: {
     operation.method,
     operationRoutePath(operation),
     input.requireAuth,
+    headersValidator(operation.headers),
     jsonRequestValidator(operation.body),
     pathParamsValidator(operation.params),
     async (c) => {
@@ -47,8 +54,25 @@ export function createContainerReciteRoute(input: {
           request,
           response,
         });
-        return c.json<ContainerReciteResponse>(response);
+        const transparencyProof =
+          await resolveContainerManifestTransparencyProof(
+            input.runtime,
+            { priorityManifestHashes: [response.manifestHead.manifestHash] },
+            {
+              knownCheckpoints: readKnownTransparencyCheckpoints(
+                c.req.valid("header"),
+              ),
+              postCommit: true,
+            },
+          );
+        return c.json<ContainerReciteResponse>(
+          transparencyProof === undefined
+            ? response
+            : { ...response, transparencyProof },
+        );
       } catch (error) {
+        const proofResponse = respondToTransparencyProofError(c, error);
+        if (proofResponse) return proofResponse;
         if (error instanceof ContainerMutationError)
           return c.json(error.body ?? { error: error.message }, error.status);
         throw error;

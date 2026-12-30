@@ -414,10 +414,10 @@ export async function enqueueContainerDeletePurgeProofLeaves(
     readonly metadataDocumentId: string;
     readonly organizationId: string;
   },
-): Promise<void> {
+): Promise<readonly CanonicalTransparencyLeaf[]> {
   const logId = resolveActiveTransparencyLogId();
   if (logId === null) {
-    return;
+    return [];
   }
   const leaves: CanonicalTransparencyLeaf[] = [
     buildPurgeProofLeaf({
@@ -452,6 +452,7 @@ export async function enqueueContainerDeletePurgeProofLeaves(
     );
   }
   await enqueuePendingTransparencyLeaves(tx, { leaves, logId });
+  return leaves;
 }
 
 export async function enqueueDocumentPurgeProofLeaf(

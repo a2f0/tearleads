@@ -9,8 +9,13 @@ import {
   createOrganization,
   OrganizationProvisioningError,
 } from "../../services/organizations/createOrganization";
+import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { respondToStatusError } from "../errorResponse";
+import {
+  readKnownTransparencyCheckpoints,
+  respondToTransparencyProofError,
+} from "../transparency/checkpointHeader";
 import type { OrganizationsRouterDeps } from "./shared";
 
 export function createOrganizationCreateRoute({
@@ -23,6 +28,7 @@ export function createOrganizationCreateRoute({
     createOrganizationOperation.method,
     operationRoutePath(createOrganizationOperation),
     requireAuth,
+    headersValidator(createOrganizationOperation.headers),
     jsonRequestValidator(createOrganizationOperation.body),
     async (c) => {
       const session = c.get("session");
@@ -34,9 +40,12 @@ export function createOrganizationCreateRoute({
             session.id,
             c.req.valid("json"),
             c.req.url,
+            readKnownTransparencyCheckpoints(c.req.valid("header")),
           ),
         );
       } catch (error) {
+        const proofResponse = respondToTransparencyProofError(c, error);
+        if (proofResponse) return proofResponse;
         if (error instanceof OrganizationProvisioningError && error.code) {
           return c.json(
             { code: error.code, error: error.message },

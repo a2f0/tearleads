@@ -12,6 +12,7 @@ import { OrganizationReplacementAuthorizationSchema } from "../util/organization
 import { ContainerCreateWithMetadataDocumentResponseSchema } from "./containerMetadata";
 import { DocumentCreateResponseSchema } from "./documentMutation";
 import { OrganizationReadModelSnapshotSchema } from "./organizationReadModel";
+import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 /**
  * The bootstrapped state of a freshly provisioned organization: the ids and
@@ -48,6 +49,7 @@ export const organizationProvisioningResponseShape = {
   systemContainers: arraySchema(
     ContainerCreateWithMetadataDocumentResponseSchema,
   ),
+  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
   userId: z.string(),
 } satisfies z.ZodRawShape;
 

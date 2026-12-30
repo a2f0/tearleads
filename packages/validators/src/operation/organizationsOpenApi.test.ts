@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY } from "../request";
 import { ORGANIZATION_READ_MODEL_ERROR_CODES } from "../response";
 import {
   expectOpenApiOperationContract,
@@ -22,7 +23,13 @@ test("create organization OpenAPI documents its shared contract", () => {
   );
   expectOpenApiOperationContract(createOrganizationPost, {
     operationId: "organizations.create",
-    parameters: [],
+    parameterMatches: [
+      {
+        in: "header",
+        name: KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY,
+        required: false,
+      },
+    ],
     responses: ["200", "400", "401", "403", "404", "409", "410", "500", "503"],
     runtimeRefinements: createOrganizationOperation.runtimeRefinements,
     security: bearerSecurity,
