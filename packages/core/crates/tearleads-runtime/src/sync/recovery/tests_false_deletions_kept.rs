@@ -11,7 +11,7 @@ use tearleads_client::repos::org_ops::write_org_sync_pause_change;
 use tearleads_engine::sync::crypto_records::decrypt_document_loro_update;
 
 use super::*;
-use crate::test_host::FaultySqlHost;
+use crate::test_host::{FaultySqlHost, install_blob_key_proto, sync_on_ws_close_proto};
 
 impl Device {
     fn copy(&self) -> Option<DocumentRecord> {
@@ -58,9 +58,7 @@ fn a_start_looks_for_a_contradiction_with_one_query() {
             statements: RefCell::new(Vec::new()),
             locks_per_statement: Cell::new(false),
         };
-        let closed = json!({ "method": "syncOnWsClose", "params": { "code": 1006 } });
-        let request = serde_json::to_vec(&closed).unwrap();
-        let _ = crate::commands::dispatch_engine_command_with_state(&host, &mut state, &request);
+        let _ = sync_on_ws_close_proto(&host, &mut state, Some(1006));
         let statements = host.statements.borrow();
         let is_asked = |sql: &&String| sql.contains("document_purge_checkpoints");
         assert_eq!(
@@ -406,12 +404,11 @@ fn unsent_zero_update_edit_and_pending_attachment_sync_after_rescan() {
     )
     .unwrap();
     device.start();
-    let _ = device.call(
-        "installBlobKey",
-        &json!({
-            "blobKeyBase64": encode_canonical_base64(&[7_u8; 32]),
-            "blobNamespace": "ns-false-deletions",
-        }),
+    install_blob_key_proto(
+        &device.host,
+        &mut device.state,
+        &[7_u8; 32],
+        "ns-false-deletions",
     );
     device.serve();
     assert_eq!(device.deleted_in(), None, "{:?}", device.paths());

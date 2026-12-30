@@ -28,11 +28,13 @@ pub(crate) use crate::test_host_proto::{
     upsert_container_proto, upsert_container_req_proto, write_blob_proto,
 };
 pub(crate) use crate::test_host_sync::{
-    deliver_http_raw_proto, find_scheduled_timer_effect, open_identity_proto,
-    parse_workflow_data_json, remote_auth_proto, remote_org_proto, require_send_http_effect,
-    sync_init_origin_proto, sync_logout_proto, sync_on_timer_proto, sync_on_ws_close_proto,
-    sync_on_ws_frame_proto, sync_on_ws_open_proto, sync_request_crawl_proto,
-    sync_set_session_proto, sync_status_proto, take_remote_result_proto,
+    acknowledge_ws_proto, deliver_http_raw_proto, find_scheduled_timer_effect,
+    find_send_ws_text_effect, open_identity_proto, parse_workflow_data_json, remote_auth_proto,
+    remote_org_proto, require_send_http_effect, send_known_containers_ack_proto,
+    sync_deliver_http_error_proto, sync_init_origin_proto, sync_install_basic_author_proto,
+    sync_logout_proto, sync_on_timer_proto, sync_on_ws_close_proto, sync_on_ws_frame_proto,
+    sync_on_ws_open_proto, sync_request_crawl_proto, sync_set_online_proto, sync_set_session_proto,
+    sync_status_proto, take_remote_result_proto,
 };
 
 pub(crate) struct NativeCallbackHost {
@@ -169,7 +171,7 @@ pub(crate) fn call_state_raw<H: EngineHostCallbacks>(
     serde_json::from_slice(&resp_bytes).expect("engine response is JSON")
 }
 
-pub(crate) fn call_state_ok<H: EngineHostCallbacks>(
+pub(crate) fn call_state_ok_result<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     method: &str,
@@ -177,16 +179,7 @@ pub(crate) fn call_state_ok<H: EngineHostCallbacks>(
 ) -> Value {
     let val = call_state_raw(host, state, method, params);
     assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val
-}
-
-pub(crate) fn call_state_ok_result<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    call_state_ok(host, state, method, params)["result"].clone()
+    val["result"].clone()
 }
 
 pub(crate) fn setup_migrated_host() -> (NativeCallbackHost, WasmEngineState) {
@@ -232,16 +225,6 @@ pub(crate) fn setup_sync_host(
     (host, state)
 }
 
-pub(crate) fn json_http_response_params(request_id: u64, status: u16, body: &Value) -> Value {
-    let bytes = serde_json::to_vec(body).expect("serialize test HTTP JSON body");
-    json!({
-        "requestId": request_id,
-        "status": status,
-        "headers": [{ "name": "content-type", "value": "application/json" }],
-        "bodyBase64": encode_canonical_base64(&bytes),
-    })
-}
-
 pub(crate) fn deliver_json_result<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -249,11 +232,17 @@ pub(crate) fn deliver_json_result<H: EngineHostCallbacks>(
     status: u16,
     body: &Value,
 ) -> Value {
+    let bytes = serde_json::to_vec(body).expect("serialize test HTTP JSON body");
     call_state_ok_result(
         host,
         state,
         "syncDeliverHttpResponse",
-        &json_http_response_params(request_id, status, body),
+        &json!({
+            "requestId": request_id,
+            "status": status,
+            "headers": [{ "name": "content-type", "value": "application/json" }],
+            "bodyBase64": encode_canonical_base64(&bytes),
+        }),
     )
 }
 

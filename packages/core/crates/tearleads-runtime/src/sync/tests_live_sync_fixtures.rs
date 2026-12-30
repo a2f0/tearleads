@@ -464,3 +464,62 @@ pub(crate) fn install_credentials_with_foreign_signer(
     let _ = call_ok(host, state, "syncInstallCredentials", &creds);
     know_founder(host, ORG_ID, &foreign.author.signer_user_id);
 }
+
+pub(crate) fn send_known_containers_ack(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    send_text: &str,
+) -> Value {
+    let decl: Value = serde_json::from_str(send_text).unwrap();
+    let ack = json!({
+        "type": "known_containers_ack",
+        "declarationId": decl["declarationId"],
+        "containerIds": decl["containerIds"],
+    });
+    call_ok(
+        host,
+        state,
+        "syncOnWsFrame",
+        &json!({ "text": serde_json::to_string(&ack).unwrap() }),
+    )
+}
+
+pub(crate) fn acknowledge_ws(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
+    let find_ws = |v: &Value| {
+        v["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "sendWebSocket")
+            .and_then(|e| e["text"].as_str())
+            .map(str::to_owned)
+    };
+    let _ = call_ok(host, state, "syncRequestCrawl", &json!({}));
+    let mut step = call_ok(host, state, "syncStep", &json!({}));
+    if let Some((req_id, _, url, _)) = find_http_effect(&step)
+        && url.contains("/auth/ws-ticket")
+    {
+        step = deliver_http_json(host, state, req_id, 200, &json!({ "ticket": "ws-t1" }));
+    }
+    let open = call_ok(host, state, "syncOnWsOpen", &json!({}));
+    let send_text = if let Some(t) = find_ws(&open) {
+        t
+    } else {
+        let crawl_id = open["pendingHttpRequestId"]
+            .as_u64()
+            .or_else(|| step["pendingHttpRequestId"].as_u64())
+            .unwrap_or_else(|| panic!("no crawl http: open={open} step={step}"));
+        let done = deliver_http_json(
+            host,
+            state,
+            crawl_id,
+            200,
+            &json!({ "results": [{
+                "laneId": "root",
+                "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null },
+            }] }),
+        );
+        find_ws(&done).unwrap_or_else(|| panic!("no sendWebSocket: done={done} open={open}"))
+    };
+    send_known_containers_ack(host, state, &send_text)
+}
