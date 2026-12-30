@@ -15,14 +15,17 @@ use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 pub(crate) use crate::test_host_proto::{
-    SeedFolderNote, assert_proto_cmd_err_tag, assert_proto_err_tag, attachment_input_proto,
-    call_proto, call_proto_err, call_proto_raw, delete_document_proto, deliver_http_json_proto,
-    find_send_http_effect, get_blob_thumbnail_proto, get_container_proto, install_blob_key_proto,
-    last_remote_workflow_result, list_slice_revisions_proto, nullable_fields, read_blob_proto,
+    SeedFolderNote, apply_session_action_proto, apply_session_edit_proto, apply_session_edit_req,
+    assert_proto_cmd_err_tag, assert_proto_err_tag, attachment_input_proto, call_proto,
+    call_proto_err, call_proto_ok, call_proto_raw, close_session_proto, delete_document_proto,
+    deliver_http_json_proto, find_send_http_effect, get_blob_thumbnail_proto, get_container_proto,
+    install_blob_key_proto, last_remote_workflow_result, list_slice_revisions_proto,
+    nullable_fields, open_new_session_proto, open_session_proto, open_session_req,
+    purge_container_proto, queue_attachment_sync_proto, queue_doc_sync_proto, read_blob_proto,
     record_blob_thumbnail_proto, save_doc_proto_req, save_document_proto, save_note_proto,
     search_documents_proto, set_container_primary_doc_proto, set_org_sync_pause_proto,
-    sync_step_proto, upsert_and_save_note_proto, upsert_container_proto,
-    upsert_container_req_proto, write_blob_proto,
+    set_text_edit, sync_step_proto, upsert_and_save_note_proto, upsert_child_container_proto,
+    upsert_container_proto, upsert_container_req_proto, write_blob_proto,
 };
 
 pub(crate) struct NativeCallbackHost {
@@ -179,24 +182,6 @@ pub(crate) fn call_state_ok_result<H: EngineHostCallbacks>(
     call_state_ok(host, state, method, params)["result"].clone()
 }
 
-pub(crate) fn call_state_result<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Result<Value, String> {
-    let resp = call_state_raw(host, state, method, params);
-    if resp.get("ok").and_then(Value::as_bool) == Some(true) {
-        Ok(resp.get("result").cloned().unwrap_or(Value::Null))
-    } else {
-        Err(resp
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("command failed")
-            .to_owned())
-    }
-}
-
 pub(crate) fn setup_migrated_host() -> (NativeCallbackHost, WasmEngineState) {
     let host = NativeCallbackHost::open_memory().expect("open in-memory test host");
     let mut state = WasmEngineState::new();
@@ -318,15 +303,8 @@ pub(crate) fn slice_rev(
     state: &mut WasmEngineState,
     slice: &str,
 ) -> u64 {
-    let res: pb::ListSliceRevisionsResponse = call_proto(
-        host,
-        state,
-        "tearleads.engine.v1.EngineSliceService/ListSliceRevisions",
-        &pb::ListSliceRevisionsRequest {},
-    )
-    .expect("listSliceRevisions proto RPC");
-    res.revisions
-        .iter()
+    list_slice_revisions_proto(host, state)
+        .into_iter()
         .find(|entry| entry.slice == slice)
         .map(|entry| entry.revision)
         .expect("slice revision u64")

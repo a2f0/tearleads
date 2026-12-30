@@ -17,9 +17,9 @@ use crate::test_host::{
     NativeCallbackHost, assert_proto_cmd_err_tag, attachment_input_proto, call_proto,
     call_proto_err, delete_document_proto, deliver_http_json_proto,
     init_sync_session as init_sync_session_for, install_blob_key_proto,
-    last_remote_workflow_result, read_blob_proto, save_doc_proto_req, save_note_proto,
-    set_org_sync_pause_proto, setup_migrated_host, sync_step_proto, upsert_container_proto,
-    write_blob_proto,
+    last_remote_workflow_result, queue_doc_sync_proto, read_blob_proto, save_doc_proto_req,
+    save_note_proto, set_org_sync_pause_proto, setup_migrated_host, sync_step_proto,
+    upsert_container_proto, write_blob_proto,
 };
 
 fn exec_raw(
@@ -72,25 +72,6 @@ fn start_read_folder_access(
     )
     .unwrap();
     started.status.unwrap().pending_http_request_id.unwrap()
-}
-
-fn queue_doc_sync(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    local_id: &str,
-    document_id: &str,
-) {
-    let _: pb::SyncRequestDocumentSyncResponse = call_proto(
-        host,
-        state,
-        "tearleads.engine.v1.EngineSyncService/SyncRequestDocumentSync",
-        &pb::SyncRequestDocumentSyncRequest {
-            local_id: local_id.to_owned(),
-            document_id: document_id.to_owned(),
-            if_needed: false,
-        },
-    )
-    .unwrap();
 }
 
 fn pending_placement_intent(
@@ -260,7 +241,7 @@ fn delete_drops_parked_lanes_and_inflight_pause_blocks_projection_delivery() {
 
     // Park a document sync lane while org-p is paused, delete doc-p, then unpause org-p:
     // the deleted document must NOT reappear in pendingDocumentSyncs.
-    queue_doc_sync(&host, &mut state, "doc-p", "srv-p");
+    queue_doc_sync_proto(&host, &mut state, "doc-p", "srv-p");
     let _ = sync_step_proto(&host, &mut state);
     let _ = delete_document_proto(&host, &mut state, "doc-p", true, false);
     set_org_sync_pause_proto(&host, &mut state, "org-p", false);
@@ -295,7 +276,7 @@ fn request_then_delete_then_step_cancels_queued_lane_and_reclaims_pending_blob()
     init_sync_session(&host, &mut state);
 
     // Queue lane WITHOUT stepping, delete the document, then step -> lane must NOT be admitted.
-    queue_doc_sync(&host, &mut state, "doc-queued", "srv-queued");
+    queue_doc_sync_proto(&host, &mut state, "doc-queued", "srv-queued");
     let del = delete_document_proto(&host, &mut state, "doc-queued", true, true);
     assert_eq!(del.purged_blob_count, 1);
     assert_eq!(del.failed_blob_keys.len(), 0);

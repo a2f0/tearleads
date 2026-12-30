@@ -29,11 +29,9 @@ use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort};
 use crate::queries::tests_query_ops::exec_sql;
 use crate::session_state::{InstalledBlobEncryption, SyncHostDeps, WasmEngineState};
 use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, deliver_http_json, find_http_effect,
-};
+use crate::sync::tests_live_sync_fixtures::build_doc_projection_fixture;
 use crate::sync::tests_wave8b_runtime::{init_authed_sync, seed_doc_row};
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, deliver_http_json_proto, find_send_http_effect};
 
 const NOW: &str = "2026-12-20T00:00:00.000Z";
 const NOTE: &str = "note-1";
@@ -413,7 +411,7 @@ fn held_hint_only_repair_resumes_after_waiting_move_clears() {
         } else {
             panic!("unexpected HTTP during held repair pass: {url}");
         };
-        let step = deliver_http_json(&host, &mut state, rid, 200, body);
+        let step = deliver_http_json_proto(&host, &mut state, rid, 200, body);
         saw_rearmed_while_held |= waits
             && saw_held_listing
             && state
@@ -422,7 +420,7 @@ fn held_hint_only_repair_resumes_after_waiting_move_clears() {
                 .unwrap()
                 .engine
                 .has_attachment_repair_check(DOC_ID);
-        next_http = find_http_effect(&step).map(|(id, _, u, _)| (id, u));
+        next_http = find_send_http_effect(&step).map(|http| (http.request_id, http.url.clone()));
     }
     assert!(saw_held_listing && saw_rearmed_while_held && saw_stage_after_move);
 }

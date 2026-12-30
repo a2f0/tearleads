@@ -1,112 +1,122 @@
-use serde_json::{Value, json};
+use std::collections::HashMap;
+
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     TransparencyProofCoords, replace_document_verified_attribution,
 };
 use tearleads_engine::editing::DOCUMENTS_APP_KIND;
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
 use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::{
-    NativeCallbackHost, call_state_raw as call_cmd_raw_with_state,
-    call_state_result as call_cmd_with_state,
+    NativeCallbackHost, apply_session_action_proto, apply_session_edit_proto,
+    apply_session_edit_req, assert_proto_cmd_err_tag, call_proto, close_session_proto,
+    install_blob_key_proto, open_new_session_proto, open_session_proto, open_session_req,
+    save_doc_proto_req, search_documents_proto, set_text_edit, setup_migrated_host, slice_rev,
+    upsert_container_req_proto,
 };
+
+fn upsert_admin_container(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    id: &str,
+    display_name: &str,
+) {
+    upsert_container_req_proto(
+        host,
+        state,
+        &pb::UpsertContainerRequest {
+            id: id.to_owned(),
+            organization_id: "org-1".to_owned(),
+            display_name: Some(display_name.to_owned()),
+            effective_access_level: Some("admin".to_owned()),
+            ..Default::default()
+        },
+    );
+}
 
 #[test]
 fn wasm_session_lifecycle_edits_history_blame_and_eviction()
 -> Result<(), Box<dyn std::error::Error>> {
-    let host = NativeCallbackHost::open_memory()?;
-    let mut state = WasmEngineState::new();
-    let _ = call_cmd_with_state(&host, &mut state, "migrateSchema", &json!({}))?;
-    let _ = call_cmd_with_state(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({
-            "id": "c-main",
-            "organizationId": "org-1",
-            "displayName": "Main",
-            "effectiveAccessLevel": "admin",
-        }),
-    )?;
+    let (host, mut state) = setup_migrated_host();
+    install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "session-lifecycle");
+    upsert_admin_container(&host, &mut state, "c-main", "Main");
 
     // Create deferred session, apply pre-attach edit, then settle on attachment.
-    let opened = call_cmd_with_state(
-        &host,
-        &mut state,
-        "openDocumentSession",
-        &json!({
-            "localId": "doc-s1",
-            "runtimePeerSeed": "seed-device-1",
-            "userId": "user-alice",
-            "containerId": "c-main",
-            "organizationId": "org-1",
-            "documentKind": "todo_list",
-            "createIfMissing": true,
-            "deferInitialUpdate": true,
-            "initialText": "Launch checklist",
-            "initialSeedTag": "seed-1",
-        }),
-    )?;
-    assert_eq!(opened["documentKind"], "todo_list");
-    assert_eq!(opened["deferInitialUpdate"], true);
-    assert!(opened["queuedUpdateId"].is_null());
+    let mut open_req = open_session_req("doc-s1", "seed-device-1", Some("c-main"), true);
+    open_req.user_id = Some("user-alice".to_owned());
+    open_req.organization_id = Some("org-1".to_owned());
+    open_req.document_kind = Some("todo_list".to_owned());
+    open_req.defer_initial_update = true;
+    open_req.initial_text = Some("Launch checklist".to_owned());
+    open_req.initial_seed_tag = Some("seed-1".to_owned());
+    let opened = open_session_proto(&host, &mut state, &open_req);
+    assert_eq!(opened.document_kind, "todo_list");
+    assert!(opened.defer_initial_update);
+    assert!(opened.queued_update_id.is_none());
 
     // Stage two edits in memory without persisting.
-    let staged = call_cmd_with_state(
+    let row = |id: &str, title: &str| pb::DocumentSessionEdit {
+        edit: Some(pb::document_session_edit::Edit::UpsertRow(
+            pb::UpsertRowSessionEdit {
+                row_id: id.to_owned(),
+                fields: HashMap::from([("title".to_owned(), title.to_owned())]),
+                replace_all_fields: false,
+                user_id: None,
+                at: None,
+            },
+        )),
+    };
+    let batch = pb::document_session_edit::Edit::Batch(pb::BatchSessionEdit {
+        edits: vec![
+            pb::DocumentSessionEdit {
+                edit: Some(pb::document_session_edit::Edit::SpliceText(
+                    pb::SpliceTextSessionEdit {
+                        pos: 16,
+                        delete_len: 0,
+                        insert: " v2".to_owned(),
+                        encoding: pb::TextSpliceEncoding::Unspecified.into(),
+                    },
+                )),
+            },
+            row("r1", "Ship Wave 3"),
+            row("r2", "Verify WASM budget"),
+        ],
+    });
+    let staged = apply_session_edit_proto(
         &host,
         &mut state,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": "doc-s1",
-            "commitMode": "stageOnly",
-            "edit": {
-                "kind": "batch",
-                "edits": [
-                    { "kind": "spliceText", "pos": 16, "deleteLen": 0, "insert": " v2" },
-                    {
-                        "kind": "upsertRow",
-                        "rowId": "r1",
-                        "fields": { "title": "Ship Wave 3" }
-                    },
-                    {
-                        "kind": "upsertRow",
-                        "rowId": "r2",
-                        "fields": { "title": "Verify WASM budget" }
-                    }
-                ]
-            }
-        }),
-    )?;
-    assert_eq!(staged["text"], "Launch checklist v2");
-    assert_eq!(staged["unsavedLocalEdits"], true);
-    assert_eq!(staged["rows"][0]["id"], "r1");
-    assert_eq!(staged["rows"][1]["id"], "r2");
+        "doc-s1",
+        batch,
+        pb::DocumentSessionCommitMode::StageOnly,
+    );
+    assert_eq!(staged.text, "Launch checklist v2");
+    assert!(staged.unsaved_local_edits);
+    assert_eq!(staged.rows.first().map(|r| r.id.as_str()), Some("r1"));
+    assert_eq!(staged.rows.get(1).map(|r| r.id.as_str()), Some("r2"));
 
     // Settle deferred hold with attachment add.
-    let settled = call_cmd_with_state(
+    let settled = apply_session_edit_proto(
         &host,
         &mut state,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": "doc-s1",
-            "edit": {
-                "kind": "addAttachments",
-                "settleDeferredInitialUpdate": true,
-                "attachments": [{
-                    "slotId": "slot-1",
-                    "name": "plan.pdf",
-                    "mimeType": "application/pdf",
-                    "byteLength": 512,
-                    "contentSha256": "aa".repeat(32)
-                }]
-            }
+        "doc-s1",
+        pb::document_session_edit::Edit::AddAttachments(pb::AddAttachmentsSessionEdit {
+            settle_deferred_initial_update: true,
+            attachments: vec![pb::DocumentAttachmentEditInput {
+                slot_id: "slot-1".to_owned(),
+                name: "plan.pdf".to_owned(),
+                mime_type: Some("application/pdf".to_owned()),
+                data: vec![0xAA_u8; 512],
+            }],
         }),
-    )?;
-    assert_eq!(settled["deferInitialUpdate"], false);
-    assert_eq!(settled["unsavedLocalEdits"], false);
-    assert!(settled["queuedUpdateId"].is_string());
+        pb::DocumentSessionCommitMode::Immediate,
+    );
+    assert!(!settled.defer_initial_update);
+    assert!(!settled.unsaved_local_edits);
+    assert!(settled.queued_update_id.is_some());
     verify_history_blame_and_relink(&host, &mut state)
 }
 
@@ -140,297 +150,251 @@ fn verify_history_blame_and_relink(
     state: &mut WasmEngineState,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Inspect history timeline, view, diff, founding update, and blame!
-    let first_inspect = call_cmd_with_state(
-        host,
-        state,
-        "inspectDocumentHistory",
-        &json!({
-            "localId": "doc-s1",
-            "includeFoundingUpdate": true,
-        }),
-    )?;
-    let stop_count = first_inspect["stopCount"].as_u64().unwrap_or(0);
-    assert!(stop_count >= 1);
-    assert_eq!(first_inspect["foundingUpdate"]["seedTag"], "seed-1");
-    let peer_id = first_inspect["stops"][0]["peerId"]
-        .as_str()
-        .ok_or("missing peerId")?
-        .to_owned();
-    let last_stop_idx = i64::try_from(stop_count.saturating_sub(1)).unwrap_or(0);
+    let inspect_method = "tearleads.engine.v1.EngineDocumentSessionService/InspectDocumentHistory";
+    let mut first_req = pb::InspectDocumentHistoryRequest::default();
+    first_req.local_id = "doc-s1".to_owned();
+    first_req.include_founding_update = true;
+    let first_inspect: pb::InspectDocumentHistoryResponse =
+        call_proto(host, state, inspect_method, &first_req)?;
+    assert!(first_inspect.stop_count >= 1);
+    assert_eq!(
+        first_inspect
+            .founding_update
+            .as_ref()
+            .and_then(|f| f.seed_tag.as_deref()),
+        Some("seed-1")
+    );
+    let peer_id = first_inspect
+        .stops
+        .first()
+        .ok_or("missing first stop")?
+        .peer_id
+        .clone();
+    let last_stop_idx = i64::try_from(first_inspect.stop_count.saturating_sub(1)).unwrap_or(0);
 
     seed_session_alice_attribution(host, "doc-s1", peer_id)?;
 
-    let full_inspect = call_cmd_with_state(
-        host,
-        state,
-        "inspectDocumentHistory",
-        &json!({
-            "localId": "doc-s1",
-            "stopIndex": last_stop_idx,
-            "includeDiff": true,
-            "includeBlame": true,
-        }),
-    )?;
-    assert_eq!(full_inspect["view"]["text"], "Launch checklist v2");
+    let mut full_req = pb::InspectDocumentHistoryRequest::default();
+    full_req.local_id = "doc-s1".to_owned();
+    full_req.stop_index = Some(last_stop_idx);
+    full_req.include_diff = true;
+    full_req.include_blame = Some(true);
+    let full_inspect: pb::InspectDocumentHistoryResponse =
+        call_proto(host, state, inspect_method, &full_req)?;
     assert_eq!(
-        full_inspect["blame"]["textBlame"]["writers"][0]["writerUserId"],
-        "user-alice"
+        full_inspect.view.as_ref().map(|v| v.text.as_str()),
+        Some("Launch checklist v2")
     );
     assert_eq!(
-        full_inspect["headVersion"].as_array().map(Vec::len),
-        Some(1)
+        full_inspect
+            .blame
+            .as_ref()
+            .and_then(|b| b.text_blame.as_ref())
+            .and_then(|tb| tb.writers.first())
+            .map(|w| w.writer_user_id.as_str()),
+        Some("user-alice")
     );
+    assert_eq!(full_inspect.head_version.len(), 1);
 
     // Inspect an empty detached snapshot without touching storage.
-    let detached_empty = call_cmd_with_state(
-        host,
-        state,
-        "inspectDocumentHistory",
-        &json!({
-            "localId": "detached-doc",
-            "snapshotBase64": "",
-        }),
-    )?;
-    assert_eq!(detached_empty["stopCount"], 0);
-    assert_eq!(
-        detached_empty["headVersion"].as_array().map(Vec::len),
-        Some(0)
-    );
+    let mut detached_req = pb::InspectDocumentHistoryRequest::default();
+    detached_req.local_id = "detached-doc".to_owned();
+    detached_req.snapshot_bytes = Some(Vec::new());
+    let detached_empty: pb::InspectDocumentHistoryResponse =
+        call_proto(host, state, inspect_method, &detached_req)?;
+    assert_eq!(detached_empty.stop_count, 0);
+    assert_eq!(detached_empty.head_version.len(), 0);
 
     // Mark relinked elsewhere -> subsequent edits rejected with relinked_elsewhere.
-    let relinked = call_cmd_with_state(
+    let relinked = apply_session_action_proto(
         host,
         state,
-        "applyDocumentSessionEdit",
-        &json!({ "localId": "doc-s1", "action": "markRelinkedElsewhere" }),
-    )?;
-    assert_eq!(relinked["writeAccess"], "relinked_elsewhere");
-    assert_eq!(relinked["canWrite"], false);
-    let blocked = call_cmd_raw_with_state(
-        host,
-        state,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": "doc-s1",
-            "edit": { "kind": "setText", "text": "denied" }
-        }),
+        "doc-s1",
+        pb::DocumentSessionAction::MarkRelinkedElsewhere,
     );
-    assert_eq!(blocked["ok"], false);
-    assert_eq!(blocked["code"], "relinked_elsewhere");
+    assert_eq!(
+        relinked.write_access,
+        i32::from(pb::DocumentSessionWriteAccess::RelinkedElsewhere)
+    );
+    assert!(!relinked.can_write);
+    assert_proto_cmd_err_tag(
+        host,
+        state,
+        "tearleads.engine.v1.EngineDocumentSessionService/ApplyDocumentSessionEdit",
+        &apply_session_edit_req(
+            "doc-s1",
+            set_text_edit("denied"),
+            pb::DocumentSessionCommitMode::Immediate,
+        ),
+        ErrorCode::InvalidArgument,
+        "relinked_elsewhere",
+    );
 
     // Closing session returns closed: true, then false on repeat.
-    let c1 = call_cmd_with_state(
-        host,
-        state,
-        "closeDocumentSession",
-        &json!({ "localId": "doc-s1" }),
-    )?;
-    assert_eq!(c1["closed"], true);
-    let c2 = call_cmd_with_state(
-        host,
-        state,
-        "closeDocumentSession",
-        &json!({ "localId": "doc-s1" }),
-    )?;
-    assert_eq!(c2["closed"], false);
+    assert!(close_session_proto(host, state, "doc-s1", false).closed);
+    assert!(!close_session_proto(host, state, "doc-s1", false).closed);
     Ok(())
 }
 
 #[test]
 fn wasm_backfill_batch_and_clear_session_eviction() -> Result<(), Box<dyn std::error::Error>> {
-    let host = NativeCallbackHost::open_memory()?;
-    let mut state = WasmEngineState::new();
-    let _ = call_cmd_with_state(&host, &mut state, "migrateSchema", &json!({}))?;
-    let _ = call_cmd_with_state(
+    let (host, mut state) = setup_migrated_host();
+    upsert_admin_container(&host, &mut state, "c-bf", "Backfill Folder");
+    let _ = open_new_session_proto(
         &host,
         &mut state,
-        "upsertContainer",
-        &json!({
-            "id": "c-bf",
-            "organizationId": "org-1",
-            "displayName": "Backfill Folder",
-            "effectiveAccessLevel": "admin",
-        }),
-    )?;
-    let _ = call_cmd_with_state(
-        &host,
-        &mut state,
-        "openDocumentSession",
-        &json!({
-            "localId": "doc-bf",
-            "runtimePeerSeed": "seed-bf",
-            "containerId": "c-bf",
-            "documentKind": "note",
-            "createIfMissing": true,
-            "initialText": "SearchableBackfillPhrase",
-        }),
-    )?;
+        "doc-bf",
+        "seed-bf",
+        Some("c-bf"),
+        Some("SearchableBackfillPhrase"),
+    );
 
     // Drop search rows directly to simulate stale/missing index state.
     {
         let mut storage = HostStoragePort::new(&host);
-        let _ = storage.exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_search_content""#.to_owned(),
-            bindings: Vec::new(),
-        })?;
-        let _ = storage.exec(&SqlQuery {
-            sql: r#"DELETE FROM "container_search_content""#.to_owned(),
-            bindings: Vec::new(),
-        })?;
+        for sql in [
+            r#"DELETE FROM "document_search_content""#,
+            r#"DELETE FROM "container_search_content""#,
+        ] {
+            let _ = storage.exec(&SqlQuery {
+                sql: sql.to_owned(),
+                bindings: Vec::new(),
+            })?;
+        }
     }
 
+    let backfill_method = "tearleads.engine.v1.EngineDocumentService/RunIndexBackfillBatch";
     // Read-only probe reports remaining work without mutating.
-    let probe = call_cmd_with_state(
+    let probe: pb::RunIndexBackfillBatchResponse = call_proto(
         &host,
         &mut state,
-        "runIndexBackfillBatch",
-        &json!({ "readOnly": true }),
+        backfill_method,
+        &pb::RunIndexBackfillBatchRequest {
+            read_only: true,
+            ..Default::default()
+        },
     )?;
-    assert_eq!(probe["processedDocuments"], 0);
-    assert_eq!(probe["remainingDocuments"], 1);
-    assert_eq!(probe["remainingContainers"], 1);
-    assert_eq!(probe["done"], false);
+    assert_eq!(probe.processed_documents, 0);
+    assert_eq!(probe.remaining_documents, 1);
+    assert_eq!(probe.remaining_containers, 1);
+    assert!(!probe.done);
 
-    // Execute bounded batch and confirm slices bumped + search works.
-    let batch = call_cmd_with_state(
+    // Execute bounded batch and confirm search works.
+    let batch: pb::RunIndexBackfillBatchResponse = call_proto(
         &host,
         &mut state,
-        "runIndexBackfillBatch",
-        &json!({ "batchLimit": 10 }),
+        backfill_method,
+        &pb::RunIndexBackfillBatchRequest {
+            batch_limit: Some(10),
+            ..Default::default()
+        },
     )?;
-    assert_eq!(batch["processedDocuments"], 1);
-    assert_eq!(batch["processedContainers"], 1);
-    assert_eq!(batch["done"], true);
+    assert_eq!(batch.processed_documents, 1);
+    assert_eq!(batch.processed_containers, 1);
+    assert!(batch.done);
 
-    let hits = call_cmd_with_state(
-        &host,
-        &mut state,
-        "searchDocuments",
-        &json!({ "query": "SearchableBackfillPhrase" }),
-    )?;
-    assert_eq!(hits["localIds"], json!(["doc-bf"]));
+    let mut search_req = pb::SearchDocumentsRequest::default();
+    search_req.query = "SearchableBackfillPhrase".to_owned();
+    let hits = search_documents_proto(&host, &mut state, &search_req);
+    assert_eq!(hits.local_ids, vec!["doc-bf"]);
 
     // clearSession drops all open in-memory editing sessions.
-    let _ = call_cmd_with_state(&host, &mut state, "clearSession", &json!({}))?;
-    let closed_after_clear = call_cmd_with_state(
+    let _: pb::ClearSessionResponse = call_proto(
         &host,
         &mut state,
-        "closeDocumentSession",
-        &json!({ "localId": "doc-bf" }),
+        "tearleads.engine.v1.EngineSystemService/ClearSession",
+        &pb::ClearSessionRequest {},
     )?;
-    assert_eq!(closed_after_clear["closed"], false);
+    assert!(!close_session_proto(&host, &mut state, "doc-bf", false).closed);
     Ok(())
-}
-
-fn rev_for(revs: &Value, slice: &str) -> u64 {
-    revs["revisions"]
-        .as_array()
-        .and_then(|arr| {
-            arr.iter()
-                .find(|entry| entry["slice"].as_str() == Some(slice))
-        })
-        .and_then(|entry| entry["revision"].as_u64())
-        .unwrap_or(0)
 }
 
 #[test]
 fn wasm_session_dirty_slices_app_kind_guard_and_unsaved_save_refusal()
 -> Result<(), Box<dyn std::error::Error>> {
-    let host = NativeCallbackHost::open_memory()?;
-    let mut state = WasmEngineState::new();
-    let _ = call_cmd_with_state(&host, &mut state, "migrateSchema", &json!({}))?;
+    let (host, mut state) = setup_migrated_host();
 
     // Non-'documents' appKind is rejected on openDocumentSession.
-    let bad_kind = call_cmd_raw_with_state(
+    let mut bad_req = open_session_req("c-meta", "seed-s", None, true);
+    bad_req.app_kind = Some("container-metadata".to_owned());
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
-        "openDocumentSession",
-        &json!({
-            "localId": "c-meta",
-            "appKind": "container-metadata",
-            "runtimePeerSeed": "seed-s",
-            "createIfMissing": true,
-        }),
+        "tearleads.engine.v1.EngineDocumentSessionService/OpenDocumentSession",
+        &bad_req,
+        ErrorCode::InvalidArgument,
+        "invalid_params",
     );
-    assert_eq!(bad_kind["ok"], false);
-    assert_eq!(bad_kind["code"], "invalid_params");
 
     // Creating a deferred session DOES dirty Explorer and DocumentSession.
-    let r0 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
-    let _ = call_cmd_with_state(
-        &host,
-        &mut state,
-        "openDocumentSession",
-        &json!({
-            "localId": "doc-sl",
-            "runtimePeerSeed": "seed-s",
-            "createIfMissing": true,
-            "deferInitialUpdate": true,
-            "initialText": "Slice check",
-        }),
-    )?;
-    let r1 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
-    assert!(rev_for(&r1, "explorer") > rev_for(&r0, "explorer"));
-    assert!(rev_for(&r1, "document-session") > rev_for(&r0, "document-session"));
+    let exp0 = slice_rev(&host, &mut state, "explorer");
+    let sess0 = slice_rev(&host, &mut state, "document-session");
+    let mut open_req = open_session_req("doc-sl", "seed-s", None, true);
+    open_req.defer_initial_update = true;
+    open_req.initial_text = Some("Slice check".to_owned());
+    let _ = open_session_proto(&host, &mut state, &open_req);
+    let exp1 = slice_rev(&host, &mut state, "explorer");
+    let sess1 = slice_rev(&host, &mut state, "document-session");
+    assert!(exp1 > exp0 && sess1 > sess0);
 
     // Re-opening an already-existing session dirties NO slices.
-    let _ = call_cmd_with_state(
+    let _ = open_session_proto(
         &host,
         &mut state,
-        "openDocumentSession",
-        &json!({ "localId": "doc-sl", "runtimePeerSeed": "seed-s" }),
-    )?;
-    let r2 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
-    assert_eq!(rev_for(&r2, "explorer"), rev_for(&r1, "explorer"));
+        &open_session_req("doc-sl", "seed-s", None, false),
+    );
+    assert_eq!(slice_rev(&host, &mut state, "explorer"), exp1);
 
     // stageOnly dirties ONLY document-session, and blocks saveDocument until flushed.
-    let _ = call_cmd_with_state(
+    let _ = apply_session_edit_proto(
         &host,
         &mut state,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": "doc-sl",
-            "commitMode": "stageOnly",
-            "edit": { "kind": "setText", "text": "Staged text" }
-        }),
-    )?;
-    let r3 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
-    assert!(rev_for(&r3, "document-session") > rev_for(&r2, "document-session"));
-    assert_eq!(rev_for(&r3, "explorer"), rev_for(&r2, "explorer"));
-
-    let refused_save = call_cmd_raw_with_state(
-        &host,
-        &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-sl",
-            "runtimePeerSeed": "seed-s",
-            "text": "Clobber attempt",
-        }),
+        "doc-sl",
+        set_text_edit("Staged text"),
+        pb::DocumentSessionCommitMode::StageOnly,
     );
-    assert_eq!(refused_save["ok"], false);
-    assert_eq!(refused_save["code"], "unsaved_session_edits");
+    let sess3 = slice_rev(&host, &mut state, "document-session");
+    assert!(sess3 > sess1);
+    assert_eq!(slice_rev(&host, &mut state, "explorer"), exp1);
+
+    assert_proto_cmd_err_tag(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
+        &save_doc_proto_req(
+            "doc-sl",
+            "seed-s",
+            None,
+            None,
+            None,
+            Some("Clobber attempt"),
+        ),
+        ErrorCode::InvalidArgument,
+        "unsaved_session_edits",
+    );
 
     // markRelinkedElsewhere dirties ONLY document-session (never explorer/sync-queues).
-    let _ = call_cmd_with_state(
+    let sq3 = slice_rev(&host, &mut state, "sync-queues");
+    let _ = apply_session_action_proto(
         &host,
         &mut state,
-        "applyDocumentSessionEdit",
-        &json!({ "localId": "doc-sl", "action": "markRelinkedElsewhere" }),
-    )?;
-    let r4 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
-    assert!(rev_for(&r4, "document-session") > rev_for(&r3, "document-session"));
-    assert_eq!(rev_for(&r4, "explorer"), rev_for(&r3, "explorer"));
-    assert_eq!(rev_for(&r4, "sync-queues"), rev_for(&r3, "sync-queues"));
+        "doc-sl",
+        pb::DocumentSessionAction::MarkRelinkedElsewhere,
+    );
+    assert!(slice_rev(&host, &mut state, "document-session") > sess3);
+    assert_eq!(slice_rev(&host, &mut state, "explorer"), exp1);
+    assert_eq!(slice_rev(&host, &mut state, "sync-queues"), sq3);
 
     // readOnly backfill probe dirties NO slices.
-    let _ = call_cmd_with_state(
+    let _: pb::RunIndexBackfillBatchResponse = call_proto(
         &host,
         &mut state,
-        "runIndexBackfillBatch",
-        &json!({ "readOnly": true }),
+        "tearleads.engine.v1.EngineDocumentService/RunIndexBackfillBatch",
+        &pb::RunIndexBackfillBatchRequest {
+            read_only: true,
+            ..Default::default()
+        },
     )?;
-    let r5 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
-    assert_eq!(rev_for(&r5, "explorer"), rev_for(&r4, "explorer"));
+    assert_eq!(slice_rev(&host, &mut state, "explorer"), exp1);
     Ok(())
 }
