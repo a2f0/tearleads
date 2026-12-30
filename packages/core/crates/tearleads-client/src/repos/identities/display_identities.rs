@@ -7,6 +7,7 @@
 //! web, desktop, mobile, and CLI share one deterministic identity formatter.
 
 use tearleads_core::canonical::{ArtifactSigner, StringMap, StringSet, parse_artifact_signer};
+use tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot;
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -30,6 +31,13 @@ LEFT JOIN "document_projection" dp
   ON u.profile_document_id IS NOT NULL
   AND dp.document_id = u.profile_document_id
   AND dp.document_kind = 'contact'
+  AND EXISTS (
+    SELECT 1 FROM "containers" c
+    WHERE c.id = dp.container_id
+      AND c.organization_id = ?1
+      AND c.parent_id IS NULL
+      AND c.system_slot = ?3
+  )
 LEFT JOIN "contact_projection" cp
   ON cp.local_id = dp.local_id
 WHERE u.organization_id = ?1
@@ -126,10 +134,17 @@ fn query_org_directory_display_entries<S: StoragePort + ?Sized>(
     filter_user_ids_json: Option<&str>,
 ) -> Result<Vec<DirDisplayEntry>, RepoError> {
     let filter_bind = filter_user_ids_json.map_or(SqlValue::Null, |s| SqlValue::Text(s.to_owned()));
+    let roster_slot_bind = derive_organization_roster_profile_container_system_slot(organization_id)
+        .ok()
+        .map_or(SqlValue::Null, SqlValue::Text);
     let res = exec_sql(
         storage,
         ORG_DIR_DISPLAY_SQL,
-        vec![SqlValue::Text(organization_id.to_owned()), filter_bind],
+        vec![
+            SqlValue::Text(organization_id.to_owned()),
+            filter_bind,
+            roster_slot_bind,
+        ],
     )?;
     // Rows arrive sorted by `(user_id ASC, is_canonical DESC, updated_at DESC, local_id DESC)`,
     // so the first usable display_name per `user_id` is the winner.

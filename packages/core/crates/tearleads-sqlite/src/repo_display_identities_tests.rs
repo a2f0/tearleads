@@ -99,6 +99,23 @@ fn insert_contact_projection(conn: &mut NativeSqliteConnection, seed: &ContactPr
 }
 
 fn seed_org_directory(conn: &mut NativeSqliteConnection) {
+    let roster_slot =
+        tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot(
+            ORG,
+        )
+        .unwrap();
+    conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "containers" (
+             id, organization_id, parent_id, system_slot, effective_access_level,
+             root_lane_member, local_created_at, local_updated_at
+           ) VALUES ('ctr-roster', ?1, NULL, ?2, 'read', 1, '2026-04-01T00:00:00Z', '2026-04-01T00:00:00Z')"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text(ORG.to_owned()),
+            SqlValue::Text(roster_slot),
+        ],
+    })
+    .unwrap();
     let _ = apply_org_read_model_response(
         conn,
         &ApplyOrgReadModelInput {
@@ -312,25 +329,82 @@ fn resolve_display_identities_treats_you_placeholder_as_unnamed_for_peers() {
     assert_eq!(self_view.users[0].fallback_label, "You");
 }
 
-#[test]
-fn resolve_display_identities_ignores_non_contact_profile_documents() {
-    let mut conn = open_db();
-    seed_org_directory(&mut conn);
+fn seed_doc_projection(
+    conn: &mut NativeSqliteConnection,
+    local_id: &str,
+    document_id: &str,
+    container_id: &str,
+    kind: &str,
+    title: &str,
+) {
     conn.exec(&SqlQuery {
         sql: r#"INSERT INTO "document_projection" (
              local_id, document_id, container_id, organization_id, document_kind,
              title, updated_at
-           ) VALUES ('loc-secret-note', 'doc-ada', 'ctr-private', ?1, 'note', 'Secret Note Title', '2026-04-02T00:00:00Z')"#
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '2026-04-02T00:00:00Z')"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(document_id.to_owned()),
+            SqlValue::Text(container_id.to_owned()),
+            SqlValue::Text(ORG.to_owned()),
+            SqlValue::Text(kind.to_owned()),
+            SqlValue::Text(title.to_owned()),
+        ],
+    })
+    .unwrap();
+}
+
+#[test]
+fn resolve_display_identities_ignores_non_contact_profile_documents() {
+    let mut conn = open_db();
+    seed_org_directory(&mut conn);
+    seed_doc_projection(
+        &mut conn,
+        "loc-secret-note",
+        "doc-ada",
+        "ctr-roster",
+        "note",
+        "Secret Note Title",
+    );
+    assert!(
+        !load_org_directory_display_names(&mut conn, ORG)
+            .unwrap()
+            .contains_key(ADA_UID)
+    );
+    let resolved = resolve_users(&mut conn, SELF_UID, &[ADA_UID.to_owned()]);
+    assert_eq!(resolved.users[0].display_name, None);
+    assert_eq!(resolved.users[0].fallback_label, short_display_id(ADA_UID));
+}
+
+#[test]
+fn resolve_display_identities_ignores_contact_outside_roster_profiles_root() {
+    let mut conn = open_db();
+    seed_org_directory(&mut conn);
+    conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "containers" (
+             id, organization_id, parent_id, system_slot, effective_access_level,
+             root_lane_member, local_created_at, local_updated_at
+           ) VALUES ('ctr-personal-contacts', ?1, 'ctr-root', NULL, 'admin', 0, '2026-04-01T00:00:00Z', '2026-04-01T00:00:00Z')"#
             .to_owned(),
         bindings: vec![SqlValue::Text(ORG.to_owned())],
     })
     .unwrap();
-
-    let dir_names = load_org_directory_display_names(&mut conn, ORG).unwrap();
-    assert!(!dir_names.contains_key(ADA_UID));
-
-    let ids = vec![ADA_UID.to_owned()];
-    let resolved = resolve_users(&mut conn, SELF_UID, &ids);
+    // Dishonest server points `doc-ada` at a personal contact outside Roster Profiles.
+    seed_doc_projection(
+        &mut conn,
+        "loc-personal-contact",
+        "doc-ada",
+        "ctr-personal-contacts",
+        "contact",
+        "Personal Contact Spoof",
+    );
+    assert!(
+        !load_org_directory_display_names(&mut conn, ORG)
+            .unwrap()
+            .contains_key(ADA_UID)
+    );
+    let resolved = resolve_users(&mut conn, SELF_UID, &[ADA_UID.to_owned()]);
     assert_eq!(resolved.users[0].display_name, None);
     assert_eq!(resolved.users[0].fallback_label, short_display_id(ADA_UID));
 }

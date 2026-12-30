@@ -67,7 +67,6 @@ fn reconcile(
     db: &mut NativeSqliteConnection,
     entries: &[(&str, &str)],
     paused: &StringSet,
-    _rev: &str,
     ts: &str,
 ) -> RootAccessReconcileOutcome {
     let obs: tearleads_client::ports::StringMap<String> = entries
@@ -133,7 +132,7 @@ fn root_reconcile_propagates_upgrades_and_skips_quiet_noop() {
         ("sub-direct", "write"),
         ("orphan-shared", "admin"),
     ];
-    let out = reconcile(&mut db, obs, &none, "rev-1", T1);
+    let out = reconcile(&mut db, obs, &none, T1);
     assert!(out.any_changed());
     for (id, exp) in [
         ("root-f", "write"),
@@ -154,7 +153,7 @@ fn root_reconcile_propagates_upgrades_and_skips_quiet_noop() {
     );
 
     // Quiet repeat performs zero writes (local_updated_at untouched).
-    assert!(!reconcile(&mut db, obs, &none, "rev-2", T2).any_changed());
+    assert!(!reconcile(&mut db, obs, &none, T2).any_changed());
     assert_eq!(
         get_container(&mut db, "root-f")
             .unwrap()
@@ -177,7 +176,6 @@ fn root_reconcile_propagates_downgrades_and_direct_grant_removal() {
             ("orphan-shared", "admin"),
         ],
         &none,
-        "rev-1",
         T1,
     );
 
@@ -190,7 +188,6 @@ fn root_reconcile_propagates_downgrades_and_direct_grant_removal() {
             ("orphan-shared", "admin"),
         ],
         &none,
-        "rev-2",
         T2,
     );
     assert_eq!(ctr_lvl(&mut db, "root-f"), "read");
@@ -210,7 +207,6 @@ fn root_reconcile_propagates_downgrades_and_direct_grant_removal() {
         &mut db,
         &[("root-f", "read"), ("orphan-shared", "admin")],
         &none,
-        "rev-3",
         T2,
     );
     assert!(
@@ -270,7 +266,7 @@ fn skips_paused_orgs_local_only_rows_and_handles_cycles() {
     seed_synced(&mut db, "cyc-b", Some("cyc-a"), "read", false);
 
     let paused = StringSet::from(["org-paused".to_owned()]);
-    assert!(!reconcile(&mut db, &[("paused-root", "admin")], &paused, "rev-1", T1).any_changed());
+    assert!(!reconcile(&mut db, &[("paused-root", "admin")], &paused, T1).any_changed());
     assert_eq!(ctr_lvl(&mut db, "paused-root"), "read");
     assert_eq!(ctr_lvl(&mut db, "local-only-ctr"), "admin");
     assert_eq!(doc_lvl(&mut db, "documents", "loc-unsynced"), "admin");

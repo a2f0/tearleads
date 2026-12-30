@@ -301,6 +301,17 @@ fn org_service_resolves_display_identities_and_read_model_display_names() -> Tes
 
     {
         let mut storage = HostStoragePort::new(&h.host);
+        let roster_slot = tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot(
+            "org-stored",
+        )?;
+        storage.exec(&SqlQuery {
+            sql: r#"INSERT INTO "containers" (
+                 id, organization_id, parent_id, system_slot, effective_access_level,
+                 root_lane_member, local_created_at, local_updated_at
+               ) VALUES ('ctr-roster', 'org-stored', NULL, ?1, 'read', 1, '2026-04-01T00:00:00Z', '2026-04-01T00:00:00Z')"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(roster_slot)],
+        })?;
         storage.exec(&SqlQuery {
             sql: r#"INSERT INTO "document_projection" (
                  local_id, document_id, container_id, organization_id, document_kind,

@@ -12,7 +12,7 @@ use tearleads_engine::sync::session_root::{
 };
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::sync::intents::sync_intent_reconcile::listed_group_names_roots;
+use crate::sync::intents::sync_intent_reconcile::listed_reserved_org_roots;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 
 #[path = "sync_root_proof_backfill.rs"]
@@ -104,7 +104,7 @@ pub(crate) fn select_root_work<S: StoragePort + ?Sized>(
         return Ok(None);
     }
     let all = list_all_containers(storage)?;
-    let names_roots = listed_group_names_roots(storage)?;
+    let names_roots = listed_reserved_org_roots(storage)?;
     if let Some(fold) = select_fold(
         runtime,
         &all,
@@ -153,7 +153,7 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
         .bound_root(user_id)
         .map(|(organization_id, _)| organization_id);
     let all = list_all_containers(storage)?;
-    let names_roots = listed_group_names_roots(storage)?;
+    let names_roots = listed_reserved_org_roots(storage)?;
     let mut organizations = tearleads_core::canonical::StringSet::new();
     for c in &all {
         if is_remote_root(c)

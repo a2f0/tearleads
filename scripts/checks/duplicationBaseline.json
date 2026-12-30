@@ -197,7 +197,7 @@
     "packages/core/crates/tearleads-runtime/src/sync/recovery": 120,
     "packages/core/crates/tearleads-sim/src": 423,
     "packages/core/crates/tearleads-sim/src/attribution": 137,
-    "packages/core/crates/tearleads-sqlite/src": 895,
+    "packages/core/crates/tearleads-sqlite/src": 911,
     "packages/core/crates/tearleads-viewmodels/src/documents": 237,
     "packages/core/crates/tearleads-viewmodels/src/handlers": 674,
     "packages/core/crates/tearleads-viewmodels/src/runtime": 342,

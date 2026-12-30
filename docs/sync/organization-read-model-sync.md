@@ -338,7 +338,7 @@ independent organization root (`parentId = null`) with built-in grants
 `Admins: admin` and `Members: read` (mirroring `Organization Metadata`). Every
 organization member can therefore discover and pull roster profile documents in
 the background through normal container-document sync, while only `Admins` can
-mutate `Roster Profiles` container grants or edit other members' profiles. When
+mutate `Roster Profiles` container grants or edit any roster profile. When
 Org Manager mounts for any organization member before background sync has
 persisted every profile, it falls back to pulling missing rows (one at a time,
 at most 32 per roster load), binding each beneath the existing `Roster

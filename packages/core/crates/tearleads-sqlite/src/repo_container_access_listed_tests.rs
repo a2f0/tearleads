@@ -40,11 +40,11 @@ fn a_sweep_takes_the_rights_of_a_folder_from_where_it_was_listed() {
     let none = StringSet::new();
 
     let levels = [("root-f", "read"), ("orphan-shared", "admin")];
-    let _ = reconcile(&mut db, &levels, &none, "rev-1", T1);
+    let _ = reconcile(&mut db, &levels, &none, T1);
     assert_levels(&mut db, "admin", "read");
 
     let levels = [("root-f", "admin"), ("orphan-shared", "read")];
-    let _ = reconcile(&mut db, &levels, &none, "rev-2", T2);
+    let _ = reconcile(&mut db, &levels, &none, T2);
     assert_levels(&mut db, "read", "admin");
 }
 
@@ -81,7 +81,7 @@ fn the_listed_place_counts_although_the_user_is_moving_the_folder() {
         ("sub-direct", "write"),
         ("orphan-shared", "admin"),
     ];
-    let _ = reconcile(&mut db, &levels, &StringSet::new(), "rev-1", T1);
+    let _ = reconcile(&mut db, &levels, &StringSet::new(), T1);
     assert_levels(&mut db, "admin", "read");
 }
 
@@ -112,7 +112,6 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
         &mut db,
         &[("root-f", "read"), ("sub-g", "read")],
         &none,
-        "rev-u1",
         T2,
     );
     assert_eq!(ctr_lvl(&mut db, "sub-g"), "write");
@@ -120,7 +119,6 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
         &mut db,
         &[("root-f", "admin"), ("sub-g", "admin")],
         &none,
-        "rev-u2",
         T2,
     );
     assert_eq!(ctr_lvl(&mut db, "sub-g"), "write");
@@ -415,7 +413,7 @@ fn move_then_listing_then_signed_confirmation_propagates_to_grandchild() {
     assert_eq!(find_signed_access(&mut db, "sub-g").unwrap(), None);
 
     // 2. An unsigned listing sets sub-g to "read" while leaving verified grand-h at "admin".
-    let _ = reconcile(&mut db, &[("sub-g", "read")], &none, "rev-list", T1);
+    let _ = reconcile(&mut db, &[("sub-g", "read")], &none, T1);
     assert_eq!(ctr_lvl(&mut db, "sub-g"), "read");
     assert_eq!(ctr_lvl(&mut db, "grand-h"), "admin");
     assert_eq!(

@@ -20,7 +20,7 @@ use crate::sync::recovery::sync_root_refresh_runtime::is_reserved_org_root_folde
 /// Roots that are listed as a reserved organization root (`Organization
 /// Metadata` or `Roster Profiles`) whose signed head was not read yet. None of
 /// them is the account's own data root.
-pub(crate) fn listed_group_names_roots<S: StoragePort + ?Sized>(
+pub(crate) fn listed_reserved_org_roots<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<StringSet, RepoError> {
     let claims = list_claimed_child_roles(storage, None)?;
