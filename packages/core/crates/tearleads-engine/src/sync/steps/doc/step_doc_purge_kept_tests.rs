@@ -18,18 +18,18 @@ use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 use crate::sync::SyncError;
 use crate::sync::WriterKeyMap;
 use crate::sync::deletions::purge::{
-    DocumentPurgeLocalMode, verify_and_commit_document_purge_proof,
+    DocumentId, DocumentPurgeCommitContext, DocumentPurgeLocalMode, OrganizationId,
+    VerifiedContainerPath, verify_and_commit_document_purge_proof,
 };
 use crate::sync::deletions::purge_claim::PurgeClaim;
 use crate::sync::deletions::purge_standing::is_refused_deletion;
+use crate::sync::deletions::purge_types::PurgeClaimCommitContext;
 use crate::sync::deletions::purge_world::{
     ALICE_, CAROL_, DAVE_, DEEP, EVE_, OLD, ROOT, SUB, TRASH, World, forge_signature,
 };
 use crate::sync::deletions::purge_world_people::people_and_team;
 use crate::sync::keys::content_key_signer_fixture::DOC;
-use crate::sync::runner::executor_authz::{
-    build_optional_policies, extract_verified_container_path_json,
-};
+use crate::sync::runner::executor_authz::build_optional_policies;
 use crate::sync::transport::coordinator_types::classify_sync_error;
 
 /// What becomes of the note.
@@ -250,18 +250,21 @@ fn commit_alone(world: &mut World) -> Result<(), SyncError> {
     let groups = [(team.principal_id.clone(), team)].into_iter().collect();
     let proof = world.proof.clone().unwrap();
     let path = json!({ "path": proof["authorizingContainerPath"] });
-    let path = extract_verified_container_path_json(&path).unwrap();
+    let path = VerifiedContainerPath::from_verified_projection(&path).unwrap();
+    let policies = build_optional_policies(&groups);
     verify_and_commit_document_purge_proof(
         &mut world.db,
         &proof,
-        DOC,
-        ORG,
-        &CAROL_.actor.author.signer_public_key,
-        &path,
-        build_optional_policies(&groups).as_ref(),
-        None,
-        "notes",
-        "2026-04-03T00:00:00.000Z",
+        &DocumentPurgeCommitContext {
+            document_id: DocumentId::new(DOC),
+            organization_id: OrganizationId::new(ORG),
+            signer_public_key: &CAROL_.actor.author.signer_public_key,
+            authorizing_path: &path,
+            principal_policies: policies.as_ref(),
+            recreation_secret: None,
+            app_kind: "notes",
+            now_iso: "2026-04-03T00:00:00.000Z",
+        },
     )
     .map(drop)
 }
@@ -389,15 +392,19 @@ fn a_missing_purge_signer_key_defers_as_remote_not_found_uncoded() {
     let mut world = deleted_in(TRASH);
     let proof = world.proof.clone().unwrap();
     let claim = PurgeClaim::read(&mut world.db, proof, DOC).unwrap();
+    let signers = WriterKeyMap::new();
+    let groups = StringMap::new();
     let err = claim
         .commit(
             &mut world.db,
-            &WriterKeyMap::new(),
-            &StringMap::new(),
-            DOC,
-            "notes",
-            "2026-04-03T00:00:00.000Z",
-            DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty,
+            &PurgeClaimCommitContext {
+                signers: &signers,
+                groups: &groups,
+                document_id: DocumentId::new(DOC),
+                app_kind: "notes",
+                now_iso: "2026-04-03T00:00:00.000Z",
+                local_mode: DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty,
+            },
             None,
         )
         .unwrap_err();

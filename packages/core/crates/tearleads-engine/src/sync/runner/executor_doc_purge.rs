@@ -18,10 +18,12 @@ use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for
 
 use crate::sync::SyncError;
 use crate::sync::deletions::purge::{
-    CommittedDocumentPurge, submit_document_purge, verify_and_commit_document_purge_proof,
+    CommittedDocumentPurge, DocumentId, DocumentPurgeCommitContext, OrganizationId,
+    VerifiedContainerPath, submit_document_purge, verify_and_commit_document_purge_proof,
 };
 use crate::sync::deletions::purge_claim::fetch_and_commit_claim;
 use crate::sync::deletions::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
+use crate::sync::deletions::purge_types::FetchPurgeClaimContext;
 use crate::sync::documents::document_loro_isolation::read_isolating_page_limit;
 use crate::sync::documents::document_pull::read_sendable_processed_cursor;
 use crate::sync::documents::document_stale_heal_seal::extract_doc_org_id;
@@ -33,9 +35,7 @@ use crate::sync::mutations::author::{AccessEventSignInput, sign_access_event};
 use crate::sync::mutations::wire_types::is_already_purged_or_missing_doc_error;
 use crate::sync::placements::held_placements::{decide_places_by_head, forget_deleted_note};
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::runner::executor_authz::{
-    build_optional_policies, extract_verified_container_path_json,
-};
+use crate::sync::runner::executor_authz::build_optional_policies;
 use crate::sync::runner::executor_doc_adopt_move::{
     has_cancelled_placement_intent, has_replayable_placement_intent,
 };
@@ -348,20 +348,19 @@ where
         }
         Err(err) => return Err(err),
     };
-    let verified_path = extract_verified_container_path_json(matched_path_entry)?;
+    let verified_path = VerifiedContainerPath::from_verified_projection(matched_path_entry)?;
     let policies = build_optional_policies(exec.group_policies());
-    let committed = verify_and_commit_document_purge_proof(
-        storage,
-        &proof,
-        document_id,
-        &org_id,
-        &exec.author().signer_public_key,
-        &verified_path,
-        policies.as_ref(),
-        None,
+    let commit_ctx = DocumentPurgeCommitContext {
+        document_id: DocumentId::new(document_id),
+        organization_id: OrganizationId::new(&org_id),
+        signer_public_key: &exec.author().signer_public_key,
+        authorizing_path: &verified_path,
+        principal_policies: policies.as_ref(),
+        recreation_secret: None,
         app_kind,
         now_iso,
-    )?;
+    };
+    let committed = verify_and_commit_document_purge_proof(storage, &proof, &commit_ctx)?;
     Ok(DocumentPurgeOutcome::Purged(Box::new(committed)))
 }
 
@@ -442,16 +441,15 @@ where
     K: ClockPort + ?Sized,
 {
     let signers = exec.signers_for_org(Some(organization_id));
-    fetch_and_commit_claim(
-        storage,
-        client,
-        &signers,
-        exec.group_policies(),
-        document_id,
-        organization_id,
-        verified_container_projection,
-        checkpoint_manifest_hash,
+    let claim_ctx = FetchPurgeClaimContext {
+        signers: &signers,
+        groups: exec.group_policies(),
+        document_id: DocumentId::new(document_id),
+        organization_id: OrganizationId::new(organization_id),
+        folder: verified_container_projection,
+        verified_head: checkpoint_manifest_hash,
         app_kind,
         now_iso,
-    )
+    };
+    fetch_and_commit_claim(storage, client, &claim_ctx)
 }
