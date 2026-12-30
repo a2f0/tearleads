@@ -90,7 +90,7 @@ pub(crate) fn take_remote_result_proto(
     call_proto_ok(
         host,
         state,
-        "tearleads.engine.v1.EngineRemoteWorkflowService/TakeRemoteWorkflowResult",
+        &format!("{REMOTE_SVC}/TakeRemoteWorkflowResult"),
         &pb::TakeRemoteWorkflowResultRequest {
             workflow_id,
             claim_token: claim_token.to_owned(),
@@ -135,7 +135,7 @@ pub(crate) fn sync_set_session_proto(
     let _: pb::SyncSetSessionResponse = call_proto_ok(
         host,
         state,
-        "tearleads.engine.v1.EngineSyncService/SyncSetSession",
+        &format!("{SYNC_SVC}/SyncSetSession"),
         &pb::SyncSetSessionRequest {
             user_id: user_id.to_owned(),
             token: token.to_owned(),

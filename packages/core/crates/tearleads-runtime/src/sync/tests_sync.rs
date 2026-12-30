@@ -325,7 +325,12 @@ fn admitted_lane_settles_and_retries_after_storage_error() -> Result<(), Box<dyn
             ..Default::default()
         },
     );
-    assert_eq!(bad_crawl.code, i32::from(ErrorCode::InvalidArgument));
+    assert_proto_err_tag(&bad_crawl, ErrorCode::InvalidArgument, "invalid_params");
+    assert!(
+        bad_crawl.message.contains("not both"),
+        "expected mutual-exclusion error, got: {}",
+        bad_crawl.message
+    );
 
     // Malformed HTTP response body and invalid HTTP status both release the pending slot
     // instead of wedging sync (covering both Ok(resp) parse failure and Err(msg) decode failure).

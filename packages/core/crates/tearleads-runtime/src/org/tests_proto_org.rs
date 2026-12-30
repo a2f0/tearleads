@@ -332,6 +332,18 @@ fn org_service_policy_journal_status_abandon_and_discard() -> TestRes<()> {
     )?;
     assert!(!abandoned.abandoned);
 
+    let discard_err = h.expect_err_message(
+        &org_rpc("DiscardUnreadablePolicyJournal"),
+        &DiscardUnreadablePolicyJournalRequest {
+            scope: Some(scope.clone()),
+            signing_public_key: pub_key.clone(),
+            expected_record_id: "rec-1".to_owned(),
+            acknowledge_unknown_outcome: false,
+        },
+        ErrorCode::InvalidArgument,
+    )?;
+    assert!(discard_err.contains("[policy_journal_error]"));
+
     let discarded: DiscardUnreadablePolicyJournalResponse = h.call(
         &org_rpc("DiscardUnreadablePolicyJournal"),
         &DiscardUnreadablePolicyJournalRequest {

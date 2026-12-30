@@ -131,12 +131,16 @@ fn stash_sensitive_result_for_alice(
     #[cfg(feature = "billing")]
     {
         let id = start_stripe_checkout_proto(host, state, claim_token);
-        let _ = deliver_http_json_proto(
+        let status = deliver_http_json_proto(
             host,
             state,
             id,
             200,
             &json!({ "subscriptionId": "sub_a", "clientSecret": "pi_alice_secret" }),
+        );
+        assert_eq!(
+            last_remote_workflow_result(&status).sensitive_result_available,
+            Some(true)
         );
         id
     }
@@ -148,12 +152,16 @@ fn stash_sensitive_result_for_alice(
             &regen_recovery_codes_req("123456", claim_token),
         );
         let id = require_send_http_effect(&start).request_id;
-        let _ = deliver_http_json_proto(
+        let status = deliver_http_json_proto(
             host,
             state,
             id,
             200,
             &json!({ "recoveryCodes": ["ALICE-SECRET-CODE-1"] }),
+        );
+        assert_eq!(
+            last_remote_workflow_result(&status).sensitive_result_available,
+            Some(true)
         );
         id
     }
