@@ -116,7 +116,9 @@ pub(crate) fn refusal_slices(
         (
             crate::remote_tape::RemoteTapeSpec::ContainerMutation(_)
             | crate::remote_tape::RemoteTapeSpec::ContainerDeletePurge(_),
-            SyncError::Keying(_),
+            SyncError::Keying(_)
+            | SyncError::TransparencyProofRefused(_)
+            | SyncError::TransparencySecurityViolation(_),
         ) => vec!["containers"],
         (_, SyncError::OwnDevice(OwnDeviceFault::Removed { .. })) => vec!["runtime"],
         _ => Vec::new(),

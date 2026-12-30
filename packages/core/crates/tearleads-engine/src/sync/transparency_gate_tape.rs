@@ -27,19 +27,17 @@ fn to_durability(outcome: &IncidentRecordingOutcome) -> TapedIncidentDurability 
 
 fn from_durability(durability: &TapedIncidentDurability) -> IncidentRecordingOutcome {
     match durability {
-        TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::Recorded(incident_id)) => {
-            IncidentRecordingOutcome::Recorded {
-                incident_id: incident_id.clone(),
-            }
-        }
+        TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::Recorded(incident_id))
+        | TapedIncidentDurability::Durable(incident_id) => IncidentRecordingOutcome::Recorded {
+            incident_id: incident_id.clone(),
+        },
         TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::Failed(msg)) => {
             IncidentRecordingOutcome::Failed(msg.clone())
         }
-        TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::NotRetained)
-        | TapedIncidentDurability::NotRetained => IncidentRecordingOutcome::NotRetained,
-        TapedIncidentDurability::Durable => IncidentRecordingOutcome::Recorded {
-            incident_id: "persisted-outside-savepoint".to_owned(),
-        },
+        TapedIncidentDurability::RolledBack => {
+            IncidentRecordingOutcome::Failed("outer savepoint rolled back".to_owned())
+        }
+        TapedIncidentDurability::NotRetained => IncidentRecordingOutcome::NotRetained,
     }
 }
 

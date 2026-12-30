@@ -329,75 +329,91 @@ fn taped_violation_retries_after_failed_incident_write_and_never_double_counts()
 
     use crate::remote_tape_transparency::settle_rolled_back_taped_violations;
 
-    let env = TapeTestEnv::new(0x8C);
-    let rec = RecordedTransparencyViolation {
-        refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
-        log_id: LOG_ID.to_owned(),
-        code: KeyingVerificationCode::Rollback,
-        evidence_hashes: StringMap::new(),
-        durability: TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::Failed(
-            "initial savepoint write failed".to_owned(),
-        )),
-    };
-    let mut err = recorded_violation_to_sync_error(&rec, false);
-    let mut snaps = vec![TransparencyTapeSnapshot {
-        key: "/auth/user-identity/u-fail-inc".to_owned(),
-        captured_pins: Vec::new(),
-        state: TransparencyTapeStepState::SecurityViolation(Box::new(rec)),
-    }];
+    for (initial_durability, retry_on_commit) in [
+        (
+            TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::Failed(
+                "initial savepoint write failed".to_owned(),
+            )),
+            false,
+        ),
+        (
+            TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::Recorded(
+                "inc-in-aborted-savepoint".to_owned(),
+            )),
+            true,
+        ),
+    ] {
+        let env = TapeTestEnv::new(0x8C);
+        let rec = RecordedTransparencyViolation {
+            refusal: KeyingRefusal::verification(KeyingVerificationCode::Rollback, "rollback"),
+            log_id: LOG_ID.to_owned(),
+            code: KeyingVerificationCode::Rollback,
+            evidence_hashes: StringMap::new(),
+            durability: initial_durability,
+        };
+        let mut err = recorded_violation_to_sync_error(&rec, false);
+        let mut snaps = vec![TransparencyTapeSnapshot {
+            key: "/auth/user-identity/u-fail-inc".to_owned(),
+            captured_pins: Vec::new(),
+            state: TransparencyTapeStepState::SecurityViolation(Box::new(rec)),
+        }];
 
-    // First rollback: incident write fails -> durability stays InSavepoint (retryable).
-    let mut failing = FailIncidentWriteStorage {
-        inner: HostStoragePort::new(&env.host),
-        fail_incident_writes: true,
-    };
-    settle_rolled_back_taped_violations(
-        &mut failing,
-        RUNTIME_ORIGIN,
-        "principal.group.rotate",
-        &env.now_iso,
-        false,
-        &mut snaps,
-        Some(&mut err),
-    );
-    assert!(matches!(
-        &snaps[0].state,
-        TransparencyTapeStepState::SecurityViolation(v)
-            if matches!(v.durability, TapedIncidentDurability::InSavepoint(_))
-    ));
-    assert_eq!(
-        list_security_incidents(&mut HostStoragePort::new(&env.host), 10)
-            .unwrap()
-            .len(),
-        0
-    );
+        // First yield rollback: outside incident write fails -> transitions to RolledBack.
+        let mut failing = FailIncidentWriteStorage {
+            inner: HostStoragePort::new(&env.host),
+            fail_incident_writes: true,
+        };
+        settle_rolled_back_taped_violations(
+            &mut failing,
+            RUNTIME_ORIGIN,
+            "principal.group.rotate",
+            &env.now_iso,
+            false,
+            &mut snaps,
+            Some(&mut err),
+        );
+        assert!(matches!(
+            &snaps[0].state,
+            TransparencyTapeStepState::SecurityViolation(v)
+                if v.durability == TapedIncidentDurability::RolledBack
+        ));
+        assert_eq!(
+            list_security_incidents(&mut HostStoragePort::new(&env.host), 10)
+                .unwrap()
+                .len(),
+            0
+        );
 
-    // Next rollback: storage recovers -> persists once, marks Durable + updates err
-    // so subsequent record_keying_security_incident(err) does not double-count.
-    let mut ok_storage = HostStoragePort::new(&env.host);
-    settle_rolled_back_taped_violations(
-        &mut ok_storage,
-        RUNTIME_ORIGIN,
-        "principal.group.rotate",
-        &env.now_iso,
-        false,
-        &mut snaps,
-        Some(&mut err),
-    );
-    assert!(matches!(
-        &snaps[0].state,
-        TransparencyTapeStepState::SecurityViolation(v)
-            if v.durability == TapedIncidentDurability::Durable
-    ));
-    let _ = record_keying_security_incident(
-        &mut ok_storage,
-        Some(RUNTIME_ORIGIN),
-        "principal.group.rotate",
-        "principal",
-        None,
-        None,
-        &err,
-        &env.now_iso,
-    );
-    assert_single_rollback_incident(&env.host);
+        // Next pass (either another rollback OR a commit): storage recovers ->
+        // persists once, records the real incident_id in Durable(id), and
+        // subsequent record_keying_security_incident(err) does not double-count.
+        let mut ok_storage = HostStoragePort::new(&env.host);
+        settle_rolled_back_taped_violations(
+            &mut ok_storage,
+            RUNTIME_ORIGIN,
+            "principal.group.rotate",
+            &env.now_iso,
+            retry_on_commit,
+            &mut snaps,
+            Some(&mut err),
+        );
+        let stored = list_security_incidents(&mut ok_storage, 10).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert!(matches!(
+            &snaps[0].state,
+            TransparencyTapeStepState::SecurityViolation(v)
+                if v.durability == TapedIncidentDurability::Durable(stored[0].id.clone())
+        ));
+        let _ = record_keying_security_incident(
+            &mut ok_storage,
+            Some(RUNTIME_ORIGIN),
+            "principal.group.rotate",
+            "principal",
+            None,
+            None,
+            &err,
+            &env.now_iso,
+        );
+        assert_single_rollback_incident(&env.host);
+    }
 }

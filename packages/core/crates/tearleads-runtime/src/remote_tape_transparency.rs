@@ -5,8 +5,8 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{
-    PortError, SqlQuery, StoragePort, TapedIncidentDurability, TransparencyTapeSnapshot,
-    TransparencyTapeStepState,
+    PortError, RecordedIncidentStatus, SqlQuery, StoragePort, TapedIncidentDurability,
+    TransparencyTapeSnapshot, TransparencyTapeStepState,
 };
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::transparency_pins::{
@@ -98,43 +98,101 @@ pub(crate) fn mark_transparency_incident_rolled_back(err: &mut SyncError) {
     }
 }
 
-/// Marks a `TransparencySecurityViolation` as already durably recorded so a
-/// subsequent `record_workflow_keying_incident` call skips it even when its
-/// initial in-savepoint write had returned `Failed`.
-pub(crate) fn mark_transparency_incident_persisted(err: &mut SyncError) {
-    if let SyncError::TransparencySecurityViolation(violation) = err {
-        violation.incident.incident_recording = IncidentRecordingOutcome::Recorded {
-            incident_id: "persisted-outside-savepoint".to_owned(),
+/// Returns the already-settled durable incident outcome for `err` when it is
+/// covered by a `Durable(id)` or `NotRetained` entry in `snapshots`.
+fn settled_taped_incident_outcome(
+    snapshots: &[TransparencyTapeSnapshot],
+    err: &SyncError,
+) -> Option<IncidentRecordingOutcome> {
+    let SyncError::TransparencySecurityViolation(violation) = err else {
+        return None;
+    };
+    snapshots.iter().find_map(|snap| {
+        let TransparencyTapeStepState::SecurityViolation(rec) = &snap.state else {
+            return None;
         };
+        if rec.log_id != violation.incident.log_id || rec.code != violation.incident.code {
+            return None;
+        }
+        match &rec.durability {
+            TapedIncidentDurability::Durable(incident_id) => {
+                Some(IncidentRecordingOutcome::Recorded {
+                    incident_id: incident_id.clone(),
+                })
+            }
+            TapedIncidentDurability::NotRetained => Some(IncidentRecordingOutcome::NotRetained),
+            TapedIncidentDurability::InSavepoint(_) | TapedIncidentDurability::RolledBack => None,
+        }
+    })
+}
+
+/// Applies a settled taped durability outcome onto `err` so a subsequent
+/// `record_workflow_keying_incident` call skips already-durable violations
+/// (carrying the real `incident_id`) and retries rolled-back non-taped ones.
+pub(crate) fn sync_taped_error_incident_outcome(
+    snapshots: &[TransparencyTapeSnapshot],
+    err: &mut SyncError,
+    committed: bool,
+) {
+    if let Some(outcome) = settled_taped_incident_outcome(snapshots, err) {
+        if let SyncError::TransparencySecurityViolation(violation) = err {
+            violation.incident.incident_recording = outcome;
+        }
+    } else if !committed {
+        mark_transparency_incident_rolled_back(err);
     }
 }
 
-/// Durably persists every taped `TransparencySecurityViolation` recorded inside
-/// a now-rolled-back outer savepoint exactly once, so swallowed member/signer
-/// violations (for example in shared-org rotation or folder share) survive
-/// yields and commits without double-counting on subsequent tape passes.
-///
-/// Only marks an entry [`TapedIncidentDurability::Durable`] when the storage
-/// write succeeds so failed writes remain retryable on later passes.
-/// Returns `true` if at least one incident was written on this call.
-pub(crate) fn persist_taped_transparency_violations<S: StoragePort + ?Sized>(
+/// Transitions `InSavepoint` entries after the outer savepoint commits or rolls
+/// back: a committed `Recorded(id)` becomes `Durable(id)`, while any aborted
+/// savepoint or failed in-savepoint write becomes `RolledBack` before the
+/// outside-savepoint persistence attempt runs.
+fn transition_durability_after_savepoint(
+    committed: bool,
+    snapshots: &mut [TransparencyTapeSnapshot],
+) {
+    for snapshot in snapshots {
+        let TransparencyTapeStepState::SecurityViolation(ref mut rec) = snapshot.state else {
+            continue;
+        };
+        match &mut rec.durability {
+            TapedIncidentDurability::InSavepoint(RecordedIncidentStatus::Recorded(id))
+                if committed =>
+            {
+                rec.durability = TapedIncidentDurability::Durable(std::mem::take(id));
+            }
+            TapedIncidentDurability::InSavepoint(_) => {
+                rec.durability = TapedIncidentDurability::RolledBack;
+            }
+            TapedIncidentDurability::RolledBack
+            | TapedIncidentDurability::Durable(_)
+            | TapedIncidentDurability::NotRetained => {}
+        }
+    }
+}
+
+/// Durably persists every [`TapedIncidentDurability::RolledBack`] violation
+/// outside the savepoint, transitioning to [`TapedIncidentDurability::Durable`]
+/// with the real `incident_id` (or [`TapedIncidentDurability::NotRetained`])
+/// only on success so failed writes remain `RolledBack` and retry on later
+/// passes — including when a later pass commits.
+fn persist_rolled_back_transparency_violations<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     operation: &str,
     organization_id: Option<&str>,
     now_iso: &str,
     snapshots: &mut [TransparencyTapeSnapshot],
-) -> bool {
-    let mut persisted_any = false;
+) {
     for snapshot in snapshots {
         let TransparencyTapeStepState::SecurityViolation(ref mut rec) = snapshot.state else {
             continue;
         };
-        if !matches!(rec.durability, TapedIncidentDurability::InSavepoint(_)) {
+        if !matches!(rec.durability, TapedIncidentDurability::RolledBack) {
             continue;
         }
         let err = recorded_violation_to_sync_error(rec, true);
-        if record_keying_security_incident(
+        match record_keying_security_incident(
             storage,
             Some(api_origin),
             operation,
@@ -144,31 +202,15 @@ pub(crate) fn persist_taped_transparency_violations<S: StoragePort + ?Sized>(
             &err,
             now_iso,
         ) {
-            rec.durability = TapedIncidentDurability::Durable;
-            persisted_any = true;
+            IncidentRecordingOutcome::Recorded { incident_id } => {
+                rec.durability = TapedIncidentDurability::Durable(incident_id);
+            }
+            IncidentRecordingOutcome::NotRetained => {
+                rec.durability = TapedIncidentDurability::NotRetained;
+            }
+            IncidentRecordingOutcome::Failed(_) => {}
         }
     }
-    persisted_any
-}
-
-/// Returns `true` when `err` is a `TransparencySecurityViolation` already
-/// durably persisted from `snapshots` outside a rolled-back savepoint.
-pub(crate) fn is_taped_security_violation(
-    snapshots: &[TransparencyTapeSnapshot],
-    err: &SyncError,
-) -> bool {
-    let SyncError::TransparencySecurityViolation(violation) = err else {
-        return false;
-    };
-    snapshots.iter().any(|snap| {
-        matches!(
-            &snap.state,
-            TransparencyTapeStepState::SecurityViolation(rec)
-                if rec.durability == TapedIncidentDurability::Durable
-                    && rec.log_id == violation.incident.log_id
-                    && rec.code == violation.incident.code
-        )
-    })
 }
 
 /// Returns `true` if `snapshots` contains any recorded transparency security
@@ -180,10 +222,11 @@ pub(crate) fn has_taped_security_violation(snapshots: &[TransparencyTapeSnapshot
 }
 
 /// Settles post-savepoint transparency violation durability for any
-/// tape-replaying workflow: persists rolled-back taped violations once outside
-/// the aborted savepoint, marks `err` persisted when covered by `snapshots`
-/// (preventing double-recording if the first write had failed), and marks
-/// non-taped errors rolled-back for caller persistence.
+/// tape-replaying workflow: transitions `InSavepoint` entries (`RolledBack` on
+/// abort or in-savepoint failure; `Durable(id)` on committed `Recorded(id)`),
+/// always attempts persistence of all `RolledBack` entries (even when a later
+/// pass commits), and syncs `err`'s incident outcome so callers never
+/// double-record.
 pub(crate) fn settle_rolled_back_taped_violations<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
@@ -193,17 +236,12 @@ pub(crate) fn settle_rolled_back_taped_violations<S: StoragePort + ?Sized>(
     snapshots: &mut [TransparencyTapeSnapshot],
     err: Option<&mut SyncError>,
 ) {
-    if !committed {
-        let _ = persist_taped_transparency_violations(
-            storage, api_origin, operation, None, now_iso, snapshots,
-        );
-    }
+    transition_durability_after_savepoint(committed, snapshots);
+    persist_rolled_back_transparency_violations(
+        storage, api_origin, operation, None, now_iso, snapshots,
+    );
     if let Some(err) = err {
-        if is_taped_security_violation(snapshots, err) {
-            mark_transparency_incident_persisted(err);
-        } else {
-            mark_transparency_incident_rolled_back(err);
-        }
+        sync_taped_error_incident_outcome(snapshots, err, committed);
     }
 }
 

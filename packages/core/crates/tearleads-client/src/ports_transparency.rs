@@ -21,14 +21,13 @@ pub enum TransparencyTapeMode {
 }
 
 /// Recorded incident-recording status mirrored onto a taped
-/// `TransparencySecurityViolation` replay entry.
+/// `TransparencySecurityViolation` replay entry while inside its originating
+/// savepoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordedIncidentStatus {
-    /// Durably recorded with deterministic incident id.
+    /// Recorded inside the originating savepoint with deterministic incident id.
     Recorded(String),
-    /// Skipped or pruned at retention cap.
-    NotRetained,
-    /// Recording failed and should be retried outside the rolled-back savepoint.
+    /// In-savepoint recording failed and must be retried outside the savepoint.
     Failed(String),
 }
 
@@ -36,12 +35,18 @@ pub enum RecordedIncidentStatus {
 /// incident across savepoint rollbacks and replays.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TapedIncidentDurability {
-    /// First-pass recording ran inside an outer savepoint (or failed) and has
-    /// not yet been durably written outside a rolled-back savepoint.
+    /// First-pass recording ran inside the current pass's savepoint; promotes
+    /// to [`Self::Durable`] if `Recorded(id)` commits, or to
+    /// [`Self::RolledBack`] when the savepoint aborts or the in-savepoint write
+    /// failed.
     InSavepoint(RecordedIncidentStatus),
-    /// Durably persisted to `security_incidents` outside any rolled-back outer
-    /// savepoint; later rollbacks and replays must not write it again.
-    Durable,
+    /// The originating savepoint rolled back (or the initial write failed) and
+    /// no durable outside-savepoint write has succeeded yet. Always retried on
+    /// subsequent passes, including when a later pass commits.
+    RolledBack,
+    /// Durably persisted to `security_incidents` with its real deterministic
+    /// `incident_id`; later rollbacks and replays must not write it again.
+    Durable(String),
     /// Skipped or pruned at retention cap (`NotRetained`).
     NotRetained,
 }

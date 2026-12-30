@@ -38,6 +38,12 @@ use crate::sync::vouched_users::of_devices;
 use crate::sync::{SyncError, hex_lower, validate_path_segment};
 use crate::transparency::TransparencyEnforcementOutcome;
 
+struct WarmupTargets<'a> {
+    signers: &'a mut Vec<PrincipalPolicySignerKey>,
+    held: &'a mut Vec<UnstoredIdentity>,
+    warmed_users: &'a mut StringSet,
+}
+
 enum HeldIdentityGate {
     Plain,
     Enforced {
@@ -184,20 +190,25 @@ impl SignerWarmup {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn step_held_identity<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
+        call: VerifiedReadCall<'_>,
         user_id: String,
         gate: HeldIdentityGate,
-        signers: &mut Vec<PrincipalPolicySignerKey>,
-        held: &mut Vec<UnstoredIdentity>,
-        warmed_users: &mut StringSet,
-        incoming: Option<Result<Value, SyncError>>,
-        mut tape: Option<&mut TransparencyStepTape>,
+        targets: WarmupTargets<'_>,
     ) -> Result<Option<VerifiedReadProgress<()>>, SyncError> {
+        let VerifiedReadCall {
+            api_origin,
+            now_iso,
+            incoming,
+            mut tape,
+        } = call;
+        let WarmupTargets {
+            signers,
+            held,
+            warmed_users,
+        } = targets;
         let body = match take_read_response(incoming) {
             Ok(val) => val,
             Err(err) if err.is_temporary() || matches!(err, SyncError::Keying(_)) => {
@@ -324,15 +335,19 @@ impl SignerWarmup {
                 Some(ActiveWarmup::HeldIdentity { user_id, gate }) => {
                     if let Some(progress) = self.step_held_identity(
                         storage,
-                        api_origin,
-                        now_iso,
+                        VerifiedReadCall {
+                            api_origin,
+                            now_iso,
+                            incoming: incoming.take(),
+                            tape: tape.as_deref_mut(),
+                        },
                         user_id,
                         gate,
-                        signers,
-                        held,
-                        warmed_users,
-                        incoming.take(),
-                        tape.as_deref_mut(),
+                        WarmupTargets {
+                            signers,
+                            held,
+                            warmed_users,
+                        },
                     )? {
                         return Ok(progress);
                     }

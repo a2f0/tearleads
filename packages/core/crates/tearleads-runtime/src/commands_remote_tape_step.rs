@@ -40,6 +40,15 @@ use crate::sync_effects::StepHttpPort;
 use crate::sync_effects::TapePhase;
 use crate::sync_runtime::WasmSyncRuntime;
 
+/// Mutable replay buffers threaded through one `run_tape_step` pass.
+pub(crate) struct TapeStepBuffers<'a> {
+    pub(crate) completed: &'a mut Vec<RecordedHttpStep>,
+    pub(crate) rng_tape: &'a mut Zeroizing<Vec<u8>>,
+    pub(crate) precommit_replay: &'a mut TapePrecommitReplay,
+    pub(crate) recite_snapshots: &'a mut Vec<ReciteCandidateSnapshot>,
+    pub(crate) transparency_snapshots: &'a mut Vec<TransparencyTapeSnapshot>,
+}
+
 struct TapePostSavepoint<'a> {
     api_origin: &'a str,
     input: &'a TapeStepInput<'a>,
@@ -194,17 +203,19 @@ impl WasmSyncRuntime {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_tape_step<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         input: &TapeStepInput<'_>,
-        completed: &mut Vec<RecordedHttpStep>,
-        rng_tape: &mut Zeroizing<Vec<u8>>,
-        precommit_replay: &mut TapePrecommitReplay,
-        recite_snapshots: &mut Vec<ReciteCandidateSnapshot>,
-        transparency_snapshots: &mut Vec<TransparencyTapeSnapshot>,
+        buffers: TapeStepBuffers<'_>,
     ) -> RemoteStepOutcome {
+        let TapeStepBuffers {
+            completed,
+            rng_tape,
+            precommit_replay,
+            recite_snapshots,
+            transparency_snapshots,
+        } = buffers;
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(input.now_ms);
         let api_origin = self.engine.config().api_origin.clone();
