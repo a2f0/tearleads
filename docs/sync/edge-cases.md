@@ -17,7 +17,7 @@ behavior changes.
 
 - [Orphan and container recovery](./orphan-and-container-recovery.md): Explorer
   Recovery for last-link and tombstone-held orphans, [`pruneRegainedAccessTombstones`](../../packages/api/src/workflows/regainedAccessTombstones.ts)
-  and observation-generation fences, dormant retained metadata sweeps, and
+  and observation-generation fences, dormant retained metadata retention, and
   deletion resurrect-race / orphan cleanup guards.
 - [Interruption safety](./interruption-safety.md): crash and lost-ack recovery
   across multi-request upload and move flows.
