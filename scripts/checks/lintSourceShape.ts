@@ -4,6 +4,10 @@ import { dirname, resolve } from "node:path";
 import { checkArguments, requireGitRoot } from "../lib/checkRoot";
 import { countRustTooManyArguments } from "./rustSourceScan";
 import {
+  countRustNonWireValueParams,
+  isRustNonWireValueCheckedFile,
+} from "./rustValueParamScan";
+import {
   type FileSizeBudget,
   parseSourceShapeBaseline,
   type SuppressionCounts,
@@ -84,6 +88,8 @@ const suppressionBaseline = sourceShapeBaseline.suppressions;
 const approvedStarExports = sourceShapeBaseline.approvedStarExports;
 const directoryFileCountBaseline = sourceShapeBaseline.directoryFileCounts;
 const fileSizeBaseline = sourceShapeBaseline.fileSizes;
+const rustNonWireValueParamBaseline =
+  sourceShapeBaseline.rustNonWireValueParams;
 
 const scanExtensions = new Set([
   ".astro",
@@ -204,6 +210,14 @@ function shouldScan(filePath: string): boolean {
 
 function shouldCheckFileSize(filePath: string): boolean {
   return !isExcluded(filePath);
+}
+
+function shouldCheckRustNonWireValueParams(filePath: string): boolean {
+  return (
+    shouldScan(filePath) &&
+    !isRustTestFile(filePath) &&
+    isRustNonWireValueCheckedFile(filePath)
+  );
 }
 
 function countMatches(source: string, pattern: RegExp): number {
@@ -371,6 +385,22 @@ function suppressionCounts(
   };
 }
 
+function exactCountViolation(
+  filePath: string,
+  label: string,
+  current: number,
+  allowed: number,
+): Violation | null {
+  if (current === allowed) return null;
+  return {
+    filePath,
+    detail:
+      current > allowed
+        ? `${label} count is ${current} but baseline allows ${allowed}`
+        : `${label} allowance is stale: current count is ${current} but baseline allows ${allowed}; reduce or remove it`,
+  };
+}
+
 function findSuppressionViolations(
   filePath: string,
   source: string,
@@ -382,19 +412,13 @@ function findSuppressionViolations(
   };
 
   return suppressionKinds.flatMap((kind) => {
-    const extraCount = current[kind] - allowed[kind];
-
-    return extraCount !== 0
-      ? [
-          {
-            detail:
-              extraCount > 0
-                ? `${kind} count is ${current[kind]} but baseline allows ${allowed[kind]}`
-                : `${kind} allowance is stale: current count is ${current[kind]} but baseline allows ${allowed[kind]}; reduce or remove it`,
-            filePath,
-          },
-        ]
-      : [];
+    const violation = exactCountViolation(
+      filePath,
+      kind,
+      current[kind],
+      allowed[kind],
+    );
+    return violation ? [violation] : [];
   });
 }
 
@@ -444,67 +468,79 @@ function findStarExportViolations(
   ];
 }
 
-function sourceShapeViolations(): Violation[] {
-  const files = snapshot.files;
-  const scannedFiles = new Set(files);
-  const violations = files.flatMap((filePath) => {
-    const buffer = snapshot.read(filePath);
-    if (!buffer) {
-      const missingBaselineViolations: Violation[] = [];
+function findRustNonWireValueParamViolations(
+  filePath: string,
+  source: string,
+): Violation[] {
+  const violation = exactCountViolation(
+    filePath,
+    "rustNonWireValueParams",
+    countRustNonWireValueParams(source),
+    rustNonWireValueParamBaseline[filePath] ?? 0,
+  );
+  return violation ? [violation] : [];
+}
 
-      if (filePath in suppressionBaseline) {
-        missingBaselineViolations.push({
-          detail: "suppression baseline refers to a missing file; remove it",
-          filePath,
-        });
-      }
-
-      if (filePath in approvedStarExports) {
-        missingBaselineViolations.push({
-          detail:
-            "approved star exports baseline refers to a missing file; remove it",
-          filePath,
-        });
-      }
-
-      return missingBaselineViolations;
+function missingBaselineViolationsFor(filePath: string): Violation[] {
+  const missing: Violation[] = [];
+  for (const [baseline, label] of [
+    [suppressionBaseline, "suppression"],
+    [approvedStarExports, "approved star exports"],
+    [rustNonWireValueParamBaseline, "rustNonWireValueParams"],
+  ] as const) {
+    if (filePath in baseline) {
+      missing.push({
+        detail: `${label} baseline refers to a missing file; remove it`,
+        filePath,
+      });
     }
+  }
+  return missing;
+}
 
-    if (!shouldScan(filePath)) {
-      return [];
-    }
-
-    const source = buffer.toString("utf8");
-    return [
-      ...findSuppressionViolations(filePath, source),
-      ...(extensionOf(filePath) === ".rs"
-        ? []
-        : findStarExportViolations(filePath, source)),
-    ];
-  });
-
-  if (snapshot.full) {
-    for (const filePath of Object.keys(suppressionBaseline)) {
+function untrackedBaselineViolations(
+  scannedFiles: ReadonlySet<string>,
+): Violation[] {
+  const untracked: Violation[] = [];
+  for (const [baseline, label] of [
+    [suppressionBaseline, "suppression"],
+    [approvedStarExports, "approved star exports"],
+    [rustNonWireValueParamBaseline, "rustNonWireValueParams"],
+  ] as const) {
+    for (const filePath of Object.keys(baseline)) {
       if (!scannedFiles.has(filePath)) {
-        violations.push({
-          detail:
-            "suppression baseline refers to a file that is no longer tracked; remove it",
-          filePath,
-        });
-      }
-    }
-
-    for (const filePath of Object.keys(approvedStarExports)) {
-      if (!scannedFiles.has(filePath)) {
-        violations.push({
-          detail:
-            "approved star exports baseline refers to a file that is no longer tracked; remove it",
+        untracked.push({
+          detail: `${label} baseline refers to a file that is no longer tracked; remove it`,
           filePath,
         });
       }
     }
   }
+  return untracked;
+}
 
+function sourceShapeFileViolations(filePath: string): Violation[] {
+  const buffer = snapshot.read(filePath);
+  if (!buffer) return missingBaselineViolationsFor(filePath);
+  if (!shouldScan(filePath)) return [];
+  const source = buffer.toString("utf8");
+  return [
+    ...findSuppressionViolations(filePath, source),
+    ...(shouldCheckRustNonWireValueParams(filePath)
+      ? findRustNonWireValueParamViolations(filePath, source)
+      : []),
+    ...(extensionOf(filePath) === ".rs"
+      ? []
+      : findStarExportViolations(filePath, source)),
+  ];
+}
+
+function sourceShapeViolations(): Violation[] {
+  const files = snapshot.files;
+  const violations = files.flatMap(sourceShapeFileViolations);
+  if (snapshot.full) {
+    violations.push(...untrackedBaselineViolations(new Set(files)));
+  }
   return violations;
 }
 
@@ -583,6 +619,7 @@ for (const [baseline, applicable] of [
   [fileSizeBaseline, shouldCheckFileSize],
   [suppressionBaseline, shouldScan],
   [approvedStarExports, shouldScan],
+  [rustNonWireValueParamBaseline, shouldCheckRustNonWireValueParams],
 ] as const) {
   for (const filePath of Object.keys(baseline)) {
     if (!applicable(filePath)) {

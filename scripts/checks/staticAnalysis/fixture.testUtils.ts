@@ -10,6 +10,7 @@ export const suppressedSource = ["//", " @ts-ignore\n", cleanSource].join("");
 export const emptyBaseline = {
   directoryFileCounts: {},
   fileSizes: {},
+  rustNonWireValueParams: {},
   suppressions: {},
   approvedStarExports: {},
 };

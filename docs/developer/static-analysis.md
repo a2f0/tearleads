@@ -177,6 +177,15 @@ Suppression scanning also covers `.rs` files for `TODO` comments and
 attributes naming `clippy::too_many_arguments` (`rustTooManyArguments`),
 ratcheting downward in
 [`scripts/checks/sourceShapeBaseline.json`](../../scripts/checks/sourceShapeBaseline.json).
+Non-wire `&Value` and `&[Value]` function parameters in non-test `.rs` files
+under
+[`packages/core/crates/tearleads-engine/src/sync`](../../packages/core/crates/tearleads-engine/src/sync/)
+and
+[`packages/core/crates/tearleads-engine/src/admin`](../../packages/core/crates/tearleads-engine/src/admin/)
+(outside explicit wire, HTTP, JSON-parse, and WebSocket-codec boundary modules
+defined in
+[`scripts/checks/rustValueParamScan.ts`](../../scripts/checks/rustValueParamScan.ts))
+likewise ratchet downward to exact counts via `rustNonWireValueParams`.
 File-size allowances are exact: lower a shrunk file's allowance in the same
 commit, remove it once within budget, and explain any reviewed bump. Directories
 are likewise capped at 60 direct non-excluded tracked files (`directoryFileCounts`
