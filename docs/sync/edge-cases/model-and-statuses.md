@@ -39,8 +39,8 @@ recorded failure evidence. A folder move the server refused has
 retriable. Bounded timers also run alongside
 those triggers, including the `1,000ms` cooldown on failed lane re-arms and busy
 SQLite refusals, accepted-move settlement retries, and attachment-byte reclaim
-deferral (wiring the `60,000ms` unacknowledged HTTP catch-up timer and automatic
-dormant-metadata restoration sweep in the Rust runtime is tracked in
+deferral (wiring the `60,000ms` unacknowledged HTTP catch-up timer and dedicated
+`dormant_metadata_sweep_requests` retry into the Rust runtime is tracked in
 [#4687](https://github.com/a2f0/tearleads/issues/4687)).
 
 ## Queue statuses

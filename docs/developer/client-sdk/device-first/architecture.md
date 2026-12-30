@@ -193,8 +193,8 @@ authenticated without an acknowledged connection without letting flapping
 reconnect attempts reset the timer (wiring that deadline into the Rust runtime
 scheduler is tracked in [#4687](https://github.com/a2f0/tearleads/issues/4687)).
 Quiet settled folders cost zero document-lane listings;
-[`sync_coordinator_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_coordinator_tests.rs)
-covers cut-short boots and unacknowledged catch-up.
+[`reconciliation.rs`](../../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs)
+unit tests cover `OwedDiscoveryResumeState` and `UnacknowledgedCatchUpState`.
 
 #### Document content pull policy
 
