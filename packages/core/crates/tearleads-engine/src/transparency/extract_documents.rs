@@ -288,6 +288,12 @@ pub(super) fn extract_attachment_bind(
     {
         let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
     }
+    super::extract_content_heads::extract_attachment_bind_content_heads(
+        out,
+        req_str(resp_body, "documentId")?,
+        req_body,
+        resp_body,
+    )?;
     push_req_rekey_hashes(out, req_body);
     Ok(())
 }

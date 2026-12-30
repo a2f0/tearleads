@@ -6,6 +6,7 @@ mod encode;
 mod parse;
 mod verify;
 mod verify_artifacts;
+mod verify_ckb;
 mod verify_identities;
 
 pub use bundle::{

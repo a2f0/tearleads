@@ -173,10 +173,11 @@ export function DocumentHistoryProvenanceBundle(params: {
         </MiniAppButton>
         <input
           accept=".tlproof,.json,application/json"
-          aria-label={EXPLORER_LABELS.documentHistoryProvenanceVerifyAction}
+          aria-hidden="true"
           className="explorer-document-history-provenance-input"
           onChange={handleFileChange}
           ref={fileInputRef}
+          tabIndex={-1}
           type="file"
         />
         {canDismiss ? (

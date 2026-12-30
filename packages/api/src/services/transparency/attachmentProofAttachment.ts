@@ -318,6 +318,7 @@ export async function resolveAttachmentMutationTransparencyProof(
     readonly attachmentLeaf: CanonicalTransparencyLeaf | null;
     readonly containerRekeyManifestHashes?: readonly string[] | undefined;
     readonly createdDocumentDekRef?: DocumentContentKeyEpochRef | undefined;
+    readonly extraLeaves?: readonly CanonicalTransparencyLeaf[] | undefined;
   },
   options: TransparencyProofResolutionOptions = {},
 ): Promise<TransparencyProofEnvelope | undefined> {
@@ -334,9 +335,10 @@ export async function resolveAttachmentMutationTransparencyProof(
     const dekRefs = input.createdDocumentDekRef
       ? [input.createdDocumentDekRef]
       : [];
+    const extraLeaves = input.extraLeaves ?? [];
     const manifestBudget = Math.max(
       0,
-      MAX_ENVELOPE_REQUIRED_LEAVES - 1 - dekRefs.length,
+      MAX_ENVELOPE_REQUIRED_LEAVES - 1 - dekRefs.length - extraLeaves.length,
     );
     const manifestHashes = uniqueOrderedStrings(
       input.containerRekeyManifestHashes ?? [],
@@ -347,7 +349,7 @@ export async function resolveAttachmentMutationTransparencyProof(
     ]);
     return await resolveServiceTransparencyProof(
       runtime,
-      [input.attachmentLeaf, ...dekLeaves, ...manifestLeaves],
+      [input.attachmentLeaf, ...dekLeaves, ...extraLeaves, ...manifestLeaves],
       { ...options, postCommit: true },
     );
   } catch (error) {

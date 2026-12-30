@@ -141,18 +141,18 @@ build_engine() {
 # `ListContainerAttribution` Protobuf RPCs, to 2,578,000B (#3771) when
 # wiring full multi-route client transparency verification (all classified
 # routes, canonical leaf extractors, overflow inclusion / concurrent
-# consistency follow-ups, and attribution coordinates), and to 2,630,000B
+# consistency follow-ups, and attribution coordinates), and to 2,635,000B
 # (#4643) for Phase 5 `document_content_head` live-sync extraction,
 # strict-witnessed `.tlproof` v1 export & offline verification (Loro replay +
 # `PeerClaim` + earliest-span attribution), and `VerifyProvenanceBundle` /
 # `ExportDocumentProvenance` Protobuf RPCs.
 if [ "$MODE" = "app" ] || [ "$MODE" = "all" ]; then
-  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2630000}"
+  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2635000}"
 fi
 # Not what people download to work with, so its limit is its own: the app
 # budget plus ~83 KB for `dev-services` (`EngineVfsService` and syncable local
 # Continuity seeding), so fixes can use the headroom freed in the app engine
 # without failing here.
 if [ "$MODE" = "dev" ] || [ "$MODE" = "all" ]; then
-  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2713000}" --features dev-services
+  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2718000}" --features dev-services
 fi

@@ -31,7 +31,8 @@ export interface DocumentProvenanceBundleControls {
 }
 
 const textEncoder = new TextEncoder();
-const PROVENANCE_EXPORT_TIMEOUT_MS = 300_000;
+const MAX_PROVENANCE_BUNDLE_BYTES = 64 * 1024 * 1024;
+const PROVENANCE_EXPORT_TIMEOUT_MS = 600_000;
 
 type ExportOutcome =
   | {
@@ -102,6 +103,12 @@ async function verifyBundleFileViaEngine(
   engineClient: EngineClient,
   file: File,
 ): Promise<VerifyOutcome> {
+  if (file.size > MAX_PROVENANCE_BUNDLE_BYTES) {
+    return {
+      message: "Provenance bundle exceeds the 64 MiB verification limit.",
+      ok: false,
+    };
+  }
   const bundleJson = await file.text();
   const res = await engineClient.dispatch({
     method: "verifyProvenanceBundle",

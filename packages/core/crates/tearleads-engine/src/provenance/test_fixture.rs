@@ -14,20 +14,20 @@ use tearleads_core::provenance::{
     ProvenanceUserIdentity, serialize_provenance_bundle,
 };
 use tearleads_core::transparency::{
-    AccessManifestHeadLeaf, DocumentContentKeyBundleLeaf, GenesisSnapshotAnchor, LogProofBundle,
-    PinnedWitnessKey, SignedTransparencyCheckpoint, TRANSPARENCY_TRUST_MANIFEST_VERSION,
-    TransparencyDeploymentTier, TransparencyInclusionProofEntry, TransparencyLeaf,
-    TransparencyManifestObjectKind, TransparencyProofEnvelope, TransparencyTrustManifest,
-    TrustedTransparencyLog, UnsignedRootIdentityPop, UnsignedTransparencyCheckpoint,
-    UserDeviceStateHeadLeaf, WitnessCosignatureAlgorithm, ed25519_public_key_from_seed,
-    rfc6962_create_consistency_proof, rfc6962_create_inclusion_proof, rfc6962_merkle_root,
-    serialize_transparency_trust_manifest, sign_root_identity_pop, sign_transparency_checkpoint,
-    sign_witness_cosignature_ed25519,
+    DocumentContentKeyBundleLeaf, GenesisSnapshotAnchor, LogProofBundle, PinnedWitnessKey,
+    SignedTransparencyCheckpoint, TRANSPARENCY_TRUST_MANIFEST_VERSION, TransparencyDeploymentTier,
+    TransparencyInclusionProofEntry, TransparencyLeaf, TransparencyProofEnvelope,
+    TransparencyTrustManifest, TrustedTransparencyLog, UnsignedRootIdentityPop,
+    UnsignedTransparencyCheckpoint, UserDeviceStateHeadLeaf, WitnessCosignatureAlgorithm,
+    ed25519_public_key_from_seed, rfc6962_create_consistency_proof, rfc6962_create_inclusion_proof,
+    rfc6962_merkle_root, serialize_transparency_trust_manifest, sign_root_identity_pop,
+    sign_transparency_checkpoint, sign_witness_cosignature_ed25519,
 };
 
 use super::test_fixture_updates::{
-    PolicyStateFixtureInput, SecondUpdateInput, build_first_update, build_second_update,
-    build_signed_policy_state,
+    DocManifestEpochInput, PolicyStateFixtureInput, SecondUpdateInput,
+    build_container_access_manifest_part, build_doc_access_manifest_epoch, build_first_update,
+    build_second_update, build_signed_policy_state,
 };
 use crate::sync::crypto_records::derive_document_content_key_commitment;
 
@@ -383,107 +383,41 @@ fn build_identity_part(keys: &FixtureKeys, revoke_dev_b_in_v3: bool) -> Identity
     }
 }
 
-pub(super) fn build_doc_access_manifest_part(
-    keys: &FixtureKeys,
-    alpha_signer_id: &str,
-    referenced_principal_heads: &[serde_json::Value],
-) -> (String, String, TransparencyLeaf) {
-    let alpha_fp = encode_lower_hex(&sha256_bytes(&keys.alpha_sig_pub));
-    let zero_h = encode_lower_hex(&[0x33; 32]);
-    let body = serde_json::json!({
-        "blobRewraps": [],
-        "containerId": "ctr-prov-test",
-        "containerManifestHash": zero_h,
-        "eventType": "document.link",
-    });
-    let body_hash = hash_canonical_domain(KeyingHashDomain::AccessEventBody, &body);
-    let ev_unsigned = serde_json::json!({
-        "bodyHash": body_hash,
-        "dependencyManifestHashes": [],
-        "eventId": "00000000-0000-4000-8000-000000000901",
-        "eventType": "document.link",
-        "objectId": DOC_ID,
-        "objectKind": "document",
-        "organizationId": ORG_ID,
-        "previousManifestHash": serde_json::Value::Null,
-        "signedAt": "2026-06-01T00:00:03.000Z",
-        "signerDeviceId": alpha_signer_id,
-        "signerKeyFingerprint": alpha_fp,
-        "signerUserId": ALICE_ID,
-        "version": 1,
-    });
-    let ev_sig = sign_canonical_domain(
-        KeyingHashDomain::AccessEventSigning,
-        &ev_unsigned,
-        &keys.alpha_sig_sec,
-    );
-    let mut ev_signed = ev_unsigned;
-    ev_signed["signature"] = serde_json::Value::String(ev_sig);
-    let event_hash = hash_canonical_domain(KeyingHashDomain::AccessEvent, &ev_signed);
-    let manifest = serde_json::json!({
-        "epoch": 1,
-        "eventHash": event_hash,
-        "grantRoot": zero_h,
-        "keyTargetHash": zero_h,
-        "objectId": DOC_ID,
-        "objectKind": "document",
-        "organizationId": ORG_ID,
-        "previousManifestHash": serde_json::Value::Null,
-        "referencedPrincipalHeads": referenced_principal_heads,
-        "referencedUserDeviceHeads": [],
-        "structuralHash": zero_h,
-        "version": 1,
-    });
-    let manifest_hash = hash_canonical_domain(KeyingHashDomain::AccessManifest, &manifest);
-    let bundle_val = serde_json::json!({
-        "body": body,
-        "event": ev_signed,
-        "manifest": manifest,
-    });
-    let bundle_json = crate::sync::artifact_from_json(&bundle_val)
-        .expect("doc manifest bundle")
-        .json;
-    let leaf = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
-        object_kind: TransparencyManifestObjectKind::Document,
-        object_id: DOC_ID.to_owned(),
-        organization_id: ORG_ID.to_owned(),
-        epoch: 1,
-        prev_hash: None,
-        manifest_hash: manifest_hash.clone(),
-    });
-    (bundle_json, manifest_hash, leaf)
+struct CkbPartInput<'a> {
+    keys: &'a FixtureKeys,
+    dek: &'a [u8; 32],
+    alpha_signer_id: &'a str,
+    epoch: u64,
+    prev_ckb_hash: Option<&'a str>,
+    manifest_hash: &'a str,
+    ctr_manifest_hash: &'a str,
 }
 
-fn build_ckb_part(
-    keys: &FixtureKeys,
-    dek: &[u8; 32],
-    alpha_signer_id: &str,
-    epoch: u64,
-    prev_ckb_hash: Option<&str>,
-    manifest_hash: &str,
-) -> (String, String, TransparencyLeaf) {
-    let commitment =
-        derive_document_content_key_commitment(DOC_ID, u32::try_from(epoch).expect("epoch"), dek)
-            .expect("commitment");
-    let alpha_fp = encode_lower_hex(&sha256_bytes(&keys.alpha_sig_pub));
-    let target_hash = encode_lower_hex(&[0x33; 32]);
-    let rot_hash = if epoch > 1 {
+fn build_ckb_part(input: &CkbPartInput<'_>) -> (String, String, TransparencyLeaf) {
+    let commitment = derive_document_content_key_commitment(
+        DOC_ID,
+        u32::try_from(input.epoch).expect("epoch"),
+        input.dek,
+    )
+    .expect("commitment");
+    let alpha_fp = encode_lower_hex(&sha256_bytes(&input.keys.alpha_sig_pub));
+    let rot_hash = if input.epoch > 1 {
         serde_json::Value::String(encode_lower_hex(&[0x66; 32]))
     } else {
         serde_json::Value::Null
     };
     let ckb_unsigned = serde_json::json!({
-        "authorizingManifestHashes": [target_hash],
+        "authorizingManifestHashes": [input.ctr_manifest_hash],
         "contentKeyCommitment": commitment,
-        "contentKeyEpoch": epoch,
+        "contentKeyEpoch": input.epoch,
         "documentId": DOC_ID,
-        "linkSetManifestHash": manifest_hash,
-        "openingContainerManifestHashes": [target_hash],
+        "linkSetManifestHash": input.manifest_hash,
+        "openingContainerManifestHashes": [input.ctr_manifest_hash],
         "organizationId": ORG_ID,
         "predecessorBridgeHash": rot_hash,
         "sealedKeyringHash": rot_hash,
-        "signedAt": format!("2026-06-01T00:00:0{}.000Z", 3 + epoch),
-        "signerDeviceId": alpha_signer_id,
+        "signedAt": format!("2026-06-01T00:00:0{}.000Z", 3 + input.epoch),
+        "signerDeviceId": input.alpha_signer_id,
         "signerKeyFingerprint": alpha_fp,
         "signerUserId": ALICE_ID,
         "version": 1,
@@ -491,7 +425,7 @@ fn build_ckb_part(
     let ckb_sig = sign_canonical_domain(
         KeyingHashDomain::DocumentContentKeyBundleSigning,
         &ckb_unsigned,
-        &keys.alpha_sig_sec,
+        &input.keys.alpha_sig_sec,
     );
     let mut ckb_signed = ckb_unsigned;
     ckb_signed["signature"] = serde_json::Value::String(ckb_sig);
@@ -502,10 +436,10 @@ fn build_ckb_part(
     let leaf = TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
         document_id: DOC_ID.to_owned(),
         organization_id: ORG_ID.to_owned(),
-        content_key_epoch: epoch,
-        prev_hash: prev_ckb_hash.map(ToOwned::to_owned),
+        content_key_epoch: input.epoch,
+        prev_hash: input.prev_ckb_hash.map(ToOwned::to_owned),
         bundle_hash: ckb_hash.clone(),
-        link_set_manifest_hash: manifest_hash.to_owned(),
+        link_set_manifest_hash: input.manifest_hash.to_owned(),
         content_key_commitment: commitment,
     });
     (ckb_json, ckb_hash, leaf)
@@ -606,9 +540,17 @@ pub(super) enum RevokeDevBMode {
     PeerClaimOnly,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DocManifestChainMode {
+    #[default]
+    SingleEpoch,
+    TwoEpochs,
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct FixtureOptions {
     pub(super) revoke_dev_b: RevokeDevBMode,
+    pub(super) doc_manifest_chain: DocManifestChainMode,
     pub(super) forge_peer_claim_b: bool,
     pub(super) foreign_overwrite_peer_a_claim: bool,
     pub(super) empty_epoch1_rotated_to_epoch2: bool,
@@ -634,30 +576,46 @@ fn build_ckb_epochs_part(
     keys: &FixtureKeys,
     alpha_signer_id: &str,
     doc_manifest_hash: &str,
+    ctr_manifest_hash: &str,
     empty_epoch1_rotated_to_epoch2: bool,
     leaves: &mut Vec<TransparencyLeaf>,
 ) -> (u64, [u8; 32], Vec<String>, BTreeMap<u64, String>) {
     let dek1 = [0x88_u8; 32];
     let dek2 = [0x99_u8; 32];
     if empty_epoch1_rotated_to_epoch2 {
-        let (ckb1_json, ckb1_hash, ckb1_leaf) =
-            build_ckb_part(keys, &dek1, alpha_signer_id, 1, None, doc_manifest_hash);
-        let (ckb2_json, _, ckb2_leaf) = build_ckb_part(
+        let (ckb1_json, ckb1_hash, ckb1_leaf) = build_ckb_part(&CkbPartInput {
             keys,
-            &dek2,
+            dek: &dek1,
             alpha_signer_id,
-            2,
-            Some(&ckb1_hash),
-            doc_manifest_hash,
-        );
+            epoch: 1,
+            prev_ckb_hash: None,
+            manifest_hash: doc_manifest_hash,
+            ctr_manifest_hash,
+        });
+        let (ckb2_json, _, ckb2_leaf) = build_ckb_part(&CkbPartInput {
+            keys,
+            dek: &dek2,
+            alpha_signer_id,
+            epoch: 2,
+            prev_ckb_hash: Some(&ckb1_hash),
+            manifest_hash: doc_manifest_hash,
+            ctr_manifest_hash,
+        });
         leaves.push(ckb1_leaf);
         leaves.push(ckb2_leaf);
         let mut ck = BTreeMap::new();
         let _ = ck.insert(2_u64, encode_canonical_base64(&dek2));
         (2_u64, dek2, vec![ckb1_json, ckb2_json], ck)
     } else {
-        let (ckb1_json, _, ckb1_leaf) =
-            build_ckb_part(keys, &dek2, alpha_signer_id, 1, None, doc_manifest_hash);
+        let (ckb1_json, _, ckb1_leaf) = build_ckb_part(&CkbPartInput {
+            keys,
+            dek: &dek2,
+            alpha_signer_id,
+            epoch: 1,
+            prev_ckb_hash: None,
+            manifest_hash: doc_manifest_hash,
+            ctr_manifest_hash,
+        });
         leaves.push(ckb1_leaf);
         let mut ck = BTreeMap::new();
         let _ = ck.insert(1_u64, encode_canonical_base64(&dek2));
@@ -682,31 +640,84 @@ fn push_padding_leaves(leaves: &mut Vec<TransparencyLeaf>, count: usize) {
     }
 }
 
-pub(super) fn build_valid_fixture_with_options(opts: FixtureOptions) -> TestFixture {
-    let keys = FixtureKeys::generate();
-    let identity = build_identity_part(&keys, opts.revoke_dev_b != RevokeDevBMode::None);
-    let mut leaves = identity.leaves.clone();
+struct PolicyAndManifestsPart {
+    org_policy_json: String,
+    ctr_manifest_json: String,
+    ctr_manifest_hash: String,
+    document_manifests: Vec<String>,
+    doc_manifest_hash: String,
+}
+
+fn build_policy_and_manifests_part(
+    keys: &FixtureKeys,
+    alpha_signer_id: &str,
+    mode: DocManifestChainMode,
+    leaves: &mut Vec<TransparencyLeaf>,
+) -> PolicyAndManifestsPart {
     let org_policy = build_signed_policy_state(&PolicyStateFixtureInput {
         principal_type: ManagedPrincipalKind::Organization,
         principal_id: ORG_ID,
         version: 1,
         prev_state_hash: None,
-        signer_device_id: &identity.alpha_signer_id,
+        signer_device_id: alpha_signer_id,
         signer_pub: &keys.alpha_sig_pub,
         signer_sec: &keys.alpha_sig_sec,
         enc_pub: &keys.user_enc_epoch1,
     });
     leaves.push(org_policy.leaf);
-    let (doc_manifest_json, doc_manifest_hash, doc_manifest_leaf) = build_doc_access_manifest_part(
+    let (ctr_manifest_json, ctr_manifest_hash, ctr_manifest_leaf) =
+        build_container_access_manifest_part(keys, alpha_signer_id);
+    leaves.push(ctr_manifest_leaf);
+    let refs = std::slice::from_ref(&org_policy.referenced_head);
+    let (doc_m1_json, doc_m1_hash, doc_m1_leaf) =
+        build_doc_access_manifest_epoch(&DocManifestEpochInput {
+            keys,
+            alpha_signer_id,
+            ctr_manifest_hash: &ctr_manifest_hash,
+            epoch: 1,
+            previous_manifest_hash: None,
+            referenced_principal_heads: refs,
+        });
+    leaves.push(doc_m1_leaf);
+    let (document_manifests, doc_manifest_hash) = if mode == DocManifestChainMode::TwoEpochs {
+        let (doc_m2_json, doc_m2_hash, doc_m2_leaf) =
+            build_doc_access_manifest_epoch(&DocManifestEpochInput {
+                keys,
+                alpha_signer_id,
+                ctr_manifest_hash: &ctr_manifest_hash,
+                epoch: 2,
+                previous_manifest_hash: Some(&doc_m1_hash),
+                referenced_principal_heads: refs,
+            });
+        leaves.push(doc_m2_leaf);
+        (vec![doc_m1_json, doc_m2_json], doc_m2_hash)
+    } else {
+        (vec![doc_m1_json], doc_m1_hash)
+    };
+    PolicyAndManifestsPart {
+        org_policy_json: org_policy.state_json,
+        ctr_manifest_json,
+        ctr_manifest_hash,
+        document_manifests,
+        doc_manifest_hash,
+    }
+}
+
+pub(super) fn build_valid_fixture_with_options(opts: FixtureOptions) -> TestFixture {
+    let keys = FixtureKeys::generate();
+    let identity = build_identity_part(&keys, opts.revoke_dev_b != RevokeDevBMode::None);
+    let mut leaves = identity.leaves.clone();
+    let pm = build_policy_and_manifests_part(
         &keys,
         &identity.alpha_signer_id,
-        std::slice::from_ref(&org_policy.referenced_head),
+        opts.doc_manifest_chain,
+        &mut leaves,
     );
-    leaves.push(doc_manifest_leaf);
     let (active_epoch, active_dek, content_key_bundles, content_keys) = build_ckb_epochs_part(
         &keys,
         &identity.alpha_signer_id,
-        &doc_manifest_hash,
+        &pm.doc_manifest_hash,
+        &pm.ctr_manifest_hash,
         opts.empty_epoch1_rotated_to_epoch2,
         &mut leaves,
     );
@@ -714,7 +725,7 @@ pub(super) fn build_valid_fixture_with_options(opts: FixtureOptions) -> TestFixt
         &keys,
         &active_dek,
         active_epoch,
-        &doc_manifest_hash,
+        &pm.doc_manifest_hash,
         &identity.alpha_signer_id,
     );
     leaves.push(u1_leaf);
@@ -723,7 +734,7 @@ pub(super) fn build_valid_fixture_with_options(opts: FixtureOptions) -> TestFixt
         keys: &keys,
         dek: &active_dek,
         content_key_epoch: active_epoch,
-        access_manifest_hash: &doc_manifest_hash,
+        access_manifest_hash: &pm.doc_manifest_hash,
         identity: &identity,
         u1_bytes: &u1_bytes,
         u1_frontier: &u1_frontier,
@@ -762,10 +773,10 @@ pub(super) fn build_valid_fixture_with_options(opts: FixtureOptions) -> TestFixt
             organization_id: ORG_ID.to_owned(),
             principal_type: ManagedPrincipalKind::Organization,
             principal_id: ORG_ID.to_owned(),
-            state_chain: vec![org_policy.state_json],
+            state_chain: vec![pm.org_policy_json],
         }],
-        container_manifests: Vec::new(),
-        document_manifests: vec![doc_manifest_json],
+        container_manifests: vec![pm.ctr_manifest_json],
+        document_manifests: pm.document_manifests,
         content_key_bundles,
         content_keys,
         updates: vec![u1_entry, u2_entry],

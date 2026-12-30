@@ -289,11 +289,18 @@ via `tearleads provenance verify` or the app's `Verify .tlproof` control
 ([core verifier](../packages/core/crates/tearleads-core/src/provenance/verify.rs),
 [offline replay verifier](../packages/core/crates/tearleads-engine/src/provenance/verify.rs)):
 
-- Authenticates every unwrapped 32-byte document DEK in `contentKeys` against
-  its witnessed `SignedDocumentContentKeyBundle.contentKeyCommitment` before
-  checking every update's keyed HMAC-SHA-256 `plaintextHash` and ML-DSA-87
-  `WriteHeader` signature against the verified `UserDeviceState` revocation
-  window.
+- Authenticates every cited principal policy chain, container and document
+  `AccessManifest` chain (requiring every cited `referencedPrincipalHead`,
+  `previousManifestHash`, `dependencyManifestHash`, `linkSetManifestHash`,
+  `authorizingManifestHash`, and `openingContainerManifestHash` to be present
+  and verified), and every unwrapped 32-byte document DEK in `contentKeys`
+  against its witnessed `SignedDocumentContentKeyBundle.contentKeyCommitment`
+  before checking every update's keyed HMAC-SHA-256 `plaintextHash` and
+  ML-DSA-87 `WriteHeader` signature against the verified `UserDeviceState`
+  revocation window. Offline verification reports `writerAclEvaluated: false`
+  because it proves cryptographic and transparency closure without re-evaluating
+  container grant ACL membership (online `verifyHistory` checks live container
+  write authorization).
 - Replays the Loro updates in ascending `sequence` order, recomputes each step's
   cumulative `committedVersionVectorHash`, checks every `PeerClaim` signature
   and HKDF peer binding strictly, and checks every RFC 9162 inclusion proof and

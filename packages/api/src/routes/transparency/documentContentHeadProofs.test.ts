@@ -29,6 +29,7 @@ import {
   transparencyAuthHeaders,
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
+import { loadContentHeadsByUpdateIds } from "../../services/transparency/contentHeadLeaves";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 
 type PinnedCheckpoint = { readonly root: string; readonly size: number };
@@ -313,5 +314,38 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
     expect(verified.inclusions.map((inc) => inc.leafHash)).toContain(
       leaf.leafHash,
     );
+
+    // Sequencing race regression test: if a document_content_head row is not
+    // yet visible in transparency_log_entries when the first query runs and
+    // transitions from "pending" to "sequenced" before the second query runs,
+    // loadContentHeadsByUpdateIds must still find it instead of silently
+    // dropping contentHead.
+    const objectKey = `content:${orgId}:${documentId}`;
+    await db
+      .delete(transparencyLogEntries)
+      .where(
+        and(
+          eq(transparencyLogEntries.logId, provisioned.logId),
+          eq(transparencyLogEntries.objectKey, objectKey),
+        ),
+      );
+    await db
+      .update(transparencyLogPendingLeaves)
+      .set({ status: "sequenced" })
+      .where(
+        and(
+          eq(transparencyLogPendingLeaves.logId, provisioned.logId),
+          eq(transparencyLogPendingLeaves.objectKey, objectKey),
+        ),
+      );
+    const loadedDuringRace = await loadContentHeadsByUpdateIds(
+      db,
+      provisioned.logId,
+      [updateId],
+    );
+    expect(loadedDuringRace.byUpdateId.get(updateId)?.writeHeaderHash).toBe(
+      headerHash,
+    );
+    expect(loadedDuringRace.leaves).toHaveLength(1);
   });
 });

@@ -273,7 +273,8 @@ fn apply_attribution_plan<S: StoragePort + ?Sized>(
                    transparency_tree_size = ?2,
                    transparency_leaf_index = ?3
                WHERE app_kind = ?4 AND local_id = ?5 AND peer_id = ?6 AND start_counter = ?7
-                 AND (transparency_log_id IS NULL OR transparency_tree_size IS NULL OR transparency_leaf_index IS NULL)"#,
+                 AND (transparency_log_id IS NULL OR transparency_tree_size IS NULL OR transparency_leaf_index IS NULL
+                      OR (transparency_log_id = ?1 AND transparency_leaf_index < ?3))"#,
             &upd_batch,
         )?;
     }

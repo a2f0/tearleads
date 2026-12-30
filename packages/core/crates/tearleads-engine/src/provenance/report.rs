@@ -54,8 +54,12 @@ pub struct ProvenanceContributorSummary {
 }
 
 /// Full offline `.tlproof` v1 verification report combining cryptographic,
-/// strict-witnessed transparency, Loro replay, `PeerClaim`, and earliest-span
-/// attribution verification.
+/// manifest/policy/DEK dependency closure, strict-witnessed transparency, Loro
+/// replay, `PeerClaim`, and earliest-span attribution verification.
+///
+/// Offline verification authenticates every signed artifact, dependency edge,
+/// and transparency proof without re-evaluating live container ACL grant
+/// membership (which online `verifyHistory` checks against live projection).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedProvenanceBundleReport {
     /// Verified document ID.
@@ -184,6 +188,7 @@ pub fn verify_provenance_report_to_json(report: &VerifiedProvenanceBundleReport)
         "apiOrigin": &report.api_origin,
         "exportedAt": &report.exported_at,
         "usedEmbeddedTrustManifest": report.used_embedded_trust_manifest,
+        "writerAclEvaluated": false,
         "verifiedLeafCount": report.verified_leaf_count,
         "replayedPeerCount": report.replayed_peer_count,
         "replayedOpCount": report.replayed_op_count,

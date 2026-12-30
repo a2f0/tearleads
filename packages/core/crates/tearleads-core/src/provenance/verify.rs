@@ -62,6 +62,30 @@ struct VerifiedHeaderFields {
     content_key_epoch: u64,
 }
 
+fn check_header_manifest_citations(
+    h: &WriteHeader<'_>,
+    artifacts: &VerifiedBundleArtifacts,
+) -> KeyingResult<()> {
+    if !artifacts
+        .document_manifest_hashes
+        .contains(h.access_manifest_hash)
+    {
+        return refuse(
+            KeyingVerificationCode::MissingDependency,
+            "write header cites an unverified document accessManifestHash",
+        );
+    }
+    for dep in &h.dependency_manifest_hashes {
+        if !artifacts.all_manifest_hashes.contains(*dep) {
+            return refuse(
+                KeyingVerificationCode::MissingDependency,
+                "write header cites a dependencyManifestHash absent from verified manifests",
+            );
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn verify_update_write_header(
     bundle: &ProvenanceBundle,
@@ -93,15 +117,7 @@ fn verify_update_write_header(
                 "write header metadataHash does not match update record metadata",
             );
         }
-        if !artifacts
-            .document_manifest_hashes
-            .contains(h.access_manifest_hash)
-        {
-            return refuse(
-                KeyingVerificationCode::MissingDependency,
-                "write header cites an unverified document accessManifestHash",
-            );
-        }
+        check_header_manifest_citations(&h, artifacts)?;
         let epoch_u64 = h.content_key_epoch as u64;
         let Some(epoch_info) = artifacts.content_key_epochs.get(&epoch_u64) else {
             return refuse(

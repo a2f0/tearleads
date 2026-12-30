@@ -7,6 +7,7 @@ import {
 import type {
   DocumentContentHeadResponse,
   DocumentCreateResponse,
+  DocumentCreateSeedResponse,
   DocumentPullBatchResultItem,
   DocumentSyncResponse,
   DocumentSyncUpdateResponse,
@@ -92,7 +93,7 @@ async function queryContentHeadLeafRows(
     .where(
       and(
         eq(transparencyLogPendingLeaves.logId, logId),
-        eq(transparencyLogPendingLeaves.status, "pending"),
+        inArray(transparencyLogPendingLeaves.status, ["pending", "sequenced"]),
         eq(transparencyLogPendingLeaves.leafKind, "document_content_head"),
         inArray(transparencyLogPendingLeaves.objectKey, objectKeys),
         inArray(
@@ -220,6 +221,34 @@ function buildAcceptedOutgoingContentHeads(
   return count > 0 ? out : undefined;
 }
 
+export async function enrichDocumentSeedWithContentHeads(
+  runtime: ApiServiceRuntime,
+  seed: DocumentCreateSeedResponse,
+): Promise<{
+  readonly leaves: readonly DocumentContentHeadLeaf[];
+  readonly seed: DocumentCreateSeedResponse;
+}> {
+  const activeLogId = resolveRuntimeActiveTransparencyLogId(runtime);
+  if (activeLogId === null) {
+    return { leaves: [], seed };
+  }
+  const seedHeads = await loadContentHeadsByUpdateIds(
+    runtime.db,
+    activeLogId,
+    seed.acceptedOutgoingUpdateIds,
+  );
+  const acceptedOutgoingContentHeads = buildAcceptedOutgoingContentHeads(
+    seed.acceptedOutgoingUpdateIds,
+    seedHeads.byUpdateId,
+  );
+  return {
+    leaves: seedHeads.leaves,
+    seed: acceptedOutgoingContentHeads
+      ? { ...seed, acceptedOutgoingContentHeads }
+      : seed,
+  };
+}
+
 export async function enrichDocumentCreateWithContentHeads(
   runtime: ApiServiceRuntime,
   response: DocumentCreateResponse,
@@ -227,30 +256,16 @@ export async function enrichDocumentCreateWithContentHeads(
   readonly leaves: readonly DocumentContentHeadLeaf[];
   readonly response: DocumentCreateResponse;
 }> {
-  const activeLogId = resolveRuntimeActiveTransparencyLogId(runtime);
-  if (activeLogId === null || !response.initialSync) {
+  if (!response.initialSync) {
     return { leaves: [], response };
   }
-  const seedHeads = await loadContentHeadsByUpdateIds(
-    runtime.db,
-    activeLogId,
-    response.initialSync.acceptedOutgoingUpdateIds,
-  );
-  const acceptedOutgoingContentHeads = buildAcceptedOutgoingContentHeads(
-    response.initialSync.acceptedOutgoingUpdateIds,
-    seedHeads.byUpdateId,
+  const enriched = await enrichDocumentSeedWithContentHeads(
+    runtime,
+    response.initialSync,
   );
   return {
-    leaves: seedHeads.leaves,
-    response: acceptedOutgoingContentHeads
-      ? {
-          ...response,
-          initialSync: {
-            ...response.initialSync,
-            acceptedOutgoingContentHeads,
-          },
-        }
-      : response,
+    leaves: enriched.leaves,
+    response: { ...response, initialSync: enriched.seed },
   };
 }
 

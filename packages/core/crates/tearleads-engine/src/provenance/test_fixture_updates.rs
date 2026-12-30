@@ -15,8 +15,8 @@ use tearleads_core::keying::read_artifact;
 use tearleads_core::pqc::ml_dsa87_sign;
 use tearleads_core::provenance::{ProvenanceContentHead, ProvenanceUpdateEntry};
 use tearleads_core::transparency::{
-    DocumentContentHeadLeaf, PrincipalPolicyHeadLeaf, TransparencyLeaf,
-    compute_committed_version_vector_hash,
+    AccessManifestHeadLeaf, DocumentContentHeadLeaf, PrincipalPolicyHeadLeaf, TransparencyLeaf,
+    TransparencyManifestObjectKind, compute_committed_version_vector_hash,
 };
 
 use super::test_fixture::{
@@ -464,6 +464,161 @@ fn compute_vv_hash(vv: &loro::VersionVector) -> String {
         .collect();
     let refs: Vec<(&str, u32)> = owned.iter().map(|(p, c)| (p.as_str(), *c)).collect();
     compute_committed_version_vector_hash(ORG_ID, DOC_ID, &refs).expect("cvv")
+}
+
+pub(super) fn build_container_access_manifest_part(
+    keys: &FixtureKeys,
+    alpha_signer_id: &str,
+) -> (String, String, TransparencyLeaf) {
+    let alpha_fp = encode_lower_hex(&sha256_bytes(&keys.alpha_sig_pub));
+    let zero_h = encode_lower_hex(&[0x33; 32]);
+    let ctr_id = "ctr-prov-test";
+    let body = serde_json::json!({
+        "containerKeyEpochId": serde_json::Value::Null,
+        "containerKeyPublicKey": serde_json::Value::Null,
+        "directGrants": [],
+        "eventType": "container.create",
+        "metadataDocumentId": format!("meta-{ctr_id}"),
+        "parentContainerId": serde_json::Value::Null,
+        "parentManifestHash": serde_json::Value::Null,
+        "referencedPrincipalHeads": [],
+        "referencedUserDeviceHeads": [],
+        "systemSlot": serde_json::Value::Null,
+    });
+    let body_hash = hash_canonical_domain(KeyingHashDomain::AccessEventBody, &body);
+    let ev_unsigned = serde_json::json!({
+        "bodyHash": body_hash,
+        "dependencyManifestHashes": [],
+        "eventId": "00000000-0000-4000-8000-000000000900",
+        "eventType": "container.create",
+        "objectId": ctr_id,
+        "objectKind": "container",
+        "organizationId": ORG_ID,
+        "previousManifestHash": serde_json::Value::Null,
+        "signedAt": "2026-06-01T00:00:02.500Z",
+        "signerDeviceId": alpha_signer_id,
+        "signerKeyFingerprint": alpha_fp,
+        "signerUserId": ALICE_ID,
+        "version": 1,
+    });
+    let ev_sig = sign_canonical_domain(
+        KeyingHashDomain::AccessEventSigning,
+        &ev_unsigned,
+        &keys.alpha_sig_sec,
+    );
+    let mut ev_signed = ev_unsigned;
+    ev_signed["signature"] = serde_json::Value::String(ev_sig);
+    let event_hash = hash_canonical_domain(KeyingHashDomain::AccessEvent, &ev_signed);
+    let manifest = serde_json::json!({
+        "epoch": 1,
+        "eventHash": event_hash,
+        "grantRoot": zero_h,
+        "keyTargetHash": zero_h,
+        "objectId": ctr_id,
+        "objectKind": "container",
+        "organizationId": ORG_ID,
+        "previousManifestHash": serde_json::Value::Null,
+        "referencedPrincipalHeads": [],
+        "referencedUserDeviceHeads": [],
+        "structuralHash": zero_h,
+        "version": 1,
+    });
+    let manifest_hash = hash_canonical_domain(KeyingHashDomain::AccessManifest, &manifest);
+    let bundle_val = serde_json::json!({
+        "body": body,
+        "event": ev_signed,
+        "manifest": manifest,
+    });
+    let bundle_json = crate::sync::artifact_from_json(&bundle_val)
+        .expect("container manifest bundle")
+        .json;
+    let leaf = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+        object_kind: TransparencyManifestObjectKind::Container,
+        object_id: ctr_id.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        epoch: 1,
+        prev_hash: None,
+        manifest_hash: manifest_hash.clone(),
+    });
+    (bundle_json, manifest_hash, leaf)
+}
+
+pub(super) struct DocManifestEpochInput<'a> {
+    pub(super) keys: &'a FixtureKeys,
+    pub(super) alpha_signer_id: &'a str,
+    pub(super) ctr_manifest_hash: &'a str,
+    pub(super) epoch: u64,
+    pub(super) previous_manifest_hash: Option<&'a str>,
+    pub(super) referenced_principal_heads: &'a [serde_json::Value],
+}
+
+pub(super) fn build_doc_access_manifest_epoch(
+    input: &DocManifestEpochInput<'_>,
+) -> (String, String, TransparencyLeaf) {
+    let alpha_fp = encode_lower_hex(&sha256_bytes(&input.keys.alpha_sig_pub));
+    let zero_h = encode_lower_hex(&[0x33; 32]);
+    let body = serde_json::json!({
+        "blobRewraps": [],
+        "containerId": "ctr-prov-test",
+        "containerManifestHash": input.ctr_manifest_hash,
+        "eventType": "document.link",
+    });
+    let body_hash = hash_canonical_domain(KeyingHashDomain::AccessEventBody, &body);
+    let ev_unsigned = serde_json::json!({
+        "bodyHash": body_hash,
+        "dependencyManifestHashes": [input.ctr_manifest_hash],
+        "eventId": format!("00000000-0000-4000-8000-00000000090{}", input.epoch),
+        "eventType": "document.link",
+        "objectId": DOC_ID,
+        "objectKind": "document",
+        "organizationId": ORG_ID,
+        "previousManifestHash": input.previous_manifest_hash,
+        "signedAt": format!("2026-06-01T00:00:0{}.000Z", 2 + input.epoch),
+        "signerDeviceId": input.alpha_signer_id,
+        "signerKeyFingerprint": alpha_fp,
+        "signerUserId": ALICE_ID,
+        "version": 1,
+    });
+    let ev_sig = sign_canonical_domain(
+        KeyingHashDomain::AccessEventSigning,
+        &ev_unsigned,
+        &input.keys.alpha_sig_sec,
+    );
+    let mut ev_signed = ev_unsigned;
+    ev_signed["signature"] = serde_json::Value::String(ev_sig);
+    let event_hash = hash_canonical_domain(KeyingHashDomain::AccessEvent, &ev_signed);
+    let manifest = serde_json::json!({
+        "epoch": input.epoch,
+        "eventHash": event_hash,
+        "grantRoot": zero_h,
+        "keyTargetHash": zero_h,
+        "objectId": DOC_ID,
+        "objectKind": "document",
+        "organizationId": ORG_ID,
+        "previousManifestHash": input.previous_manifest_hash,
+        "referencedPrincipalHeads": input.referenced_principal_heads,
+        "referencedUserDeviceHeads": [],
+        "structuralHash": zero_h,
+        "version": 1,
+    });
+    let manifest_hash = hash_canonical_domain(KeyingHashDomain::AccessManifest, &manifest);
+    let bundle_val = serde_json::json!({
+        "body": body,
+        "event": ev_signed,
+        "manifest": manifest,
+    });
+    let bundle_json = crate::sync::artifact_from_json(&bundle_val)
+        .expect("doc manifest bundle")
+        .json;
+    let leaf = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+        object_kind: TransparencyManifestObjectKind::Document,
+        object_id: DOC_ID.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        epoch: input.epoch,
+        prev_hash: input.previous_manifest_hash.map(ToOwned::to_owned),
+        manifest_hash: manifest_hash.clone(),
+    });
+    (bundle_json, manifest_hash, leaf)
 }
 
 pub(super) struct EncryptedUpdateWireInput<'a> {

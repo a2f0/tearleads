@@ -19,6 +19,7 @@ import { loadOwnedActiveBlobStage } from "../../workflows/blobs/stageAccess";
 import { publishAppliedContainerRekeyEvents } from "../containers/rekeyEvents";
 import type { ApiServiceRuntime } from "../runtime";
 import { resolveAttachmentMutationTransparencyProof } from "../transparency/attachmentProofAttachment";
+import { enrichDocumentSeedWithContentHeads } from "../transparency/contentHeadLeaves";
 import {
   createDeferredEnvelopeReader,
   summarizeBlobEnvelopeStage,
@@ -198,6 +199,9 @@ async function finalizeAttachmentMutation<TResponse extends object>(
     readonly createdDocumentDekRef?: Parameters<
       typeof resolveAttachmentMutationTransparencyProof
     >[1]["createdDocumentDekRef"];
+    readonly extraLeaves?: Parameters<
+      typeof resolveAttachmentMutationTransparencyProof
+    >[1]["extraLeaves"];
     readonly event: PublishedRealtimeEvent;
     readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
     readonly origin: AttachmentMutationOrigin;
@@ -226,6 +230,9 @@ async function finalizeAttachmentMutation<TResponse extends object>(
       ...(input.createdDocumentDekRef === undefined
         ? {}
         : { createdDocumentDekRef: input.createdDocumentDekRef }),
+      ...(input.extraLeaves === undefined
+        ? {}
+        : { extraLeaves: input.extraLeaves }),
     },
     { knownCheckpoints: input.knownCheckpoints },
   );
@@ -257,6 +264,15 @@ export async function bindBlobAttachment(
   const documentContentKeyEpoch =
     result.createdDocumentContentKeyEpoch ??
     workflowInput.request.documentSync?.contentKeyBundle?.contentKeyEpoch;
+  const enrichedSync = result.response.documentSync
+    ? await enrichDocumentSeedWithContentHeads(
+        runtime,
+        result.response.documentSync,
+      )
+    : null;
+  const response = enrichedSync
+    ? { ...result.response, documentSync: enrichedSync.seed }
+    : result.response;
   return finalizeAttachmentMutation(runtime, {
     attachmentLeaf: result.attachmentTransparencyLeaf,
     containerRekeys: result.containerRekeys,
@@ -268,15 +284,18 @@ export async function bindBlobAttachment(
             documentId: result.response.documentId,
           },
         }),
+    ...(enrichedSync && enrichedSync.leaves.length > 0
+      ? { extraLeaves: enrichedSync.leaves }
+      : {}),
     event: createAttachmentBindDocumentEvent({
       containerIds: result.linkedContainerIds,
       containerPaths: result.containerPaths,
       origin,
-      response: result.response,
+      response,
     }),
     knownCheckpoints,
     origin,
-    response: result.response,
+    response,
   });
 }
 

@@ -77,6 +77,30 @@ pub(super) fn extract_create_content_heads(
     )
 }
 
+/// Extracts `document_content_head` leaves from `POST /blobs/{id}/bind-attachment`
+/// when `documentSync.acceptedOutgoingContentHeads` is present.
+pub(super) fn extract_attachment_bind_content_heads(
+    out: &mut ExtractedObligation,
+    doc_id: &str,
+    req_body: Option<&Value>,
+    resp_body: &Value,
+) -> Result<(), SyncError> {
+    let Some(doc_sync) = resp_body.get("documentSync") else {
+        return Ok(());
+    };
+    let req_outgoing = req_body
+        .and_then(|r| r.get("documentSync"))
+        .and_then(|s| s.get("outgoingUpdates"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice);
+    push_accepted_outgoing_content_heads(
+        out,
+        doc_id,
+        req_outgoing,
+        doc_sync.get("acceptedOutgoingContentHeads"),
+    )
+}
+
 /// Extracts `document_content_head` leaves from `POST /documents/{id}/sync`.
 pub(super) fn extract_sync_content_heads(
     out: &mut ExtractedObligation,

@@ -189,7 +189,8 @@ fn build_initial_reduction_state(
     let mut original_uncommitted_keys: StringMap<Vec<i32>> = StringMap::new();
     let mut uncommitted_by_peer: StringMap<Vec<VerifiedAttributionSpan>> = StringMap::new();
     let mut blank_timestamp_by_update_id: StringMap<Vec<(String, i32)>> = StringMap::new();
-    let mut blank_transparency_by_update_id: StringMap<Vec<(String, i32)>> = StringMap::new();
+    let mut transparency_by_update_id: StringMap<Vec<(String, i32, TransparencyProofCoords)>> =
+        StringMap::new();
 
     for span in pre_covered_spans {
         if span.start_counter < 0
@@ -222,11 +223,15 @@ fn build_initial_reduction_state(
                     (row.peer_id.clone(), row.start_counter),
                 );
             }
-            if !row.transparency.is_complete() && !row.update_id.is_empty() {
+            if !row.update_id.is_empty() {
                 push_map_vec(
-                    &mut blank_transparency_by_update_id,
+                    &mut transparency_by_update_id,
                     &row.update_id,
-                    (row.peer_id.clone(), row.start_counter),
+                    (
+                        row.peer_id.clone(),
+                        row.start_counter,
+                        row.transparency.clone(),
+                    ),
                 );
             }
         } else {
@@ -249,7 +254,7 @@ fn build_initial_reduction_state(
         verified_covered,
         uncommitted_by_peer,
         blank_timestamp_by_update_id,
-        blank_transparency_by_update_id,
+        transparency_by_update_id,
         touched_uncommitted_peers: StringSet::new(),
         new_verified_rows: Vec::new(),
         backfill_server_created_at: Vec::new(),
@@ -331,7 +336,7 @@ struct ReductionState {
     verified_covered: StringMap<Vec<(i32, i32)>>,
     uncommitted_by_peer: StringMap<Vec<VerifiedAttributionSpan>>,
     blank_timestamp_by_update_id: StringMap<Vec<(String, i32)>>,
-    blank_transparency_by_update_id: StringMap<Vec<(String, i32)>>,
+    transparency_by_update_id: StringMap<Vec<(String, i32, TransparencyProofCoords)>>,
     touched_uncommitted_peers: StringSet,
     new_verified_rows: Vec<VerifiedAttributionSpan>,
     backfill_server_created_at: Vec<(String, i32, String)>,
@@ -353,14 +358,19 @@ fn apply_verified_update(state: &mut ReductionState, update: &IncomingAttributio
     }
     if update.transparency.is_complete()
         && !update.update_id.is_empty()
-        && let Some(keys) = state
-            .blank_transparency_by_update_id
-            .remove(&update.update_id)
+        && let Some(entries) = state.transparency_by_update_id.remove(&update.update_id)
     {
-        for (peer_id, start_counter) in keys {
-            state
-                .backfill_transparency
-                .push((peer_id, start_counter, update.transparency.clone()));
+        for (peer_id, start_counter, existing_coords) in entries {
+            let should_upgrade = !existing_coords.is_complete()
+                || (existing_coords.log_id == update.transparency.log_id
+                    && existing_coords.leaf_index < update.transparency.leaf_index);
+            if should_upgrade {
+                state.backfill_transparency.push((
+                    peer_id,
+                    start_counter,
+                    update.transparency.clone(),
+                ));
+            }
         }
     }
     let mut assigned_order: Option<i64> = None;

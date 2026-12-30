@@ -338,19 +338,41 @@ fn build_cli_write_header(
     (wh_json, wh_hash)
 }
 
-fn build_cli_doc_manifest(
+fn build_cli_manifest(
     keys: &CliFixtureKeys,
     identity: &CliIdentityPart,
-    th: &str,
+    kind: TransparencyManifestObjectKind,
+    object_id: &str,
+    ctr_mh: Option<&str>,
 ) -> (String, String, TransparencyLeaf) {
-    let body = serde_json::json!({
-        "blobRewraps": [], "containerId": "ctr-cli", "containerManifestHash": th,
-        "eventType": "document.link",
-    });
+    let zero_h = encode_lower_hex(&[0x33; 32]);
+    let (ev_type, ev_id, body, deps) = match kind {
+        TransparencyManifestObjectKind::Container => (
+            "container.create",
+            "00000000-0000-4000-8000-000000000800",
+            serde_json::json!({
+                "containerKeyEpochId": Value::Null, "containerKeyPublicKey": Value::Null,
+                "directGrants": [], "eventType": "container.create",
+                "metadataDocumentId": format!("meta-{object_id}"), "parentContainerId": Value::Null,
+                "parentManifestHash": Value::Null, "referencedPrincipalHeads": [],
+                "referencedUserDeviceHeads": [], "systemSlot": Value::Null,
+            }),
+            serde_json::json!([]),
+        ),
+        TransparencyManifestObjectKind::Document => (
+            "document.link",
+            "00000000-0000-4000-8000-000000000801",
+            serde_json::json!({
+                "blobRewraps": [], "containerId": "ctr-cli",
+                "containerManifestHash": ctr_mh.unwrap_or(&zero_h), "eventType": "document.link",
+            }),
+            serde_json::json!(ctr_mh.into_iter().collect::<Vec<_>>()),
+        ),
+    };
     let ev_unsigned = serde_json::json!({
         "bodyHash": hash_domain(KeyingHashDomain::AccessEventBody, &body),
-        "dependencyManifestHashes": [], "eventId": "00000000-0000-4000-8000-000000000801",
-        "eventType": "document.link", "objectId": DOC_ID, "objectKind": "document",
+        "dependencyManifestHashes": deps, "eventId": ev_id,
+        "eventType": ev_type, "objectId": object_id, "objectKind": kind.as_str(),
         "organizationId": ORG_ID, "previousManifestHash": Value::Null,
         "signedAt": "2026-06-01T00:00:01.500Z", "signerDeviceId": identity.signer_dev,
         "signerKeyFingerprint": identity.dev_fp, "signerUserId": ALICE_ID, "version": 1,
@@ -363,19 +385,19 @@ fn build_cli_doc_manifest(
     ));
     let manifest = serde_json::json!({
         "epoch": 1, "eventHash": hash_domain(KeyingHashDomain::AccessEvent, &ev_signed),
-        "grantRoot": th, "keyTargetHash": th, "objectId": DOC_ID, "objectKind": "document",
-        "organizationId": ORG_ID, "previousManifestHash": Value::Null,
+        "grantRoot": zero_h, "keyTargetHash": zero_h, "objectId": object_id,
+        "objectKind": kind.as_str(), "organizationId": ORG_ID, "previousManifestHash": Value::Null,
         "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [],
-        "structuralHash": th, "version": 1,
+        "structuralHash": zero_h, "version": 1,
     });
     let mh = hash_domain(KeyingHashDomain::AccessManifest, &manifest);
     let bval = serde_json::json!({ "body": body, "event": ev_signed, "manifest": manifest });
     let json = tearleads_engine::sync::artifact_from_json(&bval)
-        .expect("doc man")
+        .expect("manifest")
         .json;
     let leaf = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
-        object_kind: TransparencyManifestObjectKind::Document,
-        object_id: DOC_ID.to_owned(),
+        object_kind: kind,
+        object_id: object_id.to_owned(),
         organization_id: ORG_ID.to_owned(),
         epoch: 1,
         prev_hash: None,
@@ -501,21 +523,10 @@ fn build_cli_trust_manifest(keys: &CliFixtureKeys) -> (TransparencyTrustManifest
     (manifest, manifest_json)
 }
 
-fn build_cli_tlproof_fixture() -> (String, String) {
-    let keys = CliFixtureKeys::generate();
-    let identity = build_cli_identity_part(&keys);
-    let dek = [0x77_u8; 32];
-    let th = encode_lower_hex(&[0x33; 32]);
-    let (doc_man_json, mh, doc_man_leaf) = build_cli_doc_manifest(&keys, &identity, &th);
-    let (ckb_json, ckb_leaf, update_entry, ch_leaf) =
-        build_cli_ckb_and_update(&keys, &identity, &dek, &mh, &th);
-    let leaves = [
-        identity.pop_leaf,
-        identity.dev_leaf,
-        doc_man_leaf,
-        ckb_leaf,
-        ch_leaf,
-    ];
+fn build_cli_transparency_proof(
+    keys: &CliFixtureKeys,
+    leaves: &[TransparencyLeaf],
+) -> TransparencyProofEnvelope {
     let hashes: Vec<[u8; 32]> = leaves.iter().map(|l| l.leaf_hash().expect("lh")).collect();
     let mut cp = sign_transparency_checkpoint(
         UnsignedTransparencyCheckpoint {
@@ -551,6 +562,48 @@ fn build_cli_tlproof_fixture() -> (String, String) {
             canonical_leaf_json: None,
         })
         .collect();
+    TransparencyProofEnvelope {
+        logs: vec![LogProofBundle {
+            log_id: LOG_ID.to_owned(),
+            current_checkpoint: cp.clone(),
+            witnessed_checkpoint: cp,
+            witness_consistency_proof: Vec::new(),
+            client_consistency_proof: Vec::new(),
+            client_witness_consistency_proof: Vec::new(),
+            inclusions,
+        }],
+    }
+}
+
+fn build_cli_tlproof_fixture() -> (String, String) {
+    let keys = CliFixtureKeys::generate();
+    let identity = build_cli_identity_part(&keys);
+    let dek = [0x77_u8; 32];
+    let (ctr_man_json, ctr_mh, ctr_man_leaf) = build_cli_manifest(
+        &keys,
+        &identity,
+        TransparencyManifestObjectKind::Container,
+        "ctr-cli",
+        None,
+    );
+    let (doc_man_json, mh, doc_man_leaf) = build_cli_manifest(
+        &keys,
+        &identity,
+        TransparencyManifestObjectKind::Document,
+        DOC_ID,
+        Some(&ctr_mh),
+    );
+    let (ckb_json, ckb_leaf, update_entry, ch_leaf) =
+        build_cli_ckb_and_update(&keys, &identity, &dek, &mh, &ctr_mh);
+    let leaves = [
+        identity.pop_leaf,
+        identity.dev_leaf,
+        ctr_man_leaf,
+        doc_man_leaf,
+        ckb_leaf,
+        ch_leaf,
+    ];
+    let transparency_proof = build_cli_transparency_proof(&keys, &leaves);
     let (manifest, manifest_json) = build_cli_trust_manifest(&keys);
     let mut content_keys = BTreeMap::new();
     let _ = content_keys.insert(1_u64, encode_canonical_base64(&dek));
@@ -568,23 +621,13 @@ fn build_cli_tlproof_fixture() -> (String, String) {
             device_state_chain: vec![identity.link_json],
         }],
         principal_policies: Vec::new(),
-        container_manifests: Vec::new(),
+        container_manifests: vec![ctr_man_json],
         document_manifests: vec![doc_man_json],
         content_key_bundles: vec![ckb_json],
         content_keys,
         updates: vec![update_entry],
         historical_checkpoints: Vec::new(),
-        transparency_proof: TransparencyProofEnvelope {
-            logs: vec![LogProofBundle {
-                log_id: LOG_ID.to_owned(),
-                current_checkpoint: cp.clone(),
-                witnessed_checkpoint: cp,
-                witness_consistency_proof: Vec::new(),
-                client_consistency_proof: Vec::new(),
-                client_witness_consistency_proof: Vec::new(),
-                inclusions,
-            }],
-        },
+        transparency_proof,
     };
     (
         serialize_provenance_bundle(&bundle).expect("bundle"),
@@ -595,17 +638,10 @@ fn build_cli_tlproof_fixture() -> (String, String) {
 #[test]
 fn parses_and_scopes_provenance_flags_and_rejects_attribution_offline_with_org()
 -> Result<(), CliError> {
-    let exp = parse_cli_args(&argv(&[
-        "provenance",
-        "export",
-        "/Plan.md",
-        "-o",
-        "/tmp/out.tlproof",
-        "--trust-manifest",
-        "/tmp/manifest.json",
-        "--force",
-        "--json",
-    ]))?;
+    let exp_args: Vec<&str> = "provenance export /Plan.md -o /tmp/out.tlproof --trust-manifest /tmp/manifest.json --force --json"
+        .split_whitespace()
+        .collect();
+    let exp = parse_cli_args(&argv(&exp_args))?;
     assert!(matches!(
         exp.command,
         Command::Provenance(ProvenanceCommand::Export {
@@ -614,27 +650,25 @@ fn parses_and_scopes_provenance_flags_and_rejects_attribution_offline_with_org()
             ..
         })
     ));
-    let ver = parse_cli_args(&argv(&[
-        "provenance",
-        "verify",
-        "/tmp/out.tlproof",
-        "--trust-manifest",
-        "/tmp/manifest.json",
-        "--json",
-    ]))?;
+    let ver_args: Vec<&str> =
+        "provenance verify /tmp/out.tlproof --trust-manifest /tmp/manifest.json --json"
+            .split_whitespace()
+            .collect();
+    let ver = parse_cli_args(&argv(&ver_args))?;
     assert!(matches!(
         ver.command,
         Command::Provenance(ProvenanceCommand::Verify { json: true, .. })
     ));
-    for bad in [
-        &["provenance", "verify", "a.tlproof", "--key-stdin"][..],
-        &["provenance", "verify", "a.tlproof", "--org", "org-1"][..],
-        &["provenance", "verify", "a.tlproof", "--identity", "abcd"][..],
-        &["provenance", "export", "doc-1"][..],
-        &["attribution", "doc-1", "--offline", "--org", "org-1"][..],
+    for line in [
+        "provenance verify a.tlproof --key-stdin",
+        "provenance verify a.tlproof --org org-1",
+        "provenance verify a.tlproof --identity abcd",
+        "provenance export doc-1",
+        "attribution doc-1 --offline --org org-1",
     ] {
+        let bad: Vec<&str> = line.split_whitespace().collect();
         assert!(matches!(
-            parse_cli_args(&argv(bad)),
+            parse_cli_args(&argv(&bad)),
             Err(CliError::Usage(_))
         ));
     }
@@ -689,18 +723,15 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
     let b_str = bundle_path.to_str().expect("utf8");
     let m_str = manifest_path.to_str().expect("utf8");
     let mut io = MockIo::new();
-    run_cli(
-        &argv(&[
-            "provenance",
-            "verify",
-            b_str,
-            "--trust-manifest",
-            m_str,
-            "--json",
-        ]),
-        &mut env,
-        &mut io,
-    )?;
+    let v_args = [
+        "provenance",
+        "verify",
+        b_str,
+        "--trust-manifest",
+        m_str,
+        "--json",
+    ];
+    run_cli(&argv(&v_args), &mut env, &mut io)?;
     let parsed: Value = serde_json::from_str(&io.stdout_str()).expect("json stdout");
     assert_eq!(parsed["status"].as_str(), Some("verified"));
     assert_eq!(parsed["documentId"].as_str(), Some(DOC_ID));
@@ -710,11 +741,7 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
     assert_cli_unpinned_verify(&mut env, b_str)?;
 
     let mut io_text = MockIo::new();
-    run_cli(
-        &argv(&["provenance", "verify", b_str, "--trust-manifest", m_str]),
-        &mut env,
-        &mut io_text,
-    )?;
+    run_cli(&argv(&v_args[..5]), &mut env, &mut io_text)?;
     assert!(io_text.stdout_str().contains("status           verified"));
 
     let mut raw_val: Value = serde_json::from_str(&bundle_json).expect("parse bundle");
@@ -734,17 +761,14 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
     .expect("write");
 
     let mut io_bad = MockIo::new();
-    let res = run_cli(
-        &argv(&[
-            "provenance",
-            "verify",
-            tampered_path.to_str().expect("utf8"),
-            "--trust-manifest",
-            m_str,
-        ]),
-        &mut env,
-        &mut io_bad,
-    );
+    let bad_args = [
+        "provenance",
+        "verify",
+        tampered_path.to_str().expect("utf8"),
+        "--trust-manifest",
+        m_str,
+    ];
+    let res = run_cli(&argv(&bad_args), &mut env, &mut io_bad);
     assert!(res.is_err(), "tampered .tlproof must fail non-zero in CLI");
     Ok(())
 }

@@ -12,8 +12,8 @@ use tearleads_core::transparency::{
 use super::export_bundle::{collect_peer_claim_authors_from_updates, encode_log_id_segment};
 use super::report::verify_provenance_report_to_json;
 use super::test_fixture::{
-    DOC_ID, FixtureOptions, LOG_ID, RevokeDevBMode, U1_ID, build_valid_fixture,
-    build_valid_fixture_with_options, sign_witnessed_checkpoint,
+    DOC_ID, DocManifestChainMode, FixtureOptions, LOG_ID, RevokeDevBMode, U1_ID,
+    build_valid_fixture, build_valid_fixture_with_options, sign_witnessed_checkpoint,
 };
 use super::verify::verify_provenance_bundle_offline;
 
@@ -48,6 +48,7 @@ fn valid_tlproof_bundle_verifies_offline_with_authored_relayed_and_historical_bo
 
     let json_report = verify_provenance_report_to_json(&report);
     assert_eq!(json_report["status"].as_str(), Some("verified"));
+    assert_eq!(json_report["writerAclEvaluated"].as_bool(), Some(false));
     assert_eq!(json_report["documentId"].as_str(), Some(DOC_ID));
     assert_eq!(json_report["updates"].as_array().map(Vec::len), Some(2));
 
@@ -320,7 +321,8 @@ fn tlproof_rejects_stripped_document_access_manifest() {
     let err = verify_provenance_bundle_offline(&stripped_json, Some(&f.manifest_json), None, true)
         .expect_err("stripping documentManifests must fail closed");
     assert!(
-        err.to_string().contains("accessManifestHash"),
+        err.to_string().contains("accessManifestHash")
+            || err.to_string().contains("linkSetManifestHash"),
         "unexpected error: {err}"
     );
 }
@@ -439,4 +441,49 @@ fn tlproof_ignores_foreign_peer_overwrite_of_other_peer_claim() {
     assert_eq!(report.spans.len(), 2);
     assert_eq!(report.spans[0].authority_kind.as_str(), "authored");
     assert_eq!(report.spans[1].authority_kind.as_str(), "relayed");
+}
+
+#[test]
+fn tlproof_rejects_stripped_container_and_predecessor_access_manifests() {
+    let f = build_valid_fixture_with_options(FixtureOptions {
+        doc_manifest_chain: DocManifestChainMode::TwoEpochs,
+        ..FixtureOptions::default()
+    });
+    assert_eq!(f.bundle.container_manifests.len(), 1);
+    assert_eq!(f.bundle.document_manifests.len(), 2);
+    assert!(
+        verify_provenance_bundle_offline(
+            &f.bundle_json,
+            Some(&f.manifest_json),
+            Some(f.witnessed_ts_final + 10),
+            false,
+        )
+        .is_ok(),
+        "two-epoch fixture with full container & predecessor manifests must verify"
+    );
+
+    // 1. Stripping cited container manifest must fail closed.
+    let mut no_ctr = f.bundle.clone();
+    no_ctr.container_manifests.clear();
+    let no_ctr_json = serialize_provenance_bundle(&no_ctr).expect("ser no_ctr");
+    let err_ctr =
+        verify_provenance_bundle_offline(&no_ctr_json, Some(&f.manifest_json), None, true)
+            .expect_err("stripping cited containerManifests must fail closed");
+    assert!(
+        err_ctr.to_string().contains("dependencyManifestHash")
+            || err_ctr.to_string().contains("containerManifests"),
+        "unexpected error: {err_ctr}"
+    );
+
+    // 2. Stripping epoch-1 predecessor document manifest must fail closed.
+    let mut no_pred = f.bundle.clone();
+    no_pred.document_manifests.remove(0);
+    let no_pred_json = serialize_provenance_bundle(&no_pred).expect("ser no_pred");
+    let err_pred =
+        verify_provenance_bundle_offline(&no_pred_json, Some(&f.manifest_json), None, true)
+            .expect_err("stripping cited previousManifestHash must fail closed");
+    assert!(
+        err_pred.to_string().contains("previousManifestHash"),
+        "unexpected error: {err_pred}"
+    );
 }
