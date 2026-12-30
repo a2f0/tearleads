@@ -25,9 +25,9 @@ use tearleads_proto::engine::v1::{
 use super::UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS;
 use crate::documents::tests_moved_note_place::nothing_listed;
 use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
-use crate::queries::tests_query_ops::call_ok;
 use crate::session_state::WasmEngineState;
 use crate::sync::recovery::sync_root_refresh::RootListingRefreshState;
+use crate::test_host::call_state_ok_result as call_ok;
 use crate::test_host::{NativeCallbackHost, call_proto};
 
 const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";

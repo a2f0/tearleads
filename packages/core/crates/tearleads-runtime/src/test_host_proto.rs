@@ -1,5 +1,7 @@
 //! Shared binary Protobuf RPC test helpers used across `tearleads-runtime` unit tests.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
@@ -199,6 +201,20 @@ pub(crate) fn read_blob_proto(
     resp.data.clone()
 }
 
+pub(crate) fn upsert_container_req_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::UpsertContainerRequest,
+) {
+    let _: pb::UpsertContainerResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/UpsertContainer",
+        req,
+    )
+    .expect("upsertContainer proto RPC");
+}
+
 pub(crate) fn upsert_container_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
@@ -206,18 +222,52 @@ pub(crate) fn upsert_container_proto(
     organization_id: &str,
     display_name: Option<&str>,
 ) {
-    let _: pb::UpsertContainerResponse = call_proto(
+    upsert_container_req_proto(
         host,
         state,
-        "tearleads.engine.v1.EngineContainerService/UpsertContainer",
         &pb::UpsertContainerRequest {
             id: id.to_owned(),
             organization_id: organization_id.to_owned(),
             display_name: display_name.map(str::to_owned),
             ..Default::default()
         },
+    );
+}
+
+pub(crate) fn set_container_primary_doc_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    container_id: &str,
+    document_id: Option<&str>,
+    peer_seed: &str,
+) -> pb::ProjectionContainerNode {
+    let resp: pb::SetContainerPrimaryDocumentResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/SetContainerPrimaryDocument",
+        &pb::SetContainerPrimaryDocumentRequest {
+            container_id: container_id.to_owned(),
+            document_id: document_id.map(str::to_owned),
+            runtime_peer_seed: peer_seed.to_owned(),
+            user_id: None,
+        },
     )
-    .expect("upsertContainer proto RPC");
+    .expect("setContainerPrimaryDocument proto RPC");
+    resp.container.expect("container")
+}
+
+pub(crate) fn save_document_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::SaveDocumentRequest,
+) -> pb::SaveDocumentResponse {
+    call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
+        req,
+    )
+    .expect("saveDocument proto RPC")
 }
 
 pub(crate) fn save_note_proto(
@@ -228,10 +278,9 @@ pub(crate) fn save_note_proto(
     peer_seed: &str,
     text: &str,
 ) {
-    let _: pb::SaveDocumentResponse = call_proto(
+    let _ = save_document_proto(
         host,
         state,
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
         &save_doc_proto_req(
             local_id,
             peer_seed,
@@ -240,8 +289,7 @@ pub(crate) fn save_note_proto(
             None,
             Some(text),
         ),
-    )
-    .expect("saveDocument proto RPC");
+    );
 }
 
 pub(crate) fn set_org_sync_pause_proto(
@@ -282,6 +330,102 @@ pub(crate) fn delete_document_proto(
         },
     )
     .expect("deleteDocument proto RPC")
+}
+
+pub(crate) fn record_blob_thumbnail_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    storage_key: &str,
+    status: pb::BlobThumbnailStatus,
+    mime_type: Option<&str>,
+    renderer_version: Option<u32>,
+) -> pb::RecordBlobThumbnailResponse {
+    call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineThumbnailService/RecordBlobThumbnail",
+        &pb::RecordBlobThumbnailRequest {
+            storage_key: storage_key.to_owned(),
+            status: status.into(),
+            mime_type: mime_type.map(str::to_owned),
+            renderer_version,
+        },
+    )
+    .expect("recordBlobThumbnail proto RPC")
+}
+
+pub(crate) fn get_blob_thumbnail_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    storage_key: &str,
+) -> Option<pb::BlobThumbnailEntry> {
+    let resp: pb::GetBlobThumbnailResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineThumbnailService/GetBlobThumbnail",
+        &pb::GetBlobThumbnailRequest {
+            storage_key: storage_key.to_owned(),
+        },
+    )
+    .expect("getBlobThumbnail proto RPC");
+    resp.thumbnail
+}
+
+pub(crate) fn get_container_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    id: &str,
+) -> Option<pb::ContainerSummary> {
+    let resp: pb::GetContainerResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/GetContainer",
+        &pb::GetContainerRequest { id: id.to_owned() },
+    )
+    .expect("getContainer proto RPC");
+    resp.container
+}
+
+pub(crate) fn list_slice_revisions_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+) -> Vec<pb::SliceRevisionEntry> {
+    let resp: pb::ListSliceRevisionsResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineSliceService/ListSliceRevisions",
+        &pb::ListSliceRevisionsRequest {},
+    )
+    .expect("listSliceRevisions proto RPC");
+    resp.revisions
+}
+
+pub(crate) fn search_documents_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::SearchDocumentsRequest,
+) -> pb::SearchDocumentsResponse {
+    call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineQueryService/SearchDocuments",
+        req,
+    )
+    .expect("searchDocuments proto RPC")
+}
+
+pub(crate) fn nullable_fields(pairs: &[(&str, &str)]) -> HashMap<String, pb::NullableStringValue> {
+    pairs
+        .iter()
+        .map(|(k, v)| {
+            (
+                (*k).to_owned(),
+                pb::NullableStringValue {
+                    value: Some((*v).to_owned()),
+                },
+            )
+        })
+        .collect()
 }
 
 /// Builds a `SaveDocumentRequest` for `EngineDocumentService/SaveDocument` tests.

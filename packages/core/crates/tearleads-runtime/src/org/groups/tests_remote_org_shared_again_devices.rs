@@ -1,7 +1,7 @@
 //! The server answers with devices of the user that this device refuses.
 
 use super::*;
-use crate::queries::tests_query_ops::slice_rev;
+use crate::test_host::slice_rev;
 
 fn about_carol(code: &str, times: i64) -> Vec<(String, Option<String>, i64)> {
     vec![(code.to_owned(), Some(CAROL_ID.to_owned()), times)]
