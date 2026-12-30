@@ -1,8 +1,9 @@
 //! Domain types for `.tlproof` v1 offline provenance bundles and verified
 //! cryptographic/transparency reports.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::keying::KeyingResult;
 use crate::keying::enums::ManagedPrincipalKind;
 use crate::transparency::{
     SignedTransparencyCheckpoint, TransparencyProofEnvelope, TransparencyTrustManifest,
@@ -19,6 +20,9 @@ pub const MAX_PROVENANCE_BUNDLE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Hard cap on updates carried inside one `.tlproof` v1 bundle.
 pub const MAX_PROVENANCE_UPDATES: usize = 20_000;
+
+/// Hard cap on per-log Merkle inclusions carried inside one `.tlproof` v1 bundle.
+pub const MAX_PROVENANCE_INCLUSIONS: usize = 25_000;
 
 /// Verified identity and `UserDeviceState` chain for one participating user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,21 +176,24 @@ impl ProvenanceVerifyOptions {
 }
 
 /// One cryptographically verified signer key derived from a verified
-/// `RootIdentityPop` and `UserDeviceState` chain.
+/// `RootIdentityPop` and `UserDeviceState` chain, including its verified
+/// active state-hash window for revocation enforcement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedProvenanceSigner {
     /// Owning user identifier.
     pub user_id: String,
-    /// Canonical signer device identifier (`"root"` or `device:<uuid>:<stateHash>`).
+    /// Canonical signer device identifier (`"root"` or `device:<uuid>`).
     pub device_id: String,
     /// Stable device UUID (`None` for `"root"`).
     pub raw_device_uuid: Option<String>,
-    /// Optional human-readable device label from `UserDeviceState`.
-    pub device_label: Option<String>,
     /// 64-hex SHA-256 fingerprint of `signing_public_key`.
     pub key_fingerprint: String,
     /// Raw ML-DSA-87 verifying public key bytes (2,592 bytes).
     pub signing_public_key: Vec<u8>,
+    /// Verified `UserDeviceState` hashes where this device was active.
+    pub active_state_hashes: BTreeSet<String>,
+    /// Whether this signer is active at the head of its verified device chain.
+    pub active_at_head: bool,
 }
 
 /// Verified per-update cryptographic & witnessed-transparency result.
@@ -214,8 +221,6 @@ pub struct VerifiedUpdateCrypto {
     pub writer_user_id: String,
     /// Verified writer device ID (`"root"` or `device:<uuid>:<stateHash>`).
     pub writer_device_id: String,
-    /// Verified writer device label from `UserDeviceState`, if any.
-    pub writer_device_label: Option<String>,
     /// Verified writer key fingerprint.
     pub writer_key_fingerprint: String,
     /// Writer-signed ISO-8601 timestamp (`WriteHeader.signedAt`).
@@ -288,4 +293,34 @@ pub struct VerifiedCoreProvenance {
     pub historical_checkpoints: Vec<VerifiedHistoricalCheckpoint>,
     /// Total distinct transparency leaves verified directly in `witnessedCheckpoint`.
     pub verified_leaf_count: usize,
+}
+
+impl VerifiedCoreProvenance {
+    /// Resolves an authorized signer matching `(user_id, device_id, key_fingerprint)`
+    /// under the exact same `UserDeviceState` revocation-window rules enforced on
+    /// `WriteHeader`s, access manifests, content-key bundles, and policy states.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `unauthorized` or `signer_mismatch` when the key is unknown,
+    /// bound to another device/root, revoked at head, or inactive at the cited
+    /// `UserDeviceState` hash.
+    pub fn resolve_authorized_signer(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        key_fingerprint: &str,
+    ) -> KeyingResult<&VerifiedProvenanceSigner> {
+        let Some(signer) = self
+            .signers
+            .iter()
+            .find(|s| s.user_id == user_id && s.key_fingerprint == key_fingerprint)
+        else {
+            return crate::keying::refuse(
+                crate::keying::KeyingVerificationCode::Unauthorized,
+                "signer key is not verified in any provenance user identity or device chain",
+            );
+        };
+        super::verify_identities::check_signer_authorization(signer, device_id)
+    }
 }

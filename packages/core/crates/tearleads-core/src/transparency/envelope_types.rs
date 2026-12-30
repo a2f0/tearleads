@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::c2sp::{C2spCheckpointNote, validate_c2sp_origin};
 use super::checkpoint::{SignedTransparencyCheckpoint, check_checkpoint_pair_equivocation};
-use super::envelope_parse::{MAX_ENVELOPE_INCLUSIONS, TransparencyInclusionProofEntry};
+use super::envelope_parse::TransparencyInclusionProofEntry;
 use super::frame::{digest_from_hex, rfc6962_empty_tree_hash};
 use super::freshness::{TransparencyFreshnessStatus, UnwitnessedCheckpointQueue};
 use super::leaf::MAX_TRANSPARENCY_SAFE_INT;
@@ -414,8 +414,9 @@ pub(super) fn parse_expected_anchors(
 
 pub(super) fn index_inclusions(
     inclusions: &[TransparencyInclusionProofEntry],
+    max_inclusions_per_log: usize,
 ) -> KeyingResult<BTreeMap<&str, (u64, Vec<Digest>)>> {
-    if inclusions.len() > MAX_ENVELOPE_INCLUSIONS {
+    if inclusions.len() > max_inclusions_per_log {
         return refuse(
             KeyingVerificationCode::InvalidShape,
             "transparency log proof bundle.inclusions exceeds maximum cap",

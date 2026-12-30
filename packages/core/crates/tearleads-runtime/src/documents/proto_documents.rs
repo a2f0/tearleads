@@ -346,6 +346,6 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         &mut self,
         request: VerifyProvenanceBundleRequest,
     ) -> Result<VerifyProvenanceBundleResponse, Self::Error> {
-        handle_verify_provenance_bundle(&request)
+        handle_verify_provenance_bundle(self, &request)
     }
 }

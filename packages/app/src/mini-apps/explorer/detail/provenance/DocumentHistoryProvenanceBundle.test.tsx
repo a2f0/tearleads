@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import {
-  type DocumentProvenanceBundleState,
   parseVerifiedProvenanceBundleReport,
   type VerifiedProvenanceBundleSummary,
 } from "../../../../stores/document-history/documentProvenanceBundle";
+import type { DocumentProvenanceBundleState } from "../../../../stores/document-history/documentProvenanceBundleMachine";
 import { DocumentHistoryProvenanceBundle } from "./DocumentHistoryProvenanceBundle";
 
 afterEach(cleanup);
@@ -36,6 +36,7 @@ const SAMPLE_REPORT: VerifiedProvenanceBundleSummary = {
   organizationId: "org-1",
   replayedOpCount: 12,
   replayedPeerCount: 2,
+  status: "verified",
   updates: [
     {
       causalDependencyUpdateIds: [],
@@ -47,13 +48,18 @@ const SAMPLE_REPORT: VerifiedProvenanceBundleSummary = {
       updateId: "u-1",
       witnessedUpperBoundUnixSeconds: 1_780_272_060,
       writerDeviceId: "device:dev-1:hash1",
-      writerDeviceLabel: "Laptop",
       writerKeyFingerprint: "abcdef1234567890abcdef1234567890",
       writerUserId: "alice-user",
     },
   ],
-  usedEmbeddedTrustManifest: true,
+  usedEmbeddedTrustManifest: false,
   verifiedLeafCount: 5,
+};
+
+const SAMPLE_UNPINNED_REPORT: VerifiedProvenanceBundleSummary = {
+  ...SAMPLE_REPORT,
+  status: "verified_unpinned",
+  usedEmbeddedTrustManifest: true,
 };
 
 function renderControls(state: DocumentProvenanceBundleState) {
@@ -84,18 +90,30 @@ function renderControls(state: DocumentProvenanceBundleState) {
   };
 }
 
-test("parseVerifiedProvenanceBundleReport parses valid JSON and rejects malformed input", () => {
+test("parseVerifiedProvenanceBundleReport parses pinned and unpinned JSON and rejects mismatched status", () => {
   expect(parseVerifiedProvenanceBundleReport(SAMPLE_REPORT)).toEqual(
     SAMPLE_REPORT,
   );
+  expect(parseVerifiedProvenanceBundleReport(SAMPLE_UNPINNED_REPORT)).toEqual(
+    SAMPLE_UNPINNED_REPORT,
+  );
+  expect(
+    parseVerifiedProvenanceBundleReport({
+      ...SAMPLE_REPORT,
+      usedEmbeddedTrustManifest: true,
+    }),
+  ).toBeNull();
   expect(parseVerifiedProvenanceBundleReport(null)).toBeNull();
   expect(
     parseVerifiedProvenanceBundleReport({ documentId: "doc-1" }),
   ).toBeNull();
 });
 
-test("triggers export and offline file verification actions", () => {
+test("triggers export and offline file verification actions and displays sensitivity notice", () => {
   const view = renderControls({ status: "idle" });
+  expect(view.container.textContent).toContain(
+    "plaintext document history and epoch content encryption keys",
+  );
   fireEvent.click(view.getByRole("button", { name: "Export .tlproof" }));
   expect(view.getExportClicks()).toBe(1);
 
@@ -108,7 +126,7 @@ test("triggers export and offline file verification actions", () => {
   expect(view.verifiedFiles).toEqual(["sample.tlproof"]);
 });
 
-test("renders verified contributors, log quorum, witnessed upper bounds, and tamper errors", () => {
+test("renders pinned verified report, warning banner for verified_unpinned, and tamper errors", () => {
   const verifiedView = renderControls({
     fileName: "doc-1.tlproof",
     report: SAMPLE_REPORT,
@@ -116,7 +134,7 @@ test("renders verified contributors, log quorum, witnessed upper bounds, and tam
   });
   const text = verifiedView.container.textContent ?? "";
   expect(text).toContain("Verified doc-1.tlproof offline.");
-  expect(text).toContain("embedded trust manifest");
+  expect(text).toContain("pinned trust manifest");
   expect(text).toContain("alice-user (abcdef123456, 12 ops)");
   expect(text).toContain(
     "transparency.tearleads.com/v1/local (tree 5, quorum 1/1)",
@@ -126,6 +144,21 @@ test("renders verified contributors, log quorum, witnessed upper bounds, and tam
   );
   fireEvent.click(verifiedView.getByRole("button", { name: "Dismiss" }));
   expect(verifiedView.getResetClicks()).toBe(1);
+
+  cleanup();
+  const unpinnedView = renderControls({
+    fileName: "external.tlproof",
+    report: SAMPLE_UNPINNED_REPORT,
+    status: "verified_unpinned",
+  });
+  const warningBanner = unpinnedView.container.querySelector(
+    '[data-notice-tone="warning"]',
+  );
+  expect(warningBanner).not.toBeNull();
+  expect(warningBanner?.textContent).toContain(
+    "Verified external.tlproof offline (unpinned trust manifest).",
+  );
+  expect(warningBanner?.textContent).toContain("embedded trust manifest");
 
   cleanup();
   const errorView = renderControls({

@@ -1,0 +1,297 @@
+//! Scripted-HTTP end-to-end test for [`ExportProvenanceBundleStepMachine`]
+//! covering `FetchProjection -> FetchDekLog (paginated, empty epoch 1 -> epoch 2)
+//! -> PullUpdates (paginated, relayed PeerClaim author) -> FetchUserIdentity ->
+//! FetchDeviceStates (paginated + stall refusal) -> FetchCheckpoint ->
+//! FetchInclusion -> self-verified .tlproof v1`.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::similar_names,
+    clippy::too_many_lines
+)]
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use serde_json::{Value, json};
+use tearleads_client::ports::HttpResponse;
+use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringMap;
+use tearleads_core::encode_lower_hex;
+use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::provenance::parse_provenance_bundle;
+use tearleads_core::transparency::rfc6962_create_inclusion_proof;
+use tearleads_sqlite::NativeSqliteConnection;
+use zeroize::Zeroizing;
+
+use super::export::{ExportProvenanceBundleParams, ExportProvenanceBundleStepMachine};
+use super::export_bundle::{
+    CollectedProjectionArtifacts, encode_log_id_segment, ingest_dek_log_page,
+};
+use super::export_http::{ExportWork, PendingUserIdentity, ingest_device_states_page};
+use super::export_test_fixture::{
+    BOB_ID, ExportTestWorld, NOW_ISO, NOW_MS, WIT_TS, build_export_test_world,
+};
+use super::test_fixture::{ALICE_ID, API_ORIGIN, DOC_ID, LOG_ID, ORG_ID};
+use super::verify::verify_provenance_bundle_offline;
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync::document_sync_wire::WriterKeyIdentity;
+use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::mutations::wraps::CallerUnwrapKeys;
+use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
+use crate::test_support::TestRng;
+
+fn serve_scripted_request(world: &ExportTestWorld, path: &str, req_body: &[u8]) -> Value {
+    let encoded_log = encode_log_id_segment(LOG_ID);
+    if path == "/documents/writer-projections/query" {
+        world.proj_batch.clone()
+    } else if path == format!("/documents/{DOC_ID}/dek-log") {
+        json!({
+            "documentId": DOC_ID,
+            "epochs": [{ "contentKeyEpoch": 1, "signedBundle": world.ckb1_signed_bundle }],
+            "hasMore": true,
+        })
+    } else if path == format!("/documents/{DOC_ID}/dek-log?afterKeyEpoch=1") {
+        json!({
+            "documentId": DOC_ID,
+            "epochs": [{ "contentKeyEpoch": 2, "signedBundle": world.ckb2_signed_bundle }],
+            "hasMore": false,
+        })
+    } else if path == format!("/documents/{DOC_ID}/sync") {
+        let body: Value = serde_json::from_slice(req_body).unwrap();
+        if body.get("pullCursor").and_then(Value::as_str) == Some("cur-2") {
+            json!({
+                "updates": [world.u2_wire],
+                "pullPage": { "hasMore": false, "nextCursor": Value::Null },
+            })
+        } else {
+            json!({
+                "updates": [world.u1_wire],
+                "pullPage": { "hasMore": true, "nextCursor": "cur-2" },
+            })
+        }
+    } else if path == format!("/auth/user-identity/{ALICE_ID}") {
+        json!({
+            "rootSigningPublicKey": encode_canonical_base64(&world.alice.root_pub),
+            "rootRecoveryPublicKey": encode_canonical_base64(&world.alice.rec_pub),
+            "rootIdentityPop": serde_json::from_str::<Value>(&world.alice.pop_json).unwrap(),
+        })
+    } else if path == format!("/auth/user-identity/{BOB_ID}") {
+        json!({
+            "rootSigningPublicKey": encode_canonical_base64(&world.bob.root_pub),
+            "rootRecoveryPublicKey": encode_canonical_base64(&world.bob.rec_pub),
+            "rootIdentityPop": serde_json::from_str::<Value>(&world.bob.pop_json).unwrap(),
+        })
+    } else if path == format!("/auth/device-states/{ALICE_ID}") {
+        json!({
+            "links": [serde_json::from_str::<Value>(&world.alice.links[0]).unwrap()],
+            "hasMore": true,
+        })
+    } else if path == format!("/auth/device-states/{ALICE_ID}?afterVersion=1") {
+        json!({
+            "links": [serde_json::from_str::<Value>(&world.alice.links[1]).unwrap()],
+            "hasMore": false,
+        })
+    } else if path == format!("/auth/device-states/{BOB_ID}") {
+        json!({
+            "links": [serde_json::from_str::<Value>(&world.bob.links[0]).unwrap()],
+            "hasMore": false,
+        })
+    } else if path == format!("/transparency/logs/{encoded_log}/checkpoint") {
+        json!({ "signedCheckpoint": world.cp_wire, "witnessedCheckpoint": world.cp_wire })
+    } else if let Some(q) = path.strip_prefix(&format!(
+        "/transparency/logs/{encoded_log}/proofs/inclusion?"
+    )) {
+        let lh = q
+            .split('&')
+            .find_map(|p| p.strip_prefix("leafHash="))
+            .unwrap();
+        let idx = *world
+            .hash_to_idx
+            .get(lh)
+            .unwrap_or_else(|| panic!("unknown leafHash requested: {lh}"));
+        let audit_path: Vec<String> =
+            rfc6962_create_inclusion_proof(&world.leaf_hashes, idx as u64)
+                .unwrap()
+                .iter()
+                .map(|h| encode_lower_hex(h))
+                .collect();
+        json!({ "leafHash": lh, "leafIndex": idx as u64, "auditPath": audit_path })
+    } else {
+        panic!("unexpected HTTP path: {path}");
+    }
+}
+
+#[test]
+fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim_author() {
+    let mut rng = TestRng(0x41);
+    let world = build_export_test_world(&mut rng);
+
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut conn, i64::try_from(NOW_MS).unwrap()).unwrap();
+    let mut user_sks = StringMap::new();
+    user_sks.insert(
+        world.alice.enc_fp.clone(),
+        Zeroizing::new(world.alice.enc_sec.clone()),
+    );
+    let mut exec = DefaultSyncLaneExecutor::new(
+        world.author.clone(),
+        CallerUnwrapKeys {
+            user_secret_keys_by_fingerprint: user_sks,
+            group_secret_keys_by_epoch_id: StringMap::new(),
+        },
+        "documents",
+        1,
+    );
+    let _ = exec.register_trusted_signer_key(
+        WriterKeyIdentity::new(ALICE_ID, &world.alice.dev_signer_id, &world.alice.dev_fp),
+        world.alice.dev_pub.clone(),
+    );
+    exec.set_transparency_manifest(Some(world.manifest.clone()));
+
+    let mut held = HeldProjectionCitations::default();
+    let mut machine = ExportProvenanceBundleStepMachine::new(ExportProvenanceBundleParams {
+        document_id: DOC_ID.to_owned(),
+        trust_manifest_json: None,
+    });
+    let mut seen_urls = Vec::new();
+    let mut incoming = None;
+    let done_val = loop {
+        let mut deps = StepRuntimeDeps::<
+            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
+        > {
+            exec: &mut exec,
+            storage: &mut conn,
+            blob_store: None,
+            crypto: &PureRustBulkCrypto,
+            rng: &mut rng,
+            held_citations: &mut held,
+            editing_sessions: None,
+            env: StepHttpEnv {
+                api_origin: API_ORIGIN,
+                bearer_token: Some("tok-export"),
+                now_ms: NOW_MS,
+                now_iso: NOW_ISO,
+            },
+        };
+        match machine.step(&mut deps, incoming.take()).unwrap() {
+            SyncStepProgress::Done(val) => break val,
+            SyncStepProgress::NeedHttp(req) => {
+                let path = req
+                    .url
+                    .strip_prefix(API_ORIGIN)
+                    .unwrap_or(&req.url)
+                    .to_owned();
+                seen_urls.push(path.clone());
+                let body_val = serve_scripted_request(&world, &path, &req.body);
+                incoming = Some(Ok(HttpResponse {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: serde_json::to_vec(&body_val).unwrap(),
+                }));
+            }
+        }
+    };
+
+    assert_eq!(done_val["status"].as_str(), Some("exported"));
+    assert!(
+        seen_urls
+            .iter()
+            .any(|u| u.ends_with("/dek-log?afterKeyEpoch=1"))
+    );
+    assert!(
+        seen_urls
+            .iter()
+            .any(|u| u.ends_with(&format!("/auth/user-identity/{BOB_ID}")))
+    );
+    assert!(
+        seen_urls
+            .iter()
+            .any(|u| u.ends_with(&format!("/auth/device-states/{ALICE_ID}?afterVersion=1")))
+    );
+
+    let bundle_json = done_val["bundleJson"].as_str().unwrap();
+    let bundle = parse_provenance_bundle(bundle_json).unwrap();
+    assert_eq!(bundle.content_key_bundles.len(), 2);
+    assert_eq!(bundle.user_identities.len(), 2);
+
+    let report = verify_provenance_bundle_offline(
+        bundle_json,
+        Some(&world.manifest_json),
+        Some(WIT_TS + 5),
+        false,
+    )
+    .unwrap();
+    assert!(!report.used_embedded_trust_manifest);
+    assert_eq!(report.updates.len(), 2);
+    assert!(
+        report
+            .spans
+            .iter()
+            .any(|s| s.author_user_id == BOB_ID && s.authority_kind.as_str() == "relayed"),
+        "expected relayed span attributed to Bob, got: {:?}",
+        report.spans
+    );
+}
+
+#[test]
+fn export_rejects_stalled_device_states_and_dek_log_pagination() {
+    let mut work = ExportWork {
+        doc_projection: Value::Null,
+        proj: CollectedProjectionArtifacts {
+            organization_id: ORG_ID.to_owned(),
+            container_manifests: Vec::new(),
+            document_manifests: Vec::new(),
+            content_key_bundles_by_epoch: BTreeMap::new(),
+            principal_policies: Vec::new(),
+            cited_user_ids: BTreeSet::new(),
+        },
+        expected_ls: String::new(),
+        expected_th: String::new(),
+        current_epoch: 1,
+        current_commitment: String::new(),
+        deks: BTreeMap::new(),
+        raw_updates: Vec::new(),
+        seen_cursors: BTreeSet::new(),
+        pending_users: VecDeque::new(),
+        active_user: Some(PendingUserIdentity {
+            user_id: ALICE_ID.to_owned(),
+            root_signing_public_key: String::new(),
+            root_recovery_public_key: String::new(),
+            root_identity_pop_json: String::new(),
+            device_state_chain: Vec::new(),
+            next_after_version: Some(2),
+        }),
+        identities: Vec::new(),
+        updates: Vec::new(),
+        pending_checkpoint_logs: VecDeque::new(),
+        active_checkpoint_log: None,
+        witnessed_by_log: BTreeMap::new(),
+        pending_inclusions: VecDeque::new(),
+        active_inclusion: None,
+        inclusions_by_log: BTreeMap::new(),
+    };
+    let stalled_resp = json!({
+        "links": [{ "state": { "version": 2 } }],
+        "hasMore": true,
+    });
+    assert!(ingest_device_states_page(&mut work, &stalled_resp).is_err());
+
+    work.active_user.as_mut().unwrap().next_after_version = None;
+    let empty_resp = json!({ "links": [], "hasMore": true });
+    assert!(ingest_device_states_page(&mut work, &empty_resp).is_err());
+
+    let mut last_ep = 1_u32;
+    let mut out = BTreeMap::new();
+    let mut cited = BTreeSet::new();
+    let empty_dek = json!({ "documentId": DOC_ID, "epochs": [], "hasMore": true });
+    assert!(ingest_dek_log_page(DOC_ID, &mut last_ep, &empty_dek, &mut out, &mut cited).is_err());
+    let non_inc = json!({
+        "documentId": DOC_ID,
+        "epochs": [{ "contentKeyEpoch": 1, "signedBundle": { "contentKeyEpoch": 1 } }],
+        "hasMore": false,
+    });
+    assert!(ingest_dek_log_page(DOC_ID, &mut last_ep, &non_inc, &mut out, &mut cited).is_err());
+}

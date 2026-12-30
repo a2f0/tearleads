@@ -91,6 +91,7 @@ pub(crate) use checkpoint_parse::parse_signed_transparency_checkpoint_value;
 pub use checkpoint_parse::{
     parse_canonical_signed_transparency_checkpoint, parse_signed_transparency_checkpoint,
 };
+pub(crate) use envelope::verify_transparency_proof_envelope_detailed_with_cap;
 pub use envelope::{
     CheckpointSlot, ConflictingCheckpointRef, ExpectedLogPinAnchor, TransparencyPinAnchor,
     TransparencyProofError, TransparencyProofFailureKind, TransparencyVerificationPolicy,
@@ -99,7 +100,7 @@ pub use envelope::{
     verify_transparency_proof_envelope, verify_transparency_proof_envelope_detailed,
 };
 pub use envelope_encode::encode_transparency_proof_envelope_json;
-pub(crate) use envelope_parse::parse_transparency_proof_envelope_value;
+pub(crate) use envelope_parse::parse_transparency_proof_envelope_value_with_cap;
 pub use envelope_parse::{
     KnownLogCheckpoint, LogProofBundle, MAX_ENVELOPE_INCLUSIONS, MAX_ENVELOPE_LOGS,
     TransparencyInclusionProofEntry, TransparencyProofEnvelope, VerifiedEnvelopeLeafIndex,

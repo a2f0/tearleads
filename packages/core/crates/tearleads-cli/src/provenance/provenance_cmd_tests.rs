@@ -21,14 +21,15 @@ use tearleads_core::provenance::{
     serialize_provenance_bundle,
 };
 use tearleads_core::transparency::{
-    DocumentContentHeadLeaf, DocumentContentKeyBundleLeaf, GenesisSnapshotAnchor, LogProofBundle,
-    PinnedWitnessKey, TRANSPARENCY_TRUST_MANIFEST_VERSION, TransparencyDeploymentTier,
-    TransparencyInclusionProofEntry, TransparencyLeaf, TransparencyProofEnvelope,
-    TransparencyTrustManifest, TrustedTransparencyLog, UnsignedRootIdentityPop,
-    UnsignedTransparencyCheckpoint, UserDeviceStateHeadLeaf, WitnessCosignatureAlgorithm,
-    compute_committed_version_vector_hash, ed25519_public_key_from_seed,
-    rfc6962_create_inclusion_proof, rfc6962_merkle_root, serialize_transparency_trust_manifest,
-    sign_root_identity_pop, sign_transparency_checkpoint, sign_witness_cosignature_ed25519,
+    AccessManifestHeadLeaf, DocumentContentHeadLeaf, DocumentContentKeyBundleLeaf,
+    GenesisSnapshotAnchor, LogProofBundle, PinnedWitnessKey, TRANSPARENCY_TRUST_MANIFEST_VERSION,
+    TransparencyDeploymentTier, TransparencyInclusionProofEntry, TransparencyLeaf,
+    TransparencyManifestObjectKind, TransparencyProofEnvelope, TransparencyTrustManifest,
+    TrustedTransparencyLog, UnsignedRootIdentityPop, UnsignedTransparencyCheckpoint,
+    UserDeviceStateHeadLeaf, WitnessCosignatureAlgorithm, compute_committed_version_vector_hash,
+    ed25519_public_key_from_seed, rfc6962_create_inclusion_proof, rfc6962_merkle_root,
+    serialize_transparency_trust_manifest, sign_root_identity_pop, sign_transparency_checkpoint,
+    sign_witness_cosignature_ed25519,
 };
 use tearleads_engine::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
 use tearleads_engine::crdt::get_import_blob_metadata;
@@ -337,19 +338,65 @@ fn build_cli_write_header(
     (wh_json, wh_hash)
 }
 
+fn build_cli_doc_manifest(
+    keys: &CliFixtureKeys,
+    identity: &CliIdentityPart,
+    th: &str,
+) -> (String, String, TransparencyLeaf) {
+    let body = serde_json::json!({
+        "blobRewraps": [], "containerId": "ctr-cli", "containerManifestHash": th,
+        "eventType": "document.link",
+    });
+    let ev_unsigned = serde_json::json!({
+        "bodyHash": hash_domain(KeyingHashDomain::AccessEventBody, &body),
+        "dependencyManifestHashes": [], "eventId": "00000000-0000-4000-8000-000000000801",
+        "eventType": "document.link", "objectId": DOC_ID, "objectKind": "document",
+        "organizationId": ORG_ID, "previousManifestHash": Value::Null,
+        "signedAt": "2026-06-01T00:00:01.500Z", "signerDeviceId": identity.signer_dev,
+        "signerKeyFingerprint": identity.dev_fp, "signerUserId": ALICE_ID, "version": 1,
+    });
+    let mut ev_signed = ev_unsigned.clone();
+    ev_signed["signature"] = Value::String(sign_domain(
+        KeyingHashDomain::AccessEventSigning,
+        &ev_unsigned,
+        &keys.dev_sig_sec,
+    ));
+    let manifest = serde_json::json!({
+        "epoch": 1, "eventHash": hash_domain(KeyingHashDomain::AccessEvent, &ev_signed),
+        "grantRoot": th, "keyTargetHash": th, "objectId": DOC_ID, "objectKind": "document",
+        "organizationId": ORG_ID, "previousManifestHash": Value::Null,
+        "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [],
+        "structuralHash": th, "version": 1,
+    });
+    let mh = hash_domain(KeyingHashDomain::AccessManifest, &manifest);
+    let bval = serde_json::json!({ "body": body, "event": ev_signed, "manifest": manifest });
+    let json = tearleads_engine::sync::artifact_from_json(&bval)
+        .expect("doc man")
+        .json;
+    let leaf = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+        object_kind: TransparencyManifestObjectKind::Document,
+        object_id: DOC_ID.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        epoch: 1,
+        prev_hash: None,
+        manifest_hash: mh.clone(),
+    });
+    (json, mh, leaf)
+}
+
 fn build_cli_ckb_and_update(
     keys: &CliFixtureKeys,
     identity: &CliIdentityPart,
     dek: &[u8; 32],
+    mh: &str,
+    th: &str,
 ) -> (
     String,
     TransparencyLeaf,
     ProvenanceUpdateEntry,
     TransparencyLeaf,
 ) {
-    let mh = encode_lower_hex(&[0x22; 32]);
-    let th = encode_lower_hex(&[0x33; 32]);
-    let (ckb_json, ckb_leaf) = build_cli_ckb(keys, identity, dek, &mh, &th);
+    let (ckb_json, ckb_leaf) = build_cli_ckb(keys, identity, dek, mh, th);
 
     let peer_salt = encode_lower_hex(&[0xc1; 16]);
     let peer = derive_peer_claim_peer_id(&keys.dev_sig_pub, DOC_ID, &peer_salt).expect("peer");
@@ -394,8 +441,8 @@ fn build_cli_ckb_and_update(
             &u1_meta.dependency_version_vector,
         ),
         &pt_hash,
-        &mh,
-        &th,
+        mh,
+        th,
     );
     let vv = doc.oplog_vv();
     let owned: Vec<(String, u32)> = vv
@@ -431,21 +478,50 @@ fn build_cli_ckb_and_update(
     (ckb_json, ckb_leaf, entry, ch_leaf)
 }
 
+fn build_cli_trust_manifest(keys: &CliFixtureKeys) -> (TransparencyTrustManifest, String) {
+    let manifest = TransparencyTrustManifest {
+        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
+        tier: TransparencyDeploymentTier::Local,
+        global_log: TrustedTransparencyLog {
+            log_id: LOG_ID.to_owned(),
+            log_ml_dsa87_public_key: keys.log_pub.clone(),
+            c2sp_ed25519_public_key: None,
+            genesis_anchor: GenesisSnapshotAnchor::greenfield(),
+            witnesses: vec![PinnedWitnessKey {
+                witness_id: WITNESS_ID.to_owned(),
+                algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+                public_key: keys.witness_pub.to_vec(),
+            }],
+            required_witnesses: 1,
+            max_colluding_faults: 0,
+        },
+        org_shards: BTreeMap::new(),
+    };
+    let manifest_json = serialize_transparency_trust_manifest(&manifest).expect("manifest");
+    (manifest, manifest_json)
+}
+
 fn build_cli_tlproof_fixture() -> (String, String) {
     let keys = CliFixtureKeys::generate();
     let identity = build_cli_identity_part(&keys);
     let dek = [0x77_u8; 32];
+    let th = encode_lower_hex(&[0x33; 32]);
+    let (doc_man_json, mh, doc_man_leaf) = build_cli_doc_manifest(&keys, &identity, &th);
     let (ckb_json, ckb_leaf, update_entry, ch_leaf) =
-        build_cli_ckb_and_update(&keys, &identity, &dek);
-
-    let leaves = [identity.pop_leaf, identity.dev_leaf, ckb_leaf, ch_leaf];
+        build_cli_ckb_and_update(&keys, &identity, &dek, &mh, &th);
+    let leaves = [
+        identity.pop_leaf,
+        identity.dev_leaf,
+        doc_man_leaf,
+        ckb_leaf,
+        ch_leaf,
+    ];
     let hashes: Vec<[u8; 32]> = leaves.iter().map(|l| l.leaf_hash().expect("lh")).collect();
-    let root = rfc6962_merkle_root(&hashes);
     let mut cp = sign_transparency_checkpoint(
         UnsignedTransparencyCheckpoint {
             log_id: LOG_ID.to_owned(),
             tree_size: hashes.len() as u64,
-            log_root: encode_lower_hex(&root),
+            log_root: encode_lower_hex(&rfc6962_merkle_root(&hashes)),
             map_root: None,
             issued_at: "2026-06-01T00:02:00.000Z".to_owned(),
             log_key_fingerprint: encode_lower_hex(&sha256_bytes(&keys.log_pub)),
@@ -475,25 +551,7 @@ fn build_cli_tlproof_fixture() -> (String, String) {
             canonical_leaf_json: None,
         })
         .collect();
-    let manifest = TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Local,
-        global_log: TrustedTransparencyLog {
-            log_id: LOG_ID.to_owned(),
-            log_ml_dsa87_public_key: keys.log_pub,
-            c2sp_ed25519_public_key: None,
-            genesis_anchor: GenesisSnapshotAnchor::greenfield(),
-            witnesses: vec![PinnedWitnessKey {
-                witness_id: WITNESS_ID.to_owned(),
-                algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-                public_key: keys.witness_pub.to_vec(),
-            }],
-            required_witnesses: 1,
-            max_colluding_faults: 0,
-        },
-        org_shards: BTreeMap::new(),
-    };
-    let manifest_json = serialize_transparency_trust_manifest(&manifest).expect("manifest");
+    let (manifest, manifest_json) = build_cli_trust_manifest(&keys);
     let mut content_keys = BTreeMap::new();
     let _ = content_keys.insert(1_u64, encode_canonical_base64(&dek));
     let bundle = ProvenanceBundle {
@@ -511,7 +569,7 @@ fn build_cli_tlproof_fixture() -> (String, String) {
         }],
         principal_policies: Vec::new(),
         container_manifests: Vec::new(),
-        document_manifests: Vec::new(),
+        document_manifests: vec![doc_man_json],
         content_key_bundles: vec![ckb_json],
         content_keys,
         updates: vec![update_entry],
@@ -556,7 +614,6 @@ fn parses_and_scopes_provenance_flags_and_rejects_attribution_offline_with_org()
             ..
         })
     ));
-
     let ver = parse_cli_args(&argv(&[
         "provenance",
         "verify",
@@ -569,48 +626,45 @@ fn parses_and_scopes_provenance_flags_and_rejects_attribution_offline_with_org()
         ver.command,
         Command::Provenance(ProvenanceCommand::Verify { json: true, .. })
     ));
+    for bad in [
+        &["provenance", "verify", "a.tlproof", "--key-stdin"][..],
+        &["provenance", "verify", "a.tlproof", "--org", "org-1"][..],
+        &["provenance", "verify", "a.tlproof", "--identity", "abcd"][..],
+        &["provenance", "export", "doc-1"][..],
+        &["attribution", "doc-1", "--offline", "--org", "org-1"][..],
+    ] {
+        assert!(matches!(
+            parse_cli_args(&argv(bad)),
+            Err(CliError::Usage(_))
+        ));
+    }
+    Ok(())
+}
 
-    // Offline provenance verify refuses session/keychain flags.
-    assert!(matches!(
-        parse_cli_args(&argv(&["provenance", "verify", "a.tlproof", "--key-stdin"])),
-        Err(CliError::Usage(_))
-    ));
-    assert!(matches!(
-        parse_cli_args(&argv(&[
-            "provenance",
-            "verify",
-            "a.tlproof",
-            "--org",
-            "org-1"
-        ])),
-        Err(CliError::Usage(_))
-    ));
-    assert!(matches!(
-        parse_cli_args(&argv(&[
-            "provenance",
-            "verify",
-            "a.tlproof",
-            "--identity",
-            "abcd"
-        ])),
-        Err(CliError::Usage(_))
-    ));
-    // Export requires -o / --output.
-    assert!(matches!(
-        parse_cli_args(&argv(&["provenance", "export", "doc-1"])),
-        Err(CliError::Usage(_))
-    ));
-    // PR #4700 R4 follow-up: attribution --offline cannot combine with --org.
-    assert!(matches!(
-        parse_cli_args(&argv(&[
-            "attribution",
-            "doc-1",
-            "--offline",
-            "--org",
-            "org-1"
-        ])),
-        Err(CliError::Usage(_))
-    ));
+fn assert_cli_unpinned_verify(
+    env: &mut CliEnv<MemoryKeychain, NativeHttpFactory>,
+    bundle_str: &str,
+) -> Result<(), CliError> {
+    let mut io_json = MockIo::new();
+    run_cli(
+        &argv(&["provenance", "verify", bundle_str, "--json"]),
+        env,
+        &mut io_json,
+    )?;
+    let parsed: Value = serde_json::from_str(&io_json.stdout_str()).expect("unpinned json");
+    assert_eq!(parsed["status"].as_str(), Some("verified_unpinned"));
+    assert_eq!(parsed["usedEmbeddedTrustManifest"].as_bool(), Some(true));
+    let mut io_text = MockIo::new();
+    run_cli(
+        &argv(&["provenance", "verify", bundle_str]),
+        env,
+        &mut io_text,
+    )?;
+    assert!(
+        io_text
+            .stdout_str()
+            .contains("status           verified_unpinned")
+    );
     Ok(())
 }
 
@@ -624,7 +678,6 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
     fs::write(&bundle_path, &bundle_json).expect("write bundle");
     fs::write(&manifest_path, &manifest_json).expect("write manifest");
 
-    // Empty env with zero keychain credentials and zero network calls.
     let mut env = CliEnv {
         key_store: RecoveryKeyStore::new(MemoryKeychain::default()),
         http_factory: NativeHttpFactory,
@@ -633,40 +686,37 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
         rng: NativeRng,
         trace_by_default: false,
     };
+    let b_str = bundle_path.to_str().expect("utf8");
+    let m_str = manifest_path.to_str().expect("utf8");
     let mut io = MockIo::new();
     run_cli(
         &argv(&[
             "provenance",
             "verify",
-            bundle_path.to_str().expect("utf8"),
+            b_str,
             "--trust-manifest",
-            manifest_path.to_str().expect("utf8"),
+            m_str,
             "--json",
         ]),
         &mut env,
         &mut io,
     )?;
     let parsed: Value = serde_json::from_str(&io.stdout_str()).expect("json stdout");
+    assert_eq!(parsed["status"].as_str(), Some("verified"));
     assert_eq!(parsed["documentId"].as_str(), Some(DOC_ID));
     assert_eq!(parsed["usedEmbeddedTrustManifest"].as_bool(), Some(false));
     assert_eq!(parsed["updates"].as_array().map(Vec::len), Some(1));
 
-    // Human-readable output path works too.
+    assert_cli_unpinned_verify(&mut env, b_str)?;
+
     let mut io_text = MockIo::new();
     run_cli(
-        &argv(&[
-            "provenance",
-            "verify",
-            bundle_path.to_str().expect("utf8"),
-            "--trust-manifest",
-            manifest_path.to_str().expect("utf8"),
-        ]),
+        &argv(&["provenance", "verify", b_str, "--trust-manifest", m_str]),
         &mut env,
         &mut io_text,
     )?;
     assert!(io_text.stdout_str().contains("status           verified"));
 
-    // Tamper Loro plaintext bytes and confirm non-zero CLI error.
     let mut raw_val: Value = serde_json::from_str(&bundle_json).expect("parse bundle");
     let mut pt = decode_canonical_base64(
         raw_val["updates"][0]["plaintextBase64"]
@@ -690,11 +740,32 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
             "verify",
             tampered_path.to_str().expect("utf8"),
             "--trust-manifest",
-            manifest_path.to_str().expect("utf8"),
+            m_str,
         ]),
         &mut env,
         &mut io_bad,
     );
     assert!(res.is_err(), "tampered .tlproof must fail non-zero in CLI");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn write_bundle_file_force_replaces_existing_file_with_0600_mode() -> Result<(), CliError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDirGuard::new("cli-prov-mode")?;
+    let target = dir.path().join("existing.tlproof");
+    fs::write(&target, "old-public-data").expect("write old");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).expect("chmod 0644");
+
+    assert!(
+        super::cmd_provenance::write_bundle_file(&target, "{\"v\":1}", false).is_err(),
+        "force=false must refuse existing file"
+    );
+    super::cmd_provenance::write_bundle_file(&target, "{\"v\":1}", true)?;
+    let mode = fs::metadata(&target).expect("meta").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "force overwrite must replace with 0600 mode");
+    assert_eq!(fs::read_to_string(&target).expect("read"), "{\"v\":1}");
     Ok(())
 }

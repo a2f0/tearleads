@@ -4,11 +4,17 @@
 use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::provenance::{parse_provenance_bundle, serialize_provenance_bundle};
-use tearleads_core::transparency::rfc6962_create_consistency_proof;
+use tearleads_core::transparency::{
+    encode_transparency_proof_envelope_json, parse_transparency_proof_envelope,
+    rfc6962_create_consistency_proof,
+};
 
 use super::export_bundle::encode_log_id_segment;
 use super::report::verify_provenance_report_to_json;
-use super::test_fixture::{DOC_ID, LOG_ID, U1_ID, build_valid_fixture, sign_witnessed_checkpoint};
+use super::test_fixture::{
+    DOC_ID, FixtureOptions, LOG_ID, RevokeDevBMode, U1_ID, build_valid_fixture,
+    build_valid_fixture_with_options, sign_witnessed_checkpoint,
+};
 use super::verify::verify_provenance_bundle_offline;
 
 #[test]
@@ -41,8 +47,25 @@ fn valid_tlproof_bundle_verifies_offline_with_authored_relayed_and_historical_bo
     assert_eq!(report.spans[0].transparency.log_id.as_deref(), Some(LOG_ID));
 
     let json_report = verify_provenance_report_to_json(&report);
+    assert_eq!(json_report["status"].as_str(), Some("verified"));
     assert_eq!(json_report["documentId"].as_str(), Some(DOC_ID));
     assert_eq!(json_report["updates"].as_array().map(Vec::len), Some(2));
+
+    // Omitting external trust manifest uses embedded manifest and MUST report `verified_unpinned`.
+    let unpinned = verify_provenance_bundle_offline(
+        &f.bundle_json,
+        None,
+        Some(f.witnessed_ts_final + 10),
+        false,
+    )
+    .expect("embedded manifest verification should succeed with explicit unpinned status");
+    assert!(unpinned.used_embedded_trust_manifest);
+    let unpinned_json = verify_provenance_report_to_json(&unpinned);
+    assert_eq!(unpinned_json["status"].as_str(), Some("verified_unpinned"));
+    assert_eq!(
+        unpinned_json["usedEmbeddedTrustManifest"].as_bool(),
+        Some(true)
+    );
 
     // Archival verification past 24h succeeds when allow_expired_freshness is true,
     // and fails closed under strict export policy (allow_expired_freshness: false).
@@ -281,5 +304,98 @@ fn export_refuses_missing_content_head_and_missing_witnessed_checkpoint() {
     assert!(
         err2.to_string().contains("witnessedCheckpoint"),
         "unexpected error: {err2}"
+    );
+}
+
+#[test]
+fn tlproof_rejects_stripped_document_access_manifest() {
+    let f = build_valid_fixture(false, false);
+    assert_eq!(f.bundle.document_manifests.len(), 1);
+
+    let mut stripped = f.bundle.clone();
+    stripped.document_manifests.clear();
+    let stripped_json = serialize_provenance_bundle(&stripped).expect("ser stripped");
+    let err = verify_provenance_bundle_offline(&stripped_json, Some(&f.manifest_json), None, true)
+        .expect_err("stripping documentManifests must fail closed");
+    assert!(
+        err.to_string().contains("accessManifestHash"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn tlproof_rejects_revoked_device_peer_claim_even_with_valid_write_header() {
+    let f = build_valid_fixture_with_options(FixtureOptions {
+        revoke_dev_b: RevokeDevBMode::PeerClaimOnly,
+        ..FixtureOptions::default()
+    });
+    let err = verify_provenance_bundle_offline(&f.bundle_json, Some(&f.manifest_json), None, true)
+        .expect_err(
+            "PeerClaim citing revoked device at post-revocation stateHash must fail closed",
+        );
+    assert!(
+        err.to_string().contains("not active") || err.to_string().contains("revoked"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn tlproof_supports_empty_predecessor_dek_epoch_and_rejects_epoch_gap() {
+    let f = build_valid_fixture_with_options(FixtureOptions {
+        empty_epoch1_rotated_to_epoch2: true,
+        ..FixtureOptions::default()
+    });
+    assert_eq!(f.bundle.content_key_bundles.len(), 2);
+    assert!(!f.bundle.content_keys.contains_key(&1));
+    assert!(f.bundle.content_keys.contains_key(&2));
+
+    let report = verify_provenance_bundle_offline(
+        &f.bundle_json,
+        Some(&f.manifest_json),
+        Some(f.witnessed_ts_final + 10),
+        false,
+    )
+    .expect("empty epoch 1 -> active epoch 2 bundle must verify cleanly");
+    assert_eq!(report.updates.len(), 2);
+    assert_eq!(report.updates[0].content_key_epoch, 2);
+
+    // Stripping empty epoch 1 leaves a gap (only epoch 2) -> must fail closed.
+    let mut gapped = f.bundle.clone();
+    gapped.content_key_bundles.remove(0);
+    let gapped_json = serialize_provenance_bundle(&gapped).expect("ser gapped");
+    let err = verify_provenance_bundle_offline(&gapped_json, Some(&f.manifest_json), None, true)
+        .expect_err("non-contiguous contentKeyBundles must fail closed");
+    assert!(
+        err.to_string().contains("contiguous"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn tlproof_accepts_more_than_1024_inclusions_while_online_envelope_parser_refuses() {
+    let f = build_valid_fixture_with_options(FixtureOptions {
+        extra_padding_leaves: 1_030,
+        ..FixtureOptions::default()
+    });
+    assert!(
+        f.bundle.transparency_proof.logs[0].inclusions.len() > 1_024,
+        "fixture must exceed online MAX_ENVELOPE_INCLUSIONS (1024)"
+    );
+
+    let report = verify_provenance_bundle_offline(
+        &f.bundle_json,
+        Some(&f.manifest_json),
+        Some(f.witnessed_ts_final + 10),
+        false,
+    )
+    .expect(".tlproof bundle with >1024 inclusions must parse and verify cleanly");
+    assert_eq!(report.updates.len(), 2);
+
+    // Online envelope parser retains the strict 1,024 per-log cap.
+    let env_json =
+        encode_transparency_proof_envelope_json(&f.bundle.transparency_proof).expect("enc env");
+    assert!(
+        parse_transparency_proof_envelope(&env_json).is_err(),
+        "online parse_transparency_proof_envelope must still refuse >1024 inclusions"
     );
 }

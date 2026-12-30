@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use super::MAX_CONSISTENCY_PROOF_LEN;
 use super::c2sp::C2spCheckpointNote;
 use super::checkpoint::check_checkpoint_pair_equivocation;
 use super::envelope_consistency::{
@@ -15,70 +16,20 @@ pub use super::envelope_consistency::{
     verify_bridge_consistency, verify_checkpoint_pair_consistency,
 };
 use super::envelope_parse::{LogProofBundle, TransparencyProofEnvelope};
-use super::envelope_routing::{check_duplicate_bundle_equivocation, collect_envelope_routing};
+use super::envelope_routing::{
+    check_duplicate_bundle_equivocation, collect_envelope_routing, verify_required_inclusions,
+};
 pub use super::envelope_types::{
     CheckpointSlot, ConflictingCheckpointRef, ExpectedLogPinAnchor, TransparencyPinAnchor,
     TransparencyProofError, TransparencyProofFailureKind, TransparencyVerificationPolicy,
     VerifiedLeafInclusion, VerifiedLogProofBundle, VerifiedTransparencyProofEnvelope,
 };
-use super::envelope_types::{
-    index_inclusions, map_tree_refusal, parse_digest_slice, parse_expected_anchors,
-};
-use super::frame::rfc6962_leaf_hash;
+use super::envelope_types::{index_inclusions, parse_digest_slice, parse_expected_anchors};
 use super::freshness::evaluate_transparency_freshness;
 use super::leaf::{MAX_TRANSPARENCY_SAFE_INT, TransparencyLeaf};
 use super::manifest::{TransparencyTrustManifest, TrustedTransparencyLog};
-use super::verify::rfc6962_verify_inclusion;
 use super::witness::verify_witness_quorum;
-use super::{Checkpoint, Digest, InclusionProof, MAX_CONSISTENCY_PROOF_LEN};
-use crate::encode_lower_hex;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
-
-fn verify_required_inclusions(
-    trusted_log: &TrustedTransparencyLog,
-    current_note: &C2spCheckpointNote,
-    witnessed_note: &C2spCheckpointNote,
-    inclusions: &BTreeMap<&str, (u64, Vec<Digest>)>,
-    required_leaves: &[&TransparencyLeaf],
-    require_witnessed_inclusion: bool,
-) -> KeyingResult<Vec<VerifiedLeafInclusion>> {
-    let target_note = if require_witnessed_inclusion {
-        witnessed_note
-    } else {
-        current_note
-    };
-    let target_cp = Checkpoint {
-        log_id: &trusted_log.log_id,
-        tree_size: target_note.tree_size,
-        root_hash: target_note.log_root,
-    };
-    let mut verified = Vec::with_capacity(required_leaves.len());
-    for leaf in required_leaves {
-        let frame_bytes = leaf.canonical_frame_bytes()?;
-        let leaf_digest = rfc6962_leaf_hash(&frame_bytes);
-        let leaf_hash = encode_lower_hex(&leaf_digest);
-        let Some((leaf_index, audit_path)) = inclusions.get(leaf_hash.as_str()) else {
-            return refuse(
-                KeyingVerificationCode::MissingDependency,
-                "transparency proof bundle is missing an inclusion proof for a required leaf",
-            );
-        };
-        let proof = InclusionProof {
-            tree_size: target_note.tree_size,
-            leaf_index: *leaf_index,
-            audit_path,
-        };
-        rfc6962_verify_inclusion(&leaf_digest, &target_cp, &proof).map_err(map_tree_refusal)?;
-        verified.push(VerifiedLeafInclusion {
-            log_id: trusted_log.log_id.clone(),
-            leaf_hash,
-            tree_size: target_note.tree_size,
-            leaf_index: *leaf_index,
-            included_in_witnessed: *leaf_index < witnessed_note.tree_size,
-        });
-    }
-    Ok(verified)
-}
 
 fn check_current_against_pins(
     current_note: &C2spCheckpointNote,
@@ -222,9 +173,10 @@ fn verify_log_proof_bundle_detailed(
     expected: &ExpectedLogPinAnchor,
     bundle: &LogProofBundle,
     required_leaves: &[&TransparencyLeaf],
-    policy: TransparencyVerificationPolicy,
+    policy_and_cap: (TransparencyVerificationPolicy, usize),
     now_unix_seconds: u64,
 ) -> Result<VerifiedLogProofBundle, TransparencyProofError> {
+    let (policy, max_inclusions_per_log) = policy_and_cap;
     let lid = trusted_log.log_id.clone();
     let map_unauth = |err| TransparencyProofError::from_refusal(Some(lid.clone()), err);
     let map_auth = |err| {
@@ -273,7 +225,8 @@ fn verify_log_proof_bundle_detailed(
         expected_wit.as_ref(),
     )?;
 
-    let inclusion_index = index_inclusions(&bundle.inclusions).map_err(map_auth)?;
+    let inclusion_index =
+        index_inclusions(&bundle.inclusions, max_inclusions_per_log).map_err(map_auth)?;
     let verified_leaves = verify_required_inclusions(
         trusted_log,
         &current_note,
@@ -338,7 +291,7 @@ pub fn verify_log_proof_bundle(
         expected,
         bundle,
         required_leaves,
-        policy,
+        (policy, super::envelope_parse::MAX_ENVELOPE_INCLUSIONS),
         now_unix_seconds,
     )
     .map_err(Into::into)
@@ -348,7 +301,6 @@ pub fn verify_log_proof_bundle(
 /// `manifest`, returning structured [`TransparencyProofError`] attribution.
 ///
 /// # Errors
-///
 /// Returns [`TransparencyProofError`] on any manifest, routing, proof, or
 /// freshness failure.
 pub fn verify_transparency_proof_envelope_detailed(
@@ -358,6 +310,26 @@ pub fn verify_transparency_proof_envelope_detailed(
     required_leaves: &[TransparencyLeaf],
     required_log_ids: &[&str],
     policy: TransparencyVerificationPolicy,
+    now_unix_seconds: u64,
+) -> Result<VerifiedTransparencyProofEnvelope, TransparencyProofError> {
+    verify_transparency_proof_envelope_detailed_with_cap(
+        manifest,
+        expected_pins,
+        envelope,
+        required_leaves,
+        required_log_ids,
+        (policy, super::envelope_parse::MAX_ENVELOPE_INCLUSIONS),
+        now_unix_seconds,
+    )
+}
+
+pub(crate) fn verify_transparency_proof_envelope_detailed_with_cap(
+    manifest: &TransparencyTrustManifest,
+    expected_pins: &BTreeMap<String, ExpectedLogPinAnchor>,
+    envelope: &TransparencyProofEnvelope,
+    required_leaves: &[TransparencyLeaf],
+    required_log_ids: &[&str],
+    policy_and_cap: (TransparencyVerificationPolicy, usize),
     now_unix_seconds: u64,
 ) -> Result<VerifiedTransparencyProofEnvelope, TransparencyProofError> {
     let routing = collect_envelope_routing(manifest, envelope, required_leaves, required_log_ids)?;
@@ -420,7 +392,7 @@ pub fn verify_transparency_proof_envelope_detailed(
             expected,
             bundle,
             &leaf_refs,
-            policy,
+            policy_and_cap,
             now_unix_seconds,
         ) {
             Ok(verified) => {

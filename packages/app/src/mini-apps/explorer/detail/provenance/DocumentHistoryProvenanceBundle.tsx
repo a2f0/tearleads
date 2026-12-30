@@ -1,6 +1,7 @@
 import { type ChangeEvent, useRef } from "react";
 import {
   MiniAppButton,
+  MiniAppNoticeBanner,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import type { VerifiedProvenanceBundleSummary } from "../../../../stores/document-history/documentProvenanceBundle";
@@ -66,6 +67,73 @@ function ProvenanceReportDetails(params: {
   );
 }
 
+function ProvenanceStatusPanel(params: {
+  readonly state: DocumentProvenanceBundleControls["state"];
+}) {
+  const { state } = params;
+  switch (state.status) {
+    case "idle":
+      return (
+        <MiniAppStatus>
+          {EXPLORER_LABELS.documentHistoryProvenanceExportSensitivityNotice}
+        </MiniAppStatus>
+      );
+    case "exporting":
+      return (
+        <MiniAppStatus busy>
+          {EXPLORER_LABELS.documentHistoryProvenanceExporting}
+        </MiniAppStatus>
+      );
+    case "verifying":
+      return (
+        <MiniAppStatus busy>
+          {EXPLORER_LABELS.documentHistoryProvenanceVerifying(state.fileName)}
+        </MiniAppStatus>
+      );
+    case "error":
+      return (
+        <MiniAppStatus role="status" tone="error">
+          {state.message}
+        </MiniAppStatus>
+      );
+    case "verified_unpinned":
+      return (
+        <div className="explorer-document-history-provenance-summary">
+          <MiniAppNoticeBanner
+            description={
+              EXPLORER_LABELS.documentHistoryProvenanceEmbeddedNotice
+            }
+            title={EXPLORER_LABELS.documentHistoryProvenanceVerifiedUnpinned(
+              state.fileName,
+            )}
+            tone="warning"
+          />
+          <ProvenanceReportDetails report={state.report} />
+        </div>
+      );
+    case "exported":
+    case "verified":
+      return (
+        <div className="explorer-document-history-provenance-summary">
+          <MiniAppStatus role="status">
+            {state.status === "exported"
+              ? EXPLORER_LABELS.documentHistoryProvenanceExported(
+                  state.fileName,
+                )
+              : EXPLORER_LABELS.documentHistoryProvenanceVerified(
+                  state.fileName,
+                )}{" "}
+            {EXPLORER_LABELS.documentHistoryProvenancePinnedNotice}
+            {state.status === "exported"
+              ? ` ${EXPLORER_LABELS.documentHistoryProvenanceExportSensitivityNotice}`
+              : ""}
+          </MiniAppStatus>
+          <ProvenanceReportDetails report={state.report} />
+        </div>
+      );
+  }
+}
+
 /**
  * Strict-witnessed `.tlproof` v1 export and 100% offline verification controls
  * rendered beneath History verification.
@@ -75,6 +143,10 @@ export function DocumentHistoryProvenanceBundle(params: {
 }) {
   const { exportBundle, reset, state, verifyBundleFile } = params.provenance;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const canDismiss =
+    state.status !== "idle" &&
+    state.status !== "exporting" &&
+    state.status !== "verifying";
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -107,46 +179,13 @@ export function DocumentHistoryProvenanceBundle(params: {
           ref={fileInputRef}
           type="file"
         />
-        {state.status === "idle" ||
-        state.status === "exporting" ||
-        state.status === "verifying" ? null : (
+        {canDismiss ? (
           <MiniAppButton onClick={reset} variant="ghost">
             {EXPLORER_LABELS.documentHistoryProvenanceClearAction}
           </MiniAppButton>
-        )}
+        ) : null}
       </div>
-      {state.status === "exporting" ? (
-        <MiniAppStatus busy>
-          {EXPLORER_LABELS.documentHistoryProvenanceExporting}
-        </MiniAppStatus>
-      ) : null}
-      {state.status === "verifying" ? (
-        <MiniAppStatus busy>
-          {EXPLORER_LABELS.documentHistoryProvenanceVerifying(state.fileName)}
-        </MiniAppStatus>
-      ) : null}
-      {state.status === "error" ? (
-        <MiniAppStatus role="status" tone="error">
-          {state.message}
-        </MiniAppStatus>
-      ) : null}
-      {state.status === "exported" || state.status === "verified" ? (
-        <div className="explorer-document-history-provenance-summary">
-          <MiniAppStatus role="status">
-            {state.status === "exported"
-              ? EXPLORER_LABELS.documentHistoryProvenanceExported(
-                  state.fileName,
-                )
-              : EXPLORER_LABELS.documentHistoryProvenanceVerified(
-                  state.fileName,
-                )}{" "}
-            {state.report.usedEmbeddedTrustManifest
-              ? EXPLORER_LABELS.documentHistoryProvenanceEmbeddedNotice
-              : EXPLORER_LABELS.documentHistoryProvenancePinnedNotice}
-          </MiniAppStatus>
-          <ProvenanceReportDetails report={state.report} />
-        </div>
-      ) : null}
+      <ProvenanceStatusPanel state={state} />
     </div>
   );
 }

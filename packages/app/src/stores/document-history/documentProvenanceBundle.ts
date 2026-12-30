@@ -14,7 +14,6 @@ export interface VerifiedProvenanceUpdateSummary {
   readonly signedAt: string;
   readonly writerUserId: string;
   readonly writerDeviceId: string;
-  readonly writerDeviceLabel: string | null;
   readonly writerKeyFingerprint: string;
   readonly contentKeyEpoch: number;
   readonly transparencyLogId: string;
@@ -31,7 +30,10 @@ export interface VerifiedProvenanceContributorSummary {
   readonly opCount: number;
 }
 
+export type VerifiedProvenanceBundleStatus = "verified" | "verified_unpinned";
+
 export interface VerifiedProvenanceBundleSummary {
+  readonly status: VerifiedProvenanceBundleStatus;
   readonly documentId: string;
   readonly organizationId: string;
   readonly apiOrigin: string;
@@ -44,30 +46,6 @@ export interface VerifiedProvenanceBundleSummary {
   readonly updates: ReadonlyArray<VerifiedProvenanceUpdateSummary>;
   readonly contributors: ReadonlyArray<VerifiedProvenanceContributorSummary>;
 }
-
-export type DocumentProvenanceBundleState =
-  | { readonly status: "idle" }
-  | { readonly status: "exporting" }
-  | {
-      readonly status: "exported";
-      readonly fileName: string;
-      readonly report: VerifiedProvenanceBundleSummary;
-    }
-  | { readonly status: "verifying"; readonly fileName: string }
-  | {
-      readonly status: "verified";
-      readonly fileName: string;
-      readonly report: VerifiedProvenanceBundleSummary;
-    }
-  | {
-      readonly status: "error";
-      readonly action: "export" | "verify";
-      readonly message: string;
-    };
-
-export const IDLE_DOCUMENT_PROVENANCE_BUNDLE: DocumentProvenanceBundleState = {
-  status: "idle",
-};
 
 function toEntryMap(value: unknown): ReadonlyMap<string, unknown> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -156,9 +134,6 @@ function parseUpdateSummary(
   const signedAt = readStr(m, "signedAt");
   const writerUserId = readStr(m, "writerUserId");
   const writerDeviceId = readStr(m, "writerDeviceId");
-  const rawLabel = m.get("writerDeviceLabel");
-  const writerDeviceLabel =
-    typeof rawLabel === "string" ? rawLabel : rawLabel == null ? null : "";
   const writerKeyFingerprint = readStr(m, "writerKeyFingerprint");
   const contentKeyEpoch = readNum(m, "contentKeyEpoch");
   const transparencyLogId = readStr(m, "transparencyLogId");
@@ -196,7 +171,6 @@ function parseUpdateSummary(
     updateId,
     witnessedUpperBoundUnixSeconds,
     writerDeviceId,
-    writerDeviceLabel: writerDeviceLabel === "" ? null : writerDeviceLabel,
     writerKeyFingerprint,
     writerUserId,
   };
@@ -235,6 +209,7 @@ export function parseVerifiedProvenanceBundleReport(
 ): VerifiedProvenanceBundleSummary | null {
   const m = toEntryMap(raw);
   if (m === null) return null;
+  const rawStatus = readStr(m, "status");
   const documentId = readStr(m, "documentId");
   const organizationId = readStr(m, "organizationId");
   const apiOrigin = readStr(m, "apiOrigin");
@@ -247,11 +222,13 @@ export function parseVerifiedProvenanceBundleReport(
   const rawUpdates = m.get("updates");
   const rawContributors = m.get("contributors");
   if (
+    (rawStatus !== "verified" && rawStatus !== "verified_unpinned") ||
     documentId === null ||
     organizationId === null ||
     apiOrigin === null ||
     exportedAt === null ||
     usedEmbeddedTrustManifest === null ||
+    (rawStatus === "verified_unpinned") !== usedEmbeddedTrustManifest ||
     verifiedLeafCount === null ||
     replayedPeerCount === null ||
     replayedOpCount === null ||
@@ -261,6 +238,7 @@ export function parseVerifiedProvenanceBundleReport(
   ) {
     return null;
   }
+  const status: VerifiedProvenanceBundleStatus = rawStatus;
   const logs: VerifiedProvenanceLogSummary[] = [];
   for (const item of rawLogs) {
     const parsed = parseLogSummary(item);
@@ -288,6 +266,7 @@ export function parseVerifiedProvenanceBundleReport(
     organizationId,
     replayedOpCount,
     replayedPeerCount,
+    status,
     updates,
     usedEmbeddedTrustManifest,
     verifiedLeafCount,

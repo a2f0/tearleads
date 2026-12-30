@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use super::bundle::{
-    MAX_PROVENANCE_BUNDLE_BYTES, MAX_PROVENANCE_UPDATES, PROVENANCE_BUNDLE_FORMAT,
-    PROVENANCE_BUNDLE_VERSION, ProvenanceBundle, ProvenanceContentHead,
+    MAX_PROVENANCE_BUNDLE_BYTES, MAX_PROVENANCE_INCLUSIONS, MAX_PROVENANCE_UPDATES,
+    PROVENANCE_BUNDLE_FORMAT, PROVENANCE_BUNDLE_VERSION, ProvenanceBundle, ProvenanceContentHead,
     ProvenanceHistoricalCheckpoint, ProvenancePrincipalPolicy, ProvenanceUpdateEntry,
     ProvenanceUserIdentity,
 };
@@ -15,7 +15,7 @@ use crate::keying::{
 };
 use crate::transparency::{
     MAX_CONSISTENCY_PROOF_LEN, MAX_TRANSPARENCY_SAFE_INT, digest_from_hex,
-    parse_signed_transparency_checkpoint_value, parse_transparency_proof_envelope_value,
+    parse_signed_transparency_checkpoint_value, parse_transparency_proof_envelope_value_with_cap,
     parse_transparency_trust_manifest_value,
 };
 
@@ -471,6 +471,9 @@ pub fn parse_provenance_bundle(json: &str) -> KeyingResult<ProvenanceBundle> {
             MAX_HISTORICAL_CHECKPOINTS,
             parse_historical_checkpoint,
         )?,
-        transparency_proof: parse_transparency_proof_envelope_value(tp_val)?,
+        transparency_proof: parse_transparency_proof_envelope_value_with_cap(
+            tp_val,
+            MAX_PROVENANCE_INCLUSIONS,
+        )?,
     })
 }

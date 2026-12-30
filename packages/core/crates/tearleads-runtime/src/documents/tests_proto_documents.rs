@@ -21,9 +21,9 @@ use tearleads_proto::engine::v1::{
     RelinkDocumentResponse, RestoreDocumentContentRequest, RestoreDocumentContentResponse,
     RestoreDocumentPayload, RestoreIconUpdate, RunIndexBackfillBatchRequest,
     RunIndexBackfillBatchResponse, SaveDocumentRequest, SaveDocumentResponse,
-    SyncInstallCredentialsResponse, SyncLifecycle, WriteBlobRequest, WriteBlobResponse,
-    document_raw_field_value, host_effect, purge_document_response,
-    restore_document_content_request,
+    SyncInstallCredentialsResponse, SyncLifecycle, VerifyProvenanceBundleRequest,
+    VerifyProvenanceBundleResponse, WriteBlobRequest, WriteBlobResponse, document_raw_field_value,
+    host_effect, purge_document_response, restore_document_content_request,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -443,4 +443,224 @@ fn a_row_is_sent_with_the_peers_that_wrote_it() {
     assert_eq!(sent.updated_by_peer.as_deref(), Some(last_peer));
     let editors = HashMap::from([("city".to_owned(), last_peer.to_owned())]);
     assert_eq!(sent.field_editors, editors);
+}
+
+fn make_proto_test_manifest(
+    log_id: &str,
+    wit_id: &str,
+    log_pk: Vec<u8>,
+    wit_pub: &[u8; 32],
+) -> tearleads_core::transparency::TransparencyTrustManifest {
+    use std::collections::BTreeMap;
+
+    use tearleads_core::transparency::{
+        GenesisSnapshotAnchor, PinnedWitnessKey, TRANSPARENCY_TRUST_MANIFEST_VERSION,
+        TransparencyDeploymentTier, TransparencyTrustManifest, TrustedTransparencyLog,
+        WitnessCosignatureAlgorithm,
+    };
+
+    TransparencyTrustManifest {
+        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
+        tier: TransparencyDeploymentTier::Local,
+        global_log: TrustedTransparencyLog {
+            log_id: log_id.to_owned(),
+            log_ml_dsa87_public_key: log_pk,
+            c2sp_ed25519_public_key: None,
+            genesis_anchor: GenesisSnapshotAnchor::greenfield(),
+            witnesses: vec![PinnedWitnessKey {
+                witness_id: wit_id.to_owned(),
+                algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+                public_key: wit_pub.to_vec(),
+            }],
+            required_witnesses: 1,
+            max_colluding_faults: 0,
+        },
+        org_shards: BTreeMap::new(),
+    }
+}
+
+fn sign_minimal_proto_pop(
+    api_origin: &str,
+    user_id: &str,
+    root_pub: &[u8],
+    root_sec: &[u8],
+    rec_pub: &[u8],
+) -> TestRes<(String, [u8; 32])> {
+    use tearleads_core::encode_lower_hex;
+    use tearleads_core::hash::sha256_bytes;
+    use tearleads_core::identity::user_identity_bundle_fingerprint;
+    use tearleads_core::transparency::{
+        UnsignedRootIdentityPop, sign_root_identity_pop, verify_root_identity_pop,
+    };
+
+    let pop_json = sign_root_identity_pop(
+        UnsignedRootIdentityPop {
+            user_id: user_id.to_owned(),
+            identity_trust_domain: api_origin.to_owned(),
+            root_signing_key_fingerprint: encode_lower_hex(&sha256_bytes(root_pub)),
+            root_recovery_key_fingerprint: encode_lower_hex(&sha256_bytes(rec_pub)),
+            identity_bundle_fingerprint: user_identity_bundle_fingerprint(
+                api_origin, user_id, root_pub, rec_pub,
+            ),
+            signed_at: "2026-06-01T00:00:00.000Z".to_owned(),
+        },
+        root_sec,
+        &[],
+        true,
+    )?
+    .to_canonical_json()?;
+    let leaf_hash =
+        verify_root_identity_pop(&pop_json, root_pub, rec_pub, api_origin, Some(user_id))?
+            .to_transparency_leaf()
+            .leaf_hash()?;
+    Ok((pop_json, leaf_hash))
+}
+
+fn build_minimal_proto_tlproof_fixture() -> TestRes<(
+    String,
+    tearleads_core::transparency::TransparencyTrustManifest,
+    tearleads_core::transparency::TransparencyTrustManifest,
+)> {
+    use std::collections::BTreeMap;
+
+    use tearleads_core::encode_lower_hex;
+    use tearleads_core::hash::sha256_bytes;
+    use tearleads_core::keying::base64::encode_canonical_base64;
+    use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+    use tearleads_core::provenance::{
+        ProvenanceBundle, ProvenanceUserIdentity, serialize_provenance_bundle,
+    };
+    use tearleads_core::transparency::{
+        LogProofBundle, TransparencyInclusionProofEntry, TransparencyProofEnvelope,
+        UnsignedTransparencyCheckpoint, ed25519_public_key_from_seed,
+        rfc6962_create_inclusion_proof, rfc6962_merkle_root, sign_transparency_checkpoint,
+        sign_witness_cosignature_ed25519,
+    };
+
+    let (log_pub, log_sec) = ml_dsa87_keygen(&[0x41; 32])?;
+    let (other_log_pub, _) = ml_dsa87_keygen(&[0x42; 32])?;
+    let wit_seed = [0x43_u8; 32];
+    let wit_pub = ed25519_public_key_from_seed(&wit_seed);
+    let (root_pub, root_sec) = ml_dsa87_keygen(&[0x44; 32])?;
+    let (rec_pub, _) = ml_kem1024_keygen(&[0x45; 64])?;
+    let (api_origin, user_id, log_id, wit_id) = (
+        "https://api.tearleads.test",
+        "33333333-3333-4333-8333-333333333333",
+        "transparency.tearleads.com/v1/local",
+        "witness.tearleads.test",
+    );
+    let (pop_json, pop_hash) =
+        sign_minimal_proto_pop(api_origin, user_id, &root_pub, &root_sec, &rec_pub)?;
+    let hashes = vec![pop_hash];
+    let mut cp = sign_transparency_checkpoint(
+        UnsignedTransparencyCheckpoint {
+            log_id: log_id.to_owned(),
+            tree_size: 1,
+            log_root: encode_lower_hex(&rfc6962_merkle_root(&hashes)),
+            map_root: None,
+            issued_at: "2026-06-01T00:01:00.000Z".to_owned(),
+            log_key_fingerprint: encode_lower_hex(&sha256_bytes(&log_pub)),
+        },
+        &log_sec,
+        &[],
+        true,
+        None,
+    )?;
+    let note = cp.unsigned.to_c2sp_note_body()?;
+    cp.witness_cosignatures
+        .push(sign_witness_cosignature_ed25519(
+            wit_id,
+            &wit_seed,
+            &note,
+            1_780_272_060,
+        )?);
+    let matching = make_proto_test_manifest(log_id, wit_id, log_pub, &wit_pub);
+    let different = make_proto_test_manifest(log_id, wit_id, other_log_pub, &wit_pub);
+    let bundle_json = serialize_provenance_bundle(&ProvenanceBundle {
+        api_origin: api_origin.to_owned(),
+        document_id: "22222222-2222-4222-8222-222222222222".to_owned(),
+        organization_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+        exported_at: "2026-06-01T00:01:05.000Z".to_owned(),
+        trust_manifest: Some(matching.clone()),
+        user_identities: vec![ProvenanceUserIdentity {
+            user_id: user_id.to_owned(),
+            root_signing_public_key: encode_canonical_base64(&root_pub),
+            root_recovery_public_key: encode_canonical_base64(&rec_pub),
+            root_identity_pop_json: pop_json,
+            device_state_chain: Vec::new(),
+        }],
+        principal_policies: Vec::new(),
+        container_manifests: Vec::new(),
+        document_manifests: Vec::new(),
+        content_key_bundles: Vec::new(),
+        content_keys: BTreeMap::new(),
+        updates: Vec::new(),
+        historical_checkpoints: Vec::new(),
+        transparency_proof: TransparencyProofEnvelope {
+            logs: vec![LogProofBundle {
+                log_id: log_id.to_owned(),
+                current_checkpoint: cp.clone(),
+                witnessed_checkpoint: cp,
+                witness_consistency_proof: Vec::new(),
+                client_consistency_proof: Vec::new(),
+                client_witness_consistency_proof: Vec::new(),
+                inclusions: vec![TransparencyInclusionProofEntry {
+                    leaf_hash: encode_lower_hex(&hashes[0]),
+                    leaf_index: 0,
+                    audit_path: rfc6962_create_inclusion_proof(&hashes, 0)?
+                        .iter()
+                        .map(|h| encode_lower_hex(h))
+                        .collect(),
+                    canonical_leaf_json: None,
+                }],
+            }],
+        },
+    })?;
+    Ok((bundle_json, matching, different))
+}
+
+#[test]
+fn proto_verify_provenance_bundle_prefers_runtime_pinned_manifest_over_embedded() -> TestRes {
+    let (bundle_json, matching_manifest, different_manifest) =
+        build_minimal_proto_tlproof_fixture()?;
+    let req = VerifyProvenanceBundleRequest {
+        bundle_json,
+        trust_manifest_json: None,
+        now_unix_seconds: None,
+        allow_expired_freshness: true,
+    };
+
+    // 1. No runtime pinned manifest -> falls back to embedded manifest with status verified_unpinned.
+    let mut h = ProtoHarness::open_migrated()?;
+    let unpinned_res: VerifyProvenanceBundleResponse =
+        h.call(&doc_rpc("VerifyProvenanceBundle"), &req)?;
+    let unpinned: serde_json::Value = serde_json::from_str(&unpinned_res.report_json)?;
+    assert_eq!(unpinned["status"].as_str(), Some("verified_unpinned"));
+    assert_eq!(unpinned["usedEmbeddedTrustManifest"].as_bool(), Some(true));
+
+    // 2. Runtime pinned manifest matches -> status verified (not unpinned).
+    init_sync_session(&h.host, &mut h.state, "u-1", "dev-1", Some("tok-1"));
+    h.state
+        .sync
+        .as_mut()
+        .ok_or("missing sync")?
+        .set_transparency_manifest(Some(matching_manifest));
+    let pinned_res: VerifyProvenanceBundleResponse =
+        h.call(&doc_rpc("VerifyProvenanceBundle"), &req)?;
+    let pinned: serde_json::Value = serde_json::from_str(&pinned_res.report_json)?;
+    assert_eq!(pinned["status"].as_str(), Some("verified"));
+    assert_eq!(pinned["usedEmbeddedTrustManifest"].as_bool(), Some(false));
+
+    // 3. Runtime pinned manifest differs from bundle's embedded keys -> MUST fail closed.
+    h.state
+        .sync
+        .as_mut()
+        .ok_or("missing sync")?
+        .set_transparency_manifest(Some(different_manifest));
+    assert!(
+        h.call::<_, VerifyProvenanceBundleResponse>(&doc_rpc("VerifyProvenanceBundle"), &req)
+            .is_err(),
+        "forged bundle with rogue embedded manifest must fail against runtime pinned manifest"
+    );
+    Ok(())
 }

@@ -23,10 +23,70 @@ use crate::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_dsa8
 use crate::transparency::{TransparencyLeaf, UserDeviceStateHeadLeaf, verify_root_identity_pop};
 
 pub(super) struct VerifiedSignerIndex {
-    pub(super) signers: Vec<VerifiedProvenanceSigner>,
+    signers: Vec<VerifiedProvenanceSigner>,
     by_user_fp: BTreeMap<(String, String), usize>,
-    active_state_hashes: BTreeMap<(String, String), BTreeSet<String>>,
-    active_at_head: BTreeSet<(String, String)>,
+}
+
+pub(super) fn check_signer_authorization<'a>(
+    signer: &'a VerifiedProvenanceSigner,
+    device_id: &str,
+) -> KeyingResult<&'a VerifiedProvenanceSigner> {
+    if device_id == "root" {
+        if signer.raw_device_uuid.is_some() {
+            return refuse(
+                KeyingVerificationCode::SignerMismatch,
+                "root deviceId cannot use an enrolled device signing key",
+            );
+        }
+        return Ok(signer);
+    }
+    let Some(expected_uuid) = signer.raw_device_uuid.as_deref() else {
+        return refuse(
+            KeyingVerificationCode::SignerMismatch,
+            "device signer cannot use a root signing key",
+        );
+    };
+    if let Some(rest) = device_id.strip_prefix("device:") {
+        let (claimed_uuid, claimed_state_hash) = match rest.split_once(':') {
+            Some((u, h)) => (u, Some(h)),
+            None => (rest, None),
+        };
+        if claimed_uuid != expected_uuid {
+            return refuse(
+                KeyingVerificationCode::SignerMismatch,
+                "signer deviceId does not match verified device key",
+            );
+        }
+        if let Some(state_hash) = claimed_state_hash {
+            if !signer.active_state_hashes.contains(state_hash) {
+                return refuse(
+                    KeyingVerificationCode::Unauthorized,
+                    "signer device was not active at the cited UserDeviceState hash",
+                );
+            }
+            return Ok(signer);
+        }
+        if !signer.active_at_head {
+            return refuse(
+                KeyingVerificationCode::Unauthorized,
+                "signer device is revoked at head and cited no active historical state hash",
+            );
+        }
+        return Ok(signer);
+    }
+    if device_id != expected_uuid {
+        return refuse(
+            KeyingVerificationCode::SignerMismatch,
+            "signer deviceId does not match verified device key",
+        );
+    }
+    if !signer.active_at_head {
+        return refuse(
+            KeyingVerificationCode::Unauthorized,
+            "signer device is revoked in verified UserDeviceState chain",
+        );
+    }
+    Ok(signer)
 }
 
 impl VerifiedSignerIndex {
@@ -34,14 +94,22 @@ impl VerifiedSignerIndex {
         Self {
             signers: Vec::new(),
             by_user_fp: BTreeMap::new(),
-            active_state_hashes: BTreeMap::new(),
-            active_at_head: BTreeSet::new(),
         }
+    }
+
+    pub(super) fn into_signers(self) -> Vec<VerifiedProvenanceSigner> {
+        self.signers
     }
 
     fn insert_signer(&mut self, signer: VerifiedProvenanceSigner) {
         let key = (signer.user_id.clone(), signer.key_fingerprint.clone());
-        if self.by_user_fp.contains_key(&key) {
+        if let Some(&idx) = self.by_user_fp.get(&key) {
+            if let Some(existing) = self.signers.get_mut(idx) {
+                existing
+                    .active_state_hashes
+                    .extend(signer.active_state_hashes);
+                existing.active_at_head |= signer.active_at_head;
+            }
             return;
         }
         let idx = self.signers.len();
@@ -65,76 +133,7 @@ impl VerifiedSignerIndex {
                 "signer key is not verified in any provenance user identity or device chain",
             );
         };
-        if device_id == "root" {
-            if signer.raw_device_uuid.is_some() {
-                return refuse(
-                    KeyingVerificationCode::SignerMismatch,
-                    "root deviceId cannot use an enrolled device signing key",
-                );
-            }
-            return Ok(signer);
-        }
-        let Some(expected_uuid) = signer.raw_device_uuid.as_deref() else {
-            return refuse(
-                KeyingVerificationCode::SignerMismatch,
-                "device signer cannot use a root signing key",
-            );
-        };
-        if let Some(rest) = device_id.strip_prefix("device:") {
-            let (claimed_uuid, claimed_state_hash) = match rest.split_once(':') {
-                Some((u, h)) => (u, Some(h)),
-                None => (rest, None),
-            };
-            if claimed_uuid != expected_uuid {
-                return refuse(
-                    KeyingVerificationCode::SignerMismatch,
-                    "signer deviceId does not match verified device key",
-                );
-            }
-            if let Some(state_hash) = claimed_state_hash {
-                let valid = self
-                    .active_state_hashes
-                    .get(&(user_id.to_owned(), expected_uuid.to_owned()))
-                    .is_some_and(|set| set.contains(state_hash));
-                if !valid {
-                    return refuse(
-                        KeyingVerificationCode::Unauthorized,
-                        "signer device was not active at the cited UserDeviceState hash",
-                    );
-                }
-                return Ok(signer);
-            }
-            if !self
-                .active_at_head
-                .contains(&(user_id.to_owned(), expected_uuid.to_owned()))
-            {
-                return refuse(
-                    KeyingVerificationCode::Unauthorized,
-                    "signer device is revoked at head and cited no active historical state hash",
-                );
-            }
-            return Ok(signer);
-        }
-        if device_id != expected_uuid {
-            return refuse(
-                KeyingVerificationCode::SignerMismatch,
-                "signer deviceId does not match verified device key",
-            );
-        }
-        if !self
-            .active_at_head
-            .contains(&(user_id.to_owned(), expected_uuid.to_owned()))
-        {
-            return refuse(
-                KeyingVerificationCode::Unauthorized,
-                "signer device is revoked in verified UserDeviceState chain",
-            );
-        }
-        Ok(signer)
-    }
-
-    pub(super) fn lookup_by_fp_any_user(&self, fp: &str) -> Option<&VerifiedProvenanceSigner> {
-        self.signers.iter().find(|s| s.key_fingerprint == fp)
+        check_signer_authorization(signer, device_id)
     }
 }
 
@@ -277,27 +276,20 @@ fn verify_device_chain(
                     "verified device signing public key decode failed",
                 )
             })?;
-        let active_set = index
-            .active_state_hashes
-            .entry((identity.user_id.clone(), dev.device_id.clone()))
-            .or_default();
+        let mut active_state_hashes = BTreeSet::new();
         for (v, hash) in &state_hash_by_version {
             if *v >= added_v && removed_v.is_none_or(|rem| *v < rem) {
-                active_set.insert(hash.clone());
+                active_state_hashes.insert(hash.clone());
             }
-        }
-        if removed_v.is_none() {
-            index
-                .active_at_head
-                .insert((identity.user_id.clone(), dev.device_id.clone()));
         }
         index.insert_signer(VerifiedProvenanceSigner {
             user_id: identity.user_id.clone(),
             device_id: format!("device:{}", dev.device_id),
             raw_device_uuid: Some(dev.device_id.clone()),
-            device_label: None,
             key_fingerprint: dev.signing_key_fingerprint.clone(),
             signing_public_key: pk,
+            active_state_hashes,
+            active_at_head: removed_v.is_none(),
         });
     }
     Ok(())
@@ -344,9 +336,10 @@ pub(super) fn verify_one_identity(
         user_id: identity.user_id.clone(),
         device_id: "root".to_owned(),
         raw_device_uuid: None,
-        device_label: None,
         key_fingerprint: root_fp,
         signing_public_key: root_sig_pk.clone(),
+        active_state_hashes: BTreeSet::new(),
+        active_at_head: true,
     });
 
     if !identity.device_state_chain.is_empty() {

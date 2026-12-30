@@ -19,8 +19,8 @@ use tearleads_core::keying::document::peer_claim::{
 };
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::provenance::{
-    ProvenanceVerifyOptions, VerifiedCoreProvenance, VerifiedProvenanceSigner,
-    VerifiedUpdateCrypto, parse_provenance_bundle, verify_provenance_bundle_crypto,
+    ProvenanceVerifyOptions, VerifiedCoreProvenance, VerifiedUpdateCrypto, parse_provenance_bundle,
+    verify_provenance_bundle_crypto,
 };
 use tearleads_core::transparency::{
     compute_committed_version_vector_hash, parse_transparency_trust_manifest,
@@ -36,36 +36,10 @@ use crate::crdt::{
 };
 use crate::sync::SyncError;
 
-fn lookup_peer_claim_signer<'a>(
-    signers: &'a [VerifiedProvenanceSigner],
-    user_id: &str,
-    device_id: &str,
-    fingerprint: &str,
-) -> Option<&'a VerifiedProvenanceSigner> {
-    signers.iter().find(|s| {
-        if s.user_id != user_id || s.key_fingerprint != fingerprint {
-            return false;
-        }
-        if device_id == "root" {
-            return s.raw_device_uuid.is_none();
-        }
-        let Some(raw_uuid) = s.raw_device_uuid.as_deref() else {
-            return false;
-        };
-        if let Some(rest) = device_id.strip_prefix("device:") {
-            let claimed = rest.split_once(':').map_or(rest, |(u, _)| u);
-            claimed == raw_uuid
-        } else {
-            device_id == raw_uuid
-        }
-    })
-}
-
 fn verify_peer_claim_strict(
     raw: &str,
-    document_id: &str,
     expected_peer_id: &str,
-    signers: &[VerifiedProvenanceSigner],
+    core: &VerifiedCoreProvenance,
 ) -> Result<SignedDocumentPeerClaim, SyncError> {
     let claim = parse_signed_document_peer_claim(raw).map_err(|_| {
         SyncError::Keying(KeyingRefusal::verification(
@@ -73,21 +47,16 @@ fn verify_peer_claim_strict(
             format!("malformed PeerClaim metadata entry for peer {expected_peer_id}"),
         ))
     })?;
-    let signer = lookup_peer_claim_signer(
-        signers,
-        &claim.payload.author_user_id,
-        &claim.payload.author_device_id,
-        &claim.payload.author_key_fingerprint,
-    )
-    .ok_or_else(|| {
-        SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::Unauthorized,
-            format!("PeerClaim for peer {expected_peer_id} cites an unverified signer key"),
-        ))
-    })?;
+    let signer = core
+        .resolve_authorized_signer(
+            &claim.payload.author_user_id,
+            &claim.payload.author_device_id,
+            &claim.payload.author_key_fingerprint,
+        )
+        .map_err(SyncError::Keying)?;
     verify_document_peer_claim(
         &claim,
-        document_id,
+        &core.document_id,
         expected_peer_id,
         &signer.signing_public_key,
     )
@@ -102,8 +71,7 @@ fn verify_peer_claim_strict(
 
 fn extract_and_verify_peer_claims(
     doc: &LoroDoc,
-    document_id: &str,
-    signers: &[VerifiedProvenanceSigner],
+    core: &VerifiedCoreProvenance,
 ) -> Result<BTreeMap<String, SignedDocumentPeerClaim>, SyncError> {
     let mut verified = BTreeMap::new();
     let meta = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
@@ -116,7 +84,7 @@ fn extract_and_verify_peer_claims(
         }
     });
     for (peer_id, raw) in entries {
-        let claim = verify_peer_claim_strict(&raw, document_id, &peer_id, signers)?;
+        let claim = verify_peer_claim_strict(&raw, &peer_id, core)?;
         let _ = verified.insert(peer_id, claim);
     }
 
@@ -124,24 +92,30 @@ fn extract_and_verify_peer_claims(
     // deleted in LWW state, rejecting any tampered claim emitted by that peer.
     let end_vv = doc.oplog_vv();
     let empty_vv = loro::VersionVector::new();
-    if let Ok(schema) = doc.export_json_updates_without_peer_compression(&empty_vv, &end_vv) {
-        let meta_root = ContainerID::new_root(DOCUMENT_METADATA_MAP_KEY, ContainerType::Map);
-        for change in &schema.changes {
-            let change_peer = change.id.peer.to_string();
-            let expected_key = format!("{PEER_CLAIM_METADATA_KEY_PREFIX}{change_peer}");
-            for op in &change.ops {
-                if op.container != meta_root {
-                    continue;
-                }
-                if let JsonOpContent::Map(JsonMapOp::Insert {
-                    key,
-                    value: LoroValue::String(raw),
-                }) = &op.content
-                    && key.as_str() == expected_key
-                {
-                    let claim = verify_peer_claim_strict(raw, document_id, &change_peer, signers)?;
-                    verified.entry(change_peer.clone()).or_insert(claim);
-                }
+    let schema = doc
+        .export_json_updates_without_peer_compression(&empty_vv, &end_vv)
+        .map_err(|err| {
+            SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::InvalidShape,
+                format!("failed to export Loro oplog for PeerClaim verification: {err}"),
+            ))
+        })?;
+    let meta_root = ContainerID::new_root(DOCUMENT_METADATA_MAP_KEY, ContainerType::Map);
+    for change in &schema.changes {
+        let change_peer = change.id.peer.to_string();
+        let expected_key = format!("{PEER_CLAIM_METADATA_KEY_PREFIX}{change_peer}");
+        for op in &change.ops {
+            if op.container != meta_root {
+                continue;
+            }
+            if let JsonOpContent::Map(JsonMapOp::Insert {
+                key,
+                value: LoroValue::String(raw),
+            }) = &op.content
+                && key.as_str() == expected_key
+            {
+                let claim = verify_peer_claim_strict(raw, &change_peer, core)?;
+                verified.entry(change_peer.clone()).or_insert(claim);
             }
         }
     }
@@ -384,7 +358,6 @@ fn build_update_report_pair(
         signed_at: upd.signed_at.clone(),
         writer_user_id: upd.writer_user_id.clone(),
         writer_device_id: upd.writer_device_id.clone(),
-        writer_device_label: upd.writer_device_label.clone(),
         writer_key_fingerprint: upd.writer_key_fingerprint.clone(),
         write_header_hash: upd.write_header_hash.clone(),
         content_key_epoch: upd.content_key_epoch,
@@ -432,7 +405,7 @@ pub fn verify_provenance_bundle_offline(
     let core = verify_provenance_bundle_crypto(&bundle, &trust_manifest, &options)
         .map_err(SyncError::Keying)?;
     let (doc, replayed) = replay_updates_and_verify_loro(&core)?;
-    let peer_claims = extract_and_verify_peer_claims(&doc, &core.document_id, &core.signers)?;
+    let peer_claims = extract_and_verify_peer_claims(&doc, &core)?;
 
     let mut incoming = Vec::with_capacity(core.updates.len());
     let mut update_reports = Vec::with_capacity(core.updates.len());

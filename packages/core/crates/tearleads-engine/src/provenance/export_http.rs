@@ -253,6 +253,43 @@ pub(super) fn parse_user_identity_for_export(
     })
 }
 
+pub(super) fn build_pull_req<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    document_id: &str,
+    work: &ExportWork,
+    cursor: Option<&str>,
+) -> Result<HttpRequest, SyncError> {
+    let mut body = crate::json_obj! {
+        "contentKeyEpoch": work.current_epoch,
+        "expectedLinkSetManifestHash": &work.expected_ls,
+        "expectedTargetHash": &work.expected_th,
+        "localVersionVector": Value::Null,
+        "outgoingUpdates": Vec::<Value>::new(),
+        "supportsPullPagination": true,
+    };
+    if let Some(c) = cursor
+        && let Some(map) = body.as_object_mut()
+    {
+        map.insert("pullCursor".to_owned(), Value::String(c.to_owned()));
+    }
+    let path = format!("/documents/{document_id}/sync");
+    deps.env
+        .build_json_request(HttpMethod::Post, &path, Some(&body), true)
+}
+
+pub(super) fn build_dek_log_req<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    document_id: &str,
+    after_key_epoch: Option<u32>,
+) -> Result<HttpRequest, SyncError> {
+    let path = match after_key_epoch {
+        Some(ep) => format!("/documents/{document_id}/dek-log?afterKeyEpoch={ep}"),
+        None => format!("/documents/{document_id}/dek-log"),
+    };
+    deps.env
+        .build_json_request(HttpMethod::Get, &path, None, true)
+}
+
 pub(super) fn build_device_states_req<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     work: &ExportWork,
@@ -277,7 +314,8 @@ pub(super) fn ingest_device_states_page(
         .active_user
         .as_mut()
         .ok_or_else(|| SyncError::protocol("missing active user for device-states response"))?;
-    let mut last_ver: Option<u64> = active.next_after_version;
+    let prev_after = active.next_after_version;
+    let mut last_ver: Option<u64> = prev_after;
     if let Some(links) = resp.get("links").and_then(Value::as_array) {
         for link in links {
             if let Some(v) = link
@@ -297,7 +335,15 @@ pub(super) fn ingest_device_states_page(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     if has_more {
-        active.next_after_version = last_ver;
+        let next_ver = last_ver.ok_or_else(|| {
+            SyncError::protocol("device-states pagination returned hasMore without any version")
+        })?;
+        if prev_after.is_some_and(|prev| next_ver <= prev) {
+            return Err(SyncError::protocol(
+                "device-states pagination made no forward version progress",
+            ));
+        }
+        active.next_after_version = Some(next_ver);
         return Ok(false);
     }
     if let Some(finished) = work.active_user.take() {

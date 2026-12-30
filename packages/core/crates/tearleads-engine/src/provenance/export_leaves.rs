@@ -1,6 +1,6 @@
 //! Canonical transparency leaf collection for `.tlproof` v1 export.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::Value;
 use tearleads_core::encode_lower_hex;
@@ -13,7 +13,7 @@ use tearleads_core::provenance::{
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, DocumentContentHeadLeaf, DocumentContentKeyBundleLeaf,
     PrincipalPolicyHeadLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
-    UserDeviceStateHeadLeaf, verify_root_identity_pop,
+    TransparencyTrustManifest, UserDeviceStateHeadLeaf, verify_root_identity_pop,
 };
 use tearleads_proto::v1 as proto;
 
@@ -194,7 +194,14 @@ fn collect_document_leaves(
     leaves: &mut Vec<TransparencyLeaf>,
 ) -> Result<(), SyncError> {
     let mut prev_bh: Option<String> = None;
-    for raw in content_key_bundles.values() {
+    let mut expected_epoch: u64 = 1;
+    for (&epoch, raw) in content_key_bundles {
+        if epoch != expected_epoch {
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::MissingDependency,
+                "contentKeyBundles must form a contiguous 1..=N epoch chain for .tlproof export",
+            )));
+        }
         let art = proto::ArtifactJson {
             json: raw.clone(),
             notes: Vec::new(),
@@ -217,6 +224,7 @@ fn collect_document_leaves(
         .map_err(SyncError::Keying)?;
         leaves.push(leaf);
         prev_bh = Some(bh);
+        expected_epoch = expected_epoch.saturating_add(1);
     }
     for u in updates {
         let art = proto::ArtifactJson {
@@ -243,7 +251,30 @@ fn collect_document_leaves(
     Ok(())
 }
 
-pub(super) fn collect_required_leaves_for_export(
+pub(super) fn queue_required_leaves_for_export(
+    manifest: &TransparencyTrustManifest,
+    input: &CollectLeavesInput<'_>,
+    pending_checkpoint_logs: &mut VecDeque<String>,
+    pending_inclusions: &mut VecDeque<(String, String)>,
+) -> Result<(), SyncError> {
+    let leaves = collect_required_leaves_for_export(input)?;
+    let mut logs_needed = BTreeSet::new();
+    let mut seen_pairs = BTreeSet::new();
+    for leaf in &leaves {
+        let log = manifest
+            .authoritative_log_for_leaf(leaf)
+            .map_err(SyncError::Keying)?;
+        let leaf_hash = encode_lower_hex(&leaf.leaf_hash().map_err(SyncError::Keying)?);
+        logs_needed.insert(log.log_id.clone());
+        if seen_pairs.insert((log.log_id.clone(), leaf_hash.clone())) {
+            pending_inclusions.push_back((log.log_id.clone(), leaf_hash));
+        }
+    }
+    *pending_checkpoint_logs = logs_needed.into_iter().collect();
+    Ok(())
+}
+
+fn collect_required_leaves_for_export(
     input: &CollectLeavesInput<'_>,
 ) -> Result<Vec<TransparencyLeaf>, SyncError> {
     let mut leaves = Vec::new();

@@ -1,13 +1,10 @@
 //! Resumable Sans-I/O step machine exporting a strict-witnessed `.tlproof` v1
 //! provenance bundle for one document (`#4643` Phase 5).
 
-use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::Value;
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpMethod, HttpPort, HttpResponse, PortError, RngPort, StoragePort,
-};
+use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::provenance::{MAX_PROVENANCE_UPDATES, serialize_provenance_bundle};
@@ -17,23 +14,21 @@ use tearleads_core::transparency::{
 };
 
 use super::export_bundle::{
-    BuildExportBundleInput, build_provenance_bundle_for_export, record_signed_content_key_bundle,
+    BuildExportBundleInput, build_provenance_bundle_for_export,
+    collect_peer_claim_authors_from_updates, ingest_dek_log_page, record_signed_content_key_bundle,
 };
 use super::export_http::{
-    ExportWork, build_device_states_req, build_next_checkpoint_req, build_next_inclusion_req,
-    decrypt_export_updates, ingest_checkpoint_response, ingest_device_states_page,
-    ingest_inclusion_response, init_export_work, parse_user_identity_for_export,
+    ExportWork, build_dek_log_req, build_device_states_req, build_next_checkpoint_req,
+    build_next_inclusion_req, build_pull_req, decrypt_export_updates, ingest_checkpoint_response,
+    ingest_device_states_page, ingest_inclusion_response, init_export_work,
+    parse_user_identity_for_export,
 };
-use super::export_leaves::{CollectLeavesInput, collect_required_leaves_for_export};
+use super::export_leaves::{CollectLeavesInput, queue_required_leaves_for_export};
 use super::report::verify_provenance_report_to_json;
 use super::verify::verify_provenance_bundle_offline;
-use crate::sync::executor::DefaultSyncLaneExecutor;
-use crate::sync::http::SyncHttpClient;
 use crate::sync::projections::recover_document_dek_epochs;
-use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
-    run_step_machine_blocking,
 };
 use crate::sync::transparency_gate::parse_now_unix_seconds;
 use crate::sync::{FetchVerifiedProjectionStep, SyncError};
@@ -48,19 +43,11 @@ pub struct ExportProvenanceBundleParams {
     pub trust_manifest_json: Option<String>,
 }
 
-/// Parameters for [`DefaultSyncLaneExecutor::export_document_provenance`].
-#[derive(Debug, Clone, Copy)]
-pub struct ExportDocumentProvenanceParams<'a> {
-    /// Remote server document identifier.
-    pub document_id: &'a str,
-    /// Optional explicit pinned [`TransparencyTrustManifest`] JSON override.
-    pub trust_manifest_json: Option<&'a str>,
-    /// Current UTC ISO-8601 timestamp.
-    pub now_iso: &'a str,
-}
+const MAX_DEK_LOG_PAGES: u32 = 256;
 
 enum ExportPhase {
     FetchProjection(Box<FetchVerifiedProjectionStep>),
+    FetchDekLog(Box<ExportWork>, u32, u32),
     PullUpdates(Box<ExportWork>, Option<String>),
     FetchUserIdentity(Box<ExportWork>),
     FetchDeviceStates(Box<ExportWork>),
@@ -124,32 +111,6 @@ impl ExportProvenanceBundleStepMachine {
         };
         self.trust_manifest = Some(manifest.clone());
         Ok(manifest)
-    }
-
-    fn build_pull_req<P: StepPorts>(
-        &self,
-        deps: &StepRuntimeDeps<'_, P>,
-        work: &ExportWork,
-        cursor: Option<&str>,
-    ) -> Result<SyncStepProgress<Value>, SyncError> {
-        let mut body = crate::json_obj! {
-            "contentKeyEpoch": work.current_epoch,
-            "expectedLinkSetManifestHash": &work.expected_ls,
-            "expectedTargetHash": &work.expected_th,
-            "localVersionVector": Value::Null,
-            "outgoingUpdates": Vec::<Value>::new(),
-            "supportsPullPagination": true,
-        };
-        if let Some(c) = cursor
-            && let Some(map) = body.as_object_mut()
-        {
-            map.insert("pullCursor".to_owned(), Value::String(c.to_owned()));
-        }
-        let path = format!("/documents/{}/sync", self.document_id);
-        let req = deps
-            .env
-            .build_json_request(HttpMethod::Post, &path, Some(&body), true)?;
-        Ok(SyncStepProgress::NeedHttp(req))
     }
 
     fn handle_pull_page<P: StepPorts>(
@@ -235,6 +196,7 @@ impl ExportProvenanceBundleStepMachine {
             &work.deks,
             &work.raw_updates,
         )?;
+        collect_peer_claim_authors_from_updates(&work.updates, &mut work.proj.cited_user_ids)?;
         work.pending_users = work.proj.cited_user_ids.iter().cloned().collect();
         Ok(ExportPhase::FetchUserIdentity(work))
     }
@@ -245,32 +207,22 @@ impl ExportProvenanceBundleStepMachine {
         mut work: Box<ExportWork>,
     ) -> Result<ExportPhase, SyncError> {
         let manifest = self.resolve_trust_manifest(deps)?;
-        let leaves = collect_required_leaves_for_export(&CollectLeavesInput {
-            api_origin: deps.env.api_origin,
-            organization_id: &work.proj.organization_id,
-            document_id: &self.document_id,
-            identities: &work.identities,
-            policies: &work.proj.principal_policies,
-            container_manifests: &work.proj.container_manifests,
-            document_manifests: &work.proj.document_manifests,
-            content_key_bundles: &work.proj.content_key_bundles_by_epoch,
-            updates: &work.updates,
-        })?;
-        let mut logs_needed = BTreeSet::new();
-        let mut seen_pairs = BTreeSet::new();
-        for leaf in &leaves {
-            let log = manifest
-                .authoritative_log_for_leaf(leaf)
-                .map_err(SyncError::Keying)?;
-            let leaf_hash =
-                tearleads_core::encode_lower_hex(&leaf.leaf_hash().map_err(SyncError::Keying)?);
-            logs_needed.insert(log.log_id.clone());
-            if seen_pairs.insert((log.log_id.clone(), leaf_hash.clone())) {
-                work.pending_inclusions
-                    .push_back((log.log_id.clone(), leaf_hash));
-            }
-        }
-        work.pending_checkpoint_logs = logs_needed.into_iter().collect();
+        queue_required_leaves_for_export(
+            &manifest,
+            &CollectLeavesInput {
+                api_origin: deps.env.api_origin,
+                organization_id: &work.proj.organization_id,
+                document_id: &self.document_id,
+                identities: &work.identities,
+                policies: &work.proj.principal_policies,
+                container_manifests: &work.proj.container_manifests,
+                document_manifests: &work.proj.document_manifests,
+                content_key_bundles: &work.proj.content_key_bundles_by_epoch,
+                updates: &work.updates,
+            },
+            &mut work.pending_checkpoint_logs,
+            &mut work.pending_inclusions,
+        )?;
         Ok(ExportPhase::FetchCheckpoint(work))
     }
 
@@ -309,6 +261,75 @@ impl ExportProvenanceBundleStepMachine {
         }))
     }
 
+    fn step_fetch_dek_log<P: StepPorts>(
+        &self,
+        deps: &StepRuntimeDeps<'_, P>,
+        mut work: Box<ExportWork>,
+        mut last_epoch: u32,
+        pages_fetched: u32,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<(ExportPhase, Option<SyncStepProgress<Value>>), SyncError> {
+        let Some(http_res) = incoming else {
+            let req = build_dek_log_req(
+                deps,
+                &self.document_id,
+                (last_epoch > 0).then_some(last_epoch),
+            )?;
+            return Ok((
+                ExportPhase::FetchDekLog(work, last_epoch, pages_fetched),
+                Some(SyncStepProgress::NeedHttp(req)),
+            ));
+        };
+        let resp = decode_step_json_response(http_res)?;
+        let has_more = ingest_dek_log_page(
+            &self.document_id,
+            &mut last_epoch,
+            &resp,
+            &mut work.proj.content_key_bundles_by_epoch,
+            &mut work.proj.cited_user_ids,
+        )?;
+        if has_more {
+            if pages_fetched >= MAX_DEK_LOG_PAGES {
+                return Err(SyncError::protocol(
+                    "document DEK log pagination exceeded page limit",
+                ));
+            }
+            return Ok((
+                ExportPhase::FetchDekLog(work, last_epoch, pages_fetched + 1),
+                None,
+            ));
+        }
+        Ok((ExportPhase::PullUpdates(work, None), None))
+    }
+
+    fn step_fetch_user_identity<P: StepPorts>(
+        &mut self,
+        deps: &StepRuntimeDeps<'_, P>,
+        mut work: Box<ExportWork>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<(ExportPhase, Option<SyncStepProgress<Value>>), SyncError> {
+        if let Some(http_res) = incoming {
+            let resp = decode_step_json_response(http_res)?;
+            let uid = work
+                .pending_users
+                .pop_front()
+                .ok_or_else(|| SyncError::protocol("unexpected user-identity response"))?;
+            work.active_user = Some(parse_user_identity_for_export(&uid, &resp)?);
+            Ok((ExportPhase::FetchDeviceStates(work), None))
+        } else if let Some(uid) = work.pending_users.front() {
+            let path = format!("/auth/user-identity/{uid}");
+            let req = deps
+                .env
+                .build_json_request(HttpMethod::Get, &path, None, true)?;
+            Ok((
+                ExportPhase::FetchUserIdentity(work),
+                Some(SyncStepProgress::NeedHttp(req)),
+            ))
+        } else {
+            Ok((self.start_transparency_phase(deps, work)?, None))
+        }
+    }
+
     /// Advances the export step machine until the next HTTP request or completion.
     ///
     /// # Errors
@@ -330,38 +351,47 @@ impl ExportProvenanceBundleStepMachine {
                         }
                         SyncStepProgress::Done(proj_val) => {
                             let work = init_export_work(deps, &self.document_id, proj_val)?;
-                            let req = self.build_pull_req(deps, &work, None)?;
+                            let needs_dek_log = work.current_epoch > 1
+                                || !work.proj.content_key_bundles_by_epoch.contains_key(&1);
+                            if needs_dek_log {
+                                let req = build_dek_log_req(deps, &self.document_id, None)?;
+                                self.phase = ExportPhase::FetchDekLog(work, 0, 1);
+                                return Ok(SyncStepProgress::NeedHttp(req));
+                            }
+                            let req = build_pull_req(deps, &self.document_id, &work, None)?;
                             self.phase = ExportPhase::PullUpdates(work, None);
-                            return Ok(req);
+                            return Ok(SyncStepProgress::NeedHttp(req));
                         }
+                    }
+                }
+                ExportPhase::FetchDekLog(work, last_epoch, pages_fetched) => {
+                    let (next, out) = self.step_fetch_dek_log(
+                        deps,
+                        work,
+                        last_epoch,
+                        pages_fetched,
+                        incoming.take(),
+                    )?;
+                    self.phase = next;
+                    if let Some(progress) = out {
+                        return Ok(progress);
                     }
                 }
                 ExportPhase::PullUpdates(work, cursor) => {
                     let Some(http_res) = incoming.take() else {
-                        let req = self.build_pull_req(deps, &work, cursor.as_deref())?;
+                        let req =
+                            build_pull_req(deps, &self.document_id, &work, cursor.as_deref())?;
                         self.phase = ExportPhase::PullUpdates(work, cursor);
-                        return Ok(req);
+                        return Ok(SyncStepProgress::NeedHttp(req));
                     };
                     let resp = decode_step_json_response(http_res)?;
                     self.phase = self.handle_pull_page(deps, work, &resp)?;
                 }
-                ExportPhase::FetchUserIdentity(mut work) => {
-                    if let Some(http_res) = incoming.take() {
-                        let resp = decode_step_json_response(http_res)?;
-                        let uid = work.pending_users.pop_front().ok_or_else(|| {
-                            SyncError::protocol("unexpected user-identity response")
-                        })?;
-                        work.active_user = Some(parse_user_identity_for_export(&uid, &resp)?);
-                        self.phase = ExportPhase::FetchDeviceStates(work);
-                    } else if let Some(uid) = work.pending_users.front() {
-                        let path = format!("/auth/user-identity/{uid}");
-                        let req =
-                            deps.env
-                                .build_json_request(HttpMethod::Get, &path, None, true)?;
-                        self.phase = ExportPhase::FetchUserIdentity(work);
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    } else {
-                        self.phase = self.start_transparency_phase(deps, work)?;
+                ExportPhase::FetchUserIdentity(work) => {
+                    let (next, out) = self.step_fetch_user_identity(deps, work, incoming.take())?;
+                    self.phase = next;
+                    if let Some(progress) = out {
+                        return Ok(progress);
                     }
                 }
                 ExportPhase::FetchDeviceStates(mut work) => {
@@ -410,45 +440,5 @@ impl ExportProvenanceBundleStepMachine {
                 }
             }
         }
-    }
-}
-
-impl DefaultSyncLaneExecutor {
-    /// Exports and self-verifies a strict-witnessed `.tlproof` v1 provenance
-    /// bundle for `params.document_id`.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] on HTTP, protocol, cryptographic, witnessing, or
-    /// self-verification failure.
-    pub fn export_document_provenance<S, H, C, K, R>(
-        &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        params: ExportDocumentProvenanceParams<'_>,
-    ) -> Result<Value, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
-        let mut machine = ExportProvenanceBundleStepMachine::new(ExportProvenanceBundleParams {
-            document_id: params.document_id.to_owned(),
-            trust_manifest_json: params.trust_manifest_json.map(ToOwned::to_owned),
-        });
-        run_step_machine_blocking(
-            self,
-            storage,
-            client,
-            crypto,
-            rng,
-            held_citations,
-            params.now_iso,
-            |deps, incoming| machine.step(deps, incoming),
-        )
     }
 }

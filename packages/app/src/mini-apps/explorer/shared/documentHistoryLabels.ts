@@ -74,11 +74,13 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
   documentHistoryProvenanceClearAction: "Dismiss",
   documentHistoryProvenanceContributorsLabel: "Verified contributors",
   documentHistoryProvenanceEmbeddedNotice:
-    "Verified against embedded trust manifest (not externally pinned).",
+    "Unpinned trust: verified only against the bundle's embedded trust manifest, not an externally pinned trust anchor.",
   documentHistoryProvenanceExportAction: "Export .tlproof",
   documentHistoryProvenanceExported: (fileName: string) =>
     `Exported and self-verified ${fileName}.`,
   documentHistoryProvenanceExporting: "Exporting witnessed .tlproof...",
+  documentHistoryProvenanceExportSensitivityNotice:
+    "Exported .tlproof files contain plaintext document history and epoch content encryption keys; store and share carefully.",
   documentHistoryProvenanceLogsLabel: "Witnessed transparency logs",
   documentHistoryProvenancePinnedNotice:
     "Verified against pinned trust manifest.",
@@ -91,6 +93,8 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
   documentHistoryProvenanceUpdatesLabel: "Witnessed upper bounds",
   documentHistoryProvenanceVerified: (fileName: string) =>
     `Verified ${fileName} offline.`,
+  documentHistoryProvenanceVerifiedUnpinned: (fileName: string) =>
+    `Verified ${fileName} offline (unpinned trust manifest).`,
   documentHistoryProvenanceVerifyAction: "Verify .tlproof",
   documentHistoryProvenanceVerifying: (fileName: string) =>
     `Verifying ${fileName} offline...`,

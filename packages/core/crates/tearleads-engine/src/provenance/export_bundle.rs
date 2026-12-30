@@ -4,9 +4,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use loro::{
+    ContainerID, ContainerType, JsonMapOp, JsonOpContent, LoroDoc, LoroValue, ValueOrContainer,
+};
 use serde_json::Value;
-use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::document::peer_claim::{
+    PEER_CLAIM_METADATA_KEY_PREFIX, parse_signed_document_peer_claim,
+};
 use tearleads_core::keying::enums::ManagedPrincipalKind;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::provenance::{
     ProvenanceBundle, ProvenancePrincipalPolicy, ProvenanceUpdateEntry, ProvenanceUserIdentity,
 };
@@ -16,6 +23,8 @@ use tearleads_core::transparency::{
 };
 use zeroize::Zeroizing;
 
+use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
+use crate::crdt::import_update_slice;
 use crate::sync::{SyncError, artifact_from_json};
 
 pub(super) struct CollectedProjectionArtifacts {
@@ -72,17 +81,28 @@ fn push_unique_manifest(
     if hash.is_empty() || !seen_hashes.insert(hash.to_owned()) {
         return Ok(());
     }
-    if let Some(uid) = obj
-        .get("event")
-        .and_then(|e| e.get("signerUserId"))
-        .and_then(Value::as_str)
+    let event_wrapper = obj.get("event").and_then(Value::as_object);
+    let (body_val, signed_event_val) =
+        if let Some(inner_ev) = event_wrapper.and_then(|e| e.get("event")) {
+            let body = event_wrapper
+                .and_then(|e| e.get("body"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            (body, inner_ev.clone())
+        } else {
+            (
+                obj.get("body").cloned().unwrap_or(Value::Null),
+                obj.get("event").cloned().unwrap_or(Value::Null),
+            )
+        };
+    if let Some(uid) = signed_event_val.get("signerUserId").and_then(Value::as_str)
         && !uid.is_empty()
     {
         cited_user_ids.insert(uid.to_owned());
     }
     let bundle_obj = crate::json_obj! {
-        "body": obj.get("body").cloned().unwrap_or(Value::Null),
-        "event": obj.get("event").cloned().unwrap_or(Value::Null),
+        "body": body_val,
+        "event": signed_event_val,
         "manifest": obj.get("manifest").cloned().unwrap_or(Value::Null),
     };
     out.push(canonical_json_of_value(&bundle_obj)?);
@@ -161,12 +181,11 @@ pub(super) fn extract_projection_artifacts(
     let mut cited_user_ids = BTreeSet::new();
     let mut doc_manifests = Vec::new();
     let mut seen_doc = BTreeSet::new();
-    if let Some(arr) = doc_projection
-        .get("documentManifestHistory")
-        .and_then(Value::as_array)
-    {
-        for item in arr {
-            push_unique_manifest(item, &mut seen_doc, &mut doc_manifests, &mut cited_user_ids)?;
+    for field in ["documentManifestHistory", "documentManifestPredecessors"] {
+        if let Some(arr) = doc_projection.get(field).and_then(Value::as_array) {
+            for item in arr {
+                push_unique_manifest(item, &mut seen_doc, &mut doc_manifests, &mut cited_user_ids)?;
+            }
         }
     }
     if let Some(head) = doc_projection.get("documentManifest") {
@@ -189,7 +208,41 @@ pub(super) fn extract_projection_artifacts(
         }
     }
     if let Some(paths) = doc_projection
-        .get("authorizingPaths")
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+    {
+        for entry in paths {
+            if let Some(arr) = entry.get("path").and_then(Value::as_array) {
+                for item in arr {
+                    push_unique_manifest(
+                        item,
+                        &mut seen_container,
+                        &mut container_manifests,
+                        &mut cited_user_ids,
+                    )?;
+                }
+            }
+            if let Some(keks) = entry.get("containerKeks").and_then(Value::as_array) {
+                for kek in keks {
+                    if let Some(hist) = kek
+                        .get("containerManifestHistory")
+                        .and_then(Value::as_array)
+                    {
+                        for item in hist {
+                            push_unique_manifest(
+                                item,
+                                &mut seen_container,
+                                &mut container_manifests,
+                                &mut cited_user_ids,
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(paths) = doc_projection
+        .get("documentManifestContainerPaths")
         .and_then(Value::as_array)
     {
         for path in paths {
@@ -242,6 +295,122 @@ pub(super) fn record_signed_content_key_bundle(
     }
     let canonical = canonical_json_of_value(signed)?;
     let _ = out.entry(epoch).or_insert(canonical);
+    Ok(())
+}
+
+pub(super) fn ingest_dek_log_page(
+    document_id: &str,
+    last_epoch: &mut u32,
+    resp: &Value,
+    out: &mut BTreeMap<u64, String>,
+    cited_user_ids: &mut BTreeSet<String>,
+) -> Result<bool, SyncError> {
+    if let Some(resp_doc_id) = resp.get("documentId").and_then(Value::as_str)
+        && resp_doc_id != document_id
+    {
+        return Err(SyncError::protocol("document DEK log documentId mismatch"));
+    }
+    let epochs = resp
+        .get("epochs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::protocol("document DEK log response missing epochs"))?;
+    for entry in epochs {
+        let raw_ep = entry
+            .get("contentKeyEpoch")
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                entry
+                    .get("signedBundle")
+                    .and_then(|sb| sb.get("contentKeyEpoch"))
+                    .and_then(Value::as_u64)
+            })
+            .ok_or_else(|| SyncError::protocol("document DEK log entry missing contentKeyEpoch"))?;
+        let ep = u32::try_from(raw_ep)
+            .map_err(|_| SyncError::protocol("document DEK log epoch exceeds u32"))?;
+        if ep == 0 || ep <= *last_epoch {
+            return Err(SyncError::protocol(
+                "document DEK log epochs must be strictly increasing",
+            ));
+        }
+        record_signed_content_key_bundle(entry, out, cited_user_ids)?;
+        *last_epoch = ep;
+    }
+    let has_more = resp
+        .get("hasMore")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if has_more && epochs.is_empty() {
+        return Err(SyncError::protocol(
+            "document DEK log returned hasMore: true with empty page",
+        ));
+    }
+    Ok(has_more)
+}
+
+pub(super) fn collect_peer_claim_authors_from_updates(
+    updates: &[ProvenanceUpdateEntry],
+    cited_user_ids: &mut BTreeSet<String>,
+) -> Result<(), SyncError> {
+    let doc = LoroDoc::new();
+    for upd in updates {
+        let bytes = decode_canonical_base64(&upd.plaintext_base64).ok_or_else(|| {
+            SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::InvalidShape,
+                "decrypted update plaintextBase64 is not canonical base64",
+            ))
+        })?;
+        import_update_slice(&doc, &bytes).map_err(|err| {
+            SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::InvalidShape,
+                format!("Loro replay failed while harvesting PeerClaim authors: {err}"),
+            ))
+        })?;
+    }
+    let mut raw_claims = Vec::new();
+    let meta = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
+    meta.for_each(|key, val| {
+        if key.starts_with(PEER_CLAIM_METADATA_KEY_PREFIX)
+            && let ValueOrContainer::Value(LoroValue::String(raw)) = val
+        {
+            raw_claims.push(raw.to_string());
+        }
+    });
+    let end_vv = doc.oplog_vv();
+    let empty_vv = loro::VersionVector::new();
+    let schema = doc
+        .export_json_updates_without_peer_compression(&empty_vv, &end_vv)
+        .map_err(|err| {
+            SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::InvalidShape,
+                format!("Loro oplog export failed while harvesting PeerClaim authors: {err}"),
+            ))
+        })?;
+    let meta_root = ContainerID::new_root(DOCUMENT_METADATA_MAP_KEY, ContainerType::Map);
+    for change in &schema.changes {
+        let expected_key = format!("{PEER_CLAIM_METADATA_KEY_PREFIX}{}", change.id.peer);
+        for op in &change.ops {
+            if op.container == meta_root
+                && let JsonOpContent::Map(JsonMapOp::Insert {
+                    key,
+                    value: LoroValue::String(raw),
+                }) = &op.content
+                && key.as_str() == expected_key
+            {
+                raw_claims.push(raw.to_string());
+            }
+        }
+    }
+    for raw in raw_claims {
+        let claim = parse_signed_document_peer_claim(&raw).map_err(|_| {
+            SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::InvalidShape,
+                "malformed PeerClaim metadata entry in document history",
+            ))
+        })?;
+        if !claim.payload.author_user_id.is_empty() {
+            cited_user_ids.insert(claim.payload.author_user_id);
+        }
+    }
     Ok(())
 }
 

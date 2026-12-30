@@ -20,8 +20,6 @@ pub struct VerifiedProvenanceUpdateReport {
     pub writer_user_id: String,
     /// Verified writer device ID.
     pub writer_device_id: String,
-    /// Optional verified writer device label.
-    pub writer_device_label: Option<String>,
     /// Verified writer key fingerprint.
     pub writer_key_fingerprint: String,
     /// Verified `WriteHeader` hash.
@@ -97,7 +95,6 @@ fn update_report_to_json(u: &VerifiedProvenanceUpdateReport) -> Value {
         "signedAt": &u.signed_at,
         "writerUserId": &u.writer_user_id,
         "writerDeviceId": &u.writer_device_id,
-        "writerDeviceLabel": u.writer_device_label.as_deref(),
         "writerKeyFingerprint": &u.writer_key_fingerprint,
         "writeHeaderHash": &u.write_header_hash,
         "contentKeyEpoch": u.content_key_epoch,
@@ -175,8 +172,13 @@ pub fn verify_provenance_report_to_json(report: &VerifiedProvenanceBundleReport)
             }
         })
         .collect();
+    let status = if report.used_embedded_trust_manifest {
+        "verified_unpinned"
+    } else {
+        "verified"
+    };
     crate::json_obj! {
-        "status": "verified",
+        "status": status,
         "documentId": &report.document_id,
         "organizationId": &report.organization_id,
         "apiOrigin": &report.api_origin,

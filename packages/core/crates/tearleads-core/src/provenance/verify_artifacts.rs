@@ -35,7 +35,7 @@ pub(super) struct VerifiedContentKeyEpoch {
     pub(super) content_key_commitment: String,
     pub(super) link_set_manifest_hash: String,
     pub(super) bundle_hash: String,
-    pub(super) dek: Zeroizing<[u8; 32]>,
+    pub(super) dek: Option<Zeroizing<[u8; 32]>>,
 }
 
 fn verify_policies(
@@ -48,22 +48,15 @@ fn verify_policies(
         let mut prev_version: u64 = 0;
         for state_json in &pol.state_chain {
             let parsed = parse_canonical_json_within(state_json, MAX_KEYING_ARTIFACT_VALUES)?;
-            let signer_fp = parsed
-                .as_object()
-                .and_then(|o| o.get("signerKeyFingerprint"))
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    KeyingRefusal::verification(
-                        KeyingVerificationCode::InvalidShape,
-                        "principal policy state missing signerKeyFingerprint",
-                    )
-                })?;
-            let signer = index.lookup_by_fp_any_user(signer_fp).ok_or_else(|| {
+            let obj = parsed.as_object().ok_or_else(|| {
                 KeyingRefusal::verification(
-                    KeyingVerificationCode::Unauthorized,
-                    "principal policy signer key is not verified",
+                    KeyingVerificationCode::InvalidShape,
+                    "principal policy state must be an object",
                 )
             })?;
+            let (signer_uid, signer_dev, signer_fp) =
+                extract_policy_signer_triplet(obj, "principal policy state")?;
+            let signer = index.resolve_authorized_signer(&signer_uid, &signer_dev, &signer_fp)?;
             let art = artifact(state_json);
             let mut obligations = Obligations::new();
             let (version, key_epoch, state_hash, key_fp, prev_hash) =
@@ -121,6 +114,40 @@ fn verify_policies(
         }
     }
     Ok(())
+}
+
+fn extract_policy_signer_triplet(
+    obj: &crate::canonical::CanonicalObject<'_>,
+    label: &str,
+) -> KeyingResult<(String, String, String)> {
+    let uid = obj
+        .get("signerUserId")
+        .and_then(crate::canonical::CanonicalJson::as_str)
+        .ok_or_else(|| {
+            KeyingRefusal::verification(
+                KeyingVerificationCode::InvalidShape,
+                format!("{label} missing signerUserId"),
+            )
+        })?;
+    let dev = obj
+        .get("signerDeviceId")
+        .and_then(crate::canonical::CanonicalJson::as_str)
+        .ok_or_else(|| {
+            KeyingRefusal::verification(
+                KeyingVerificationCode::InvalidShape,
+                format!("{label} missing signerDeviceId"),
+            )
+        })?;
+    let fp = obj
+        .get("signerUserKeyFingerprint")
+        .and_then(crate::canonical::CanonicalJson::as_str)
+        .ok_or_else(|| {
+            KeyingRefusal::verification(
+                KeyingVerificationCode::InvalidShape,
+                format!("{label} missing signerUserKeyFingerprint"),
+            )
+        })?;
+    Ok((uid.to_owned(), dev.to_owned(), fp.to_owned()))
 }
 
 fn extract_signer_triplet(
@@ -264,13 +291,10 @@ fn decode_verified_epoch_dek(
     expected_doc_id: &str,
     epoch: u64,
     expected_commitment: &str,
-) -> KeyingResult<Zeroizing<[u8; 32]>> {
-    let dek_b64 = content_keys.get(&epoch).ok_or_else(|| {
-        KeyingRefusal::verification(
-            KeyingVerificationCode::MissingDependency,
-            "provenance bundle missing unwrapped contentKey for verified contentKeyEpoch",
-        )
-    })?;
+) -> KeyingResult<Option<Zeroizing<[u8; 32]>>> {
+    let Some(dek_b64) = content_keys.get(&epoch) else {
+        return Ok(None);
+    };
     let dek_vec = decode_canonical_base64_of_length(dek_b64, 32).ok_or_else(|| {
         KeyingRefusal::verification(
             KeyingVerificationCode::InvalidShape,
@@ -291,7 +315,7 @@ fn decode_verified_epoch_dek(
             "provenance bundle contentKey does not match signed contentKeyCommitment",
         );
     }
-    Ok(dek)
+    Ok(Some(dek))
 }
 
 fn verify_one_content_key_bundle(
@@ -389,7 +413,14 @@ fn verify_content_key_bundles(
         }
     }
     let mut prev_bundle_hash: Option<String> = None;
+    let mut expected_epoch: u64 = 1;
     for entry in epochs.values() {
+        if entry.content_key_epoch != expected_epoch {
+            return refuse(
+                KeyingVerificationCode::MissingDependency,
+                "contentKeyBundles must form a contiguous 1..=N epoch chain with no gaps",
+            );
+        }
         leaves.push(TransparencyLeaf::DocumentContentKeyBundle(
             DocumentContentKeyBundleLeaf {
                 document_id: expected_doc_id.to_owned(),
@@ -402,6 +433,7 @@ fn verify_content_key_bundles(
             },
         ));
         prev_bundle_hash = Some(entry.bundle_hash.clone());
+        expected_epoch = expected_epoch.saturating_add(1);
     }
     Ok(epochs)
 }

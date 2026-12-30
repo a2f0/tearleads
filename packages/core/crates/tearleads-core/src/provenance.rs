@@ -9,8 +9,8 @@ mod verify_artifacts;
 mod verify_identities;
 
 pub use bundle::{
-    MAX_PROVENANCE_BUNDLE_BYTES, MAX_PROVENANCE_UPDATES, PROVENANCE_BUNDLE_FORMAT,
-    PROVENANCE_BUNDLE_VERSION, ProvenanceBundle, ProvenanceContentHead,
+    MAX_PROVENANCE_BUNDLE_BYTES, MAX_PROVENANCE_INCLUSIONS, MAX_PROVENANCE_UPDATES,
+    PROVENANCE_BUNDLE_FORMAT, PROVENANCE_BUNDLE_VERSION, ProvenanceBundle, ProvenanceContentHead,
     ProvenanceHistoricalCheckpoint, ProvenancePrincipalPolicy, ProvenanceUpdateEntry,
     ProvenanceUserIdentity, ProvenanceVerifyOptions, VerifiedCoreProvenance,
     VerifiedHistoricalCheckpoint, VerifiedProvenanceLogSummary, VerifiedProvenanceSigner,

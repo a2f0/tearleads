@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use tearleads_proto::v1 as proto;
 
 use super::bundle::{
-    ProvenanceBundle, ProvenanceUpdateEntry, ProvenanceVerifyOptions, VerifiedCoreProvenance,
-    VerifiedHistoricalCheckpoint, VerifiedProvenanceLogSummary, VerifiedUpdateCrypto,
+    MAX_PROVENANCE_INCLUSIONS, ProvenanceBundle, ProvenanceUpdateEntry, ProvenanceVerifyOptions,
+    VerifiedCoreProvenance, VerifiedHistoricalCheckpoint, VerifiedProvenanceLogSummary,
+    VerifiedUpdateCrypto,
 };
 use super::verify_artifacts::{VerifiedBundleArtifacts, verify_bundle_artifacts};
 use super::verify_identities::{compute_keyed_plaintext_hash, verify_obligations};
@@ -23,7 +24,7 @@ use crate::keying::{
 use crate::transparency::{
     DocumentContentHeadLeaf, ExpectedLogPinAnchor, TransparencyLeaf, TransparencyTrustManifest,
     TransparencyVerificationPolicy, verify_bridge_consistency,
-    verify_transparency_proof_envelope_detailed,
+    verify_transparency_proof_envelope_detailed_with_cap,
 };
 
 const MAX_PLAINTEXT_UPDATE_BYTES: usize = 4 * 1024 * 1024;
@@ -56,7 +57,6 @@ struct VerifiedHeaderFields {
     write_header_hash: String,
     writer_user_id: String,
     writer_device_id: String,
-    writer_device_label: Option<String>,
     writer_key_fingerprint: String,
     signed_at: String,
     content_key_epoch: u64,
@@ -93,10 +93,9 @@ fn verify_update_write_header(
                 "write header metadataHash does not match update record metadata",
             );
         }
-        if !artifacts.document_manifest_hashes.is_empty()
-            && !artifacts
-                .document_manifest_hashes
-                .contains(h.access_manifest_hash)
+        if !artifacts
+            .document_manifest_hashes
+            .contains(h.access_manifest_hash)
         {
             return refuse(
                 KeyingVerificationCode::MissingDependency,
@@ -110,8 +109,14 @@ fn verify_update_write_header(
                 "write header cites an unverified contentKeyEpoch (missing SignedDocumentContentKeyBundle)",
             );
         };
+        let Some(ref epoch_dek) = epoch_info.dek else {
+            return refuse(
+                KeyingVerificationCode::MissingDependency,
+                "provenance bundle missing unwrapped contentKey for update contentKeyEpoch",
+            );
+        };
         if compute_keyed_plaintext_hash(
-            &epoch_info.dek,
+            epoch_dek,
             &bundle.organization_id,
             &bundle.document_id,
             epoch_u64,
@@ -152,7 +157,6 @@ fn verify_update_write_header(
             write_header_hash: encode_lower_hex(&h.hash()?),
             writer_user_id: h.writer_user_id.as_str().to_owned(),
             writer_device_id: h.writer_device_id.to_owned(),
-            writer_device_label: signer.device_label.clone(),
             writer_key_fingerprint: h.writer_key_fingerprint.to_owned(),
             signed_at: h.signed_at.to_owned(),
             content_key_epoch: epoch_u64,
@@ -216,7 +220,6 @@ fn verify_one_update(
         write_header_hash: hdr.write_header_hash,
         writer_user_id: hdr.writer_user_id,
         writer_device_id: hdr.writer_device_id,
-        writer_device_label: hdr.writer_device_label,
         writer_key_fingerprint: hdr.writer_key_fingerprint,
         signed_at: hdr.signed_at,
         content_key_epoch: hdr.content_key_epoch,
@@ -395,13 +398,13 @@ pub fn verify_provenance_bundle_crypto(
         .iter()
         .map(|log| (log.log_id.clone(), ExpectedLogPinAnchor::default()))
         .collect();
-    let verified_tp = verify_transparency_proof_envelope_detailed(
+    let verified_tp = verify_transparency_proof_envelope_detailed_with_cap(
         trust_manifest,
         &expected_pins,
         &bundle.transparency_proof,
         &artifacts.leaves,
         &[],
-        policy,
+        (policy, MAX_PROVENANCE_INCLUSIONS),
         now_unix_seconds,
     )
     .map_err(|err| err.refusal)?;
@@ -439,7 +442,7 @@ pub fn verify_provenance_bundle_crypto(
         organization_id: bundle.organization_id.clone(),
         api_origin: bundle.api_origin.clone(),
         exported_at: bundle.exported_at.clone(),
-        signers: artifacts.signers.signers,
+        signers: artifacts.signers.into_signers(),
         updates: verified_updates,
         logs,
         historical_checkpoints: verified_historical,

@@ -3,7 +3,8 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 use tearleads_client::ports::RngPort;
@@ -86,38 +87,90 @@ fn read_utf8_file(path: &Path, label: &str) -> Result<String, CliError> {
     })
 }
 
-fn write_bundle_file(path: &Path, contents: &str, force: bool) -> Result<(), CliError> {
-    let mut opts = OpenOptions::new();
-    opts.write(true);
-    if force {
-        opts.create(true).truncate(true);
-    } else {
-        opts.create_new(true);
+static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn sibling_temp_path(target: &Path, attempt: u64) -> PathBuf {
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("bundle");
+    let pid = std::process::id();
+    let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(".{file_name}.tlproof.tmp.{pid}.{seq}.{attempt}");
+    target
+        .parent()
+        .map_or_else(|| PathBuf::from(&tmp_name), |p| p.join(&tmp_name))
+}
+
+pub(crate) fn write_bundle_file(path: &Path, contents: &str, force: bool) -> Result<(), CliError> {
+    if !force && path.exists() {
+        return Err(CliError::Runtime(format!(
+            "refusing to overwrite existing file '{}' (pass --force to overwrite)",
+            path.display()
+        )));
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut file = opts.open(path).map_err(|err| {
-        if err.kind() == std::io::ErrorKind::AlreadyExists {
-            CliError::Runtime(format!(
-                "refusing to overwrite existing file '{}' (pass --force to overwrite)",
-                path.display()
-            ))
-        } else {
-            CliError::Runtime(format!(
-                "failed to write provenance bundle '{}': {err}",
-                path.display()
-            ))
+    let mut created: Option<(PathBuf, fs::File)> = None;
+    for attempt in 0..16_u64 {
+        let candidate = sibling_temp_path(path, attempt);
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
         }
-    })?;
-    file.write_all(contents.as_bytes()).map_err(|err| {
+        match opts.open(&candidate) {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => {
+                return Err(CliError::Runtime(format!(
+                    "failed to write provenance bundle '{}': {err}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    let (tmp_path, mut file) = created.ok_or_else(|| {
         CliError::Runtime(format!(
-            "failed to write provenance bundle '{}': {err}",
+            "failed to allocate temporary file for provenance bundle '{}'",
             path.display()
         ))
-    })
+    })?;
+    let write_res = file
+        .write_all(contents.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(CliError::Runtime(format!(
+            "failed to write provenance bundle '{}': {err}",
+            path.display()
+        )));
+    }
+    let publish_res = if force {
+        fs::rename(&tmp_path, path)
+    } else {
+        let link_res = fs::hard_link(&tmp_path, path);
+        let _ = fs::remove_file(&tmp_path);
+        link_res
+    };
+    if let Err(err) = publish_res {
+        let _ = fs::remove_file(&tmp_path);
+        if err.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err(CliError::Runtime(format!(
+                "refusing to overwrite existing file '{}' (pass --force to overwrite)",
+                path.display()
+            )));
+        }
+        return Err(CliError::Runtime(format!(
+            "failed to write provenance bundle '{}': {err}",
+            path.display()
+        )));
+    }
+    Ok(())
 }
 
 /// 100% offline verification — touches zero keychain, SQLite store, or network.
@@ -257,6 +310,9 @@ fn write_and_emit_export_result<I: CliIo>(
         .and_then(Value::as_str)
         .ok_or_else(|| CliError::Runtime("export result missing bundleJson".to_owned()))?;
     write_bundle_file(output_path, bundle_json, force)?;
+    io.write_stderr_line(&printable(
+        "warning: .tlproof contains plaintext document history and epoch content encryption keys; store and share carefully",
+    ))?;
     if json_out {
         let out = serde_json::json!({
             "status": "exported",
@@ -292,13 +348,18 @@ fn emit_verified_report<I: CliIo>(
         io.write_stdout_line(&encoded)?;
         return Ok(());
     }
+    let status_line = if report.used_embedded_trust_manifest {
+        "status           verified_unpinned (UNPINNED — embedded trust manifest; pass --trust-manifest)"
+    } else {
+        "status           verified"
+    };
     let trust_source = if report.used_embedded_trust_manifest {
         "embedded (unpinned — pass --trust-manifest for external anchor)"
     } else {
         "pinned (--trust-manifest)"
     };
     let mut lines = vec![
-        "status           verified".to_owned(),
+        status_line.to_owned(),
         format!("document_id      {}", report.document_id),
         format!("organization_id  {}", report.organization_id),
         format!("api_origin       {}", report.api_origin),
