@@ -64,7 +64,7 @@ impl<H: EngineHostCallbacks> EngineSystemServiceHandler for EngineDispatchCtx<'_
         &mut self,
         _request: ClearSessionRequest,
     ) -> Result<ClearSessionResponse, Self::Error> {
-        let _ = crate::commands_sessions_history::flush_deferred_search_indexes_core(
+        let _ = crate::documents::commands_sessions_history::flush_deferred_search_indexes_core(
             self.host,
             &mut self.state.editing_sessions,
         );

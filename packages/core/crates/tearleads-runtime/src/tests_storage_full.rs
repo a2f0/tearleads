@@ -18,9 +18,9 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_proto::v1::ErrorCode;
 
-use crate::enrollment_retry::classify_retry_failure;
-use crate::remote_tape::{RemoteStepOutcome, run_in_remote_savepoint};
-use crate::remote_tape_codec::encode_sync_error_payload;
+use crate::auth::enrollment_retry::classify_retry_failure;
+use crate::remote::remote_tape::{RemoteStepOutcome, run_in_remote_savepoint};
+use crate::remote::remote_tape_codec::encode_sync_error_payload;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 fn save_note_req(local_id: &str, text: String, seed: &str) -> SaveDocumentRequest {
@@ -199,7 +199,7 @@ fn remote_savepoint_release_storage_full_emits_storage_full_error_code() {
             assert!(
                 matches!(
                     classify_retry_failure(None, &payload, false),
-                    crate::session_renewal::RenewalFailure::Temporary
+                    crate::auth::session_renewal::RenewalFailure::Temporary
                 ),
                 "storage_full retry failure must be classified Temporary"
             );
@@ -210,8 +210,8 @@ fn remote_savepoint_release_storage_full_emits_storage_full_error_code() {
 
 #[test]
 fn mutating_remote_workflow_release_storage_full_marks_server_may_have_committed() {
-    use crate::tests_live_sync::{ORG_ID, setup_authed_engine};
-    use crate::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+    use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
+    use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
 
     let (host, mut state, _) = setup_authed_engine(true);
     let started = call_ok(
@@ -252,10 +252,10 @@ fn mutating_remote_workflow_release_storage_full_marks_server_may_have_committed
 
 #[test]
 fn intent_replay_savepoint_storage_full_does_not_record_server_rejected() {
-    use crate::tests_intent_replay_extra::upsert_synced_ctr;
-    use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-    use crate::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
-    use crate::tests_mutations::ROOT_ID;
+    use crate::remote::tests_mutations::ROOT_ID;
+    use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
+    use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
+    use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
 
     let (host, mut state, _) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);

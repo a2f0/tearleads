@@ -1,0 +1,329 @@
+//! Stateful Protobuf handlers for `EngineSyncService`.
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "native_sync_state.rs"]
+mod native_sync_state;
+
+use tearleads_client::ports::PortError;
+use tearleads_engine::sync::coordinator::SyncEngineConfig;
+use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
+use tearleads_proto::engine::v1::{
+    ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, EngineSyncServiceHandler,
+    GetSyncStatusRequest, GetSyncStatusResponse, SyncDeliverHttpErrorRequest,
+    SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse,
+    SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
+    SyncInstallCredentialsResponse, SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest,
+    SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest,
+    SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse, SyncRefreshRootLaneRequest,
+    SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncRequest,
+    SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest, SyncRequestCrawlResponse,
+    SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse, SyncSetOnlineRequest,
+    SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse, SyncStepRequest,
+    SyncStepResponse, SyncWantGroupNamesRequest, SyncWantGroupNamesResponse,
+};
+
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::proto_dispatch::{
+    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+};
+use crate::sync::proto_sync_creds::{
+    SYNC_CREDENTIALS_SLICES, handle_install_credentials, status_after_credential_change,
+};
+pub(crate) use crate::sync::proto_sync_helpers::{
+    SYNC_LIFECYCLE_SLICES, decode_http_response_proto, encode_current_status,
+    finalize_sync_delta_slices, finalize_sync_workflow_slices, handle_clear_remote_sync_state,
+    init_sync_runtime_core, request_crawl_core, require_sync, set_sync_session_core, split_sync,
+    status_after_change,
+};
+use crate::sync::proto_sync_status::encode_sync_status_proto;
+use crate::sync::sync_effects::{MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES};
+use crate::sync::sync_group_names::handle_want_group_names;
+
+impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, H> {
+    type Error = EngineProtoError;
+
+    fn sync_init(&mut self, request: SyncInitRequest) -> Result<SyncInitResponse, Self::Error> {
+        let api_origin = require_non_empty(&request.api_origin, "apiOrigin")?.to_owned();
+        let app_kind = validate_opt_non_empty(request.app_kind.as_deref(), "appKind")?
+            .unwrap_or("documents")
+            .to_owned();
+        let user_id = require_non_empty(&request.user_id, "userId")?.to_owned();
+        let device_id = require_non_empty(&request.device_id, "deviceId")?.to_owned();
+        let _ = init_sync_runtime_core(
+            self.state,
+            SyncEngineConfig {
+                api_origin,
+                app_kind,
+                user_id,
+                device_id,
+            },
+        );
+        let status = status_after_credential_change(self.state)?;
+        Ok(SyncInitResponse { status })
+    }
+
+    fn sync_set_session(
+        &mut self,
+        request: SyncSetSessionRequest,
+    ) -> Result<SyncSetSessionResponse, Self::Error> {
+        let user_id = require_non_empty(&request.user_id, "userId")?.to_owned();
+        let token = require_non_empty(&request.token, "token")?.to_owned();
+        let login_ws_ticket = match request.login_ws_ticket.as_ref() {
+            None => None,
+            Some(t) => Some(LoginWsTicket {
+                ticket: require_non_empty(&t.ticket, "ticket")?.to_owned(),
+                issued_at_ms: t.issued_at_ms,
+            }),
+        };
+        let _ = set_sync_session_core(
+            self.host,
+            self.state,
+            SessionContext {
+                user_id,
+                token,
+                issued_at_ms: request.issued_at_ms,
+                login_ws_ticket,
+            },
+        )
+        .map_err(EngineProtoError::from_cmd_err)?;
+        let status = status_after_credential_change(self.state)?;
+        Ok(SyncSetSessionResponse { status })
+    }
+
+    fn sync_install_credentials(
+        &mut self,
+        request: SyncInstallCredentialsRequest,
+    ) -> Result<SyncInstallCredentialsResponse, Self::Error> {
+        handle_install_credentials(self, &request)
+    }
+
+    fn sync_request_crawl(
+        &mut self,
+        request: SyncRequestCrawlRequest,
+    ) -> Result<SyncRequestCrawlResponse, Self::Error> {
+        let parent_id =
+            validate_opt_non_empty(request.parent_id.as_deref(), "parentId")?.map(str::to_owned);
+        let container_id = validate_opt_non_empty(request.container_id.as_deref(), "containerId")?
+            .map(str::to_owned);
+        let retry_item_id =
+            validate_opt_non_empty(request.retry_item_id.as_deref(), "retryItemId")?;
+        let _ = request_crawl_core(
+            self.host,
+            self.state,
+            parent_id,
+            container_id,
+            request.reset_backoff,
+            retry_item_id,
+        )
+        .map_err(EngineProtoError::from_cmd_err)?;
+        let status = status_after_change(self.state)?;
+        Ok(SyncRequestCrawlResponse { status })
+    }
+
+    fn sync_refresh_root_lane(
+        &mut self,
+        request: SyncRefreshRootLaneRequest,
+    ) -> Result<SyncRefreshRootLaneResponse, Self::Error> {
+        let org_id = validate_opt_non_empty(request.organization_id.as_deref(), "organizationId")?
+            .map(str::to_owned);
+        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let effects = rt
+            .refresh_root_lane(
+                self.host,
+                &mut sync_deps,
+                request.confirm_root_child_listing,
+                request.include_active_root_child_lane,
+                org_id.as_deref(),
+                request.clear_principal_policy_caches,
+            )
+            .map_err(EngineProtoError::from_cmd_err)?;
+        let status = encode_current_status(self.state, &effects, None)?;
+        finalize_sync_workflow_slices(self, &effects, true);
+        Ok(SyncRefreshRootLaneResponse { status })
+    }
+
+    fn sync_request_document_sync(
+        &mut self,
+        request: SyncRequestDocumentSyncRequest,
+    ) -> Result<SyncRequestDocumentSyncResponse, Self::Error> {
+        let local_id = require_non_empty(&request.local_id, "localId")?.to_owned();
+        let document_id = require_non_empty(&request.document_id, "documentId")?.to_owned();
+        let rt = require_sync(self.state)?;
+        if request.if_needed {
+            let mut storage = HostStoragePort::new(self.host);
+            rt.request_document_sync_if_needed(&mut storage, local_id, document_id);
+        } else {
+            rt.request_document_sync(local_id, document_id);
+        }
+        let status = status_after_change(self.state)?;
+        Ok(SyncRequestDocumentSyncResponse { status })
+    }
+
+    fn sync_request_attachment_sync(
+        &mut self,
+        request: SyncRequestAttachmentSyncRequest,
+    ) -> Result<SyncRequestAttachmentSyncResponse, Self::Error> {
+        let local_id = require_non_empty(&request.local_id, "localId")?.to_owned();
+        let document_id = require_non_empty(&request.document_id, "documentId")?.to_owned();
+        require_sync(self.state)?.retry_attachment_sync(local_id, document_id);
+        let status = status_after_change(self.state)?;
+        Ok(SyncRequestAttachmentSyncResponse { status })
+    }
+
+    fn sync_want_group_names(
+        &mut self,
+        request: SyncWantGroupNamesRequest,
+    ) -> Result<SyncWantGroupNamesResponse, Self::Error> {
+        handle_want_group_names(self, &request)
+    }
+
+    fn sync_set_online(
+        &mut self,
+        request: SyncSetOnlineRequest,
+    ) -> Result<SyncSetOnlineResponse, Self::Error> {
+        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let (effects, workflow) = rt.set_online(self.host, &mut sync_deps, request.online);
+        let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
+        finalize_sync_workflow_slices(self, &effects, true);
+        Ok(SyncSetOnlineResponse { status })
+    }
+
+    fn get_sync_status(
+        &mut self,
+        _request: GetSyncStatusRequest,
+    ) -> Result<GetSyncStatusResponse, Self::Error> {
+        let rt = require_sync(self.state)?;
+        Ok(GetSyncStatusResponse {
+            status: Some(encode_sync_status_proto(rt, &[], None)),
+        })
+    }
+
+    fn sync_step(&mut self, _request: SyncStepRequest) -> Result<SyncStepResponse, Self::Error> {
+        let prev_fp = self.state.sync_status_proto_fingerprint();
+        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let effects = rt.step(self.host, &mut sync_deps);
+        let status = encode_current_status(self.state, &effects, None)?;
+        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
+        Ok(SyncStepResponse { status })
+    }
+
+    fn sync_deliver_http_response(
+        &mut self,
+        request: SyncDeliverHttpResponseRequest,
+    ) -> Result<SyncDeliverHttpResponseResponse, Self::Error> {
+        let prev_fp = self.state.sync_status_proto_fingerprint();
+        let request_id = request.request_id;
+        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let max_body = if rt.driver.is_attachment_sync_request(request_id) {
+            MAX_SYNC_HTTP_BLOB_BODY_BYTES
+        } else {
+            MAX_SYNC_HTTP_BODY_BYTES
+        };
+        let (effects, workflow) = match decode_http_response_proto(request, max_body) {
+            Ok(resp) => rt.deliver_http(self.host, &mut sync_deps, request_id, Ok(resp)),
+            Err(msg) => rt.deliver_http(
+                self.host,
+                &mut sync_deps,
+                request_id,
+                Err(PortError::Io(msg)),
+            ),
+        };
+        let dirty_cache = rt.take_primary_doc_cache_dirty();
+        let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
+        if dirty_cache {
+            self.state.primary_doc_cache.clear();
+        }
+        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
+        Ok(SyncDeliverHttpResponseResponse { status })
+    }
+
+    fn sync_deliver_http_error(
+        &mut self,
+        request: SyncDeliverHttpErrorRequest,
+    ) -> Result<SyncDeliverHttpErrorResponse, Self::Error> {
+        let prev_fp = self.state.sync_status_proto_fingerprint();
+        let message = require_non_empty(&request.message, "message")?.to_owned();
+        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let err = crate::cmd_errors::host_http_error(message, request.response_rejected);
+        let (effects, workflow) =
+            rt.deliver_http(self.host, &mut sync_deps, request.request_id, Err(err));
+        let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
+        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
+        Ok(SyncDeliverHttpErrorResponse { status })
+    }
+
+    fn sync_on_ws_open(
+        &mut self,
+        _request: SyncOnWsOpenRequest,
+    ) -> Result<SyncOnWsOpenResponse, Self::Error> {
+        let prev_fp = self.state.sync_status_proto_fingerprint();
+        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let effects = rt
+            .on_ws_open(self.host, &mut sync_deps)
+            .map_err(EngineProtoError::from_cmd_err)?;
+        let status = encode_current_status(self.state, &effects, None)?;
+        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
+        Ok(SyncOnWsOpenResponse { status })
+    }
+
+    fn sync_on_ws_frame(
+        &mut self,
+        request: SyncOnWsFrameRequest,
+    ) -> Result<SyncOnWsFrameResponse, Self::Error> {
+        let prev_fp = self.state.sync_status_proto_fingerprint();
+        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let effects = rt
+            .on_ws_frame(self.host, &mut sync_deps, &request.text)
+            .map_err(EngineProtoError::from_cmd_err)?;
+        let status = encode_current_status(self.state, &effects, None)?;
+        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
+        Ok(SyncOnWsFrameResponse { status })
+    }
+
+    fn sync_on_ws_close(
+        &mut self,
+        request: SyncOnWsCloseRequest,
+    ) -> Result<SyncOnWsCloseResponse, Self::Error> {
+        if request.code.is_some_and(|c| u16::try_from(c).is_err()) {
+            return Err(EngineProtoError::invalid_argument(
+                "'code' must be a 16-bit integer",
+            ));
+        }
+        let prev_fp = self.state.sync_status_proto_fingerprint();
+        let (rt, sync_deps) = split_sync(self.state)?;
+        let effects = rt.on_ws_close(self.host, sync_deps.editing_sessions);
+        let status = encode_current_status(self.state, &effects, None)?;
+        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, false);
+        Ok(SyncOnWsCloseResponse { status })
+    }
+
+    fn sync_on_timer(
+        &mut self,
+        request: SyncOnTimerRequest,
+    ) -> Result<SyncOnTimerResponse, Self::Error> {
+        let prev_fp = self.state.sync_status_proto_fingerprint();
+        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let (effects, workflow) = rt.on_timer(self.host, &mut sync_deps, request.timer_id);
+        let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
+        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
+        Ok(SyncOnTimerResponse { status })
+    }
+
+    fn sync_logout(
+        &mut self,
+        request: SyncLogoutRequest,
+    ) -> Result<SyncLogoutResponse, Self::Error> {
+        let revoke = request.revoke_session.unwrap_or(true);
+        let (effects, workflow) = require_sync(self.state)?.logout_with_options(self.host, revoke);
+        let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
+        self.state.bump_slices(SYNC_CREDENTIALS_SLICES);
+        Ok(SyncLogoutResponse { status })
+    }
+
+    fn clear_remote_sync_state(
+        &mut self,
+        request: ClearRemoteSyncStateRequest,
+    ) -> Result<ClearRemoteSyncStateResponse, Self::Error> {
+        handle_clear_remote_sync_state(self, &request)
+    }
+}

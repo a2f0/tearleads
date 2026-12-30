@@ -145,7 +145,7 @@ the detaching client voided. The Rust engine and WASM runtime regressions in
 [`step_attach_detach_answer_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_detach_answer_tests.rs),
 [`crdt_interop_tests.rs`](../../../packages/core/crates/tearleads-engine/src/crdt_interop_tests.rs),
 and
-[`tests_live_sync_attach.rs`](../../../packages/core/crates/tearleads-runtime/src/tests_live_sync_attach.rs)
+[`tests_live_sync_attach.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/tests_live_sync_attach.rs)
 detach removed-slot bindings at the persisted document version, persist and
 restore slot sightings across restarts, wait without reposting after a
 document-changed refusal while continuing with other slots, drop a remembered
