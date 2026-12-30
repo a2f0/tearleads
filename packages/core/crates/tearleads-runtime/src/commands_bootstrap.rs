@@ -41,28 +41,6 @@ use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_e
 use crate::remote::remote_tape::req_b64_bytes;
 use crate::sync::intents::sync_intent_reconcile::listed_reserved_org_roots;
 
-#[cfg(test)]
-use crate::db_characteristics::collect_database_characteristics;
-
-/// JSON command wrapper around [`collect_database_characteristics`].
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_get_database_characteristics<H: EngineHostCallbacks>(
-    host: &H,
-) -> Result<Value, (&'static str, String)> {
-    let stats = collect_database_characteristics(host)?;
-    let tables: Vec<Value> = stats
-        .tables
-        .into_iter()
-        .map(|t| json!({ "name": t.name, "rowCount": t.row_count }))
-        .collect();
-    Ok(json!({
-        "tableCount": tables.len(),
-        "totalRowCount": stats.total_row_count,
-        "tables": tables,
-    }))
-}
-
 fn ensure_container_metadata_doc<S: tearleads_client::ports::StoragePort + ?Sized>(
     tx: &mut S,
     container: &ContainerRecord,

@@ -10,15 +10,13 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers, upsert_container};
 use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_client::repos::run_in_savepoint;
-#[cfg(test)]
-use tearleads_client::repos::search::search_containers_hybrid;
 use tearleads_client::repos::search::{
     delete_container_search_entry, upsert_container_search_entry,
 };
 use tearleads_core::canonical::StringSet;
 
 #[cfg(test)]
-use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+use crate::commands::{opt_bool, opt_str, req_str};
 #[cfg(test)]
 pub(crate) use crate::containers::commands_containers_summary::encode_container_summaries;
 #[cfg(test)]
@@ -136,19 +134,4 @@ pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
         .collect();
     let items = encode_container_summaries(&mut storage, &filtered, &mut state.primary_doc_cache)?;
     Ok(json!({ "containers": items }))
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_search_containers<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let query = params.get("query").and_then(Value::as_str).unwrap_or("");
-    let limit = opt_limit(params, "limit", 50, 500)?;
-    let mut storage = HostStoragePort::new(host);
-    let mut ids = search_containers_hybrid(&mut storage, query, limit)
-        .map_err(crate::cmd_errors::repo_err)?;
-    let shown = shown_container_ids(&mut storage)?;
-    ids.retain(|id| shown.contains(id));
-    Ok(json!({ "containerIds": ids }))
 }

@@ -1,5 +1,5 @@
 //! Staged encrypted chunk I/O and per-instance session store backing streaming
-//! `.tbu` v19 backup export and restore commands (`commands_backup_stream.rs`).
+//! `.tbu` v19 backup export and restore (`backup_stream_ops.rs`).
 
 use std::cell::RefCell;
 use std::fmt;
@@ -19,8 +19,6 @@ pub(crate) const MAX_ACTIVE_BACKUP_SESSIONS: usize = 4;
 pub(crate) const DEFAULT_STREAM_CHUNK_BYTES: usize = 1024 * 1024;
 pub(crate) const MIN_STREAM_CHUNK_BYTES: usize = 1024;
 pub(crate) const MAX_STREAM_CHUNK_BYTES: usize = 4 * 1024 * 1024;
-#[cfg(test)]
-pub(crate) const MAX_STREAM_CHUNK_BASE64_LEN: usize = MAX_STREAM_CHUNK_BYTES.div_ceil(3) * 4;
 pub(crate) const MAX_STREAM_TOTAL_CHUNKS: usize = 65_536;
 /// Hard cap on total bytes staged by a single streaming backup restore session (4 GiB).
 pub(crate) const MAX_STREAM_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -32,41 +30,6 @@ pub(crate) fn export_chunk_key(session_id: &str, chunk_index: usize) -> String {
 
 pub(crate) fn restore_chunk_key(session_id: &str, chunk_index: usize) -> String {
     format!("tearleads-backup-stream:restore:{session_id}:{chunk_index}")
-}
-
-#[cfg(test)]
-pub(crate) fn parse_chunk_size(params: &Value) -> Result<usize, (&'static str, String)> {
-    let Some(raw) = params.get("chunkSizeBytes").filter(|v| !v.is_null()) else {
-        return Ok(DEFAULT_STREAM_CHUNK_BYTES);
-    };
-    let n = raw.as_u64().ok_or_else(|| {
-        (
-            "invalid_params",
-            format!(
-                "'chunkSizeBytes' must be in {MIN_STREAM_CHUNK_BYTES}..={MAX_STREAM_CHUNK_BYTES}"
-            ),
-        )
-    })?;
-    crate::backup::backup_stream_ops::validate_chunk_size(Some(n))
-}
-
-#[cfg(test)]
-pub(crate) fn parse_optional_chunk_index(
-    params: &Value,
-) -> Result<Option<usize>, (&'static str, String)> {
-    let Some(raw) = params.get("chunkIndex").filter(|v| !v.is_null()) else {
-        return Ok(None);
-    };
-    let parsed = raw
-        .as_u64()
-        .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| {
-            (
-                "invalid_params",
-                "'chunkIndex' must be a non-negative integer".to_owned(),
-            )
-        })?;
-    Ok(Some(parsed))
 }
 
 #[derive(Debug, Clone, Copy)]

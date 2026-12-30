@@ -4,8 +4,6 @@
 
 use std::fmt::Write as _;
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::{DocumentCalendarItem, query_calendar_items_overlapping};
 use tearleads_client::repos::containers::ContainerRecord;
@@ -13,16 +11,10 @@ use tearleads_client::repos::tombstone_holds::shown_links_sql;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::editing::can_write_effective_access_level;
 
-#[cfg(test)]
-use crate::commands::req_str;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-#[cfg(test)]
-use crate::queries::commands_queries::parse_opt_str_list;
 use crate::queries::commands_queries::{
     ParsedScopeParams, resolve_scope_filter_parsed, sql_placeholders, sql_raw_str, sql_str, sql_u64,
 };
-#[cfg(test)]
-use crate::queries::commands_query_scope::parse_scope_params;
 use crate::queries::commands_search::count_unhydrated_documents;
 
 pub(crate) struct CalendarDocJoin {
@@ -217,18 +209,7 @@ fn load_calendar_sources_inner<S: StoragePort + ?Sized>(
     Ok(out)
 }
 
-#[cfg(test)]
-fn encode_calendar_source_json(s: &CalendarSourceRow) -> Value {
-    json!({
-        "localId": s.local_id, "documentId": s.document_id, "containerId": s.container_id,
-        "containerName": s.container_name, "organizationId": s.organization_id,
-        "title": s.title, "color": s.color, "description": s.description,
-        "timeZone": s.time_zone, "canWrite": s.can_write,
-        "linkedContainerCount": s.linked_container_count, "updatedAt": s.updated_at,
-    })
-}
-
-/// Core calendar-sources query shared by Protobuf and JSON dispatchers.
+/// Core calendar-sources query for Protobuf dispatch.
 #[inline(never)]
 pub(crate) fn list_calendar_sources_core<H: EngineHostCallbacks>(
     host: &H,
@@ -249,20 +230,6 @@ pub(crate) fn list_calendar_sources_core<H: EngineHostCallbacks>(
         document_kinds,
     )?;
     Ok((sources, unhydrated))
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_list_calendar_sources<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_kinds = parse_opt_str_list(params, "documentKinds")?;
-    let scope = parse_scope_params(params)?;
-    let (sources, unhydrated) =
-        list_calendar_sources_core(host, &scope, document_kinds.as_deref())?;
-    let encoded: Vec<Value> = sources.iter().map(encode_calendar_source_json).collect();
-    Ok(json!({ "sources": encoded, "unhydratedDocumentCount": unhydrated }))
 }
 
 pub(crate) struct QueryCalendarCoreResult {
@@ -342,57 +309,6 @@ pub(crate) fn query_calendar_core<H: EngineHostCallbacks>(
         sources,
         unhydrated,
     })
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_query_calendar<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_kinds = parse_opt_str_list(params, "documentKinds")?;
-    let categories = parse_opt_str_list(params, "categories")?;
-    let source_ids = parse_opt_str_list(params, "sourceLocalIds")?;
-    let excluded_source_ids = parse_opt_str_list(params, "excludedSourceLocalIds")?;
-    let scope = parse_scope_params(params)?;
-    let QueryCalendarCoreResult {
-        items,
-        sources,
-        unhydrated,
-    } = query_calendar_core(
-        host,
-        &QueryCalendarCoreInput {
-            start_date: req_str(params, "startDate")?,
-            end_date: req_str(params, "endDate")?,
-            document_kinds: document_kinds.as_deref(),
-            categories: categories.as_deref(),
-            source_ids: source_ids.as_deref(),
-            excluded_source_ids: excluded_source_ids.as_deref(),
-            scope,
-        },
-    )?;
-    let out: Vec<Value> = items
-        .iter()
-        .map(|it| {
-            json!({
-                "localId": it.item.local_id, "itemKey": it.item.item_key,
-                "category": it.item.category, "title": it.item.title,
-                "allDay": it.item.all_day, "startDate": it.item.start_date,
-                "startTime": it.item.start_time, "endDate": it.item.end_date,
-                "endTime": it.item.end_time, "location": it.item.location,
-                "containerId": it.container_id, "documentId": it.document_id,
-                "rowId": it.item.row_id, "canWrite": it.can_write,
-                "notes": it.item.notes, "timeZone": it.item.time_zone,
-                "repeat": it.item.repeat, "repeatRule": it.repeat_rule,
-                "repeatInterval": it.item.repeat_interval, "repeatUntil": it.item.repeat_until,
-                "exdates": it.exdates, "calendarColor": it.calendar_color,
-                "documentKind": it.document_kind, "documentTitle": it.document_title,
-                "updatedAt": it.updated_at,
-            })
-        })
-        .collect();
-    let encoded_sources: Vec<Value> = sources.iter().map(encode_calendar_source_json).collect();
-    Ok(json!({ "items": out, "sources": encoded_sources, "unhydratedDocumentCount": unhydrated }))
 }
 
 fn calendar_item_matches_filters(
