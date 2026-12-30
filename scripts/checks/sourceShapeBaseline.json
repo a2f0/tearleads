@@ -119,8 +119,8 @@
       "bytes": 20290
     },
     "packages/crypto/src/index.ts": {
-      "lines": 587,
-      "bytes": 19087
+      "lines": 586,
+      "bytes": 19056
     },
     "scripts/architecture/subsystems.ts": {
       "lines": 645,
@@ -479,12 +479,6 @@
     "packages/core/crates/tearleads-engine/src/sync/attachments/upload_stage.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/sync/crawl/container_path_access.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/crawl/container_roles.rs": {
-      "rustTooManyArguments": 1
-    },
     "packages/core/crates/tearleads-engine/src/sync/crawl/containers.rs": {
       "rustTooManyArguments": 1
     },
@@ -720,9 +714,6 @@
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/trust/session_root.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/trust/vouched_users.rs": {
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/tests/sync_container_carried_rekeys_tests.rs": {

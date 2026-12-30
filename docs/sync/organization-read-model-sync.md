@@ -332,45 +332,28 @@ reconcile as a cold-miss fallback; the active-organization WebSocket
 subscription and delta catch-up above are the network owners and repaint
 consumers after the atomic projection update.
 Roster and attribution display names are joined only from already-persisted
-local contact summaries. Roster profiles carry member PII: the
-`Roster Profiles` system container stays under the organization root with no
-direct grants other than the Admins group at admin (grants placed on the
-organization root still inherit down the container tree). Container document
-listings serve bound roster profiles only when a caller with container `admin`
-access (`effectiveAccessLevel === "admin"`, covering Admins group members and
-any direct `admin` grant on the organization root) lists that container itself,
-withholding bound profiles from `read`/`write` callers and from every other
-container. Writing a roster profile republishes the `Roster Profiles` container
-row's `updatedAt` (a coarse write-time signal visible to callers with inherited
-root access, while bound profile ids and contents remain withheld from
-`read`/`write` callers). Admin devices therefore discover and pull new and
-updated roster profiles in the background through normal container-document
-sync, while non-admin `read`/`write` callers neither owe document-lane listings
-for that container nor treat its empty listing as coverage. If a caller is
-later promoted to `admin`, the paired unwatermarked `idsOnly: true`
-root-membership sweep propagates `admin` to `Roster Profiles`, resets its
-document-lane watermark, and records an owed listing
-([`TLP-03-R15`](../protocol-specification/tlp-03-container-access.md#root-membership-access-propagation-and-idsonly-discovery-tlp-03-r15),
-[`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla))
-so the container catches up through normal reconciliation (with Org
-Manager's missing-profile fallback covering any profile not yet pulled). When
-Org Manager mounts for an admin before background sync has persisted every
-profile, it still falls back to pulling missing rows (one at a time, at most 32
-per roster load), binding each beneath the existing roster-profile container
-without provisioning it, and never opens or synchronizes a profile this device
-already holds merely to render the roster. Non-admins never read or hydrate
-roster profiles. Explorer preserves the local-only behavior for non-admins. For
-an organization admin viewing document attribution, Explorer may open and probe
+local contact summaries via the Rust `EngineOrgService/ResolveDisplayIdentities`
+and `EngineOrgService/GetOrgReadModel` SQLite joins. `Roster Profiles` is an
+independent organization root (`parentId = null`) with built-in grants
+`Admins: admin` and `Members: read` (mirroring `Organization Metadata`). Every
+organization member can therefore discover and pull roster profile documents in
+the background through normal container-document sync, while only `Admins` can
+mutate `Roster Profiles` container grants or edit any roster profile. When
+Org Manager mounts for any organization member before background sync has
+persisted every profile, it falls back to pulling missing rows (one at a time,
+at most 32 per roster load), binding each beneath the existing `Roster
+Profiles` root without provisioning it, and never opens or synchronizes a
+profile this device already holds merely to render the roster. For any
+organization member viewing document attribution, Explorer may open and probe
 only contributor profile documents already named by the organization projection
-and already located beneath the existing roster-profile container; it never
-provisions that container. Hydration is
-disabled-first, cumulatively capped at a sticky 32 contributors per document
-across at most 32 recently viewed documents, attempts each probe at most three
-times, and is cancelled when the authenticated organization scope changes.
-Until a profile persists locally, attribution falls back to the
-contributor's user ID. Opening the selected
-profile editor remains an explicit document operation and may synchronize that
-one selected profile.
+and already located beneath the existing `Roster Profiles` root; it never
+provisions that container. Hydration is disabled-first, cumulatively capped at a
+sticky 32 contributors per document across at most 32 recently viewed
+documents, attempts each probe at most three times, and is cancelled when the
+authenticated organization scope changes. Until a profile persists locally,
+attribution falls back to the contributor's short display ID. Opening the
+selected profile editor remains an explicit document operation and may
+synchronize that one selected profile.
 
 Demand is exact to the authenticated domain, organization, and user scope.
 Offline consumers may keep rendering their last-known-good local projection, but

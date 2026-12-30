@@ -1,3 +1,4 @@
+import { formatShortDisplayId } from "@tearleads/client-sdk/engine-workflows";
 import { useOptionalScreensaver } from "@tearleads/windowing";
 import { type Dispatch, useCallback, useMemo, useReducer } from "react";
 import { createPortal } from "react-dom";
@@ -195,14 +196,14 @@ export function PairDeviceTrayApp() {
 
   const onApprovedOtherDevice = useCallback(
     (deviceId: string) => {
-      log(`Paired device ${deviceId.slice(0, 8)}`);
+      log(`Paired device ${formatShortDisplayId(deviceId)}`);
     },
     [log],
   );
 
   const onPairedThisDevice = useCallback(
     (result: PairedDeviceResult) => {
-      log(`Paired this device (${result.deviceId.slice(0, 8)})`);
+      log(`Paired this device (${formatShortDisplayId(result.deviceId)})`);
     },
     [log],
   );

@@ -2,6 +2,7 @@ import type {
   UserDeviceDescriptor,
   UserDeviceSummary,
 } from "@tearleads/client-sdk";
+import { formatShortDisplayId } from "@tearleads/client-sdk/engine-workflows";
 import {
   type Dispatch,
   type FormEvent,
@@ -44,10 +45,6 @@ import {
 } from "./devicesState";
 import { useDevicesSectionActions } from "./useDevicesSectionActions";
 import "./IdentityManagerDevices.css";
-
-function shortDeviceId(deviceId: string): string {
-  return deviceId.slice(0, 8);
-}
 
 function formatAddedAt(addedAt: string): string {
   const parsed = Date.parse(addedAt);
@@ -92,9 +89,10 @@ function RemoveDeviceConfirmationDialog({
           <p>
             Remove{" "}
             <strong>
-              {device.label ?? `Device ${shortDeviceId(device.deviceId)}`}
+              {device.label ??
+                `Device ${formatShortDisplayId(device.deviceId)}`}
             </strong>{" "}
-            ({shortDeviceId(device.deviceId)}) from your account?
+            ({formatShortDisplayId(device.deviceId)}) from your account?
           </p>
           {device.isThisInstall ? (
             <MiniAppStatus tone="error">
@@ -299,7 +297,7 @@ function DeviceListItem({
       <div className="identity-manager-device-header">
         <div className="identity-manager-device-title">
           <span>
-            {device.label ?? `Device ${shortDeviceId(device.deviceId)}`}
+            {device.label ?? `Device ${formatShortDisplayId(device.deviceId)}`}
           </span>
           {device.isThisInstall && (
             <span className="identity-manager-device-badge">This device</span>
@@ -318,7 +316,7 @@ function DeviceListItem({
         </div>
       )}
       <div className="identity-manager-device-meta">
-        ID: {shortDeviceId(device.deviceId)} · Added{" "}
+        ID: {formatShortDisplayId(device.deviceId)} · Added{" "}
         {formatAddedAt(device.addedAt)}
       </div>
       {edit?.field === "label" && (

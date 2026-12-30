@@ -12,10 +12,6 @@ use tearleads_client::repos::containers::{
 use tearleads_client::repos::documents::{
     get_document, replace_document_container_links, upsert_document,
 };
-use tearleads_client::repos::watermarks::{
-    ContainerSyncLane, ContainerSyncWatermark, get_container_sync_watermark,
-    get_document_lane_revalidation, save_container_sync_watermark,
-};
 
 #[path = "repo_container_access_listed_tests.rs"]
 mod listed;
@@ -71,14 +67,13 @@ fn reconcile(
     db: &mut NativeSqliteConnection,
     entries: &[(&str, &str)],
     paused: &StringSet,
-    rev: &str,
     ts: &str,
 ) -> RootAccessReconcileOutcome {
     let obs: tearleads_client::ports::StringMap<String> = entries
         .iter()
         .map(|&(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
-    reconcile_root_membership_and_effective_access(db, &obs, paused, rev, ts).unwrap()
+    reconcile_root_membership_and_effective_access(db, &obs, paused, ts).unwrap()
 }
 
 fn ctr_lvl(db: &mut NativeSqliteConnection, id: &str) -> String {
@@ -137,7 +132,7 @@ fn root_reconcile_propagates_upgrades_and_skips_quiet_noop() {
         ("sub-direct", "write"),
         ("orphan-shared", "admin"),
     ];
-    let out = reconcile(&mut db, obs, &none, "rev-1", T1);
+    let out = reconcile(&mut db, obs, &none, T1);
     assert!(out.any_changed());
     for (id, exp) in [
         ("root-f", "write"),
@@ -158,7 +153,7 @@ fn root_reconcile_propagates_upgrades_and_skips_quiet_noop() {
     );
 
     // Quiet repeat performs zero writes (local_updated_at untouched).
-    assert!(!reconcile(&mut db, obs, &none, "rev-2", T2).any_changed());
+    assert!(!reconcile(&mut db, obs, &none, T2).any_changed());
     assert_eq!(
         get_container(&mut db, "root-f")
             .unwrap()
@@ -181,7 +176,6 @@ fn root_reconcile_propagates_downgrades_and_direct_grant_removal() {
             ("orphan-shared", "admin"),
         ],
         &none,
-        "rev-1",
         T1,
     );
 
@@ -194,7 +188,6 @@ fn root_reconcile_propagates_downgrades_and_direct_grant_removal() {
             ("orphan-shared", "admin"),
         ],
         &none,
-        "rev-2",
         T2,
     );
     assert_eq!(ctr_lvl(&mut db, "root-f"), "read");
@@ -214,7 +207,6 @@ fn root_reconcile_propagates_downgrades_and_direct_grant_removal() {
         &mut db,
         &[("root-f", "read"), ("orphan-shared", "admin")],
         &none,
-        "rev-3",
         T2,
     );
     assert!(
@@ -258,67 +250,6 @@ fn multi_linked_document_takes_max_and_recomputes_on_quarantine_and_delete() {
 }
 
 #[test]
-fn roster_profiles_admin_promotion_resets_watermark_and_records_revalidation() {
-    let mut db = open_db();
-    let org_id = "00000000-0000-4000-8000-000000000001";
-    let roster_slot = "sys_v1_JD38_d_o8HZoET2G7K6ga0Xop6qjTqT0h1w4fb2RK4c";
-    let mut root = base_ctr("org-root", None, "read", true);
-    org_id.clone_into(&mut root.organization_id);
-    upsert_ctr(&mut db, root);
-    let mut roster = base_ctr("roster-ctr", Some("org-root"), "read", false);
-    org_id.clone_into(&mut roster.organization_id);
-    roster.system_slot = Some(roster_slot.to_owned());
-    upsert_ctr(&mut db, roster);
-    let _ = save_container_sync_watermark(
-        &mut db,
-        &ContainerSyncLane::Documents("roster-ctr".to_owned()),
-        &ContainerSyncWatermark {
-            watermark_updated_at: T0.to_owned(),
-            watermark_id: "doc-0".to_owned(),
-            updated_at: T0.to_owned(),
-        },
-        Some(T0),
-    )
-    .unwrap();
-
-    let none = StringSet::new();
-    let out_w = reconcile(&mut db, &[("org-root", "write")], &none, "rev-w", T1);
-    assert_eq!(
-        out_w.roster_profile_admin_promoted_ids,
-        Vec::<String>::new()
-    );
-    assert!(
-        get_container_sync_watermark(
-            &mut db,
-            &ContainerSyncLane::Documents("roster-ctr".to_owned())
-        )
-        .unwrap()
-        .is_some()
-    );
-
-    let out_a = reconcile(&mut db, &[("org-root", "admin")], &none, "rev-a", T2);
-    assert_eq!(
-        out_a.roster_profile_admin_promoted_ids,
-        vec!["roster-ctr".to_owned()]
-    );
-    assert!(
-        get_container_sync_watermark(
-            &mut db,
-            &ContainerSyncLane::Documents("roster-ctr".to_owned())
-        )
-        .unwrap()
-        .is_none()
-    );
-    assert_eq!(
-        get_document_lane_revalidation(&mut db, "roster-ctr")
-            .unwrap()
-            .unwrap()
-            .revision,
-        "rev-a"
-    );
-}
-
-#[test]
 fn skips_paused_orgs_local_only_rows_and_handles_cycles() {
     let mut db = open_db();
     let mut paused_root = base_ctr("paused-root", None, "read", true);
@@ -335,7 +266,7 @@ fn skips_paused_orgs_local_only_rows_and_handles_cycles() {
     seed_synced(&mut db, "cyc-b", Some("cyc-a"), "read", false);
 
     let paused = StringSet::from(["org-paused".to_owned()]);
-    assert!(!reconcile(&mut db, &[("paused-root", "admin")], &paused, "rev-1", T1).any_changed());
+    assert!(!reconcile(&mut db, &[("paused-root", "admin")], &paused, T1).any_changed());
     assert_eq!(ctr_lvl(&mut db, "paused-root"), "read");
     assert_eq!(ctr_lvl(&mut db, "local-only-ctr"), "admin");
     assert_eq!(doc_lvl(&mut db, "documents", "loc-unsynced"), "admin");
@@ -352,7 +283,6 @@ fn incremental_propagation_respects_root_lane_members() {
         &mut db,
         &[("p-root", "read")],
         &StringSet::new(),
-        "rev-up",
         T1,
     )
     .unwrap();
@@ -374,7 +304,6 @@ fn incremental_propagation_respects_root_lane_members() {
         &mut db,
         &[("p-root", "admin")],
         &StringSet::new(),
-        "rev-dn",
         T2,
     )
     .unwrap();

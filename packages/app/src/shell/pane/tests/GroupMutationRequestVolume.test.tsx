@@ -116,14 +116,16 @@ test("group creation and adding a peer have separate request budgets", async () 
         // engine compares the group's name with the one the user chose. The
         // first one reads it again for the change, as it gives Members a new
         // key.
-        // Measured 16 and 3 in every run; the first add keeps the one call
-        // of headroom its document projection names.
-        total: group === "first" ? 17 : 3,
+        // Measured 17 and 3 in every run (+1 container projection when the
+        // peer joins Members and verifies the independent Roster Profiles
+        // root); the first add keeps the one call of headroom its document
+        // projection names.
+        total: group === "first" ? 18 : 3,
         byRequest: {
           ...NEVER_READ,
           "GET /auth/device-states/:userId": group === "first" ? 2 : 0,
           "POST /containers/writer-projections/query":
-            group === "first" ? 3 : 1,
+            group === "first" ? 4 : 1,
           "GET /organization-memberships": group === "first" ? 1 : 0,
           "GET /principals/group/:groupId/policy": group === "first" ? 2 : 0,
           // None: each pane verified the other's identity link when the
@@ -170,7 +172,7 @@ test("group creation and adding a peer have separate request budgets", async () 
       `create and add peer to ${group} group`,
       pairStart,
     );
-    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 20 : 6);
+    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 21 : 6);
     expect(
       combined.filter(
         (request) =>

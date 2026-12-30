@@ -52,7 +52,7 @@ pub struct RegisterUserInput<'a> {
     pub device_descriptor: Option<&'a UserDeviceDescriptor>,
     /// Optional personal organization profile name (defaults to `"Personal Org"`).
     pub organization_profile_name: Option<&'a str>,
-    /// Optional self roster-profile nickname (defaults to `"You"`).
+    /// Optional self roster-profile nickname (omitted when unnamed so peers do not see `"You"`).
     pub roster_profile_nickname: Option<&'a str>,
     /// Optional additional app-owned system containers provisioned atomically.
     pub system_containers: &'a [ProvisionedSystemContainerSpec],

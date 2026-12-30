@@ -281,8 +281,7 @@ function getAttributionHydrationScope(input: {
       revision > 0 &&
       syncPrerequisitesReady &&
       Boolean(input.appData.state.containerId) &&
-      directory?.organizationId === organizationId &&
-      directory.currentUser.isOrgAdmin,
+      directory?.organizationId === organizationId,
     authenticated: input.appData.auth.isAuthenticated,
     attributionKey: getExplorerAttributionProjectionKey({
       projection,

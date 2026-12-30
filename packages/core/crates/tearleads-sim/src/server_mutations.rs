@@ -3,7 +3,10 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse};
-use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
+use tearleads_core::keying::container::{
+    derive_organization_metadata_container_system_slot,
+    derive_organization_roster_profile_container_system_slot,
+};
 use tearleads_engine::sync::mutations::derive_container_manifest_from_state;
 
 use crate::server_access::sync_container_direct_grants;
@@ -116,23 +119,20 @@ fn validate_create_parent(
             false,
         )?;
     } else {
-        let expected_slot = derive_organization_metadata_container_system_slot(org_id).ok();
-        let is_metadata_root = expected_slot.is_some()
-            && ctr_body.get("systemSlot").and_then(Value::as_str) == expected_slot.as_deref();
-        if !is_metadata_root {
+        let meta = derive_organization_metadata_container_system_slot(org_id).ok();
+        let roster = derive_organization_roster_profile_container_system_slot(org_id).ok();
+        let raw_slot = ctr_body.get("systemSlot").and_then(Value::as_str);
+        if raw_slot.is_none() || (raw_slot != meta.as_deref() && raw_slot != roster.as_deref()) {
             return Err(json_response(
                 400,
-                &json!({
-                    "code": "invalid_request",
-                    "error": "container create requires a parent",
-                }),
+                &json!({ "code": "invalid_request", "error": "container create requires a parent" }),
             ));
         }
-        let is_admin = srv
+        if !srv
             .org_read_models
             .get(org_id)
-            .is_some_and(|rm| rm.is_org_admin(authed_user));
-        if !is_admin {
+            .is_some_and(|rm| rm.is_org_admin(authed_user))
+        {
             srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
             return Err(json_response(
                 403,

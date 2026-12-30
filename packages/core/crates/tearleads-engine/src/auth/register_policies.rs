@@ -352,6 +352,7 @@ pub fn build_founding_principal_policies<R: RngPort + ?Sized>(
     ctx: &RegistrationAuthorContext<'_>,
     root_container_id: &str,
     org_metadata_container_id: &str,
+    roster_container_id: &str,
 ) -> Result<
     (
         BuiltPrincipalPolicy,
@@ -376,6 +377,7 @@ pub fn build_founding_principal_policies<R: RngPort + ?Sized>(
         &[
             (root_container_id, "admin"),
             (org_metadata_container_id, "admin"),
+            (roster_container_id, "admin"),
         ],
     )?;
     let member_policy = build_initial_principal_policy(
@@ -384,7 +386,10 @@ pub fn build_founding_principal_policies<R: RngPort + ?Sized>(
         "group",
         &member_group_id,
         &member_payload,
-        &[(org_metadata_container_id, "read")],
+        &[
+            (org_metadata_container_id, "read"),
+            (roster_container_id, "read"),
+        ],
     )?;
 
     let mut group_heads = [

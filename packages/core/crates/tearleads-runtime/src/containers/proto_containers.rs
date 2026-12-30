@@ -41,7 +41,7 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 use crate::read_transaction::ReadTransaction;
-use crate::sync::recovery::sync_root_refresh_runtime::is_group_names_slot;
+use crate::sync::recovery::sync_root_refresh_runtime::is_reserved_org_root_slot;
 
 const CONTAINER_CRUD_SLICES: &[SliceId] = &[
     SliceId::Explorer,
@@ -58,13 +58,13 @@ pub(crate) fn encode_container_summary(item: EnrichedContainerSummary<'_>) -> Co
         ContainerSyncStateKind::Synced => ContainerSyncState::Synced,
         ContainerSyncStateKind::Blocked => ContainerSyncState::Blocked,
     };
-    // The page takes a root without a role for the user's own. The folder of group
-    // names is a root as well, and a member who cannot read it never proves its role.
-    let names_slot = item
-        .claimed_system_slot
-        .as_ref()
-        .filter(|slot| c.parent_id.is_none() && is_group_names_slot(&c.organization_id, slot));
-    let system_slot = c.system_slot.as_ref().or(names_slot).cloned();
+    // The page takes a root without a role for the user's own. Reserved
+    // organization roots (Organization Metadata and Roster Profiles) are roots
+    // as well and must keep their claimed slot until proved.
+    let reserved_root_slot = item.claimed_system_slot.as_ref().filter(|slot| {
+        c.parent_id.is_none() && is_reserved_org_root_slot(&c.organization_id, slot)
+    });
+    let system_slot = c.system_slot.as_ref().or(reserved_root_slot).cloned();
     ContainerSummary {
         id: c.id.clone(),
         organization_id: c.organization_id.clone(),

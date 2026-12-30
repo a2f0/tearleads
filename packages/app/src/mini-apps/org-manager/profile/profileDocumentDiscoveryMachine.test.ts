@@ -75,3 +75,28 @@ test("a target persisted mid-lookup restarts a lookup that ends missing", () => 
     status: "rediscovered",
   });
 });
+
+test("container listing while resolving or awaitingContainer triggers rediscovered", () => {
+  const resolving = transitionProfileDocumentDiscovery(
+    { status: "idle" },
+    { type: "resolving", documentId: null },
+  );
+  const awaitingContainer = transitionProfileDocumentDiscovery(resolving, {
+    type: "containerMissing",
+  });
+  expect(awaitingContainer).toEqual({ status: "awaitingContainer" });
+  expect(
+    transitionProfileDocumentDiscovery(awaitingContainer, {
+      type: "containersChanged",
+    }),
+  ).toEqual({ status: "rediscovered" });
+
+  // A container listing that arrives mid-lookup must not be dropped when the
+  // lookup resolves as containerMissing.
+  const notified = transitionProfileDocumentDiscovery(resolving, {
+    type: "containersChanged",
+  });
+  expect(
+    transitionProfileDocumentDiscovery(notified, { type: "containerMissing" }),
+  ).toEqual({ status: "rediscovered" });
+});

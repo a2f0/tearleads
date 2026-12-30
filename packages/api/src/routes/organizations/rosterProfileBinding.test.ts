@@ -78,7 +78,7 @@ for (const bindingCase of memberBindingCases) {
       await createOrganizationWithMember();
     const users = { actor, member };
     const containerId = bindingCase.inRosterContainer
-      ? await insertRosterProfileContainer({ actor, organizationId })
+      ? await insertRosterProfileContainer({ organizationId })
       : actor.rootContainerId;
     const profile = await createCurrentDocumentProjection({
       containerIds: [containerId],

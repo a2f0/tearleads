@@ -1,8 +1,7 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import {
-  createEngineDocumentList,
-  type EngineDocumentList,
   projectEngineDirectoryAndGroups,
+  resolveEngineDisplayIdentities,
 } from "@tearleads/client-sdk/engine-workflows";
 import { type Dispatch, useEffect, useReducer, useRef } from "react";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
@@ -29,10 +28,11 @@ const NO_NAMES: ReadonlyMap<string, string> = new Map();
  * device holds for it. The roster comes from the locally projected directory,
  * refreshed through the same demand-scoped read-model catch-up Explorer uses;
  * this hook never reconciles with the server itself. Names come from roster
- * profile documents already on this device, and only an organization admin is
- * bound to them, matching what Explorer's attribution shows. A read-model
- * revision or a changed profile document reloads in place, keeping the loaded
- * roster on screen until the reload lands.
+ * profile documents already on this device (readable by every organization
+ * member via the Roster Profiles independent root), resolved through Rust's
+ * batched `ResolveDisplayIdentities` SQLite join when an engine client is
+ * active. A read-model revision or a changed profile document reloads in place,
+ * keeping the loaded roster on screen until the reload lands.
  */
 async function loadLocalDirectoryForRosterNames(input: {
   readonly engineClient: EngineClient | null;
@@ -54,15 +54,31 @@ async function loadLocalDirectoryForRosterNames(input: {
     : null;
 }
 
-async function loadContactDocumentsForRosterNames(
-  contacts: EngineDocumentList | null,
-  tearleads: ReturnType<typeof useTearleads>,
-) {
-  if (!contacts) {
-    return tearleads.documents.list({ documentKind: "contact" });
+async function loadRosterProfileDisplayNames(input: {
+  readonly bindings: ReturnType<typeof getRosterProfileBindingsByLocalId>;
+  readonly engineClient: EngineClient | null;
+  readonly organizationId: string;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+  readonly userId: string | null;
+}): Promise<ReadonlyMap<string, string>> {
+  const { bindings, engineClient, organizationId, tearleads, userId } = input;
+  if (bindings.size === 0) return NO_NAMES;
+  if (engineClient) {
+    const resolved = await resolveEngineDisplayIdentities(engineClient, {
+      organizationId,
+      requesterUserId: userId,
+      userIds: [...bindings.values()].map((binding) => binding.userId),
+    });
+    const names = new Map<string, string>();
+    for (const user of resolved.users) {
+      if (user.displayName) names.set(user.userId, user.displayName);
+    }
+    return names;
   }
-  const rows = await contacts.read();
-  return { rows, totalCount: rows.length };
+  return getLocalRosterProfileDisplayNames({
+    documents: await tearleads.documents.list({ documentKind: "contact" }),
+    profileBindingsByLocalId: bindings,
+  });
 }
 
 function subscribeRosterProfileDocuments(input: {
@@ -112,9 +128,6 @@ function startRosterNamesEffect(input: {
   let cancelled = false;
   let sequence = 0;
   let unsubscribe: () => void = () => undefined;
-  const contacts = engineClient
-    ? createEngineDocumentList(engineClient, { documentKind: "contact" })
-    : null;
   const reportFailure = (error: unknown, superseded = false) => {
     if (cancelled) return;
     tearleads.logError(failureMessage, error);
@@ -137,7 +150,7 @@ function startRosterNamesEffect(input: {
         directoryAndGroups?.directory.organizationId === organizationId
           ? directoryAndGroups.directory
           : null;
-      const bindings = directory?.currentUser.isOrgAdmin
+      const bindings = directory
         ? getRosterProfileBindingsByLocalId({
             organizationId,
             users: directory.users,
@@ -146,16 +159,13 @@ function startRosterNamesEffect(input: {
       const reload = async () => {
         const current = ++sequence;
         try {
-          const names =
-            bindings.size === 0
-              ? NO_NAMES
-              : getLocalRosterProfileDisplayNames({
-                  documents: await loadContactDocumentsForRosterNames(
-                    contacts,
-                    tearleads,
-                  ),
-                  profileBindingsByLocalId: bindings,
-                });
+          const names = await loadRosterProfileDisplayNames({
+            bindings,
+            engineClient,
+            organizationId,
+            tearleads,
+            userId,
+          });
           if (!cancelled && current === sequence) {
             dispatch({ directory, names, scopeKey, type: "loaded" });
           }

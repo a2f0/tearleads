@@ -68,7 +68,7 @@ test("POST /containers/documents/query lists current manifest-linked documents",
   });
 });
 
-test("POST /containers/documents/query hides roster profile documents", async () => {
+test("POST /containers/documents/query serves roster profile documents through standard container access", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
@@ -86,16 +86,10 @@ test("POST /containers/documents/query hides roster profile documents", async ()
     .set({ profileDocumentId: profileDocument.id })
     .where(eq(organizationRosterEntries.userId, owner.userId));
 
-  expect(
-    await listContainerDocumentPage(owner.token, {
-      containerId: owner.rootContainerId,
-    }),
-  ).toEqual({
-    hasMore: false,
-    items: [],
-    nextWatermark: null,
-    tombstones: [],
+  const page = await listContainerDocumentPage(owner.token, {
+    containerId: owner.rootContainerId,
   });
+  expect(page.items.map((item) => item.id)).toContain(profileDocument.id);
 });
 
 test("POST /containers/documents/query serves the organization profile document", async () => {

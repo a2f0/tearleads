@@ -374,12 +374,7 @@ impl WasmSyncRuntime {
         let mut storage = HostStoragePort::new(host);
         let sweep_err = match rm.sweep {
             WasmSweepLifecycle::Active(sweep) if sweep.is_completed() => {
-                match sweep.finish_and_reconcile(
-                    &mut storage,
-                    paused_org_ids,
-                    &rm.revalidation_revision,
-                    now_iso,
-                ) {
+                match sweep.finish_and_reconcile(&mut storage, paused_org_ids, now_iso) {
                     Ok(Some(reconciled)) => {
                         apply_reconcile_outcome_to_crawl(&mut root_lane.entry.outcome, reconciled);
                         None

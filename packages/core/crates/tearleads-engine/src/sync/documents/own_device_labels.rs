@@ -5,6 +5,7 @@
 //! devices can decrypt and cache them in device-local SQLite `own_device_labels`.
 
 use tearleads_client::ports::{BulkCryptoPort, StoragePort};
+pub use tearleads_client::repos::own_device_labels::format_own_device_label;
 use tearleads_client::repos::own_device_labels::{
     OwnDeviceLabelRecord, list_own_device_labels, replace_own_device_labels,
 };
@@ -94,40 +95,4 @@ pub fn cache_own_device_labels_from_entries<S: StoragePort + ?Sized, C: BulkCryp
     }
     replace_own_device_labels(storage, identity_trust_domain, user_id, &records)?;
     Ok(())
-}
-
-/// Formats a user-facing device label from a cached [`OwnDeviceLabelRecord`].
-///
-/// Prefers the explicit `label` (e.g. `"MacBook Pro"`), falling back to a clean
-/// descriptor summary (e.g. `"Desktop (macOS)"` or `"Web"`).
-#[must_use]
-pub fn format_own_device_label(rec: &OwnDeviceLabelRecord) -> Option<String> {
-    if let Some(label) = rec
-        .label
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return Some(label.to_owned());
-    }
-    let raw = rec.descriptor_json.as_deref()?;
-    let val: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let platform = val.get("platform")?.as_str()?;
-    let nice_platform = match platform {
-        "ios" => "iOS",
-        "android" => "Android",
-        "desktop" => "Desktop",
-        "web" => "Web",
-        "cli" => "CLI",
-        _ => platform,
-    };
-    match val
-        .get("os")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(os) => Some(format!("{nice_platform} ({os})")),
-        None => Some(nice_platform.to_owned()),
-    }
 }

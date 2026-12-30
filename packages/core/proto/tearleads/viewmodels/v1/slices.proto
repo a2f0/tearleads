@@ -44,7 +44,7 @@ service SliceViewModelService {
   // Transitions organization roster names load state (`organizationRosterNamesState.ts`).
   rpc TransitionOrganizationRosterNames(TransitionOrganizationRosterNamesRequest) returns (TransitionOrganizationRosterNamesResponse);
 
-  // Transitions admin roster profile hydration loop (`rosterProfileHydrationMachine.ts`).
+  // Transitions roster profile hydration loop (`rosterProfileHydrationMachine.ts`).
   rpc TransitionRosterProfileHydration(TransitionRosterProfileHydrationRequest) returns (TransitionRosterProfileHydrationResponse);
 }
 

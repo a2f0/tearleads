@@ -282,7 +282,7 @@ fn an_organization_is_created_with_the_key_from_after_a_removal() {
         panic!("{} requests", devices.server.created.len());
     };
     assert_eq!(containers_opened(request, &devices.first_key), 0);
-    assert_eq!(containers_opened(request, &new_key), 3);
+    assert_eq!(containers_opened(request, &new_key), 5);
     assert_eq!(row(&mut devices.db).chain_version, 4);
 }
 
@@ -377,7 +377,7 @@ fn a_key_that_the_server_calls_stale_is_read_again_once() {
     let created = &devices.server.created;
     assert_eq!(created.len(), 2);
     assert_eq!(containers_opened(&created[1], &devices.first_key), 0);
-    assert_eq!(containers_opened(&created[1], &new_key), 3);
+    assert_eq!(containers_opened(&created[1], &new_key), 5);
 
     devices.server.created.clear();
     devices.server.answers = vec![stale_epoch(), stale_epoch(), stale_epoch()];
@@ -442,7 +442,7 @@ fn a_request_stored_before_a_removal_is_not_sent_after_it() {
     let request = &devices.server.created[2];
     assert_ne!(id(request), id(&devices.server.created[0]));
     assert_eq!(containers_opened(request, &devices.first_key), 0);
-    assert_eq!(containers_opened(request, &new_key), 3);
+    assert_eq!(containers_opened(request, &new_key), 5);
 }
 
 #[test]
@@ -452,6 +452,6 @@ fn a_device_that_was_only_added_changes_no_key() {
     let _ = devices.create_organization().unwrap_err();
     assert_eq!(devices.server.key_reads, 0);
     let request = &devices.server.created[0];
-    assert_eq!(containers_opened(request, &devices.first_key), 3);
+    assert_eq!(containers_opened(request, &devices.first_key), 5);
     assert_eq!(row(&mut devices.db).chain_version, 2);
 }

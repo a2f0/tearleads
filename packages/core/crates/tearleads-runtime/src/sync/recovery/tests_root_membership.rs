@@ -4,11 +4,6 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{get_document, replace_document_container_links};
-use tearleads_client::repos::watermarks::{
-    ContainerSyncLane, ContainerSyncWatermark, get_container_sync_watermark,
-    get_document_lane_revalidation, save_container_sync_watermark,
-};
-use tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot;
 
 use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::host_bridge::HostStoragePort;
@@ -97,50 +92,6 @@ pub(crate) fn step_until_parent_lanes_request(
     (next_id, next_url, next_body)
 }
 
-pub(crate) fn assert_roster_doc_crawl_drains(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    mut step: Value,
-) {
-    for _ in 0..6 {
-        let has_http = step["effects"]
-            .as_array()
-            .is_some_and(|arr| arr.iter().any(|e| e["type"] == "sendHttp"));
-        if !has_http {
-            step = call_ok(host, state, "syncStep", &json!({}));
-            if !step["effects"]
-                .as_array()
-                .is_some_and(|arr| arr.iter().any(|e| e["type"] == "sendHttp"))
-            {
-                break;
-            }
-        }
-        let (rid, _m, u, b) = first_http(&step);
-        if u.ends_with("/containers/documents/query")
-            && let Some(lane) = b["lanes"]
-                .as_array()
-                .and_then(|ls| ls.iter().find(|l| l["laneId"] == "docs:roster-ctr"))
-        {
-            assert!(lane["watermark"].is_null());
-            let _ = deliver_json(
-                host,
-                state,
-                rid,
-                200,
-                &json!({
-                    "results": [{
-                        "laneId": "docs:roster-ctr",
-                        "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null }
-                    }]
-                }),
-            );
-            return;
-        }
-        step = deliver_json(host, state, rid, 200, &json!({ "results": [] }));
-    }
-    panic!("expected WasmSyncRuntime to queue and execute docs:roster-ctr crawl");
-}
-
 pub(crate) fn root_upgrade_batch_response(root_body: &Value) -> Value {
     let results: Vec<Value> = root_body["lanes"]
         .as_array()
@@ -181,37 +132,15 @@ pub(crate) fn root_upgrade_batch_response(root_body: &Value) -> Value {
 }
 
 pub(crate) fn seed_roster_hierarchy(host: &NativeCallbackHost, state: &mut WasmEngineState) {
-    let roster_slot = derive_organization_roster_profile_container_system_slot("org-1").unwrap();
     seed_synced_ctr(host, state, "org-root", None, "read", true, None);
-    seed_synced_ctr(
-        host,
-        state,
-        "roster-ctr",
-        Some("org-root"),
-        "read",
-        false,
-        Some(&roster_slot),
-    );
     seed_synced_ctr(host, state, "sub-g", Some("org-root"), "read", false, None);
     seed_synced_doc(host, "loc-n", "srv-n", "read");
     let mut storage = HostStoragePort::new(host);
     replace_document_container_links(&mut storage, "srv-n", &["sub-g"], T0).unwrap();
-    let wm = ContainerSyncWatermark {
-        watermark_updated_at: T0.to_owned(),
-        watermark_id: "d0".to_owned(),
-        updated_at: T0.to_owned(),
-    };
-    let _ = save_container_sync_watermark(
-        &mut storage,
-        &ContainerSyncLane::Documents("roster-ctr".to_owned()),
-        &wm,
-        Some(T0),
-    )
-    .unwrap();
 }
 
 #[test]
-fn wasm_parent_lane_access_change_evicts_citations_enqueues_roster_crawl_and_invalidates_docs() {
+fn wasm_parent_lane_access_change_evicts_citations_and_invalidates_docs() {
     let (host, mut state) = setup_sync(true);
     seed_roster_hierarchy(&host, &mut state);
     let _ = state
@@ -263,21 +192,7 @@ fn wasm_parent_lane_access_change_evicts_citations_enqueues_roster_crawl_and_inv
                 .effective_access_level,
             "admin"
         );
-        assert!(
-            get_container_sync_watermark(
-                &mut storage,
-                &ContainerSyncLane::Documents("roster-ctr".to_owned())
-            )
-            .unwrap()
-            .is_none()
-        );
-        assert!(
-            get_document_lane_revalidation(&mut storage, "roster-ctr")
-                .unwrap()
-                .is_some()
-        );
     }
-    assert_roster_doc_crawl_drains(&host, &mut state, completed);
 }
 
 fn root_page2_fail_with_fallback_response() -> Value {

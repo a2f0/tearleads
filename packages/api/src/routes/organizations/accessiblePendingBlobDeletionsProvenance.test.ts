@@ -14,7 +14,6 @@ import {
   injectContainerGrantProjection,
   listProvenanceDocumentIds,
   seedDetachedBlobForDocument,
-  setupForeignRosterProfileFixture,
   setupSharedPendingDeletionOrgFixture,
 } from "../../../test/helpers/blobs/accessiblePendingDeletionFixtures";
 import { removeMemberGroupUser } from "../../../test/helpers/organizationMember";
@@ -160,41 +159,6 @@ test("post-pruning provenance enforces signed access, deduplication, revocation 
       })
     ).status,
   ).toBe(403);
-});
-
-test("post-pruning provenance withholds foreign bound roster profile blobs without verified admin access", async () => {
-  const f = await setupSharedPendingDeletionOrgFixture();
-  const { bobProfileDoc, rosterContainer } =
-    await setupForeignRosterProfileFixture(f);
-  const bobProfilePruned = await seedDetachedBlobForDocument({
-    ageMs: 2 * GRACE,
-    documentId: bobProfileDoc.documentId,
-    organizationId: f.organizationId,
-  });
-  await runReclaimDereferencedBlobsWorkflow(db, {
-    blobIds: [bobProfilePruned.blobId],
-  });
-  await injectContainerGrantProjection({
-    accessLevel: "admin",
-    containerId: rosterContainer.containerId,
-    userId: f.alice.userId,
-  });
-
-  expect(
-    (
-      await fetchAccessiblePendingDeletionsPage(f.organizationId, f.alice)
-    ).blobs.map((b) => b.blobId),
-  ).toEqual([]);
-  expect(
-    (
-      await fetchAccessiblePendingDeletionsPage(f.organizationId, f.bob)
-    ).blobs.map((b) => b.blobId),
-  ).toEqual([bobProfilePruned.blobId]);
-  expect(
-    (
-      await fetchAccessiblePendingDeletionsPage(f.organizationId, f.owner)
-    ).blobs.map((b) => b.blobId),
-  ).toEqual([bobProfilePruned.blobId]);
 });
 
 test("document purge deletes provenance immediately and purge-orphaned blobs fail closed after GC", async () => {

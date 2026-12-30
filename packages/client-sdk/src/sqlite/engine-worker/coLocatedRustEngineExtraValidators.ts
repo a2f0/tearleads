@@ -29,6 +29,7 @@ export const EXTRA_ENGINE_METHODS = new Set<string>([
   "inspectDocumentHistory",
   "runIndexBackfillBatch",
   "getOrgReadModel",
+  "resolveDisplayIdentities",
   "getLocalPolicyHistoryPage",
   "listOrgSyncPauses",
   "setOrgSyncPause",
@@ -236,6 +237,25 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
     (obj) =>
       isNonEmptyString(prop(obj, "organizationId")) &&
       isOptStr(prop(obj, "requesterUserId")),
+  ],
+  [
+    "resolveDisplayIdentities",
+    (obj) => {
+      const input = prop(obj, "input");
+      if (!isPlainRecord(input)) return false;
+      const userIds = prop(input, "userIds");
+      const deviceIds = prop(input, "deviceIds");
+      const isOptStrArr = (v: unknown) =>
+        v === undefined ||
+        (Array.isArray(v) && v.every((item) => typeof item === "string"));
+      return (
+        isOptNullableStr(prop(input, "organizationId")) &&
+        isOptNullableStr(prop(input, "identityTrustDomain")) &&
+        isOptNullableStr(prop(input, "requesterUserId")) &&
+        isOptStrArr(userIds) &&
+        isOptStrArr(deviceIds)
+      );
+    },
   ],
   [
     "getLocalPolicyHistoryPage",

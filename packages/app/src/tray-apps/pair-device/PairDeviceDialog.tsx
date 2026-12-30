@@ -1,4 +1,5 @@
 import type { FinishDevicePairingOutcome } from "@tearleads/client-sdk";
+import { formatShortDisplayId } from "@tearleads/client-sdk/engine-workflows";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
@@ -137,7 +138,8 @@ function PairedThisDeviceView({
         <CheckCircleIcon size={36} weight="light" />
       </span>
       <MiniAppStatus>
-        This device ({deviceId.slice(0, 8)}) is now paired and signed in.
+        This device ({formatShortDisplayId(deviceId)}) is now paired and signed
+        in.
       </MiniAppStatus>
       {switchedFromIdentity && localIdentitySwitchingAvailable && (
         <MiniAppStatus>

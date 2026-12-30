@@ -2,10 +2,7 @@ import type {
   ApiDatabase,
   DatabaseSession,
 } from "@tearleads/api-shared/postgres";
-import {
-  organizationRosterProfileContainerSystemSlot,
-  type VerifiedDocumentLinkSetManifest,
-} from "@tearleads/crypto";
+import type { VerifiedDocumentLinkSetManifest } from "@tearleads/crypto";
 import type { PendingBlobDeletion } from "@tearleads/validators/response";
 import {
   getAccessManifestBundles,
@@ -25,7 +22,6 @@ import {
 import { resolveReadableContainerAccessBatch } from "../keyingReadAccess";
 import { requireDirectOrganizationAccess } from "../organizations/access";
 import {
-  loadForeignRosterProfileDocumentIds,
   queryCandidatePendingBlobs,
   queryCandidateProvenanceDocuments,
 } from "./accessiblePendingDeletionQueries";
@@ -64,7 +60,6 @@ interface VerificationScope {
   readonly context: ContainerWriterProjectionContext;
   readonly executor: DatabaseSession;
   readonly organizationId: string;
-  readonly rosterProfileSystemSlot: string;
   readonly userId: string;
   readonly verifiedDocCache: Map<string, VerifiedDocumentLinkSetManifest>;
 }
@@ -158,26 +153,17 @@ function containerAllowsDocumentRead(input: {
     ContainerAccessMap extends Map<string, infer Entry> ? Entry : never,
     { readonly status: "fulfilled" }
   >["value"];
-  readonly isForeignRosterProfile: boolean;
   readonly organizationId: string;
-  readonly rosterProfileSystemSlot: string;
 }): boolean {
   const leafState = input.access.verifiedPath.at(-1)?.state;
-  if (!leafState || leafState.organizationId !== input.organizationId) {
-    return false;
-  }
-  if (!input.isForeignRosterProfile) return true;
   return (
-    leafState.systemSlot === input.rosterProfileSystemSlot &&
-    input.access.accessLevel === "admin"
+    leafState !== undefined && leafState.organizationId === input.organizationId
   );
 }
 
 function evaluateDocumentReadability(input: {
   readonly containerAccessById: ContainerAccessMap;
-  readonly isForeignRosterProfile: boolean;
   readonly organizationId: string;
-  readonly rosterProfileSystemSlot: string;
   readonly verified: VerifiedDocumentLinkSetManifest;
 }): boolean {
   let integrityConflict: string | null = null;
@@ -193,9 +179,7 @@ function evaluateDocumentReadability(input: {
     if (
       containerAllowsDocumentRead({
         access: result.value,
-        isForeignRosterProfile: input.isForeignRosterProfile,
         organizationId: input.organizationId,
-        rosterProfileSystemSlot: input.rosterProfileSystemSlot,
       })
     ) {
       return true;
@@ -217,31 +201,22 @@ async function verifyReadableCandidateDocuments(
   const { linkedContainerIds, verifiedByDocId } =
     await loadVerifiedCandidateDocuments(scope, uniqueDocIds);
   const uniqueContainerIds = uniqueSortedStrings(linkedContainerIds);
-  const [containerAccessById, foreignRosterProfileDocIds] = await Promise.all([
+  const containerAccessById: ContainerAccessMap =
     uniqueContainerIds.length === 0
-      ? Promise.resolve<ContainerAccessMap>(new Map())
-      : resolveReadableContainerAccessBatch({
+      ? new Map()
+      : await resolveReadableContainerAccessBatch({
           containerIds: uniqueContainerIds,
           context: scope.context,
           executor: scope.executor,
           minimumAccessLevel: "read",
           userId: scope.userId,
-        }),
-    loadForeignRosterProfileDocumentIds({
-      documentIds: Array.from(verifiedByDocId.keys()),
-      executor: scope.executor,
-      organizationId: scope.organizationId,
-      userId: scope.userId,
-    }),
-  ]);
+        });
 
   const readableDocIds = new Set<string>();
   for (const [documentId, verified] of verifiedByDocId) {
     const readable = evaluateDocumentReadability({
       containerAccessById,
-      isForeignRosterProfile: foreignRosterProfileDocIds.has(documentId),
       organizationId: scope.organizationId,
-      rosterProfileSystemSlot: scope.rosterProfileSystemSlot,
       verified,
     });
     if (readable) readableDocIds.add(documentId);
@@ -345,9 +320,6 @@ export async function runListAccessiblePendingBlobDeletionsWorkflow(
       Math.trunc(input.maxScannedCandidates ?? MAX_SCANNED_CANDIDATES),
     ),
   );
-  const rosterProfileSystemSlot = organizationRosterProfileContainerSystemSlot(
-    input.organizationId,
-  );
   let markersToFlush:
     | ContainerWriterProjectionContext["verificationMarkers"]
     | null = null;
@@ -384,7 +356,6 @@ export async function runListAccessiblePendingBlobDeletionsWorkflow(
           context,
           executor: tx,
           organizationId: input.organizationId,
-          rosterProfileSystemSlot,
           userId: input.userId,
           verifiedDocCache: new Map(),
         },

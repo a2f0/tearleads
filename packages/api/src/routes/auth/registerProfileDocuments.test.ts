@@ -106,8 +106,9 @@ test("POST /auth/register binds an optional roster profile document", async () =
   expect(responseBody.organizationProfileDocument.id).toBe(
     organizationProfileDocumentId,
   );
-  // The org profile document lives in its own metadata container, distinct from
-  // the Admins-scoped roster profile container that holds private roster PII.
+  // Both independent system roots (Organization Metadata and Roster Profiles)
+  // are born with parentId = null and exact Admins:admin + Members:read grants
+  // so every active roster member can decrypt org and peer display names.
   expect(responseBody.organizationMetadataContainerId).toBe(
     organizationMetadataContainerId,
   );
@@ -115,31 +116,34 @@ test("POST /auth/register binds an optional roster profile document", async () =
     organizationMetadataContainerId,
   );
   expect(organizationMetadataContainerId).not.toBe(rosterProfileContainerId);
-  // The metadata container is born with a read grant to the Members group so
-  // every active roster member can decrypt the org name; the server accepted
-  // and verified both grants on the independent metadata root.
-  expect(
-    Reflect.get(
-      organizationMetadataContainer.container.body as Record<string, unknown>,
-      "directGrants",
-    ),
-  ).toEqual(
-    expect.arrayContaining([
-      {
-        accessLevel: "read",
-        subjectId: body.initialMemberGroup.groupId,
-        subjectType: "group",
-      },
-      {
-        accessLevel: "admin",
-        subjectId: body.initialAdminGroup.groupId,
-        subjectType: "group",
-      },
-    ]),
-  );
+  for (const sysRoot of [
+    organizationMetadataContainer,
+    rosterProfileContainer,
+  ]) {
+    expect(
+      Reflect.get(
+        sysRoot.container.body as Record<string, unknown>,
+        "directGrants",
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          accessLevel: "read",
+          subjectId: body.initialMemberGroup.groupId,
+          subjectType: "group",
+        },
+        {
+          accessLevel: "admin",
+          subjectId: body.initialAdminGroup.groupId,
+          subjectType: "group",
+        },
+      ]),
+    );
+  }
   expect(
     responseBody.organizationMetadataContainer.container.parentId,
   ).toBeNull();
+  expect(responseBody.rosterProfileContainer.container.parentId).toBeNull();
 
   const [[rosterEntry], [organization]] = await Promise.all([
     db

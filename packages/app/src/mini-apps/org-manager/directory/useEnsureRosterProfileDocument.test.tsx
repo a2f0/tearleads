@@ -189,29 +189,45 @@ test("roster profile setup reuses pending work across a layout remount", async (
   expect(ensureRosterProfileDocument).toHaveBeenCalledTimes(1);
 });
 
+function renderEnsureHook(
+  organizationId: string,
+  orgManagerActions: EnsureParams["orgManagerActions"],
+  overrides: Partial<EnsureParams> = {},
+) {
+  return renderHook(() =>
+    useEnsureRosterProfileDocument({
+      appData: runtimeForOrganization(organizationId),
+      canLoadAuthenticatedOrgData: true,
+      canUpdateSelectedRosterEntry: true,
+      domainScope: {} as DomainScope,
+      orgManagerActions,
+      scopeKey: organizationId,
+      selectedRosterUser: ROSTER_USER,
+      selectedUserIdRef: { current: ROSTER_USER.userId },
+      setDirectory: () => {},
+      setError: () => {},
+      setMutating: () => {},
+      setUserDetail: () => {},
+      ...overrides,
+    }),
+  );
+}
+
 test("roster profile setup asks for an identity link instead of trusting an observed pin", async () => {
   const ensureRosterProfileDocument = mock(async () => {
     throw new UnverifiedUserIdentityError(ROSTER_USER.userId);
   });
   const directoryUpdates: unknown[] = [];
   const setError = mock((_update: SetStateAction<string | null>) => {});
-  renderHook(() =>
-    useEnsureRosterProfileDocument({
-      appData: runtimeForOrganization("org-unverified"),
-      canLoadAuthenticatedOrgData: true,
-      canUpdateSelectedRosterEntry: true,
-      domainScope: {} as DomainScope,
-      orgManagerActions: {
-        ensureRosterProfileDocument,
-      } as unknown as EnsureParams["orgManagerActions"],
-      scopeKey: "org-unverified",
-      selectedRosterUser: ROSTER_USER,
-      selectedUserIdRef: { current: ROSTER_USER.userId },
+  renderEnsureHook(
+    "org-unverified",
+    {
+      ensureRosterProfileDocument,
+    } as unknown as EnsureParams["orgManagerActions"],
+    {
       setDirectory: (update) => directoryUpdates.push(update),
       setError,
-      setMutating: () => {},
-      setUserDetail: () => {},
-    }),
+    },
   );
 
   await waitFor(() =>
@@ -220,4 +236,57 @@ test("roster profile setup asks for an identity link instead of trusting an obse
     ),
   );
   expect(directoryUpdates).toEqual([]);
+});
+
+test("roster profile setup waits for late Roster Profiles listing and skips read-only members", async () => {
+  const containerListeners = new Set<() => void>();
+  let rosterContainer: {
+    readonly effectiveAccessLevel?: "read" | "write" | "admin";
+    readonly id: string;
+  } | null = null;
+  const ensureRosterProfileDocument = mock(async () => ({
+    ...ROSTER_USER,
+    profileDocumentId: "created-after-listing",
+  }));
+  const directoryUpdates: Array<SetStateAction<OrganizationDirectory | null>> =
+    [];
+  const setError = mock((_update: SetStateAction<string | null>) => {});
+  const orgManagerActions = {
+    ensureRosterProfileDocument,
+    findRosterProfileContainer: async () => rosterContainer,
+    subscribeToContainers: (listener: () => void) => {
+      containerListeners.add(listener);
+      return () => containerListeners.delete(listener);
+    },
+  } as unknown as EnsureParams["orgManagerActions"];
+
+  renderEnsureHook("org-late", orgManagerActions, {
+    setDirectory: (update) => directoryUpdates.push(update),
+    setError,
+  });
+
+  // Container not listed yet: no premature creation or failure banner.
+  await Promise.resolve();
+  expect(ensureRosterProfileDocument).toHaveBeenCalledTimes(0);
+  expect(setError).toHaveBeenCalledTimes(0);
+
+  // Read-only Roster Profiles (non-admin member): still skips creation cleanly.
+  rosterContainer = { effectiveAccessLevel: "read", id: "roster-root" };
+  act(() => {
+    for (const listener of containerListeners) listener();
+  });
+  await Promise.resolve();
+  expect(ensureRosterProfileDocument).toHaveBeenCalledTimes(0);
+  expect(setError).toHaveBeenCalledTimes(0);
+
+  // Writable Roster Profiles (admin): creates and binds the roster profile.
+  rosterContainer = { effectiveAccessLevel: "admin", id: "roster-root" };
+  act(() => {
+    for (const listener of containerListeners) listener();
+  });
+  await waitFor(() =>
+    expect(ensureRosterProfileDocument).toHaveBeenCalledTimes(1),
+  );
+  await waitFor(() => expect(directoryUpdates).toHaveLength(1));
+  expect(setError).toHaveBeenLastCalledWith(null);
 });

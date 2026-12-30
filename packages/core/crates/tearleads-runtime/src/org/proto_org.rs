@@ -4,6 +4,9 @@ use std::collections::HashMap;
 
 use tearleads_core::canonical::StringMap;
 
+use tearleads_client::repos::display_identities::{
+    DisplayIdentityQuery, resolve_display_identities as resolve_display_identities_repo,
+};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_bound_user_id_for_signing_key,
 };
@@ -18,19 +21,21 @@ use tearleads_engine::admin::policy_journal::{
 use tearleads_proto::engine::v1::{
     AbandonPolicyJournalRequest, AbandonPolicyJournalResponse, DeviceEnrollmentSummary,
     DiscardUnreadablePolicyJournalRequest, DiscardUnreadablePolicyJournalResponse,
-    EngineOrgServiceHandler, GetBoundUserIdRequest, GetBoundUserIdResponse,
-    GetDeviceEnrollmentRequest, GetDeviceEnrollmentResponse, GetLocalPolicyHistoryPageRequest,
-    GetLocalPolicyHistoryPageResponse, GetOrgReadModelRequest, GetOrgReadModelResponse,
-    GetOrganizationRootRequest, GetOrganizationRootResponse, GetPolicyJournalStatusRequest,
-    GetPolicyJournalStatusResponse, ListLocalIntentsRequest, ListLocalIntentsResponse,
-    ListLocalOrganizationsRequest, ListLocalOrganizationsResponse, ListLocalSyncNoticesRequest,
-    ListLocalSyncNoticesResponse, ListOrgSyncPausesRequest, ListOrgSyncPausesResponse,
-    ListSecurityIncidentsRequest, ListSecurityIncidentsResponse, MeasureOrgDeviceDataUsageRequest,
-    MeasureOrgDeviceDataUsageResponse, OrgDeviceBlobsUsage, OrgDeviceDocumentUsageBreakdown,
-    OrgDeviceDocumentsUsage, PolicyJournalEmpty, PolicyJournalPending, PolicyJournalUnreadable,
-    RecordSecurityIncidentRequest, RecordSecurityIncidentResponse,
-    SetIdentityAccountBindingRequest, SetIdentityAccountBindingResponse, SetOrgSyncPauseRequest,
-    SetOrgSyncPauseResponse, get_policy_journal_status_response,
+    DisplayDeviceIdentity, DisplayUserIdentity, EngineOrgServiceHandler, GetBoundUserIdRequest,
+    GetBoundUserIdResponse, GetDeviceEnrollmentRequest, GetDeviceEnrollmentResponse,
+    GetLocalPolicyHistoryPageRequest, GetLocalPolicyHistoryPageResponse, GetOrgReadModelRequest,
+    GetOrgReadModelResponse, GetOrganizationRootRequest, GetOrganizationRootResponse,
+    GetPolicyJournalStatusRequest, GetPolicyJournalStatusResponse, ListLocalIntentsRequest,
+    ListLocalIntentsResponse, ListLocalOrganizationsRequest, ListLocalOrganizationsResponse,
+    ListLocalSyncNoticesRequest, ListLocalSyncNoticesResponse, ListOrgSyncPausesRequest,
+    ListOrgSyncPausesResponse, ListSecurityIncidentsRequest, ListSecurityIncidentsResponse,
+    MeasureOrgDeviceDataUsageRequest, MeasureOrgDeviceDataUsageResponse, OrgDeviceBlobsUsage,
+    OrgDeviceDocumentUsageBreakdown, OrgDeviceDocumentsUsage, PolicyJournalEmpty,
+    PolicyJournalPending, PolicyJournalUnreadable, RecordSecurityIncidentRequest,
+    RecordSecurityIncidentResponse, ResolveDisplayIdentitiesRequest,
+    ResolveDisplayIdentitiesResponse, SetIdentityAccountBindingRequest,
+    SetIdentityAccountBindingResponse, SetOrgSyncPauseRequest, SetOrgSyncPauseResponse,
+    get_policy_journal_status_response,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -47,7 +52,7 @@ use crate::org::proto_org_encode::{
     decode_authored_mutation_proto, decode_journal_scope_proto, decode_pin_provenance,
     encode_authored_mutation_proto, encode_identity_account_binding, encode_local_intent_proto,
     encode_local_sync_notice_proto, encode_org_read_model_proto, encode_security_incident_proto,
-    encode_unreadable_reason_proto, encode_usage_category,
+    encode_unreadable_reason_proto, encode_usage_category, map_policy_journal_err,
 };
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_limit,
@@ -157,6 +162,56 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
             .map_err(EngineProtoError::from_cmd_err)?;
         Ok(GetOrgReadModelResponse {
             read_model: Some(encode_org_read_model_proto(rm)),
+        })
+    }
+
+    fn resolve_display_identities(
+        &mut self,
+        request: ResolveDisplayIdentitiesRequest,
+    ) -> Result<ResolveDisplayIdentitiesResponse, Self::Error> {
+        let org_id = validate_opt_non_empty(request.organization_id.as_deref(), "organizationId")?;
+        let trust_domain = validate_opt_non_empty(
+            request.identity_trust_domain.as_deref(),
+            "identityTrustDomain",
+        )?;
+        let requester =
+            validate_opt_non_empty(request.requester_user_id.as_deref(), "requesterUserId")?;
+        let _read = crate::read_transaction::ReadTransaction::begin(self.host);
+        let mut storage = HostStoragePort::new(self.host);
+        let resolved = resolve_display_identities_repo(
+            &mut storage,
+            &DisplayIdentityQuery {
+                organization_id: org_id,
+                identity_trust_domain: trust_domain,
+                requester_user_id: requester,
+                user_ids: &request.user_ids,
+                device_ids: &request.device_ids,
+            },
+        )
+        .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        Ok(ResolveDisplayIdentitiesResponse {
+            users: resolved
+                .users
+                .into_iter()
+                .map(|u| DisplayUserIdentity {
+                    user_id: u.user_id,
+                    display_name: u.display_name,
+                    fallback_label: u.fallback_label,
+                    is_self: u.is_self,
+                    roster_status: u.roster_status,
+                    profile_document_id: u.profile_document_id,
+                })
+                .collect(),
+            devices: resolved
+                .devices
+                .into_iter()
+                .map(|d| DisplayDeviceIdentity {
+                    device_id: d.device_id,
+                    device_label: d.device_label,
+                    fallback_label: d.fallback_label,
+                    is_current_device: d.is_current_device,
+                })
+                .collect(),
         })
     }
 
@@ -431,18 +486,4 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         }
         Ok(DiscardUnreadablePolicyJournalResponse { discarded })
     }
-}
-
-fn map_policy_journal_err(err: &tearleads_engine::sync::SyncError) -> EngineProtoError {
-    use tearleads_engine::sync::SyncError;
-    if err.is_storage_full() {
-        return EngineProtoError::from_cmd_err(("storage_full", err.to_string()));
-    }
-    let tag = match err {
-        SyncError::Repo(_) | SyncError::Port(_) | SyncError::Blob(_) | SyncError::Crdt(_) => {
-            "repo_error"
-        }
-        _ => "policy_journal_error",
-    };
-    EngineProtoError::from_cmd_err((tag, err.to_string()))
 }

@@ -57,7 +57,7 @@ test("an assignee no longer on the roster keeps a marked label", () => {
   expect(roster.labelFor(ME)).toBe("You");
 });
 
-test('an unnamed self profile, titled "You", is not marked as you twice', () => {
+test('an unnamed profile titled "You" labels self as You and peers as compact ids', () => {
   const roster = deriveTodoAssigneeRoster({
     currentUserId: ME,
     directory: directory([user(ME, "active"), user(ADA, "active")]),
@@ -68,8 +68,8 @@ test('an unnamed self profile, titled "You", is not marked as you twice', () => 
   });
   expect(roster.labelFor(ME)).toBe("You");
   expect(roster.options[0]).toEqual({ label: "You", userId: ME });
-  // Someone else who chose that name keeps it.
-  expect(roster.labelFor(ADA)).toBe("You");
+  // A peer's unnamed "You" placeholder must never appear as "You".
+  expect(roster.labelFor(ADA)).toBe("00000000…");
 });
 
 test("without names, members show as short ids", () => {

@@ -15,15 +15,16 @@ use tearleads_client::repos::intents::{
 use tearleads_core::canonical::StringSet;
 
 use crate::sync::intents::sync_intent_select::MAX_INTENT_SCAN;
-use crate::sync::recovery::sync_root_refresh_runtime::is_group_names_folder;
+use crate::sync::recovery::sync_root_refresh_runtime::is_reserved_org_root_folder;
 
-/// Roots that are listed as the folder of an organization's group names, and whose
-/// signed head was not read yet. None of them is the account's own root.
-pub(crate) fn listed_group_names_roots<S: StoragePort + ?Sized>(
+/// Roots that are listed as a reserved organization root (`Organization
+/// Metadata` or `Roster Profiles`) whose signed head was not read yet. None of
+/// them is the account's own data root.
+pub(crate) fn listed_reserved_org_roots<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<StringSet, RepoError> {
     let claims = list_claimed_child_roles(storage, None)?;
-    let folders = claims.into_iter().filter(is_group_names_folder);
+    let folders = claims.into_iter().filter(is_reserved_org_root_folder);
     Ok(tearleads_core::canonical::StringSet::from_iter(
         folders.map(|claim| claim.container_id),
     ))

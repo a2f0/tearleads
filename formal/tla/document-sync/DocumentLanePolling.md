@@ -89,8 +89,9 @@ states, 1,013,488 distinct states, and depth 33.
 The model has one container and one lane that serves its row. Warm catch-up
 also pairs the watermarked root lane with an unwatermarked `idsOnly: true`
 root-membership sweep that saves no cursor and derives policy-driven access
-changes below the root (owing a `Roster Profiles` listing upon promotion to
-`admin`); that sweep is modeled separately in
+changes below the root (`Roster Profiles` is a member-readable independent
+root listed directly like `Organization Metadata`); that sweep is modeled
+separately in
 [RootAccessPropagation](./RootAccessPropagation.md). A crawl that
 did not complete vouches for nothing: the catch-up then falls back to listing
 every known lane except those listed cleanly after the latest acknowledgement

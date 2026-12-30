@@ -122,7 +122,7 @@ test("roster profile and metadata writes republish the roster profile container"
   };
 
   // Writing a roster profile document republishes its roster container so
-  // admin devices discover new and updated roster profiles in the background.
+  // member devices discover new and updated roster profiles in the background.
   await db.transaction((tx) =>
     touchDocumentAndLinkedContainers(tx, {
       documentId: rosterProfileDocId,

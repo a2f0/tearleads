@@ -32,6 +32,8 @@ mod repo_directory_key_epoch_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_discovery_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_display_identities_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_docs_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_enrollment_precommit_tests;

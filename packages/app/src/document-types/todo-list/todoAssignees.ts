@@ -1,4 +1,5 @@
 import type { OrganizationDirectoryAndGroups } from "@tearleads/client-sdk";
+import { formatCompactDisplayId } from "@tearleads/client-sdk/engine-workflows";
 
 type OrganizationDirectory = OrganizationDirectoryAndGroups["directory"];
 
@@ -18,33 +19,31 @@ export interface TodoAssigneeRoster {
 
 const SELF_LABEL = "You";
 
-function shortUserId(userId: string): string {
-  return userId.length > 12 ? `${userId.slice(0, 8)}…` : userId;
-}
-
 function personLabel(
   userId: string,
   currentUserId: string | null,
   displayNames: ReadonlyMap<string, string>,
 ): string {
   const name = displayNames.get(userId)?.trim() ?? "";
+  const isSelfPlaceholder = name.toLowerCase() === SELF_LABEL.toLowerCase();
   if (userId === currentUserId) {
     // A self profile with no name of its own is already titled "You".
-    return name.length > 0 && name !== SELF_LABEL
-      ? `${name} (you)`
-      : SELF_LABEL;
+    return name.length > 0 && !isSelfPlaceholder ? `${name} (you)` : SELF_LABEL;
   }
-  return name.length > 0 ? name : shortUserId(userId);
+  return name.length > 0 && !isSelfPlaceholder
+    ? name
+    : formatCompactDisplayId(userId);
 }
 
 /**
  * The people an item may be assigned to, derived from the organization
  * roster: its active entries, with display names from the roster profiles
- * this device holds (names are encrypted profile documents, so a member
- * without them sees short ids). A disabled entry is not offered, and an
- * assignee who has left the roster keeps their label, marked as such, so the
- * item still says who it was for. Before the roster loads, or for a session
- * without an organization, the only option is the viewer.
+ * this device holds (readable by all organization members via the Roster
+ * Profiles independent root, falling back to compact ids before sync). A
+ * disabled entry is not offered, and an assignee who has left the roster keeps
+ * their label, marked as such, so the item still says who it was for. Before
+ * the roster loads, or for a session without an organization, the only option
+ * is the viewer.
  */
 export function deriveTodoAssigneeRoster(input: {
   readonly currentUserId: string | null;

@@ -18,6 +18,7 @@ const WHAT_TO_CHECK =
 /** These read a stored text as it is, and refuse every number in it. */
 const REFUSE_NUMBERS = [
   "tearleads-client/src/backup/anchors_terminal.rs",
+  "tearleads-client/src/repos/devices/own_device_labels.rs",
   "tearleads-client/src/repos/document_create_targets.rs",
 ];
 /** These read what `serde_json` wrote just before, which is checked below. */

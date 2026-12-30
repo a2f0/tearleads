@@ -3,7 +3,10 @@ import type {
   PrincipalPolicyAuthorization,
   VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
+import {
+  deriveOrganizationMetadataContainerSystemSlot,
+  organizationRosterProfileContainerSystemSlot,
+} from "@tearleads/crypto";
 import {
   documentCreateSeedSyncRequest,
   type OrganizationProvisioningRequest,
@@ -149,6 +152,15 @@ export async function createInitialRosterProfileContainer(
   if (!input.initialRosterProfileDocument) {
     throw new OrganizationProvisioningError(
       "Initial roster profile container requires a roster profile document",
+      400,
+    );
+  }
+  const rosterSlot = organizationRosterProfileContainerSystemSlot(
+    input.organizationId,
+  );
+  if (input.initialRosterProfileContainer.systemSlot !== rosterSlot) {
+    throw new OrganizationProvisioningError(
+      "Initial roster profile container has the wrong system slot",
       400,
     );
   }

@@ -4,7 +4,6 @@ import {
   containerDocumentSyncTombstones,
   containers,
   documents,
-  organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
 import { toFingerprint } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
@@ -81,14 +80,8 @@ function headOf(item: ContainerDocumentSummary) {
 
 test("a heads-only lane lists the full lane's documents, heads, and tombstones", async () => {
   const owner = await registeredOwner();
-  const [first, second, hidden] = await createRootDocuments(owner, [1, 4, 2]);
-  invariant(first && second && hidden, "expected three documents");
-  // A roster profile document is withheld from a full lane; a tombstone is
-  // served by one.
-  await db
-    .update(organizationRosterEntries)
-    .set({ profileDocumentId: hidden.id })
-    .where(eq(organizationRosterEntries.userId, owner.userId));
+  const [first, second] = await createRootDocuments(owner, [1, 4]);
+  invariant(first && second, "expected two documents");
   const removedDocumentId = crypto.randomUUID();
   await db.insert(containerDocumentSyncTombstones).values({
     containerId: owner.rootContainerId,

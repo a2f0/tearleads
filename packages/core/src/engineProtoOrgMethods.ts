@@ -15,6 +15,7 @@ import {
   buildLimitOnlyRequest,
   buildListLocalIntentsRequest,
   buildRecordSecurityIncidentRequest,
+  buildResolveDisplayIdentitiesRequest,
   buildSetIdentityAccountBindingRequest,
   mapDeviceEnrollment,
   mapIdentityAccountBindingResponse,
@@ -24,6 +25,7 @@ import {
   mapOrganizationRootResponse,
   mapOrgReadModelResponse,
   mapOrgSyncPausesResponse,
+  mapResolveDisplayIdentitiesResponse,
   mapSecurityIncident,
 } from "./engineProtoOrgMappers";
 import {
@@ -44,7 +46,8 @@ type OrgReadMethodKey =
   | "listLocalSyncNotices"
   | "listOrgSyncPauses"
   | "listSecurityIncidents"
-  | "measureOrgDeviceDataUsage";
+  | "measureOrgDeviceDataUsage"
+  | "resolveDisplayIdentities";
 
 type OrgWriteMethodKey =
   | "abandonPolicyJournal"
@@ -154,6 +157,13 @@ function createOrgReadMethods(
     measureOrgDeviceDataUsage(organizationId) {
       return mapOrgDeviceDataUsageResponse(
         clients.org.measureOrgDeviceDataUsage({ organizationId }),
+      );
+    },
+    resolveDisplayIdentities(input) {
+      return mapResolveDisplayIdentitiesResponse(
+        clients.org.resolveDisplayIdentities(
+          buildResolveDisplayIdentitiesRequest(input),
+        ),
       );
     },
   };
@@ -281,6 +291,13 @@ function createAsyncOrgReadMethods(
     async measureOrgDeviceDataUsage(organizationId) {
       return mapOrgDeviceDataUsageResponse(
         await clients.org.measureOrgDeviceDataUsage({ organizationId }),
+      );
+    },
+    async resolveDisplayIdentities(input) {
+      return mapResolveDisplayIdentitiesResponse(
+        await clients.org.resolveDisplayIdentities(
+          buildResolveDisplayIdentitiesRequest(input),
+        ),
       );
     },
   };

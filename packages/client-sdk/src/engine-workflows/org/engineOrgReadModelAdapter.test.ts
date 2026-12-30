@@ -22,6 +22,7 @@ const readModel: EngineOrgReadModelResult = {
       createdAt: "2026-04-01T00:00:00.000Z",
       disabledAt: null,
       disabledByUserId: null,
+      displayName: null,
       encapsulationKeyFingerprint: "encapsulation-key",
       isPersonalOrganizationOwner: false,
       joinedAt: "2026-04-02T00:00:00.000Z",

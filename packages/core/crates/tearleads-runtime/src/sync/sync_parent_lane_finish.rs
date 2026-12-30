@@ -51,9 +51,6 @@ impl WasmSyncRuntime {
             &remaining_child_crawls,
             &outcome.metadata_sync_container_ids,
         );
-        for cid in &outcome.roster_profile_admin_promoted_ids {
-            self.engine.request_document_lane_crawl(cid.clone());
-        }
         if outcome.owes_restoration {
             self.engine.request_container_restorations();
         }
@@ -111,9 +108,7 @@ impl WasmSyncRuntime {
     }
 
     pub(crate) fn outcome_committed_pages(outcome: &ParentLaneCrawlOutcome) -> bool {
-        outcome.pages_fetched > 0
-            || !outcome.hydrated_container_ids.is_empty()
-            || !outcome.roster_profile_admin_promoted_ids.is_empty()
+        outcome.pages_fetched > 0 || !outcome.hydrated_container_ids.is_empty()
     }
 
     pub(crate) fn fail_parent_lanes_with_root<H: EngineHostCallbacks>(
@@ -310,11 +305,6 @@ impl WasmSyncRuntime {
             // round does not re-queue children crawled alongside `"root"`.
             root_lane.entry.outcome.child_crawl_container_ids.clear();
             root_lane.entry.outcome.metadata_sync_container_ids.clear();
-            root_lane
-                .entry
-                .outcome
-                .roster_profile_admin_promoted_ids
-                .clear();
         }
         // Complete child parent-lanes BEFORE the root lane so `RootListingRefreshState`
         // records completed child roots before evaluating `discovered_root_ids` and
