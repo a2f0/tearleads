@@ -244,3 +244,170 @@ pub(crate) fn cached_bundle_to_json(
         "previousStates": serde_json::from_str::<Value>(&cached.previous_states_json).unwrap_or_else(|_| json!([])),
     }))
 }
+
+/// Pins a user's known authentic root identity (`SelfPin`) so subsequent
+/// device-chain verification binds strictly to `derived.keys` rather than
+/// trusting an unverified server-served identity bundle.
+pub(crate) fn pin_self_identity<S: tearleads_client::ports::StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    user_id: &str,
+    derived: &crate::io_ctx::DerivedIdentity,
+    now_iso: &str,
+) -> Result<String, CliError> {
+    use tearleads_client::repos::identity_pins::{
+        IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
+    };
+    use tearleads_core::hash::sha256_bytes;
+    use tearleads_core::keying::base64::encode_canonical_base64;
+    use tearleads_engine::sync::hex_lower;
+
+    let root_enc_fp = hex_lower(&sha256_bytes(&derived.keys.encapsulation_public_key));
+    let _ = upsert_trusted_user_identity_pin(
+        storage,
+        &TrustedUserIdentityPin {
+            identity_trust_domain: api_origin.to_owned(),
+            user_id: user_id.to_owned(),
+            format_version: 1,
+            signing_suite: "ML-DSA-87".to_owned(),
+            signing_public_key: encode_canonical_base64(&derived.keys.signing_public_key),
+            signing_key_fingerprint: derived.signing_fingerprint.clone(),
+            encapsulation_suite: "ML-KEM-1024".to_owned(),
+            encapsulation_public_key: encode_canonical_base64(
+                &derived.keys.encapsulation_public_key,
+            ),
+            encapsulation_key_fingerprint: root_enc_fp.clone(),
+            first_seen_at: now_iso.to_owned(),
+            provenance: IdentityPinProvenance::SelfPin,
+        },
+    )?;
+    Ok(root_enc_fp)
+}
+
+/// Fetches and cryptographically verifies `user_id`'s device state chain
+/// pinned against their locally derived root identity (`derived`).
+pub(crate) fn sync_own_device_chain<S, H, K>(
+    storage: &mut S,
+    client: &mut tearleads_engine::sync::http::SyncHttpClient<'_, H, K>,
+    derived: &crate::io_ctx::DerivedIdentity,
+    user_id: &str,
+    now_iso: &str,
+) -> Result<tearleads_engine::sync::device_chain::SyncedUserDeviceChain, CliError>
+where
+    S: tearleads_client::ports::StoragePort + ?Sized,
+    H: tearleads_client::ports::HttpPort + ?Sized,
+    K: tearleads_client::ports::ClockPort + ?Sized,
+{
+    use tearleads_engine::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
+    Ok(sync_user_device_chain(
+        storage,
+        client,
+        SyncUserDeviceChainParams {
+            user_id,
+            root_signing_public_key: &derived.keys.signing_public_key,
+            root_recovery_public_key: &derived.keys.encapsulation_public_key,
+            starting_chain: None,
+            now_iso,
+        },
+    )?)
+}
+
+/// Opened user encryption keys and latest target decoded from the owner's own
+/// verified device chain.
+pub(crate) struct OpenedOwnDeviceKeys {
+    pub(crate) epoch1_secret_key: Option<zeroize::Zeroizing<Vec<u8>>>,
+    pub(crate) latest_secret_key: Option<zeroize::Zeroizing<Vec<u8>>>,
+    pub(crate) latest_target: Option<tearleads_engine::sync::mutations::UserEncryptionTarget>,
+}
+
+/// Fetches and opens the owner's enrolled user encryption key epochs using the
+/// root recovery key, updating `user_sk_map` and returning [`OpenedOwnDeviceKeys`].
+pub(crate) fn open_own_device_keys<S, H, K, C>(
+    storage: &mut S,
+    client: &mut tearleads_engine::sync::http::SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    derived: &crate::io_ctx::DerivedIdentity,
+    own_user_id: &str,
+    synced: &tearleads_engine::sync::device_chain::SyncedUserDeviceChain,
+    user_sk_map: &mut tearleads_core::canonical::StringMap<zeroize::Zeroizing<Vec<u8>>>,
+) -> Result<OpenedOwnDeviceKeys, CliError>
+where
+    S: tearleads_client::ports::StoragePort + ?Sized,
+    H: tearleads_client::ports::HttpPort + ?Sized,
+    K: tearleads_client::ports::ClockPort + ?Sized,
+    C: tearleads_client::ports::BulkCryptoPort + ?Sized,
+{
+    use tearleads_core::hash::sha256_bytes;
+    use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
+    use tearleads_engine::sync::device_chain::fetch_and_open_user_device_keys;
+    use tearleads_engine::sync::hex_lower;
+    use tearleads_engine::sync::mutations::UserEncryptionTarget;
+
+    let mut epoch1_secret_key = None;
+    let mut latest_secret_key = None;
+    let mut latest_target = None;
+    if let Some(head_state) = synced.advance.head.as_ref() {
+        let epochs = fetch_and_open_user_device_keys(
+            storage,
+            client,
+            crypto,
+            &synced.chain,
+            head_state,
+            &derived.keys.encapsulation_secret_key,
+        )?;
+        let mut latest: Option<(u32, Vec<u8>, zeroize::Zeroizing<Vec<u8>>)> = None;
+        for (&epoch, secret) in &epochs.secrets_by_epoch {
+            let pair = derive_user_encryption_key_pair(secret)?;
+            let fp = hex_lower(&sha256_bytes(&pair.public_key));
+            if epoch == 1 {
+                epoch1_secret_key = Some(pair.secret_key.clone());
+            }
+            let _ = user_sk_map.insert(fp, pair.secret_key.clone());
+            if latest.as_ref().is_none_or(|(e, _, _)| epoch >= *e) {
+                latest = Some((epoch, pair.public_key, pair.secret_key));
+            }
+        }
+        if let Some((epoch, pk, sk)) = latest {
+            latest_secret_key = Some(sk);
+            let key_fingerprint = hex_lower(&sha256_bytes(&pk));
+            latest_target = Some(UserEncryptionTarget {
+                user_id: own_user_id.to_owned(),
+                user_device_state_hash: synced.checkpoint.state_hash.clone(),
+                user_key_epoch: epoch,
+                key_fingerprint,
+                public_key: pk,
+            });
+        }
+    }
+    Ok(OpenedOwnDeviceKeys {
+        epoch1_secret_key,
+        latest_secret_key,
+        latest_target,
+    })
+}
+
+pub(crate) fn new_seed_admin_client_with_manifest<
+    'a,
+    H: tearleads_client::ports::HttpPort + ?Sized,
+>(
+    api_origin: &'a str,
+    admin_http: &'a mut H,
+    admin_clock: &'a tearleads_host::clock_rng::NativeClock,
+    auth_session: &tearleads_engine::sync::http::SessionContext,
+    tracer: &crate::trace::Tracer,
+    manifest: Option<tearleads_core::transparency::TransparencyTrustManifest>,
+) -> Result<
+    tearleads_engine::admin::http::AdminHttpClient<'a, H, tearleads_host::clock_rng::NativeClock>,
+    CliError,
+> {
+    let mut admin_client =
+        tearleads_engine::admin::http::AdminHttpClient::new(api_origin, admin_http, admin_clock)?;
+    admin_client.set_transparency_manifest(manifest);
+    let wait_tracer = tracer.clone();
+    admin_client.set_preparation_wait_hook(move |delay_ms| {
+        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms.min(5_000)));
+    });
+    admin_client.set_session(auth_session.clone())?;
+    Ok(admin_client)
+}

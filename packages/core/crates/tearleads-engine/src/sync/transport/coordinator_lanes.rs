@@ -13,6 +13,11 @@ use tearleads_client::sync::lane::{
     transition_sync_lane_run,
 };
 
+pub use crate::sync::transport::coordinator_lanes_batch::{
+    PRIORITY_NESTED_METADATA, PRIORITY_RESERVED_ROOT_METADATA, PRIORITY_ROOT_DATA_METADATA,
+    PRIORITY_TOP_LEVEL_METADATA, metadata_sync_priority,
+};
+
 /// Default local backoff delay applied to a failed lane (`2_000 ms`).
 pub const DEFAULT_LANE_BACKOFF_MS: u64 = 2_000;
 /// Maximum local backoff delay (`60_000 ms`).
@@ -153,15 +158,13 @@ impl SyncLaneKind {
     #[must_use]
     pub const fn default_priority(&self) -> f64 {
         match self {
-            // A note that syncs anyway settles its own places.
-            Self::ContainerParent { parent_id: Some(_) } | Self::HeldPlacements => 1.0,
+            Self::ContainerParent { parent_id: None } | Self::AttachmentSync { .. } => 0.0,
+            Self::MetadataDocumentSync { .. } => PRIORITY_NESTED_METADATA,
+            Self::ContainerParent { parent_id: Some(_) } | Self::DocumentSync { .. } => 1.0,
             Self::ContainerRestorations => 1.5,
-            Self::ContainerDocuments { .. } => 2.0,
+            // A note that syncs anyway settles its own places.
+            Self::ContainerDocuments { .. } | Self::HeldPlacements => 2.0,
             Self::LocalIntents => 2.5,
-            Self::ContainerParent { parent_id: None }
-            | Self::DocumentSync { .. }
-            | Self::MetadataDocumentSync { .. }
-            | Self::AttachmentSync { .. } => 0.0,
         }
     }
 }
@@ -182,9 +185,9 @@ pub(in crate::sync) struct ScheduledLane {
     pub(in crate::sync) kind: SyncLaneKind,
     pub(in crate::sync) run: SyncLaneRun,
     pub(in crate::sync) request: SyncLaneRequest,
-    priority: f64,
+    pub(in crate::sync) priority: f64,
     pub(in crate::sync) last_run_order: u64,
-    registration_index: u64,
+    pub(in crate::sync) registration_index: u64,
     consecutive_failures: u32,
     backoff_until_ms: Option<u64>,
     /// The run that asked before the lane was woken. Its failure says nothing any more.

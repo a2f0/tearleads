@@ -128,8 +128,7 @@ impl WasmSyncRuntime {
         for (container_id, document_id) in
             std::mem::take(&mut self.pending_metadata_syncs).into_values_vec()
         {
-            self.engine
-                .request_metadata_document_sync(container_id, document_id);
+            self.request_prioritized_metadata_sync(&mut storage, container_id, document_id);
         }
         for (local_id, document_id) in
             std::mem::take(&mut self.pending_attachment_syncs).into_values_vec()

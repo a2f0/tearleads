@@ -2,6 +2,7 @@
 //! derived read-only collaborator share) for `tearleads seed-sync-refusals`.
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
+use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::deterministic::{
@@ -16,16 +17,23 @@ use tearleads_engine::seed::roster::{
     MemberRegistrar, RegisteredSeedMember, admit_member_to_roster_online,
 };
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::mutations::UserEncryptionTarget;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
 
-use crate::cmd_seed_roster::{load_roster_recipient_checkpoints, prepare_roster_state};
+use crate::cmd_seed_external_shares::{
+    ExternalShareOwnerRef, resolve_live_owner_for_external_share,
+};
+use crate::cmd_seed_roster::{
+    load_roster_recipient_checkpoints, prepare_roster_state, with_seed_admin_client,
+};
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
-use crate::sync_transfer::{PersonalAccountContext, resolve_personal_account};
+use crate::sync_transfer::{
+    MAX_STALE_USER_RETRIES, PersonalAccountContext, refresh_own_user_chain,
+    resolve_personal_account, stale_recipient_user_id,
+};
 use crate::trace::Tracer;
 use crate::trace_http::TracingHttpPort;
 
@@ -97,65 +105,74 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
         .ok_or_else(|| {
             CliError::Runtime("Missing verified Trash container projection.".to_owned())
         })?;
-    let known_keks = account.sync.executor.known_container_keks().clone();
-    let owner_target = account
-        .sync
-        .executor
-        .user_targets()
-        .get(&account.author.signer_user_id)
-        .cloned()
-        .ok_or_else(|| {
-            CliError::Runtime("Missing owner user encryption target from device chain.".to_owned())
-        })?;
     let crypto = PureRustBulkCrypto;
-    let owner_res = tracer.span("seed remote sync refusals", || {
-        let mut held_citations = std::mem::take(&mut account.sync.held_citations);
-        let trust_scope = account.sync.executor.trust_scope_for_org(Some(&org_id));
-        let res = seed_sync_refusals_owner_remote(
-            store.db_mut(),
-            client,
-            &crypto,
-            rng,
-            &mut held_citations,
-            SeedSyncRefusalsRemoteInput {
-                organization_id: &org_id,
-                root_id: &root_id,
-                root_projection,
-                trash_projection,
-                signing_private_key: &derived.keys.signing_secret_key,
-                guide_text: None,
-                mutation_ctx: crate::online_sync_keys::mutation_context_for_scope(
-                    &account.sync.executor,
-                    &trust_scope,
-                    now_iso,
-                ),
-                known_keks,
-            },
-        )
-        .map_err(CliError::from);
-        drop(trust_scope);
-        account.sync.held_citations = held_citations;
-        res
-    })?;
+    let owner_user_id = account.author.signer_user_id.clone();
+    let owner_res = {
+        let mut attempts = 0_usize;
+        loop {
+            let known_keks = account.sync.executor.known_container_keks().clone();
+            let res = tracer.span("seed remote sync refusals", || {
+                let mut held_citations = std::mem::take(&mut account.sync.held_citations);
+                let trust_scope = account.sync.executor.trust_scope_for_org(Some(&org_id));
+                let res = seed_sync_refusals_owner_remote(
+                    store.db_mut(),
+                    client,
+                    &crypto,
+                    rng,
+                    &mut held_citations,
+                    SeedSyncRefusalsRemoteInput {
+                        organization_id: &org_id,
+                        root_id: &root_id,
+                        root_projection: root_projection.clone(),
+                        trash_projection: trash_projection.clone(),
+                        signing_private_key: &derived.keys.signing_secret_key,
+                        guide_text: None,
+                        mutation_ctx: crate::online_sync_keys::mutation_context_for_scope(
+                            &account.sync.executor,
+                            &trust_scope,
+                            now_iso,
+                        ),
+                        known_keks,
+                    },
+                )
+                .map_err(CliError::from);
+                drop(trust_scope);
+                account.sync.held_citations = held_citations;
+                res
+            });
+            match res {
+                Ok(out) => break out,
+                Err(err)
+                    if attempts < MAX_STALE_USER_RETRIES
+                        && stale_recipient_user_id(&err).as_deref() == Some(&owner_user_id) =>
+                {
+                    attempts += 1;
+                    refresh_own_user_chain(
+                        &mut account.sync,
+                        store.db_mut(),
+                        client,
+                        &crypto,
+                        derived,
+                        &owner_user_id,
+                        now_iso,
+                    )?;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    };
 
-    let owner_member = RegisteredSeedMember {
-        created: false,
-        user_id: account.author.signer_user_id.clone(),
-        organization_id: org_id.clone(),
-        device_id: account.author.signer_device_id.clone(),
-        signing_public_key: derived.keys.signing_public_key.clone(),
-        encapsulation_public_key: derived.keys.encapsulation_public_key.clone(),
-        user_encryption_public_key: owner_target.public_key.clone(),
-        user_device_state_hash: owner_target.user_device_state_hash.clone(),
-        user_key_epoch: u64::from(owner_target.user_key_epoch),
+    let owner = ExternalShareOwnerRef {
+        user_id: &account.author.signer_user_id,
+        organization_id: &org_id,
+        device_id: &account.author.signer_device_id,
+        derived,
     };
     seed_collaborator_share(
         http_factory,
         target_env,
         api_origin,
-        derived,
-        &owner_member,
-        &owner_target,
+        owner,
         accept_terms,
         now_iso,
         tracer,
@@ -175,16 +192,14 @@ fn seed_collaborator_share<F: HttpPortFactory, I: CliIo>(
     http_factory: &F,
     target: TargetName,
     api_origin: &str,
-    owner_derived: &DerivedIdentity,
-    owner_member: &RegisteredSeedMember,
-    owner_target: &UserEncryptionTarget,
+    owner: ExternalShareOwnerRef<'_>,
     accept_terms: bool,
     now_iso: &str,
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
     let collab_recovery_key =
-        derive_collaborator_recovery_key(&owner_derived.keys.signing_secret_key)?;
+        derive_collaborator_recovery_key(&owner.derived.keys.signing_secret_key)?;
     let collab_member = {
         let mut registrar =
             CliMemberRegistrar::new(http_factory, target, api_origin, accept_terms, tracer, io);
@@ -217,9 +232,7 @@ fn seed_collaborator_share<F: HttpPortFactory, I: CliIo>(
                 collab_auth,
                 rng,
                 api_origin,
-                owner_derived,
-                owner_member,
-                owner_target,
+                owner,
                 &collab_derived,
                 &collab_member,
                 now_iso,
@@ -239,9 +252,7 @@ fn run_collaborator_admit_and_share<F, H, R>(
     collab_auth: &tearleads_engine::sync::auth::AuthenticatedSession,
     rng: &mut R,
     api_origin: &str,
-    owner_derived: &DerivedIdentity,
-    owner_member: &RegisteredSeedMember,
-    owner_target: &UserEncryptionTarget,
+    owner: ExternalShareOwnerRef<'_>,
     collab_derived: &DerivedIdentity,
     collab_member: &RegisteredSeedMember,
     now_iso: &str,
@@ -263,95 +274,163 @@ where
         now_iso,
         tracer,
     )?;
-    let admin_clock = NativeClock;
-    let raw_admin_http = http_factory.create(api_origin)?;
-    let mut admin_http = TracingHttpPort::new(raw_admin_http, api_origin, tracer.clone());
-    let mut admin_client = crate::cmd_seed::new_seed_admin_client(
+    let collab_org_id = collab_account.author.organization_id.clone();
+    with_seed_admin_client(
+        http_factory,
         api_origin,
-        &mut admin_http,
-        &admin_clock,
         &collab_auth.session,
         tracer,
-    )?;
-    let prepared_roster = prepare_roster_state(
-        collab_store,
-        collab_client,
-        &mut admin_client,
-        &mut collab_account,
-        collab_derived,
-        api_origin,
-        now_iso,
-        tracer,
-    )?;
-    collab_account
-        .sync
-        .executor
-        .register_user_target(owner_target.clone());
+        |admin_client| {
+            let mut attempts = 0_usize;
+            loop {
+                let prepared_roster = prepare_roster_state(
+                    collab_store,
+                    collab_client,
+                    admin_client,
+                    &mut collab_account,
+                    collab_derived,
+                    api_origin,
+                    now_iso,
+                    tracer,
+                )?;
+                let (owner_member, owner_target) = resolve_live_owner_for_external_share(
+                    collab_store.db_mut(),
+                    collab_client,
+                    &mut collab_account.sync,
+                    &collab_org_id,
+                    owner,
+                    now_iso,
+                )?;
+                let attempt_ctx = CollaboratorRefusalAttempt {
+                    prepared_roster: &prepared_roster,
+                    collab_org_id: &collab_org_id,
+                    api_origin,
+                    owner,
+                    owner_member: &owner_member,
+                    owner_target: &owner_target,
+                    collab_derived,
+                    collab_member,
+                    now_iso,
+                    tracer,
+                };
+                match admit_and_seed_collaborator_once(
+                    collab_store,
+                    collab_client,
+                    admin_client,
+                    rng,
+                    &mut collab_account,
+                    &attempt_ctx,
+                ) {
+                    Ok(()) => return Ok(()),
+                    Err(err)
+                        if attempts < MAX_STALE_USER_RETRIES
+                            && stale_recipient_user_id(&err).as_deref() == Some(owner.user_id) =>
+                    {
+                        attempts += 1;
+                        tracer.event(&format!(
+                            "refreshing stale owner device chain during refusal share (attempt {attempts})"
+                        ));
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+        },
+    )
+}
+
+struct CollaboratorRefusalAttempt<'a> {
+    prepared_roster: &'a crate::cmd_seed_roster::PreparedRosterState,
+    collab_org_id: &'a str,
+    api_origin: &'a str,
+    owner: ExternalShareOwnerRef<'a>,
+    owner_member: &'a RegisteredSeedMember,
+    owner_target: &'a tearleads_engine::sync::mutations::UserEncryptionTarget,
+    collab_derived: &'a DerivedIdentity,
+    collab_member: &'a RegisteredSeedMember,
+    now_iso: &'a str,
+    tracer: &'a Tracer,
+}
+
+fn admit_and_seed_collaborator_once<H, HA, R>(
+    collab_store: &mut NativeAccountStore,
+    collab_client: &mut SyncHttpClient<'_, H, NativeClock>,
+    admin_client: &mut AdminHttpClient<'_, HA, NativeClock>,
+    rng: &mut R,
+    collab_account: &mut PersonalAccountContext,
+    ctx: &CollaboratorRefusalAttempt<'_>,
+) -> Result<(), CliError>
+where
+    H: HttpPort + ?Sized,
+    HA: HttpPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let crypto = PureRustBulkCrypto;
     let mut known_keks = collab_account.sync.executor.known_container_keks().clone();
     let mut collab_projs = collab_account.container_projections.clone();
     let mut held_citations = std::mem::take(&mut collab_account.sync.held_citations);
     let collab_scope = collab_account
         .sync
         .executor
-        .trust_scope_for_org(Some(&collab_account.author.organization_id));
+        .trust_scope_for_org(Some(ctx.collab_org_id));
     let mutation_ctx = crate::online_sync_keys::mutation_context_for_scope(
         &collab_account.sync.executor,
         &collab_scope,
-        now_iso,
+        ctx.now_iso,
     );
-    let crypto = PureRustBulkCrypto;
-    let mut roster_ctx = prepared_roster.as_context(
-        &collab_account.author.organization_id,
-        api_origin,
-        &collab_account,
-        collab_derived,
-        load_roster_recipient_checkpoints(
-            collab_store.db_mut(),
-            &collab_account.author.organization_id,
-        )?,
-        now_iso,
+    let mut roster_ctx = ctx.prepared_roster.as_context(
+        ctx.collab_org_id,
+        ctx.api_origin,
+        collab_account,
+        ctx.collab_derived,
+        load_roster_recipient_checkpoints(collab_store.db_mut(), ctx.collab_org_id)?,
+        ctx.now_iso,
     );
-    let _ = tracer.span("admit owner to collaborator organization", || {
-        admit_member_to_roster_online(
+    let step_res = (|| -> Result<(), CliError> {
+        let _ = ctx
+            .tracer
+            .span("admit owner to collaborator organization", || {
+                admit_member_to_roster_online(
+                    collab_store.db_mut(),
+                    collab_client,
+                    admin_client,
+                    &crypto,
+                    rng,
+                    &mut held_citations,
+                    &mutation_ctx,
+                    &mut collab_projs,
+                    &mut known_keks,
+                    ctx.owner_member,
+                    &mut roster_ctx,
+                )
+                .map_err(CliError::from)
+            })?;
+        let collab_root_proj = collab_projs
+            .get(&collab_account.root_id)
+            .cloned()
+            .ok_or_else(|| {
+                CliError::Runtime("Missing collaborator personal root projection.".to_owned())
+            })?;
+        let mut already = AlreadyRegisteredRegistrar(ctx.collab_member.clone());
+        let _ = seed_read_only_collaborator_refusal_share(
             collab_store.db_mut(),
             collab_client,
-            &mut admin_client,
             &crypto,
             rng,
+            &mut already,
             &mut held_citations,
+            &ctx.owner.derived.keys.signing_secret_key,
+            ctx.owner_target,
+            &collab_account.root_id,
+            &collab_root_proj,
+            &ctx.collab_derived.keys.signing_secret_key,
             &mutation_ctx,
-            &mut collab_projs,
             &mut known_keks,
-            owner_member,
-            &mut roster_ctx,
-        )
-        .map_err(CliError::from)
-    })?;
-    let collab_root_proj = collab_projs
-        .get(&collab_account.root_id)
-        .cloned()
-        .ok_or_else(|| {
-            CliError::Runtime("Missing collaborator personal root projection.".to_owned())
-        })?;
-    let mut already = AlreadyRegisteredRegistrar(collab_member.clone());
-    let _ = seed_read_only_collaborator_refusal_share(
-        collab_store.db_mut(),
-        collab_client,
-        &crypto,
-        rng,
-        &mut already,
-        &mut held_citations,
-        &owner_derived.keys.signing_secret_key,
-        owner_target,
-        &collab_account.root_id,
-        &collab_root_proj,
-        &collab_derived.keys.signing_secret_key,
-        &mutation_ctx,
-        &mut known_keks,
-    )?;
+        )?;
+        Ok(())
+    })();
     drop(collab_scope);
     collab_account.sync.held_citations = held_citations;
-    Ok(())
+    step_res
 }
 
 fn find_trash_container_id(

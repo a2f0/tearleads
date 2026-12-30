@@ -30,6 +30,16 @@ use crate::test_host::{NativeCallbackHost, call_state_raw as call_raw};
 const NOW_ISO: &str = "2026-04-07T00:00:00.000Z";
 
 pub(crate) fn seed_container(host: &NativeCallbackHost, cid: &str, parent: Option<&str>) {
+    seed_container_with_slot(host, cid, parent, None, None);
+}
+
+fn seed_container_with_slot(
+    host: &NativeCallbackHost,
+    cid: &str,
+    parent: Option<&str>,
+    system_slot: Option<String>,
+    server_ts: Option<&str>,
+) {
     upsert_container(
         &mut HostStoragePort::new(host),
         &ContainerRecord {
@@ -37,15 +47,15 @@ pub(crate) fn seed_container(host: &NativeCallbackHost, cid: &str, parent: Optio
             organization_id: "org-1".to_owned(),
             parent_id: parent.map(str::to_owned),
             metadata_document_id: Some(format!("meta-{cid}")),
-            system_slot: None,
+            system_slot,
             display_name: None,
             icon: None,
             effective_access_level: "admin".to_owned(),
             root_lane_member: parent.is_none(),
             local_created_at: NOW_ISO.to_owned(),
             local_updated_at: NOW_ISO.to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
+            server_created_at: server_ts.map(str::to_owned),
+            server_updated_at: server_ts.map(str::to_owned),
         },
     )
     .unwrap();
@@ -480,4 +490,137 @@ fn container_org_inheritance_incidents_org_pause_and_purge_document() {
     );
     assert_eq!(bad["ok"], false);
     assert_eq!(bad["code"], "invalid_input");
+}
+
+fn seed_cold_pairing_folder_and_doc_fixture(host: &NativeCallbackHost) {
+    use tearleads_core::keying::container::{
+        derive_organization_metadata_container_system_slot,
+        derive_organization_roster_profile_container_system_slot,
+    };
+
+    let org_meta_slot = derive_organization_metadata_container_system_slot("org-1").unwrap();
+    let roster_slot = derive_organization_roster_profile_container_system_slot("org-1").unwrap();
+    // Choose a high UUID for personal root so naive `c.id ASC` ordering puts it last.
+    seed_container_with_slot(
+        host,
+        "c-00-org-meta",
+        None,
+        Some(org_meta_slot),
+        Some(NOW_ISO),
+    );
+    seed_container_with_slot(host, "c-01-roster", None, Some(roster_slot), Some(NOW_ISO));
+    seed_container_with_slot(host, "c-zz-root", None, None, Some(NOW_ISO));
+    seed_container_with_slot(host, "c-10-family", Some("c-zz-root"), None, Some(NOW_ISO));
+    seed_container_with_slot(
+        host,
+        "c-20-photos",
+        Some("c-10-family"),
+        None,
+        Some(NOW_ISO),
+    );
+
+    for i in 0..45 {
+        let local_id = format!("loc-doc-{i:02}");
+        let doc_id = format!("doc-{i:02}");
+        seed_doc_row(host, &local_id, &doc_id, "");
+        replace_document_container_links(
+            &mut HostStoragePort::new(host),
+            &doc_id,
+            &["c-10-family"],
+            NOW_ISO,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn cold_pairing_hydrates_root_and_folder_metadata_before_documents_and_prefetches_siblings() {
+    use tearleads_engine::sync::coordinator::SyncLaneKind;
+
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    init_authed_sync(&host, &mut state);
+    seed_cold_pairing_folder_and_doc_fixture(&host);
+
+    let rt = state.sync.as_mut().unwrap();
+    // Enqueue 45 unhydrated documents + unhydrated container metadata + uncrawled containers.
+    {
+        let mut storage = HostStoragePort::new(&host);
+        rt.enqueue_durable_discovery_syncs(&mut storage);
+    }
+
+    // With root warm, prefetch selection for a child folder must include nested sibling
+    // folder metadata even though 45 `DocumentSync` lanes are queued ahead alphabetically.
+    let _ = rt
+        .engine
+        .held_citations_mut()
+        .insert_kek_level(json!({ "containerId": "c-zz-root" }))
+        .unwrap();
+    let prefetches = rt.select_doc_sync_prefetches(
+        &host,
+        host.now_ms(),
+        CONTAINER_METADATA_APP_KIND,
+        "c-10-family",
+        "meta-c-10-family",
+    );
+    assert!(
+        prefetches
+            .meta_containers
+            .contains(&("c-20-photos".to_owned(), "meta-c-20-photos".to_owned())),
+        "expected sibling/nested metadata prefetch despite 45 queued documents: {:?}",
+        prefetches.meta_containers
+    );
+
+    // Drain structural lanes (ContainerDocuments / restorations / intents) first,
+    // then verify Document-phase admission order hydrates data root FIRST, then top-level
+    // child, then nested subfolder, then reserved org roots, and only then the 45 documents.
+    let mut doc_phase_kinds = Vec::new();
+    while doc_phase_kinds.len() < 6 {
+        let lane = rt.engine.scheduler_mut().admit_next(host.now_ms()).unwrap();
+        if !matches!(
+            lane.kind,
+            SyncLaneKind::ContainerDocuments { .. }
+                | SyncLaneKind::ContainerParent { .. }
+                | SyncLaneKind::ContainerRestorations
+                | SyncLaneKind::LocalIntents
+        ) {
+            doc_phase_kinds.push(lane.kind.clone());
+        }
+        rt.engine.settle_lane(&lane.key, lane.token);
+    }
+    assert_eq!(
+        doc_phase_kinds[0],
+        SyncLaneKind::MetadataDocumentSync {
+            container_id: "c-zz-root".to_owned(),
+            document_id: "meta-c-zz-root".to_owned(),
+        }
+    );
+    assert_eq!(
+        doc_phase_kinds[1],
+        SyncLaneKind::MetadataDocumentSync {
+            container_id: "c-10-family".to_owned(),
+            document_id: "meta-c-10-family".to_owned(),
+        }
+    );
+    assert_eq!(
+        doc_phase_kinds[2],
+        SyncLaneKind::MetadataDocumentSync {
+            container_id: "c-20-photos".to_owned(),
+            document_id: "meta-c-20-photos".to_owned(),
+        }
+    );
+    assert!(matches!(
+        doc_phase_kinds[3],
+        SyncLaneKind::MetadataDocumentSync { ref container_id, .. }
+            if container_id == "c-00-org-meta" || container_id == "c-01-roster"
+    ));
+    assert!(matches!(
+        doc_phase_kinds[4],
+        SyncLaneKind::MetadataDocumentSync { ref container_id, .. }
+            if container_id == "c-00-org-meta" || container_id == "c-01-roster"
+    ));
+    assert!(matches!(
+        doc_phase_kinds[5],
+        SyncLaneKind::DocumentSync { .. }
+    ));
 }

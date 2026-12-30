@@ -1,7 +1,7 @@
 //! Schema-v9 inbound external peer-organization share provisioning for
 //! `tearleads seed --roster` (`spec.external_shares`).
 
-use tearleads_client::ports::ClockPort;
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::derive_member_recovery_key;
@@ -17,14 +17,31 @@ use tearleads_engine::sync::mutations::UserEncryptionTarget;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
 
-use crate::cmd_seed_roster::{load_roster_recipient_checkpoints, prepare_roster_state};
+use crate::cmd_seed_roster::{
+    load_roster_recipient_checkpoints, prepare_roster_state, with_seed_admin_client,
+};
 use crate::cmd_seed_v9::{SeedV9Params, SeedV9Report, rename_organization_profile_online};
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
+use crate::online_sync_keys::CliSyncSession;
+use crate::online_sync_policy::pin_self_identity;
 use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
-use crate::sync_transfer::{PersonalAccountContext, resolve_personal_account};
+use crate::sync_transfer::{
+    MAX_STALE_USER_RETRIES, PersonalAccountContext, refresh_stale_seed_user,
+    resolve_personal_account, stale_recipient_user_id,
+};
 use crate::trace::{Tracer, TracingHttpPort};
+
+/// Immutable owner account coordinates + locally derived root identity used
+/// to verify the owner's live device chain freshly inside peer sessions.
+#[derive(Clone, Copy)]
+pub(crate) struct ExternalShareOwnerRef<'a> {
+    pub(crate) user_id: &'a str,
+    pub(crate) organization_id: &'a str,
+    pub(crate) device_id: &'a str,
+    pub(crate) derived: &'a DerivedIdentity,
+}
 
 /// Provisions every external peer organization in `spec.external_shares`,
 /// renames its `organization_profile`, admits the owner to its `Members` group,
@@ -38,8 +55,12 @@ pub(crate) fn provision_external_shares_online<F: HttpPortFactory, I: CliIo>(
     io: &mut I,
     report: &mut SeedV9Report,
 ) -> Result<(), CliError> {
-    let owner_member = build_owner_as_registered_member(account, params.derived)?;
-    let owner_target = build_owner_user_encryption_target(&owner_member)?;
+    let owner = ExternalShareOwnerRef {
+        user_id: &account.author.signer_user_id,
+        organization_id: &account.author.organization_id,
+        device_id: &account.author.signer_device_id,
+        derived: params.derived,
+    };
     for (share_idx, share) in params.assets.spec.external_shares.iter().enumerate() {
         tracer.span(
             &format!(
@@ -53,8 +74,7 @@ pub(crate) fn provision_external_shares_online<F: HttpPortFactory, I: CliIo>(
                     asset_source,
                     share,
                     share_idx,
-                    &owner_member,
-                    &owner_target,
+                    owner,
                     tracer,
                     io,
                 )?;
@@ -67,27 +87,47 @@ pub(crate) fn provision_external_shares_online<F: HttpPortFactory, I: CliIo>(
     Ok(())
 }
 
-fn build_owner_as_registered_member(
-    account: &PersonalAccountContext,
-    derived: &DerivedIdentity,
-) -> Result<RegisteredSeedMember, CliError> {
-    let targets = account
-        .sync
-        .member_encryption_targets(&account.author.organization_id);
-    let own_target = targets.get(&account.author.signer_user_id).ok_or_else(|| {
-        CliError::Runtime("Missing owner encryption target for externalShares.".to_owned())
+/// Pins the owner's authentic root identity (`owner.derived`) in `storage`,
+/// fetches and cryptographically verifies the owner's live device chain into
+/// `peer_sync`, and builds fresh roster/share targets matching the peer store's checkpoints.
+pub(crate) fn resolve_live_owner_for_external_share<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    peer_sync: &mut CliSyncSession,
+    peer_org_id: &str,
+    owner: ExternalShareOwnerRef<'_>,
+    now_iso: &str,
+) -> Result<(RegisteredSeedMember, UserEncryptionTarget), CliError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let _ = pin_self_identity(
+        storage,
+        client.api_origin(),
+        owner.user_id,
+        owner.derived,
+        now_iso,
+    )?;
+    peer_sync.refresh_user_chain(storage, client, peer_org_id, owner.user_id, now_iso)?;
+    let targets = peer_sync.member_encryption_targets(peer_org_id);
+    let own_target = targets.get(owner.user_id).ok_or_else(|| {
+        CliError::Runtime("Missing verified owner encryption target for externalShares.".to_owned())
     })?;
-    Ok(RegisteredSeedMember {
+    let member = RegisteredSeedMember {
         created: false,
-        user_id: account.author.signer_user_id.clone(),
-        organization_id: account.author.organization_id.clone(),
-        device_id: account.author.signer_device_id.clone(),
-        signing_public_key: derived.keys.signing_public_key.clone(),
-        encapsulation_public_key: derived.keys.encapsulation_public_key.clone(),
+        user_id: owner.user_id.to_owned(),
+        organization_id: owner.organization_id.to_owned(),
+        device_id: owner.device_id.to_owned(),
+        signing_public_key: owner.derived.keys.signing_public_key.clone(),
+        encapsulation_public_key: owner.derived.keys.encapsulation_public_key.clone(),
         user_encryption_public_key: own_target.public_key.clone(),
         user_device_state_hash: own_target.user_device_state_hash.clone(),
         user_key_epoch: own_target.user_key_epoch,
-    })
+    };
+    let target = build_owner_user_encryption_target(&member)?;
+    Ok((member, target))
 }
 
 fn build_owner_user_encryption_target(
@@ -104,8 +144,7 @@ fn provision_one_external_share<F: HttpPortFactory, I: CliIo>(
     asset_source: &mut FsSeedAssetSource,
     share: &SeedExternalShare,
     share_index: usize,
-    owner_member: &RegisteredSeedMember,
-    owner_target: &UserEncryptionTarget,
+    owner: ExternalShareOwnerRef<'_>,
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(usize, usize), CliError> {
@@ -155,8 +194,7 @@ fn provision_one_external_share<F: HttpPortFactory, I: CliIo>(
                 asset_source,
                 share,
                 share_index,
-                owner_member,
-                owner_target,
+                owner,
                 tracer,
             );
             peer_store.close_now();
@@ -177,8 +215,7 @@ fn run_peer_external_share_session<F: HttpPortFactory>(
     asset_source: &mut FsSeedAssetSource,
     share: &SeedExternalShare,
     share_index: usize,
-    owner_member: &RegisteredSeedMember,
-    owner_target: &UserEncryptionTarget,
+    owner: ExternalShareOwnerRef<'_>,
     tracer: &Tracer,
 ) -> Result<(usize, usize), CliError> {
     let mut peer_account = resolve_personal_account(
@@ -201,50 +238,69 @@ fn run_peer_external_share_session<F: HttpPortFactory>(
         params.now_iso,
     )?;
 
-    let admin_clock = NativeClock;
-    let raw_admin_http = http_factory.create(params.api_origin)?;
-    let mut admin_http = TracingHttpPort::new(raw_admin_http, params.api_origin, tracer.clone());
-    let mut admin_client = crate::cmd_seed::new_seed_admin_client(
+    let peer_org_id = peer_account.author.organization_id.clone();
+    with_seed_admin_client(
+        http_factory,
         params.api_origin,
-        &mut admin_http,
-        &admin_clock,
         &peer_auth.session,
         tracer,
-    )?;
-
-    let peer_org_id = peer_account.author.organization_id.clone();
-    let prepared_roster = prepare_roster_state(
-        peer_store,
-        peer_client,
-        &mut admin_client,
-        &mut peer_account,
-        peer_derived,
-        params.api_origin,
-        params.now_iso,
-        tracer,
-    )?;
-    peer_account.sync.ensure_user_chain_resolved(
-        peer_store.db_mut(),
-        peer_client,
-        &peer_org_id,
-        &owner_member.user_id,
-        params.now_iso,
-    )?;
-    admit_owner_and_seed_peer_folders::<F>(
-        peer_store,
-        peer_client,
-        &mut admin_client,
-        peer_rng,
-        &mut peer_account,
-        peer_derived,
-        &prepared_roster,
-        &peer_org_id,
-        params,
-        asset_source,
-        share,
-        share_index,
-        owner_member,
-        owner_target,
+        |admin_client| {
+            for attempt in 0..=MAX_STALE_USER_RETRIES {
+                let prepared_roster = prepare_roster_state(
+                    peer_store,
+                    peer_client,
+                    admin_client,
+                    &mut peer_account,
+                    peer_derived,
+                    params.api_origin,
+                    params.now_iso,
+                    tracer,
+                )?;
+                let (owner_member, owner_target) = resolve_live_owner_for_external_share(
+                    peer_store.db_mut(),
+                    peer_client,
+                    &mut peer_account.sync,
+                    &peer_org_id,
+                    owner,
+                    params.now_iso,
+                )?;
+                match admit_owner_and_seed_peer_folders::<F>(
+                    peer_store,
+                    peer_client,
+                    admin_client,
+                    peer_rng,
+                    &mut peer_account,
+                    peer_derived,
+                    &prepared_roster,
+                    &peer_org_id,
+                    params,
+                    asset_source,
+                    share,
+                    share_index,
+                    &owner_member,
+                    &owner_target,
+                ) {
+                    Ok(counts) => return Ok(counts),
+                    Err(err) if attempt < MAX_STALE_USER_RETRIES => {
+                        let stale_uid = stale_recipient_user_id(&err).ok_or(err)?;
+                        tracer.event(&format!(
+                            "refreshing stale device state for user {stale_uid} during external share"
+                        ));
+                        refresh_stale_seed_user(
+                            peer_store,
+                            peer_client,
+                            &mut peer_account,
+                            peer_derived,
+                            &stale_uid,
+                            true,
+                            params.now_iso,
+                        )?;
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            unreachable!("loop always returns on the final attempt")
+        },
     )
 }
 
@@ -279,77 +335,84 @@ fn admit_owner_and_seed_peer_folders<F: HttpPortFactory>(
         params.now_iso,
     );
 
-    {
-        let checkpoints = load_roster_recipient_checkpoints(peer_store.db_mut(), peer_org_id)?;
-        let mut roster_ctx = prepared_roster.as_context(
-            peer_org_id,
-            params.api_origin,
-            peer_account,
-            peer_derived,
-            checkpoints,
-            params.now_iso,
-        );
-        let _ = admit_member_to_roster_online(
-            peer_store.db_mut(),
+    let step_res = (|| -> Result<(usize, usize), CliError> {
+        {
+            let checkpoints = load_roster_recipient_checkpoints(peer_store.db_mut(), peer_org_id)?;
+            let mut roster_ctx = prepared_roster.as_context(
+                peer_org_id,
+                params.api_origin,
+                peer_account,
+                peer_derived,
+                checkpoints,
+                params.now_iso,
+            );
+            let _ = admit_member_to_roster_online(
+                peer_store.db_mut(),
+                peer_client,
+                admin_client,
+                &crypto,
+                peer_rng,
+                &mut held_citations,
+                &mutation_ctx,
+                &mut container_projections,
+                &mut known_keks,
+                owner_member,
+                &mut roster_ctx,
+            )?;
+        }
+
+        let root_projection = container_projections
+            .get(&peer_account.root_id)
+            .cloned()
+            .ok_or_else(|| {
+                CliError::Runtime(
+                    "Missing peer personal root projection for externalShare.".to_owned(),
+                )
+            })?;
+        let epoch1_key = peer_account
+            .sync
+            .own_epoch1_encryption_secret_key
+            .clone()
+            .ok_or_else(|| {
+                CliError::Runtime(
+                    "Missing peer epoch-1 encryption key for externalShare.".to_owned(),
+                )
+            })?;
+        let mut peer_input = SeedContinuityOnlineInput {
+            organization_id: peer_org_id,
+            root_id: &peer_account.root_id,
+            root_projection,
+            signing_private_key: &peer_derived.keys.signing_secret_key,
+            epoch1_user_encryption_secret_key: epoch1_key.as_slice(),
+            mutation_ctx,
+            container_projections,
+            known_keks,
+            existing_grants: prepared_roster.existing_grants.clone(),
+            reference_date: Some(params.reference_date),
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
+        };
+        let (db, blobs) = peer_store.split_mut();
+        let share_report = seed_external_share_folders_online(
+            db,
+            blobs,
             peer_client,
-            admin_client,
             &crypto,
             peer_rng,
+            asset_source,
             &mut held_citations,
-            &mutation_ctx,
-            &mut container_projections,
-            &mut known_keks,
-            owner_member,
-            &mut roster_ctx,
+            params.assets,
+            share,
+            share_index,
+            owner_target,
+            params.reference_date,
+            &mut peer_input,
         )?;
-    }
-
-    let root_projection = container_projections
-        .get(&peer_account.root_id)
-        .cloned()
-        .ok_or_else(|| {
-            CliError::Runtime("Missing peer personal root projection for externalShare.".to_owned())
-        })?;
-    let epoch1_key = peer_account
-        .sync
-        .own_epoch1_encryption_secret_key
-        .clone()
-        .ok_or_else(|| {
-            CliError::Runtime("Missing peer epoch-1 encryption key for externalShare.".to_owned())
-        })?;
-    let mut peer_input = SeedContinuityOnlineInput {
-        organization_id: peer_org_id,
-        root_id: &peer_account.root_id,
-        root_projection,
-        signing_private_key: &peer_derived.keys.signing_secret_key,
-        epoch1_user_encryption_secret_key: epoch1_key.as_slice(),
-        mutation_ctx,
-        container_projections,
-        known_keks,
-        existing_grants: prepared_roster.existing_grants.clone(),
-        reference_date: Some(params.reference_date),
-        owner_self_contact_local_id: None,
-        owner_encapsulation_public_key_b64: None,
-    };
-    let (db, blobs) = peer_store.split_mut();
-    let share_report = seed_external_share_folders_online(
-        db,
-        blobs,
-        peer_client,
-        &crypto,
-        peer_rng,
-        asset_source,
-        &mut held_citations,
-        params.assets,
-        share,
-        share_index,
-        owner_target,
-        params.reference_date,
-        &mut peer_input,
-    )?;
+        Ok((share_report.folders_created, share_report.grants_created))
+    })();
     drop(trust_scope);
     peer_account.sync.held_citations = held_citations;
-    Ok((share_report.folders_created, share_report.grants_created))
+    step_res
 }
 
 #[cfg(test)]

@@ -355,7 +355,7 @@ impl WasmSyncRuntime {
                            OR r.id IS NOT NULL)
                       AND (d.sync_failure_code IS NULL OR d.sync_failure_code = ''
                            OR r.id IS NOT NULL)
-                    ORDER BY r.id IS NULL ASC, c.id ASC
+                    ORDER BY c.parent_id IS NOT NULL ASC, r.id IS NULL ASC, c.id ASC
                     LIMIT ?2"#
                 .to_owned(),
             bindings: vec![
@@ -370,8 +370,7 @@ impl WasmSyncRuntime {
                 row.columns.get("id"),
                 row.columns.get("metadata_document_id"),
             ) {
-                self.engine
-                    .request_metadata_document_sync(cid.clone(), meta_id.clone());
+                self.request_prioritized_metadata_sync(storage, cid.clone(), meta_id.clone());
             }
         }
     }
@@ -433,8 +432,7 @@ impl WasmSyncRuntime {
                 find_document_by_server_id(storage, CONTAINER_METADATA_APP_KIND, &owed.document_id)
                 && may_be_read(&doc.sync_failure)
             {
-                self.engine
-                    .request_metadata_document_sync(doc.local_id, owed.document_id);
+                self.request_prioritized_metadata_sync(storage, doc.local_id, owed.document_id);
             }
         }
         self.enqueue_lost_ops_reconcile_reads(storage, app_kind, RECOVERY_SCAN_LIMIT);
