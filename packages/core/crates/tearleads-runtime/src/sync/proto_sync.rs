@@ -36,6 +36,9 @@ pub(crate) use crate::sync::proto_sync_helpers::{
     status_after_change,
 };
 use crate::sync::proto_sync_status::encode_sync_status_proto;
+use crate::sync::recovery::sync_loro_lifetime::{
+    parse_loro_lifetime_config, reconcile_ended_loro_lifetimes_in_storage,
+};
 use crate::sync::sync_effects::{MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES};
 use crate::sync::sync_group_names::handle_want_group_names;
 
@@ -49,6 +52,10 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             .to_owned();
         let user_id = require_non_empty(&request.user_id, "userId")?.to_owned();
         let device_id = require_non_empty(&request.device_id, "deviceId")?.to_owned();
+        let loro_lifetime = parse_loro_lifetime_config(request.loro_lifetime.as_ref())?;
+        if let Some(cfg) = loro_lifetime.as_ref() {
+            reconcile_ended_loro_lifetimes_in_storage(self.host, cfg)?;
+        }
         let _ = init_sync_runtime_core(
             self.state,
             SyncEngineConfig {
@@ -57,6 +64,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
                 user_id,
                 device_id,
             },
+            loro_lifetime,
         );
         let status = status_after_credential_change(self.state)?;
         Ok(SyncInitResponse { status })

@@ -6,10 +6,12 @@ import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
 import type { EngineRemoteAuthorInput } from "./engineRemoteWorkflowTypes";
 import { assertBoundedSyncHttpBody } from "./engineWasmState";
 import type {
+  EngineWasmLoroWindowPolicy,
   EngineWasmRefreshRootLaneOptions,
   EngineWasmSyncConfig,
   EngineWasmSyncCredentialsInput,
   EngineWasmSyncHttpResponse,
+  EngineWasmSyncLoroLifetimeConfig,
   EngineWasmSyncSessionInput,
   EngineWasmSyncStatus,
 } from "./engineWasmSyncTypes";
@@ -20,6 +22,7 @@ import type {
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import {
   type ClearRemoteSyncStateResponse,
+  LoroWindowPolicy,
   SyncInstallCredentialsRequestSchema,
 } from "./generated/tearleads/engine/v1/sync_pb";
 import type { SyncStatus } from "./generated/tearleads/engine/v1/sync_types_pb";
@@ -158,11 +161,40 @@ export function encodeAuthorCredentials(
   };
 }
 
+function mapLoroWindowPolicy(
+  policy: EngineWasmLoroWindowPolicy,
+): LoroWindowPolicy {
+  switch (policy) {
+    case "disabled":
+      return LoroWindowPolicy.DISABLED;
+    case "isolateOnly":
+      return LoroWindowPolicy.ISOLATE_ONLY;
+    case "countVisibleDeaths":
+      return LoroWindowPolicy.COUNT_VISIBLE_DEATHS;
+  }
+}
+
+function buildSyncLoroLifetimeConfig(cfg: EngineWasmSyncLoroLifetimeConfig) {
+  return {
+    endedFailedLifetimes: cfg.endedFailedLifetimes
+      ? [...cfg.endedFailedLifetimes]
+      : [],
+    endedHiddenLifetimes: cfg.endedHiddenLifetimes
+      ? [...cfg.endedHiddenLifetimes]
+      : [],
+    ...(cfg.lifetimeId !== undefined ? { lifetimeId: cfg.lifetimeId } : {}),
+    policy: mapLoroWindowPolicy(cfg.policy),
+  };
+}
+
 export function buildSyncInitRequest(config: EngineWasmSyncConfig) {
   return {
     apiOrigin: config.apiOrigin,
     ...(config.appKind !== undefined ? { appKind: config.appKind } : {}),
     deviceId: config.deviceId,
+    ...(config.loroLifetime !== undefined
+      ? { loroLifetime: buildSyncLoroLifetimeConfig(config.loroLifetime) }
+      : {}),
     userId: config.userId,
   };
 }

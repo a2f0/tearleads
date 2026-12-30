@@ -112,10 +112,26 @@ function runSyncAndRemoteWorkflows(
   engine: FullSyncHost,
   keys: { readonly publicKeyBase64: string; readonly secretKeyBase64: string },
 ): void {
+  expect(() =>
+    engine.syncInit({
+      apiOrigin: "https://api.example",
+      appKind: "documents",
+      deviceId: "dev-sr",
+      loroLifetime: { policy: "countVisibleDeaths" },
+      userId: "alice",
+    }),
+  ).toThrow(TearleadsCoreError);
+
   const init = engine.syncInit({
     apiOrigin: "https://api.example",
     appKind: "documents",
     deviceId: "dev-sr",
+    loroLifetime: {
+      endedFailedLifetimes: ["life-prior-failed"],
+      endedHiddenLifetimes: ["life-prior-hidden"],
+      lifetimeId: "life-sr-1",
+      policy: "countVisibleDeaths",
+    },
     userId: "alice",
   });
   expect(init.lifecycle).toBe("active");

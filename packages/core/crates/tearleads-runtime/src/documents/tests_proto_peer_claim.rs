@@ -61,9 +61,7 @@ fn seed_relayed_span(
     Ok(())
 }
 
-fn setup_relayed_note_fixture() -> TestRes<(ProtoHarness, String)> {
-    let mut h = ProtoHarness::open_migrated()?;
-    upsert_slice_folder(&mut h)?;
+fn init_alice_sync(h: &mut ProtoHarness) -> TestRes<()> {
     let _: SyncInitResponse = h.call(
         "tearleads.engine.v1.EngineSyncService/SyncInit",
         &SyncInitRequest {
@@ -71,8 +69,16 @@ fn setup_relayed_note_fixture() -> TestRes<(ProtoHarness, String)> {
             app_kind: Some("documents".to_owned()),
             user_id: "user-alice".to_owned(),
             device_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+            ..Default::default()
         },
     )?;
+    Ok(())
+}
+
+fn setup_relayed_note_fixture() -> TestRes<(ProtoHarness, String)> {
+    let mut h = ProtoHarness::open_migrated()?;
+    upsert_slice_folder(&mut h)?;
+    init_alice_sync(&mut h)?;
     let mut save = SaveDocumentRequest::default();
     save.local_id = "relayed-note-1".to_owned();
     save.container_id = Some("ctr-slice-1".to_owned());
@@ -305,15 +311,7 @@ fn vfs_update_note_uses_enrolled_hkdf_peer_and_embeds_peer_claim() -> TestRes<()
 
     let mut h = ProtoHarness::open_migrated()?;
     upsert_slice_folder(&mut h)?;
-    let _: SyncInitResponse = h.call(
-        "tearleads.engine.v1.EngineSyncService/SyncInit",
-        &SyncInitRequest {
-            api_origin: "https://api.example".to_owned(),
-            app_kind: Some("documents".to_owned()),
-            user_id: "user-alice".to_owned(),
-            device_id: "11111111-1111-4111-8111-111111111111".to_owned(),
-        },
-    )?;
+    init_alice_sync(&mut h)?;
 
     let (dsa_public, dsa_secret) = ml_dsa87_keygen(&[0x31_u8; 32])?;
     let (kem_public, kem_secret) = ml_kem1024_keygen(&[0x32_u8; 64])?;

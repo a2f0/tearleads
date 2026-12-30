@@ -274,6 +274,7 @@ impl AppDevice {
                 app_kind: Some(APP_KIND.to_owned()),
                 user_id: self.user.user_id.clone(),
                 device_id,
+                loro_lifetime: None,
             },
         )?;
         let session = self.session.clone();

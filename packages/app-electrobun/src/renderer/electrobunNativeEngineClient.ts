@@ -236,6 +236,7 @@ export async function createElectrobunNativeEngineClient(
   let clientState: ElectrobunNativeEngineClientState =
     INITIAL_ELECTROBUN_NATIVE_ENGINE_CLIENT_STATE;
   let nativeSync: ElectrobunNativeSyncBridge | null = null;
+  let detachLoroLifetimeOnCrash: (() => void) | null = null;
 
   const dispatchClientEvent = (event: ElectrobunNativeEngineClientEvent) => {
     const transition = transitionElectrobunNativeEngineClientState(
@@ -267,6 +268,8 @@ export async function createElectrobunNativeEngineClient(
       connectionId,
       getStatus: () => clientState.status,
       onUnexpectedClose: () => {
+        // Detach before location.reload() fires pagehide so a visible native crash counts.
+        detachLoroLifetimeOnCrash?.();
         const transition = dispatchClientEvent({ type: "server-closed" });
         if (transition.shouldCloseHandle) {
           void closeElectrobunNativeConnection(bridge, connectionId).catch(
@@ -304,6 +307,13 @@ export async function createElectrobunNativeEngineClient(
     {
       closeChannelOnClose: true,
       deleteDatabase: () => postElectrobunEngineDelete(bridge, connectionId),
+      loroLifetime: {
+        dbName: options.dbName,
+        persistence: options.persistence,
+        registerCrashDetach: (detach) => {
+          detachLoroLifetimeOnCrash = detach;
+        },
+      },
       nativeSyncTransport: activeSync.transport,
       runtimePeerSeed: options.runtimePeerSeed,
     },

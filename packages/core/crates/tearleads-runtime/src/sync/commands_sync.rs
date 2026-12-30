@@ -77,6 +77,7 @@ pub(crate) fn cmd_sync_init(
             user_id,
             device_id,
         },
+        None,
     );
     Ok(rt.status_json(&[]))
 }

@@ -297,3 +297,128 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
     expect(calls[4]?.params).toEqual({ dbName: "/app-identity-other.db" });
   });
 });
+
+function installFakeLoroBrowserGlobals() {
+  const entries = new Map<string, string>();
+  const pageListeners = new Map<string, Set<() => void>>();
+  const docListeners = new Map<string, Set<() => void>>();
+  const fakeStorage = {
+    getItem: (k: string) => entries.get(k) ?? null,
+    key: (i: number) => Array.from(entries.keys())[i] ?? null,
+    get length() {
+      return entries.size;
+    },
+    removeItem: (k: string) => {
+      entries.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      entries.set(k, v);
+    },
+  };
+  const fakeDoc = {
+    addEventListener: (t: string, fn: () => void) => {
+      const s = docListeners.get(t) ?? new Set<() => void>();
+      s.add(fn);
+      docListeners.set(t, s);
+    },
+    removeEventListener: (t: string, fn: () => void) => {
+      docListeners.get(t)?.delete(fn);
+    },
+    visibilityState: "visible",
+  };
+  const origStorage = Reflect.get(globalThis, "localStorage");
+  const origDoc = Reflect.get(globalThis, "document");
+  const origAdd = globalThis.addEventListener;
+  const origRemove = globalThis.removeEventListener;
+  Reflect.set(globalThis, "localStorage", fakeStorage);
+  Reflect.set(globalThis, "document", fakeDoc);
+  globalThis.addEventListener = ((t: string, fn: () => void) => {
+    const s = pageListeners.get(t) ?? new Set<() => void>();
+    s.add(fn);
+    pageListeners.set(t, s);
+  }) as typeof globalThis.addEventListener;
+  globalThis.removeEventListener = ((t: string, fn: () => void) => {
+    pageListeners.get(t)?.delete(fn);
+  }) as typeof globalThis.removeEventListener;
+  return {
+    emitPageHide() {
+      for (const fn of [...(pageListeners.get("pagehide") ?? [])]) fn();
+    },
+    entries,
+    restore() {
+      Reflect.set(globalThis, "localStorage", origStorage);
+      Reflect.set(globalThis, "document", origDoc);
+      globalThis.addEventListener = origAdd;
+      globalThis.removeEventListener = origRemove;
+    },
+  };
+}
+
+describe("createElectrobunNativeEngineClient Loro clean-exit markers", () => {
+  test("marks Loro clean-exit marker on close and detaches before crash reload on server-closed", async () => {
+    const env = installFakeLoroBrowserGlobals();
+    try {
+      const pollHolder: { release: () => void } = {
+        release: () => undefined,
+      };
+      const makeBridge = () =>
+        makeStubBridge(async (path, payload, options) => {
+          if (path === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
+            await new Promise<void>((resolve) => {
+              pollHolder.release = resolve;
+              options?.signal?.addEventListener("abort", () => resolve(), {
+                once: true,
+              });
+            });
+            return { closed: true, epoch: 1, events: [] };
+          }
+          const method =
+            typeof payload === "object" && payload !== null
+              ? Reflect.get(payload, "method")
+              : null;
+          return method === "enableNativeSync"
+            ? { epoch: 1, ok: true }
+            : { ok: true };
+        });
+
+      const cleanClient = await createElectrobunNativeEngineClient(
+        makeBridge(),
+        {
+          dbName: "electrobun-loro-clean",
+          key: "a".repeat(64),
+          persistence: "opfs-sahpool",
+          scopeKey: "scope-eb-clean",
+        },
+      );
+      await cleanClient.close();
+      expect(
+        Array.from(env.entries.keys()).some((k) =>
+          k.startsWith("tearleads-loro-hidden:"),
+        ),
+      ).toBe(true);
+
+      env.entries.clear();
+      pollHolder.release = () => undefined;
+      const crashClient = await createElectrobunNativeEngineClient(
+        makeBridge(),
+        {
+          dbName: "electrobun-loro-crash",
+          key: "b".repeat(64),
+          persistence: "opfs-sahpool",
+          scopeKey: "scope-eb-crash",
+        },
+      );
+      pollHolder.release();
+      await Bun.sleep(15);
+      env.emitPageHide();
+      await crashClient.close();
+      expect(
+        Array.from(env.entries.keys()).filter((k) =>
+          k.startsWith("tearleads-loro-hidden:"),
+        ),
+      ).toEqual([]);
+    } finally {
+      env.restore();
+    }
+  });
+});

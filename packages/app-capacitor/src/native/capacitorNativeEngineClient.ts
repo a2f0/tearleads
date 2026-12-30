@@ -253,6 +253,10 @@ export async function createCapacitorNativeEngineClient(
     {
       closeChannelOnClose: true,
       deleteDatabase: () => runCapacitorEngineDelete(plugin, connectionId),
+      loroLifetime: {
+        dbName: options.dbName,
+        persistence: options.persistence,
+      },
       nativeSyncTransport: nativeSync.transport,
       runtimePeerSeed: options.runtimePeerSeed,
     },

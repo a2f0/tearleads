@@ -165,10 +165,23 @@ never clobbers a concurrent `read` window, and closes even on error
 outlives clears the `loro_runtime` attempts of accepted updates on save
 (`delete_accepted_voids`): the process read them and lived, so deaths months
 apart never add up to a void. A window whose page failed clears none. A final
-void stands. Browser and native shells currently run under the default
-`LoroWindowPolicy::IsolateOnly`; enabling `CountVisibleDeaths` on a host
-requires wiring clean-exit and hidden-lifetime markers so a user-ended process
-never spends an update's attempts.
+void stands. Persistent browser (`CoLocatedRustEngineCoordinator`), Electrobun
+(`electrobunNativeEngineClient.ts`), and Capacitor
+(`capacitorNativeEngineClient.ts`) shells attach host clean-exit and
+hidden-exit markers (`createLoroHostLifetimeTracker` in
+[`loroHostLifetime.ts`](../../packages/client-sdk/src/sqlite/engine-worker/loro-lifetime/loroHostLifetime.ts))
+via `SyncInitRequest.loro_lifetime` (`SyncLoroLifetimeConfig`), enabling
+`LoroWindowPolicy::CountVisibleDeaths` whenever synchronous `localStorage` and
+page visibility (`visibilitychange` / `pagehide`) are available and failing
+closed to `LoroWindowPolicy::IsolateOnly` otherwise (while CLI runs stay
+`LoroWindowPolicy::Disabled`). On `SyncInit`,
+[`sync_loro_lifetime.rs`](../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_loro_lifetime.rs)
+atomically discards `document_loro_windows` rows for ended hidden lifetimes and
+downgrades rows for ended failed lifetimes before the host prunes those markers;
+on native handles, `tearleads_native_engine_close`
+([`engine_abi.rs`](../../packages/core/crates/tearleads-native/src/engine_abi.rs))
+also clears the handle's own open windows on a clean close while preserving them
+when the instance lock was poisoned by an unwind.
 
 Four residuals remain. Under `CountVisibleDeaths`, an honest update that fails
 the runtime, or ends the process while the app is visible, in three separate

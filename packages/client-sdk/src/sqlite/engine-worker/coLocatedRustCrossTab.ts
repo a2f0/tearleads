@@ -115,6 +115,61 @@ interface PendingForwardedCommand {
   readonly timeoutId: ReturnType<typeof setTimeout>;
 }
 
+/** Wires a coordinator's cross-tab handlers, gating leader news on `ignoresLeader`. */
+export function buildCoordinatorCrossTabHandlers(input: {
+  readonly executeOnLeader: (
+    command: CoLocatedRustEngineCommand,
+  ) => Promise<CoLocatedRustEngineResultPayload>;
+  readonly getReply: () => (
+    requestId: string,
+    senderId: string,
+    resultPromise: Promise<CoLocatedRustEngineResultPayload>,
+  ) => void;
+  readonly handleDatabaseDeleted: (epoch: number) => void;
+  readonly handleDeleteDatabaseRequest: (
+    requestId: string,
+    senderId: string,
+    scopeKey: string,
+    epoch: number,
+  ) => void;
+  readonly ignoresLeader: (epoch: number) => boolean;
+  readonly isLeader: () => boolean;
+  readonly onInvalidateSlices: (sliceKeys: ReadonlyArray<string>) => void;
+  readonly onLeaderClosing: (leaderId: string, epoch: number) => void;
+  readonly onLeaderPing: () => void;
+  readonly onLeaderReady: (leader: CoLocatedRustLeaderAnnouncement) => void;
+  readonly onOtherEngineLeader: (leader: OtherEngineLeader) => void;
+  readonly onPaymentRequired: (organizationId: string) => void;
+  readonly onSyncStatus: (status: EngineWasmSyncStatus) => void;
+}): CoLocatedRustCrossTabHandlers {
+  return {
+    onDatabaseDeleted: (_id, epoch) => {
+      if (!input.ignoresLeader(epoch)) input.handleDatabaseDeleted(epoch);
+    },
+    onDeleteDatabaseRequest: (requestId, senderId, scopeKey, epoch) =>
+      input.handleDeleteDatabaseRequest(requestId, senderId, scopeKey, epoch),
+    onForwardedCommand: (requestId, senderId, command) => {
+      if (input.isLeader()) {
+        input.getReply()(requestId, senderId, input.executeOnLeader(command));
+      }
+    },
+    onInvalidateSlices: (_id, epoch, sliceKeys) => {
+      if (!input.ignoresLeader(epoch)) input.onInvalidateSlices(sliceKeys);
+    },
+    onLeaderClosing: (leaderId, epoch) =>
+      input.onLeaderClosing(leaderId, epoch),
+    onLeaderPing: () => input.onLeaderPing(),
+    onLeaderReady: (leader) => input.onLeaderReady(leader),
+    onOtherEngineLeader: (leader) => input.onOtherEngineLeader(leader),
+    onPaymentRequired: (epoch, orgId) => {
+      if (!input.ignoresLeader(epoch)) input.onPaymentRequired(orgId);
+    },
+    onSyncStatus: (_id, epoch, status) => {
+      if (!input.ignoresLeader(epoch)) input.onSyncStatus(status);
+    },
+  };
+}
+
 export class CoLocatedRustCrossTabChannel {
   private channel: CoLocatedRustBroadcastChannel | null = null;
   private listener: ((event: MessageEvent<unknown>) => void) | null = null;

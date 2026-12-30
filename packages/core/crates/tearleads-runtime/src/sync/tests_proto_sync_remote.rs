@@ -42,16 +42,24 @@ pub(crate) fn remote_rpc(name: &str) -> String {
     format!("tearleads.engine.v1.EngineRemoteWorkflowService/{name}")
 }
 
-pub(crate) fn init_authed_sync(h: &mut ProtoHarness) -> TestRes<()> {
-    let init: SyncInitResponse = h.call(
-        &sync_rpc("SyncInit"),
-        &SyncInitRequest {
-            api_origin: "https://api.example".to_owned(),
-            app_kind: Some("documents".to_owned()),
-            user_id: "alice".to_owned(),
-            device_id: "dev-a".to_owned(),
-        },
-    )?;
+pub(crate) fn sync_init_req(user_id: &str, device_id: &str) -> SyncInitRequest {
+    SyncInitRequest {
+        api_origin: "https://api.example".to_owned(),
+        app_kind: Some("documents".to_owned()),
+        user_id: user_id.to_owned(),
+        device_id: device_id.to_owned(),
+        loro_lifetime: None,
+    }
+}
+
+pub(crate) fn init_authed_sync_with(
+    h: &mut ProtoHarness,
+    device_id: &str,
+    token: &str,
+    login_ws_ticket: Option<SyncLoginWsTicket>,
+) -> TestRes<()> {
+    let init: SyncInitResponse =
+        h.call(&sync_rpc("SyncInit"), &sync_init_req("alice", device_id))?;
     assert_eq!(
         init.status.as_ref().map(|s| s.lifecycle),
         Some(SyncLifecycle::Active as i32)
@@ -60,19 +68,28 @@ pub(crate) fn init_authed_sync(h: &mut ProtoHarness) -> TestRes<()> {
         &sync_rpc("SyncSetSession"),
         &SyncSetSessionRequest {
             user_id: "alice".to_owned(),
-            token: "tok-1".to_owned(),
+            token: token.to_owned(),
             issued_at_ms: 1_775_044_800_000,
-            login_ws_ticket: Some(SyncLoginWsTicket {
-                ticket: "ws-1".to_owned(),
-                issued_at_ms: 1_775_044_800_000,
-            }),
+            login_ws_ticket,
         },
     )?;
     assert!(sess.status.as_ref().is_some_and(|s| s.authenticated));
     Ok(())
 }
 
-fn install_credentials(h: &mut ProtoHarness) -> TestRes<()> {
+pub(crate) fn init_authed_sync(h: &mut ProtoHarness) -> TestRes<()> {
+    init_authed_sync_with(
+        h,
+        "dev-a",
+        "tok-1",
+        Some(SyncLoginWsTicket {
+            ticket: "ws-1".to_owned(),
+            issued_at_ms: 1_775_044_800_000,
+        }),
+    )
+}
+
+pub(crate) fn install_credentials(h: &mut ProtoHarness) -> TestRes<()> {
     let (pk, sk) = ml_dsa87_keygen(&[0x33; 32])?;
     let mut cred_req = SyncInstallCredentialsRequest::default();
     cred_req.author = Some(SyncAuthorCredentials {

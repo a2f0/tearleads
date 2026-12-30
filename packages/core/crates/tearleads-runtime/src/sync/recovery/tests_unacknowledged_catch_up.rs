@@ -76,10 +76,10 @@ impl CatchUpHarness {
                 app_kind: Some("documents".to_owned()),
                 user_id: "user-1".to_owned(),
                 device_id: "dev-1".to_owned(),
+                loro_lifetime: None,
             },
         )
         .unwrap();
-        let now_ms = host.now_ms();
         let _: SyncSetSessionResponse = call_proto(
             &host,
             &mut state,
@@ -87,7 +87,7 @@ impl CatchUpHarness {
             &SyncSetSessionRequest {
                 user_id: "user-1".to_owned(),
                 token: "tok-1".to_owned(),
-                issued_at_ms: now_ms,
+                issued_at_ms: host.now_ms(),
                 login_ws_ticket: None,
             },
         )

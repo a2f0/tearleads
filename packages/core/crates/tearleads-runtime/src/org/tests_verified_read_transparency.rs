@@ -330,6 +330,7 @@ fn credential_reinstall_and_sync_init_handover_preserve_transparency_manifest() 
             api_origin: RUNTIME_ORIGIN.to_owned(),
             ..cfg
         },
+        None,
     );
     assert!(next_rt.transparency_manifest().is_some());
 }

@@ -19,9 +19,8 @@ use tearleads_proto::engine::v1::{
     ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, GetContainerRequest,
     GetContainerResponse, RemoteSyncStateReplacement, SaveDocumentRequest, SaveDocumentResponse,
     SyncAuthorCredentials, SyncCallerUnwrapKeys, SyncGroupPrincipalPolicy, SyncHistoricalGroupHead,
-    SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
-    SyncInstallCredentialsResponse, SyncSetSessionRequest, SyncSetSessionResponse,
-    SyncTrustedSignerPublicKey, SyncUserEncryptionTarget,
+    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncTrustedSignerPublicKey,
+    SyncUserEncryptionTarget,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -36,25 +35,7 @@ pub(crate) fn sync_rpc(name: &str) -> String {
 const ENROLLED_DEV_ID: &str = "44444444-4444-4444-8444-444444444444";
 
 fn init_sync(h: &mut ProtoHarness) -> TestRes<()> {
-    let _: SyncInitResponse = h.call(
-        &sync_rpc("SyncInit"),
-        &SyncInitRequest {
-            api_origin: "https://api.example".to_owned(),
-            app_kind: Some("documents".to_owned()),
-            user_id: "alice".to_owned(),
-            device_id: ENROLLED_DEV_ID.to_owned(),
-        },
-    )?;
-    let _: SyncSetSessionResponse = h.call(
-        &sync_rpc("SyncSetSession"),
-        &SyncSetSessionRequest {
-            user_id: "alice".to_owned(),
-            token: "tok-1".to_owned(),
-            issued_at_ms: 1_775_044_800_000,
-            login_ws_ticket: None,
-        },
-    )?;
-    Ok(())
+    crate::sync::tests_proto_sync_remote::init_authed_sync_with(h, ENROLLED_DEV_ID, "tok-1", None)
 }
 
 /// The key pairs of a user, and of a group that the user is in.

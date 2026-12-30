@@ -160,6 +160,7 @@ pub(crate) fn bootstrap_cold_start(
             app_kind: Some(params.app_kind.clone()),
             user_id: params.user_id.clone(),
             device_id: params.device_id.clone(),
+            loro_lifetime: None,
         },
     )?;
     if let Some(status) = init_resp.status {

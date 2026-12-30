@@ -6,6 +6,7 @@ import type {
   CoLocatedRustWorkerPushHandlers,
 } from "./coLocatedRustWorkerClient";
 import type { EngineWorkerLeaderState } from "./engineWorkerLeaderMachine";
+import type { LoroHostLifetimeEnvOptions } from "./loro-lifetime/loroHostLifetime";
 import type {
   CoLocatedEngineOpenOptions,
   CoLocatedLockManager,
@@ -83,6 +84,8 @@ export interface CreateCoLocatedRustEngineCoordinatorOptions
   ) => CoLocatedRustBroadcastChannel;
   readonly onStateChange?: (state: EngineWorkerLeaderState) => void;
   readonly onLeaderChange?: (event: CoLocatedRustLeaderChangeEvent) => void;
+  /** Optional storage/visibility overrides for host Loro clean-exit marker tracking. */
+  readonly loroLifetime?: LoroHostLifetimeEnvOptions;
 }
 
 export interface CoLocatedRustEngineCoordinator {

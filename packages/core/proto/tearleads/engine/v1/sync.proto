@@ -29,11 +29,29 @@ service EngineSyncService {
   rpc ClearRemoteSyncState(ClearRemoteSyncStateRequest) returns (ClearRemoteSyncStateResponse);
 }
 
+// Host crash-window attribution policy for Loro read windows (`VoidUpdateProgress.tla`).
+enum LoroWindowPolicy {
+  LORO_WINDOW_POLICY_UNSPECIFIED = 0;
+  LORO_WINDOW_POLICY_DISABLED = 1;
+  LORO_WINDOW_POLICY_ISOLATE_ONLY = 2;
+  LORO_WINDOW_POLICY_COUNT_VISIBLE_DEATHS = 3;
+}
+
+// Host-supplied Loro crash-window policy, stable lifetime identifier, and
+// ended-lifetime attribution markers reconciled atomically on `SyncInit`.
+message SyncLoroLifetimeConfig {
+  LoroWindowPolicy policy = 1;
+  optional string lifetime_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  repeated string ended_hidden_lifetimes = 3 [(tearleads.core.v1.require_well_formed) = true];
+  repeated string ended_failed_lifetimes = 4 [(tearleads.core.v1.require_well_formed) = true];
+}
+
 message SyncInitRequest {
   string api_origin = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional string app_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
   string user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
   string device_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional SyncLoroLifetimeConfig loro_lifetime = 5;
 }
 
 message SyncInitResponse {

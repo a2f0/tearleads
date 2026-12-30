@@ -43,6 +43,13 @@ export function createEngineSyncServiceClient(transport: CoreWasmTransport): Eng
       assertWellFormedString("app kind", request?.appKind);
       assertWellFormedString("user id", request?.userId);
       assertWellFormedString("device id", request?.deviceId);
+      assertWellFormedString("loro lifetime.lifetime id", request?.loroLifetime?.lifetimeId);
+      for (const item of request?.loroLifetime?.endedHiddenLifetimes ?? []) {
+        assertWellFormedString("loro lifetime.ended hidden lifetimes", item);
+      }
+      for (const item of request?.loroLifetime?.endedFailedLifetimes ?? []) {
+        assertWellFormedString("loro lifetime.ended failed lifetimes", item);
+      }
       return callCoreRpc(transport, "tearleads.engine.v1.EngineSyncService/SyncInit", SyncInitRequestSchema, SyncInitResponseSchema, request);
     },
     syncSetSession(request) {
@@ -212,6 +219,13 @@ export function createAsyncEngineSyncServiceClient(transport: CoreAsyncTransport
       assertWellFormedString("app kind", request?.appKind);
       assertWellFormedString("user id", request?.userId);
       assertWellFormedString("device id", request?.deviceId);
+      assertWellFormedString("loro lifetime.lifetime id", request?.loroLifetime?.lifetimeId);
+      for (const item of request?.loroLifetime?.endedHiddenLifetimes ?? []) {
+        assertWellFormedString("loro lifetime.ended hidden lifetimes", item);
+      }
+      for (const item of request?.loroLifetime?.endedFailedLifetimes ?? []) {
+        assertWellFormedString("loro lifetime.ended failed lifetimes", item);
+      }
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSyncService/SyncInit", SyncInitRequestSchema, SyncInitResponseSchema, request);
     },
     async syncSetSession(request) {

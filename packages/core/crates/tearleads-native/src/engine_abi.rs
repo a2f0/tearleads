@@ -395,13 +395,25 @@ pub unsafe extern "C" fn tearleads_native_engine_close(handle: u64) -> i32 {
             return STATUS_ERROR;
         };
         entry.sync_state.close_and_wait(&entry.events);
-        let mut guard = entry
-            .instance
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(mut inst) = guard.take() {
-            inst.state.clear();
-            drop(inst);
+        match entry.instance.lock() {
+            Ok(mut guard) => {
+                if let Some(mut inst) = guard.take() {
+                    tearleads_runtime::clear_own_loro_windows_on_clean_close(
+                        &inst.host,
+                        &inst.state,
+                    );
+                    inst.state.clear();
+                    drop(inst);
+                }
+            }
+            Err(poisoned) => {
+                // Mutex was poisoned by an unwind/panic; leave any open Loro
+                // read window intact so the next launch can attribute the crash.
+                if let Some(mut inst) = poisoned.into_inner().take() {
+                    inst.state.clear();
+                    drop(inst);
+                }
+            }
         }
         STATUS_OK
     }))

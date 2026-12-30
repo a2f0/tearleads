@@ -9,11 +9,22 @@ import type { EngineWasmRemoteWorkflowKind } from "./engineWorkflowTypes";
 
 export type { EngineWasmRemoteWorkflowKind } from "./engineWorkflowTypes";
 
+export type EngineWasmLoroWindowPolicy =
+  "disabled" | "isolateOnly" | "countVisibleDeaths";
+
+export interface EngineWasmSyncLoroLifetimeConfig {
+  readonly policy: EngineWasmLoroWindowPolicy;
+  readonly lifetimeId?: string | undefined;
+  readonly endedHiddenLifetimes?: ReadonlyArray<string> | undefined;
+  readonly endedFailedLifetimes?: ReadonlyArray<string> | undefined;
+}
+
 export interface EngineWasmSyncConfig {
   readonly apiOrigin: string;
   readonly appKind?: string;
   readonly userId: string;
   readonly deviceId: string;
+  readonly loroLifetime?: EngineWasmSyncLoroLifetimeConfig | undefined;
 }
 
 export interface EngineWasmSyncLoginWsTicket {

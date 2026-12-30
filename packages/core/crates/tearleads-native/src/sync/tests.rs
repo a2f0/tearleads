@@ -65,6 +65,7 @@ pub(super) fn sync_init(
             app_kind: Some("documents".to_owned()),
             user_id: user_id.to_owned(),
             device_id: device_id.to_owned(),
+            loro_lifetime: None,
         },
     );
     resp.status.unwrap()

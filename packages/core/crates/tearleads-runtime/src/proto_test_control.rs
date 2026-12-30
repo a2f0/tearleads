@@ -243,6 +243,7 @@ mod tests {
                 app_kind: Some("documents".to_owned()),
                 user_id: "u1".to_owned(),
                 device_id: "d1".to_owned(),
+                loro_lifetime: None,
             }
             .encode_to_vec(),
         };

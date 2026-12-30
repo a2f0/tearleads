@@ -23,6 +23,7 @@ use crate::remote::commands_remote_reset::RemoteResetReplacementCore;
 use crate::remote::commands_remote_reset::clear_remote_sync_state_core;
 use crate::session_state::{SyncHostDeps, WasmEngineState};
 use crate::slice_dirty::push_host_effect_slices;
+use crate::sync::recovery::sync_loro_lifetime::SyncLoroLifetimeHostConfig;
 
 pub(crate) const SYNC_LIFECYCLE_SLICES: &[SliceId] = &[
     SliceId::Runtime,
@@ -30,7 +31,11 @@ pub(crate) const SYNC_LIFECYCLE_SLICES: &[SliceId] = &[
     SliceId::SystemMonitor,
 ];
 
-fn carry_sync_handover(runtime: &mut WasmSyncRuntime, prev: &mut WasmSyncRuntime) {
+fn carry_sync_handover(
+    runtime: &mut WasmSyncRuntime,
+    prev: &mut WasmSyncRuntime,
+    has_explicit_loro_config: bool,
+) {
     let user_id = runtime.engine.config().user_id.clone();
     if prev.engine.config().api_origin == runtime.engine.config().api_origin {
         runtime.set_transparency_manifest(prev.transparency_manifest().cloned());
@@ -59,15 +64,31 @@ fn carry_sync_handover(runtime: &mut WasmSyncRuntime, prev: &mut WasmSyncRuntime
         runtime.checks.org_policy_warm =
             std::mem::take(&mut prev.checks.org_policy_warm).handed_over();
     }
+    let prev_lifetime_id = prev.loro_lifetime.lifetime_id.clone().or_else(|| {
+        prev.executor
+            .as_ref()
+            .and_then(|exec| exec.loro_lifetime_id())
+            .map(str::to_owned)
+    });
+    runtime.loro_lifetime.carry_from(
+        &prev.loro_lifetime,
+        prev_lifetime_id,
+        has_explicit_loro_config,
+    );
 }
 
 pub(crate) fn init_sync_runtime_core(
     state: &mut WasmEngineState,
     cfg: SyncEngineConfig,
+    loro_lifetime: Option<SyncLoroLifetimeHostConfig>,
 ) -> &WasmSyncRuntime {
     let mut runtime = WasmSyncRuntime::new(cfg);
+    let has_explicit_loro_config = loro_lifetime.is_some();
+    if let Some(loro_cfg) = loro_lifetime {
+        runtime.loro_lifetime = loro_cfg;
+    }
     if let Some(prev) = state.sync.as_mut() {
-        carry_sync_handover(&mut runtime, prev);
+        carry_sync_handover(&mut runtime, prev, has_explicit_loro_config);
     }
     #[cfg(not(target_arch = "wasm32"))]
     crate::proto_dispatch::test_control::apply_test_overrides(state, &mut runtime);
@@ -285,7 +306,6 @@ mod tests {
     use tearleads_proto::engine::v1::{
         RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse,
         SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse, SyncHttpHeader,
-        SyncInitRequest, SyncInitResponse, SyncSetSessionRequest, SyncSetSessionResponse,
         sync_workflow_result,
     };
 
@@ -372,23 +392,8 @@ mod tests {
 
     fn open_authed_http_harness() -> TestRes<ProtoHarness> {
         let mut h = ProtoHarness::open_migrated()?;
-        let _: SyncInitResponse = h.call(
-            "tearleads.engine.v1.EngineSyncService/SyncInit",
-            &SyncInitRequest {
-                api_origin: "https://api.example".to_owned(),
-                app_kind: Some("documents".to_owned()),
-                user_id: "alice".to_owned(),
-                device_id: "dev-http".to_owned(),
-            },
-        )?;
-        let _: SyncSetSessionResponse = h.call(
-            "tearleads.engine.v1.EngineSyncService/SyncSetSession",
-            &SyncSetSessionRequest {
-                user_id: "alice".to_owned(),
-                token: "tok-http".to_owned(),
-                issued_at_ms: 1_775_044_800_000,
-                login_ws_ticket: None,
-            },
+        crate::sync::tests_proto_sync_remote::init_authed_sync_with(
+            &mut h, "dev-http", "tok-http", None,
         )?;
         Ok(h)
     }

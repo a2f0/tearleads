@@ -91,6 +91,31 @@ export function createSerializedSyncQueueRunner(
   };
 }
 
+export function createOptionalTransportSyncRunner(
+  engine: CoLocatedRustSyncEngine,
+  syncNetwork: CoLocatedSyncNetworkOptions | undefined,
+  pushHub: CoLocatedRustPushEventHub,
+  batcher: EngineInvalidationBatcher,
+  getQueue: () => Promise<void>,
+  setQueue: (next: Promise<void>) => void,
+  isClosed: () => boolean,
+): CoLocatedRustSyncEffectRunner | undefined {
+  if (!syncNetwork) return undefined;
+  return createTransportSyncRunner(
+    engine,
+    syncNetwork,
+    pushHub,
+    batcher,
+    createSerializedSyncQueueRunner(
+      getQueue,
+      setQueue,
+      isClosed,
+      pushHub,
+      syncNetwork.onSyncError,
+    ),
+  );
+}
+
 export function extractCommandSyncStatus(
   result: EngineClientCommandResult,
 ): EngineWasmSyncStatus | null {

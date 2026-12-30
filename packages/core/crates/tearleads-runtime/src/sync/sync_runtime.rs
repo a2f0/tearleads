@@ -24,6 +24,7 @@ use crate::org::personal_org_rotation_retry::{PersonalOrgRotationEvent, Personal
 use crate::remote::remote_secrets::SensitiveWorkflowStash;
 use crate::session_state::SyncHostDeps;
 use crate::sync::intents::sync_failed_tries::FailedTries;
+use crate::sync::recovery::sync_loro_lifetime::SyncLoroLifetimeHostConfig;
 use crate::sync::recovery::sync_requeue::HeldWrites;
 use crate::sync::recovery::sync_root_refresh_runtime::policy_cache_clear::PendingPolicyCacheClear;
 use crate::sync::recovery::sync_unacknowledged_catch_up::UnacknowledgedCatchUpDriver;
@@ -153,6 +154,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) hinted_user_key_epochs: StringMap<u32>,
     /// Active foreground parallel `loadPolicyHistoryPage` workflows keyed by `workflow_id`.
     pub(crate) parallel_policy_reads: BTreeMap<u64, ParallelPolicyReadWorkflow>,
+    /// Host-supplied Loro crash-window policy, stable lifetime ID, and ended markers.
+    pub(crate) loro_lifetime: SyncLoroLifetimeHostConfig,
 }
 
 impl WasmSyncRuntime {
@@ -204,6 +207,7 @@ impl WasmSyncRuntime {
             lost_ops_reconcile_cursor: None,
             hinted_user_key_epochs: StringMap::new(),
             parallel_policy_reads: BTreeMap::new(),
+            loro_lifetime: SyncLoroLifetimeHostConfig::default(),
         }
     }
 

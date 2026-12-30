@@ -442,3 +442,102 @@ fn native_engine_streaming_backup_round_trip() {
     assert_eq!(unsafe { tearleads_native_engine_close(src) }, 0);
     assert_eq!(unsafe { tearleads_native_engine_close(dst) }, 0);
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn native_engine_clean_close_clears_own_loro_windows_and_preserves_foreign_orphans() {
+    use tearleads_client::repos::document_runtime::{
+        DocumentLoroWindow, LoroWindowKind, list_foreign_loro_windows, write_loro_window,
+    };
+    use tearleads_proto::engine::v1::{LoroWindowPolicy, SyncLoroLifetimeConfig};
+
+    let dir = temp_dir("native-loro-close");
+    let db_path = dir.join("engine.sqlite3");
+    let blob_dir = dir.join("blobs");
+    fs::create_dir_all(&blob_dir).unwrap();
+    let db_str = db_path.to_str().unwrap();
+    let blob_str = blob_dir.to_str().unwrap();
+    let key = [0x44_u8; 32];
+    let seed_win = |h: u64, lid: &str, wid: &str| {
+        let entry = crate::engine_entry::lookup_engine(h).unwrap();
+        let guard = entry.instance.lock().unwrap();
+        let inst = guard.as_ref().unwrap();
+        inst.host.with_db_for_test(|db| {
+            let _ = write_loro_window(
+                db,
+                &DocumentLoroWindow {
+                    app_kind: "documents".to_owned(),
+                    local_id: "loc-1".to_owned(),
+                    lifetime_id: lid.to_owned(),
+                    window_id: wid.to_owned(),
+                    document_id: "doc-1".to_owned(),
+                    update_ids: r#"["u-1"]"#.to_owned(),
+                    counts: true,
+                    judge: "void-rules-1:test".to_owned(),
+                    opened_at: "2026-06-01T00:00:00.000Z".to_owned(),
+                    kind: LoroWindowKind::Read,
+                },
+            )
+            .unwrap();
+        });
+    };
+    let init_life = |h: u64, lid: &str| {
+        let _ = call_native_proto_ok(
+            h,
+            "tearleads.engine.v1.EngineSyncService/SyncInit",
+            SyncInitRequest {
+                api_origin: "https://api.example".to_owned(),
+                app_kind: Some("documents".to_owned()),
+                user_id: "u-1".to_owned(),
+                device_id: "d-1".to_owned(),
+                loro_lifetime: Some(SyncLoroLifetimeConfig {
+                    policy: LoroWindowPolicy::CountVisibleDeaths.into(),
+                    lifetime_id: Some(lid.to_owned()),
+                    ended_hidden_lifetimes: Vec::new(),
+                    ended_failed_lifetimes: Vec::new(),
+                }),
+            }
+            .encode_to_vec(),
+        );
+    };
+
+    let h1 = open_persistent_handle(db_str, &key, blob_str);
+    let _ = call_native_proto_ok(
+        h1,
+        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
+        MigrateSchemaRequest {}.encode_to_vec(),
+    );
+    init_life(h1, "life-native-1");
+    seed_win(h1, "life-native-1", "w-own");
+    seed_win(h1, "life-crashed-0", "w-old");
+    assert_eq!(unsafe { tearleads_native_engine_close(h1) }, 0);
+
+    // Reopen persistent DB: own window cleared on clean close; foreign crash stays.
+    // Then poison the mutex (simulating an unwind/panic) and close: own window MUST survive!
+    let h2 = open_persistent_handle(db_str, &key, blob_str);
+    init_life(h2, "life-poisoned-2");
+    seed_win(h2, "life-poisoned-2", "w-panic");
+    {
+        let entry = crate::engine_entry::lookup_engine(h2).unwrap();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = entry.instance.lock().unwrap();
+            panic!("simulated native unwind");
+        }));
+        assert!(entry.instance.is_poisoned());
+    }
+    assert_eq!(unsafe { tearleads_native_engine_close(h2) }, 0);
+
+    let h3 = open_persistent_handle(db_str, &key, blob_str);
+    {
+        let entry = crate::engine_entry::lookup_engine(h3).unwrap();
+        let guard = entry.instance.lock().unwrap();
+        let inst = guard.as_ref().unwrap();
+        inst.host.with_db_for_test(|db| {
+            let rows = list_foreign_loro_windows(db, "documents", "loc-1", "nobody").unwrap();
+            let lids: Vec<&str> = rows.iter().map(|r| r.lifetime_id.as_str()).collect();
+            assert_eq!(lids, vec!["life-crashed-0", "life-poisoned-2"]);
+        });
+    }
+    assert_eq!(unsafe { tearleads_native_engine_close(h3) }, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
