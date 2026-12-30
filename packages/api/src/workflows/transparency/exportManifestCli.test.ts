@@ -3,11 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { serializeKeyingCanonicalJson } from "@tearleads/crypto";
-import type { TransparencyTrustManifest } from "./exportManifest";
 import {
   formatExportedTransparencyManifest,
   parseExportTransparencyManifestArgs,
 } from "./exportManifestCli";
+import type { TransparencyTrustManifest } from "./exportManifestSchema";
 import { createTestWitnessTarget } from "./sequencerWitness.testFixtures";
 
 function createProdCliEnv(): NodeJS.ProcessEnv {

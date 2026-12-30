@@ -3,7 +3,7 @@ import type {
   TransparencyManifestGenesisAnchor,
   TransparencyManifestSourceCheckpoint,
   TransparencyManifestTier,
-} from "./exportManifest";
+} from "./exportManifestSchema";
 import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
 
 function normalizeTransparencyManifestTier(
@@ -96,16 +96,18 @@ function readProp(record: Record<string, unknown>, key: string): unknown {
   return record[key];
 }
 
+function parseJsonUnknown(raw: string, label: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error(`${label} must be valid JSON`);
+  }
+}
+
 function parseSourceCheckpointJson(
   raw: string,
 ): TransparencyManifestSourceCheckpoint {
-  const parsed = (() => {
-    try {
-      return JSON.parse(raw) as unknown;
-    } catch {
-      throw new Error("--source-checkpoint-json must be valid JSON");
-    }
-  })();
+  const parsed = parseJsonUnknown(raw, "--source-checkpoint-json");
   if (!isPlainObject(parsed)) {
     throw new Error("--source-checkpoint-json must be a JSON object");
   }

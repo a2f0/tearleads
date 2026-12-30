@@ -2,45 +2,41 @@ import { describe, expect, test } from "bun:test";
 import { serializeKeyingCanonicalJson } from "@tearleads/crypto";
 import {
   deriveTransparencyTrustManifestFromEnv,
-  type TransparencyManifestGenesisAnchor,
-  type TransparencyManifestTier,
-  type TransparencyTrustManifest,
   verifyClientManifestMatchesApiEnv,
 } from "./exportManifest";
+import type {
+  TransparencyManifestGenesisAnchor,
+  TransparencyManifestTier,
+  TransparencyTrustManifest,
+} from "./exportManifestSchema";
 import { createTestWitnessTarget } from "./sequencerWitness.testFixtures";
 import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
 
-function buildSigningEntry(input: {
-  readonly c2spFillByte?: number | undefined;
-  readonly logId: string;
-  readonly mlDsaFillByte: number;
-}): {
-  readonly c2spEd25519SeedBase64?: string;
-  readonly logId: string;
-  readonly mlDsa87SeedBase64: string;
-} {
+const SIGNING_ENV_KEY = "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON";
+const WITNESS_ENV_KEY = "TRANSPARENCY_WITNESS_CONFIG_JSON";
+
+function buildSigningEntry(
+  logId: string,
+  mlDsaFillByte: number,
+  c2spFillByte?: number,
+) {
   return {
-    ...(input.c2spFillByte === undefined
+    ...(c2spFillByte === undefined
       ? {}
       : {
-          c2spEd25519SeedBase64: Buffer.alloc(32, input.c2spFillByte).toString(
+          c2spEd25519SeedBase64: Buffer.alloc(32, c2spFillByte).toString(
             "base64",
           ),
         }),
-    logId: input.logId,
-    mlDsa87SeedBase64: Buffer.alloc(32, input.mlDsaFillByte).toString("base64"),
+    logId,
+    mlDsa87SeedBase64: Buffer.alloc(32, mlDsaFillByte).toString("base64"),
   };
 }
 
 function createTierEnv(
   tier: TransparencyManifestTier,
   options?: {
-    readonly extraShards?: readonly {
-      readonly c2spFillByte: number;
-      readonly logId: string;
-      readonly mlDsaFillByte: number;
-      readonly witnessByte: number;
-    }[];
+    readonly extraShardLogId?: string;
     readonly requiredWitnessesOverride?: number;
     readonly reverseWitnesses?: boolean;
   },
@@ -48,61 +44,41 @@ function createTierEnv(
   const logId = `transparency.tearleads.com/v1/${tier}`;
   const isProd = tier === "prod";
   const rawWitnesses = isProd
-    ? [
-        createTestWitnessTarget("w1.prod.example/v1", 0xa1),
-        createTestWitnessTarget("w2.prod.example/v1", 0xa2),
-        createTestWitnessTarget("w3.prod.example/v1", 0xa3),
-        createTestWitnessTarget("w4.prod.example/v1", 0xa4),
-      ]
+    ? [0xa1, 0xa2, 0xa3, 0xa4].map((b, i) =>
+        createTestWitnessTarget(`w${i + 1}.prod.example/v1`, b),
+      )
     : [createTestWitnessTarget(`w1.${tier}.example/v1`, 0xb1)];
-  const orderedWitnesses = options?.reverseWitnesses
+  const ordered = options?.reverseWitnesses
     ? [...rawWitnesses].reverse()
     : rawWitnesses;
-
-  const signingEntries = [
-    buildSigningEntry({ c2spFillByte: 0x22, logId, mlDsaFillByte: 0x11 }),
-  ];
+  const signingEntries = [buildSigningEntry(logId, 0x11, 0x22)];
   const witnessEntries = [
     {
       logId,
       maxColludingFaults: isProd ? 1 : 0,
       requiredWitnesses: options?.requiredWitnessesOverride ?? (isProd ? 3 : 1),
-      witnesses: orderedWitnesses.map((item) => ({
-        submissionUrl: `https://${item.target.witnessId}`,
-        vkey: item.vkey,
+      witnesses: ordered.map((w) => ({
+        submissionUrl: `https://${w.target.witnessId}`,
+        vkey: w.vkey,
       })),
     },
   ];
-
-  for (const shard of options?.extraShards ?? []) {
-    const shardWitness = createTestWitnessTarget(
-      `shard-w.${shard.witnessByte}.example/v1`,
-      shard.witnessByte,
-    );
-    signingEntries.push(
-      buildSigningEntry({
-        c2spFillByte: shard.c2spFillByte,
-        logId: shard.logId,
-        mlDsaFillByte: shard.mlDsaFillByte,
-      }),
-    );
+  if (options?.extraShardLogId) {
+    const sw = createTestWitnessTarget("shard-w.example/v1", 0xd1);
+    signingEntries.push(buildSigningEntry(options.extraShardLogId, 0x44, 0x33));
     witnessEntries.push({
-      logId: shard.logId,
+      logId: options.extraShardLogId,
       maxColludingFaults: 0,
       requiredWitnesses: 1,
       witnesses: [
-        {
-          submissionUrl: `https://${shardWitness.target.witnessId}`,
-          vkey: shardWitness.vkey,
-        },
+        { submissionUrl: `https://${sw.target.witnessId}`, vkey: sw.vkey },
       ],
     });
   }
-
   return {
     TRANSPARENCY_ACTIVE_LOG_ID: logId,
-    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify(signingEntries),
-    TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify(witnessEntries),
+    [SIGNING_ENV_KEY]: JSON.stringify(signingEntries),
+    [WITNESS_ENV_KEY]: JSON.stringify(witnessEntries),
   };
 }
 
@@ -194,77 +170,65 @@ describe("transparency trust manifest derivation and verification", () => {
 
   test("refuses prod f=0, tier mismatch, missing active log, and missing C2SP seed", () => {
     const w1 = createTestWitnessTarget("w1.bad.example/v1", 0xc1);
-    const weakProdEnv: NodeJS.ProcessEnv = {
-      TRANSPARENCY_ACTIVE_LOG_ID: "transparency.tearleads.com/v1/prod",
-      TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([
-        buildSigningEntry({
-          c2spFillByte: 0x22,
-          logId: "transparency.tearleads.com/v1/prod",
-          mlDsaFillByte: 0x11,
-        }),
-      ]),
-      TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify([
-        {
-          logId: "transparency.tearleads.com/v1/prod",
-          maxColludingFaults: 0,
-          requiredWitnesses: 1,
-          witnesses: [
-            { submissionUrl: "https://w1.bad.example/v1", vkey: w1.vkey },
-          ],
-        },
-      ]),
-    };
-    expect(() =>
-      deriveTransparencyTrustManifestFromEnv(weakProdEnv, { tier: "prod" }),
-    ).toThrow("f = 1");
-
+    const prodLogId = "transparency.tearleads.com/v1/prod";
     const stagingEnv = createTierEnv("staging");
-    expect(() =>
-      deriveTransparencyTrustManifestFromEnv(stagingEnv, { tier: "prod" }),
-    ).toThrow("tier");
-
-    const signingEnvKey = "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON";
-    const witnessEnvKey = "TRANSPARENCY_WITNESS_CONFIG_JSON";
-    expect(() =>
-      deriveTransparencyTrustManifestFromEnv(
+    const badDeriveCases: readonly [
+      NodeJS.ProcessEnv,
+      TransparencyManifestTier,
+      string,
+    ][] = [
+      [
         {
-          [signingEnvKey]: stagingEnv[signingEnvKey],
-          [witnessEnvKey]: stagingEnv[witnessEnvKey],
+          TRANSPARENCY_ACTIVE_LOG_ID: prodLogId,
+          [SIGNING_ENV_KEY]: JSON.stringify([
+            buildSigningEntry(prodLogId, 0x11, 0x22),
+          ]),
+          [WITNESS_ENV_KEY]: JSON.stringify([
+            {
+              logId: prodLogId,
+              maxColludingFaults: 0,
+              requiredWitnesses: 1,
+              witnesses: [
+                { submissionUrl: "https://w1.bad.example/v1", vkey: w1.vkey },
+              ],
+            },
+          ]),
         },
-        { tier: "staging" },
-      ),
-    ).toThrow("TRANSPARENCY_ACTIVE_LOG_ID");
-
-    expect(() =>
-      deriveTransparencyTrustManifestFromEnv(
+        "prod",
+        "f = 1",
+      ],
+      [stagingEnv, "prod", "tier"],
+      [
+        {
+          [SIGNING_ENV_KEY]: stagingEnv[SIGNING_ENV_KEY],
+          [WITNESS_ENV_KEY]: stagingEnv[WITNESS_ENV_KEY],
+        },
+        "staging",
+        "TRANSPARENCY_ACTIVE_LOG_ID",
+      ],
+      [
         {
           TRANSPARENCY_ACTIVE_LOG_ID: "transparency.tearleads.com/v1/staging",
-          [signingEnvKey]: JSON.stringify([
-            buildSigningEntry({
-              logId: "transparency.tearleads.com/v1/staging",
-              mlDsaFillByte: 0x11,
-            }),
+          [SIGNING_ENV_KEY]: JSON.stringify([
+            buildSigningEntry("transparency.tearleads.com/v1/staging", 0x11),
           ]),
-          [witnessEnvKey]: stagingEnv[witnessEnvKey],
+          [WITNESS_ENV_KEY]: stagingEnv[WITNESS_ENV_KEY],
         },
-        { tier: "staging" },
-      ),
-    ).toThrow("c2spEd25519SeedBase64");
+        "staging",
+        "c2spEd25519SeedBase64",
+      ],
+    ];
+    for (const [env, tier, expectedError] of badDeriveCases) {
+      expect(() =>
+        deriveTransparencyTrustManifestFromEnv(env, { tier }),
+      ).toThrow(expectedError);
+    }
   });
 
   test("verifyClientManifestMatchesApiEnv accepts reordered witnesses and valid org shards, and fails closed on every drift vector", () => {
     const shardLogId = "transparency.tearleads.com/v1/prod/shards/org-alpha";
     const envPlainProd = createTierEnv("prod");
-    const envWithShard = createTierEnv("prod", {
-      extraShards: [
-        {
-          c2spFillByte: 0x33,
-          logId: shardLogId,
-          mlDsaFillByte: 0x44,
-          witnessByte: 0xd1,
-        },
-      ],
-    });
+    const envWithShard = createTierEnv("prod", { extraShardLogId: shardLogId });
     const derivedGlobal = deriveTransparencyTrustManifestFromEnv(envPlainProd, {
       tier: "prod",
     });
@@ -306,6 +270,57 @@ describe("transparency trust manifest derivation and verification", () => {
       { tier: "prod" },
     );
     expect(verifiedWithShard.orgShardCount).toBe(1);
+
+    // Non-greenfield orgShardGenesisAnchors matching path succeeds; signing-only shard fails closed.
+    const shardCutoverAnchor: TransparencyManifestGenesisAnchor = {
+      logRoot: "e".repeat(64),
+      sourceCheckpoint: {
+        breakGlassDr: false,
+        logId: "transparency.tearleads.com/v1/prod",
+        logRoot: "f".repeat(64),
+        treeSize: 12,
+      },
+      treeSize: 12,
+    };
+    const derivedCutoverShard = deriveTransparencyTrustManifestFromEnv(
+      envWithShard,
+      {
+        orgShards: {
+          "org-alpha": { genesisAnchor: shardCutoverAnchor, logId: shardLogId },
+        },
+        tier: "prod",
+      },
+    );
+    expect(
+      verifyClientManifestMatchesApiEnv(
+        derivedCutoverShard.manifestJson,
+        envWithShard,
+        {
+          orgShardGenesisAnchors: { "org-alpha": shardCutoverAnchor },
+          tier: "prod",
+        },
+      ).orgShardCount,
+    ).toBe(1);
+
+    const baseSigningEntries = JSON.parse(
+      envPlainProd[SIGNING_ENV_KEY] ?? "[]",
+    ) as unknown[];
+    expect(() =>
+      deriveTransparencyTrustManifestFromEnv(
+        {
+          ...envPlainProd,
+          [SIGNING_ENV_KEY]: JSON.stringify([
+            ...baseSigningEntries,
+            buildSigningEntry(
+              "transparency.tearleads.com/v1/prod/shards/org-signing-only",
+              0x66,
+              0x55,
+            ),
+          ]),
+        },
+        { tier: "prod" },
+      ),
+    ).toThrow("not pinned in orgShards");
 
     // Explicit maxColludingFaults drift test (M=4, N=4, f=1 vs client f=2).
     const envStrictQuorum = createTierEnv("prod", {

@@ -6,13 +6,20 @@ import {
   isKeyingCanonicalJson,
   serializeKeyingCanonicalJson,
 } from "@tearleads/crypto";
-import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import { deriveC2spLogVkeyFromSeed } from "./c2spNote";
 import {
   type TransparencyLogSigningSeedConfig,
   type TransparencyLogWitnessPolicyConfig,
   validateTransparencyEnvConfig,
 } from "./configValidation";
+import {
+  parseValidatedTransparencyManifest,
+  type TransparencyManifestGenesisAnchor,
+  type TransparencyManifestTier,
+  type TransparencyManifestTrustedLog,
+  type TransparencyManifestWitness,
+  type TransparencyTrustManifest,
+} from "./exportManifestSchema";
 import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
 
 /**
@@ -20,44 +27,6 @@ import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
  * (matches `packages/core/scripts/validateTransparencyManifestEnv.ts`).
  */
 const MAX_RELEASE_MANIFEST_BYTES = 48 * 1024;
-
-export type TransparencyManifestTier = "local" | "prod" | "staging";
-
-export interface TransparencyManifestSourceCheckpoint {
-  readonly breakGlassDr: boolean;
-  readonly logId: string;
-  readonly logRoot: string;
-  readonly treeSize: number;
-}
-
-export interface TransparencyManifestGenesisAnchor {
-  readonly logRoot: string;
-  readonly sourceCheckpoint: TransparencyManifestSourceCheckpoint | null;
-  readonly treeSize: number;
-}
-
-export interface TransparencyManifestWitness {
-  readonly algorithm: "ed25519-cosignature-v1";
-  readonly publicKey: string;
-  readonly witnessId: string;
-}
-
-export interface TransparencyManifestTrustedLog {
-  readonly c2spEd25519PublicKey: string;
-  readonly genesisAnchor: TransparencyManifestGenesisAnchor;
-  readonly logId: string;
-  readonly logMlDsa87PublicKey: string;
-  readonly maxColludingFaults: number;
-  readonly requiredWitnesses: number;
-  readonly witnesses: readonly TransparencyManifestWitness[];
-}
-
-export interface TransparencyTrustManifest {
-  readonly globalLog: TransparencyManifestTrustedLog;
-  readonly orgShards: Readonly<Record<string, TransparencyManifestTrustedLog>>;
-  readonly tier: TransparencyManifestTier;
-  readonly version: 1;
-}
 
 export interface TransparencyManifestOrgShardSpec {
   readonly genesisAnchor?: TransparencyManifestGenesisAnchor | undefined;
@@ -235,7 +204,7 @@ function assertNoUnpinnedTierShards(
   pinnedShardLogIds: ReadonlySet<string>,
 ): void {
   const shardPrefix = `transparency.tearleads.com/v1/${tier}/shards/`;
-  for (const logId of validated.witnessConfigs.keys()) {
+  for (const logId of validated.signingSeeds.keys()) {
     if (logId.startsWith(shardPrefix) && !pinnedShardLogIds.has(logId)) {
       throw new Error(
         `API env configures org shard '${logId}' which is not pinned in orgShards`,
@@ -440,11 +409,7 @@ export function verifyClientManifestMatchesApiEnv(
     throw new Error("Client transparency trust manifest is empty or unset");
   }
   validateManifestWithCore(trimmed, options.tier);
-  const parsed: unknown = JSON.parse(trimmed);
-  if (!isPlainObject(parsed)) {
-    throw new Error("Validated transparency trust manifest is not an object");
-  }
-  const clientManifest = parsed as unknown as TransparencyTrustManifest;
+  const clientManifest = parseValidatedTransparencyManifest(trimmed);
 
   const validated = validateTransparencyEnvConfig(env);
   try {
