@@ -175,7 +175,7 @@ test("Rust production and test files use dedicated budgets and track too_many_ar
     "crates/a/src/proto_test_control.rs: file size is 501 lines/25050 bytes but default budget allows 500 lines/25000 bytes",
   );
 
-  // Track both `#[allow(...)]` and multiline `#[expect(...)]` for too_many_arguments,
+  // Track `#[allow(...)]`, multiline `#[expect(...)]`, and `#[cfg_attr(..., allow(...))]`,
   // plus Rust `//` comment markers.
   repo.write("crates/a/src/proto_test_control.rs", "pub fn ok() {}\n");
   repo.write("crates/a/src/raw.rs", `// ${marker}: fix me\npub fn raw() {}\n`);
@@ -189,6 +189,8 @@ test("Rust production and test files use dedicated budgets and track too_many_ar
       '    reason = "legacy (parens) helper"',
       ")]",
       "fn f2() {}",
+      "#[cfg_attr(not(test), allow(clippy::too_many_arguments))]",
+      "fn f3() {}",
       "",
     ].join("\n"),
   );
@@ -196,7 +198,7 @@ test("Rust production and test files use dedicated budgets and track too_many_ar
   const argResult = repo.scan();
   expect(argResult.code).toBe(1);
   expect(argResult.output).toContain(
-    "crates/a/src/args.rs: rustTooManyArguments count is 2 but baseline allows 0",
+    "crates/a/src/args.rs: rustTooManyArguments count is 3 but baseline allows 0",
   );
   expect(argResult.output).toContain(
     "crates/a/src/raw.rs: todo count is 1 but baseline allows 0",
@@ -205,7 +207,7 @@ test("Rust production and test files use dedicated budgets and track too_many_ar
   repo.write("crates/a/src/raw.rs", "pub fn raw() {}\n");
   repo.baseline({
     ...emptyBaseline,
-    suppressions: { "crates/a/src/args.rs": { rustTooManyArguments: 2 } },
+    suppressions: { "crates/a/src/args.rs": { rustTooManyArguments: 3 } },
   });
   expect(repo.scan().code).toBe(0);
 

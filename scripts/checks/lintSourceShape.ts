@@ -344,18 +344,68 @@ function fileSizeViolations(): Violation[] {
   return violations;
 }
 
-const rustAllowOrExpectAttrPattern =
-  /#!?\[\s*(?:allow|expect)\s*\((?:[^()"]|"(?:\\.|[^"\\])*")*\)\s*\]/g;
+const rustTooManyArgsAttrPattern =
+  /(?:^|[^A-Za-z0-9_])(?:allow|expect)\s*\((?:[^()"]|"(?:\\.|[^"\\])*")*\bclippy::too_many_arguments\b(?:[^()"]|"(?:\\.|[^"\\])*")*\)/;
+
+function skipQuotedString(source: string, openQuote: number): number {
+  let i = openQuote + 1;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "\\") {
+      i += 2;
+    } else if (ch === '"') {
+      return i;
+    } else {
+      i += 1;
+    }
+  }
+  return source.length;
+}
+
+function scanRustAttributeEnd(source: string, openBracket: number): number {
+  let depth = 0;
+  for (let i = openBracket; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '"') {
+      i = skipQuotedString(source, i);
+    } else if (ch === "[") {
+      depth += 1;
+    } else if (ch === "]") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function rustAttributeOpen(source: string, hashIndex: number): number {
+  if (source[hashIndex + 1] === "[") return hashIndex + 1;
+  if (source[hashIndex + 1] === "!" && source[hashIndex + 2] === "[") {
+    return hashIndex + 2;
+  }
+  return -1;
+}
 
 function countRustTooManyArguments(source: string): number {
   let count = 0;
-  rustAllowOrExpectAttrPattern.lastIndex = 0;
-  let match = rustAllowOrExpectAttrPattern.exec(source);
-  while (match) {
-    if (/\bclippy::too_many_arguments\b/.test(match[0])) {
+  let i = 0;
+  while (i < source.length) {
+    if (source[i] === "/" && source[i + 1] === "/") {
+      const nl = source.indexOf("\n", i + 2);
+      i = nl < 0 ? source.length : nl + 1;
+      continue;
+    }
+    const open = source[i] === "#" ? rustAttributeOpen(source, i) : -1;
+    if (open < 0) {
+      i += 1;
+      continue;
+    }
+    const close = scanRustAttributeEnd(source, open);
+    if (close < 0) break;
+    if (rustTooManyArgsAttrPattern.test(source.slice(open + 1, close))) {
       count += 1;
     }
-    match = rustAllowOrExpectAttrPattern.exec(source);
+    i = close + 1;
   }
   return count;
 }

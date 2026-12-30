@@ -335,11 +335,10 @@ especially `tearleads-engine` and `tearleads-runtime`:
     [`sourceShapeBaseline.json`](../../scripts/checks/sourceShapeBaseline.json)
     via `bun run lint:source-shape`.
 - **Narrow visibility (`pub(crate)` by default)**: keep items in
-  `tearleads-engine` and `tearleads-runtime` `pub(crate)` unless an external
-  workspace crate (`tearleads-cli`, `tearleads-sim`, `tearleads-bench`,
-  `tearleads-engine-wasm`, `tearleads-native`) calls them. Keeping the public
-  surface minimal lets `rustc`'s `dead_code` and `unreachable_pub` lints catch
-  production functions that only tests call.
+  `tearleads-engine` and `tearleads-runtime` `pub(crate)` unless another
+  workspace crate calls them. Keeping the public surface minimal lets `rustc`'s
+  `dead_code` and `unreachable_pub` lints catch production functions that only
+  tests call.
 - **Single runtime test path**: test `tearleads-runtime` through
   `dispatch_engine_proto_with_state` rather than adding new test-only JSON
   command wrappers or parallel slice-invalidation paths.
