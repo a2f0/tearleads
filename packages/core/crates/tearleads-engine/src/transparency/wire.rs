@@ -15,14 +15,14 @@ use tearleads_core::transparency::{
     parse_transparency_proof_envelope, verify_transparency_proof_envelope_detailed,
 };
 
-use super::enforce::{capture_all_manifest_transparency_pins_dyn, enforce_transparency_proof_dyn};
+use super::enforce::capture_all_manifest_transparency_pins_dyn;
 use super::extract::{ExtractedObligation, extract_transparency_obligation};
+use super::incidents::{probe_envelope_checkpoint_violation, record_wire_security_violation};
 use super::route::{
     TransparencyRouteKind, build_inclusion_proof_path, classify_transparency_route,
 };
 use super::types::{
-    CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
-    VerifiedTransparencyEnforcement,
+    CapturedTransparencyPins, TransparencyEnforcementError, VerifiedTransparencyEnforcement,
 };
 use super::wire_followup::{
     PendingOverflowItem, ReconcileContext, TransparencyFollowupMachine, commit_or_start_reconcile,
@@ -153,20 +153,38 @@ pub fn start_transparency_response_verify_dyn(
         None => None,
     };
     let leaf_index = match parsed_envelope.as_ref() {
-        Some(env) => Some(
-            env.verify_canonical_leaves()
-                .map_err(|r| SyncError::TransparencyProofRefused(Box::new(r)))?,
-        ),
+        Some(env) => match env.verify_canonical_leaves() {
+            Ok(idx) => Some(idx),
+            Err(r) => {
+                if let Some(sec_err) =
+                    probe_envelope_checkpoint_violation(storage, &manifest, &in_flight, env, &meta)
+                {
+                    return Err(sec_err);
+                }
+                return Err(SyncError::TransparencyProofRefused(Box::new(r)));
+            }
+        },
         None => None,
     };
 
-    let obligation = extract_transparency_obligation(
+    let obligation = match extract_transparency_obligation(
         in_flight.route,
         &in_flight.path_and_query,
         in_flight.request_body.as_ref(),
         resp_body,
         leaf_index.as_ref(),
-    )?;
+    ) {
+        Ok(obl) => obl,
+        Err(err) => {
+            if let Some(env) = parsed_envelope.as_ref()
+                && let Some(sec_err) =
+                    probe_envelope_checkpoint_violation(storage, &manifest, &in_flight, env, &meta)
+            {
+                return Err(sec_err);
+            }
+            return Err(err);
+        }
+    };
 
     let Some(envelope) = parsed_envelope else {
         if obligation.is_empty() {
@@ -181,8 +199,16 @@ pub fn start_transparency_response_verify_dyn(
     };
 
     let mut all_required_leaves = obligation.required_leaves.clone();
-    if let Some(index) = leaf_index.as_ref() {
-        resolve_compact_obligations(&manifest, index, &obligation, &mut all_required_leaves)?;
+    if let Some(index) = leaf_index.as_ref()
+        && let Err(err) =
+            resolve_compact_obligations(&manifest, index, &obligation, &mut all_required_leaves)
+    {
+        if let Some(sec_err) =
+            probe_envelope_checkpoint_violation(storage, &manifest, &in_flight, &envelope, &meta)
+        {
+            return Err(sec_err);
+        }
+        return Err(err);
     }
     let required_log_ids = collect_required_log_ids(&manifest, &obligation, &envelope);
     let (inline_leaves, overflow_leaves) =
@@ -345,25 +371,14 @@ fn pre_verify_for_overflow(
         state.meta.now_unix_seconds,
     ) {
         Ok(env) => Ok(env),
-        Err(err) if err.is_security_violation() => {
-            let ctx = TransparencyEnforcementContext {
-                manifest: &state.manifest,
-                captured: &state.in_flight.captured,
-                envelope: &state.envelope,
-                required_leaves: &state.inline_leaves,
-                required_log_ids: &req_refs,
-                policy: TransparencyVerificationPolicy::default(),
-                trust_domain: Some(&state.meta.api_origin),
-                operation: state.in_flight.route.operation_tag(),
-                organization_id: None,
-                now_unix_seconds: state.meta.now_unix_seconds,
-                now_iso: &state.meta.now_iso,
-            };
-            match enforce_transparency_proof_dyn(storage, &ctx, &mut |_, _| Ok(())) {
-                Err(e) => Err(e.into_sync_error()),
-                Ok(_) => Err(SyncError::TransparencyProofRefused(Box::new(err.refusal))),
-            }
-        }
+        Err(err) if err.is_security_violation() => Err(record_wire_security_violation(
+            storage,
+            &state.manifest,
+            &state.in_flight,
+            &state.envelope,
+            &state.meta,
+            err,
+        )),
         Err(err) => Err(SyncError::TransparencyProofRefused(Box::new(err.refusal))),
     }
 }

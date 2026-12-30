@@ -1,65 +1,70 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
-    NativeCallbackHost, call_state_ok as call_ok, call_state_raw as call_state,
-    setup_migrated_host, slice_rev,
+    NativeCallbackHost, assert_proto_cmd_err_tag, call_proto, save_doc_proto_req, save_note_proto,
+    setup_migrated_host, slice_rev, upsert_container_proto,
 };
+
+fn set_primary_doc(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    container_id: &str,
+    document_id: Option<&str>,
+) -> pb::ProjectionContainerNode {
+    let resp: pb::SetContainerPrimaryDocumentResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/SetContainerPrimaryDocument",
+        &pb::SetContainerPrimaryDocumentRequest {
+            container_id: container_id.to_owned(),
+            document_id: document_id.map(str::to_owned),
+            runtime_peer_seed: "seed-proj-1".to_owned(),
+            user_id: None,
+        },
+    )
+    .unwrap();
+    resp.container.unwrap()
+}
 
 #[test]
 fn set_container_primary_document_and_inspect_blame_work_and_bump_expected_slices() {
     let (host, mut state) = setup_migrated_host();
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({ "id": "ctr-proj", "organizationId": "org-p1", "displayName": "Docs" }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-primary",
-            "documentId": "srv-doc-primary",
-            "containerId": "ctr-proj",
-            "runtimePeerSeed": "seed-proj-1",
-            "text": "First paragraph"
-        }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-primary",
-            "documentId": "srv-doc-primary",
-            "containerId": "ctr-proj",
-            "runtimePeerSeed": "seed-proj-2",
-            "text": "First paragraph updated"
-        }),
-    );
+    upsert_container_proto(&host, &mut state, "ctr-proj", "org-p1", Some("Docs"));
+    for (seed, text) in [
+        ("seed-proj-1", "First paragraph"),
+        ("seed-proj-2", "First paragraph updated"),
+    ] {
+        let mut req = save_doc_proto_req(
+            "doc-primary",
+            seed,
+            Some("ctr-proj"),
+            None,
+            None,
+            Some(text),
+        );
+        req.document_id = Some("srv-doc-primary".to_owned());
+        let _: pb::SaveDocumentResponse = call_proto(
+            &host,
+            &mut state,
+            "tearleads.engine.v1.EngineDocumentService/SaveDocument",
+            &req,
+        )
+        .unwrap();
+    }
 
     let explorer_before = slice_rev(&host, &mut state, "explorer");
     let contacts_before = slice_rev(&host, &mut state, "contacts");
-    let updated = call_ok(
-        &host,
-        &mut state,
-        "setContainerPrimaryDocument",
-        &json!({
-            "containerId": "ctr-proj",
-            "documentId": "srv-doc-primary",
-            "runtimePeerSeed": "seed-proj-1",
-        }),
-    );
-    assert_eq!(updated["result"]["container"]["id"], "ctr-proj");
+    let updated_ctr = set_primary_doc(&host, &mut state, "ctr-proj", Some("srv-doc-primary"));
+    assert_eq!(updated_ctr.id, "ctr-proj");
     assert_eq!(
-        updated["result"]["container"]["primaryDocumentId"],
-        "srv-doc-primary"
+        updated_ctr.primary_document_id.as_deref(),
+        Some("srv-doc-primary")
     );
     assert_eq!(
         slice_rev(&host, &mut state, "explorer"),
@@ -68,56 +73,55 @@ fn set_container_primary_document_and_inspect_blame_work_and_bump_expected_slice
     assert_eq!(slice_rev(&host, &mut state, "contacts"), contacts_before);
 
     // Clearing primaryDocumentId sets it back to null.
-    let cleared = call_ok(
-        &host,
-        &mut state,
-        "setContainerPrimaryDocument",
-        &json!({
-            "containerId": "ctr-proj",
-            "documentId": null,
-            "runtimePeerSeed": "seed-proj-1",
-        }),
-    );
-    assert!(cleared["result"]["container"]["primaryDocumentId"].is_null());
+    let cleared = set_primary_doc(&host, &mut state, "ctr-proj", None);
+    assert!(cleared.primary_document_id.is_none());
 
     // Focused document blame at default latest stop and explicit stopIndex 0.
-    let latest_blame = call_ok(
+    let blame_method = "tearleads.engine.v1.EngineDocumentService/InspectDocumentBlame";
+    let latest_blame: pb::InspectDocumentBlameResponse = call_proto(
         &host,
         &mut state,
-        "inspectDocumentBlame",
-        &json!({ "localId": "doc-primary" }),
-    );
-    let stop_count = latest_blame["result"]["stopCount"].as_u64().unwrap();
-    assert!(stop_count >= 2);
+        blame_method,
+        &pb::InspectDocumentBlameRequest {
+            local_id: "doc-primary".to_owned(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(latest_blame.stop_count >= 2);
     assert_eq!(
-        latest_blame["result"]["stopIndex"].as_i64().unwrap(),
-        i64::try_from(stop_count - 1).unwrap()
+        latest_blame.stop_index,
+        i64::try_from(latest_blame.stop_count - 1).unwrap()
     );
-    assert!(latest_blame["result"]["blame"]["textBlame"]["ranges"].is_array());
-    assert!(
-        latest_blame["result"]["blame"]["textBlame"]["totalCharacterCount"]
-            .as_u64()
-            .unwrap()
-            > 0
-    );
+    let text_blame = latest_blame.blame.unwrap().text_blame.unwrap();
+    assert_ne!(text_blame.ranges.len(), 0);
+    assert!(text_blame.total_character_count > 0);
 
-    let first_blame = call_ok(
+    let first_blame: pb::InspectDocumentBlameResponse = call_proto(
         &host,
         &mut state,
-        "inspectDocumentBlame",
-        &json!({ "localId": "doc-primary", "stopIndex": 0 }),
-    );
-    assert_eq!(first_blame["result"]["stopIndex"].as_i64().unwrap(), 0);
+        blame_method,
+        &pb::InspectDocumentBlameRequest {
+            local_id: "doc-primary".to_owned(),
+            stop_index: Some(0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(first_blame.stop_index, 0);
 
     // Missing document returns not_found.
-    let missing = call_state(
+    assert_proto_cmd_err_tag(
         &host,
         &mut state,
-        "inspectDocumentBlame",
-        &json!({ "localId": "no-such-doc" }),
+        blame_method,
+        &pb::InspectDocumentBlameRequest {
+            local_id: "no-such-doc".to_owned(),
+            ..Default::default()
+        },
+        ErrorCode::NotFound,
+        "not_found",
     );
-    assert_eq!(missing["ok"], false);
-    assert_eq!(missing["code"], "not_found");
 }
 
 fn seed_recovery_and_pending_fixtures(host: &NativeCallbackHost, state: &mut WasmEngineState) {
@@ -136,35 +140,22 @@ fn seed_recovery_and_pending_fixtures(host: &NativeCallbackHost, state: &mut Was
             })
             .unwrap();
     }
-    let _ = call_ok(
+    upsert_container_proto(host, state, "ctr-live", "org-rec", Some("Live Folder"));
+    save_note_proto(
         host,
         state,
-        "upsertContainer",
-        &json!({ "id": "ctr-live", "organizationId": "org-rec", "displayName": "Live Folder" }),
+        "doc-cont",
+        "ctr-live",
+        "seed-dl-1",
+        "partial body",
     );
-    let _ = call_ok(
+    save_note_proto(
         host,
         state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-cont",
-            "containerId": "ctr-live",
-            "runtimePeerSeed": "seed-dl-1",
-            "title": "Syncing Note",
-            "text": "partial body"
-        }),
-    );
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-att",
-            "containerId": "ctr-live",
-            "runtimePeerSeed": "seed-dl-2",
-            "title": "Attachment Note",
-            "text": "hydrated body"
-        }),
+        "doc-att",
+        "ctr-live",
+        "seed-dl-2",
+        "hydrated body",
     );
     let mut storage = HostStoragePort::new(host);
     for sql in [
@@ -187,100 +178,123 @@ fn seed_recovery_and_pending_fixtures(host: &NativeCallbackHost, state: &mut Was
     }
 }
 
+fn explorer_counts(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    org_id: &str,
+) -> (u64, u64) {
+    let mut explorer_params = pb::ExplorerSliceParams::default();
+    explorer_params.organization_id = Some(org_id.to_owned());
+    let snap: pb::GetSliceSnapshotResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot",
+        &pb::GetSliceSnapshotRequest {
+            params: Some(pb::get_slice_snapshot_request::Params::Explorer(
+                explorer_params,
+            )),
+        },
+    )
+    .unwrap();
+    let Some(pb::get_slice_snapshot_response::State::Explorer(explorer)) = snap.state else {
+        panic!("expected explorer slice state");
+    };
+    (
+        explorer.pending_download_count,
+        explorer.recovery_folder_count,
+    )
+}
+
 #[test]
 fn recovery_folders_and_pending_downloads_surface_in_commands_and_slice_snapshots() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let (host, mut state) = setup_migrated_host();
     seed_recovery_and_pending_fixtures(&host, &mut state);
 
     // Verify listPendingDownloads returns both content + attachment items.
-    let pending = call_ok(&host, &mut state, "listPendingDownloads", &json!({}));
-    let items = pending["result"]["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2);
-    assert!(
-        items
-            .iter()
-            .any(|i| i["kind"] == "content" && i["localId"] == "doc-cont")
-    );
-    assert!(items.iter().any(|i| i["kind"] == "attachment"
-        && i["localId"] == "doc-att"
-        && i["fileName"] == "brief.pdf"));
+    let pending: pb::ListPendingDownloadsResponse = call_proto(
+        &host,
+        &mut state,
+        "tearleads.engine.v1.EngineQueryService/ListPendingDownloads",
+        &pb::ListPendingDownloadsRequest {},
+    )
+    .unwrap();
+    assert_eq!(pending.items.len(), 2);
+    assert!(pending.items.iter().any(|item| matches!(
+        &item.item,
+        Some(pb::pending_download_item::Item::Content(c)) if c.local_id == "doc-cont"
+    )));
+    assert!(pending.items.iter().any(|item| matches!(
+        &item.item,
+        Some(pb::pending_download_item::Item::Attachment(a))
+            if a.local_id == "doc-att" && a.file_name == "brief.pdf"
+    )));
 
     // Verify Explorer and SyncQueues slices report exact pendingDownloadCount & recoveryFolderCount.
-    let explorer = call_ok(
-        &host,
-        &mut state,
-        "getSliceSnapshot",
-        &json!({ "slice": "explorer", "params": { "organizationId": "org-rec" } }),
-    );
-    assert_eq!(explorer["result"]["state"]["pendingDownloadCount"], 2);
-    assert_eq!(explorer["result"]["state"]["recoveryFolderCount"], 1);
+    assert_eq!(explorer_counts(&host, &mut state, "org-rec"), (2, 1));
+    assert_eq!(explorer_counts(&host, &mut state, "org-other"), (0, 0));
 
-    let other_org = call_ok(
+    let queues_snap: pb::GetSliceSnapshotResponse = call_proto(
         &host,
         &mut state,
-        "getSliceSnapshot",
-        &json!({ "slice": "explorer", "params": { "organizationId": "org-other" } }),
-    );
-    assert_eq!(other_org["result"]["state"]["pendingDownloadCount"], 0);
-    assert_eq!(other_org["result"]["state"]["recoveryFolderCount"], 0);
-
-    let queues = call_ok(
-        &host,
-        &mut state,
-        "getSliceSnapshot",
-        &json!({ "slice": "sync-queues" }),
-    );
-    assert_eq!(queues["result"]["state"]["pendingDownloadCount"], 2);
-    assert_eq!(queues["result"]["state"]["recoveryFolderCount"], 1);
+        "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot",
+        &pb::GetSliceSnapshotRequest {
+            params: Some(pb::get_slice_snapshot_request::Params::SyncQueues(
+                pb::SyncQueuesSliceParams::default(),
+            )),
+        },
+    )
+    .unwrap();
+    let Some(pb::get_slice_snapshot_response::State::SyncQueues(queues)) = queues_snap.state else {
+        panic!("expected sync-queues slice state");
+    };
+    assert_eq!(queues.pending_download_count, 2);
+    assert_eq!(queues.recovery_folder_count, 1);
 
     // List recovery folders for org-rec.
-    let folders = call_ok(
+    let folders: pb::ListRecoveryFoldersResponse = call_proto(
         &host,
         &mut state,
-        "listRecoveryFolders",
-        &json!({ "currentOrganizationId": "org-rec" }),
-    );
-    let folder_arr = folders["result"]["recoveryFolders"].as_array().unwrap();
-    assert_eq!(folder_arr.len(), 1);
-    assert_eq!(folder_arr[0]["containerId"], "ctr-dormant");
-    let revision = folder_arr[0]["revision"].as_str().unwrap().to_owned();
+        "tearleads.engine.v1.EngineContainerService/ListRecoveryFolders",
+        &pb::ListRecoveryFoldersRequest {
+            current_organization_id: Some("org-rec".to_owned()),
+            accessible_organizations: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(folders.recovery_folders.len(), 1);
+    assert_eq!(folders.recovery_folders[0].container_id, "ctr-dormant");
+    let revision = folders.recovery_folders[0].revision.clone();
 
     // Revision mismatch returns discarded: false and does NOT bump slice revisions.
     let explorer_rev = slice_rev(&host, &mut state, "explorer");
-    let wrong_discard = call_ok(
+    let discard_method = "tearleads.engine.v1.EngineContainerService/DiscardRecoveryFolder";
+    let wrong_discard: pb::DiscardRecoveryFolderResponse = call_proto(
         &host,
         &mut state,
-        "discardRecoveryFolder",
-        &json!({
-            "containerId": "ctr-dormant",
-            "organizationId": "org-rec",
-            "expectedRevision": "wrong-revision",
-        }),
-    );
-    assert_eq!(wrong_discard["result"]["discarded"], false);
+        discard_method,
+        &pb::DiscardRecoveryFolderRequest {
+            container_id: "ctr-dormant".to_owned(),
+            organization_id: "org-rec".to_owned(),
+            expected_revision: "wrong-revision".to_owned(),
+        },
+    )
+    .unwrap();
+    assert!(!wrong_discard.discarded);
     assert_eq!(slice_rev(&host, &mut state, "explorer"), explorer_rev);
 
     // Matching revision discards the folder, bumps slices, and clears recoveryFolderCount.
-    let ok_discard = call_ok(
+    let ok_discard: pb::DiscardRecoveryFolderResponse = call_proto(
         &host,
         &mut state,
-        "discardRecoveryFolder",
-        &json!({
-            "containerId": "ctr-dormant",
-            "organizationId": "org-rec",
-            "expectedRevision": revision,
-        }),
-    );
-    assert_eq!(ok_discard["result"]["discarded"], true);
+        discard_method,
+        &pb::DiscardRecoveryFolderRequest {
+            container_id: "ctr-dormant".to_owned(),
+            organization_id: "org-rec".to_owned(),
+            expected_revision: revision,
+        },
+    )
+    .unwrap();
+    assert!(ok_discard.discarded);
     assert_eq!(slice_rev(&host, &mut state, "explorer"), explorer_rev + 1);
-
-    let explorer_after = call_ok(
-        &host,
-        &mut state,
-        "getSliceSnapshot",
-        &json!({ "slice": "explorer", "params": { "organizationId": "org-rec" } }),
-    );
-    assert_eq!(explorer_after["result"]["state"]["recoveryFolderCount"], 0);
+    assert_eq!(explorer_counts(&host, &mut state, "org-rec").1, 0);
 }

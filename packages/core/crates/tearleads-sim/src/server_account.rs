@@ -23,8 +23,8 @@ use crate::server_types::{SimServer, sign_sim_root_identity_pop};
 
 /// Device chain of one user.
 #[derive(Debug, Clone, Default)]
-struct SimDeviceChain {
-    links: Vec<Value>,
+pub(crate) struct SimDeviceChain {
+    pub(crate) links: Vec<Value>,
     head: Value,
     key_envelopes: Value,
     sealed_user_keyring: Value,
@@ -33,8 +33,8 @@ struct SimDeviceChain {
 /// One user's published identity, device chain, and memberships.
 #[derive(Debug, Clone, Default)]
 pub struct SimAccount {
-    identity: Value,
-    chain: SimDeviceChain,
+    pub(crate) identity: Value,
+    pub(crate) chain: SimDeviceChain,
     memberships: Vec<Value>,
 }
 

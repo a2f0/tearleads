@@ -62,10 +62,21 @@ impl AppWorld {
     /// # Errors
     /// Returns [`SimError`] if a database, an enrollment or a signature fails.
     pub fn new(seed: u64, device_names: &[&str]) -> Result<Self, SimError> {
+        Self::new_inner(seed, device_names, None)
+    }
+
+    pub(crate) fn new_inner(
+        seed: u64,
+        device_names: &[&str],
+        transparency: Option<crate::transparency::SimTransparencyConfig>,
+    ) -> Result<Self, SimError> {
         let mut rng = SimRng::new(seed);
         let directory = TempSimDir::new("app", seed)?;
         let clock = SimClock::new_root(1_775_000_000_000);
         let server = Arc::new(Mutex::new(SimServer::default()));
+        if let Some(config) = transparency {
+            let _ = lock_server(&server)?.enable_transparency_with_config(seed, config)?;
+        }
         let user = AppUser {
             user_id: random_uuid_v4(&mut rng)?,
             organization_id: random_uuid_v4(&mut rng)?,

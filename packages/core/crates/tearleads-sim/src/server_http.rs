@@ -9,7 +9,7 @@ use tearleads_client::ports::{
 };
 
 use crate::request_log::{OBJECT_STORE, SimRequestOutcome};
-use crate::rng::{SimClock, format_utc_iso_ms};
+use crate::rng::SimClock;
 use crate::server_access::user_can_read_document;
 use crate::server_account::handle_account_route;
 use crate::server_discovery::{document_lane, handle_lanes, parent_lane};
@@ -19,6 +19,7 @@ use crate::server_mutations::handle_mutation_route;
 use crate::server_projections::handle_projection_route;
 use crate::server_types::SimServer;
 use crate::server_verify::verify_auth_challenge_signature;
+use crate::transparency::wire::dispatch_api_with_transparency;
 
 /// Canonical simulated API origin.
 pub const SIM_API_ORIGIN: &str = "https://sim-api.tearleads.test";
@@ -131,14 +132,18 @@ impl SimHttpPort {
             && !path.starts_with("/auth/")
         {
             *rem -= 1;
-            return Ok(json_response(
-                500,
-                &json!({ "code": "transient_sim_fault", "error": "injected 500" }),
-            ));
+            let body = json!({ "code": "transient_sim_fault", "error": "injected 500" });
+            return Ok(json_response(500, &body));
         }
 
-        let now_iso = format_utc_iso_ms(self.clock.cluster_ms());
-        Ok(route_api_request(srv, &self.device_id, req, path, &now_iso))
+        let ms = self.clock.cluster_ms();
+        Ok(dispatch_api_with_transparency(
+            srv,
+            &self.device_id,
+            req,
+            path,
+            ms,
+        ))
     }
 }
 
@@ -148,10 +153,8 @@ fn resolve_authenticated_user(
     req: &HttpRequest,
 ) -> Result<String, HttpResponse> {
     let Some(tok) = bearer_token(&req.headers) else {
-        return Err(json_response(
-            401,
-            &json!({ "code": "unauthorized", "error": "missing bearer token" }),
-        ));
+        let body = json!({ "code": "unauthorized", "error": "missing bearer token" });
+        return Err(json_response(401, &body));
     };
     if let Some(rem) = srv.faults.expire_next_session_requests.get_mut(device_id)
         && *rem > 0
@@ -163,20 +166,16 @@ fn resolve_authenticated_user(
     if srv.expired_sessions.contains(tok) {
         srv.audit.session_refresh_rejections =
             srv.audit.session_refresh_rejections.saturating_add(1);
-        return Err(json_response(
-            401,
-            &json!({ "code": "session_refresh_required", "error": "Session expired" }),
-        ));
+        let body = json!({ "code": "session_refresh_required", "error": "Session expired" });
+        return Err(json_response(401, &body));
     }
     srv.sessions.get(tok).cloned().ok_or_else(|| {
-        json_response(
-            401,
-            &json!({ "code": "session_invalid", "error": "invalid session" }),
-        )
+        let body = json!({ "code": "session_invalid", "error": "invalid session" });
+        json_response(401, &body)
     })
 }
 
-fn route_api_request(
+pub(crate) fn route_api_request(
     srv: &mut SimServer,
     device_id: &str,
     req: &HttpRequest,

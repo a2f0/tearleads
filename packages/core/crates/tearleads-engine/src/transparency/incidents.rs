@@ -10,12 +10,17 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_core::transparency::{
     CheckpointSlot, ConflictingCheckpointRef, SignedTransparencyCheckpoint,
+    TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
+    verify_transparency_proof_envelope_detailed,
 };
 
 use super::types::{
-    TransparencyEnforcementContext, TransparencyEnforcementError, TransparencyIncidentReport,
+    StorageRef, TransparencyEnforcementContext, TransparencyEnforcementError,
+    TransparencyIncidentReport,
 };
+use super::wire::{TransparencyInFlight, WireVerifyMeta};
 use crate::backup::IncidentRecordingOutcome;
+use crate::sync::SyncError;
 
 const TRANSPARENCY_INCIDENT_OBJECT_KIND: &str = "unknown";
 
@@ -285,4 +290,79 @@ pub(super) fn security_violation_without_write(
             incident_recording: IncidentRecordingOutcome::Failed(rollback_error),
         }),
     }
+}
+
+/// Records a proven security violation (`rollback`, `equivocation`, or
+/// consistency `hash_mismatch`) from wire-level envelope verification without
+/// mutating `transparency_log_pins`.
+pub(super) fn record_wire_security_violation(
+    storage: &mut dyn StoragePort,
+    manifest: &TransparencyTrustManifest,
+    in_flight: &TransparencyInFlight,
+    envelope: &TransparencyProofEnvelope,
+    meta: &WireVerifyMeta,
+    err: tearleads_core::transparency::TransparencyProofError,
+) -> SyncError {
+    let log_id = err
+        .log_id
+        .unwrap_or_else(|| manifest.global_log.log_id.clone());
+    let ctx = TransparencyEnforcementContext {
+        manifest,
+        captured: &in_flight.captured,
+        envelope,
+        required_leaves: &[],
+        required_log_ids: &[],
+        policy: TransparencyVerificationPolicy::default(),
+        trust_domain: Some(&meta.api_origin),
+        operation: in_flight.route.operation_tag(),
+        organization_id: None,
+        now_unix_seconds: meta.now_unix_seconds,
+        now_iso: &meta.now_iso,
+    };
+    let mut wrapped = StorageRef(storage);
+    record_security_violation(
+        &mut wrapped,
+        &ctx,
+        &log_id,
+        err.refusal,
+        ViolationEvidenceAuth {
+            current_authenticated: err.current_authenticated,
+            witnessed_authenticated: err.witnessed_authenticated,
+            bundle_index: err.bundle_index,
+            conflicting_pair: err.conflicting_pair,
+        },
+    )
+    .into_sync_error()
+}
+
+/// Inspects a syntactically valid `transparencyProof` envelope's signed
+/// checkpoints against `in_flight.captured` before returning an early leaf or
+/// obligation extraction refusal, so a malicious server cannot evade durable
+/// `security_incidents` recording by pairing a signed rollback/equivocation
+/// with omitted `canonicalLeafJson` or compact inclusions.
+pub(super) fn probe_envelope_checkpoint_violation(
+    storage: &mut dyn StoragePort,
+    manifest: &TransparencyTrustManifest,
+    in_flight: &TransparencyInFlight,
+    envelope: &TransparencyProofEnvelope,
+    meta: &WireVerifyMeta,
+) -> Option<SyncError> {
+    manifest.validate().ok()?;
+    let expected_anchors = in_flight.captured.expected_anchors_map();
+    let Err(err) = verify_transparency_proof_envelope_detailed(
+        manifest,
+        &expected_anchors,
+        envelope,
+        &[],
+        &[],
+        TransparencyVerificationPolicy {
+            require_witnessed_inclusion: false,
+            allow_expired_freshness: true,
+        },
+        meta.now_unix_seconds,
+    ) else {
+        return None;
+    };
+    err.is_security_violation()
+        .then(|| record_wire_security_violation(storage, manifest, in_flight, envelope, meta, err))
 }
