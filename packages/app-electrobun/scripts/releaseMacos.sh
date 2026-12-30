@@ -57,7 +57,6 @@ configure_macos_signing "$TF_TIER"
 if [[ "$ACTION" == upload ]]; then validate_tf_state_env; fi
 
 export ELECTROBUN_RELEASE_TIER="$TIER"
-bun --no-env-file --config=/dev/null "$REPO_ROOT/scripts/lib/validateTransparencyManifestEnv.ts" "$TIER"
 if [[ "$TIER" == staging ]]; then
   CHANNEL=canary
   BUCKET=tearleads-downloads-staging
@@ -77,6 +76,7 @@ fi
 # Link any dependency a pull added before the workspace build resolves it.
 sh "$REPO_ROOT/scripts/lib/prepareWorkspace.sh"
 bunx turbo run build --filter='app-electrobun^...'
+bun --no-env-file --config=/dev/null "$REPO_ROOT/packages/core/scripts/validateTransparencyManifestEnv.ts" "$TIER"
 sh "$REPO_ROOT/scripts/lib/buildBrandImages.sh" electrobun
 sh "$PACKAGE_DIR/scripts/buildElectrobun.sh" --env="$CHANNEL"
 ARTIFACT_DIR="$PACKAGE_DIR/build/artifacts"

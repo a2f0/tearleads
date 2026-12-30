@@ -32,7 +32,7 @@ case "$1" in
 esac
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO_ROOT"
-bun --no-env-file --config=/dev/null scripts/lib/validateTransparencyManifestEnv.ts "$1"
+bun --no-env-file --config=/dev/null packages/core/scripts/validateTransparencyManifestEnv.ts "$1"
 bunx turbo run build --filter='app-electrobun^...'
 # Hutch invokes tar with native Windows paths. Git Bash's GNU tar treats the
 # drive letter as a remote host, so prefer Windows' bundled bsdtar for packaging.

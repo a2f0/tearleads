@@ -79,14 +79,9 @@ export async function runMacosRelease(
         join(packageDir, "scripts", name),
       );
     }
-    mkdirSync(join(root, "scripts/lib"), { recursive: true });
-    cpSync(
-      join(
-        import.meta.dirname,
-        "../../../scripts/lib/validateTransparencyManifestEnv.ts",
-      ),
-      join(root, "scripts/lib/validateTransparencyManifestEnv.ts"),
-    );
+    const sourceRoot = join(import.meta.dirname, "../../..");
+    symlinkSync(join(sourceRoot, "packages/core"), join(root, "packages/core"));
+    symlinkSync(join(sourceRoot, "node_modules"), join(root, "node_modules"));
     await write("bin/git", gitStub);
     symlinkSync(process.execPath, join(root, "bin/bun"));
     await write("bin/uname", '#!/bin/sh\necho "Darwin arm64"');

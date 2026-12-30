@@ -29,6 +29,7 @@ service TransparencyService {
   rpc SignTransparencyCheckpoint(SignTransparencyCheckpointRequest) returns (SignTransparencyCheckpointResponse);
   rpc VerifyTransparencyCheckpoint(VerifyTransparencyCheckpointRequest) returns (VerifyTransparencyCheckpointResponse);
   rpc ParseC2spCosignatureLine(ParseC2spCosignatureLineRequest) returns (ParseC2spCosignatureLineResponse);
+  rpc ValidateTransparencyTrustManifest(ValidateTransparencyTrustManifestRequest) returns (ValidateTransparencyTrustManifestResponse);
 }
 
 // Hash framing for Merkle tree roots and proofs. Unspecified (proto3 zero
@@ -323,6 +324,28 @@ message ParseC2spCosignatureLineSuccess {
 message ParseC2spCosignatureLineResponse {
   oneof outcome {
     ParseC2spCosignatureLineSuccess cosignature = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// Strictly parses and validates a canonical JSON `TransparencyTrustManifest` v1
+// string with the exact `tearleads-core` rules enforced by `SyncInit`. When
+// `expected_tier` is set (`"local"`, `"staging"`, or `"prod"`), also requires
+// `manifest.tier == expected_tier`.
+message ValidateTransparencyTrustManifestRequest {
+  string manifest_json = 1 [(require_well_formed) = true];
+  optional string expected_tier = 2 [(require_well_formed) = true];
+}
+
+message ValidateTransparencyTrustManifestSuccess {
+  string tier = 1;
+  string global_log_id = 2;
+  uint32 org_shard_count = 3;
+}
+
+message ValidateTransparencyTrustManifestResponse {
+  oneof outcome {
+    ValidateTransparencyTrustManifestSuccess valid = 1;
     KeyingRefusal refusal = 2;
   }
 }

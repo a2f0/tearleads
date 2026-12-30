@@ -242,21 +242,34 @@ test.each([
 );
 
 test.each([
-  ["staging", "missing-team-id"],
-  ["production", "lowercase-team-id"],
-  ["production", "short-team-id"],
+  [
+    "staging",
+    "missing-team-id",
+    "TEAM_ID must be the 10-character Apple team ID that signs com.tearleads.staging.app",
+  ],
+  [
+    "production",
+    "lowercase-team-id",
+    "TEAM_ID must be the 10-character Apple team ID that signs com.tearleads.app",
+  ],
+  [
+    "production",
+    "short-team-id",
+    "TEAM_ID must be the 10-character Apple team ID that signs com.tearleads.app",
+  ],
+  [
+    "production",
+    "bad-manifest",
+    'Invalid BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON: transparency trust manifest tier must be "prod"',
+  ],
 ] as const)(
   "%s %s stops the deploy before anything is built",
-  async (tier, failure) => {
+  async (tier, failure, expectedError) => {
     const fixture = await deployFixture(tier, failure);
     try {
       const result = fixture.run();
       expect(result.exitCode).not.toBe(0);
-      expect(result.stderr.toString()).toContain(
-        `TEAM_ID must be the 10-character Apple team ID that signs ${
-          tier === "staging" ? "com.tearleads.staging.app" : "com.tearleads.app"
-        }`,
-      );
+      expect(result.stderr.toString()).toContain(expectedError);
       expect(await Bun.file(fixture.log).exists()).toBe(false);
     } finally {
       await fixture.cleanup();

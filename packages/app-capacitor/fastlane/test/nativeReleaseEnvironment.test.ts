@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { resolve } from "node:path";
 import {
   nativeReleaseTargetPath,
@@ -82,8 +83,22 @@ describe("native release environments", () => {
   });
 
   test("imports tier-scoped VITE_TRANSPARENCY_TRUST_MANIFEST_JSON without leaking production into staging", async () => {
-    const manifestFor = (tier: "staging" | "prod") =>
-      `{"version":1,"tier":"${tier}","globalLog":{"logId":"transparency.tearleads.com/v1/${tier}","logMlDsa87PublicKey":"AAAA","c2spEd25519PublicKey":null,"genesisAnchor":{"treeSize":0,"logRoot":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sourceCheckpoint":null},"witnesses":[{"witnessId":"witness.tearleads.com/v1/${tier}","algorithm":"ed25519-cosignature-v1","publicKey":"BBBB"}],"requiredWitnesses":1,"maxColludingFaults":0},"orgShards":{}}`;
+    const mlDsaPk = Buffer.alloc(2592, 0x42).toString("base64");
+    const witnessKey = () =>
+      Buffer.from(
+        generateKeyPairSync("ed25519")
+          .publicKey.export({ type: "spki", format: "der" })
+          .subarray(-32),
+      ).toString("base64");
+    const manifestFor = (tier: "staging" | "prod") => {
+      const count = tier === "prod" ? 4 : 1;
+      const witnesses = Array.from(
+        { length: count },
+        (_, i) =>
+          `{"witnessId":"w${i + 1}.tearleads.com/v1","algorithm":"ed25519-cosignature-v1","publicKey":"${witnessKey()}"}`,
+      ).join(",");
+      return `{"version":1,"tier":"${tier}","globalLog":{"logId":"transparency.tearleads.com/v1/${tier}","logMlDsa87PublicKey":"${mlDsaPk}","c2spEd25519PublicKey":null,"genesisAnchor":{"treeSize":0,"logRoot":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sourceCheckpoint":null},"witnesses":[${witnesses}],"requiredWitnesses":${tier === "prod" ? 3 : 1},"maxColludingFaults":${tier === "prod" ? 1 : 0}},"orgShards":{}}`;
+    };
     const prodManifest = manifestFor("prod");
     const stagingManifest = manifestFor("staging");
     const prodShared = `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='${prodManifest}'\n`;
@@ -124,7 +139,7 @@ describe("native release environments", () => {
       ),
     ).toBe(prodManifest);
 
-    // Cross-tier, truncated, and malformed manifests fail closed before build.
+    // Cross-tier, truncated, and malformed manifests fail closed via Rust core.
     for (const [shared, app, tier, expectedError] of [
       [
         `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='${stagingManifest}'\n`,
@@ -136,13 +151,13 @@ describe("native release environments", () => {
         "",
         `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='{"version":1,"tier":"staging","globalLog":{"logId":"x"}}'\n`,
         "staging",
-        "exact keys",
+        "exact required keys",
       ],
       [
         "",
         "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON={tier:staging}\n",
         "staging",
-        "must be valid JSON",
+        "single quotes",
       ],
     ] as const) {
       await expect(

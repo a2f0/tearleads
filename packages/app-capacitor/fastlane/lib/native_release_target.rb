@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'dotenv'
-require 'json'
+require 'open3'
 require 'uri'
 
 NATIVE_RELEASE_TARGETS = {
@@ -217,152 +217,23 @@ rescue URI::InvalidURIError
   'must be an absolute URL with a host'
 end
 
-NATIVE_MANIFEST_KEYS = %w[globalLog orgShards tier version].freeze
-NATIVE_MANIFEST_LOG_KEYS = %w[
-  c2spEd25519PublicKey
-  genesisAnchor
-  logId
-  logMlDsa87PublicKey
-  maxColludingFaults
-  requiredWitnesses
-  witnesses
-].freeze
-NATIVE_MANIFEST_GENESIS_KEYS = %w[logRoot sourceCheckpoint treeSize].freeze
-NATIVE_MANIFEST_SOURCE_KEYS = %w[breakGlassDr logId logRoot treeSize].freeze
-NATIVE_MANIFEST_WITNESS_KEYS = %w[algorithm publicKey witnessId].freeze
-NATIVE_MANIFEST_WITNESS_ALGS = %w[ed25519-cosignature-v1 tearleads-ml-dsa-87].freeze
-NATIVE_MANIFEST_HEX_RE = /\A[0-9a-f]{64}\z/
-
-def native_manifest_exact_keys_problem(value, expected, label)
-  return "#{label} must be a JSON object" unless value.is_a?(Hash)
-  return nil if value.keys.sort == expected
-
-  "#{label} must have exact keys [#{expected.join(', ')}]"
-end
-
-def native_manifest_non_empty_string?(value)
-  value.is_a?(String) && !value.strip.empty?
-end
-
-def native_manifest_hex_digest?(value)
-  value.is_a?(String) && NATIVE_MANIFEST_HEX_RE.match?(value)
-end
-
-def native_manifest_source_fields_problem(src, label)
-  return "#{label}.breakGlassDr must be a boolean" unless [true, false].include?(src['breakGlassDr'])
-  return "#{label}.logId must be a non-empty string" unless native_manifest_non_empty_string?(src['logId'])
-  return "#{label}.logRoot must be a 64-character hex digest" unless native_manifest_hex_digest?(src['logRoot'])
-  return "#{label}.treeSize must be a positive integer" unless src['treeSize'].is_a?(Integer) && src['treeSize'] >= 1
-
-  nil
-end
-
-def native_manifest_source_problem(src, label)
-  return nil if src.nil?
-
-  native_manifest_exact_keys_problem(src, NATIVE_MANIFEST_SOURCE_KEYS, label) ||
-    native_manifest_source_fields_problem(src, label)
-end
-
-def native_manifest_genesis_source_problem(genesis, label)
-  source = genesis['sourceCheckpoint']
-  return "#{label}.sourceCheckpoint must be null when treeSize is 0" if genesis['treeSize'].zero? && !source.nil?
-  return "#{label}.sourceCheckpoint is required when treeSize > 0" if genesis['treeSize'].positive? && source.nil?
-
-  native_manifest_source_problem(source, "#{label}.sourceCheckpoint")
-end
-
-def native_manifest_genesis_problem(genesis, label)
-  err = native_manifest_exact_keys_problem(genesis, NATIVE_MANIFEST_GENESIS_KEYS, label)
-  return err if err
-
-  size = genesis['treeSize']
-  return "#{label}.treeSize must be a non-negative integer" unless size.is_a?(Integer) && size >= 0
-  return "#{label}.logRoot must be a 64-character hex digest" unless native_manifest_hex_digest?(genesis['logRoot'])
-
-  native_manifest_genesis_source_problem(genesis, label)
-end
-
-def native_manifest_witness_problem(witness, label)
-  err = native_manifest_exact_keys_problem(witness, NATIVE_MANIFEST_WITNESS_KEYS, label)
-  return err if err
-  return "#{label}.witnessId must be a non-empty string" unless native_manifest_non_empty_string?(witness['witnessId'])
-  return "#{label}.algorithm is unsupported" unless NATIVE_MANIFEST_WITNESS_ALGS.include?(witness['algorithm'])
-  return "#{label}.publicKey must be a non-empty string" unless native_manifest_non_empty_string?(witness['publicKey'])
-
-  nil
-end
-
-def native_manifest_quorum_problem(log, count, label)
-  req = log['requiredWitnesses']
-  faults = log['maxColludingFaults']
-  req_ok = req.is_a?(Integer) && req.between?(1, count)
-  return "#{label}.requiredWitnesses must satisfy 1 <= M <= witnesses.length" unless req_ok
-
-  faults_ok = faults.is_a?(Integer) && faults >= 0 && ((2 * req) - count) > faults
-  return "#{label}.maxColludingFaults violates quorum intersection" unless faults_ok
-
-  nil
-end
-
-def native_manifest_witnesses_problem(log, label)
-  witnesses = log['witnesses']
-  return "#{label}.witnesses must be a non-empty array" unless witnesses.is_a?(Array) && !witnesses.empty?
-
-  witnesses.each_with_index do |witness, idx|
-    err = native_manifest_witness_problem(witness, "#{label}.witnesses[#{idx}]")
-    return err if err
-  end
-  native_manifest_quorum_problem(log, witnesses.length, label)
-end
-
-def native_manifest_log_keys_problem(log, label)
-  ml_pk = log['logMlDsa87PublicKey']
-  return "#{label}.logId must be a non-empty string" unless native_manifest_non_empty_string?(log['logId'])
-  return "#{label}.logMlDsa87PublicKey must be a non-empty string" unless native_manifest_non_empty_string?(ml_pk)
-
-  ed_pk = log['c2spEd25519PublicKey']
-  return nil if ed_pk.nil? || native_manifest_non_empty_string?(ed_pk)
-
-  "#{label}.c2spEd25519PublicKey must be null or a non-empty string"
-end
-
-def native_manifest_trusted_log_problem(log, label)
-  native_manifest_exact_keys_problem(log, NATIVE_MANIFEST_LOG_KEYS, label) ||
-    native_manifest_log_keys_problem(log, label) ||
-    native_manifest_genesis_problem(log['genesisAnchor'], "#{label}.genesisAnchor") ||
-    native_manifest_witnesses_problem(log, label)
-end
-
-def native_manifest_shards_problem(shards)
-  return 'orgShards must be a JSON object' unless shards.is_a?(Hash)
-
-  shards.each do |org_id, shard|
-    err = native_manifest_trusted_log_problem(shard, "orgShards.#{org_id}")
-    return err if err
-  end
-  nil
-end
-
-def native_release_parsed_manifest_problem(parsed)
-  err = native_manifest_exact_keys_problem(parsed, NATIVE_MANIFEST_KEYS, 'manifest')
-  return err if err
-  return 'must have version 1' unless parsed['version'] == 1
-
-  expected = NATIVE_RELEASE_TIER == 'staging' ? 'staging' : 'prod'
-  return "tier must be \"#{expected}\" (got #{parsed['tier'].inspect})" unless parsed['tier'] == expected
-
-  native_manifest_trusted_log_problem(parsed['globalLog'], 'globalLog') ||
-    native_manifest_shards_problem(parsed['orgShards'])
-end
+NATIVE_MANIFEST_VALIDATOR_PATH = File.join(
+  NATIVE_REPO_ROOT,
+  'packages/core/scripts/validateTransparencyManifestEnv.ts'
+)
 
 def native_release_transparency_manifest_problem(value)
   raw = value.to_s.strip
   return nil if raw.empty?
 
-  native_release_parsed_manifest_problem(JSON.parse(raw))
-rescue JSON::ParserError
-  'must be valid JSON (check single quotes in dotenv files)'
+  env = { 'VITE_TRANSPARENCY_TRUST_MANIFEST_JSON' => raw }
+  cmd = ['bun', '--no-env-file', '--config=/dev/null', NATIVE_MANIFEST_VALIDATOR_PATH,
+         NATIVE_RELEASE_TIER, 'VITE_TRANSPARENCY_TRUST_MANIFEST_JSON']
+  output, status = Open3.capture2e(env, *cmd)
+  return nil if status.success?
+
+  message = output.strip.delete_prefix('Invalid VITE_TRANSPARENCY_TRUST_MANIFEST_JSON: ').delete_suffix('.')
+  message.empty? ? 'failed transparency trust manifest validation' : message
 end
 
 def raise_native_release_env_error!(message)
