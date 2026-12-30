@@ -347,16 +347,27 @@ after migrations to create or verify the active `transparency_logs` row
 a populated database without a genesis snapshot, a non-`active` log, or a key
 mismatch) and bootstrap its initial witnessed checkpoint (including tree size 0)
 before publishing the Worker; first deploys therefore fail closed if witness
-quorum cannot be reached. Keep an offline backup of those signing seeds: losing
-or rotating them requires retiring the affected log and cutting over to a new
-`logId` with a genesis snapshot. The deploy refuses to drop Worker-held
+quorum cannot be reached. Derive matching client release trust manifests
+(`BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON` /
+`VITE_TRANSPARENCY_TRUST_MANIFEST_JSON`) directly from those Worker env vars
+and verify zero key/quorum drift before shipping with
+[`packages/api/scripts/exportTransparencyManifest.ts`](../../packages/api/scripts/exportTransparencyManifest.ts)
+(`--tier <staging|prod> --format dotenv-web|dotenv-capacitor` or
+`--verify-env <VAR>` / `--verify-file <PATH>`; pass `--genesis-tree-size`,
+`--genesis-log-root`, and `--source-checkpoint-json` for both export and verify
+after a cutover to a non-default `logId`, and note the CLI targets the tier
+global log and fails closed if unpinned `/shards/` logs are configured). Keep
+an offline backup of those signing seeds: losing or rotating them requires
+retiring the affected log and cutting over to a new `logId` with a genesis
+snapshot. The deploy refuses to drop Worker-held
 `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` or `TRANSPARENCY_ACTIVE_LOG_ID` unless
-`TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1` or `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`
-is explicitly set (each independent of `TWO_FACTOR_SECRET_KEY_RESET`). On a
-never-published tier whose Worker has no secrets yet, pass all applicable
-`*_RESET=1` flags (`TWO_FACTOR_SECRET_KEY_RESET=1`,
-`TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1`, `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`)
-on the first deploy when those variables are intentionally absent.
+`TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1` or
+`TRANSPARENCY_ACTIVE_LOG_ID_RESET=1` is explicitly set (each independent of
+`TWO_FACTOR_SECRET_KEY_RESET`). On a never-published tier whose Worker has no
+secrets yet, pass all applicable `*_RESET=1` flags
+(`TWO_FACTOR_SECRET_KEY_RESET=1`, `TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1`,
+`TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`) on the first deploy when those variables
+are intentionally absent.
 
 Neither tier deployment applies the downloads stack. After a teardown, apply it
 from a saved plan before publishing a desktop release. The wrapper runs
