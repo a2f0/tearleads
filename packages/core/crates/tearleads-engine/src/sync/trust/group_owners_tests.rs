@@ -8,13 +8,15 @@ use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::admin_roster_vouching_fixtures::{MEMBER_GRP, ORG_ID};
+use crate::admin::tests::admin_roster_vouching_fixtures::{MEMBER_GRP, ORG_ID};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{share_container_to, share_container_with_writer};
-use crate::sync_container_stale_projection_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    share_container_to, share_container_with_writer,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::{
     NOW, Op, Sent, World, assert_refused, folder_in, run,
 };
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, make_group_policy,
 };
 use crate::test_support::TestRng;

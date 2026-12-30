@@ -239,7 +239,7 @@ follow-up crawl made meanwhile lists at once. A crawl costs one request for
 every 32 lanes; a lane with more children than its share of the 500-row page, 15
 in a full batch, continues in a later request, beside the lanes of the children
 it was served
-([`sync_containers_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync_containers_tests.rs)).
+([`sync_containers_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync/tests/sync_containers_tests.rs)).
 
 Before listings covered documents, every opened document probed once per
 session: the first restart cost 23 requests with two notes and 35 with eight.

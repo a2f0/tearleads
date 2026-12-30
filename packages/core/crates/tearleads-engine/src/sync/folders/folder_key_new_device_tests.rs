@@ -10,7 +10,7 @@ use crate::sync::mutations::{
     ContainerShareRecipient, UserEncryptionTarget, rebase_container_writer_projection,
     share_container,
 };
-use crate::sync_container_stale_projection_helpers::{NOW, folder_in};
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::test_support::TestRng;
 
 use super::fixture::{Removed, device_from_before};

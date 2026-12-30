@@ -33,7 +33,7 @@ use crate::admin::policy_mutations_ops::{
 use crate::admin::policy_types::{
     MemberEncryptionTarget, PrincipalHeadRef, PrincipalProjectionEntry, PrincipalSigner,
 };
-use crate::admin_roster_vouching_fixtures::MockRosterHttp;
+use crate::admin::tests::admin_roster_vouching_fixtures::MockRosterHttp;
 use crate::test_support::TestRng;
 
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;

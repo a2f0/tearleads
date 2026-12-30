@@ -1,7 +1,7 @@
 //! The devices of somebody who signed the policy of an organization.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::admin_shared_org_rotation_history_fixtures::device_signer;
+use crate::admin::tests::admin_shared_org_rotation_history_fixtures::device_signer;
 use crate::sync::held_people_fixtures::has_seen_other_devices;
 use crate::sync::trust::organization_admins_folder_fixtures::founded_with;
 

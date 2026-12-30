@@ -6,7 +6,9 @@ use tearleads_client::ports::HttpRequest;
 use tearleads_core::canonical::StringMap;
 
 use crate::admin::group_commit::GroupCommitChange;
-use crate::admin_group_commit_fixtures::{ADMINS, ORG, Organization, SIGNED_AT, TEAM};
+use crate::admin::tests::admin_group_commit_fixtures::{
+    ADMINS, ORG, Organization, SIGNED_AT, TEAM,
+};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::documents::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
@@ -17,15 +19,15 @@ use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
 use crate::sync::steps::repair::step_recipient_refresh_fixtures::{CLOCK, group_of, policy_answer};
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, document_in};
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };
-use crate::sync_container_stale_projection_helpers::rekeyed_for;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_stale_projection_helpers::rekeyed_for;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan, signer_keys_for, status_resp,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, document_in};
 use crate::test_support::{TestRng, seed_container};
 
 const TARGET: &str = "ctr-target";

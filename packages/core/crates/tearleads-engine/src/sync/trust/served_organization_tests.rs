@@ -13,7 +13,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationContext};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     SplitMixRng, UserActor, make_group_policy, make_root_plan, signer_keys_for,
 };
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db, seed_container};

@@ -4,9 +4,9 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
 
-use crate::admin_group_commit_fixtures::TEAM;
-use crate::sync_container_test_helpers::RecordedRequest;
-use crate::sync_transport_tests::json_resp;
+use crate::admin::tests::admin_group_commit_fixtures::TEAM;
+use crate::sync::tests::sync_container_test_helpers::RecordedRequest;
+use crate::sync::tests::sync_transport_tests::json_resp;
 
 use crate::sync::SyncError;
 use crate::sync::mutations::GroupPrincipalPolicyRef;

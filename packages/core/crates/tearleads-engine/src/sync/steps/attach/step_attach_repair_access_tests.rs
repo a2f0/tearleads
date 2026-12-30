@@ -17,13 +17,17 @@ use tearleads_client::repos::document_runtime::{
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 
-use crate::admin_group_commit_fixtures::{ADMINS, Organization, SIGNED_AT as ORG_SIGNED_AT};
+use crate::admin::tests::admin_group_commit_fixtures::{
+    ADMINS, Organization, SIGNED_AT as ORG_SIGNED_AT,
+};
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync_container_query_helpers::{encode_document_query_response, share_container_to};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_document_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, signer_keys_for, status_resp,
 };
-use crate::sync_realtime_tests::MockWs;
+use crate::sync::tests::sync_realtime_tests::MockWs;
 
 use super::repair_tests::{
     BROKEN_BINDING, BROKEN_BLOB, PAYLOAD, bind_ack_resp, broken_listing, dummy_summary,

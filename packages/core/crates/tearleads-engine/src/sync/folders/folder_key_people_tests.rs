@@ -4,9 +4,9 @@
 
 use serde_json::{Value, json};
 
-use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_stale_projection_helpers::NOW;
-use crate::sync_container_test_helpers::SplitMixRng;
+use crate::sync::tests::sync_container_query_helpers::share_container_at;
+use crate::sync::tests::sync_container_stale_projection_helpers::NOW;
+use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 
 use super::fixture::{DOCUMENT, ROOT, SUB, served_in};
 use super::people_fixture::{

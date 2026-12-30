@@ -9,12 +9,12 @@ use tearleads_sqlite::NativeSqliteConnection;
 use super::policy_history_signers::SignerWarmup;
 use super::policy_history_walk::VerifiedPageSlice;
 use crate::sync::held_people_fixtures::has_seen_other_devices;
-use crate::sync::verified_read::VerifiedReadProgress;
-use crate::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
 };
-use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use crate::sync::verified_read::VerifiedReadProgress;
+use crate::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
 const ORIGIN: &str = "https://api.tearleads.test";

@@ -24,8 +24,8 @@ use zeroize::Zeroizing;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync_container_query_helpers::encode_container_query_response;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
     make_root_plan,
 };

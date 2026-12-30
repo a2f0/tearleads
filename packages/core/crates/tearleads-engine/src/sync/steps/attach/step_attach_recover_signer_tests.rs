@@ -4,8 +4,8 @@ use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 
 use super::unused_tests::{BLOB, restore};
 use super::*;
+use crate::sync::tests::sync_device_chain_tests::pin_fixture_root_identity;
 use crate::sync::trust::held_people_fixtures::{has_seen_other_devices, two_danas};
-use crate::sync_device_chain_tests::pin_fixture_root_identity;
 
 /// The server offers two copies of a file, and says that Dana stored the newer one. This
 /// device has seen other devices of hers than the server shows.

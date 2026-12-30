@@ -7,7 +7,7 @@ use tearleads_client::repos::identity_pins::{
 };
 
 use crate::admin::roster_vouching::RosterRecipientAdmission;
-use crate::admin_roster_vouching_fixtures::{
+use crate::admin::tests::admin_roster_vouching_fixtures::{
     ADMIN_GRP, DAVE, MEMBER_GRP, RosterUser, init_group, run_verify,
 };
 use crate::test_support::TestRng;

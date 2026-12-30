@@ -14,12 +14,16 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::admin_group_commit_fixtures::{BOB, ORG, SIGNED_AT};
-use crate::sync_container_query_helpers::{
+use crate::admin::tests::admin_group_commit_fixtures::{BOB, ORG, SIGNED_AT};
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };
-use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in, rekeyed};
-use crate::sync_container_test_helpers::{SplitMixRng, make_root_plan, signer_keys_for};
+use crate::sync::tests::sync_container_stale_projection_helpers::{
+    assert_refused, folder_in, rekeyed,
+};
+use crate::sync::tests::sync_container_test_helpers::{
+    SplitMixRng, make_root_plan, signer_keys_for,
+};
 use crate::test_support::TestRng;
 
 use crate::sync::mutations::projection_signers::Signatures;

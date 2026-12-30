@@ -426,7 +426,7 @@ mod tests {
     use super::*;
     use crate::sync::SyncError;
     use crate::sync::mutations::rebase_container_writer_projection;
-    use crate::sync_container_stale_projection_helpers::{World, folder_in};
+    use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in};
     use crate::test_support::TestRng;
 
     #[test]

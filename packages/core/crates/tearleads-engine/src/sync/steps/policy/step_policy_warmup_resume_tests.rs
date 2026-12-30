@@ -10,7 +10,7 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin::policy_history::principal_history_scope_id;
-use crate::admin_roster_vouching_fixtures::ORG_ID;
+use crate::admin::tests::admin_roster_vouching_fixtures::ORG_ID;
 
 use crate::sync::SyncError;
 use crate::sync::steps::policy::step_policy_warmup_pages_tests::{LongOrganization, cursors};

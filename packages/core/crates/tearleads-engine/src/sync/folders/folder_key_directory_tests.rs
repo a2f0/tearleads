@@ -11,19 +11,21 @@ use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::org_read_model::reconcile_organization_read_model;
-use crate::admin_org_read_model_tests::{ORG_ID, USER_ID, read_model_snapshot_page};
+use crate::admin::tests::admin_org_read_model_tests::{ORG_ID, USER_ID, read_model_snapshot_page};
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::mutations::ContainerShareRecipient;
 use crate::sync::steps::repair::step_recipient_refresh_user_tests::{
     opened, read_on_the_page, target_of,
 };
-use crate::sync_container_query_helpers::{share_container_at, share_container_to};
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::{DynamicMockHttp, SplitMixRng, authed_mock_client};
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_container_query_helpers::{share_container_at, share_container_to};
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, authed_mock_client,
+};
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, device_chain_fixture_for, pin_fixture_root_identity,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
 use super::super::server_fixture::Sent;

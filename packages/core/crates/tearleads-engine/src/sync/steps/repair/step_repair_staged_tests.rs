@@ -11,12 +11,12 @@ use tearleads_client::ports::{HttpMethod, HttpPort, HttpResponse};
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::encode_container_query_response;
-use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, ack_from_mutation_request, authed_mock_client, status_resp,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
 
 use crate::sync::mutations::{

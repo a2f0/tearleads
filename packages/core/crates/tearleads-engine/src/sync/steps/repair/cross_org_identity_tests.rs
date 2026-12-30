@@ -18,7 +18,9 @@ use crate::sync::held_people_fixtures::{Person, shared_by};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_projection_checkpoints::accept_container_projection;
 use crate::sync::step_recipient_refresh_fixtures::CLOCK;
-use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client, signer_keys_for};
+use crate::sync::tests::sync_container_test_helpers::{
+    DynamicMockHttp, authed_mock_client, signer_keys_for,
+};
 
 const ORG_EVIL: &str = "org-evil";
 const EVIL_FOLDER: &str = "ctr-evil";

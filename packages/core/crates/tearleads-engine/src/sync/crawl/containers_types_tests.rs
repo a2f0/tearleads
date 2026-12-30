@@ -14,11 +14,11 @@ use crate::sync::crawl::containers::{
     RootMembershipSweepEvent, RootMembershipSweepPhase, crawl_container_document_lane,
     crawl_container_parent_lane, transition_root_membership_sweep,
 };
-use crate::sync_root_membership_tests::{
+use crate::sync::tests::sync_root_membership_tests::{
     T0, T1, T2, assert_ctr_lvl, assert_doc_lvl, crawl_root, full_item, ids_item, open_test_db,
     paired_resp, save_root_wm, seed_ctr, seed_doc,
 };
-use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{TestRng, read_document_head};
 
 #[test]

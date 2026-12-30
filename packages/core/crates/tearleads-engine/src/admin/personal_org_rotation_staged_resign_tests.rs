@@ -24,12 +24,14 @@ use crate::sync::mutations::{
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, make_ctx, make_root_plan, signer_keys_for, status_resp,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 use super::{
@@ -401,10 +403,10 @@ fn personal_policy_stage_driver_returns_citations_when_stale_head_unchanged() {
 fn personal_org_rotation_retries_404_stage_not_found_and_backs_off_on_limit_reached() {
     use crate::admin::personal_org_rotation::rotate_personal_org_after_device_removal;
     use crate::admin::policy_types::PrincipalGrantEntry;
-    use crate::admin_personal_org_rotation_fixtures::{
+    use crate::admin::tests::admin_personal_org_rotation_fixtures::{
         NOW_ISO, NOW_MS, ORG_ID, StatefulPersonalOrgHttp, container_owner,
     };
-    use crate::admin_personal_org_rotation_tests::{
+    use crate::admin::tests::admin_personal_org_rotation_tests::{
         admin_client, build_user_keys_map, setup_with_admin_grants,
     };
     use crate::sync::mutations::{

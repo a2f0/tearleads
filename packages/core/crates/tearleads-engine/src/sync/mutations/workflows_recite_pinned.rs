@@ -427,7 +427,7 @@ mod tests {
     use crate::sync::document_sync_wire::WriterKeyMap;
     use crate::sync::mutations::author::ContainerMutationAuthor;
     use crate::sync::mutations::wraps::CallerUnwrapKeys;
-    use crate::sync_transport_tests::ScriptedHttp;
+    use crate::sync::tests::sync_transport_tests::ScriptedHttp;
     use crate::test_support::{AutoAbortOnFullStorage, FixedClock, TestRng};
 
     #[test]

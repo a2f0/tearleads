@@ -5,9 +5,9 @@
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::sync::attention::SyncRefusalCode;
 
-use crate::admin_group_commit_fixtures::SIGNED_AT;
-use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_test_helpers::SplitMixRng;
+use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
+use crate::sync::tests::sync_container_query_helpers::share_container_at;
+use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 
 use crate::sync::SyncError;
 use crate::sync::folders::folder_key_currency::fixture::devices_of;

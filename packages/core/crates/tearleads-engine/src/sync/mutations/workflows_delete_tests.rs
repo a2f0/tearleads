@@ -20,8 +20,10 @@ use super::{
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_at};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_at,
+};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
     make_system_folder_plan, status_resp,
 };

@@ -15,11 +15,11 @@ use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync_container_query_helpers::encode_document_query_response;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
 };
-use crate::sync_realtime_tests::MockWs;
+use crate::sync::tests::sync_realtime_tests::MockWs;
 use crate::test_support::seed_container;
 
 use super::repair_tests::{

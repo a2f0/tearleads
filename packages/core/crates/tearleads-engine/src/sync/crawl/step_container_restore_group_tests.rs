@@ -12,12 +12,14 @@ use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::group_commit::GroupCommitChange;
-use crate::admin_group_commit_fixtures::{ADMINS, BOB, ORG, Organization, SIGNED_AT, TEAM};
-use crate::sync_container_query_helpers::share_container_to;
-use crate::sync_container_test_helpers::{
+use crate::admin::tests::admin_group_commit_fixtures::{
+    ADMINS, BOB, ORG, Organization, SIGNED_AT, TEAM,
+};
+use crate::sync::tests::sync_container_query_helpers::share_container_to;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
 
 use super::step_container_restore_fixtures::{Answer, Device, FOLDER_QUERY, Run, folder_answer};

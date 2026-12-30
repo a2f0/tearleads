@@ -40,3 +40,14 @@ pub use wire::{
     prepare_transparency_request_dyn, start_transparency_response_verify_dyn,
 };
 pub use wire_followup::TransparencyFollowupMachine;
+
+#[cfg(test)]
+mod transparency_enforce_concurrency_tests;
+#[cfg(test)]
+mod transparency_enforce_evidence_tests;
+#[cfg(test)]
+mod transparency_enforce_tests;
+#[cfg(test)]
+mod transparency_wire_followup_tests;
+#[cfg(test)]
+mod transparency_wire_tests;

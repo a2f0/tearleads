@@ -10,8 +10,8 @@ use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::sync::SyncError;
 use crate::sync::mutations::projection_verify::verify_container_writer_projection;
-use crate::sync_container_stale_projection_helpers::assert_refused;
-use crate::sync_container_test_helpers::signer_keys_for;
+use crate::sync::tests::sync_container_stale_projection_helpers::assert_refused;
+use crate::sync::tests::sync_container_test_helpers::signer_keys_for;
 
 use super::{
     CAROL, CLUB, Device, EVE, ORG_ID, OTHER_ORG, PLANS, Policies, WORK, document_linked_to,

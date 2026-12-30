@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::admin::shared_org_rotation::KeyLookState;
-use crate::admin_key_look_facts_tests::{Install, NOW_MS};
+use crate::admin::tests::admin_key_look_facts_tests::{Install, NOW_MS};
 
 #[test]
 fn hinted_user_key_epoch_wakes_key_look_with_stale_directory_and_bounds_forged_hints() {

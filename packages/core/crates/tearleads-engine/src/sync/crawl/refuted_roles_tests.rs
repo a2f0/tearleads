@@ -37,7 +37,7 @@ use crate::sync::SyncError;
 use crate::sync::crawl::containers::container_roles::confirm_signed_container;
 use crate::sync::documents::document_link_set_helpers::settle_or_propagate_placement_error;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync_container_test_helpers::UserActor;
+use crate::sync::tests::sync_container_test_helpers::UserActor;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
 pub(in crate::sync) const NOW: &str = "2026-12-19T00:00:00.000Z";

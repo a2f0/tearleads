@@ -30,7 +30,7 @@ use zeroize::Zeroizing;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::crdt::document_shape::DocumentAttachment;
-use crate::sync_transport_tests::{ScriptedHttp, authed_client};
+use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client};
 use crate::test_support::{
     AttachmentTestFixture, FixedClock, TestRng, build_signed_attachment_summary_json, raw_resp,
 };

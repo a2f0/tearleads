@@ -27,7 +27,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
-use crate::admin_roster_vouching_fixtures::ORIGIN;
+use crate::admin::tests::admin_roster_vouching_fixtures::ORIGIN;
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::test_support::{
     AttachmentTestFixture, TestRng, build_signed_attachment_summary_json, raw_resp,

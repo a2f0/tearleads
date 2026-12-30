@@ -15,8 +15,8 @@ use crate::admin::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, SignedPrincipalPolicyOutput,
     parse_organization_authority_descriptor,
 };
-use crate::admin_policy_tests::snapshot_from_output;
-use crate::admin_roster_vouching_fixtures::{
+use crate::admin::tests::admin_policy_tests::snapshot_from_output;
+use crate::admin::tests::admin_roster_vouching_fixtures::{
     ADMIN_GRP, DAVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, RosterUser, add_member,
 };
 use crate::test_support::{TestRng, open_chacha_db};

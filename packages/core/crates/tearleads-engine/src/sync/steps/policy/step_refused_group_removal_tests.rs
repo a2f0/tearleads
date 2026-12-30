@@ -12,10 +12,12 @@ use tearleads_client::repos::documents::{
 use tearleads_core::canonical::StringMap;
 
 use crate::admin::group_commit::GroupCommitChange;
-use crate::admin_group_commit_fixtures::{ADMINS, ORG as GRP_ORG, Organization};
+use crate::admin::tests::admin_group_commit_fixtures::{ADMINS, ORG as GRP_ORG, Organization};
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync_container_query_helpers::{encode_document_query_response, share_container_to};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_document_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan, signer_keys_for, status_resp,
 };
 use crate::test_support::TestRng;

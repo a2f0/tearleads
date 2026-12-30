@@ -13,9 +13,9 @@ use tearleads_client::repos::typed_places::{
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::rebase_container_writer_projection;
-use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_stale_projection_helpers::{NOW, folder_in};
-use crate::sync_container_test_helpers::SplitMixRng;
+use crate::sync::tests::sync_container_query_helpers::share_container_at;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
+use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 use crate::test_support::TestRng;
 
 use super::FolderPublicKey;

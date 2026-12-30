@@ -19,9 +19,9 @@ use crate::sync::principal_sync::{
 use crate::sync::runner::executor_principals::{
     StagedGroupPolicyWarmup, StagedPolicyCheckpoint, persist_warmed_group_policies,
 };
+use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::sync::trust::held_people::HeldPeople;
 use crate::sync::vouched_users::VouchedUsers;
-use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 
 impl Install {
     /// The restored file had `group` at `version`, with this `hash`.

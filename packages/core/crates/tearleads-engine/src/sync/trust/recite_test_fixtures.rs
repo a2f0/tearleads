@@ -20,11 +20,13 @@ use tearleads_client::repos::verified_manifests::{
 use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
 use tearleads_core::keying::read_artifact;
 
-use crate::sync_container_query_helpers::encode_container_query_response;
-use crate::sync_container_repair_tests::build_updated_proj_from_req;
-use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
-use crate::sync_container_test_helpers::{DynamicMockHttp, ack_from_mutation_request, status_resp};
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+use crate::sync::tests::sync_container_repair_tests::build_updated_proj_from_req;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
+use crate::sync::tests::sync_container_test_helpers::{
+    DynamicMockHttp, ack_from_mutation_request, status_resp,
+};
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{TestRng, seed_container};
 
 use crate::sync::SyncError;

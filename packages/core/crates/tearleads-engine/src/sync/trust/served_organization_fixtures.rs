@@ -32,12 +32,14 @@ use crate::sync::hex_lower;
 use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
 use crate::sync::steps::repair::step_recipient_refresh_user_tests::{answer, target_of};
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, share_container_with_writer,
 };
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan, signer_keys_for};
-use crate::sync_device_chain_tests::{DeviceChainFixture, device_chain_fixture_for};
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_container_test_helpers::{
+    SplitMixRng, UserActor, make_root_plan, signer_keys_for,
+};
+use crate::sync::tests::sync_device_chain_tests::{DeviceChainFixture, device_chain_fixture_for};
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 use zeroize::Zeroizing;
 

@@ -20,8 +20,8 @@ use crate::admin::policy_types::{
     MemberEncryptionTarget, PrincipalProjectionEntry, build_projection_member,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::share_container_to;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::share_container_to;
+use crate::sync::tests::sync_container_test_helpers::{
     SplitMixRng, UserActor, make_group_policy, make_root_plan,
 };
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};

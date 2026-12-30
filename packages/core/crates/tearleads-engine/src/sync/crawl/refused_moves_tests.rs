@@ -23,9 +23,11 @@ use crate::sync::mutations::{ContainerMoveReplayOutcome, replay_container_move_i
 use crate::sync::refused_moves::{
     RefusedMoveEvent, RefusedMoveState, classify_refused_move, transition_refused_move,
 };
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_at};
-use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_at,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, signer_keys_for, status_resp,
 };
 use crate::test_support::{FixedClock, TestRng, seed_container};

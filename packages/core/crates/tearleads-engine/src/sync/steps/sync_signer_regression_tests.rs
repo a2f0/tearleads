@@ -10,8 +10,8 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
 
-use crate::sync_container_test_helpers::UserActor;
-use crate::sync_device_chain_tests::build_device_chain_fixture;
+use crate::sync::tests::sync_container_test_helpers::UserActor;
+use crate::sync::tests::sync_device_chain_tests::build_device_chain_fixture;
 use crate::test_support::TestRng;
 
 use super::vouching_regression_tests::{lane_for_alice, make_doc_fixture, make_signed_update};
