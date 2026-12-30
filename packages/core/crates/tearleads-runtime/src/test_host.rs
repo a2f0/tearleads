@@ -37,8 +37,8 @@ pub(crate) use crate::test_host_sync::{
 pub(crate) use crate::test_host_sync::{
     remote_auth_proto, remote_container_mutation_proto, remote_org_proto, require_send_http_effect,
     send_known_containers_ack_proto, sync_deliver_http_error_proto, sync_init_origin_proto,
-    sync_install_basic_author_proto, sync_logout_proto, sync_on_timer_proto,
-    sync_on_ws_close_proto, sync_on_ws_frame_proto, sync_on_ws_open_proto,
+    sync_install_basic_author_proto, sync_logout_proto, sync_logout_with_revoke_proto,
+    sync_on_timer_proto, sync_on_ws_close_proto, sync_on_ws_frame_proto, sync_on_ws_open_proto,
     sync_request_crawl_proto, sync_set_online_proto, sync_set_session_proto, sync_status_proto,
     take_remote_result_proto,
 };

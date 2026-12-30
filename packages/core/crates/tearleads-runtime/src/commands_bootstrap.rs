@@ -1,6 +1,5 @@
 //! Local vault bootstrap (`bootstrapLocalRootContainer`) and durable identity
-//! account bindings (`getBoundUserId`, `setIdentityAccountBinding`) for
-//! `tearleads-engine-wasm`.
+//! account bindings (`setIdentityAccountBinding`) for `tearleads-engine-wasm`.
 
 #[cfg(test)]
 use serde_json::{Value, json};

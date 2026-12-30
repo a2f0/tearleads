@@ -1,5 +1,5 @@
-//! Sync-pause administration, local intent / sync-notice inspection, security
-//! incident recording/listing, and device enrollment query commands for
+//! Core helpers for org sync-pause administration, local intent inspection,
+//! security incident recording, and device enrollment queries for
 //! `tearleads-engine-wasm`.
 
 use tearleads_core::canonical::StringMap;

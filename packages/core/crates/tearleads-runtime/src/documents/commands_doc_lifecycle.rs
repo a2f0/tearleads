@@ -1,5 +1,5 @@
-//! Document lifecycle (delete, container link and history listing)
-//! commands for `tearleads-engine-wasm`.
+//! Document deletion and history-state classification helpers for
+//! `tearleads-engine-wasm`.
 
 #[cfg(test)]
 use serde_json::{Value, json};

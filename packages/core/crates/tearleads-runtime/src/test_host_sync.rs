@@ -171,16 +171,7 @@ pub(crate) fn sync_logout_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
 ) -> pb::SyncStatus {
-    status_rpc(
-        host,
-        state,
-        SYNC_SVC,
-        "SyncLogout",
-        &pb::SyncLogoutRequest {
-            revoke_session: None,
-        },
-        |r: pb::SyncLogoutResponse| r.status,
-    )
+    sync_logout_with_revoke_proto(host, state, None)
 }
 
 pub(crate) fn sync_request_crawl_proto(
@@ -268,6 +259,13 @@ sync_field_rpc!(
     "SyncOnTimer",
     SyncOnTimerRequest,
     SyncOnTimerResponse
+);
+sync_field_rpc!(
+    sync_logout_with_revoke_proto,
+    revoke_session: Option<bool>,
+    "SyncLogout",
+    SyncLogoutRequest,
+    SyncLogoutResponse
 );
 sync_field_rpc!(
     sync_set_online_proto,

@@ -24,7 +24,7 @@ use crate::test_host::{
     NativeCallbackHost, clear_download_history_proto, install_blob_key_proto,
     last_remote_workflow_result, list_download_history_proto, list_slice_revisions_proto,
     parse_workflow_data_json, remote_container_mutation_proto, save_doc_proto_req,
-    save_document_proto, sync_logout_proto, write_blob_proto,
+    save_document_proto, sync_logout_with_revoke_proto, write_blob_proto,
 };
 
 fn save_synced_note(
@@ -163,7 +163,7 @@ fn download_history_commands_roundtrip_clear_slice_and_reset_on_logout() {
             document_id: "meta-doc".to_owned(),
             title: Some("Root".to_owned()),
         });
-    let _ = sync_logout_proto(&host, &mut state);
+    let _ = sync_logout_with_revoke_proto(&host, &mut state, Some(false));
     assert_eq!(list_download_history_proto(&host, &mut state).len(), 0);
 }
 

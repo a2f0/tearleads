@@ -1,6 +1,5 @@
-//! Device-first local projection, container primary document, dormant recovery
-//! folder, pending download queue, and focused document blame command handlers
-//! for `tearleads-engine-wasm`.
+//! Device-first local projection helpers, pending download counting, and
+//! focused document blame core logic for `tearleads-engine-wasm`.
 
 #[cfg(test)]
 use serde_json::{Value, json};

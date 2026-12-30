@@ -135,7 +135,7 @@ fn cmd_ensure_system_container<H: EngineHostCallbacks>(
     }))
 }
 
-pub(crate) fn cmd_edit_container_metadata<H: EngineHostCallbacks>(
+fn cmd_edit_container_metadata<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     params: &Value,
