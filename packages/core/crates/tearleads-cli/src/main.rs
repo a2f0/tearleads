@@ -50,6 +50,7 @@ mod sync_transfer_doc_read;
 mod sync_transfer_folders;
 mod trace;
 mod trace_http;
+mod transparency;
 
 #[cfg(test)]
 mod args_tests;

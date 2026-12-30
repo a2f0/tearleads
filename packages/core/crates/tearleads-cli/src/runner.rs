@@ -22,6 +22,7 @@ use crate::error::CliError;
 use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory};
 use crate::provenance::{run_attribution, run_history, run_provenance};
 use crate::trace::Tracer;
+use crate::transparency::run_transparency;
 
 /// Canonical CLI help text.
 pub(crate) const USAGE: &str = "\
@@ -74,6 +75,11 @@ Provenance & History:
                                        Export strict-witnessed .tlproof v1 bundle for a document
   provenance verify <bundle.tlproof> [--trust-manifest <path>] [--json]
                                        Offline-verify a .tlproof v1 bundle (no network/keychain)
+  transparency verify-manifest [--trust-manifest <path>] [--json]
+                                       Offline-validate a transparency trust manifest
+  transparency pins [--json]           Inspect local durable transparency log pins
+  transparency audit [--trust-manifest <path>] [--json]
+                                       Audit pinned transparency logs against live API routes
 
 Flags:
   --ephemeral                          Use an in-memory store and leave nothing on disk
@@ -183,6 +189,7 @@ fn dispatch_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         } => run_attribution(env, global, &target, offline, json, tracer, io),
         Command::History(sub) => run_history(env, global, &sub, tracer, io),
         Command::Provenance(sub) => run_provenance(env, global, &sub, tracer, io),
+        Command::Transparency(sub) => run_transparency(env, global, &sub, tracer, io),
         other => dispatch_data_command(other, global, env, tracer, io),
     }
 }
@@ -281,7 +288,8 @@ fn dispatch_data_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         | Command::Fs(_)
         | Command::Attribution { .. }
         | Command::History(_)
-        | Command::Provenance(_) => Err(CliError::Runtime(
+        | Command::Provenance(_)
+        | Command::Transparency(_) => Err(CliError::Runtime(
             "internal error: command routed to wrong dispatcher".to_owned(),
         )),
     }

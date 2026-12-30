@@ -71,6 +71,9 @@ types in [`args_types.rs`](src/args_types.rs)):
 | `history verify <doc-target> [--org <id>] [--json]` | Re-verify every signed write header, Loro oplog span, `PeerClaim`, and authorizing policy/manifest chain from genesis |
 | `provenance export <doc-target> -o <file.tlproof> [--trust-manifest <path>] [--org <id>] [--force] [--json]` | Export and self-verify a strict-witnessed `.tlproof` v1 cryptographic provenance bundle (`0600` on disk; contains plaintext document history and unwrapped epoch content encryption keys — treat as sensitive) |
 | `provenance verify <bundle.tlproof> [--trust-manifest <path>] [--json]` | Offline-verify a `.tlproof` v1 provenance bundle (signatures, Loro replay, `PeerClaim`, and witnessed STH inclusion; zero network or keychain required) |
+| `transparency verify-manifest [--trust-manifest <path>] [--json]` | Offline-validate a versioned `TransparencyTrustManifest` JSON file (or `TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON`) with Rust `tearleads-core` and print key fingerprints, quorum, and genesis anchors |
+| `transparency pins [--json]` | Inspect durable per-log anti-rollback checkpoints in `transparency_log_pins` from the encrypted local SQLite store without network calls |
+| `transparency audit [--trust-manifest <path>] [--json]` | Independently audit every pinned log against live `/transparency/logs/{logId}/{checkpoint,proofs/consistency,proofs/inclusion,entries}` routes (ML-DSA-87 signatures, witness quorum/freshness, RFC 9162 consistency/inclusion, full Merkle root reconstruction, canonical leaf frames, and visible lineage) before atomically advancing `transparency_log_pins` |
 
 Passing `--ephemeral`, `--key-stdin`, or `--api-url` runs online commands
 against an ephemeral in-memory store (`NativeAccountStore::open_ephemeral`)
