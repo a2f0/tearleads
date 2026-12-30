@@ -23,7 +23,7 @@ use crate::remote::tests_mutations::{ROOT_ID, mark_container_synced};
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, build_remote_signed_update, empty_sync_ok_response,
-    seed_synced_note, setup_authed_engine, start_authed_engine,
+    seed_synced_note, setup_acknowledged_engine, start_authed_engine,
 };
 use crate::sync::tests_live_sync_attach::seed_pending_attachment_doc;
 use crate::sync::tests_live_sync_fixtures::{
@@ -64,7 +64,7 @@ struct Device {
 
 impl Device {
     fn new() -> Self {
-        let (host, mut state, actor) = setup_authed_engine(true);
+        let (host, mut state, actor) = setup_acknowledged_engine();
         upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
         upsert_synced_ctr(&host, &mut state, CTR_ID, Some(ROOT_ID), "Shared", None);
         upsert_synced_ctr(&host, &mut state, ARCHIVE, Some(ROOT_ID), "Archive", None);

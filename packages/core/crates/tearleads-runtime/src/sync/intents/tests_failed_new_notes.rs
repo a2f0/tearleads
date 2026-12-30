@@ -24,7 +24,7 @@ use crate::session_state::WasmEngineState;
 use crate::sync::intents::sync_intent_select::{SelectedIntent, select_next_eligible_intent};
 use crate::sync::intents::tests_create_adoption_recovery::create_child_id;
 use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projection_batch;
-use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
+use crate::sync::tests_live_sync::{ORG_ID, setup_acknowledged_engine};
 use crate::sync::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
@@ -72,7 +72,7 @@ fn busy() -> SyncError {
 
 impl Device {
     fn new() -> Self {
-        let (host, mut state, actor) = setup_authed_engine(true);
+        let (host, mut state, actor) = setup_acknowledged_engine();
         upsert_root(&host, &mut state);
         let document_id = "30000000-0000-4000-8000-000000000091";
         let root = build_doc_projection_fixture(&host, ORG_ID, ROOT_ID, document_id, &actor);

@@ -153,15 +153,7 @@ impl WasmSyncRuntime {
         }
         self.release_held_documents_for_confirmed_folders(host, host.now_ms(), effects);
         self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, cold_start);
-        if self.online
-            && !self.engine.realtime().is_acknowledged()
-            && self.session_renewal.allows_sync()
-        {
-            self.pending_ack_discovery_recovery = true;
-        } else {
-            self.pending_ack_discovery_recovery = false;
-            self.enqueue_durable_discovery_syncs(&mut storage);
-        }
+        self.schedule_discovery_recovery_on_credentials(&mut storage, host.now_ms());
         self.intent_replay_wait = crate::sync::sync_state::IntentReplayWaitState::Idle;
         self.engine.request_local_intents_replay();
     }

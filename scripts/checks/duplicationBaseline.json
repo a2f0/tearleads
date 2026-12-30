@@ -192,7 +192,7 @@
     "packages/core/crates/tearleads-runtime/src/queries": 422,
     "packages/core/crates/tearleads-runtime/src/remote": 490,
     "packages/core/crates/tearleads-runtime/src/remote/seed": 413,
-    "packages/core/crates/tearleads-runtime/src/sync": 637,
+    "packages/core/crates/tearleads-runtime/src/sync": 636,
     "packages/core/crates/tearleads-runtime/src/sync/intents": 294,
     "packages/core/crates/tearleads-runtime/src/sync/recovery": 120,
     "packages/core/crates/tearleads-sim/src": 372,

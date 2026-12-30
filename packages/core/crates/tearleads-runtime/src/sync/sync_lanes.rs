@@ -290,7 +290,8 @@ impl WasmSyncRuntime {
     fn build_active_parent_lanes<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        batch_admitted: Vec<(AdmittedLane, Option<String>)>,
+        batch_admitted: &[(AdmittedLane, Option<String>)],
+        settled: &mut [bool],
     ) -> Result<BuiltParentLaneBatch, (&'static str, String)> {
         let mut rng = HostRng::new(host);
         let revalidation_revision =
@@ -302,27 +303,27 @@ impl WasmSyncRuntime {
         let paused_org_ids = self.engine.paused_organization_ids();
         let mut root_membership: Option<WasmRootMembershipState> = None;
         let mut append_ids_only_lane = false;
-        for (lane_admitted, pid) in batch_admitted {
+        for (idx, (lane_admitted, pid)) in batch_admitted.iter().enumerate() {
             if let Some(p) = pid.as_deref() {
-                if self
+                let blocked = self
                     .engine
                     .is_container_org_blocked(&mut storage, p)
-                    .map_err(crate::cmd_errors::sync_err)?
-                {
-                    self.engine
-                        .park_lane(lane_admitted.key.clone(), lane_admitted.kind.clone());
+                    .map_err(crate::cmd_errors::sync_err)?;
+                let tombstoned = !blocked
+                    && get_container_tombstone(&mut storage, p)
+                        .map_err(crate::cmd_errors::repo_err)?
+                        .is_some_and(|t| !t.cleared);
+                if blocked || tombstoned {
+                    if blocked {
+                        self.engine
+                            .park_lane(lane_admitted.key.clone(), lane_admitted.kind.clone());
+                    }
                     self.on_parent_lane_failed(Some(p), refresh_epoch);
                     self.engine
                         .settle_lane(&lane_admitted.key, lane_admitted.token);
-                    continue;
-                }
-                if get_container_tombstone(&mut storage, p)
-                    .map_err(crate::cmd_errors::repo_err)?
-                    .is_some_and(|t| !t.cleared)
-                {
-                    self.on_parent_lane_failed(Some(p), refresh_epoch);
-                    self.engine
-                        .settle_lane(&lane_admitted.key, lane_admitted.token);
+                    if let Some(slot) = settled.get_mut(idx) {
+                        *slot = true;
+                    }
                     continue;
                 }
             }
@@ -336,9 +337,6 @@ impl WasmSyncRuntime {
             let lane_id = pid
                 .as_deref()
                 .map_or_else(|| "root".to_owned(), |p| format!("parent:{p}"));
-            let root_crawl_id = pid
-                .is_none()
-                .then(|| self.engine.realtime_mut().record_reconnect_crawl_started());
             if pid.is_none() {
                 let pairing = if watermark.is_some() {
                     RootSweepPairing::WarmPairedIds
@@ -356,13 +354,13 @@ impl WasmSyncRuntime {
             }
             active_lanes.push(ParentLaneAdmittedEntry {
                 kind: ParentLaneSlotKind::Admitted {
-                    admitted_key: lane_admitted.key,
+                    admitted_key: lane_admitted.key.clone(),
                     admitted_token: lane_admitted.token,
-                    root_crawl_id,
+                    root_crawl_id: None,
                 },
                 started_refresh_epoch: refresh_epoch,
                 entry: ParentLaneBatchEntry::new(
-                    pid,
+                    pid.clone(),
                     lane_id,
                     watermark,
                     revalidation_revision.clone(),
@@ -406,6 +404,7 @@ impl WasmSyncRuntime {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
             self.engine.settle_lane(&admitted.key, admitted.token);
+            self.on_parent_lane_not_admitted(parent_id, now_ms);
             return Ok(LaneStartOutcome::Settled);
         }
 
@@ -428,10 +427,17 @@ impl WasmSyncRuntime {
             }
         }
 
+        let mut settled = vec![false; batch_admitted.len()];
         let BuiltParentLaneBatch {
             lanes: mut active_lanes,
             root_membership,
-        } = self.build_active_parent_lanes(host, batch_admitted)?;
+        } = match self.build_active_parent_lanes(host, &batch_admitted, &mut settled) {
+            Ok(batch) => batch,
+            Err(err) => {
+                return self.handle_unbuilt_parent_batch(&batch_admitted, &settled, now_ms, err);
+            }
+        };
+        self.note_batch_root_crawl_started(&batch_admitted, &mut active_lanes, now_ms);
         if active_lanes.is_empty() {
             return Ok(LaneStartOutcome::Settled);
         }

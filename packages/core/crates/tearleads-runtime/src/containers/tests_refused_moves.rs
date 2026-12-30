@@ -19,7 +19,9 @@ use crate::remote::tests_remote_mutations_fixtures::{
     behind_its_parent, build_doc_create_ack, build_move_ack, served,
 };
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
-use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine};
+use crate::sync::tests_live_sync::{
+    CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_acknowledged_engine,
+};
 use crate::sync::tests_live_sync_fixtures::{
     build_doc_projection_for_container, call_ok, deliver_http_json, find_http_effect,
 };
@@ -52,7 +54,7 @@ struct Device {
 
 impl Device {
     fn new() -> Self {
-        let (host, mut state, actor) = setup_authed_engine(true);
+        let (host, mut state, actor) = setup_acknowledged_engine();
         let mut rng = HostRng::new(&host);
         let root = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, &actor);
         let office = build_container_fixture(&mut rng, ORG_ID, OFFICE, &actor);

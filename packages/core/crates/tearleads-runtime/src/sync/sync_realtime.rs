@@ -9,7 +9,7 @@ use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 use tearleads_engine::sync::ws_codec::resolve_ws_ticket;
 
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock};
 use crate::sync::sync_background::DEFERRED_SEARCH_IDLE_FLUSH_MS;
 use crate::sync::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync::sync_runtime::WasmSyncRuntime;
@@ -18,6 +18,12 @@ use crate::sync::sync_state::DriverEvent;
 #[cfg(test)]
 #[path = "tests_asked_people.rs"]
 mod tests;
+
+#[must_use]
+enum WsTicketApplyOutcome {
+    Connected,
+    Failed,
+}
 
 impl WasmSyncRuntime {
     /// Tells the executor whether the server announces changes now and snapshots
@@ -32,8 +38,9 @@ impl WasmSyncRuntime {
         }
     }
 
-    pub(crate) fn try_start_realtime_connect(
+    pub(crate) fn try_start_realtime_connect<H: EngineHostCallbacks>(
         &mut self,
+        host: &H,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
@@ -69,7 +76,12 @@ impl WasmSyncRuntime {
             return;
         }
         self.engine.replace_session_snapshot(updated_session);
-        self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects);
+        if matches!(
+            self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects),
+            WsTicketApplyOutcome::Failed
+        ) {
+            self.on_realtime_connect_attempt_failed(host, now_ms);
+        }
     }
 
     pub(crate) fn finish_mint_ws_ticket<H: EngineHostCallbacks>(
@@ -86,10 +98,7 @@ impl WasmSyncRuntime {
             Err(err) => {
                 self.engine.realtime_mut().record_connect_failure(now_ms);
                 self.engine.record_lane_failure("realtime:connect", &err);
-                if std::mem::take(&mut self.pending_ack_discovery_recovery) {
-                    let mut storage = HostStoragePort::new(host);
-                    self.enqueue_durable_discovery_syncs(&mut storage);
-                }
+                self.on_realtime_connect_attempt_failed(host, now_ms);
                 return;
             }
         };
@@ -98,11 +107,11 @@ impl WasmSyncRuntime {
         let updated_session = client.session().cloned();
         drop(client);
         self.engine.replace_session_snapshot(updated_session);
-        let ticket_failed = ticket_res.is_err();
-        self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects);
-        if ticket_failed && std::mem::take(&mut self.pending_ack_discovery_recovery) {
-            let mut storage = HostStoragePort::new(host);
-            self.enqueue_durable_discovery_syncs(&mut storage);
+        if matches!(
+            self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects),
+            WsTicketApplyOutcome::Failed
+        ) {
+            self.on_realtime_connect_attempt_failed(host, now_ms);
         }
     }
 
@@ -112,7 +121,7 @@ impl WasmSyncRuntime {
         ticket_res: Result<String, tearleads_engine::sync::SyncError>,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
-    ) {
+    ) -> WsTicketApplyOutcome {
         let outcome = match ticket_res {
             Ok(ticket) => {
                 let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
@@ -132,9 +141,13 @@ impl WasmSyncRuntime {
             }
         };
         match outcome {
-            Ok(_) => self.engine.clear_lane_failure("realtime:connect"),
+            Ok(_) => {
+                self.engine.clear_lane_failure("realtime:connect");
+                WsTicketApplyOutcome::Connected
+            }
             Err(err) => {
                 self.engine.record_lane_failure("realtime:connect", &err);
+                WsTicketApplyOutcome::Failed
             }
         }
     }
@@ -182,6 +195,9 @@ impl WasmSyncRuntime {
             .realtime()
             .next_reconnect_refresh_at_ms()
             .filter(|&t| keep(t));
+        let unacknowledged_catch_up = self
+            .unacknowledged_catch_up_wakeup_ms()
+            .filter(|&t| keep(t));
         let lanes = self
             .engine
             .scheduler()
@@ -218,7 +234,10 @@ impl WasmSyncRuntime {
         );
         min_opt_u64(
             min_opt_u64(
-                min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes),
+                min_opt_u64(
+                    min_opt_u64(min_opt_u64(ws_reconnect, refresh), unacknowledged_catch_up),
+                    lanes,
+                ),
                 min_opt_u64(min_opt_u64(names, held_back), enrollment),
             ),
             login_deadline,

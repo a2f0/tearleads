@@ -30,7 +30,7 @@ use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::remote::tests_remote_reset::{enroll_test_device, pin_founder};
 use crate::sync::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, USER_ID, empty_sync_ok_response, seed_synced_note,
-    setup_authed_engine,
+    setup_acknowledged_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
     LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
@@ -55,7 +55,7 @@ struct Check {
 /// The user's own root, then that of the organization the page is in, then that
 /// of another one.
 fn checks() -> [Box<Check>; 3] {
-    let (host, mut state, actor) = setup_authed_engine(true);
+    let (host, mut state, actor) = setup_acknowledged_engine();
     pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
     let row = remote_root_row(ROOT_ID, ORG_ID);
     upsert_container(&mut HostStoragePort::new(&host), &row).unwrap();

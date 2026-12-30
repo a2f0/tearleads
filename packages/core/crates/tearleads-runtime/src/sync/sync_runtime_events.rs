@@ -181,6 +181,7 @@ impl WasmSyncRuntime {
                 let app_kind = self.engine.config().app_kind.clone();
                 self.enqueue_unhydrated_attachments(&mut ack_storage, &app_kind);
             }
+            self.evaluate_unacknowledged_catch_up(host.now_ms());
         }
         let mut slices = Vec::new();
         if rt_effects.crawl_root_lane || !rt_effects.reconcile_container_ids.is_empty() {
@@ -253,10 +254,7 @@ impl WasmSyncRuntime {
             SharedOrgRotationEvent::Disconnected,
             Some(&mut effects),
         );
-        if std::mem::take(&mut self.pending_ack_discovery_recovery) {
-            let mut storage = HostStoragePort::new(host);
-            self.enqueue_durable_discovery_syncs(&mut storage);
-        }
+        self.on_realtime_connect_attempt_failed(host, now_ms);
         self.reconcile_wakeup_timer(now_ms, editing_sessions, &mut effects);
         effects
     }
@@ -295,6 +293,7 @@ impl WasmSyncRuntime {
         self.checks.clear();
         self.inspected_pairings.clear();
         self.pending_ack_discovery_recovery = false;
+        self.unacknowledged_catch_up.stop();
         self.memberships.clear();
         let _ = self.download_history.clear();
     }
@@ -325,6 +324,7 @@ impl WasmSyncRuntime {
             self.settle_logins_for_offline(host, &mut effects);
             self.settle_removals_for_offline(host, &mut effects);
             self.cancel_inflight_http(host, &mut effects);
+            self.evaluate_unacknowledged_catch_up(host.now_ms());
             self.driver
                 .transition(DriverEvent::SuspendOffline, &mut effects);
             self.drive_ws(&mut effects, |engine, ws| {

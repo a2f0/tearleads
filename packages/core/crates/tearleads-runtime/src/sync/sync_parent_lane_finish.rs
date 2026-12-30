@@ -161,7 +161,7 @@ impl WasmSyncRuntime {
         }
     }
 
-    fn requeue_parent_lane(&mut self, lane: ParentLaneAdmittedEntry) {
+    fn requeue_parent_lane(&mut self, lane: ParentLaneAdmittedEntry, now_ms: u64) {
         if let ParentLaneSlotKind::Admitted {
             admitted_key,
             admitted_token,
@@ -172,6 +172,7 @@ impl WasmSyncRuntime {
                 self.engine
                     .realtime_mut()
                     .record_reconnect_crawl_interrupted(crawl_id);
+                self.note_root_crawl_settled(crawl_id, now_ms);
             }
             self.engine
                 .scheduler_mut()
@@ -186,6 +187,7 @@ impl WasmSyncRuntime {
         page: ParentLanePageState,
         effects: &mut Vec<HostEffect>,
     ) {
+        let now_ms = host.now_ms();
         let empty_parents = StringSet::new();
         let mut any_committed = false;
         for lane in page.lanes {
@@ -196,7 +198,7 @@ impl WasmSyncRuntime {
                 &empty_parents,
                 effects,
             );
-            self.requeue_parent_lane(lane);
+            self.requeue_parent_lane(lane, now_ms);
         }
         if let Some(rm) = page.root_membership {
             any_committed |= Self::outcome_committed_pages(&rm.accumulated_outcome);
@@ -214,7 +216,7 @@ impl WasmSyncRuntime {
                     &empty_parents,
                     effects,
                 );
-                self.requeue_parent_lane(*root_lane);
+                self.requeue_parent_lane(*root_lane, now_ms);
             }
         }
         if any_committed {
@@ -416,6 +418,7 @@ impl WasmSyncRuntime {
                 complete,
                 now_ms,
             );
+            self.note_root_crawl_settled(crawl_id, now_ms);
         }
         let tree_became_complete = root_crawl_id.is_some()
             && lane.entry.outcome.lane_failure.is_none()
