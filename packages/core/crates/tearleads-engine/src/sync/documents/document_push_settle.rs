@@ -26,6 +26,7 @@ use crate::sync::documents::document_sync_wire::{
 };
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::documents::tail_settlement::{PeerRefusalKind, record_accepted_queued_own_peers};
+use crate::transparency::VerifiedTransparencyCoordsCache;
 
 pub(in crate::sync) fn settle_push_success<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -33,6 +34,7 @@ pub(in crate::sync) fn settle_push_success<S: StoragePort + ?Sized>(
     resp_val: &Value,
     sent_meta: &[SentUpdateMeta],
     total_queued: usize,
+    transparency_coords: Option<&VerifiedTransparencyCoordsCache>,
 ) -> Result<DocumentPushOutcome, SyncError> {
     let response = parse_document_sync_response(
         resp_val,
@@ -73,6 +75,7 @@ pub(in crate::sync) fn settle_push_success<S: StoragePort + ?Sized>(
             sent_meta,
             &echoed_created_at,
             &local_author,
+            transparency_coords,
         )
     })?;
     // `OutgoingQueueMerge` requires `outgoing_update_count` to reflect all
@@ -101,6 +104,7 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
     sent_meta: &[SentUpdateMeta],
     echoed_created_at: &tearleads_core::canonical::StringMap<&str>,
     local_author: &LocalUncommittedAuthor,
+    transparency_coords: Option<&VerifiedTransparencyCoordsCache>,
 ) -> Result<u32, RepoError> {
     let existing_doc = get_document(tx, req.app_kind, req.local_id)?;
     if let Some(ref doc_row) = existing_doc
@@ -145,6 +149,13 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
                 .map(String::as_str)
                 .or_else(|| echoed_created_at.get(acc_id.as_str()).copied())
                 .unwrap_or("");
+            let update_coords = transparency_coords.map(|c| {
+                c.get_for_update_or_doc_epoch(
+                    &meta.update_id,
+                    &req.frontier.document_id,
+                    req.frontier.content_key_epoch,
+                )
+            });
             verified_incoming.push(build_verified_incoming_update(&VerifiedSpanUpdateInput {
                 update_id: &meta.update_id,
                 partial_start_vv: &meta.partial_start_vv,
@@ -154,6 +165,7 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
                 writer_key_fingerprint: &meta.writer_key_fingerprint,
                 signed_at: &meta.signed_at,
                 server_created_at,
+                transparency: update_coords.as_ref(),
                 peer_claims: verified_claims.as_ref(),
             })?);
         }
@@ -424,7 +436,7 @@ mod tests {
                 json!({ "u-1": ts }),
             );
         }
-        let _ = settle_push_success(&mut db, &req, &resp, &sent_meta, 1).unwrap();
+        let _ = settle_push_success(&mut db, &req, &resp, &sent_meta, 1, None).unwrap();
         list_document_verified_attribution(&mut db, "documents", "loc-1").unwrap()
     }
 

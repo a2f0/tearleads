@@ -41,7 +41,10 @@ import {
 import type { SyncDocumentInput, SyncSigningAuthority } from "./types";
 
 async function syncDocumentTransaction(
-  input: SyncDocumentWriteInput & { readonly cursorHmacKey: string },
+  input: SyncDocumentWriteInput & {
+    readonly cursorHmacKey: string;
+    readonly maxResponseBytes?: number | undefined;
+  },
 ) {
   const committed = await commitSyncDocumentWrites(input);
   const result = await buildSyncDocumentTransactionResult({
@@ -49,6 +52,7 @@ async function syncDocumentTransaction(
     cursorHmacKey: input.cursorHmacKey,
     documentId: input.documentId,
     executor: input.tx,
+    maxResponseBytes: input.maxResponseBytes,
     request: input.request,
   });
   // Touch the linked containers last, so their rows stay locked only from
@@ -87,6 +91,7 @@ async function buildSyncDocumentTransactionResult(input: {
   readonly cursorHmacKey: string | null;
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
+  readonly maxResponseBytes?: number | undefined;
   readonly request: DocumentSyncRequest;
 }) {
   assertPaginatedPullSupported(input.request);
@@ -168,6 +173,9 @@ async function buildSyncDocumentTransactionResult(input: {
         contentKeyEpoch,
         input.executor,
       ),
+    ...(input.maxResponseBytes === undefined
+      ? {}
+      : { maxBytes: input.maxResponseBytes }),
     page,
     plan: planWithFrontier,
   });
@@ -402,6 +410,7 @@ export async function runDocumentSyncWorkflow(
         documentId: input.documentId,
         enforceSyncEligibility: true,
         fingerprint: input.fingerprint,
+        maxResponseBytes: input.maxResponseBytes,
         request: input.request,
         signingAuthority: await loadSyncSigningAuthority(tx, input),
         tx,

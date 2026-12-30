@@ -83,7 +83,7 @@ async function verifyBundleFileViaEngine(
   file: File,
 ): Promise<DocumentProvenanceBundleState> {
   const bundleJson = await file.text();
-  const res = await engineClient.execute({
+  const res = await engineClient.dispatch({
     method: "verifyProvenanceBundle",
     params: { allowExpiredFreshness: true, bundleJson },
   });

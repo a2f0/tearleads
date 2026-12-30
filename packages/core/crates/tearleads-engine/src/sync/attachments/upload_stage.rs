@@ -89,7 +89,7 @@ where
         ) {
             Ok(s) => s,
             Err(err) if is_multipart_stage_replaceable(&err) => {
-                let bindings = list_document_attachments(client, document_id)?;
+                let bindings = list_document_attachments(storage, client, document_id)?;
                 if let Some(active) = bindings
                     .iter()
                     .find(|b| b.slot_id == pending.slot_id && b.blob_id == plan.blob_id)

@@ -204,31 +204,27 @@ impl WasmSyncRuntime {
             Err(err) => return finish_now(Err(err)),
         };
         let mut effects = Vec::new();
-        let headers = workflow.read.request_headers();
-        let request = match self.capture_verified_read_get(now_ms, &path, &headers) {
-            Ok(request) => request,
-            Err(err) => return finish_now(Err(err)),
+        let (headers, req_path) = (workflow.read.request_headers(), path.clone());
+        let build_op = |workflow_id| {
+            RemoteWorkflowOpState::VerifiedRead(Box::new(VerifiedReadOpState {
+                workflow_id,
+                request_id: workflow_id,
+                workflow,
+                path,
+                preparation_attempts: 1,
+            }))
         };
-        let workflow_id = self.driver.alloc_request_id();
-        self.start_foreground_http(
-            PendingHttpOp::RemoteWorkflow(Box::new(RemoteWorkflowOpState::VerifiedRead(Box::new(
-                VerifiedReadOpState {
-                    workflow_id,
-                    request_id: workflow_id,
-                    workflow,
-                    path,
-                    preparation_attempts: 1,
-                },
-            )))),
-            request,
-            now_ms,
-            &mut effects,
-        )?;
+        if let Err(err) =
+            self.start_initial_admin_get(host, now_ms, &req_path, &headers, build_op, &mut effects)?
+        {
+            return finish_now(Err(err));
+        }
         Ok((effects, None))
     }
 
-    pub(super) fn start_initial_admin_get(
+    pub(super) fn start_initial_admin_get<H: EngineHostCallbacks>(
         &mut self,
+        host: &H,
         now_ms: u64,
         path: &str,
         headers: &[HttpHeader],
@@ -240,12 +236,15 @@ impl WasmSyncRuntime {
             Err(err) => return Ok(Err(err)),
         };
         let workflow_id = self.driver.alloc_request_id();
-        self.start_foreground_http(
+        if let Err(err) = self.try_start_foreground_http(
+            host,
             PendingHttpOp::RemoteWorkflow(Box::new(build_op(workflow_id))),
             request,
             now_ms,
             effects,
-        )?;
+        )? {
+            return Ok(Err(err));
+        }
         Ok(Ok(workflow_id))
     }
 
@@ -284,9 +283,9 @@ impl WasmSyncRuntime {
         path: &str,
         headers: &[HttpHeader],
     ) -> Result<HttpRequest, SyncError> {
-        let clock = FixedClock(now_ms);
-        let mut http = StepHttpPort::capture();
+        let (clock, mut http) = (FixedClock(now_ms), StepHttpPort::capture());
         let mut client = self.build_step_sync_client(&mut http, &clock)?;
+        client.set_transparency_manifest(None);
         let res = client.get_json_with_headers(path, true, headers);
         drop(client);
         http.take_captured().ok_or_else(|| {
@@ -302,10 +301,10 @@ impl WasmSyncRuntime {
         path: &str,
         response: Result<HttpResponse, PortError>,
     ) -> Result<Value, SyncError> {
-        let clock = FixedClock(now_ms);
-        let mut http = StepHttpPort::replay(response);
-        self.build_step_sync_client(&mut http, &clock)
-            .and_then(|mut client| client.get_json(path, true))
+        let (clock, mut http) = (FixedClock(now_ms), StepHttpPort::replay(response));
+        let mut client = self.build_step_sync_client(&mut http, &clock)?;
+        client.set_transparency_manifest(None);
+        client.get_json(path, true)
     }
 
     pub(crate) fn deliver_verified_read<H: EngineHostCallbacks>(
@@ -357,6 +356,7 @@ impl WasmSyncRuntime {
             Ok(request) => {
                 st.request_id = self.driver.alloc_request_id();
                 self.schedule_remote_http(
+                    host,
                     RemoteWorkflowOpState::VerifiedRead(Box::new(st)),
                     request,
                     effects,

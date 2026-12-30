@@ -333,3 +333,111 @@ fn credential_reinstall_and_sync_init_handover_preserve_transparency_manifest() 
     );
     assert!(next_rt.transparency_manifest().is_some());
 }
+
+fn insert_corrupt_transparency_pin(host: &crate::test_host::NativeCallbackHost, log_id: &str) {
+    use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+
+    let mut storage = HostStoragePort::new(host);
+    let _ = storage
+        .exec(&SqlQuery {
+            sql: r#"INSERT OR REPLACE INTO "transparency_log_pins" (
+                log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
+                unwitnessed_checkpoints_json, updated_at
+            ) VALUES (?1, 'not-valid-json', NULL, '[]', '2026-04-01T00:00:00.000Z')"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(log_id.to_owned())],
+        })
+        .unwrap();
+}
+
+#[test]
+fn parallel_policy_read_settles_and_cleans_up_when_outbound_transparency_prepare_fails() {
+    use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+    use crate::org::tests_remote_org_history_page::parallel::start_six_group_parallel_fanout;
+    use crate::org::tests_remote_org_mutations::ORG_ID;
+
+    // 1. Failure on first dispatch (start_parallel_policy_history_read).
+    let (host, mut state, _, _) = setup_transparency_runtime(0x71);
+    let manifest = state
+        .sync
+        .as_ref()
+        .unwrap()
+        .transparency_manifest()
+        .unwrap()
+        .clone();
+    let log_id = manifest.global_log.log_id.clone();
+    insert_corrupt_transparency_pin(&host, &log_id);
+    let started = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "loadPolicyHistoryPage",
+            "organizationId": ORG_ID,
+            "principalType": "organization",
+            "principalId": ORG_ID,
+            "pinnedStateHash": "a".repeat(64),
+        }),
+    );
+    assert_eq!(
+        started["lastWorkflowResult"]["ok"], false,
+        "first-dispatch pin failure must immediately return error workflow result: {started}"
+    );
+    let err1 = started["lastWorkflowResult"]["error"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        err1.contains("transparency_log_pins"),
+        "first-dispatch error should come from corrupt transparency pin parse: {started}"
+    );
+    let rt = state.sync.as_ref().unwrap();
+    assert!(
+        rt.parallel_policy_reads.is_empty(),
+        "first-dispatch pin failure must not leak parallel_policy_reads entry"
+    );
+    assert!(
+        !rt.driver.is_http_in_flight(),
+        "first-dispatch pin failure must leave no HTTP ops in flight"
+    );
+
+    // 2. Failure on later group dispatch (advance_parallel_policy_read via pump_parallel_policy_reads).
+    let (host2, mut state2, _fixture, _wf_id, _group_reqs, held_slot) =
+        start_six_group_parallel_fanout(true);
+    state2
+        .sync
+        .as_mut()
+        .unwrap()
+        .set_transparency_manifest(Some(manifest));
+    insert_corrupt_transparency_pin(&host2, &log_id);
+    let held_req_id = held_slot.expect("expected held foreground slot");
+    let after_pump = deliver_json(
+        &host2,
+        &mut state2,
+        held_req_id,
+        404,
+        &json!({ "error": "not found" }),
+    );
+    let settled = after_pump["cancelledWorkflowResults"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(std::iter::once(&after_pump["lastWorkflowResult"]))
+        .find(|wf| wf["operation"] == "loadPolicyHistoryPage" && wf["ok"] == false);
+    let settled = settled.unwrap_or_else(|| {
+        panic!("later group dispatch pin failure must settle loadPolicyHistoryPage with ok=false: {after_pump}")
+    });
+    let err2 = settled["error"].as_str().unwrap_or_default();
+    assert!(
+        err2.contains("transparency_log_pins"),
+        "later-dispatch error should come from corrupt transparency pin parse: {settled}"
+    );
+    let rt2 = state2.sync.as_ref().unwrap();
+    assert!(
+        rt2.parallel_policy_reads.is_empty(),
+        "later group dispatch pin failure must remove parallel_policy_reads entry"
+    );
+    assert!(
+        !rt2.driver.is_http_in_flight(),
+        "later group dispatch pin failure must drop all sibling HTTP slots"
+    );
+}

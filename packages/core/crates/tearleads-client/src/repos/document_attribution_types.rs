@@ -196,10 +196,10 @@ pub struct AttributionReductionPlan {
     /// `server_created_at` on an already-persisted `Direct` row matching the
     /// exact same `update_id`.
     pub backfill_server_created_at: Vec<(String, i32, String)>,
-    /// `(peer_id, start_counter, transparency)` backfills populating missing
-    /// transparency inclusion coordinates on an already-persisted verified row
-    /// matching the exact same `update_id`.
-    pub backfill_transparency_coords: Vec<(String, i32, TransparencyProofCoords)>,
+    /// `(peer_id, start_counter, coords)` backfills filling missing transparency
+    /// inclusion coordinates on an already-persisted verified row matching the
+    /// exact same `update_id`.
+    pub backfill_transparency: Vec<(String, i32, TransparencyProofCoords)>,
 }
 
 impl AttributionReductionPlan {
@@ -209,7 +209,7 @@ impl AttributionReductionPlan {
         self.delete_keys.is_empty()
             && self.insert_rows.is_empty()
             && self.backfill_server_created_at.is_empty()
-            && self.backfill_transparency_coords.is_empty()
+            && self.backfill_transparency.is_empty()
     }
 }
 

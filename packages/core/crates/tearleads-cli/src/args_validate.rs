@@ -146,8 +146,40 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
     Ok(())
 }
 
+fn validate_provenance_and_output_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
+    if p.output.is_some()
+        && !matches!(
+            command,
+            Command::Provenance(ProvenanceCommand::Export { .. })
+        )
+    {
+        return Err(CliError::Usage(
+            "-o / --output is only supported on `provenance export`".to_owned(),
+        ));
+    }
+    if p.trust_manifest.is_some() && !matches!(command, Command::Provenance(_)) {
+        return Err(CliError::Usage(
+            "--trust-manifest is only supported on `provenance export` and `provenance verify`"
+                .to_owned(),
+        ));
+    }
+    if p.has(FLAG_JSON)
+        && !matches!(
+            command,
+            Command::Attribution { .. } | Command::History(_) | Command::Provenance(_)
+        )
+    {
+        return Err(CliError::Usage(
+            "--json is only supported on `attribution`, `history verify`, and `provenance`"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
     validate_seed_and_terms_flags(p, command)?;
+    validate_provenance_and_output_flags(p, command)?;
     if p.label.is_some() {
         if !matches!(command, Command::Login { .. } | Command::Register { .. }) {
             return Err(CliError::Usage(
@@ -182,33 +214,6 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
     {
         return Err(CliError::Usage(
             "--key-file is only supported on `restore-keepass` and `export-keepass`".to_owned(),
-        ));
-    }
-    if p.output.is_some()
-        && !matches!(
-            command,
-            Command::Provenance(ProvenanceCommand::Export { .. })
-        )
-    {
-        return Err(CliError::Usage(
-            "-o / --output is only supported on `provenance export`".to_owned(),
-        ));
-    }
-    if p.trust_manifest.is_some() && !matches!(command, Command::Provenance(_)) {
-        return Err(CliError::Usage(
-            "--trust-manifest is only supported on `provenance export` and `provenance verify`"
-                .to_owned(),
-        ));
-    }
-    if p.has(FLAG_JSON)
-        && !matches!(
-            command,
-            Command::Attribution { .. } | Command::History(_) | Command::Provenance(_)
-        )
-    {
-        return Err(CliError::Usage(
-            "--json is only supported on `attribution`, `history verify`, and `provenance`"
-                .to_owned(),
         ));
     }
     if p.has(FLAG_ALL) && !matches!(command, Command::Logout { .. }) {

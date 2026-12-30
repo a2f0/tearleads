@@ -409,6 +409,10 @@ pub(super) fn ingest_inclusion_response(
                 .ok_or_else(|| SyncError::protocol("auditPath entry must be string"))
         })
         .collect::<Result<_, _>>()?;
+    let canonical_leaf_json = resp
+        .get("canonicalLeafJson")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
     work.inclusions_by_log
         .entry(log_id)
         .or_default()
@@ -416,6 +420,7 @@ pub(super) fn ingest_inclusion_response(
             leaf_hash: leaf_hash.to_owned(),
             leaf_index,
             audit_path,
+            canonical_leaf_json,
         });
     Ok(())
 }

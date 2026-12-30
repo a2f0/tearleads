@@ -38,7 +38,7 @@ import {
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
-import { resolveDocumentPurgeTransparencyProof } from "../../services/transparency/documentProofAttachment";
+import { resolveDocumentPurgeWithTransparencyProof } from "../../services/transparency/documentProofAttachment";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import { enqueuePendingTransparencyLeaves } from "../../workflows/transparency/pendingQueue";
 import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
@@ -103,24 +103,22 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
     });
     await expect503WithPublish(`/documents/${doc.id}/link`, linkReq, true);
 
-    // 3. POST /documents/:id/sync: write with no new/historical DEK succeeds,
-    //    then link+unlink outside log produces an unlogged historical epoch-1 DEK
-    //    so read-only sync emits coded 409 `document_sync_conflict`.
+    // 3. POST /documents/:id/sync: content write enqueues document_content_head,
+    //    so post-commit proof failure publishes realtime events and returns 503
+    //    (never 409), then link+unlink outside log produces an unlogged
+    //    historical epoch-1 DEK so read-only sync emits coded 409
+    //    `document_sync_conflict`.
     const docSync = await createDocument({ owner: alice, root });
     const syncWrite = await createSignedDocumentSyncRequest({
       created: docSync,
       owner: alice,
       root,
     });
-    const syncWriteRes = await noKeyApp.request(
+    await expect503WithPublish(
       `/documents/${docSync.id}/sync`,
-      {
-        body: JSON.stringify(syncWrite.request),
-        headers: transparencyAuthHeaders(alice.token, undefined, true),
-        method: "POST",
-      },
+      syncWrite.request,
+      true,
     );
-    expect(syncWriteRes.status).toBe(200);
     const linkSyncReq = await buildDocumentLinkRequest({
       child,
       createdDocument: docSync,
@@ -221,7 +219,7 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
     await expect503WithPublish(`/documents/${docAtt.id}/purge`, purgeReq, true);
   });
 
-  test("resolveDocumentPurgeTransparencyProof prioritizes purge_proof and primary manifests over >1,024 overflow history manifests", async () => {
+  test("resolveDocumentPurgeWithTransparencyProof prioritizes purge_proof and primary manifests over >1,024 overflow history manifests", async () => {
     const { app, provisioned, witness } =
       await createWitnessedTransparencyRouteApp("s6b-purge-ovf", 0xcd);
     const alice = await registerActorInTransparencyLog(app);
@@ -291,13 +289,14 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
         [provisioned.logId, provisioned.signingKey],
       ]),
     };
-    const envelope = await resolveDocumentPurgeTransparencyProof(runtime, {
-      ...purged,
-      documentContainerManifestHistory: extraManifests.map((row) => ({
-        ...purged.documentManifest,
-        manifestHash: row.manifestHash,
-      })),
-    });
+    const { transparencyProof: envelope } =
+      await resolveDocumentPurgeWithTransparencyProof(runtime, {
+        ...purged,
+        documentContainerManifestHistory: extraManifests.map((row) => ({
+          ...purged.documentManifest,
+          manifestHash: row.manifestHash,
+        })),
+      });
     await witnessCurrentFrontierForTest(
       provisioned,
       witness,
@@ -336,5 +335,86 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
     expect(included.has(expectedPurgeHash)).toBe(true);
     expect(included.has(expectedDocManifestHash)).toBe(true);
     invariant(envelope, "expected overflow envelope");
+  });
+
+  test("attachment bind carrying an already-persisted documentSync.contentKeyBundle still proves the DEK leaf", async () => {
+    const { app, provisioned, witness } =
+      await createWitnessedTransparencyRouteApp("s6b-bind-dek-retry", 0xcf);
+    const alice = await registerActorInTransparencyLog(app);
+    const root = await bootstrapRoot(alice);
+    const docReq = await createDocumentRequest({ owner: alice, root });
+    const createRes = await app.request("/documents", {
+      body: JSON.stringify(docReq),
+      headers: transparencyAuthHeaders(alice.token, undefined, true),
+      method: "POST",
+    });
+    expect(createRes.status).toBe(200);
+    const doc = withDocumentMutationArtifacts(docReq, await createRes.json());
+    const sync = await createSignedDocumentSyncRequest({
+      created: doc,
+      includeContentKeyBundle: true,
+      owner: alice,
+      root,
+    });
+    const firstUpdate = sync.request.outgoingUpdates[0];
+    invariant(firstUpdate, "expected signed initial document update");
+    const blobId = crypto.randomUUID();
+    const baseRuntime = createServiceTestRuntime();
+    const staged = await stageBlobEnvelopeFixture(baseRuntime, {
+      blobId,
+      owner: alice,
+    });
+    const bind = await buildBind({
+      blobId,
+      document: doc,
+      owner: alice,
+      root,
+      slotId: "retry-dek-slot",
+      stagedBlob: { sha256: staged.sha256, stageId: staged.stageId },
+    });
+    const reqWithCarriedDek = {
+      ...bind.request,
+      documentSync: {
+        ...sync.request,
+        localVersionVector: firstUpdate.partialEndVersionVector,
+      },
+    };
+    const withKeyApp = createRouteApp({
+      runtime: {
+        ...baseRuntime,
+        transparencyLogId: provisioned.logId,
+        transparencySigningKeys: new Map([
+          [provisioned.logId, provisioned.signingKey],
+        ]),
+      },
+    });
+    const bindRes = await withKeyApp.request(
+      `/blobs/${blobId}/attachment-bindings`,
+      {
+        body: JSON.stringify(reqWithCarriedDek),
+        headers: transparencyAuthHeaders(alice.token, undefined, true),
+        method: "POST",
+      },
+    );
+    expect(bindRes.status, await bindRes.clone().text()).toBe(200);
+    const bindBody = (await bindRes.json()) as {
+      readonly transparencyProof?: Parameters<
+        typeof verifyProofEnvelopeInRust
+      >[0]["envelope"];
+    };
+    const bundle = await verifyProofEnvelopeInRust({
+      envelope: bindBody.transparencyProof,
+      minInclusions: 2,
+      provisioned,
+      witness,
+    });
+    const leafKinds = bundle.inclusions.map((inc) => {
+      const parsed = JSON.parse(inc.canonicalLeafJson ?? "{}") as {
+        readonly leafKind?: string;
+      };
+      return parsed.leafKind;
+    });
+    expect(leafKinds).toContain("attachment_binding_event");
+    expect(leafKinds).toContain("document_content_key_bundle");
   });
 });

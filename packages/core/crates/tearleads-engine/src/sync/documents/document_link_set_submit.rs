@@ -247,7 +247,9 @@ where
     R: RngPort + ?Sized,
 {
     let app_kind = ports.exec.default_app_kind().to_owned();
-    let _ = ports.client.post_json(path, Some(&sub.req_body), true)?;
+    let _ = ports
+        .client
+        .post_json_verified(ports.storage, path, Some(&sub.req_body), true)?;
     store_own_link_set(
         ports.storage,
         &app_kind,

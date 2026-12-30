@@ -220,7 +220,13 @@ where
     )?;
     claim_principal_mutation_journal(storage, &row)?;
     let opened = open_principal_mutation(scope, &row, signing_keys.public_key)?;
-    match dispatch_mutation_http(client, &scope.organization_id, &opened, read_model_cursor) {
+    match dispatch_mutation_http(
+        storage,
+        client,
+        &scope.organization_id,
+        &opened,
+        read_model_cursor,
+    ) {
         Ok(resp) => {
             if let Err(err) = assert_authored_principal_operation_receipt(&opened, &resp) {
                 return Ok(JournalSubmitOutcome::OutcomeUnknown { error: err });
@@ -261,7 +267,13 @@ where
         return Ok(JournalRecoveryOutcome::NothingPending);
     };
     let mutation = open_principal_mutation(scope, &row, signing_public_key)?;
-    match dispatch_mutation_http(client, &scope.organization_id, &mutation, read_model_cursor) {
+    match dispatch_mutation_http(
+        storage,
+        client,
+        &scope.organization_id,
+        &mutation,
+        read_model_cursor,
+    ) {
         Ok(resp) => {
             if let Err(err) = assert_authored_principal_operation_receipt(&mutation, &resp) {
                 return Ok(JournalRecoveryOutcome::OutcomeUnknown { error: err });
@@ -411,7 +423,8 @@ fn assert_key_matches_scope(
     Ok(())
 }
 
-fn dispatch_mutation_http<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+fn dispatch_mutation_http<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     organization_id: &str,
     mutation: &AuthoredPrincipalMutation,
@@ -426,21 +439,21 @@ fn dispatch_mutation_http<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             if let Some(cursor) = read_model_cursor {
                 push_query_param(&mut path, "readModelCursor", cursor);
             }
-            client.put_json(&path, Some(request), true)
+            client.put_json_verified(storage, &path, Some(request), true)
         }
         AuthoredPrincipalMutation::GroupCreate { request, .. } => {
             let mut path = format!("/organizations/{organization_id}/groups");
             if let Some(cursor) = read_model_cursor {
                 push_query_param(&mut path, "readModelCursor", cursor);
             }
-            client.post_json(&path, Some(request), true)
+            client.post_json_verified(storage, &path, Some(request), true)
         }
         AuthoredPrincipalMutation::GroupDelete { group_id, request } => {
             // `DELETE /organizations/{id}/groups/{groupId}` has no `readModelCursor`
             // query parameter in the OpenAPI contract (`deleteOrganizationGroupOperation`).
             validate_path_segment(group_id, "groupId")?;
             let path = format!("/organizations/{organization_id}/groups/{group_id}");
-            client.delete_json(&path, Some(request), true)
+            client.delete_json_verified(storage, &path, Some(request), true)
         }
     }
 }

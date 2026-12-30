@@ -330,16 +330,22 @@ async function respondWithDocumentSync(
       });
     }
 
+    const requestedContentKeyEpoch =
+      input.request.contentKeyBundle?.contentKeyEpoch;
     const hasWrites =
       input.request.outgoingUpdates.length > 0 ||
       containerRekeys.length > 0 ||
-      createdContentKeyEpoch !== undefined;
+      createdContentKeyEpoch !== undefined ||
+      requestedContentKeyEpoch !== undefined;
     const { leaves, response: enriched } =
       await enrichDocumentSyncWithContentHeads(input.runtime, response);
     const dekRefs = [
-      ...(createdContentKeyEpoch === undefined
-        ? []
-        : [{ contentKeyEpoch: createdContentKeyEpoch, documentId }]),
+      ...(createdContentKeyEpoch !== undefined
+        ? [{ contentKeyEpoch: createdContentKeyEpoch, documentId }]
+        : []),
+      ...(requestedContentKeyEpoch !== undefined
+        ? [{ contentKeyEpoch: requestedContentKeyEpoch, documentId }]
+        : []),
       ...response.contentKeyBundles.map((b) => ({
         contentKeyEpoch: b.contentKeyEpoch,
         documentId,
@@ -357,9 +363,7 @@ async function respondWithDocumentSync(
       { knownCheckpoints: input.knownCheckpoints, postCommit: hasWrites },
     );
     return c.json<DocumentSyncResponse>(
-      transparencyProof === undefined
-        ? enriched
-        : { ...enriched, transparencyProof },
+      transparencyProof ? { ...enriched, transparencyProof } : enriched,
     );
   } catch (error) {
     return respondToDocumentSyncError(c, error);

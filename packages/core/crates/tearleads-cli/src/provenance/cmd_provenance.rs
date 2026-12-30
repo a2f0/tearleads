@@ -241,6 +241,17 @@ fn run_provenance_export<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     );
     store.close_now();
     let (document_id, exported) = res?;
+    write_and_emit_export_result(&document_id, &exported, output_path, force, json_out, io)
+}
+
+fn write_and_emit_export_result<I: CliIo>(
+    document_id: &str,
+    exported: &Value,
+    output_path: &Path,
+    force: bool,
+    json_out: bool,
+    io: &mut I,
+) -> Result<(), CliError> {
     let bundle_json = exported
         .get("bundleJson")
         .and_then(Value::as_str)

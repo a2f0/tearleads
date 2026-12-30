@@ -192,7 +192,7 @@ pub fn record_document_verified_attribution_with_baseline<S: StoragePort + ?Size
             .insert_rows
             .len()
             .saturating_add(plan.backfill_server_created_at.len())
-            .saturating_add(plan.backfill_transparency_coords.len()))
+            .saturating_add(plan.backfill_transparency.len()))
     })
 }
 
@@ -251,9 +251,9 @@ fn apply_attribution_plan<S: StoragePort + ?Sized>(
             &upd_batch,
         )?;
     }
-    if !plan.backfill_transparency_coords.is_empty() {
+    if !plan.backfill_transparency.is_empty() {
         let upd_batch: Vec<Vec<SqlValue>> = plan
-            .backfill_transparency_coords
+            .backfill_transparency
             .iter()
             .map(|(peer_id, start_counter, coords)| {
                 vec![

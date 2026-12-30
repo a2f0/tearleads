@@ -196,7 +196,7 @@ where
         resolve_authorization,
     )?;
 
-    let remote_bindings = list_remote_document_attachments(sync_client, document_id)?;
+    let remote_bindings = list_remote_document_attachments(storage, sync_client, document_id)?;
     let held_after = list_attachment_blob_projections(storage, local_id)?;
     let expected_slot_ids: Vec<&str> = prepared.iter().map(|p| p.intent.slot_id.as_str()).collect();
     let storage_keys = verified_seed_storage_keys(

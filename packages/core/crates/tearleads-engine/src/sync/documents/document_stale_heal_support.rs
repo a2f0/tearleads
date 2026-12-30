@@ -3,7 +3,7 @@
 //! history recovery (`dek-log` fallback), and authorizing path ref builders.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
 use zeroize::Zeroizing;
 
@@ -259,16 +259,16 @@ pub(in crate::sync) fn collect_document_container_keks<C: BulkCryptoPort + ?Size
     Ok(collected)
 }
 
-pub(in crate::sync) fn recover_prior_document_deks<H, K, C>(
+pub(in crate::sync) fn recover_prior_document_deks<S, H, K, C>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    document_id: &str,
-    stale_epoch: u32,
-    stale_commitment: &str,
+    (document_id, stale_epoch, stale_commitment): (&str, u32, &str),
     stale_bundle: &Value,
     collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Vec<DocumentDekKeyringEntryInput>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -293,7 +293,7 @@ where
         return Ok(inline);
     }
 
-    let log_epochs = fetch_document_dek_log(client, document_id, None, Some(stale_epoch))?;
+    let log_epochs = fetch_document_dek_log(storage, client, document_id, None, Some(stale_epoch))?;
     recover_prior_document_deks_from_log(
         crypto,
         document_id,

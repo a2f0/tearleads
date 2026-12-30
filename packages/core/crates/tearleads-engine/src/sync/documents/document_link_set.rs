@@ -75,19 +75,13 @@ pub(in crate::sync) struct PreparedLinkSetSubmission {
     pub(in crate::sync) primed_projection: Value,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn prepare_link_set_submission<S, H, K, C, R>(
+fn prepare_link_set_target_and_attachments<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
-    document_id: &str,
-    target_container_id: &str,
-    op: DocumentLinkSetOp,
-    doc_proj: &Value,
+    t: &LinkSetAttemptTarget<'_>,
     mut target_proj: Value,
-    parsed: &ParsedDocLinkState<'_>,
     attachments: &mut LinkedAttachments,
     ask_again: bool,
-    now_iso: &str,
-) -> Result<PreparedLinkSetSubmission, SyncError>
+) -> Result<Value, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -96,87 +90,108 @@ where
     R: RngPort + ?Sized,
 {
     // Nothing is encrypted for a folder that the document leaves.
-    if op == DocumentLinkSetOp::Link {
-        target_proj = ports.folder_for_moved_note(document_id, target_proj, now_iso)?;
+    if t.op == DocumentLinkSetOp::Link {
+        target_proj = ports.folder_for_moved_note(t.document_id, target_proj, t.now_iso)?;
         // That can also have renewed a folder that the document is in.
-        assert_folders_not_overtaken(ports.storage, doc_proj)?;
+        assert_folders_not_overtaken(ports.storage, t.doc_proj)?;
     }
     // Loading or renewing `target_proj` may warm a newer group key, or the
     // server may have returned a stale linked folder after repair.
-    let stale = StaleDocumentFolders::of(ports.storage, doc_proj, ports.exec.group_policies())?;
-    assert_linked_folder_keys_current(doc_proj, stale)?;
+    let stale = StaleDocumentFolders::of(ports.storage, t.doc_proj, ports.exec.group_policies())?;
+    assert_linked_folder_keys_current(t.doc_proj, stale)?;
     attachments.read(
         ports,
-        document_id,
-        &parsed.org_id,
-        doc_proj,
+        t.document_id,
+        &t.parsed.org_id,
+        t.doc_proj,
         ask_again,
-        now_iso,
+        t.now_iso,
     )?;
+    Ok(target_proj)
+}
+
+fn prepare_link_set_submission<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    t: &LinkSetAttemptTarget<'_>,
+    target_proj: Value,
+    attachments: &mut LinkedAttachments,
+    ask_again: bool,
+) -> Result<PreparedLinkSetSubmission, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let target_proj =
+        prepare_link_set_target_and_attachments(ports, t, target_proj, attachments, ask_again)?;
     let target_wrap = target_wrap_from_container_projection(&target_proj)?;
     let target_path_refs = container_path_refs(&target_proj)?;
     let (next_targets, next_linked_ids) = resolve_next_link_targets(
-        doc_proj,
-        parsed.doc_state,
-        op,
-        target_container_id,
+        t.doc_proj,
+        t.parsed.doc_state,
+        t.op,
+        t.target_container_id,
         &target_wrap,
     )?;
     let mut collected_keks =
-        collect_keks_for_link_set(ports.exec, ports.crypto, doc_proj, &target_proj)?;
+        collect_keks_for_link_set(ports.exec, ports.crypto, t.doc_proj, &target_proj)?;
     let blob_rewraps = prepare_blob_rewraps(
+        ports.storage,
         ports.client,
         ports.crypto,
         ports.rng,
         ports.exec.caller_keys(),
-        doc_proj,
-        document_id,
-        &parsed.org_id,
-        &parsed.current_linked,
+        t.doc_proj,
+        t.document_id,
+        &t.parsed.org_id,
+        &t.parsed.current_linked,
         &next_targets,
         &mut collected_keks,
         attachments,
     )?;
     let (auth_path_refs, auth_hashes) =
-        authorizing_path_refs_for_link_set(doc_proj, op, target_container_id)?;
+        authorizing_path_refs_for_link_set(t.doc_proj, t.op, t.target_container_id)?;
     let (body, signed_event, next_manifest_hash, next_manifest_bundle) = sign_link_set_event(
         ports.exec,
         ports.rng,
-        document_id,
-        op,
-        parsed,
+        t.document_id,
+        t.op,
+        t.parsed,
         &target_wrap,
         &target_path_refs,
         &auth_hashes,
         &blob_rewraps,
         &next_linked_ids,
-        now_iso,
+        t.now_iso,
     )?;
     let (request_bundle, final_ck_epoch) = build_link_set_content_key_bundle(
+        ports.storage,
         ports.client,
         ports.crypto,
         ports.rng,
         LinkSetBundleSpec {
-            document_id,
-            org_id: &parsed.org_id,
-            op,
-            doc_proj,
-            bundle: parsed.bundle,
-            current_ck_epoch: parsed.current_ck_epoch,
-            current_commitment: parsed.current_commitment,
+            document_id: t.document_id,
+            org_id: &t.parsed.org_id,
+            op: t.op,
+            doc_proj: t.doc_proj,
+            bundle: t.parsed.bundle,
+            current_ck_epoch: t.parsed.current_ck_epoch,
+            current_commitment: t.parsed.current_commitment,
             next_manifest_hash: &next_manifest_hash,
             next_targets: &next_targets,
             collected_keks: &collected_keks,
             auth_hashes,
             author: ports.exec.author(),
-            now_iso,
+            now_iso: t.now_iso,
         },
     )?;
     let primed_projection = build_updated_doc_projection(
-        document_id,
-        target_container_id,
-        op,
-        doc_proj,
+        t.document_id,
+        t.target_container_id,
+        t.op,
+        t.doc_proj,
         &target_proj,
         &next_manifest_bundle,
         &next_manifest_hash,
@@ -196,7 +211,7 @@ where
         next_linked_ids,
         next_manifest_hash,
         final_ck_epoch,
-        rotated: final_ck_epoch > parsed.current_ck_epoch,
+        rotated: final_ck_epoch > t.parsed.current_ck_epoch,
         primed_projection,
     })
 }
@@ -409,18 +424,7 @@ where
         attempts.read_again(ports.exec);
         return Ok(None);
     }
-    match prepare_link_set_submission(
-        ports,
-        t.document_id,
-        t.target_container_id,
-        t.op,
-        t.doc_proj,
-        target_proj,
-        t.parsed,
-        attachments,
-        !may_use_cache,
-        t.now_iso,
-    ) {
+    match prepare_link_set_submission(ports, t, target_proj, attachments, !may_use_cache) {
         Ok(sub) => Ok(Some(sub)),
         Err(behind @ SyncError::RecipientBehind(Recipient::Folder(_))) => {
             attempts.start_over(ports.exec, behind)?;

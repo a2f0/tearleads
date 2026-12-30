@@ -23,6 +23,7 @@ mod checkpoint;
 mod checkpoint_parse;
 mod envelope;
 mod envelope_consistency;
+mod envelope_encode;
 mod envelope_parse;
 mod envelope_routing;
 mod envelope_types;
@@ -35,7 +36,7 @@ mod leaf_validate;
 mod lineage;
 mod lineage_transition;
 mod manifest;
-mod manifest_codec;
+mod manifest_parse;
 mod root_identity_pop;
 mod tree;
 mod verify;
@@ -97,12 +98,12 @@ pub use envelope::{
     verify_bridge_consistency, verify_checkpoint_pair_consistency, verify_log_proof_bundle,
     verify_transparency_proof_envelope, verify_transparency_proof_envelope_detailed,
 };
+pub use envelope_encode::encode_transparency_proof_envelope_json;
 pub(crate) use envelope_parse::parse_transparency_proof_envelope_value;
 pub use envelope_parse::{
     KnownLogCheckpoint, LogProofBundle, MAX_ENVELOPE_INCLUSIONS, MAX_ENVELOPE_LOGS,
-    TransparencyInclusionProofEntry, TransparencyProofEnvelope, encode_known_checkpoints_json,
-    encode_transparency_proof_envelope_json, parse_known_checkpoints_json,
-    parse_transparency_proof_envelope,
+    TransparencyInclusionProofEntry, TransparencyProofEnvelope, VerifiedEnvelopeLeafIndex,
+    encode_known_checkpoints_json, parse_known_checkpoints_json, parse_transparency_proof_envelope,
 };
 pub use frame::{
     MerkleHashScheme, digest_from_hex, digest_from_hex_bytes, empty_tree_hash, node_hash,
@@ -130,10 +131,8 @@ pub use manifest::{
     GenesisSnapshotAnchor, SourceCheckpointAnchor, TRANSPARENCY_TRUST_MANIFEST_VERSION,
     TransparencyDeploymentTier, TransparencyTrustManifest, TrustedTransparencyLog,
 };
-pub(crate) use manifest_codec::{
-    draft_transparency_trust_manifest, parse_transparency_trust_manifest_value,
-};
-pub use manifest_codec::{
+pub(crate) use manifest_parse::parse_transparency_trust_manifest_value;
+pub use manifest_parse::{
     parse_transparency_trust_manifest, serialize_transparency_trust_manifest,
 };
 pub use root_identity_pop::{

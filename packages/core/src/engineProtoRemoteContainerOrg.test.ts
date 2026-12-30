@@ -142,10 +142,9 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
             operation: "exportDocumentProvenance",
           },
           {
-            bodyMatch: { documentIds: [CONTAINER_ID] },
-            kind: "http",
-            method: "POST",
-            path: "/documents/writer-projections/query",
+            errorIncludes: "trust manifest",
+            kind: "local",
+            ok: false,
           },
         ],
         [

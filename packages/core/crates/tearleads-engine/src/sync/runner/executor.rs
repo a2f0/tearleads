@@ -2,8 +2,6 @@
 //! driving cryptographic projection verification, KEK/DEK recovery, document
 //! sync, attachment v2 upload/hydration, and purge over target-neutral ports.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::ports::{StoragePort, TransparencyStepTape};
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
@@ -42,6 +40,7 @@ use crate::sync::trust::people_with_newer_keys::{AskedPeople, KeptFolderKeys};
 pub use crate::sync::trust::people_with_newer_keys::{
     MAX_HINTED_USER_KEY_EPOCHS, insert_hinted_user_key_epoch,
 };
+use crate::transparency::VerifiedTransparencyCoordsCache;
 
 /// Production [`SyncLaneExecutor`] implementing cryptographically verified
 /// container, document, and attachment synchronization without any synthetic
@@ -51,7 +50,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(in crate::sync) author: ContainerMutationAuthor,
     pub(in crate::sync) caller_keys: CallerUnwrapKeys,
     pub(in crate::sync) default_app_kind: String,
-    peer_id: u64,
+    pub(super) peer_id: u64,
     runtime_peer_seed: Option<Zeroizing<String>>,
     pub(in crate::sync) signer_public_keys: crate::sync::WriterKeyMap,
     pub(in crate::sync) trusted_chain_histories: StringMap<TrustedUserChainHistory>,
@@ -79,23 +78,10 @@ pub struct DefaultSyncLaneExecutor {
     pub(in crate::sync) loro_lifetime:
         crate::sync::documents::document_loro_isolation::LoroLifetimeState,
     pub(in crate::sync) signed_access_side_effects: SignedAccessSideEffects,
+    pub(in crate::sync) verified_transparency_coords: VerifiedTransparencyCoordsCache,
     pub(crate) transparency_manifest: Option<TransparencyTrustManifest>,
     pub(in crate::sync) transparency_tape: Option<TransparencyStepTape>,
-    stats: SyncExecutorStats,
-}
-
-impl fmt::Debug for DefaultSyncLaneExecutor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DefaultSyncLaneExecutor")
-            .field("author", &self.author)
-            .field("default_app_kind", &self.default_app_kind)
-            .field("peer_id", &self.peer_id)
-            .field("trusted_signers", &self.signer_public_keys.len())
-            .field("trusted_chains", &self.trusted_user_chains.len())
-            .field("known_keks", &self.known_container_keks.len())
-            .field("stats", &self.stats)
-            .finish_non_exhaustive()
-    }
+    pub(super) stats: SyncExecutorStats,
 }
 
 impl DefaultSyncLaneExecutor {
@@ -155,10 +141,22 @@ impl DefaultSyncLaneExecutor {
             loro_lifetime:
                 crate::sync::documents::document_loro_isolation::LoroLifetimeState::default(),
             signed_access_side_effects: SignedAccessSideEffects::default(),
+            verified_transparency_coords: VerifiedTransparencyCoordsCache::default(),
             transparency_manifest: None,
             transparency_tape: None,
             stats: SyncExecutorStats::default(),
         }
+    }
+
+    /// Merges newly verified DEK transparency coordinates into this executor.
+    pub fn merge_transparency_coords(&mut self, cache: &VerifiedTransparencyCoordsCache) {
+        self.verified_transparency_coords.merge_from(cache);
+    }
+
+    /// Verified DEK inclusion coordinates for `document_verified_attribution`.
+    #[must_use]
+    pub const fn verified_transparency_coords(&self) -> &VerifiedTransparencyCoordsCache {
+        &self.verified_transparency_coords
     }
 
     /// Registers one trusted `(userId, deviceId, keyFingerprint) -> publicKey` binding,

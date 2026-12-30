@@ -106,6 +106,7 @@ fn v35_upgrade_keeps_pre_ledger_committed_edits_unknown_and_blocks_later_overcla
         writer_key_fingerprint: "fp-m",
         signed_at: "2026-04-10T00:01:00.000Z",
         server_created_at: "2026-04-10T00:01:01.000Z",
+        transparency: None,
         peer_claims: None,
     })
     .unwrap();

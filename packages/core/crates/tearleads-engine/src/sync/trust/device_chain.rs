@@ -336,7 +336,12 @@ pub(crate) fn parse_device_chain_page(
     ))
 }
 
-pub(crate) fn fetch_device_chain_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub(crate) fn fetch_device_chain_pages<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     user_id: &str,
     mut after_version: u64,
@@ -347,7 +352,7 @@ pub(crate) fn fetch_device_chain_pages<H: HttpPort + ?Sized, K: ClockPort + ?Siz
     let mut reached_end = false;
     for _page in 0..MAX_DEVICE_CHAIN_PAGES {
         let path = device_chain_page_path(user_id, after_version);
-        let resp = client.get_json(&path, true)?;
+        let resp = client.get_json_verified(storage, &path, true)?;
         let (next_ver, srv_ver, srv_hash, done) =
             parse_device_chain_page(&resp, after_version, &mut all_link_values)?;
         after_version = next_ver;

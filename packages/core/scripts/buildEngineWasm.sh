@@ -134,20 +134,25 @@ build_engine() {
 # 2,430,000B (#4643) for oplog-native blame, field/row history, and tombstone
 # Protobuf RPCs, to 2,442,000B (#4643) for cryptographic PeerClaim authorship
 # binding, tamper-resistant oplog fallback, restore signing, and own-device
-# label caching, and to 2,512,000B (#3771) when wiring online transparency
-# proof enforcement into the engine (linking RFC 9162 inclusion/consistency
-# verification, `ed25519-dalek` + SHA-512 C2SP witness quorum checks, and
-# atomic dual-pin CAS + security incident persistence), and to 2,528,000B
-# (#4643) for schema v40 cross-surface blob/container verified provenance
-# tables, sync persistence hooks, and `ListBlobAttribution`/`ListContainerAttribution`
-# Protobuf RPCs.
+# label caching, to 2,512,000B (#4681) for identity transparency enforcement
+# (`ed25519-dalek` + RFC 9162 + tape-replay pin/incident durability), to
+# 2,528,000B (#4643) for schema v40 cross-surface blob/container verified
+# provenance tables, sync persistence hooks, and `ListBlobAttribution`/
+# `ListContainerAttribution` Protobuf RPCs, to 2,578,000B (#3771) when
+# wiring full multi-route client transparency verification (all classified
+# routes, canonical leaf extractors, overflow inclusion / concurrent
+# consistency follow-ups, and attribution coordinates), and to 2,630,000B
+# (#4643) for Phase 5 `document_content_head` live-sync extraction,
+# strict-witnessed `.tlproof` v1 export & offline verification (Loro replay +
+# `PeerClaim` + earliest-span attribution), and `VerifyProvenanceBundle` /
+# `ExportDocumentProvenance` Protobuf RPCs.
 if [ "$MODE" = "app" ] || [ "$MODE" = "all" ]; then
-  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2528000}"
+  build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2630000}"
 fi
 # Not what people download to work with, so its limit is its own: the app
 # budget plus ~83 KB for `dev-services` (`EngineVfsService` and syncable local
 # Continuity seeding), so fixes can use the headroom freed in the app engine
 # without failing here.
 if [ "$MODE" = "dev" ] || [ "$MODE" = "all" ]; then
-  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2611000}" --features dev-services
+  build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2713000}" --features dev-services
 fi

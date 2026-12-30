@@ -1,15 +1,18 @@
 //! Domain types and structured error taxonomy for engine-level transparency
 //! proof enforcement and atomic dual-pin CAS commitment.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::document_attribution::TransparencyProofCoords;
 use tearleads_client::repos::transparency_pins::{ExpectedTransparencyPin, TransparencyLogPin};
 use tearleads_core::keying::KeyingRefusal;
 use tearleads_core::transparency::{
     ExpectedLogPinAnchor, KnownLogCheckpoint, TransparencyFreshnessStatus, TransparencyLeaf,
-    TransparencyPinAnchor, TransparencyProofEnvelope, TransparencyTrustManifest,
-    TransparencyVerificationPolicy, UnwitnessedCheckpointQueue, VerifiedLeafInclusion,
+    TransparencyLeafKind, TransparencyManifestObjectKind, TransparencyPinAnchor,
+    TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
+    UnwitnessedCheckpointQueue, VerifiedLeafInclusion,
 };
 use thiserror::Error;
 
@@ -120,7 +123,7 @@ impl CapturedTransparencyPins {
 
 /// Inputs for atomic transparency enforcement and dual-pin CAS commit.
 #[derive(Debug, Clone)]
-pub(crate) struct TransparencyEnforcementContext<'a> {
+pub struct TransparencyEnforcementContext<'a> {
     /// Embedded / configured trust manifest pinning trusted logs & witnesses.
     pub manifest: &'a TransparencyTrustManifest,
     /// Pin snapshot captured before the server round trip.
@@ -183,7 +186,7 @@ pub enum TransparencyEnforcementOutcome<T> {
 
 /// Structured fail-closed error returned by engine transparency enforcement.
 #[derive(Debug, Error)]
-pub(crate) enum TransparencyEnforcementError {
+pub enum TransparencyEnforcementError {
     /// Proven rollback, equal-`treeSize` `(logRoot, mapRoot)` equivocation, or
     /// failed RFC 9162 consistency proof; a durable `security_incidents` row
     /// was recorded outside the rolled-back savepoint.
@@ -268,6 +271,217 @@ impl TransparencyEnforcementError {
             )),
             Self::Repo(err) => SyncError::Repo(err),
             Self::CommitFailed(err) => err,
+        }
+    }
+}
+
+pub(super) struct StorageRef<'a, S: StoragePort + ?Sized>(pub(super) &'a mut S);
+
+impl<S: StoragePort + ?Sized> StoragePort for StorageRef<'_, S> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        self.0.exec(query)
+    }
+    fn exec_many(
+        &mut self,
+        sql: &str,
+        batch: &[Vec<tearleads_client::ports::SqlValue>],
+    ) -> Result<u64, PortError> {
+        self.0.exec_many(sql, batch)
+    }
+    fn exec_batch(&mut self, queries: &[SqlQuery]) -> Result<Vec<SqlQueryResult>, PortError> {
+        self.0.exec_batch(queries)
+    }
+}
+
+pub(crate) fn with_storage_dyn<S: StoragePort + ?Sized, R>(
+    storage: &mut S,
+    f: impl FnOnce(&mut dyn StoragePort) -> R,
+) -> R {
+    f(&mut StorageRef(storage))
+}
+
+/// Compact-endpoint proof obligation that MUST match a preimage-verified
+/// `canonicalLeafJson` inclusion leaf (checked for RFC 6962 `leafHash` binding,
+/// `leafKind`, object identity, organization scope, commitment hash, and
+/// authoritative log).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactLeafObligation {
+    /// Expected `v1` leaf kind.
+    pub leaf_kind: TransparencyLeafKind,
+    /// Expected manifest/purge object kind (`Container` or `Document`), if applicable.
+    pub object_kind: Option<TransparencyManifestObjectKind>,
+    /// Expected object/principal/user identifier, if known from request/response/path.
+    pub object_id: Option<String>,
+    /// Expected owning organization identifier, if known.
+    pub organization_id: Option<String>,
+    /// Expected 64-hex commitment digest (`stateHash` / `manifestHash`).
+    pub lineage_hash: String,
+}
+
+impl CompactLeafObligation {
+    /// Returns `true` when `leaf` satisfies every bound constraint of this obligation.
+    #[must_use]
+    pub fn matches_leaf(&self, leaf: &TransparencyLeaf) -> bool {
+        if leaf.kind() != self.leaf_kind || leaf.commitment_hash() != self.lineage_hash {
+            return false;
+        }
+        if let Some(org_id) = &self.organization_id
+            && leaf.organization_id() != Some(org_id.as_str())
+        {
+            return false;
+        }
+        match leaf {
+            TransparencyLeaf::RootIdentityPop(l) => {
+                self.object_id.as_deref().is_none_or(|id| id == l.user_id)
+            }
+            TransparencyLeaf::UserDeviceStateHead(l) => {
+                self.object_id.as_deref().is_none_or(|id| id == l.user_id)
+            }
+            TransparencyLeaf::PrincipalPolicyHead(l) => self
+                .object_id
+                .as_deref()
+                .is_none_or(|id| id == l.principal_id),
+            TransparencyLeaf::AccessManifestHead(l) => {
+                self.object_kind.is_none_or(|k| k == l.object_kind)
+                    && self.object_id.as_deref().is_none_or(|id| id == l.object_id)
+            }
+            TransparencyLeaf::DocumentContentKeyBundle(l) => self
+                .object_id
+                .as_deref()
+                .is_none_or(|id| id == l.document_id),
+            TransparencyLeaf::AttachmentBindingEvent(l) => self
+                .object_id
+                .as_deref()
+                .is_none_or(|id| id == l.document_id),
+            TransparencyLeaf::PurgeProof(l) => {
+                self.object_kind.is_none_or(|k| k == l.object_kind)
+                    && self.object_id.as_deref().is_none_or(|id| id == l.object_id)
+            }
+            TransparencyLeaf::DocumentContentHead(l) => self
+                .object_id
+                .as_deref()
+                .is_none_or(|id| id == l.document_id),
+        }
+    }
+}
+
+const MAX_COORD_CACHE_ENTRIES: usize = 512;
+
+/// Bounded in-memory cache mapping verified `update_id` (`document_content_head`)
+/// and `(document_id, content_key_epoch)` pairs to committed transparency log
+/// inclusion coordinates for `document_verified_attribution`.
+#[derive(Debug, Default, Clone)]
+pub struct VerifiedTransparencyCoordsCache {
+    by_doc_epoch: BTreeMap<(String, u32), TransparencyProofCoords>,
+    insertion_order: VecDeque<(String, u32)>,
+    by_update_id: BTreeMap<String, TransparencyProofCoords>,
+    update_order: VecDeque<String>,
+}
+
+fn resolve_verified_leaf_coords(
+    leaf_hash: &str,
+    verified: &VerifiedTransparencyEnforcement,
+    overflow_coords: &BTreeMap<String, TransparencyProofCoords>,
+) -> Option<TransparencyProofCoords> {
+    verified
+        .verified_leaves
+        .iter()
+        .find(|v| v.leaf_hash == leaf_hash)
+        .map(|v| TransparencyProofCoords {
+            log_id: Some(v.log_id.clone()),
+            tree_size: i64::try_from(v.tree_size).ok(),
+            leaf_index: i64::try_from(v.leaf_index).ok(),
+        })
+        .or_else(|| overflow_coords.get(leaf_hash).cloned())
+}
+
+impl VerifiedTransparencyCoordsCache {
+    fn insert_coord(&mut self, key: (String, u32), coords: TransparencyProofCoords) {
+        if !self.by_doc_epoch.contains_key(&key) {
+            while self.by_doc_epoch.len() >= MAX_COORD_CACHE_ENTRIES {
+                let Some(oldest) = self.insertion_order.pop_front() else {
+                    break;
+                };
+                let _ = self.by_doc_epoch.remove(&oldest);
+            }
+            self.insertion_order.push_back(key.clone());
+        }
+        let _ = self.by_doc_epoch.insert(key, coords);
+    }
+
+    fn insert_update_coord(&mut self, update_id: String, coords: TransparencyProofCoords) {
+        if !self.by_update_id.contains_key(&update_id) {
+            while self.by_update_id.len() >= MAX_COORD_CACHE_ENTRIES {
+                let Some(oldest) = self.update_order.pop_front() else {
+                    break;
+                };
+                let _ = self.by_update_id.remove(&oldest);
+            }
+            self.update_order.push_back(update_id.clone());
+        }
+        let _ = self.by_update_id.insert(update_id, coords);
+    }
+
+    /// Records verified DEK and `document_content_head` inclusion coordinates.
+    pub fn record_from_verified(
+        &mut self,
+        obligation: &super::extract::ExtractedObligation,
+        verified: &VerifiedTransparencyEnforcement,
+        overflow_coords: &BTreeMap<String, TransparencyProofCoords>,
+    ) {
+        for (doc_id, epoch, leaf_hash) in &obligation.attribution_dek_leaves {
+            if let Some(coords) = resolve_verified_leaf_coords(leaf_hash, verified, overflow_coords)
+            {
+                self.insert_coord((doc_id.clone(), *epoch), coords);
+            }
+        }
+        for (update_id, leaf_hash) in &obligation.attribution_content_head_leaves {
+            if let Some(coords) = resolve_verified_leaf_coords(leaf_hash, verified, overflow_coords)
+            {
+                self.insert_update_coord(update_id.clone(), coords);
+            }
+        }
+    }
+
+    /// Looks up verified transparency coordinates for `(document_id, content_key_epoch)`.
+    #[must_use]
+    pub fn get_for_doc_epoch(
+        &self,
+        document_id: &str,
+        content_key_epoch: u32,
+    ) -> TransparencyProofCoords {
+        self.by_doc_epoch
+            .get(&(document_id.to_owned(), content_key_epoch))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Looks up verified `document_content_head` coordinates for `update_id`,
+    /// falling back to `(document_id, content_key_epoch)` DEK coordinates.
+    #[must_use]
+    pub fn get_for_update_or_doc_epoch(
+        &self,
+        update_id: &str,
+        document_id: &str,
+        content_key_epoch: u32,
+    ) -> TransparencyProofCoords {
+        if let Some(coords) = self.by_update_id.get(update_id) {
+            return coords.clone();
+        }
+        self.get_for_doc_epoch(document_id, content_key_epoch)
+    }
+
+    /// Merges newly verified coordinates from `other` into `self`.
+    pub fn merge_from(&mut self, other: &Self) {
+        for key in &other.insertion_order {
+            if let Some(coords) = other.by_doc_epoch.get(key) {
+                self.insert_coord(key.clone(), coords.clone());
+            }
+        }
+        for update_id in &other.update_order {
+            if let Some(coords) = other.by_update_id.get(update_id) {
+                self.insert_update_coord(update_id.clone(), coords.clone());
+            }
         }
     }
 }

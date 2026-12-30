@@ -465,6 +465,7 @@ fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_
     assert_eq!(synced.checkpoint.state_hash, fx.hash2);
     let head_state = synced.advance.head.as_ref().unwrap();
     let keys = fetch_and_open_user_device_keys(
+        &mut conn,
         &mut client,
         &PureRustBulkCrypto,
         &synced.chain,

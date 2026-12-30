@@ -173,6 +173,8 @@ describeSchema(
   {
     grant:
       "Opaque read grant bound to the caller, an object they can read, and this head; it is not verification evidence.",
+    previousStateHash:
+      "Optional predecessor policy state hash (`prevStateHash`) attached on >1,024-leaf overflow heads so clients can verify inclusion via `/proofs/inclusion`.",
   },
 );
 

@@ -39,7 +39,7 @@ where
         None,
         now_iso,
     )?;
-    commit_device_state_bundle(client, &genesis.bundle)?;
+    commit_device_state_bundle(db, client, &genesis.bundle)?;
     let _ = persist_genesis_device_enrollment(
         db,
         SIM_API_ORIGIN,

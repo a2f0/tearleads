@@ -64,7 +64,7 @@ fn carry_sync_handover(runtime: &mut WasmSyncRuntime, prev: &mut WasmSyncRuntime
 pub(crate) fn init_sync_runtime_core(
     state: &mut WasmEngineState,
     cfg: SyncEngineConfig,
-) -> &WasmSyncRuntime {
+) -> &mut WasmSyncRuntime {
     let mut runtime = WasmSyncRuntime::new(cfg);
     if let Some(prev) = state.sync.as_mut() {
         carry_sync_handover(&mut runtime, prev);
@@ -379,6 +379,7 @@ mod tests {
                 app_kind: Some("documents".to_owned()),
                 user_id: "alice".to_owned(),
                 device_id: "dev-http".to_owned(),
+                transparency_trust_manifest_json: None,
             },
         )?;
         let _: SyncSetSessionResponse = h.call(
@@ -470,12 +471,8 @@ mod tests {
             })
             .ok_or("expected settled remote workflow success")?;
         assert!(ok_wf.ok);
-        assert!(
-            ok_wf
-                .data_json
-                .as_deref()
-                .is_some_and(|j| j.contains("\"enabled\":false"))
-        );
+        let data = ok_wf.data_json.as_deref().unwrap_or("");
+        assert!(data.contains("\"enabled\":false"));
         Ok(())
     }
 }

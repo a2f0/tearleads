@@ -88,7 +88,7 @@ impl RemoteWorkflowOpState {
 impl PendingHttpOp {
     /// Policy of an operation that a caller waits for, unless it replays.
     pub(crate) fn foreground_policy(&self) -> Option<WorkflowExecutionPolicy> {
-        match self {
+        match self.inner() {
             Self::RemoteWorkflow(op) => op.foreground_policy(),
             _ => None,
         }
@@ -100,7 +100,7 @@ impl PendingHttpOp {
             .and_then(WorkflowExecutionPolicy::slot_class);
         HttpSlotUse {
             class: declared.unwrap_or_else(|| self.undeclared_class()),
-            read_model_organization: match self {
+            read_model_organization: match self.inner() {
                 Self::RemoteWorkflow(op) => op.read_model_key(),
                 Self::RefreshOrganizationMemberships { .. } => Some(MEMBERSHIPS_READ_MODEL),
                 _ => None,
@@ -110,7 +110,7 @@ impl PendingHttpOp {
 
     /// Class of an operation that no caller's policy covers.
     fn undeclared_class(&self) -> HttpSlotClass {
-        match self {
+        match self.inner() {
             Self::IntentReplay(_) => HttpSlotClass::Background(BackgroundPass::IntentReplay),
             Self::ParentLanePage(_) | Self::DocumentLanePage(_) => {
                 HttpSlotClass::Background(BackgroundPass::Discovery)
@@ -129,7 +129,7 @@ impl PendingHttpOp {
         ) {
             return None;
         }
-        Some(match self {
+        Some(match self.inner() {
             Self::RemoteWorkflow(op) => op.workflow_id(),
             other => other.request_id(),
         })
@@ -277,16 +277,12 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
-    /// Takes a slot for a foreground read and sends its first request. The read
-    /// comes here with the request in hand, so one that can answer from local
-    /// state never waits for a slot.
-    pub(crate) fn start_foreground_http(
+    fn admit_foreground_http(
         &mut self,
         op: PendingHttpOp,
-        request: HttpRequest,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
-    ) -> Result<(), (&'static str, String)> {
+    ) -> Result<u64, (&'static str, String)> {
         let Some(policy @ WorkflowExecutionPolicy::ForegroundConcurrent { .. }) =
             op.foreground_policy()
         else {
@@ -298,10 +294,36 @@ impl WasmSyncRuntime {
         self.admit_foreground(policy, op.slot_use().read_model_organization, true, now_ms)?;
         let request_id = op.request_id();
         self.driver.transition(DriverEvent::StartHttp(op), effects);
-        effects.push(HostEffect::SendHttp {
-            request_id,
-            request,
-        });
+        Ok(request_id)
+    }
+
+    /// Like [`Self::start_foreground_http`], returning any outbound
+    /// transparency pin-preparation error directly to the caller.
+    pub(crate) fn try_start_foreground_http<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        op: PendingHttpOp,
+        request: HttpRequest,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) -> Result<Result<(), tearleads_engine::sync::SyncError>, (&'static str, String)> {
+        let request_id = self.admit_foreground_http(op, now_ms, effects)?;
+        Ok(self.try_emit_send_http(host, request_id, request, effects))
+    }
+
+    /// Takes a slot for a foreground read and sends its first request. The read
+    /// comes here with the request in hand, so one that can answer from local
+    /// state never waits for a slot.
+    pub(crate) fn start_foreground_http<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        op: PendingHttpOp,
+        request: HttpRequest,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) -> Result<(), (&'static str, String)> {
+        let request_id = self.admit_foreground_http(op, now_ms, effects)?;
+        self.emit_send_http(host, request_id, request, effects);
         Ok(())
     }
 

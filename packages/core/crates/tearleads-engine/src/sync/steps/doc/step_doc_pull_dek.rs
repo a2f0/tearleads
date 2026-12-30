@@ -351,6 +351,7 @@ pub(in crate::sync) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
         },
         window_scope.as_ref().map(OwnedLoroWindowScope::as_ref),
         (!page.warmed_claim_authors).then_some((Some(organization_id.as_str()), warmed_users)),
+        Some(deps.exec.verified_transparency_coords()),
     );
     drop(writer_public_keys);
     if window_scope.is_some() {

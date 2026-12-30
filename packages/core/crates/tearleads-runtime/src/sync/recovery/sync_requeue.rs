@@ -23,8 +23,8 @@ use crate::sync::sync_runtime::shared_org_rotation_retry::SharedOrgRotationEvent
 
 impl PendingHttpOp {
     /// Whether a live sync pass was abandoned while its request was in flight.
-    pub(crate) const fn is_cancelled(&self) -> bool {
-        match self {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        match self.inner() {
             Self::DocumentSync(op) => op.cancelled,
             Self::AttachmentSync(op) => op.cancelled,
             Self::SignedRead(op) => op.cancelled,
@@ -164,7 +164,7 @@ impl WasmSyncRuntime {
         op: PendingHttpOp,
         effects: &mut Vec<HostEffect>,
     ) -> Option<PendingHttpOp> {
-        match op {
+        match op.into_inner() {
             PendingHttpOp::ParentLanePage(page) => {
                 self.requeue_parent_lane_page(host, *page, effects);
             }
@@ -214,7 +214,9 @@ impl WasmSyncRuntime {
             PendingHttpOp::RefreshOrganizationMemberships { .. } => {
                 self.memberships.refresh_pending = true;
             }
-            PendingHttpOp::MintWsTicket { .. } | PendingHttpOp::Logout { .. } => {}
+            PendingHttpOp::MintWsTicket { .. }
+            | PendingHttpOp::Logout { .. }
+            | PendingHttpOp::TransparencyFollowup(_) => {}
             PendingHttpOp::RemoteWorkflow(op) => {
                 if self.session_renewal.in_flight_workflow_id() == Some(op.workflow_id()) {
                     self.session_renewal.apply(SessionEvent::Interrupted);

@@ -212,7 +212,7 @@ where
     K: ClockPort + ?Sized,
 {
     let doc_id = ctx.document_id.as_str();
-    let proof = fetch_document_purge_proof(client, doc_id, ctx.verified_head)?;
+    let proof = fetch_document_purge_proof(storage, client, doc_id, ctx.verified_head)?;
     let mut claim = PurgeClaim::read(storage, proof, doc_id).map_err(refused_as_contradiction)?;
     if claim.organization_id != ctx.organization_id.as_str() {
         return Err(contradiction(

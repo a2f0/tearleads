@@ -94,28 +94,69 @@ fn keyed_pt_hash(dek: &[u8; 32], update_id: &str, plaintext: &[u8]) -> String {
     .expect("hkdf");
     let domain = b"tearleads.document.content-record-plaintext";
     let mut framed = Vec::with_capacity(4 + domain.len() + plaintext.len());
-    #[allow(clippy::cast_possible_truncation)]
-    framed.extend_from_slice(&(domain.len() as u32).to_be_bytes());
+    let domain_len = u32::try_from(domain.len()).expect("domain len");
+    framed.extend_from_slice(&domain_len.to_be_bytes());
     framed.extend_from_slice(domain);
     framed.extend_from_slice(plaintext);
     encode_lower_hex(&*hmac_sha256(mac_key.as_slice(), &framed).expect("hmac"))
 }
 
-fn build_cli_tlproof_fixture() -> (String, String) {
-    let (log_pk, log_sk) = ml_dsa87_keygen(&[0x11; 32]).expect("log kg");
-    let witness_seed = [0x12_u8; 32];
-    let witness_pk = ed25519_public_key_from_seed(&witness_seed);
-    let (root_pk, root_sk) = ml_dsa87_keygen(&[0x13; 32]).expect("root kg");
-    let (rec_pk, _) = ml_kem1024_keygen(&[0x14; 64]).expect("rec kg");
-    let (dev_pk, dev_sk) = ml_dsa87_keygen(&[0x15; 32]).expect("dev kg");
-    let (dev_epk, _) = ml_kem1024_keygen(&[0x16; 64]).expect("dev epk");
-    let (enc_pk, _) = ml_kem1024_keygen(&[0x17; 64]).expect("enc pk");
+struct CliFixtureKeys {
+    log_pub: Vec<u8>,
+    log_sec: Vec<u8>,
+    witness_seed: [u8; 32],
+    witness_pub: [u8; 32],
+    root_pub: Vec<u8>,
+    root_sec: Vec<u8>,
+    rec_pub: Vec<u8>,
+    dev_sig_pub: Vec<u8>,
+    dev_sig_sec: Vec<u8>,
+    dev_kem_pub: Vec<u8>,
+    enc_pub: Vec<u8>,
+}
 
-    let root_sig_fp = encode_lower_hex(&sha256_bytes(&root_pk));
-    let root_rec_fp = encode_lower_hex(&sha256_bytes(&rec_pk));
-    let dev_fp = encode_lower_hex(&sha256_bytes(&dev_pk));
-    let enc_fp = encode_lower_hex(&sha256_bytes(&enc_pk));
-    let bundle_fp = user_identity_bundle_fingerprint(API_ORIGIN, ALICE_ID, &root_pk, &rec_pk);
+impl CliFixtureKeys {
+    fn generate() -> Self {
+        let (log_pub, log_sec) = ml_dsa87_keygen(&[0x11; 32]).expect("log kg");
+        let witness_seed = [0x12_u8; 32];
+        let witness_pub = ed25519_public_key_from_seed(&witness_seed);
+        let (root_pub, root_sec) = ml_dsa87_keygen(&[0x13; 32]).expect("root kg");
+        let (rec_pub, _) = ml_kem1024_keygen(&[0x14; 64]).expect("rec kg");
+        let (dev_sig_pub, dev_sig_sec) = ml_dsa87_keygen(&[0x15; 32]).expect("dev kg");
+        let (dev_kem_pub, _) = ml_kem1024_keygen(&[0x16; 64]).expect("dev epk");
+        let (enc_pub, _) = ml_kem1024_keygen(&[0x17; 64]).expect("enc pk");
+        Self {
+            log_pub,
+            log_sec,
+            witness_seed,
+            witness_pub,
+            root_pub,
+            root_sec,
+            rec_pub,
+            dev_sig_pub,
+            dev_sig_sec,
+            dev_kem_pub,
+            enc_pub,
+        }
+    }
+}
+
+struct CliIdentityPart {
+    pop_json: String,
+    link_json: String,
+    signer_dev: String,
+    dev_fp: String,
+    pop_leaf: TransparencyLeaf,
+    dev_leaf: TransparencyLeaf,
+}
+
+fn build_cli_identity_part(keys: &CliFixtureKeys) -> CliIdentityPart {
+    let root_sig_fp = encode_lower_hex(&sha256_bytes(&keys.root_pub));
+    let root_rec_fp = encode_lower_hex(&sha256_bytes(&keys.rec_pub));
+    let dev_fp = encode_lower_hex(&sha256_bytes(&keys.dev_sig_pub));
+    let enc_fp = encode_lower_hex(&sha256_bytes(&keys.enc_pub));
+    let bundle_fp =
+        user_identity_bundle_fingerprint(API_ORIGIN, ALICE_ID, &keys.root_pub, &keys.rec_pub);
     let pop = sign_root_identity_pop(
         UnsignedRootIdentityPop {
             user_id: ALICE_ID.to_owned(),
@@ -125,7 +166,7 @@ fn build_cli_tlproof_fixture() -> (String, String) {
             identity_bundle_fingerprint: bundle_fp,
             signed_at: "2026-06-01T00:00:00.000Z".to_owned(),
         },
-        &root_sk,
+        &keys.root_sec,
         &[],
         true,
     )
@@ -133,8 +174,8 @@ fn build_cli_tlproof_fixture() -> (String, String) {
     let pop_json = pop.to_canonical_json().expect("pop json");
     let pop_leaf = tearleads_core::transparency::verify_root_identity_pop(
         &pop_json,
-        &root_pk,
-        &rec_pk,
+        &keys.root_pub,
+        &keys.rec_pub,
         API_ORIGIN,
         Some(ALICE_ID),
     )
@@ -146,7 +187,7 @@ fn build_cli_tlproof_fixture() -> (String, String) {
         "devices": [{
             "addedAt": "2026-06-01T00:00:01.000Z",
             "deviceId": DEV_ID,
-            "encapsulationKeyFingerprint": encode_lower_hex(&sha256_bytes(&dev_epk)),
+            "encapsulationKeyFingerprint": encode_lower_hex(&sha256_bytes(&keys.dev_kem_pub)),
             "encryptedDescriptor": Value::Null,
             "encryptedLabel": Value::Null,
             "signingKeyFingerprint": dev_fp,
@@ -171,16 +212,16 @@ fn build_cli_tlproof_fixture() -> (String, String) {
     dev_signed["signature"] = Value::String(sign_domain(
         KeyingHashDomain::UserDeviceStateSigning,
         &dev_unsigned,
-        &root_sk,
+        &keys.root_sec,
     ));
     let link_val = serde_json::json!({
         "addedDeviceKeys": [{
             "deviceId": DEV_ID,
-            "encapsulationPublicKey": encode_canonical_base64(&dev_epk),
-            "signingPublicKey": encode_canonical_base64(&dev_pk),
+            "encapsulationPublicKey": encode_canonical_base64(&keys.dev_kem_pub),
+            "signingPublicKey": encode_canonical_base64(&keys.dev_sig_pub),
         }],
         "state": dev_signed,
-        "userEncryptionPublicKey": encode_canonical_base64(&enc_pk),
+        "userEncryptionPublicKey": encode_canonical_base64(&keys.enc_pub),
     });
     let link_json = tearleads_engine::sync::artifact_from_json(&link_val)
         .expect("link")
@@ -193,12 +234,24 @@ fn build_cli_tlproof_fixture() -> (String, String) {
         key_epoch: 1,
         user_encryption_key_fingerprint: enc_fp,
     });
+    CliIdentityPart {
+        pop_json,
+        link_json,
+        signer_dev: format!("device:{DEV_ID}:{state_hash}"),
+        dev_fp,
+        pop_leaf,
+        dev_leaf,
+    }
+}
 
-    let dek = [0x77_u8; 32];
-    let commitment = derive_document_content_key_commitment(DOC_ID, 1, &dek).expect("comm");
-    let signer_dev = format!("device:{DEV_ID}:{state_hash}");
-    let mh = encode_lower_hex(&[0x22; 32]);
-    let th = encode_lower_hex(&[0x33; 32]);
+fn build_cli_ckb(
+    keys: &CliFixtureKeys,
+    identity: &CliIdentityPart,
+    dek: &[u8; 32],
+    mh: &str,
+    th: &str,
+) -> (String, TransparencyLeaf) {
+    let commitment = derive_document_content_key_commitment(DOC_ID, 1, dek).expect("comm");
     let ckb_unsigned = serde_json::json!({
         "authorizingManifestHashes": [th],
         "contentKeyCommitment": commitment,
@@ -210,8 +263,8 @@ fn build_cli_tlproof_fixture() -> (String, String) {
         "predecessorBridgeHash": Value::Null,
         "sealedKeyringHash": Value::Null,
         "signedAt": "2026-06-01T00:00:02.000Z",
-        "signerDeviceId": signer_dev,
-        "signerKeyFingerprint": dev_fp,
+        "signerDeviceId": identity.signer_dev,
+        "signerKeyFingerprint": identity.dev_fp,
         "signerUserId": ALICE_ID,
         "version": 1,
     });
@@ -219,7 +272,7 @@ fn build_cli_tlproof_fixture() -> (String, String) {
     ckb_signed["signature"] = Value::String(sign_domain(
         KeyingHashDomain::DocumentContentKeyBundleSigning,
         &ckb_unsigned,
-        &dev_sk,
+        &keys.dev_sig_sec,
     ));
     let ckb_hash = hash_domain(KeyingHashDomain::DocumentContentKeyBundle, &ckb_signed);
     let ckb_json = tearleads_engine::sync::artifact_from_json(&ckb_signed)
@@ -231,51 +284,23 @@ fn build_cli_tlproof_fixture() -> (String, String) {
         content_key_epoch: 1,
         prev_hash: None,
         bundle_hash: ckb_hash,
-        link_set_manifest_hash: mh.clone(),
+        link_set_manifest_hash: mh.to_owned(),
         content_key_commitment: commitment,
     });
+    (ckb_json, ckb_leaf)
+}
 
-    let peer_salt = encode_lower_hex(&[0xc1; 16]);
-    let peer = derive_peer_claim_peer_id(&dev_pk, DOC_ID, &peer_salt).expect("peer");
-    let doc = LoroDoc::new();
-    doc.set_peer_id(peer).expect("set peer");
-    let claim = sign_document_peer_claim(
-        DocumentPeerClaimPayload {
-            version: DOCUMENT_PEER_CLAIM_VERSION,
-            document_id: DOC_ID.to_owned(),
-            peer_id: peer.to_string(),
-            peer_salt,
-            author_user_id: ALICE_ID.to_owned(),
-            author_device_id: signer_dev.clone(),
-            author_key_fingerprint: dev_fp.clone(),
-            signed_at: "2026-06-01T00:01:00.000Z".to_owned(),
-        },
-        &dev_pk,
-        &dev_sk,
-        &[],
-        true,
-    )
-    .expect("claim");
-    doc.get_map(DOCUMENT_METADATA_MAP_KEY)
-        .insert(
-            &peer_claim_metadata_key(peer),
-            encode_signed_document_peer_claim(&claim).expect("enc claim"),
-        )
-        .expect("ins claim");
-    doc.get_text("body").insert(0, "verified").expect("ins");
-    doc.commit();
-    let u1_bytes = doc
-        .export(loro::ExportMode::updates(&loro::VersionVector::new()))
-        .expect("exp");
-    let u1_meta = get_import_blob_metadata(&u1_bytes).expect("meta");
-    let pt_hash = keyed_pt_hash(&dek, U1_ID, &u1_bytes);
+fn build_cli_write_header(
+    keys: &CliFixtureKeys,
+    identity: &CliIdentityPart,
+    vv_bounds: (&str, &str, &str),
+    pt_hash: &str,
+    mh: &str,
+    th: &str,
+) -> (String, String) {
+    let (start_vv, end_vv, dep_vv) = vv_bounds;
     let metadata_hash = compute_document_content_record_metadata_hash(
-        DOC_ID,
-        U1_ID,
-        &u1_meta.partial_start_version_vector,
-        &u1_meta.partial_end_version_vector,
-        &u1_meta.dependency_version_vector,
-        &pt_hash,
+        DOC_ID, U1_ID, start_vv, end_vv, dep_vv, pt_hash,
     )
     .expect("mh");
     let ndh = compute_content_record_nonce_domain_hash(1, ORG_ID, "document", DOC_ID, 1, U1_ID)
@@ -295,25 +320,87 @@ fn build_cli_tlproof_fixture() -> (String, String) {
         "signedAt": "2026-06-01T00:01:00.000Z",
         "targetHash": th,
         "version": 1,
-        "writerDeviceId": signer_dev,
-        "writerKeyFingerprint": dev_fp,
+        "writerDeviceId": identity.signer_dev,
+        "writerKeyFingerprint": identity.dev_fp,
         "writerUserId": ALICE_ID,
     });
     let mut wh_signed = wh_unsigned.clone();
     wh_signed["signature"] = Value::String(sign_domain(
         KeyingHashDomain::WriteHeaderSigning,
         &wh_unsigned,
-        &dev_sk,
+        &keys.dev_sig_sec,
     ));
     let wh_hash = hash_domain(KeyingHashDomain::WriteHeader, &wh_signed);
     let wh_json = tearleads_engine::sync::artifact_from_json(&wh_signed)
         .expect("wh")
         .json;
+    (wh_json, wh_hash)
+}
+
+fn build_cli_ckb_and_update(
+    keys: &CliFixtureKeys,
+    identity: &CliIdentityPart,
+    dek: &[u8; 32],
+) -> (
+    String,
+    TransparencyLeaf,
+    ProvenanceUpdateEntry,
+    TransparencyLeaf,
+) {
+    let mh = encode_lower_hex(&[0x22; 32]);
+    let th = encode_lower_hex(&[0x33; 32]);
+    let (ckb_json, ckb_leaf) = build_cli_ckb(keys, identity, dek, &mh, &th);
+
+    let peer_salt = encode_lower_hex(&[0xc1; 16]);
+    let peer = derive_peer_claim_peer_id(&keys.dev_sig_pub, DOC_ID, &peer_salt).expect("peer");
+    let doc = LoroDoc::new();
+    doc.set_peer_id(peer).expect("set peer");
+    let claim = sign_document_peer_claim(
+        DocumentPeerClaimPayload {
+            version: DOCUMENT_PEER_CLAIM_VERSION,
+            document_id: DOC_ID.to_owned(),
+            peer_id: peer.to_string(),
+            peer_salt,
+            author_user_id: ALICE_ID.to_owned(),
+            author_device_id: identity.signer_dev.clone(),
+            author_key_fingerprint: identity.dev_fp.clone(),
+            signed_at: "2026-06-01T00:01:00.000Z".to_owned(),
+        },
+        &keys.dev_sig_pub,
+        &keys.dev_sig_sec,
+        &[],
+        true,
+    )
+    .expect("claim");
+    doc.get_map(DOCUMENT_METADATA_MAP_KEY)
+        .insert(
+            &peer_claim_metadata_key(peer),
+            encode_signed_document_peer_claim(&claim).expect("enc claim"),
+        )
+        .expect("ins claim");
+    doc.get_text("body").insert(0, "verified").expect("ins");
+    doc.commit();
+    let u1_bytes = doc
+        .export(loro::ExportMode::updates(&loro::VersionVector::new()))
+        .expect("exp");
+    let u1_meta = get_import_blob_metadata(&u1_bytes).expect("meta");
+    let pt_hash = keyed_pt_hash(dek, U1_ID, &u1_bytes);
+    let (wh_json, wh_hash) = build_cli_write_header(
+        keys,
+        identity,
+        (
+            &u1_meta.partial_start_version_vector,
+            &u1_meta.partial_end_version_vector,
+            &u1_meta.dependency_version_vector,
+        ),
+        &pt_hash,
+        &mh,
+        &th,
+    );
     let vv = doc.oplog_vv();
-    #[allow(clippy::cast_sign_loss)]
     let owned: Vec<(String, u32)> = vv
         .iter()
-        .map(|(&p, &c)| (p.to_string(), c as u32))
+        .map(|(&p, &c)| (p.to_string(), u32::try_from(c).expect("counter")))
         .collect();
     let refs: Vec<(&str, u32)> = owned.iter().map(|(p, c)| (p.as_str(), *c)).collect();
     let cvv = compute_committed_version_vector_hash(ORG_ID, DOC_ID, &refs).expect("cvv");
@@ -325,8 +412,33 @@ fn build_cli_tlproof_fixture() -> (String, String) {
         write_header_hash: wh_hash,
         committed_version_vector_hash: cvv.clone(),
     });
+    let entry = ProvenanceUpdateEntry {
+        update_id: U1_ID.to_owned(),
+        sequence: 1,
+        created_at: "2026-06-01T00:01:01.000Z".to_owned(),
+        plaintext_base64: encode_canonical_base64(&u1_bytes),
+        plaintext_hash: pt_hash,
+        partial_start_version_vector: u1_meta.partial_start_version_vector,
+        partial_end_version_vector: u1_meta.partial_end_version_vector,
+        dependency_version_vector: u1_meta.dependency_version_vector,
+        write_header_json: wh_json,
+        content_head: ProvenanceContentHead {
+            sequence: 1,
+            prev_hash: None,
+            committed_version_vector_hash: cvv,
+        },
+    };
+    (ckb_json, ckb_leaf, entry, ch_leaf)
+}
 
-    let leaves = vec![pop_leaf, dev_leaf, ckb_leaf, ch_leaf];
+fn build_cli_tlproof_fixture() -> (String, String) {
+    let keys = CliFixtureKeys::generate();
+    let identity = build_cli_identity_part(&keys);
+    let dek = [0x77_u8; 32];
+    let (ckb_json, ckb_leaf, update_entry, ch_leaf) =
+        build_cli_ckb_and_update(&keys, &identity, &dek);
+
+    let leaves = [identity.pop_leaf, identity.dev_leaf, ckb_leaf, ch_leaf];
     let hashes: Vec<[u8; 32]> = leaves.iter().map(|l| l.leaf_hash().expect("lh")).collect();
     let root = rfc6962_merkle_root(&hashes);
     let mut cp = sign_transparency_checkpoint(
@@ -336,9 +448,9 @@ fn build_cli_tlproof_fixture() -> (String, String) {
             log_root: encode_lower_hex(&root),
             map_root: None,
             issued_at: "2026-06-01T00:02:00.000Z".to_owned(),
-            log_key_fingerprint: encode_lower_hex(&sha256_bytes(&log_pk)),
+            log_key_fingerprint: encode_lower_hex(&sha256_bytes(&keys.log_pub)),
         },
-        &log_sk,
+        &keys.log_sec,
         &[],
         true,
         None,
@@ -346,7 +458,7 @@ fn build_cli_tlproof_fixture() -> (String, String) {
     .expect("cp");
     let note_body = cp.unsigned.to_c2sp_note_body().expect("note");
     cp.witness_cosignatures.push(
-        sign_witness_cosignature_ed25519(WITNESS_ID, &witness_seed, &note_body, 1_780_272_120)
+        sign_witness_cosignature_ed25519(WITNESS_ID, &keys.witness_seed, &note_body, 1_780_272_120)
             .expect("cosig"),
     );
     let inclusions = hashes
@@ -360,6 +472,7 @@ fn build_cli_tlproof_fixture() -> (String, String) {
                 .iter()
                 .map(|x| encode_lower_hex(x))
                 .collect(),
+            canonical_leaf_json: None,
         })
         .collect();
     let manifest = TransparencyTrustManifest {
@@ -367,13 +480,13 @@ fn build_cli_tlproof_fixture() -> (String, String) {
         tier: TransparencyDeploymentTier::Local,
         global_log: TrustedTransparencyLog {
             log_id: LOG_ID.to_owned(),
-            log_ml_dsa87_public_key: log_pk,
+            log_ml_dsa87_public_key: keys.log_pub,
             c2sp_ed25519_public_key: None,
             genesis_anchor: GenesisSnapshotAnchor::greenfield(),
             witnesses: vec![PinnedWitnessKey {
                 witness_id: WITNESS_ID.to_owned(),
                 algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-                public_key: witness_pk.to_vec(),
+                public_key: keys.witness_pub.to_vec(),
             }],
             required_witnesses: 1,
             max_colluding_faults: 0,
@@ -391,32 +504,17 @@ fn build_cli_tlproof_fixture() -> (String, String) {
         trust_manifest: Some(manifest),
         user_identities: vec![ProvenanceUserIdentity {
             user_id: ALICE_ID.to_owned(),
-            root_signing_public_key: encode_canonical_base64(&root_pk),
-            root_recovery_public_key: encode_canonical_base64(&rec_pk),
-            root_identity_pop_json: pop_json,
-            device_state_chain: vec![link_json],
+            root_signing_public_key: encode_canonical_base64(&keys.root_pub),
+            root_recovery_public_key: encode_canonical_base64(&keys.rec_pub),
+            root_identity_pop_json: identity.pop_json,
+            device_state_chain: vec![identity.link_json],
         }],
         principal_policies: Vec::new(),
         container_manifests: Vec::new(),
         document_manifests: Vec::new(),
         content_key_bundles: vec![ckb_json],
         content_keys,
-        updates: vec![ProvenanceUpdateEntry {
-            update_id: U1_ID.to_owned(),
-            sequence: 1,
-            created_at: "2026-06-01T00:01:01.000Z".to_owned(),
-            plaintext_base64: encode_canonical_base64(&u1_bytes),
-            plaintext_hash: pt_hash,
-            partial_start_version_vector: u1_meta.partial_start_version_vector,
-            partial_end_version_vector: u1_meta.partial_end_version_vector,
-            dependency_version_vector: u1_meta.dependency_version_vector,
-            write_header_json: wh_json,
-            content_head: ProvenanceContentHead {
-                sequence: 1,
-                prev_hash: None,
-                committed_version_vector_hash: cvv,
-            },
-        }],
+        updates: vec![update_entry],
         historical_checkpoints: Vec::new(),
         transparency_proof: TransparencyProofEnvelope {
             logs: vec![LogProofBundle {

@@ -255,17 +255,19 @@ pub(super) struct IdentityFixturePart {
     pub(super) leaves: Vec<TransparencyLeaf>,
 }
 
-fn build_identity_part(keys: &FixtureKeys, revoke_dev_b_in_v3: bool) -> IdentityFixturePart {
-    let root_sig_fp = encode_lower_hex(&sha256_bytes(&keys.root_pub));
-    let root_rec_fp = encode_lower_hex(&sha256_bytes(&keys.recovery_pub));
+fn build_root_pop_part(
+    keys: &FixtureKeys,
+    root_sig_fp: &str,
+    root_rec_fp: &str,
+) -> (String, TransparencyLeaf) {
     let bundle_fp =
         user_identity_bundle_fingerprint(API_ORIGIN, ALICE_ID, &keys.root_pub, &keys.recovery_pub);
     let pop = sign_root_identity_pop(
         UnsignedRootIdentityPop {
             user_id: ALICE_ID.to_owned(),
             identity_trust_domain: API_ORIGIN.to_owned(),
-            root_signing_key_fingerprint: root_sig_fp.clone(),
-            root_recovery_key_fingerprint: root_rec_fp.clone(),
+            root_signing_key_fingerprint: root_sig_fp.to_owned(),
+            root_recovery_key_fingerprint: root_rec_fp.to_owned(),
             identity_bundle_fingerprint: bundle_fp,
             signed_at: "2026-06-01T00:00:00.000Z".to_owned(),
         },
@@ -283,6 +285,13 @@ fn build_identity_part(keys: &FixtureKeys, revoke_dev_b_in_v3: bool) -> Identity
         Some(ALICE_ID),
     )
     .expect("verify pop");
+    (pop_json, pop_verified.to_transparency_leaf())
+}
+
+fn build_identity_part(keys: &FixtureKeys, revoke_dev_b_in_v3: bool) -> IdentityFixturePart {
+    let root_sig_fp = encode_lower_hex(&sha256_bytes(&keys.root_pub));
+    let root_rec_fp = encode_lower_hex(&sha256_bytes(&keys.recovery_pub));
+    let (pop_json, pop_leaf) = build_root_pop_part(keys, &root_sig_fp, &root_rec_fp);
 
     let (link1, hash1, leaf_d1) = make_device_link(&DeviceLinkInput {
         user_id: ALICE_ID,
@@ -329,7 +338,7 @@ fn build_identity_part(keys: &FixtureKeys, revoke_dev_b_in_v3: bool) -> Identity
         key_epoch_opened: false,
     });
     let mut device_chain = vec![link1, link2];
-    let mut leaves = vec![pop_verified.to_transparency_leaf(), leaf_d1, leaf_d2];
+    let mut leaves = vec![pop_leaf, leaf_d1, leaf_d2];
     let mut revoked_hash = None;
     if revoke_dev_b_in_v3 {
         let (link3, h3, leaf_d3) = make_device_link(&DeviceLinkInput {
@@ -417,6 +426,93 @@ fn build_ckb_part(
     (ckb_json, leaf)
 }
 
+fn build_transparency_part(
+    keys: &FixtureKeys,
+    leaves: &[TransparencyLeaf],
+    early_tree_size: usize,
+    witnessed_ts_early: u64,
+    witnessed_ts_final: u64,
+) -> (
+    TransparencyTrustManifest,
+    String,
+    Vec<ProvenanceHistoricalCheckpoint>,
+    TransparencyProofEnvelope,
+) {
+    let cp_early = sign_witnessed_checkpoint(
+        leaves,
+        early_tree_size,
+        &keys.log_pub,
+        &keys.log_sec,
+        &keys.witness_seed,
+        witnessed_ts_early,
+        "2026-06-01T00:01:00.000Z",
+    );
+    let cp_final = sign_witnessed_checkpoint(
+        leaves,
+        leaves.len(),
+        &keys.log_pub,
+        &keys.log_sec,
+        &keys.witness_seed,
+        witnessed_ts_final,
+        "2026-06-01T00:03:00.000Z",
+    );
+    let all_hashes: Vec<[u8; 32]> = leaves.iter().map(|l| l.leaf_hash().expect("lh")).collect();
+    let inclusions: Vec<TransparencyInclusionProofEntry> = all_hashes
+        .iter()
+        .enumerate()
+        .map(|(idx, lh)| {
+            let path = rfc6962_create_inclusion_proof(&all_hashes, idx as u64).expect("inc");
+            TransparencyInclusionProofEntry {
+                leaf_hash: encode_lower_hex(lh),
+                leaf_index: idx as u64,
+                audit_path: path.iter().map(|h| encode_lower_hex(h)).collect(),
+                canonical_leaf_json: None,
+            }
+        })
+        .collect();
+    let hist_proof = rfc6962_create_consistency_proof(&all_hashes, early_tree_size as u64)
+        .expect("consistency")
+        .iter()
+        .map(|h| encode_lower_hex(h))
+        .collect();
+    let manifest = TransparencyTrustManifest {
+        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
+        tier: TransparencyDeploymentTier::Local,
+        global_log: TrustedTransparencyLog {
+            log_id: LOG_ID.to_owned(),
+            log_ml_dsa87_public_key: keys.log_pub.clone(),
+            c2sp_ed25519_public_key: None,
+            genesis_anchor: GenesisSnapshotAnchor::greenfield(),
+            witnesses: vec![PinnedWitnessKey {
+                witness_id: WITNESS_ID.to_owned(),
+                algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+                public_key: keys.witness_pub.to_vec(),
+            }],
+            required_witnesses: 1,
+            max_colluding_faults: 0,
+        },
+        org_shards: BTreeMap::new(),
+    };
+    let manifest_json = serialize_transparency_trust_manifest(&manifest).expect("manifest json");
+    let historical = vec![ProvenanceHistoricalCheckpoint {
+        log_id: LOG_ID.to_owned(),
+        checkpoint: cp_early,
+        consistency_proof: hist_proof,
+    }];
+    let envelope = TransparencyProofEnvelope {
+        logs: vec![LogProofBundle {
+            log_id: LOG_ID.to_owned(),
+            current_checkpoint: cp_final.clone(),
+            witnessed_checkpoint: cp_final,
+            witness_consistency_proof: Vec::new(),
+            client_consistency_proof: Vec::new(),
+            client_witness_consistency_proof: Vec::new(),
+            inclusions,
+        }],
+    };
+    (manifest, manifest_json, historical, envelope)
+}
+
 pub(super) fn build_valid_fixture(
     revoke_dev_b_in_v3: bool,
     forge_peer_claim_b: bool,
@@ -445,62 +541,14 @@ pub(super) fn build_valid_fixture(
 
     let witnessed_ts_early = 1_780_272_060_u64;
     let witnessed_ts_final = 1_780_272_180_u64;
-    let cp_early = sign_witnessed_checkpoint(
-        &leaves,
-        early_tree_size,
-        &keys.log_pub,
-        &keys.log_sec,
-        &keys.witness_seed,
-        witnessed_ts_early,
-        "2026-06-01T00:01:00.000Z",
-    );
-    let cp_final = sign_witnessed_checkpoint(
-        &leaves,
-        leaves.len(),
-        &keys.log_pub,
-        &keys.log_sec,
-        &keys.witness_seed,
-        witnessed_ts_final,
-        "2026-06-01T00:03:00.000Z",
-    );
-    let all_hashes: Vec<[u8; 32]> = leaves.iter().map(|l| l.leaf_hash().expect("lh")).collect();
-    let inclusions: Vec<TransparencyInclusionProofEntry> = all_hashes
-        .iter()
-        .enumerate()
-        .map(|(idx, lh)| {
-            let path = rfc6962_create_inclusion_proof(&all_hashes, idx as u64).expect("inc");
-            TransparencyInclusionProofEntry {
-                leaf_hash: encode_lower_hex(lh),
-                leaf_index: idx as u64,
-                audit_path: path.iter().map(|h| encode_lower_hex(h)).collect(),
-            }
-        })
-        .collect();
-    let hist_proof = rfc6962_create_consistency_proof(&all_hashes, early_tree_size as u64)
-        .expect("consistency")
-        .iter()
-        .map(|h| encode_lower_hex(h))
-        .collect();
-
-    let manifest = TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Local,
-        global_log: TrustedTransparencyLog {
-            log_id: LOG_ID.to_owned(),
-            log_ml_dsa87_public_key: keys.log_pub,
-            c2sp_ed25519_public_key: None,
-            genesis_anchor: GenesisSnapshotAnchor::greenfield(),
-            witnesses: vec![PinnedWitnessKey {
-                witness_id: WITNESS_ID.to_owned(),
-                algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-                public_key: keys.witness_pub.to_vec(),
-            }],
-            required_witnesses: 1,
-            max_colluding_faults: 0,
-        },
-        org_shards: BTreeMap::new(),
-    };
-    let manifest_json = serialize_transparency_trust_manifest(&manifest).expect("manifest json");
+    let (manifest, manifest_json, historical_checkpoints, transparency_proof) =
+        build_transparency_part(
+            &keys,
+            &leaves,
+            early_tree_size,
+            witnessed_ts_early,
+            witnessed_ts_final,
+        );
     let mut content_keys = BTreeMap::new();
     let _ = content_keys.insert(1_u64, encode_canonical_base64(&dek));
 
@@ -523,22 +571,8 @@ pub(super) fn build_valid_fixture(
         content_key_bundles: vec![ckb_json],
         content_keys,
         updates: vec![u1_entry, u2_entry],
-        historical_checkpoints: vec![ProvenanceHistoricalCheckpoint {
-            log_id: LOG_ID.to_owned(),
-            checkpoint: cp_early,
-            consistency_proof: hist_proof,
-        }],
-        transparency_proof: TransparencyProofEnvelope {
-            logs: vec![LogProofBundle {
-                log_id: LOG_ID.to_owned(),
-                current_checkpoint: cp_final.clone(),
-                witnessed_checkpoint: cp_final,
-                witness_consistency_proof: Vec::new(),
-                client_consistency_proof: Vec::new(),
-                client_witness_consistency_proof: Vec::new(),
-                inclusions,
-            }],
-        },
+        historical_checkpoints,
+        transparency_proof,
     };
     let bundle_json = serialize_provenance_bundle(&bundle).expect("serialize bundle");
     TestFixture {

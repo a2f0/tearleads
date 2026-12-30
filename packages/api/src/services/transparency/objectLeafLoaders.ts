@@ -7,17 +7,20 @@ import {
   userDeviceStates,
   userRootIdentityPops,
 } from "@tearleads/api-shared/schema";
+import type { ProjectionPolicyEvidenceWireResponse } from "@tearleads/validators/response";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
 import {
   resolveCommittedTransparencyLeafHashes,
   resolveTransparencySigningKey,
+  type TransparencyDrainGuard,
 } from "../../workflows/transparency/proofEnvelope";
 import { TransparencyLogError } from "../../workflows/transparency/readLog";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   PRINCIPAL_STATE_LEAF_COLUMNS,
+  type PrincipalPolicyTransparencyRef,
   principalPolicyTransparencyLeaf,
   TransparencyProofServiceError,
   USER_DEVICE_STATE_LEAF_COLUMNS,
@@ -144,6 +147,58 @@ export async function loadDocumentContentKeyBundleLeaves(
   return leaves;
 }
 
+/**
+ * Loads `previousBundleHash` (epoch `E - 1`'s `bundleHash`, or `null` at epoch 1)
+ * keyed by `dekRefKey(ref)` so oversized pull batches can supply predecessor
+ * digests for overflow DEK bundles verified via `/proofs/inclusion`.
+ */
+export async function loadDocumentContentKeyPreviousHashes(
+  db: ApiDatabase,
+  refs: readonly DocumentContentKeyEpochRef[],
+): Promise<ReadonlyMap<string, string | null>> {
+  const uniqueRefs = [
+    ...new Map(refs.map((ref) => [dekRefKey(ref), ref])).values(),
+  ];
+  const prevRefs = uniqueRefs.filter((ref) => ref.contentKeyEpoch > 1);
+  const result = new Map<string, string | null>();
+  for (const ref of uniqueRefs) {
+    if (ref.contentKeyEpoch === 1) result.set(dekRefKey(ref), null);
+  }
+  if (prevRefs.length === 0) return result;
+  const documentIds = uniqueOrderedStrings(
+    prevRefs.map((ref) => ref.documentId),
+  );
+  const prevEpochs = [
+    ...new Set(prevRefs.map((ref) => ref.contentKeyEpoch - 1)),
+  ];
+  const rows = await db
+    .select({
+      bundleHash: documentContentKeyEpochs.bundleHash,
+      contentKeyEpoch: documentContentKeyEpochs.contentKeyEpoch,
+      documentId: documentContentKeyEpochs.documentId,
+    })
+    .from(documentContentKeyEpochs)
+    .where(
+      and(
+        inArray(documentContentKeyEpochs.documentId, documentIds),
+        inArray(documentContentKeyEpochs.contentKeyEpoch, prevEpochs),
+      ),
+    );
+  const priorHashByKey = new Map(
+    rows.map((row) => [dekRefKey(row), row.bundleHash]),
+  );
+  for (const ref of prevRefs) {
+    const prevHash = priorHashByKey.get(
+      dekRefKey({
+        contentKeyEpoch: ref.contentKeyEpoch - 1,
+        documentId: ref.documentId,
+      }),
+    );
+    if (prevHash !== undefined) result.set(dekRefKey(ref), prevHash);
+  }
+  return result;
+}
+
 export async function loadRegistrationUserLeaves(
   db: ApiDatabase,
   userId: string,
@@ -243,6 +298,108 @@ export async function loadGenesisOrganizationPolicyLeaves(
   );
 }
 
+function policyRefIdentityKey(ref: PrincipalPolicyTransparencyRef): string {
+  return `${ref.principalType}:${ref.principalId}:${ref.stateHash}`;
+}
+
+async function loadPrincipalPolicyPrevStateHashes(
+  db: ApiDatabase,
+  uniqueRefs: readonly PrincipalPolicyTransparencyRef[],
+): Promise<Map<string, string | null>> {
+  const prevByKey = new Map<string, string | null>();
+  if (uniqueRefs.length === 0) return prevByKey;
+  const principalTypes = [...new Set(uniqueRefs.map((r) => r.principalType))];
+  const batches = await Promise.all(
+    principalTypes.map((principalType) => {
+      const forType = uniqueRefs.filter(
+        (r) => r.principalType === principalType,
+      );
+      return db
+        .select({
+          prevStateHash: principalStates.prevStateHash,
+          principalId: principalStates.principalId,
+          principalType: principalStates.principalType,
+          stateHash: principalStates.stateHash,
+        })
+        .from(principalStates)
+        .where(
+          and(
+            eq(principalStates.principalType, principalType),
+            inArray(principalStates.principalId, [
+              ...new Set(forType.map((r) => r.principalId)),
+            ]),
+            inArray(principalStates.stateHash, [
+              ...new Set(forType.map((r) => r.stateHash)),
+            ]),
+          ),
+        );
+    }),
+  );
+  for (const rows of batches) {
+    for (const row of rows) {
+      prevByKey.set(
+        policyRefIdentityKey({
+          principalId: row.principalId,
+          principalType: row.principalType,
+          stateHash: row.stateHash,
+        }),
+        row.prevStateHash,
+      );
+    }
+  }
+  return prevByKey;
+}
+
+function applyPrevStateHashesToEvidence<
+  E extends ProjectionPolicyEvidenceWireResponse,
+>(evidence: E, prevByKey: ReadonlyMap<string, string | null>): E {
+  const withPrev = <
+    T extends { readonly head: PrincipalPolicyTransparencyRef },
+  >(
+    source: T,
+  ): T => {
+    const prev = prevByKey.get(policyRefIdentityKey(source.head));
+    return prev === undefined ? source : { ...source, previousStateHash: prev };
+  };
+  return {
+    ...evidence,
+    groups: evidence.groups.map(withPrev),
+    organization: evidence.organization
+      ? withPrev(evidence.organization)
+      : null,
+    organizationPayloads: evidence.organizationPayloads.map((entry) => {
+      const prev = prevByKey.get(policyRefIdentityKey(entry.reference));
+      return prev === undefined ? entry : { ...entry, previousStateHash: prev };
+    }),
+  };
+}
+
+export async function attachOverflowPolicyEvidencePrevStateHashes<
+  E extends ProjectionPolicyEvidenceWireResponse,
+>(
+  db: ApiDatabase,
+  evidence: E,
+  overflowRefs: readonly PrincipalPolicyTransparencyRef[],
+): Promise<E> {
+  if (overflowRefs.length === 0) return evidence;
+  const prevByKey = await loadPrincipalPolicyPrevStateHashes(db, overflowRefs);
+  return applyPrevStateHashesToEvidence(evidence, prevByKey);
+}
+
+export async function attachOverflowPolicyEvidenceByOrgPrevStateHashes(
+  db: ApiDatabase,
+  byOrg: Readonly<Record<string, ProjectionPolicyEvidenceWireResponse>>,
+  overflowRefs: readonly PrincipalPolicyTransparencyRef[],
+): Promise<Record<string, ProjectionPolicyEvidenceWireResponse>> {
+  if (overflowRefs.length === 0) return { ...byOrg };
+  const prevByKey = await loadPrincipalPolicyPrevStateHashes(db, overflowRefs);
+  const out: Record<string, ProjectionPolicyEvidenceWireResponse> = {};
+  for (const [orgId, evidence] of Object.entries(byOrg)) {
+    out[orgId] = applyPrevStateHashesToEvidence(evidence, prevByKey);
+  }
+  return out;
+}
+
 export async function loadContainerDeletePurgeLeaves(
   db: ApiDatabase,
   deletions: readonly {
@@ -306,10 +463,12 @@ export async function resolveCommittedLeafHashesOrThrow(
   runtime: ApiServiceRuntime,
   logId: string,
   requiredLeafHashes: readonly string[],
+  drainGuard?: TransparencyDrainGuard | undefined,
 ): Promise<ReadonlySet<string>> {
   try {
     return await resolveCommittedTransparencyLeafHashes({
       db: runtime.db,
+      drainGuard,
       logId,
       reportFailure:
         runtime.reportTransparencyFailure ?? reportBackgroundFailure,

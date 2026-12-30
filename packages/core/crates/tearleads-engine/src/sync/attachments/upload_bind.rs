@@ -3,7 +3,7 @@
 //! verification (`bindAtDocumentVersion.ts` + `responses.ts`).
 
 use serde_json::{Map, Value};
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::decode_canonical_base64;
 
@@ -206,7 +206,8 @@ pub(super) enum BindLoopOutcome {
     DocumentChangedExhausted,
 }
 
-pub(super) fn bind_with_document_version_retries<H, K, FVer>(
+pub(super) fn bind_with_document_version_retries<S, H, K, FVer>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     blob_id: &str,
     env: &PreparedBindEnvelope,
@@ -214,6 +215,7 @@ pub(super) fn bind_with_document_version_retries<H, K, FVer>(
     resolve_version: &mut FVer,
 ) -> Result<BindLoopOutcome, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     FVer: FnMut(
@@ -237,16 +239,16 @@ where
         let attempt = if let Some(sync_val) = carried {
             let mut carried_map = req_map.clone();
             carried_map.insert("documentSync".to_owned(), sync_val.clone());
-            match post_blob_attachment_bind(client, blob_id, &Value::Object(carried_map)) {
+            match post_blob_attachment_bind(storage, client, blob_id, &Value::Object(carried_map)) {
                 Ok(ack) => Ok(ack),
                 Err(ref err) if is_refused_carried_bind(err) => {
                     carried = None;
-                    post_blob_attachment_bind(client, blob_id, &Value::Object(req_map))
+                    post_blob_attachment_bind(storage, client, blob_id, &Value::Object(req_map))
                 }
                 Err(err) => Err(err),
             }
         } else {
-            post_blob_attachment_bind(client, blob_id, &Value::Object(req_map))
+            post_blob_attachment_bind(storage, client, blob_id, &Value::Object(req_map))
         };
         match attempt {
             Ok(ack) => {

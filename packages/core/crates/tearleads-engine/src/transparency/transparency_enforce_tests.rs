@@ -45,6 +45,7 @@ pub(crate) struct EngineLogFixture {
     witness_id: &'static str,
     witness_seed: [u8; 32],
     leaf_hashes: Vec<Digest>,
+    leaf_jsons: Vec<String>,
 }
 
 impl EngineLogFixture {
@@ -74,13 +75,20 @@ impl EngineLogFixture {
             witness_id,
             witness_seed,
             leaf_hashes: Vec::new(),
+            leaf_jsons: Vec::new(),
         }
     }
 
     pub(crate) fn append(&mut self, leaf: &TransparencyLeaf) -> usize {
         let frame = leaf.canonical_frame_bytes().unwrap();
+        let payload_json = tearleads_core::keying::canonical_text(leaf.draft()).unwrap();
         self.leaf_hashes.push(rfc6962_leaf_hash(&frame));
+        self.leaf_jsons.push(payload_json);
         self.leaf_hashes.len() - 1
+    }
+
+    pub(crate) fn tree_size(&self) -> usize {
+        self.leaf_hashes.len()
     }
 
     pub(crate) fn checkpoint(
@@ -148,6 +156,7 @@ impl EngineLogFixture {
                     leaf_hash: encode_lower_hex(&self.leaf_hashes[idx]),
                     leaf_index: u64::try_from(idx).unwrap(),
                     audit_path: path.iter().map(|d| encode_lower_hex(d)).collect(),
+                    canonical_leaf_json: Some(self.leaf_jsons[idx].clone()),
                 }
             })
             .collect();
@@ -161,6 +170,72 @@ impl EngineLogFixture {
             inclusions,
         }
     }
+
+    pub(crate) fn inclusion_proof_hex(
+        &self,
+        tree_size: usize,
+        idx: usize,
+    ) -> (String, u64, Vec<String>) {
+        let path = rfc6962_create_inclusion_proof(
+            &self.leaf_hashes[..tree_size],
+            u64::try_from(idx).unwrap(),
+        )
+        .unwrap();
+        (
+            encode_lower_hex(&self.leaf_hashes[idx]),
+            u64::try_from(idx).unwrap(),
+            path.iter().map(|d| encode_lower_hex(d)).collect(),
+        )
+    }
+
+    pub(crate) fn consistency_proof_hex(&self, first: usize, second: usize) -> Vec<String> {
+        if first == 0 || first == second {
+            return Vec::new();
+        }
+        rfc6962_create_consistency_proof(&self.leaf_hashes[..second], u64::try_from(first).unwrap())
+            .unwrap()
+            .iter()
+            .map(|d| encode_lower_hex(d))
+            .collect()
+    }
+}
+
+pub(crate) fn envelope_to_json(env: &TransparencyProofEnvelope) -> serde_json::Value {
+    let logs: Vec<serde_json::Value> = env
+        .logs
+        .iter()
+        .map(|b| {
+            let cur: serde_json::Value =
+                serde_json::from_str(&b.current_checkpoint.to_canonical_json().unwrap()).unwrap();
+            let wit: serde_json::Value =
+                serde_json::from_str(&b.witnessed_checkpoint.to_canonical_json().unwrap()).unwrap();
+            let inclusions: Vec<serde_json::Value> = b
+                .inclusions
+                .iter()
+                .map(|inc| {
+                    let mut obj = serde_json::json!({
+                        "leafHash": inc.leaf_hash,
+                        "leafIndex": inc.leaf_index,
+                        "auditPath": inc.audit_path,
+                    });
+                    if let Some(ref raw) = inc.canonical_leaf_json {
+                        obj["canonicalLeafJson"] = serde_json::Value::String(raw.clone());
+                    }
+                    obj
+                })
+                .collect();
+            serde_json::json!({
+                "logId": b.log_id,
+                "currentCheckpoint": cur,
+                "witnessedCheckpoint": wit,
+                "witnessConsistencyProof": b.witness_consistency_proof,
+                "clientConsistencyProof": b.client_consistency_proof,
+                "clientWitnessConsistencyProof": b.client_witness_consistency_proof,
+                "inclusions": inclusions,
+            })
+        })
+        .collect();
+    serde_json::json!({ "logs": logs })
 }
 
 pub(crate) fn open_db() -> NativeSqliteConnection {

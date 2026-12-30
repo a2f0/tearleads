@@ -84,11 +84,6 @@ export function DocumentHistoryProvenanceBundle(params: {
     }
   };
 
-  const report =
-    state.status === "exported" || state.status === "verified"
-      ? state.report
-      : null;
-
   return (
     <div className="explorer-document-history-provenance">
       <div className="explorer-document-history-provenance-actions">
@@ -135,7 +130,7 @@ export function DocumentHistoryProvenanceBundle(params: {
           {state.message}
         </MiniAppStatus>
       ) : null}
-      {report === null ? null : (
+      {state.status === "exported" || state.status === "verified" ? (
         <div className="explorer-document-history-provenance-summary">
           <MiniAppStatus role="status">
             {state.status === "exported"
@@ -145,13 +140,13 @@ export function DocumentHistoryProvenanceBundle(params: {
               : EXPLORER_LABELS.documentHistoryProvenanceVerified(
                   state.fileName,
                 )}{" "}
-            {report.usedEmbeddedTrustManifest
+            {state.report.usedEmbeddedTrustManifest
               ? EXPLORER_LABELS.documentHistoryProvenanceEmbeddedNotice
               : EXPLORER_LABELS.documentHistoryProvenancePinnedNotice}
           </MiniAppStatus>
-          <ProvenanceReportDetails report={report} />
+          <ProvenanceReportDetails report={state.report} />
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

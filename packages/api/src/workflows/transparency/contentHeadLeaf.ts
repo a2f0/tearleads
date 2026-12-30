@@ -31,7 +31,7 @@ export type DocumentContentHeadLeaf = Extract<
  * `committedVersionVectorHash` matching
  * `tearleads-core::transparency::compute_committed_version_vector_hash`.
  */
-export function computeCommittedVersionVectorHash(input: {
+function computeCommittedVersionVectorHash(input: {
   readonly documentId: string;
   readonly frontier: ReadonlyMap<string, number>;
   readonly organizationId: string;
@@ -198,7 +198,7 @@ export interface InsertedDocumentContentUpdate {
  * Enqueues canonical `document_content_head` transparency leaves for every
  * newly committed document update in ascending `sequence` order.
  */
-export async function enqueueDocumentContentHeadTransparencyLeaves(
+async function enqueueDocumentContentHeadTransparencyLeaves(
   tx: DatabaseTransaction,
   input: {
     readonly documentId: string;

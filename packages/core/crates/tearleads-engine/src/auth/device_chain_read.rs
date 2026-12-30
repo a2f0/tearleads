@@ -288,15 +288,22 @@ fn index_chain_devices(
 /// # Errors
 /// Returns [`SyncError`] on HTTP error (including `409 user_device_state_conflict`)
 /// or response head mismatch.
-pub fn commit_device_state_bundle<H, K>(
+pub fn commit_device_state_bundle<S, H, K>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     authored: &AuthoredDeviceStateBundle,
 ) -> Result<(), SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let resp = client.put_json("/auth/device-state", &authored.bundle_json, true)?;
+    let resp = client.put_json_verified(
+        storage,
+        "/auth/device-state",
+        Some(&authored.bundle_json),
+        true,
+    )?;
     let head = resp
         .get("head")
         .ok_or_else(|| SyncError::protocol("PUT /auth/device-state missing head"))?;

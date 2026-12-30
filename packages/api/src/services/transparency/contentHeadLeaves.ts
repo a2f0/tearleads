@@ -7,6 +7,7 @@ import {
 import type {
   DocumentContentHeadResponse,
   DocumentCreateResponse,
+  DocumentPullBatchResultItem,
   DocumentSyncResponse,
   DocumentSyncUpdateResponse,
 } from "@tearleads/validators/response";
@@ -14,11 +15,15 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { DocumentContentHeadLeaf } from "../../workflows/transparency/contentHeadLeaf";
 import { parseCanonicalTransparencyLeaf } from "../../workflows/transparency/leafParser";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
+import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 
-export type { CanonicalTransparencyLeaf };
+export type { CanonicalTransparencyLeaf, DocumentContentHeadLeaf };
 
 import type { ApiServiceRuntime } from "../runtime";
-import { uniqueOrderedStrings } from "./objectLeafLoaders";
+import {
+  resolveCommittedLeafHashesOrThrow,
+  uniqueOrderedStrings,
+} from "./objectLeafLoaders";
 import { resolveRuntimeActiveTransparencyLogId } from "./proofAttachment";
 
 export interface LoadedDocumentContentHeads {
@@ -26,7 +31,7 @@ export interface LoadedDocumentContentHeads {
   readonly leaves: readonly DocumentContentHeadLeaf[];
 }
 
-export function toDocumentContentHeadResponse(
+function toDocumentContentHeadResponse(
   leaf: DocumentContentHeadLeaf,
 ): DocumentContentHeadResponse {
   return {
@@ -170,7 +175,7 @@ export async function loadContentHeadsByUpdateIds(
   return { byUpdateId, leaves };
 }
 
-export function attachContentHeadsToUpdates(
+function attachContentHeadsToUpdates(
   updates: readonly DocumentSyncUpdateResponse[],
   byUpdateId: ReadonlyMap<string, DocumentContentHeadLeaf>,
 ): DocumentSyncUpdateResponse[] {
@@ -187,7 +192,7 @@ export function attachContentHeadsToUpdates(
   });
 }
 
-export function buildAcceptedOutgoingContentHeads(
+function buildAcceptedOutgoingContentHeads(
   acceptedOutgoingUpdateIds: readonly string[],
   byUpdateId: ReadonlyMap<string, DocumentContentHeadLeaf>,
 ): Record<string, DocumentContentHeadResponse> | undefined {
@@ -274,4 +279,48 @@ export async function enrichDocumentSyncWithContentHeads(
       ),
     },
   };
+}
+
+export async function resolveCommittedContentHeadHashes(
+  runtime: ApiServiceRuntime,
+  activeLogId: string,
+  leaves: readonly DocumentContentHeadLeaf[],
+): Promise<ReadonlySet<string>> {
+  if (leaves.length === 0) {
+    return new Set<string>();
+  }
+  const prepared = await Promise.all(
+    leaves.map(async (leaf) => ({
+      headerHash: leaf.writeHeaderHash,
+      leafHash: (await prepareCanonicalTransparencyLeaf(leaf)).leafHash,
+    })),
+  );
+  const committed = await resolveCommittedLeafHashesOrThrow(
+    runtime,
+    activeLogId,
+    prepared.map((entry) => entry.leafHash),
+  );
+  return new Set(
+    prepared
+      .filter((entry) => committed.has(entry.leafHash))
+      .map((entry) => entry.headerHash),
+  );
+}
+
+export function enrichPullBatchResults(
+  currentResults: readonly DocumentPullBatchResultItem[],
+  byUpdateId: ReadonlyMap<string, DocumentContentHeadLeaf>,
+): DocumentPullBatchResultItem[] {
+  return currentResults.map((item) => {
+    if (!("sync" in item) || byUpdateId.size === 0) {
+      return item;
+    }
+    return {
+      ...item,
+      sync: {
+        ...item.sync,
+        updates: attachContentHeadsToUpdates(item.sync.updates, byUpdateId),
+      },
+    };
+  });
 }

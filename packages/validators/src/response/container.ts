@@ -197,6 +197,7 @@ const ContainerManifestMutationResponseShape = {
   manifestHead: loosePlainObject({
     epoch: z.number(),
     manifestHash: z.string(),
+    previousManifestHash: sha256HexStringSchema.nullable().optional(),
   }),
   organizationId: z.string(),
   parentId: z.string().nullable(),

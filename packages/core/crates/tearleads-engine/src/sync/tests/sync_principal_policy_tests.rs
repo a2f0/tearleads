@@ -436,8 +436,10 @@ fn fetch_principal_member_envelopes_verifies_signed_root_and_refuses_tampering()
         .set_session(make_policy_session(fx.admin_id))
         .unwrap();
 
+    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     assert!(matches!(
         fetch_principal_member_envelopes(
+            &mut db,
             &mut client,
             "organization",
             fx.org_id,
@@ -449,6 +451,7 @@ fn fetch_principal_member_envelopes_verifies_signed_root_and_refuses_tampering()
     ));
 
     let envs = fetch_principal_member_envelopes(
+        &mut db,
         &mut client,
         "organization",
         fx.org_id,
@@ -460,6 +463,7 @@ fn fetch_principal_member_envelopes_verifies_signed_root_and_refuses_tampering()
     assert_eq!(envs["envelopes"].as_array().unwrap().len(), 1);
 
     let wrong_epoch_err = fetch_principal_member_envelopes(
+        &mut db,
         &mut client,
         "organization",
         fx.org_id,
@@ -471,6 +475,7 @@ fn fetch_principal_member_envelopes_verifies_signed_root_and_refuses_tampering()
     assert!(matches!(wrong_epoch_err, SyncError::Protocol(_)));
 
     let tampered_err = fetch_principal_member_envelopes(
+        &mut db,
         &mut client,
         "organization",
         fx.org_id,

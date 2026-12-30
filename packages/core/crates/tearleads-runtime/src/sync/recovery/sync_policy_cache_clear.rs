@@ -19,7 +19,7 @@ impl WasmSyncDriverState {
         self.has_open_replay()
             || self
                 .ops()
-                .any(|op| matches!(op, PendingHttpOp::RemoteWorkflow(_)))
+                .any(|op| matches!(op.inner(), PendingHttpOp::RemoteWorkflow(_)))
     }
 }
 

@@ -421,7 +421,7 @@ impl WasmSyncRuntime {
     /// Drops any in-flight background personal-org rotation workflow and resets retry state.
     pub(crate) fn end_personal_org_rotation(&mut self) {
         if let Some(workflow_id) = self.personal_org_rotation.in_flight_workflow_id() {
-            self.driver.drop_remote_workflow(workflow_id);
+            self.drop_remote_workflow(workflow_id);
         }
         self.personal_org_rotation
             .apply(PersonalOrgRotationEvent::Ended);

@@ -1,4 +1,5 @@
 import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
+import { MAX_DOCUMENT_SYNC_RESPONSE_PAGE_BYTES } from "@tearleads/validators/util";
 import {
   type CreateDocumentInput,
   type DocumentCreateWorkflowResult,
@@ -20,8 +21,32 @@ import { createDatabaseWorkflowService } from "../databaseWorkflowService";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   resolveDocumentPullBatchWithIsolation,
-  resolveDocumentPurgeTransparencyProof,
+  resolveDocumentPurgeWithTransparencyProof,
 } from "../transparency/documentProofAttachment";
+import { resolveRuntimeActiveTransparencyLogId } from "../transparency/proofAttachment";
+
+/**
+ * Fixed proof-envelope headroom reserved from `MAX_DOCUMENT_SYNC_RESPONSE_PAGE_BYTES`
+ * (48 MiB) when an active transparency log is configured so attaching a
+ * worst-case 1,024-inclusion `transparencyProof` never pushes a pull page past
+ * the isolate memory budget.
+ */
+const TRANSPARENCY_PROOF_ENVELOPE_BUDGET_BYTES = 4 * 1024 * 1024;
+const MAX_DOCUMENT_SYNC_BODY_WITH_PROOF_BYTES =
+  MAX_DOCUMENT_SYNC_RESPONSE_PAGE_BYTES -
+  TRANSPARENCY_PROOF_ENVELOPE_BUDGET_BYTES;
+
+function clampResponseBytesForTransparency(
+  runtime: ApiServiceRuntime,
+  requestedMaxBytes?: number | undefined,
+): number | undefined {
+  if (resolveRuntimeActiveTransparencyLogId(runtime) === null) {
+    return requestedMaxBytes;
+  }
+  return requestedMaxBytes === undefined
+    ? MAX_DOCUMENT_SYNC_BODY_WITH_PROOF_BYTES
+    : Math.min(requestedMaxBytes, MAX_DOCUMENT_SYNC_BODY_WITH_PROOF_BYTES);
+}
 
 export {
   buildDocumentSyncErrorBody,
@@ -43,9 +68,13 @@ export function syncDocument(
   runtime: ApiServiceRuntime,
   input: SyncDocumentInput,
 ): Promise<DocumentSyncWorkflowResult> {
+  const maxResponseBytes = clampResponseBytesForTransparency(
+    runtime,
+    input.maxResponseBytes,
+  );
   return runDocumentSyncWorkflow(
     runtime.db,
-    input,
+    maxResponseBytes === undefined ? input : { ...input, maxResponseBytes },
     runtime.documentSyncCursorHmacKey,
   );
 }
@@ -57,9 +86,18 @@ export async function queryDocumentPulls(
   },
 ): Promise<Awaited<ReturnType<typeof runQueryDocumentPullsWorkflow>>> {
   const { knownCheckpoints, ...workflowInput } = input;
+  const maxBatchResponseBytes = clampResponseBytesForTransparency(
+    runtime,
+    workflowInput.budget?.maxBatchResponseBytes,
+  );
   const response = await runQueryDocumentPullsWorkflow(
     runtime.db,
-    workflowInput,
+    maxBatchResponseBytes === undefined
+      ? workflowInput
+      : {
+          ...workflowInput,
+          budget: { ...workflowInput.budget, maxBatchResponseBytes },
+        },
     runtime.documentSyncCursorHmacKey,
   );
   return resolveDocumentPullBatchWithIsolation(runtime, {
@@ -107,12 +145,11 @@ export async function getDocumentPurgeProof(
     runtime.db,
     workflowInput,
   );
-  const transparencyProof = await resolveDocumentPurgeTransparencyProof(
-    runtime,
-    response,
-    { knownCheckpoints },
-  );
+  const { policyEvidence, transparencyProof } =
+    await resolveDocumentPurgeWithTransparencyProof(runtime, response, {
+      knownCheckpoints,
+    });
   return transparencyProof === undefined
-    ? response
-    : { ...response, transparencyProof };
+    ? { ...response, policyEvidence }
+    : { ...response, policyEvidence, transparencyProof };
 }

@@ -154,7 +154,10 @@ fn draft_historical(bundle: &ProvenanceBundle) -> KeyingResult<Draft<'static>> {
 /// Refuses if any embedded artifact fails canonical validation.
 pub fn serialize_provenance_bundle(bundle: &ProvenanceBundle) -> KeyingResult<String> {
     let trust_manifest = match &bundle.trust_manifest {
-        Some(m) => crate::transparency::draft_transparency_trust_manifest(m)?,
+        Some(m) => {
+            let raw = crate::transparency::serialize_transparency_trust_manifest(m)?;
+            owned_canonical(&raw)?
+        }
         None => Draft::null(),
     };
     let mut content_key_entries: Vec<(Cow<'static, str>, Draft<'static>)> =

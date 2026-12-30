@@ -80,6 +80,7 @@ export const DocumentContentKeyBundleResponseSchema = loosePlainObject({
   linkSetManifestHash: nonEmptyStringSchema,
   predecessorBridge:
     DocumentContentKeyPredecessorBridgeWireRecordSchema.nullable(),
+  previousBundleHash: sha256HexStringSchema.nullable().optional(),
   sealedKeyring: DocumentContentKeyKeyringWireRecordSchema.nullable(),
   signedBundle: SignedDocumentContentKeyBundleWireRecordSchema,
   targetHash: nonEmptyStringSchema,

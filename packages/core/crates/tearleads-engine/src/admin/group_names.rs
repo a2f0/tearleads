@@ -300,7 +300,8 @@ where
                     return (self.open_container)(storage, held);
                 }
                 let held = &mut HeldProjectionCitations::default();
-                let found = query_single_container_projection(self.client, held, container_id)?;
+                let found =
+                    query_single_container_projection(storage, self.client, held, container_id)?;
                 let keys = (self.open_container)(storage, &found);
                 let _ = self.containers.insert(container_id.to_owned(), found);
                 keys

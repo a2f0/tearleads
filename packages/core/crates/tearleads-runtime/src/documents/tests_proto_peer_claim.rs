@@ -71,6 +71,7 @@ fn setup_relayed_note_fixture() -> TestRes<(ProtoHarness, String)> {
             app_kind: Some("documents".to_owned()),
             user_id: "user-alice".to_owned(),
             device_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+            transparency_trust_manifest_json: None,
         },
     )?;
     let mut save = SaveDocumentRequest::default();
@@ -312,6 +313,7 @@ fn vfs_update_note_uses_enrolled_hkdf_peer_and_embeds_peer_claim() -> TestRes<()
             app_kind: Some("documents".to_owned()),
             user_id: "user-alice".to_owned(),
             device_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+            transparency_trust_manifest_json: None,
         },
     )?;
 

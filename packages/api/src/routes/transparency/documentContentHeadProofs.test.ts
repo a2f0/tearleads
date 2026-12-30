@@ -4,7 +4,10 @@ import {
   transparencyLogEntries,
   transparencyLogPendingLeaves,
 } from "@tearleads/api-shared/schema";
-import { computeWriteHeaderHash } from "@tearleads/crypto";
+import {
+  computeKeyingDomainHash,
+  readKeyingCanonicalJson,
+} from "@tearleads/crypto";
 import {
   DOCUMENT_SYNC_ERROR_CODES,
   isDocumentCreateResponse,
@@ -117,7 +120,6 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
       created: doc1,
       owner: alice,
       root,
-      text: "first revision",
     });
     const sync1Res = await postJson(
       `/documents/${doc1.id}/sync`,
@@ -131,7 +133,10 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
     expect(u1Head).toBeDefined();
     expect(u1Head?.prevHash).toBeNull();
     expect(u1Head?.sequence).toBeGreaterThanOrEqual(1);
-    const u1HeaderHash = await computeWriteHeaderHash(u1.writeHeader);
+    const u1HeaderHash = await computeKeyingDomainHash(
+      "tearleads.keying.write-header",
+      readKeyingCanonicalJson(u1.writeHeader, "writeHeader"),
+    );
     const u1Leaf = await prepareCanonicalTransparencyLeaf({
       committedVersionVectorHash: u1Head?.committedVersionVectorHash ?? "",
       documentId: doc1.id,
@@ -151,7 +156,6 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
       created: doc1,
       owner: alice,
       root,
-      text: "second revision",
     });
     const sync2Res = await postJson(
       `/documents/${doc1.id}/sync`,
@@ -168,7 +172,10 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
     expect(u2Head?.committedVersionVectorHash).not.toBe(
       u1Head?.committedVersionVectorHash,
     );
-    const u2HeaderHash = await computeWriteHeaderHash(u2.writeHeader);
+    const u2HeaderHash = await computeKeyingDomainHash(
+      "tearleads.keying.write-header",
+      readKeyingCanonicalJson(u2.writeHeader, "writeHeader"),
+    );
     const u2Leaf = await prepareCanonicalTransparencyLeaf({
       committedVersionVectorHash: u2Head?.committedVersionVectorHash ?? "",
       documentId: doc1.id,
@@ -188,7 +195,6 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
       created: doc2,
       owner: alice,
       root,
-      text: "sibling revision",
     });
     const doc2SyncRes = await postJson(
       `/documents/${doc2.id}/sync`,
