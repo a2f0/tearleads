@@ -507,6 +507,10 @@ fn cold_start_background_sync_rejects_invalid_transparency_manifest_at_bootstrap
         rc, 0,
         "cold_start must reject invalid transparencyTrustManifestJson at SyncInit, got rc=0 res={res}"
     );
+    assert!(
+        res.to_string().contains("transparencyTrustManifestJson"),
+        "expected SyncInit manifest error mentioning transparencyTrustManifestJson, got {res}"
+    );
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
     stop.store(true, Ordering::Release);
 }

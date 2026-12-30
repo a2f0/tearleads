@@ -483,4 +483,9 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
         wrong_log_out.code, 0,
         "mismatched logId in TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON must refuse live proofs"
     );
+    assert!(
+        wrong_log_out.stderr.contains("transparency proof refused"),
+        "expected transparency proof refusal, got stderr:\n{}",
+        wrong_log_out.stderr
+    );
 }
