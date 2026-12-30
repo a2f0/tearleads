@@ -69,10 +69,16 @@ test("a restarted writer relays its lost edit even when post-restore commits rai
   await assertDocText(world, carolDevice, document, "seed\n");
 
   const backup = await snapshotDatabase();
+  // Keep Carol offline while Alice commits the restore-lost edit so Carol does
+  // not race to pull Alice's peer ops before `restoreDatabase` (which would
+  // legitimately block Carol's edits behind `409 document_sync_peer_owned`).
+  await carolDevice.idle();
+  carolDevice.setOnline(false);
   // Alice commits u2 (`updateCount = 2`), then goes offline before restore.
   await world.editDocument(alice, document, "seed\nalice lost\n", aliceDevice);
   aliceDevice.setOnline(false);
   await restoreDatabase(backup);
+  carolDevice.setOnline(true);
 
   // Carol commits TWO new updates (`updateCount = 3 > 2`) before Alice returns.
   await world.editDocument(carol, document, "seed\ncarol1\n", carolDevice);
