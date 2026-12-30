@@ -334,6 +334,7 @@ pub(crate) fn install_credentials_core<H: EngineHostCallbacks>(
         executor.set_loro_lifetime_id(lifetime_id);
     }
     executor.set_runtime_peer_seed(Some(input.runtime_peer_seed));
+    executor.set_transparency_manifest(runtime.transparency_manifest().cloned());
     for target in user_targets.into_values_vec() {
         executor.register_user_target(target);
     }

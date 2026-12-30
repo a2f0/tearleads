@@ -3,7 +3,9 @@
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpResponse, PortError, ReciteCandidateSnapshot, StoragePort};
+use tearleads_client::ports::{
+    HttpResponse, PortError, ReciteCandidateSnapshot, TransparencyTapeSnapshot,
+};
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
@@ -19,17 +21,22 @@ use crate::commands_remote_dispatch::{
 };
 use crate::commands_remote_rotation_marker::{
     TapePrecommitReplay, YieldPrecommit, cleanup_refused_precommit, keep_yield_precommit,
-    read_yield_precommit, refuse_unmarked_request, restore_precommit_for_replay,
+    refuse_unmarked_request, restore_precommit_for_replay,
 };
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 pub(crate) use crate::remote_operations::record_workflow_keying_incident;
 use crate::remote_secrets::{RemoteResultMeta, apply_held_citations_delta};
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
-    TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload, http_request_digest,
-    is_mutating_http_request, outlives_the_run, push_invalidation_effect, run_in_remote_savepoint,
+    TapeWorkflowOpState, encode_diverged_result, http_request_digest, is_mutating_http_request,
+    push_invalidation_effect,
 };
-use crate::sync_effects::{StepHttpPort, TapePhase};
+use crate::remote_tape_transparency::{
+    finish_tape_phase, mark_transparency_incident_rolled_back, run_in_transparency_savepoint,
+};
+use crate::sync_effects::StepHttpPort;
+#[cfg(test)]
+use crate::sync_effects::TapePhase;
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// The body of the newest answer that arrived.
@@ -175,6 +182,7 @@ impl WasmSyncRuntime {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_tape_step<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -183,6 +191,7 @@ impl WasmSyncRuntime {
         rng_tape: &mut Zeroizing<Vec<u8>>,
         precommit_replay: &mut TapePrecommitReplay,
         recite_snapshots: &mut Vec<ReciteCandidateSnapshot>,
+        transparency_snapshots: &mut Vec<TransparencyTapeSnapshot>,
     ) -> RemoteStepOutcome {
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(input.now_ms);
@@ -201,82 +210,64 @@ impl WasmSyncRuntime {
         let mut executor_scratch = self.executor_for_step(input);
         let (mut kept_err, mut precommit) = (None, None);
         let may_have_committed = crate::remote_tape::steps_may_have_committed(completed);
-        let mut step_result = run_in_remote_savepoint(&mut storage, may_have_committed, |tx| {
-            if let Err(err) = restore_precommit_for_replay(tx, precommit_replay) {
-                return refuse_unmarked_request(&err, completed);
-            }
-            let mut http = StepHttpPort::tape_with_recite(
-                std::mem::take(completed),
-                std::mem::take(recite_snapshots),
-            );
-            let mut rng = HostRng::with_tape(host, rng_tape);
-            let exec_res = dispatch_tape_spec(
-                tx,
-                &api_origin,
-                session_snapshot.as_ref(),
-                &mut http,
-                clock,
-                &mut rng,
-                &mut held_scratch,
-                executor_scratch.as_mut(),
-                auth_scratch.as_mut(),
-                input,
-                last_ok_body.as_deref().map(Vec::as_slice),
-            );
-            let (returned_completed, returned_snapshots, phase) =
-                http.into_tape_parts_with_recite();
-            *completed = returned_completed;
-            *recite_snapshots = returned_snapshots;
-            finish_tape_phase(
-                tx,
-                &api_origin,
-                input.spec,
-                completed,
-                phase,
-                exec_res,
-                &mut precommit,
-                &mut kept_err,
-            )
-        });
-        if let Some(user_id) = auth_scratch.as_mut().and_then(|s| s.removed_for.take()) {
-            self.keep_found_removal(host, &user_id, input.now_iso, precommit_replay);
-        }
-        if let Some(precommit) = &precommit
-            && completed.len() < MAX_REMOTE_WORKFLOW_STEPS
-            && let Err(err) = keep_yield_precommit(
-                &mut storage,
-                &api_origin,
-                precommit,
-                completed.len(),
-                input.now_iso,
-                precommit_replay,
-            )
-        {
-            step_result = refuse_unmarked_request(&err, completed);
-        }
-        if has_failed(&step_result, auth_scratch.as_ref()) {
-            let _ = cleanup_refused_precommit(&mut storage, precommit_replay, completed);
-        }
-        if let Some(SyncError::OwnDevice(OwnDeviceFault::Removed { user_id })) = &kept_err {
-            self.remember_own_removal(host, user_id, input.now_iso);
-        } else if let Some(ref err) = kept_err {
-            record_workflow_keying_incident(
-                &mut storage,
-                &api_origin,
-                input.spec,
-                err,
-                input.now_iso,
-            );
-            // Nobody asked for a rotation, so nobody else tells who shows incidents.
-            if input.spec.operation_name() == "flushPersonalOrgRotation"
-                && let RemoteStepOutcome::Finished {
-                    invalidate_slices, ..
-                } = &mut step_result
-            {
-                invalidate_slices.push("system-monitor");
-            }
-        }
-
+        let has_manifest = input.transparency_manifest.is_some();
+        let mut step_result = run_in_transparency_savepoint(
+            &mut storage,
+            true,
+            may_have_committed,
+            has_manifest,
+            |tx| {
+                if let Err(err) = restore_precommit_for_replay(tx, precommit_replay) {
+                    return refuse_unmarked_request(&err, completed);
+                }
+                let mut http = StepHttpPort::tape_with_snapshots(
+                    std::mem::take(completed),
+                    std::mem::take(recite_snapshots),
+                    std::mem::take(transparency_snapshots),
+                );
+                let mut rng = HostRng::with_tape(host, rng_tape);
+                let exec_res = dispatch_tape_spec(
+                    tx,
+                    &api_origin,
+                    session_snapshot.as_ref(),
+                    &mut http,
+                    clock,
+                    &mut rng,
+                    &mut held_scratch,
+                    executor_scratch.as_mut(),
+                    auth_scratch.as_mut(),
+                    input,
+                    last_ok_body.as_deref().map(Vec::as_slice),
+                );
+                let (ret_completed, ret_recite, ret_transparency, phase) =
+                    http.into_tape_parts_with_snapshots();
+                *completed = ret_completed;
+                *recite_snapshots = ret_recite;
+                *transparency_snapshots = ret_transparency;
+                finish_tape_phase(
+                    tx,
+                    &api_origin,
+                    input.spec,
+                    completed,
+                    phase,
+                    exec_res,
+                    &mut precommit,
+                    &mut kept_err,
+                )
+            },
+        );
+        self.settle_tape_post_savepoint(
+            host,
+            &mut storage,
+            &api_origin,
+            input,
+            completed,
+            precommit_replay,
+            precommit.as_ref(),
+            kept_err,
+            auth_scratch.as_mut(),
+            &mut step_result,
+        );
         self.apply_tape_step_outcome(
             host,
             input,
@@ -287,6 +278,57 @@ impl WasmSyncRuntime {
         );
         self.drop_copies_after_undone_write(&step_result, completed);
         step_result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn settle_tape_post_savepoint<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        storage: &mut HostStoragePort<'_, H>,
+        api_origin: &str,
+        input: &TapeStepInput<'_>,
+        completed: &[RecordedHttpStep],
+        precommit_replay: &mut TapePrecommitReplay,
+        precommit: Option<&YieldPrecommit>,
+        mut kept_err: Option<SyncError>,
+        mut auth_scratch: Option<&mut AuthRuntimeScratch>,
+        step_result: &mut RemoteStepOutcome,
+    ) {
+        if let Some(err) = kept_err.as_mut() {
+            mark_transparency_incident_rolled_back(err);
+        }
+        if let Some(user_id) = auth_scratch.as_mut().and_then(|s| s.removed_for.take()) {
+            self.keep_found_removal(host, &user_id, input.now_iso, precommit_replay);
+        }
+        if let Some(precommit) = precommit
+            && completed.len() < MAX_REMOTE_WORKFLOW_STEPS
+            && let Err(err) = keep_yield_precommit(
+                storage,
+                api_origin,
+                precommit,
+                completed.len(),
+                input.now_iso,
+                precommit_replay,
+            )
+        {
+            *step_result = refuse_unmarked_request(&err, completed);
+        }
+        if has_failed(step_result, auth_scratch.as_deref()) {
+            let _ = cleanup_refused_precommit(storage, precommit_replay, completed);
+        }
+        if let Some(SyncError::OwnDevice(OwnDeviceFault::Removed { user_id })) = &kept_err {
+            self.remember_own_removal(host, user_id, input.now_iso);
+        } else if let Some(ref err) = kept_err {
+            record_workflow_keying_incident(storage, api_origin, input.spec, err, input.now_iso);
+            // Nobody asked for a rotation, so nobody else tells who shows incidents.
+            if input.spec.operation_name() == "flushPersonalOrgRotation"
+                && let RemoteStepOutcome::Finished {
+                    invalidate_slices, ..
+                } = step_result
+            {
+                invalidate_slices.push("system-monitor");
+            }
+        }
     }
 
     /// The executor, with what it held when the workflow began.
@@ -415,70 +457,6 @@ impl WasmSyncRuntime {
             }
             RemoteStepOutcome::Yield(_) => {}
         }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn finish_tape_phase<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    api_origin: &str,
-    spec: &RemoteTapeSpec,
-    completed: &[RecordedHttpStep],
-    phase: TapePhase,
-    exec_res: Result<(Value, Vec<&'static str>), SyncError>,
-    precommit: &mut Option<YieldPrecommit>,
-    kept_err: &mut Option<SyncError>,
-) -> RemoteStepOutcome {
-    let may_have_committed = completed
-        .iter()
-        .any(RecordedHttpStep::server_may_have_committed);
-    match phase {
-        TapePhase::Captured(captured) => {
-            match read_yield_precommit(tx, api_origin, spec, &captured) {
-                Ok(written) => {
-                    *precommit = written;
-                    RemoteStepOutcome::Yield(captured)
-                }
-                Err(err) => refuse_unmarked_request(&err, completed),
-            }
-        }
-        TapePhase::Replaying { cursor } if cursor >= completed.len() => match exec_res {
-            Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
-                ok: true,
-                payload,
-                invalidate_slices,
-            },
-            Err(err) => {
-                let payload = encode_sync_error_payload(&err, may_have_committed);
-                let invalidate_slices = refusal_slices(spec, &err);
-                if outlives_the_run(&err) {
-                    *kept_err = Some(err);
-                }
-                RemoteStepOutcome::Finished {
-                    ok: false,
-                    payload,
-                    invalidate_slices,
-                }
-            }
-        },
-        TapePhase::Diverged | TapePhase::Replaying { .. } => RemoteStepOutcome::Diverged {
-            message: "remote workflow aborted because local state changed between HTTP steps"
-                .to_owned(),
-            server_may_have_committed: may_have_committed,
-        },
-    }
-}
-
-/// The slices that showed a folder until a change of it found that it is refused, or
-/// this install as signed in until one found that its device was removed.
-fn refusal_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
-    match (spec, err) {
-        (
-            RemoteTapeSpec::ContainerMutation(_) | RemoteTapeSpec::ContainerDeletePurge(_),
-            SyncError::Keying(_),
-        ) => vec!["containers"],
-        (_, SyncError::OwnDevice(OwnDeviceFault::Removed { .. })) => vec!["runtime"],
-        _ => Vec::new(),
     }
 }
 

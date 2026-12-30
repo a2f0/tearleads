@@ -15,7 +15,8 @@
 use std::collections::VecDeque;
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{HttpHeader, StoragePort};
+use tearleads_core::transparency::TransparencyTrustManifest;
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_catch_up::{CaughtUpHistoryRead, Reach};
@@ -36,7 +37,8 @@ pub use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::verified_read::{
-    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, take_read_response,
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep,
+    take_read_response,
 };
 
 /// Owned parameters of one [`PolicyHistoryPageReadStep`].
@@ -67,8 +69,8 @@ pub(super) struct GroupReads {
 
 /// The history that the page shows versions of.
 pub(super) enum HistoryRead {
-    Organization(CaughtUpHistoryRead),
-    Group(GroupHistoryReadStep),
+    Organization(Box<CaughtUpHistoryRead>),
+    Group(Box<GroupHistoryReadStep>),
 }
 
 pub(super) enum Phase {
@@ -105,6 +107,7 @@ impl GroupRoute {
 /// Reads one page of a principal's policy history.
 pub struct PolicyHistoryPageReadStep {
     pub(super) read: PolicyHistoryPageRead,
+    pub(super) transparency_manifest: Option<TransparencyTrustManifest>,
     /// How often sync has overtaken the read.
     pub(super) restarts: u8,
     pub(super) phase: Phase,
@@ -129,6 +132,7 @@ impl PolicyHistoryPageReadStep {
     pub const fn new(read: PolicyHistoryPageRead) -> Self {
         Self {
             read,
+            transparency_manifest: None,
             restarts: 0,
             phase: Phase::Start,
             unpinned_signers_only: false,
@@ -157,9 +161,17 @@ impl PolicyHistoryPageReadStep {
         let history = self.read.history.clone();
         let pinned = self.pinned_hash()?.to_owned();
         Ok(if history.principal_type == "group" {
-            HistoryRead::Group(GroupHistoryReadStep::new(history))
+            HistoryRead::Group(Box::new(
+                GroupHistoryReadStep::new(history)
+                    .with_transparency_manifest(self.transparency_manifest.clone()),
+            ))
         } else {
-            HistoryRead::Organization(CaughtUpHistoryRead::new(history, pinned, Reach::Cited))
+            HistoryRead::Organization(Box::new(CaughtUpHistoryRead::with_transparency_manifest(
+                history,
+                pinned,
+                Reach::Cited,
+                self.transparency_manifest.clone(),
+            )))
         })
     }
 
@@ -267,7 +279,7 @@ impl PolicyHistoryPageReadStep {
             expected_references: next.needed.clone(),
             ..self.read.history.about("group", &head.principal_id, source)
         };
-        CaughtUpHistoryRead::new(
+        CaughtUpHistoryRead::with_transparency_manifest(
             read,
             head.state_hash.clone(),
             if reads.groups.is_admins(&head.principal_id) {
@@ -275,6 +287,7 @@ impl PolicyHistoryPageReadStep {
             } else {
                 Reach::Cited
             },
+            self.transparency_manifest.clone(),
         )
     }
 
@@ -282,9 +295,8 @@ impl PolicyHistoryPageReadStep {
     fn next_group<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
         reads: GroupReads,
+        call: VerifiedReadCall<'_>,
     ) -> Result<Progress, SyncError> {
         let Some(next) = reads.queue.front() else {
             return reads
@@ -293,29 +305,39 @@ impl PolicyHistoryPageReadStep {
                 .map(VerifiedReadProgress::Done);
         };
         let step = self.build_group_step(&reads, next);
-        self.read_groups(storage, api_origin, now_iso, Box::new(reads), step, None)
+        self.read_groups(
+            storage,
+            Box::new(reads),
+            step,
+            VerifiedReadCall {
+                incoming: None,
+                ..call
+            },
+        )
     }
 
     fn read_history<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
         mut read: Box<HistoryRead>,
-        incoming: Option<Result<Value, SyncError>>,
+        call: VerifiedReadCall<'_>,
     ) -> Result<Progress, SyncError> {
         use VerifiedReadProgress::{Done, Get};
         let progress = match read.as_mut() {
-            HistoryRead::Organization(step) => {
-                match step.step(storage, api_origin, now_iso, incoming) {
-                    Ok(progress) => progress,
-                    Err(err) => {
-                        self.unpinned_signers_only = step.unpinned_signers_only();
-                        return Err(err);
-                    }
+            HistoryRead::Organization(step) => match step.step_with_tape(
+                storage,
+                call.api_origin,
+                call.now_iso,
+                call.incoming,
+                call.tape,
+            ) {
+                Ok(progress) => progress,
+                Err(err) => {
+                    self.unpinned_signers_only = step.unpinned_signers_only();
+                    return Err(err);
                 }
-            }
-            HistoryRead::Group(step) => match step.step(storage, api_origin, now_iso, incoming) {
+            },
+            HistoryRead::Group(step) => match step.step_with_tape(storage, call) {
                 Ok(Get(path)) => Get(path),
                 Ok(Done(group)) => Done(group.summary),
                 Err(err) => {
@@ -336,13 +358,17 @@ impl PolicyHistoryPageReadStep {
     fn read_groups<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
         mut reads: Box<GroupReads>,
         mut step: CaughtUpHistoryRead,
-        incoming: Option<Result<Value, SyncError>>,
+        mut call: VerifiedReadCall<'_>,
     ) -> Result<Progress, SyncError> {
-        let summary = match step.step(storage, api_origin, now_iso, incoming) {
+        let summary = match step.step_with_tape(
+            storage,
+            call.api_origin,
+            call.now_iso,
+            call.incoming.take(),
+            call.tape.as_deref_mut(),
+        ) {
             Ok(VerifiedReadProgress::Get(path)) => {
                 self.phase = Phase::Groups(reads, Box::new(step), GroupRoute::of(&path));
                 return Ok(VerifiedReadProgress::Get(path));
@@ -353,7 +379,7 @@ impl PolicyHistoryPageReadStep {
             {
                 self.restarts += 1;
                 self.phase = Phase::Start;
-                return self.step(storage, api_origin, now_iso, None);
+                return self.step_with_tape(storage, call);
             }
             Err(err) => {
                 self.unpinned_signers_only = step.unpinned_signers_only();
@@ -369,56 +395,35 @@ impl PolicyHistoryPageReadStep {
             })?;
             reads.groups.states.extend(found);
         }
-        self.next_group(storage, api_origin, now_iso, *reads)
-    }
-}
-
-impl GroupReads {
-    /// Whether `answer` to `route` says that `group_id` was deleted: a 403 that
-    /// names no other reason. Admins and Members are never deleted, so there it
-    /// says that the reader has lost access.
-    pub(super) fn is_group_deleted_by(
-        &self,
-        group_id: &str,
-        answer: Option<&Result<Value, SyncError>>,
-        route: GroupRoute,
-    ) -> bool {
-        let refused = matches!(
-            answer,
-            Some(Err(SyncError::HttpStatus(http))) if http.status == 403 && http.code.is_none()
-        );
-        refused && route == GroupRoute::OwnPolicy && !self.groups.is_built_in(group_id)
-    }
-
-    fn is_deleted_by(&self, answer: Option<&Result<Value, SyncError>>, route: GroupRoute) -> bool {
-        self.queue.front().is_some_and(|read| {
-            self.is_group_deleted_by(&read.source.head.principal_id, answer, route)
-        })
-    }
-
-    /// Goes on without the group being read.
-    fn leave_out_group(&mut self) {
-        if let Some(read) = self.queue.pop_front() {
-            let _ = self
-                .groups
-                .unavailable
-                .insert(read.source.head.principal_id);
-        }
+        self.next_group(storage, *reads, call)
     }
 }
 
 impl VerifiedReadStep for PolicyHistoryPageReadStep {
     type Output = Value;
 
-    fn step<S: StoragePort + ?Sized>(
+    fn request_headers(&self) -> Vec<HttpHeader> {
+        match &self.phase {
+            Phase::History(read) => match read.as_ref() {
+                HistoryRead::Organization(step) => step.request_headers(),
+                HistoryRead::Group(step) => step.request_headers(),
+            },
+            Phase::Groups(_, step, _) => step.request_headers(),
+            Phase::Start | Phase::AwaitDirectories { .. } | Phase::ParallelGroups(_) => Vec::new(),
+        }
+    }
+
+    fn manages_own_savepoint(&self) -> bool {
+        self.transparency_manifest.is_some()
+    }
+
+    fn step_with_tape<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
-        incoming: Option<Result<Value, SyncError>>,
+        mut call: VerifiedReadCall<'_>,
     ) -> Result<Progress, SyncError> {
         let phase = std::mem::replace(&mut self.phase, Phase::Start);
-        let incoming = match incoming {
+        call.incoming = match call.incoming {
             // An older page fails instead, so that it can be asked for again.
             Some(Err(err)) if is_unanswered(&err) => {
                 return match self.read.before_version {
@@ -434,28 +439,35 @@ impl VerifiedReadStep for PolicyHistoryPageReadStep {
                     return self.on_principal(storage, &summary);
                 }
                 let read = Box::new(self.history()?);
-                self.read_history(storage, api_origin, now_iso, read, None)
+                self.read_history(
+                    storage,
+                    read,
+                    VerifiedReadCall {
+                        incoming: None,
+                        ..call
+                    },
+                )
             }
-            Phase::History(read) => self.read_history(storage, api_origin, now_iso, read, incoming),
+            Phase::History(read) => self.read_history(storage, read, call),
             Phase::AwaitDirectories {
                 window,
                 cached_prefix,
                 after_version,
             } => {
-                let body = take_read_response(incoming)?;
+                let body = take_read_response(call.incoming.take())?;
                 let reads =
                     Self::on_directories(storage, *window, &cached_prefix, after_version, &body)?;
-                self.next_group(storage, api_origin, now_iso, reads)
+                self.next_group(storage, reads, call)
             }
             // The server keeps a deleted group's own history to itself, so asking
             // again would not help.
-            Phase::Groups(mut reads, _, route) if reads.is_deleted_by(incoming.as_ref(), route) => {
-                reads.leave_out_group();
-                self.next_group(storage, api_origin, now_iso, *reads)
+            Phase::Groups(mut reads, _, route)
+                if Self::is_front_group_deleted(&reads, call.incoming.as_ref(), route) =>
+            {
+                Self::leave_out_front_group(&mut reads);
+                self.next_group(storage, *reads, call)
             }
-            Phase::Groups(reads, step, _) => {
-                self.read_groups(storage, api_origin, now_iso, reads, *step, incoming)
-            }
+            Phase::Groups(reads, step, _) => self.read_groups(storage, reads, *step, call),
             Phase::ParallelGroups(_) => Err(SyncError::protocol(
                 "policy history page read is in parallel group mode",
             )),

@@ -5,14 +5,13 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{
-    HttpMethod, HttpRequest, HttpResponse, PortError, ReciteCandidateSnapshot, SqlQuery,
-    StoragePort,
+    HttpMethod, HttpRequest, HttpResponse, PortError, ReciteCandidateSnapshot,
+    TransparencyTapeSnapshot,
 };
 use tearleads_client::sync::http_slots::HttpSlotClass;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::org_read_model::OrgReadModelReconciler;
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::PinnedProjections;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::{Zeroize as _, Zeroizing};
@@ -36,8 +35,9 @@ pub(crate) use crate::remote_tape_codec::{
     encode_sync_error_payload, outlives_the_run, push_invalidation_effect, req_b64_bytes,
     req_b64_secret,
 };
+pub(crate) use crate::remote_tape_transparency::run_in_commit_savepoint;
 #[cfg(test)]
-pub(crate) use crate::remote_tape_codec::{opt_bool_tri, opt_u32};
+pub(crate) use crate::remote_tape_transparency::run_in_remote_savepoint;
 
 /// Hard upper bound on HTTP round-trips for one tape-driven remote workflow.
 pub(crate) const MAX_REMOTE_WORKFLOW_STEPS: usize = tearleads_engine::sync::MAX_WORKFLOW_HTTP_STEPS;
@@ -247,6 +247,7 @@ pub(crate) struct TapeRun {
     pub(crate) completed: Vec<RecordedHttpStep>,
     pub(crate) rng_tape: Zeroizing<Vec<u8>>,
     pub(crate) recite_snapshots: Vec<ReciteCandidateSnapshot>,
+    pub(crate) transparency_snapshots: Vec<TransparencyTapeSnapshot>,
     pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
     pub(crate) pinned_projections: Option<Box<PinnedProjections>>,
     /// Key-epoch hints snapshotted when the workflow started so mid-flight WS
@@ -397,55 +398,6 @@ impl fmt::Debug for RemoteWorkflowOpState {
     }
 }
 
-const SAVEPOINT_BEGIN_SQL: &str = "SAVEPOINT tearleads_remote_wf_step";
-const SAVEPOINT_ROLLBACK_SQL: &str = "ROLLBACK TO SAVEPOINT tearleads_remote_wf_step";
-const SAVEPOINT_RELEASE_SQL: &str = "RELEASE SAVEPOINT tearleads_remote_wf_step";
-
-#[inline(never)]
-fn exec_savepoint_sql<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    sql: &'static str,
-) -> Result<(), PortError> {
-    storage
-        .exec(&SqlQuery {
-            sql: sql.to_owned(),
-            bindings: Vec::new(),
-        })
-        .map(|_| ())
-}
-
-#[inline(never)]
-fn abort_commit_savepoint<S: StoragePort + ?Sized>(storage: &mut S) {
-    let _ = exec_savepoint_sql(storage, SAVEPOINT_ROLLBACK_SQL);
-    let _ = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL);
-}
-
-fn savepoint_error_outcome(err: &PortError, may_have_committed: bool) -> RemoteStepOutcome {
-    RemoteStepOutcome::Finished {
-        ok: false,
-        payload: encode_sync_error_payload(&SyncError::Port(err.clone()), may_have_committed),
-        invalidate_slices: Vec::new(),
-    }
-}
-
-#[inline(never)]
-fn finish_remote_savepoint<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    outcome: RemoteStepOutcome,
-    keeps_rows: bool,
-    may_have_committed: bool,
-) -> RemoteStepOutcome {
-    if keeps_rows && matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }) {
-        if let Err(err) = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL) {
-            abort_commit_savepoint(storage);
-            return savepoint_error_outcome(&err, may_have_committed);
-        }
-        return outcome;
-    }
-    abort_commit_savepoint(storage);
-    outcome
-}
-
 /// Returns `true` when any recorded step in `steps` may have committed on the server.
 pub(crate) fn steps_may_have_committed(steps: &[RecordedHttpStep]) -> bool {
     steps
@@ -453,48 +405,5 @@ pub(crate) fn steps_may_have_committed(steps: &[RecordedHttpStep]) -> bool {
         .any(RecordedHttpStep::server_may_have_committed)
 }
 
-/// Runs `f` inside a SQLite `SAVEPOINT`, committing only on `Finished { ok: true, .. }`.
-pub(crate) fn run_in_remote_savepoint<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    may_have_committed: bool,
-    f: impl FnOnce(&mut S) -> RemoteStepOutcome,
-) -> RemoteStepOutcome {
-    run_in_savepoint_keeping(storage, true, may_have_committed, f)
-}
-
-/// Like [`run_in_remote_savepoint`], but undoes every write unless `keeps_rows`.
-pub(crate) fn run_in_savepoint_keeping<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    keeps_rows: bool,
-    may_have_committed: bool,
-    f: impl FnOnce(&mut S) -> RemoteStepOutcome,
-) -> RemoteStepOutcome {
-    if let Err(err) = exec_savepoint_sql(storage, SAVEPOINT_BEGIN_SQL) {
-        return savepoint_error_outcome(&err, may_have_committed);
-    }
-    let outcome = f(storage);
-    finish_remote_savepoint(storage, outcome, keeps_rows, may_have_committed)
-}
-
-/// Runs one step of a verified read inside a `SAVEPOINT`, keeping its writes
-/// only if it succeeds.
-pub(crate) fn run_in_commit_savepoint<S, T, F>(storage: &mut S, f: F) -> Result<T, SyncError>
-where
-    S: StoragePort + ?Sized,
-    F: FnOnce(&mut S) -> Result<T, SyncError>,
-{
-    exec_savepoint_sql(storage, SAVEPOINT_BEGIN_SQL)?;
-    match f(storage) {
-        Ok(value) => match exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL) {
-            Ok(()) => Ok(value),
-            Err(err) => {
-                abort_commit_savepoint(storage);
-                Err(err.into())
-            }
-        },
-        Err(err) => {
-            abort_commit_savepoint(storage);
-            Err(err)
-        }
-    }
-}
+#[cfg(test)]
+pub(crate) use crate::remote_tape_codec::{opt_bool_tri, opt_u32};

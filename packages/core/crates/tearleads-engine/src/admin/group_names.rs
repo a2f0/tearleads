@@ -276,7 +276,8 @@ where
             external_authority: None,
             expected_references: Vec::new(),
             now_epoch_ms: self.read.now_epoch_ms,
-        });
+        })
+        .with_transparency_manifest(self.client.transparency_manifest().cloned());
         run_verified_read(&mut step, storage, self.client, self.read.now_iso)
     }
 

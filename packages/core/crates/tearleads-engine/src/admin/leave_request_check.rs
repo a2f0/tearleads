@@ -153,7 +153,11 @@ where
                 report.settled += 1;
             }
             Err(err @ SyncError::Repo(_)) => return Err(err),
-            Err(err @ (SyncError::Keying(_) | SyncError::Crypto(_))) => {
+            Err(
+                err @ (SyncError::Keying(_)
+                | SyncError::Crypto(_)
+                | SyncError::TransparencySecurityViolation(_)),
+            ) => {
                 let _ = report.refusal.get_or_insert(err);
             }
             // The member's identity is unknown or the evidence did not arrive.

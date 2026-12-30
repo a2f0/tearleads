@@ -57,10 +57,13 @@ pub(crate) fn prepare_load_policy_history_page(
     executor: Option<&DefaultSyncLaneExecutor>,
     mut read: PolicyHistoryPageRead,
     now_ms: u64,
+    transparency_manifest: Option<TransparencyTrustManifest>,
 ) -> PreparedRead {
     read.history.signers = trusted_signers(executor, Some(&read.history.organization_id));
     read.history.now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
-    PreparedRead::PolicyHistoryPage(Box::new(PolicyHistoryPageReadStep::new(read)))
+    PreparedRead::PolicyHistoryPage(Box::new(
+        PolicyHistoryPageReadStep::new(read).with_transparency_manifest(transparency_manifest),
+    ))
 }
 
 fn verify_cached_user_identity_pin(

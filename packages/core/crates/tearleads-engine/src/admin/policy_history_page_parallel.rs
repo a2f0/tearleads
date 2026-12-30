@@ -9,7 +9,8 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{HttpHeader, StoragePort};
+use tearleads_core::transparency::TransparencyTrustManifest;
 
 use super::policy_history_catch_up::CaughtUpHistoryRead;
 use super::policy_history_page_held::entries_of;
@@ -87,6 +88,62 @@ impl ParallelGroupReads {
 }
 
 impl PolicyHistoryPageReadStep {
+    /// Enables online transparency enforcement on unpinned signer identity fetches.
+    #[must_use]
+    pub fn with_transparency_manifest(
+        mut self,
+        manifest: Option<TransparencyTrustManifest>,
+    ) -> Self {
+        self.transparency_manifest = manifest;
+        self
+    }
+
+    /// Extra protocol headers to attach to the outbound request for `slot_id`.
+    #[must_use]
+    pub fn slot_request_headers(&self, slot_id: ParallelReadSlotId) -> Vec<HttpHeader> {
+        match &self.phase {
+            Phase::ParallelGroups(parallel) => parallel
+                .in_flight
+                .get(&slot_id)
+                .map(|entry| entry.step.request_headers())
+                .unwrap_or_default(),
+            _ => self.request_headers(),
+        }
+    }
+
+    /// Whether `answer` to `route` says that `group_id` was deleted.
+    pub(super) fn is_group_deleted_by(
+        reads: &GroupReads,
+        group_id: &str,
+        answer: Option<&Result<Value, SyncError>>,
+        route: GroupRoute,
+    ) -> bool {
+        let refused = matches!(
+            answer,
+            Some(Err(SyncError::HttpStatus(http))) if http.status == 403 && http.code.is_none()
+        );
+        refused && route == GroupRoute::OwnPolicy && !reads.groups.is_built_in(group_id)
+    }
+
+    pub(super) fn is_front_group_deleted(
+        reads: &GroupReads,
+        answer: Option<&Result<Value, SyncError>>,
+        route: GroupRoute,
+    ) -> bool {
+        reads.queue.front().is_some_and(|read| {
+            Self::is_group_deleted_by(reads, &read.source.head.principal_id, answer, route)
+        })
+    }
+
+    pub(super) fn leave_out_front_group(reads: &mut GroupReads) {
+        if let Some(read) = reads.queue.pop_front() {
+            let _ = reads
+                .groups
+                .unavailable
+                .insert(read.source.head.principal_id);
+        }
+    }
+
     fn alloc_parallel_slot(&mut self) -> ParallelReadSlotId {
         let id = self.next_parallel_slot_id;
         self.next_parallel_slot_id = self.next_parallel_slot_id.saturating_add(1);
@@ -276,10 +333,7 @@ impl PolicyHistoryPageReadStep {
             };
         }
         let group_id = flight.read.source.head.principal_id.clone();
-        if parallel
-            .reads
-            .is_group_deleted_by(&group_id, Some(&answer), flight.route)
-        {
+        if Self::is_group_deleted_by(&parallel.reads, &group_id, Some(&answer), flight.route) {
             let _ = parallel.reads.groups.unavailable.insert(group_id);
             return self.pump_parallel_groups(
                 storage,

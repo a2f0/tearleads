@@ -12,7 +12,9 @@ use super::device_keys::{open_user_device_descriptor, open_user_device_label};
 use super::device_management::UserDeviceSummary;
 use crate::sync::SyncError;
 use crate::sync::device_chain::open_user_device_keys_response;
-use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep, take_read_response};
+use crate::sync::verified_read::{
+    VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep, take_read_response,
+};
 
 /// Owned parameters of one [`DeviceListReadStep`].
 pub struct DeviceListRead {
@@ -87,17 +89,15 @@ impl<'c, C: BulkCryptoPort + ?Sized> DeviceListReadStep<'c, C> {
 impl<C: BulkCryptoPort + ?Sized> VerifiedReadStep for DeviceListReadStep<'_, C> {
     type Output = Vec<UserDeviceSummary>;
 
-    fn step<S: StoragePort + ?Sized>(
+    fn step_with_tape<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
-        incoming: Option<Result<Value, SyncError>>,
+        call: VerifiedReadCall<'_>,
     ) -> Result<VerifiedReadProgress<Self::Output>, SyncError> {
         let phase = std::mem::replace(&mut self.phase, DeviceListPhase::Finished);
         match phase {
             DeviceListPhase::ReadingChain(mut chain) => {
-                match chain.step(storage, api_origin, now_iso, incoming)? {
+                match chain.step_with_tape(storage, call)? {
                     VerifiedReadProgress::Get(path) => {
                         self.phase = DeviceListPhase::ReadingChain(chain);
                         Ok(VerifiedReadProgress::Get(path))
@@ -112,7 +112,7 @@ impl<C: BulkCryptoPort + ?Sized> VerifiedReadStep for DeviceListReadStep<'_, C> 
                 }
             }
             DeviceListPhase::AwaitingKeys(snapshot) => {
-                let keys = take_read_response(incoming)?;
+                let keys = take_read_response(call.incoming)?;
                 open_device_summaries(self.crypto, &self.read, &snapshot, &keys)
                     .map(VerifiedReadProgress::Done)
             }

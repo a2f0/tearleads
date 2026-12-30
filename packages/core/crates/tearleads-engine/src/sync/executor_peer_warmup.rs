@@ -9,8 +9,7 @@ use std::fmt;
 mod pins;
 pub(crate) use pins::decode_pin_public_keys;
 use pins::{
-    PeerIdentityTransparencyOutcome, build_peer_identity_request,
-    enforce_peer_identity_transparency, register_root_signer_keys,
+    PeerIdentityTransparencyOutcome, enforce_peer_identity_transparency, register_root_signer_keys,
 };
 pub(super) use pins::{lookup_stored_pin, record_refusal, warm_pinned_root_signers_from_storage};
 
@@ -28,10 +27,11 @@ use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
-use super::transparency_gate::advance_concurrent_pin_retry;
+use super::transparency_gate::{
+    TapeCapturedTransparency, advance_concurrent_pin_retry, build_identity_transparency_request,
+};
 use super::vouched_users::{check_named_devices, of_devices};
 use super::{SyncError, validate_path_segment};
-use crate::transparency::CapturedTransparencyPins;
 
 /// Maximum distinct collaborator user chains warmed during a single sync pass.
 const MAX_PEER_WARMUPS_PER_PASS: usize = 64;
@@ -41,7 +41,7 @@ enum PeerWarmupPhase {
     AwaitIdentity {
         organization_id: Option<String>,
         user_id: String,
-        captured_pins: Option<Box<CapturedTransparencyPins>>,
+        captured_pins: Option<Box<TapeCapturedTransparency>>,
         concurrent_retries: u8,
     },
     SyncDeviceChain(Box<DeviceChainSyncStep>),
@@ -187,7 +187,7 @@ impl PeerChainWarmupStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         organization_id: Option<String>,
         user_id: String,
-        captured_pins: Option<&CapturedTransparencyPins>,
+        captured_pins: Option<&TapeCapturedTransparency>,
         concurrent_retries: u8,
         resp: &serde_json::Value,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
@@ -221,7 +221,7 @@ impl PeerChainWarmupStep {
             PeerIdentityTransparencyOutcome::ConcurrentPinAdvance(moved_log_ids) => {
                 let mut retries = concurrent_retries;
                 advance_concurrent_pin_retry("auth.user_identity", &mut retries, &moved_log_ids)?;
-                let (next_pins, req) = build_peer_identity_request(deps, &user_id)?;
+                let (next_pins, req) = build_identity_transparency_request(deps, &user_id)?;
                 self.phase = PeerWarmupPhase::AwaitIdentity {
                     organization_id,
                     user_id,
@@ -266,7 +266,7 @@ impl PeerChainWarmupStep {
                         )?;
                         continue;
                     }
-                    let (captured_pins, req) = build_peer_identity_request(deps, &user_id)?;
+                    let (captured_pins, req) = build_identity_transparency_request(deps, &user_id)?;
                     self.phase = PeerWarmupPhase::AwaitIdentity {
                         organization_id,
                         user_id,

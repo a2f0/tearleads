@@ -193,7 +193,8 @@ impl WasmSyncRuntime {
             },
             before_version: None,
         };
-        let mut step = PolicyHistoryPageReadStep::new(read);
+        let mut step = PolicyHistoryPageReadStep::new(read)
+            .with_transparency_manifest(self.transparency_manifest().cloned());
         match run_verified_read(&mut step, storage, &mut client, &run.now_iso) {
             Ok(page) if warm_page_is_complete(&page) => {
                 let want_group_names = !list_unread_group_names(storage, org_id)?.is_empty();

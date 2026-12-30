@@ -11,7 +11,8 @@ mod incidents;
 mod types;
 
 pub use enforce::{
-    capture_all_manifest_transparency_pins, capture_expected_transparency_pins,
+    CapturedPinRows, capture_all_manifest_transparency_pins, capture_expected_transparency_pins,
+    capture_expected_transparency_pins_with_rows, capture_transparency_pins_from_snapshot,
     enforce_transparency_proof_and_commit, enforce_transparency_proof_with_commit,
 };
 pub use types::{

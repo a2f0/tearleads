@@ -29,66 +29,47 @@ pub(crate) const SYNC_LIFECYCLE_SLICES: &[SliceId] = &[
     SliceId::SystemMonitor,
 ];
 
+fn carry_sync_handover(runtime: &mut WasmSyncRuntime, prev: &mut WasmSyncRuntime) {
+    let user_id = runtime.engine.config().user_id.clone();
+    if prev.engine.config().api_origin == runtime.engine.config().api_origin {
+        runtime.set_transparency_manifest(prev.transparency_manifest().cloned());
+    }
+    runtime.session_root_binding = prev
+        .session_root_binding
+        .clone()
+        .filter(|(uid, _, _)| uid == &user_id);
+    runtime.pending_login_ws_ticket = prev
+        .pending_login_ws_ticket
+        .clone()
+        .filter(|(uid, _, _)| uid == &user_id);
+    runtime.primed_bootstrap = prev
+        .primed_bootstrap
+        .clone()
+        .filter(|(uid, _)| uid == &user_id);
+    let trusted_device = prev.session_renewal.trusted_device_for(&user_id);
+    runtime
+        .session_renewal
+        .trust_device(&user_id, trusted_device);
+    runtime.enrollment_retry = prev.enrollment_retry.handed_to(&user_id);
+    runtime.personal_org_rotation = prev.personal_org_rotation.handed_to(&user_id);
+    runtime.shared_org_rotation = prev.shared_org_rotation.handed_to(&user_id);
+    if prev.engine.config().user_id == user_id {
+        runtime.checks.group_names = std::mem::take(&mut prev.checks.group_names).handed_over();
+        runtime.checks.org_policy_warm =
+            std::mem::take(&mut prev.checks.org_policy_warm).handed_over();
+    }
+}
+
 pub(crate) fn init_sync_runtime_core(
     state: &mut WasmEngineState,
     cfg: SyncEngineConfig,
 ) -> &WasmSyncRuntime {
-    let user_id = cfg.user_id.clone();
-    let carried_root_binding = state
-        .sync
-        .as_ref()
-        .and_then(|prev| prev.session_root_binding.clone())
-        .filter(|(uid, _, _)| uid == &user_id);
-    let carried_ws_ticket = state
-        .sync
-        .as_ref()
-        .and_then(|prev| prev.pending_login_ws_ticket.clone())
-        .filter(|(uid, _, _)| uid == &user_id);
-    let carried_primed = state
-        .sync
-        .as_ref()
-        .and_then(|prev| prev.primed_bootstrap.clone())
-        .filter(|(uid, _)| uid == &user_id);
-    let trusted_device = state
-        .sync
-        .as_ref()
-        .and_then(|prev| prev.session_renewal.trusted_device_for(&user_id));
-    let open_enrollment = state
-        .sync
-        .as_mut()
-        .map(|prev| prev.enrollment_retry.handed_to(&user_id));
-    let personal_org_rotation = state
-        .sync
-        .as_mut()
-        .map(|prev| prev.personal_org_rotation.handed_to(&user_id));
-    let shared_org_rotation = state
-        .sync
-        .as_mut()
-        .map(|prev| prev.shared_org_rotation.handed_to(&user_id));
-    let wanted_names = state
-        .sync
-        .as_mut()
-        .filter(|prev| prev.engine.config().user_id == user_id)
-        .map(|prev| std::mem::take(&mut prev.checks.group_names).handed_over());
-    let policy_warm = state
-        .sync
-        .as_mut()
-        .filter(|prev| prev.engine.config().user_id == user_id)
-        .map(|prev| std::mem::take(&mut prev.checks.org_policy_warm).handed_over());
     let mut runtime = WasmSyncRuntime::new(cfg);
-    runtime.shared_org_rotation = shared_org_rotation.unwrap_or_default();
+    if let Some(prev) = state.sync.as_mut() {
+        carry_sync_handover(&mut runtime, prev);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     crate::proto_dispatch::test_control::apply_test_overrides(state, &mut runtime);
-    runtime.checks.group_names = wanted_names.unwrap_or_default();
-    runtime.checks.org_policy_warm = policy_warm.unwrap_or_default();
-    runtime.enrollment_retry = open_enrollment.unwrap_or_default();
-    runtime.personal_org_rotation = personal_org_rotation.unwrap_or_default();
-    runtime.session_root_binding = carried_root_binding;
-    runtime.pending_login_ws_ticket = carried_ws_ticket;
-    runtime.primed_bootstrap = carried_primed;
-    runtime
-        .session_renewal
-        .trust_device(&user_id, trusted_device);
     state.sync.insert(runtime)
 }
 

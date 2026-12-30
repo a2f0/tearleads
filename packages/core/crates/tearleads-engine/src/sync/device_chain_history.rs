@@ -20,8 +20,8 @@ use super::device_chain::{
 };
 use super::http::SyncHttpClient;
 use super::transparency_gate::{
-    advance_concurrent_pin_retry, capture_global_transparency_request,
-    enforce_root_identity_transparency_with_commit,
+    advance_concurrent_pin_retry, capture_global_transparency_request_with_tape,
+    enforce_root_identity_transparency_with_tape,
 };
 use super::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
 use crate::transparency::TransparencyEnforcementOutcome;
@@ -127,7 +127,13 @@ where
     };
     let mut retries = 0u8;
     loop {
-        let (captured, header) = capture_global_transparency_request(storage, &manifest)?;
+        let mut tape = client.http_mut().take_transparency_tape();
+        let captured_res =
+            capture_global_transparency_request_with_tape(storage, &manifest, &path, tape.as_mut());
+        if let Some(t) = tape {
+            client.http_mut().restore_transparency_tape(t);
+        }
+        let (captured, header) = captured_res?;
         let resp = match client.get_json_with_headers(&path, true, &[header]) {
             Ok(val) => val,
             Err(SyncError::HttpStatus(http)) if http.status == 404 => return Ok(None),
@@ -141,17 +147,23 @@ where
             now_iso,
             expected,
         )?;
-        match enforce_root_identity_transparency_with_commit(
+        let mut tape = client.http_mut().take_transparency_tape();
+        let outcome_res = enforce_root_identity_transparency_with_tape(
             storage,
             &manifest,
             &captured,
+            tape.as_mut(),
             client.api_origin(),
             None,
             now_iso,
             &verified_pop,
             &resp,
             |_tx| Ok(()),
-        )? {
+        );
+        if let Some(t) = tape {
+            client.http_mut().restore_transparency_tape(t);
+        }
+        match outcome_res? {
             TransparencyEnforcementOutcome::Committed { .. } => return Ok(Some(pin)),
             TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids } => {
                 advance_concurrent_pin_retry("auth.user_identity", &mut retries, &moved_log_ids)?;

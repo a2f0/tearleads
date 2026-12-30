@@ -45,6 +45,25 @@ pub struct SyncEngineConfig {
     pub device_id: String,
 }
 
+impl super::coordinator::SyncEngine {
+    /// Configures the transparency trust manifest propagated to HTTP clients
+    /// and sync lane executors owned by this engine.
+    pub fn set_transparency_manifest(
+        &mut self,
+        manifest: Option<tearleads_core::transparency::TransparencyTrustManifest>,
+    ) {
+        self.transparency_manifest = manifest;
+    }
+
+    /// Returns the configured transparency trust manifest, if online enforcement is enabled.
+    #[must_use]
+    pub const fn transparency_manifest(
+        &self,
+    ) -> Option<&tearleads_core::transparency::TransparencyTrustManifest> {
+        self.transparency_manifest.as_ref()
+    }
+}
+
 /// Borrowed host I/O ports passed into each imperative [`super::coordinator::SyncEngine`] call.
 pub struct SyncEngineDeps<'a, S, H, W, B, C, K, R>
 where

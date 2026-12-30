@@ -30,12 +30,37 @@ use crate::tests_http_slot_races::{identity_answer, import_user};
 use crate::tests_http_slots::Sync;
 use crate::tests_live_sync::setup_authed_engine;
 
-const RUNTIME_ORIGIN: &str = "https://api.example";
-const LOG_ID: &str = "transparency.tearleads.com/v1/staging";
+pub(crate) const RUNTIME_ORIGIN: &str = "https://api.example";
+pub(crate) const LOG_ID: &str = "transparency.tearleads.com/v1/staging";
 const WITNESS_ID: &str = "witness.runtime";
 const WITNESS_SEED: [u8; 32] = [0x42; 32];
 
-fn identity_leaf_digest(user_id: &str, resp: &Value) -> Digest {
+pub(crate) fn make_runtime_manifest(seed: u8) -> (TransparencyTrustManifest, String, Vec<u8>) {
+    let (pk, sk) = ml_dsa87_keygen(&[seed; 32]).unwrap();
+    let log = TrustedTransparencyLog {
+        log_id: LOG_ID.to_owned(),
+        log_ml_dsa87_public_key: pk,
+        c2sp_ed25519_public_key: None,
+        genesis_anchor: GenesisSnapshotAnchor::greenfield(),
+        witnesses: vec![PinnedWitnessKey {
+            witness_id: WITNESS_ID.to_owned(),
+            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+            public_key: ed25519_public_key_from_seed(&WITNESS_SEED).to_vec(),
+        }],
+        required_witnesses: 1,
+        max_colluding_faults: 0,
+    };
+    let log_fp = log.log_key_fingerprint();
+    let manifest = TransparencyTrustManifest {
+        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
+        tier: TransparencyDeploymentTier::Staging,
+        global_log: log,
+        org_shards: BTreeMap::new(),
+    };
+    (manifest, log_fp, sk)
+}
+
+pub(crate) fn identity_leaf_digest(user_id: &str, resp: &Value) -> Digest {
     let signing_pk = decode_canonical_base64(resp["signingPublicKey"].as_str().unwrap()).unwrap();
     let enc_pk = decode_canonical_base64(resp["encapsulationPublicKey"].as_str().unwrap()).unwrap();
     let canonical = artifact_from_json(&resp["rootIdentityPop"]).unwrap();
@@ -53,7 +78,7 @@ fn identity_leaf_digest(user_id: &str, resp: &Value) -> Digest {
     rfc6962_leaf_hash(&frame)
 }
 
-fn build_envelope_json(
+pub(crate) fn build_envelope_json(
     log_fp: &str,
     log_sk: &[u8],
     leaves: &[Digest],
@@ -109,7 +134,7 @@ fn build_envelope_json(
     })
 }
 
-fn deliver_verified_import(
+pub(crate) fn deliver_verified_import(
     sync: &mut Sync,
     user_id: &str,
     expected_known: (u64, u64),
@@ -143,7 +168,7 @@ fn deliver_verified_import(
     sync.deliver(eff["requestId"].as_u64().unwrap(), 200, response)
 }
 
-fn assert_runtime_post_state(
+pub(crate) fn assert_runtime_post_state(
     sync: &Sync,
     user_id: &str,
     expect_user_pinned: bool,
@@ -180,38 +205,27 @@ fn assert_runtime_post_state(
     }
 }
 
-#[test]
-fn runtime_verified_read_forwards_header_and_persists_incidents_and_pins_outside_savepoint() {
+pub(crate) fn setup_transparency_runtime(
+    seed: u8,
+) -> (
+    crate::test_host::NativeCallbackHost,
+    crate::session_state::WasmEngineState,
+    String,
+    Vec<u8>,
+) {
     let (host, mut state, _) = setup_authed_engine(true);
-    let (pk, sk) = ml_dsa87_keygen(&[0x41; 32]).unwrap();
-    let log = TrustedTransparencyLog {
-        log_id: LOG_ID.to_owned(),
-        log_ml_dsa87_public_key: pk,
-        c2sp_ed25519_public_key: None,
-        genesis_anchor: GenesisSnapshotAnchor::greenfield(),
-        witnesses: vec![PinnedWitnessKey {
-            witness_id: WITNESS_ID.to_owned(),
-            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            public_key: ed25519_public_key_from_seed(&WITNESS_SEED).to_vec(),
-        }],
-        required_witnesses: 1,
-        max_colluding_faults: 0,
-    };
-    let log_fp = log.log_key_fingerprint();
-    let manifest = TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Staging,
-        global_log: log,
-        org_shards: BTreeMap::new(),
-    };
+    let (manifest, log_fp, sk) = make_runtime_manifest(seed);
     state
         .sync
         .as_mut()
         .unwrap()
-        .executor
-        .as_mut()
-        .unwrap()
         .set_transparency_manifest(Some(manifest));
+    (host, state, log_fp, sk)
+}
+
+#[test]
+fn runtime_verified_read_forwards_header_and_persists_incidents_and_pins_outside_savepoint() {
+    let (host, state, log_fp, sk) = setup_transparency_runtime(0x41);
     let mut sync = Sync { host, state };
     let now_ms = sync.host.now_ms();
     let now_unix = now_ms / 1_000;
@@ -247,4 +261,75 @@ fn runtime_verified_read_forwards_header_and_persists_incidents_and_pins_outside
     let d3 = deliver_verified_import(&mut sync, "u-carol", (2, 2), &carol_stale);
     assert_eq!(d3["lastWorkflowResult"]["ok"], false, "{d3}");
     assert_runtime_post_state(&sync, "u-carol", false, 3, 1);
+}
+
+#[test]
+fn credential_reinstall_and_sync_init_handover_preserve_transparency_manifest() {
+    use tearleads_core::canonical::StringMap;
+    use tearleads_engine::sync::coordinator::SyncEngineConfig;
+    use tearleads_engine::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
+    use zeroize::Zeroizing;
+
+    use crate::commands_sync_creds::{
+        SyncAuthorInputCore, SyncInstallCredentialsCoreInput, install_credentials_core,
+    };
+    use crate::proto_sync_helpers::init_sync_runtime_core;
+
+    let (host, mut state, log_fp, sk) = setup_transparency_runtime(0x61);
+
+    let cfg = state.sync.as_ref().unwrap().engine.config().clone();
+    let (verify_key, sign_key) = ml_dsa87_keygen(&[0x62; 32]).unwrap();
+    let _ = install_credentials_core(
+        &host,
+        &mut state,
+        SyncInstallCredentialsCoreInput {
+            author: SyncAuthorInputCore::Explicit(ContainerMutationAuthor {
+                organization_id: "org-switched".to_owned(),
+                signer_user_id: cfg.user_id.clone(),
+                signer_device_id: cfg.device_id.clone(),
+                signer_public_key: verify_key,
+                signer_secret_key: Zeroizing::new(sign_key),
+            }),
+            caller_keys: CallerUnwrapKeys::default(),
+            user_targets: StringMap::new(),
+            group_policies: StringMap::new(),
+            signer_public_keys: tearleads_engine::sync::WriterKeyMap::default(),
+            known_keks: StringMap::new(),
+            runtime_peer_seed: "seed-switched".to_owned(),
+        },
+    )
+    .unwrap();
+    let rt = state.sync.as_ref().unwrap();
+    assert!(rt.transparency_manifest().is_some());
+    assert!(
+        rt.executor
+            .as_ref()
+            .unwrap()
+            .transparency_manifest()
+            .is_some()
+    );
+
+    let mut sync = Sync { host, state };
+    let now_ms = sync.host.now_ms();
+    let now_iso = format_epoch_ms_iso(now_ms);
+    let (mut alice, _) = identity_answer("u-after-switch", 0x63);
+    let leaf = identity_leaf_digest("u-after-switch", &alice);
+
+    let bad = deliver_verified_import(&mut sync, "u-after-switch", (0, 0), &alice);
+    assert_eq!(bad["lastWorkflowResult"]["ok"], false, "{bad}");
+
+    alice["transparencyProof"] =
+        build_envelope_json(&log_fp, &sk, &[leaf], (1, 0, 0), &now_iso, now_ms / 1_000);
+    let ok = deliver_verified_import(&mut sync, "u-after-switch", (0, 0), &alice);
+    assert_eq!(ok["lastWorkflowResult"]["ok"], true, "{ok}");
+    assert_runtime_post_state(&sync, "u-after-switch", true, 1, 0);
+
+    let next_rt = init_sync_runtime_core(
+        &mut sync.state,
+        SyncEngineConfig {
+            api_origin: RUNTIME_ORIGIN.to_owned(),
+            ..cfg
+        },
+    );
+    assert!(next_rt.transparency_manifest().is_some());
 }

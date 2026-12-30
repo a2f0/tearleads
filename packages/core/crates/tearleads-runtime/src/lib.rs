@@ -150,6 +150,7 @@ mod remote_operations;
 mod remote_secrets;
 mod remote_tape;
 mod remote_tape_codec;
+mod remote_tape_transparency;
 mod session_renewal;
 /// Per-instance session state (installed blob key + persistent sync runtime).
 pub mod session_state;
@@ -471,6 +472,8 @@ mod tests_sync_transport;
 mod tests_sync_workflows;
 #[cfg(test)]
 mod tests_system_slot_fold;
+#[cfg(test)]
+mod tests_tape_transparency;
 #[cfg(test)]
 mod tests_unfiled_documents;
 #[cfg(test)]

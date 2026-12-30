@@ -9,7 +9,11 @@
 //! durable security incidents / monotonic anti-rollback pins).
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpHeader, StoragePort};
+use tearleads_client::ports::{
+    HttpHeader, HttpMethod, HttpRequest, StoragePort, TransparencyStepTape,
+    TransparencyTapeSnapshot, TransparencyTapeStepState,
+};
+use tearleads_client::repos::transparency_pins::merge_verified_transparency_log_pin_monotonic;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
     TransparencyLeaf, TransparencyProofEnvelope, TransparencyTrustManifest,
@@ -18,11 +22,14 @@ use tearleads_core::transparency::{
 };
 
 use super::containers_types::parse_iso8601_utc_nanos;
+use super::executor::DefaultSyncLaneExecutor;
+use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::{SyncError, artifact_from_json};
 use crate::transparency::{
     CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
-    TransparencyEnforcementOutcome, TransparencyLogScope, capture_expected_transparency_pins,
-    enforce_transparency_proof_with_commit,
+    TransparencyEnforcementOutcome, TransparencyLogScope, VerifiedTransparencyEnforcement,
+    capture_expected_transparency_pins, capture_expected_transparency_pins_with_rows,
+    capture_transparency_pins_from_snapshot, enforce_transparency_proof_with_commit,
 };
 
 /// Canonical HTTP request header carrying client-known transparency checkpoints.
@@ -231,6 +238,205 @@ where
     )
 }
 
+/// Captured transparency pins paired with their optional tape-replay slot so
+/// tape-replaying workflows stay deterministic when concurrent requests move
+/// durable `transparency_log_pins`.
+#[derive(Debug, Clone)]
+pub struct TapeCapturedTransparency {
+    /// Captured durable pins used for `X-Tearleads-Known-Checkpoints` and CAS.
+    pub captured: CapturedTransparencyPins,
+    /// Optional `(slot, prior_state)` recorded in [`TransparencyStepTape`].
+    pub tape_slot: Option<(usize, TransparencyTapeStepState)>,
+}
+
+/// Captures global transparency pins using `tape` when replaying a tape-driven
+/// workflow, or live SQLite otherwise, and builds `X-Tearleads-Known-Checkpoints`.
+///
+/// # Errors
+/// Returns [`SyncError`] on invalid manifest, storage failure, or encoding error.
+pub fn capture_global_transparency_request_with_tape<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    manifest: &TransparencyTrustManifest,
+    key: &str,
+    tape: Option<&mut TransparencyStepTape>,
+) -> Result<(TapeCapturedTransparency, HttpHeader), SyncError> {
+    if let Some(tape) = tape {
+        if let Some((slot, snap)) = tape.replay_next(key) {
+            let captured = capture_transparency_pins_from_snapshot(manifest, &snap.captured_pins)
+                .map_err(TransparencyEnforcementError::into_sync_error)?;
+            let header = build_known_checkpoints_header(&captured)?;
+            return Ok((
+                TapeCapturedTransparency {
+                    captured,
+                    tape_slot: Some((slot, snap.state)),
+                },
+                header,
+            ));
+        }
+        let (captured, rows) = capture_expected_transparency_pins_with_rows(
+            storage,
+            manifest,
+            &[TransparencyLogScope::Global],
+        )
+        .map_err(TransparencyEnforcementError::into_sync_error)?;
+        let header = build_known_checkpoints_header(&captured)?;
+        let slot = tape.record_next(TransparencyTapeSnapshot {
+            key: key.to_owned(),
+            captured_pins: rows,
+            state: TransparencyTapeStepState::Pending,
+        });
+        return Ok((
+            TapeCapturedTransparency {
+                captured,
+                tape_slot: Some((slot, TransparencyTapeStepState::Pending)),
+            },
+            header,
+        ));
+    }
+    let (captured, header) = capture_global_transparency_request(storage, manifest)?;
+    Ok((
+        TapeCapturedTransparency {
+            captured,
+            tape_slot: None,
+        },
+        header,
+    ))
+}
+
+/// Builds a `GET /auth/user-identity/{user_id}` request inside a step machine,
+/// capturing global transparency pins (via `deps.exec`'s active tape if any)
+/// and attaching `X-Tearleads-Known-Checkpoints` when a manifest is configured.
+///
+/// # Errors
+/// Returns [`SyncError`] on manifest/storage/request construction failure.
+#[inline(never)]
+pub(super) fn build_identity_transparency_request<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    user_id: &str,
+) -> Result<(Option<Box<TapeCapturedTransparency>>, HttpRequest), SyncError> {
+    let path = format!("/auth/user-identity/{user_id}");
+    if let Some(manifest) = deps.exec.transparency_manifest().cloned() {
+        let (captured, header) = capture_global_transparency_request_with_tape(
+            deps.storage,
+            &manifest,
+            &path,
+            deps.exec.transparency_tape_mut(),
+        )?;
+        let req = deps.env.build_json_request_with_headers(
+            HttpMethod::Get,
+            &path,
+            None,
+            true,
+            &[header],
+        )?;
+        Ok((Some(Box::new(captured)), req))
+    } else {
+        let req = deps
+            .env
+            .build_json_request(HttpMethod::Get, &path, None, true)?;
+        Ok((None, req))
+    }
+}
+
+/// Tape-aware wrapper around [`enforce_root_identity_transparency_with_commit`].
+/// Reuses recorded `Verified` / `ConcurrentPinAdvance` outcomes on subsequent
+/// tape replay passes (still executing `on_verified` and monotonic pin merges
+/// so caller SQLite writes and verified pins replay into the active savepoint)
+/// and records first-pass verification outcomes back into `tape`.
+///
+/// # Errors
+/// Returns [`SyncError`] on missing/forged/rolled-back/expired proof or storage error.
+#[allow(clippy::too_many_arguments)]
+pub fn enforce_root_identity_transparency_with_tape<S, T, F>(
+    storage: &mut S,
+    manifest: &TransparencyTrustManifest,
+    captured: &TapeCapturedTransparency,
+    tape: Option<&mut TransparencyStepTape>,
+    api_origin: &str,
+    organization_id: Option<&str>,
+    now_iso: &str,
+    verified_pop: &VerifiedRootIdentityPop,
+    resp: &Value,
+    on_verified: F,
+) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    F: FnOnce(&mut S) -> Result<T, SyncError>,
+{
+    if let Some((_, ref prior_state)) = captured.tape_slot {
+        match prior_state {
+            TransparencyTapeStepState::Verified(pins) => {
+                for pin in pins {
+                    merge_verified_transparency_log_pin_monotonic(storage, pin)?;
+                }
+                let value = on_verified(storage)?;
+                return Ok(TransparencyEnforcementOutcome::Committed {
+                    verified: VerifiedTransparencyEnforcement {
+                        pins: std::collections::BTreeMap::new(),
+                        freshness: std::collections::BTreeMap::new(),
+                        degraded_log_ids: Vec::new(),
+                        verified_leaves: Vec::new(),
+                    },
+                    value,
+                });
+            }
+            TransparencyTapeStepState::ConcurrentPinAdvance(moved) => {
+                return Ok(TransparencyEnforcementOutcome::ConcurrentPinAdvance {
+                    moved_log_ids: moved.clone(),
+                });
+            }
+            TransparencyTapeStepState::Pending => {}
+        }
+    }
+    let outcome = enforce_root_identity_transparency_with_commit(
+        storage,
+        manifest,
+        &captured.captured,
+        api_origin,
+        organization_id,
+        now_iso,
+        verified_pop,
+        resp,
+        on_verified,
+    )?;
+    if let (Some((slot, _)), Some(tape)) = (&captured.tape_slot, tape) {
+        let next_state = match &outcome {
+            TransparencyEnforcementOutcome::Committed { verified, .. } => {
+                TransparencyTapeStepState::Verified(verified.pins.values().cloned().collect())
+            }
+            TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids } => {
+                TransparencyTapeStepState::ConcurrentPinAdvance(moved_log_ids.clone())
+            }
+        };
+        tape.set_state(*slot, next_state);
+    }
+    Ok(outcome)
+}
+
+impl DefaultSyncLaneExecutor {
+    /// Configures the transparency trust manifest enforced by sync step machines.
+    pub fn set_transparency_manifest(&mut self, manifest: Option<TransparencyTrustManifest>) {
+        self.transparency_manifest = manifest;
+    }
+
+    /// Returns the configured transparency trust manifest, if online enforcement is enabled.
+    #[must_use]
+    pub const fn transparency_manifest(&self) -> Option<&TransparencyTrustManifest> {
+        self.transparency_manifest.as_ref()
+    }
+
+    pub(super) fn swap_transparency_tape(
+        &mut self,
+        next: Option<TransparencyStepTape>,
+    ) -> Option<TransparencyStepTape> {
+        std::mem::replace(&mut self.transparency_tape, next)
+    }
+
+    pub(super) fn transparency_tape_mut(&mut self) -> Option<&mut TransparencyStepTape> {
+        self.transparency_tape.as_mut()
+    }
+}
+
 /// Checks and increments `retries` after a concurrent pin advance, returning an
 /// error once [`MAX_TRANSPARENCY_CONCURRENT_RETRIES`] is exhausted.
 ///
@@ -253,8 +459,12 @@ pub fn advance_concurrent_pin_retry(
 
 #[cfg(test)]
 #[path = "transparency_gate_tests.rs"]
-mod transparency_gate_tests;
+pub(crate) mod transparency_gate_tests;
 
 #[cfg(test)]
 #[path = "transparency_gate_step_tests.rs"]
 mod transparency_gate_step_tests;
+
+#[cfg(test)]
+#[path = "transparency_gate_retry_tests.rs"]
+mod transparency_gate_retry_tests;

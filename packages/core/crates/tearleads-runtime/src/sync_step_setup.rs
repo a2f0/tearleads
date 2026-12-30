@@ -68,6 +68,11 @@ impl WasmSyncRuntime {
         if let Some(prev) = self.executor.as_ref() {
             executor.carry_over_caches_from(prev);
         }
+        if executor.transparency_manifest().is_none()
+            && let Some(manifest) = self.transparency_manifest().cloned()
+        {
+            executor.set_transparency_manifest(Some(manifest));
+        }
         for (uid, &epoch) in &self.hinted_user_key_epochs {
             executor.note_hinted_user_key_epoch(uid, epoch);
         }

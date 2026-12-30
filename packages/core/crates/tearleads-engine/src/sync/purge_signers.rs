@@ -35,11 +35,11 @@ use super::step_http::{
     require_incoming_response,
 };
 use super::transparency_gate::{
-    advance_concurrent_pin_retry, capture_global_transparency_request,
-    enforce_root_identity_transparency_with_commit,
+    TapeCapturedTransparency, advance_concurrent_pin_retry, build_identity_transparency_request,
+    enforce_root_identity_transparency_with_tape,
 };
 use super::{SyncError, hex_lower, validate_path_segment};
-use crate::transparency::{CapturedTransparencyPins, TransparencyEnforcementOutcome};
+use crate::transparency::TransparencyEnforcementOutcome;
 
 /// What the signed states on a folder's path commit to for one person.
 #[derive(Debug, Default)]
@@ -123,7 +123,7 @@ enum Phase {
     AwaitIdentity {
         user_id: String,
         committed: Commitments,
-        captured_pins: Option<Box<CapturedTransparencyPins>>,
+        captured_pins: Option<Box<TapeCapturedTransparency>>,
         concurrent_retries: u8,
     },
     AwaitDevices {
@@ -176,25 +176,7 @@ impl VouchForSignersStep {
         committed: Commitments,
         concurrent_retries: u8,
     ) -> Result<SyncStepProgress<()>, SyncError> {
-        let path = format!("/auth/user-identity/{user_id}");
-        let (captured_pins, req) = if let Some(manifest) =
-            deps.exec.transparency_manifest().cloned()
-        {
-            let (captured, header) = capture_global_transparency_request(deps.storage, &manifest)?;
-            let req = deps.env.build_json_request_with_headers(
-                HttpMethod::Get,
-                &path,
-                None,
-                true,
-                &[header],
-            )?;
-            (Some(Box::new(captured)), req)
-        } else {
-            let req = deps
-                .env
-                .build_json_request(HttpMethod::Get, &path, None, true)?;
-            (None, req)
-        };
+        let (captured_pins, req) = build_identity_transparency_request(deps, &user_id)?;
         self.phase = Phase::AwaitIdentity {
             user_id,
             committed,
@@ -277,7 +259,7 @@ impl VouchForSignersStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         user_id: String,
         committed: Commitments,
-        captured_pins: Option<&CapturedTransparencyPins>,
+        captured_pins: Option<&TapeCapturedTransparency>,
         concurrent_retries: u8,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
@@ -304,10 +286,11 @@ impl VouchForSignersStep {
             let captured = captured_pins.ok_or_else(|| {
                 SyncError::protocol("purge signer identity missing captured transparency pins")
             })?;
-            match enforce_root_identity_transparency_with_commit(
+            match enforce_root_identity_transparency_with_tape(
                 deps.storage,
                 &manifest,
                 captured,
+                deps.exec.transparency_tape_mut(),
                 deps.env.api_origin,
                 Some(&self.organization_id),
                 deps.env.now_iso,

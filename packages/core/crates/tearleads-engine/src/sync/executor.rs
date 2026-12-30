@@ -7,7 +7,7 @@
 use std::fmt;
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{StoragePort, TransparencyStepTape};
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::device::progress::UserDeviceChain;
@@ -74,7 +74,8 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) hinted_user_key_epochs: StringMap<u32>,
     pub(super) loro_lifetime: super::document_loro_isolation::LoroLifetimeState,
     pub(super) signed_access_side_effects: SignedAccessSideEffects,
-    transparency_manifest: Option<TransparencyTrustManifest>,
+    pub(super) transparency_manifest: Option<TransparencyTrustManifest>,
+    pub(super) transparency_tape: Option<TransparencyStepTape>,
     stats: SyncExecutorStats,
 }
 
@@ -148,19 +149,9 @@ impl DefaultSyncLaneExecutor {
             loro_lifetime: super::document_loro_isolation::LoroLifetimeState::default(),
             signed_access_side_effects: SignedAccessSideEffects::default(),
             transparency_manifest: None,
+            transparency_tape: None,
             stats: SyncExecutorStats::default(),
         }
-    }
-
-    /// Configures the transparency trust manifest enforced by sync step machines.
-    pub fn set_transparency_manifest(&mut self, manifest: Option<TransparencyTrustManifest>) {
-        self.transparency_manifest = manifest;
-    }
-
-    /// Returns the configured transparency trust manifest, if online enforcement is enabled.
-    #[must_use]
-    pub const fn transparency_manifest(&self) -> Option<&TransparencyTrustManifest> {
-        self.transparency_manifest.as_ref()
     }
 
     /// Registers one trusted `(userId, deviceId, keyFingerprint) -> publicKey` binding,

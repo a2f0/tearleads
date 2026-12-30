@@ -6,7 +6,7 @@
 //! same step over a blocking client.
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpHeader, HttpPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpHeader, HttpPort, StoragePort, TransparencyStepTape};
 use tearleads_client::repos::RepoError;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
@@ -26,13 +26,26 @@ pub enum VerifiedReadProgress<T> {
     Done(T),
 }
 
+/// Inputs to one [`VerifiedReadStep::step_with_tape`] call.
+#[derive(Debug)]
+pub struct VerifiedReadCall<'a> {
+    /// API origin scoping trust-domain pins.
+    pub api_origin: &'a str,
+    /// Current RFC 3339 timestamp for freshness and persistence checks.
+    pub now_iso: &'a str,
+    /// Answer to the last requested path, or `None` on the first call.
+    pub incoming: Option<Result<Value, SyncError>>,
+    /// Optional tape-replay transparency snapshot log bridged from a tape
+    /// [`HttpPort`].
+    pub tape: Option<&'a mut TransparencyStepTape>,
+}
+
 /// One resumable verified read.
 pub trait VerifiedReadStep {
     /// Verified result.
     type Output;
 
-    /// Advances the read. `incoming` is the answer to the last requested path,
-    /// or `None` on the first call.
+    /// Advances the read without a tape-replay transparency log.
     ///
     /// # Errors
     /// Returns [`SyncError`] on an HTTP failure the read cannot use, a refused
@@ -43,6 +56,27 @@ pub trait VerifiedReadStep {
         api_origin: &str,
         now_iso: &str,
         incoming: Option<Result<Value, SyncError>>,
+    ) -> Result<VerifiedReadProgress<Self::Output>, SyncError> {
+        self.step_with_tape(
+            storage,
+            VerifiedReadCall {
+                api_origin,
+                now_iso,
+                incoming,
+                tape: None,
+            },
+        )
+    }
+
+    /// Advances the read with an optional tape-replay transparency snapshot log
+    /// bridged from a tape-driven [`HttpPort`]. Non-tape callers use [`Self::step`].
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on HTTP, verification, or storage failure.
+    fn step_with_tape<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        call: VerifiedReadCall<'_>,
     ) -> Result<VerifiedReadProgress<Self::Output>, SyncError>;
 
     /// Extra protocol headers to send with the next `VerifiedReadProgress::Get`
@@ -89,15 +123,25 @@ where
     K: ClockPort + ?Sized,
 {
     let mut output: Option<M::Output> = None;
-    run_verified_read_loop(storage, client, &mut |tx, origin, incoming| match step
-        .step(tx, origin, now_iso, incoming)?
-    {
-        VerifiedReadProgress::Get(path) => Ok(Some((path, step.request_headers()))),
-        VerifiedReadProgress::Done(val) => {
-            output = Some(val);
-            Ok(None)
-        }
-    })?;
+    run_verified_read_loop(
+        storage,
+        client,
+        &mut |tx, origin, incoming, tape| match step.step_with_tape(
+            tx,
+            VerifiedReadCall {
+                api_origin: origin,
+                now_iso,
+                incoming,
+                tape,
+            },
+        )? {
+            VerifiedReadProgress::Get(path) => Ok(Some((path, step.request_headers()))),
+            VerifiedReadProgress::Done(val) => {
+                output = Some(val);
+                Ok(None)
+            }
+        },
+    )?;
     output.ok_or_else(|| SyncError::protocol("verified read exited without output"))
 }
 
@@ -105,6 +149,7 @@ type VerifiedReadStepFn<'a, S> = dyn FnMut(
         &mut S,
         &str,
         Option<Result<Value, SyncError>>,
+        Option<&mut TransparencyStepTape>,
     ) -> Result<Option<(String, Vec<HttpHeader>)>, SyncError>
     + 'a;
 
@@ -122,7 +167,12 @@ where
     let api_origin = client.api_origin().to_owned();
     let mut incoming = None;
     loop {
-        match step(storage, &api_origin, incoming.take())? {
+        let mut tape = client.http_mut().take_transparency_tape();
+        let next = step(storage, &api_origin, incoming.take(), tape.as_mut());
+        if let Some(updated) = tape {
+            client.http_mut().restore_transparency_tape(updated);
+        }
+        match next? {
             Some((path, headers)) => {
                 incoming = Some(client.get_json_with_headers(&path, true, &headers));
             }

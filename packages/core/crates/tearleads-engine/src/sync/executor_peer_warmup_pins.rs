@@ -2,7 +2,7 @@
 //! for [`super::PeerChainWarmupStep`].
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_org_observed_identity_pin,
     get_trusted_user_identity_pin, upsert_org_observed_identity_pin,
@@ -19,10 +19,10 @@ use crate::sync::named_identity::root_signers;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::step_projection_checkpoints::record_keying_security_incident;
 use crate::sync::transparency_gate::{
-    capture_global_transparency_request, enforce_root_identity_transparency_with_commit,
+    TapeCapturedTransparency, enforce_root_identity_transparency_with_tape,
 };
 use crate::sync::vouched_users::of_devices;
-use crate::transparency::{CapturedTransparencyPins, TransparencyEnforcementOutcome};
+use crate::transparency::TransparencyEnforcementOutcome;
 
 /// Resolves an already-stored pin for `(api_origin, organization_id, user_id)`
 /// alongside its [`PinScope`].
@@ -53,32 +53,6 @@ pub(super) enum PeerIdentityTransparencyOutcome {
     Pinned(Box<TrustedUserIdentityPin>, PinScope),
     /// A concurrent local request advanced durable log pins while in flight.
     ConcurrentPinAdvance(Vec<String>),
-}
-
-/// Captures global transparency pins (when configured) and builds the outbound
-/// `GET /auth/user-identity/{user_id}` request with `X-Tearleads-Known-Checkpoints`.
-#[inline(never)]
-pub(super) fn build_peer_identity_request<P: StepPorts>(
-    deps: &mut StepRuntimeDeps<'_, P>,
-    user_id: &str,
-) -> Result<(Option<Box<CapturedTransparencyPins>>, HttpRequest), SyncError> {
-    let path = format!("/auth/user-identity/{user_id}");
-    if let Some(manifest) = deps.exec.transparency_manifest().cloned() {
-        let (captured, header) = capture_global_transparency_request(deps.storage, &manifest)?;
-        let req = deps.env.build_json_request_with_headers(
-            HttpMethod::Get,
-            &path,
-            None,
-            true,
-            &[header],
-        )?;
-        Ok((Some(Box::new(captured)), req))
-    } else {
-        let req = deps
-            .env
-            .build_json_request(HttpMethod::Get, &path, None, true)?;
-        Ok((None, req))
-    }
 }
 
 /// Persists an already-verified `Observed` pin into `organization_observed_identity_pins`
@@ -113,7 +87,7 @@ pub(super) fn enforce_peer_identity_transparency<P: StepPorts>(
     organization_id: Option<&str>,
     user_id: &str,
     response: &Value,
-    captured_pins: Option<&CapturedTransparencyPins>,
+    captured_pins: Option<&TapeCapturedTransparency>,
     defer_pin: bool,
 ) -> Result<PeerIdentityTransparencyOutcome, SyncError> {
     let (origin, now_iso) = (deps.env.api_origin, deps.env.now_iso);
@@ -129,10 +103,11 @@ pub(super) fn enforce_peer_identity_transparency<P: StepPorts>(
         let captured = captured_pins.ok_or_else(|| {
             SyncError::protocol("peer warmup identity response missing captured transparency pins")
         })?;
-        let outcome = enforce_root_identity_transparency_with_commit(
+        let outcome = enforce_root_identity_transparency_with_tape(
             deps.storage,
             &manifest,
             captured,
+            deps.exec.transparency_tape_mut(),
             origin,
             organization_id,
             now_iso,

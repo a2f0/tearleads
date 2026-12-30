@@ -233,10 +233,11 @@ impl WasmSyncRuntime {
         &mut self,
         now_ms: u64,
         path: &str,
+        headers: &[HttpHeader],
         build_op: impl FnOnce(u64) -> RemoteWorkflowOpState,
         effects: &mut Vec<HostEffect>,
     ) -> Result<Result<u64, SyncError>, (&'static str, String)> {
-        let request = match self.capture_admin_get(now_ms, path) {
+        let request = match self.capture_verified_read_get(now_ms, path, headers) {
             Ok(request) => request,
             Err(err) => return Ok(Err(err)),
         };
@@ -260,24 +261,26 @@ impl WasmSyncRuntime {
         let api_origin = self.engine.config().api_origin.as_str();
         match request {
             VerifiedReadRequest::Org(spec) => match *spec {
-                OrgWorkflowSpec::LoadPolicyHistoryPage(read) => Ok(
-                    prepare_load_policy_history_page(self.executor.as_ref(), *read, now_ms),
-                ),
+                OrgWorkflowSpec::LoadPolicyHistoryPage(read) => {
+                    Ok(prepare_load_policy_history_page(
+                        self.executor.as_ref(),
+                        *read,
+                        now_ms,
+                        self.transparency_manifest().cloned(),
+                    ))
+                }
                 spec => prepare_import_verified_user(
                     &mut storage,
                     api_origin,
                     &spec,
-                    self.executor
-                        .as_ref()
-                        .and_then(DefaultSyncLaneExecutor::transparency_manifest)
-                        .cloned(),
+                    self.transparency_manifest().cloned(),
                 ),
             },
             VerifiedReadRequest::Auth(spec) => prepare_device_list(&mut storage, api_origin, *spec),
         }
     }
 
-    fn capture_verified_read_get(
+    pub(super) fn capture_verified_read_get(
         &self,
         now_ms: u64,
         path: &str,

@@ -27,7 +27,9 @@ use crate::commands_sync_creds::{SyncAuthorInputCore, refresh_live_executor_enro
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
 use crate::remote_tape::{
     RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec, TapeRun, encode_sync_error_payload,
-    run_in_commit_savepoint,
+};
+use crate::remote_tape_transparency::{
+    mark_transparency_incident_rolled_back, run_in_transparency_commit_savepoint,
 };
 use crate::sync_effects::{StepHttpPort, TapePhase};
 use crate::sync_runtime::WasmSyncRuntime;
@@ -199,10 +201,12 @@ impl WasmSyncRuntime {
         {
             return outcome;
         }
+        let transparency_manifest = self.transparency_manifest().cloned();
         let input = TapeStepInput {
             spec: &run.spec,
             now_ms: run.now_ms,
             now_iso: &run.now_iso,
+            transparency_manifest: transparency_manifest.as_ref(),
             initial_held: run.initial_held_citations.as_deref(),
             pinned: run.pinned_projections.as_deref(),
             hinted_user_key_epochs: Some(&run.hinted_user_key_epochs),
@@ -217,6 +221,7 @@ impl WasmSyncRuntime {
             &mut run.rng_tape,
             &mut run.precommit_replay,
             &mut run.recite_snapshots,
+            &mut run.transparency_snapshots,
         );
         if matches!(outcome, RemoteStepOutcome::Yield(_)) && input.signed_in.get() {
             let deadline = host
@@ -232,9 +237,12 @@ impl WasmSyncRuntime {
         }
         // Before the next request is sent, and apart from the step, which a later failure
         // takes back. Each step starts over, and refuses the same again.
-        if let Some(refusal) = input.refused.take()
+        if let Some(mut refusal) = input.refused.take()
             && !std::mem::replace(&mut run.has_recorded_refusal, true)
         {
+            if !matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }) {
+                mark_transparency_incident_rolled_back(&mut refusal);
+            }
             record_workflow_keying_incident(
                 &mut HostStoragePort::new(host),
                 &self.engine.config().api_origin,
@@ -259,8 +267,13 @@ impl WasmSyncRuntime {
     ) -> Option<RemoteStepOutcome> {
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(run.now_ms);
-        let mut http = StepHttpPort::tape(std::mem::take(&mut run.completed));
-        let loaded = run_in_commit_savepoint(&mut storage, |tx| {
+        let mut http = StepHttpPort::tape_with_snapshots(
+            std::mem::take(&mut run.completed),
+            Vec::new(),
+            std::mem::take(&mut run.transparency_snapshots),
+        );
+        let has_manifest = self.transparency_manifest().is_some();
+        let loaded = run_in_transparency_commit_savepoint(&mut storage, has_manifest, |tx| {
             let mut client = self.build_step_sync_client(&mut http, &clock)?;
             load_enrolled_signer(
                 tx,
@@ -270,7 +283,7 @@ impl WasmSyncRuntime {
                 &run.now_iso,
             )
         });
-        let (answers, phase) = http.into_tape_parts();
+        let (answers, _, transparency_snapshots, phase) = http.into_tape_parts_with_snapshots();
         let read_chain = !answers.is_empty();
         let mut invalidate_slices = Vec::new();
         let refusal = match loaded {
@@ -296,6 +309,7 @@ impl WasmSyncRuntime {
             Err(err) => match phase {
                 TapePhase::Captured(request) => {
                     run.completed = answers;
+                    run.transparency_snapshots = transparency_snapshots;
                     return Some(RemoteStepOutcome::Yield(request));
                 }
                 _ => err,

@@ -41,7 +41,7 @@ use crate::test_support::TestRng;
 type TestStepDeps<'a> =
     StepRuntimeDeps<'a, ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>>;
 
-fn make_executor(manifest: TransparencyTrustManifest) -> DefaultSyncLaneExecutor {
+pub(super) fn make_executor(manifest: TransparencyTrustManifest) -> DefaultSyncLaneExecutor {
     let (pk, sk) = ml_dsa87_keygen(&[0x33; 32]).unwrap();
     let author = ContainerMutationAuthor {
         organization_id: "org-1".to_owned(),
@@ -56,7 +56,7 @@ fn make_executor(manifest: TransparencyTrustManifest) -> DefaultSyncLaneExecutor
     exec
 }
 
-fn ok_http(body: &Value) -> HttpResponse {
+pub(super) fn ok_http(body: &Value) -> HttpResponse {
     HttpResponse {
         status: 200,
         headers: vec![HttpHeader {
@@ -112,6 +112,50 @@ fn assert_warmup_enforces(
     assert!(dev_req.url.contains("/auth/device-states/"));
     assert_eq!(has_pin(deps.storage, &user.user_id), !holding);
     assert_eq!(pinned_sizes(deps.storage), expected_after);
+}
+
+pub(super) fn setup_purge_vouch_step(
+    exec: &mut DefaultSyncLaneExecutor,
+    target: &IdentityProofFixture,
+) -> (VouchForSignersStep, Value) {
+    let mut member_ids = StringMap::new();
+    let _ = member_ids.insert(target.user_id.clone(), target.bundle_fingerprint());
+    let _ = exec.split_trust_mut().3.insert(
+        "grp-purge".to_owned(),
+        GroupPrincipalPolicyRef {
+            principal_id: "grp-purge".to_owned(),
+            version: 1,
+            key_epoch: 1,
+            state_hash: "a".repeat(64),
+            key_fingerprint: "b".repeat(64),
+            encapsulation_public_key_b64: String::new(),
+            member_user_ids: vec![target.user_id.clone()],
+            member_identities: member_ids,
+            historical_heads: Vec::new(),
+        },
+    );
+    let verified_path = json!({
+        "path": [{
+            "manifest": { "organizationId": "org-1" },
+            "state": {
+                "referencedPrincipalHeads": [{
+                    "principalType": "group",
+                    "principalId": "grp-purge",
+                    "version": 1,
+                    "keyEpoch": 1,
+                    "stateHash": "a".repeat(64),
+                    "keyFingerprint": "b".repeat(64),
+                }]
+            }
+        }]
+    });
+    let step = VouchForSignersStep::new(
+        "org-1".to_owned(),
+        vec![target.user_id.clone()],
+        verified_path.clone(),
+        json!({}),
+    );
+    (step, verified_path)
 }
 
 #[test]
@@ -174,22 +218,7 @@ fn unpinned_peer_warmup_and_purge_signers_enforce_transparency() {
 
     // 2. PeerChainWarmupStep (direct-pin & .holding() paths) + 3. VouchForSignersStep.
     let mut exec = make_executor(manifest);
-    let mut member_ids = StringMap::new();
-    let _ = member_ids.insert(u4.user_id.clone(), u4.bundle_fingerprint());
-    let _ = exec.split_trust_mut().3.insert(
-        "grp-purge".to_owned(),
-        GroupPrincipalPolicyRef {
-            principal_id: "grp-purge".to_owned(),
-            version: 1,
-            key_epoch: 1,
-            state_hash: "a".repeat(64),
-            key_fingerprint: "b".repeat(64),
-            encapsulation_public_key_b64: String::new(),
-            member_user_ids: vec![u4.user_id.clone()],
-            member_identities: member_ids,
-            historical_heads: Vec::new(),
-        },
-    );
+    let (mut bad_vouch, verified_path) = setup_purge_vouch_step(&mut exec, &u4);
     let mut rng = TestRng(77);
     let mut held_citations = HeldProjectionCitations::default();
     let env = StepHttpEnv {
@@ -213,27 +242,6 @@ fn unpinned_peer_warmup_and_purge_signers_enforce_transparency() {
     assert_warmup_enforces(&mut deps, &u2, &b2, (1, 1), (2, 2), false);
     assert_warmup_enforces(&mut deps, &u3, &b3, (2, 2), (3, 3), true);
 
-    let verified_path = json!({
-        "path": [{
-            "manifest": { "organizationId": "org-1" },
-            "state": {
-                "referencedPrincipalHeads": [{
-                    "principalType": "group",
-                    "principalId": "grp-purge",
-                    "version": 1,
-                    "keyEpoch": 1,
-                    "stateHash": "a".repeat(64),
-                    "keyFingerprint": "b".repeat(64),
-                }]
-            }
-        }]
-    });
-    let mut bad_vouch = VouchForSignersStep::new(
-        "org-1".to_owned(),
-        vec![u4.user_id.clone()],
-        verified_path.clone(),
-        json!({}),
-    );
     let SyncStepProgress::NeedHttp(p_req) = bad_vouch.step(&mut deps, None).unwrap() else {
         panic!("expected purge signer identity request");
     };

@@ -427,6 +427,10 @@ impl DefaultSyncLaneExecutor {
         if prev.author.signer_user_id != self.author.signer_user_id {
             return;
         }
+        if self.transparency_manifest.is_none() {
+            self.transparency_manifest
+                .clone_from(&prev.transparency_manifest);
+        }
         self.projection_cache_state.trust_commit_epoch = prev.trust_commit_epoch() + 1;
         self.carry_over_loro_lifetime_from(prev);
         self.asked_people.clone_from(&prev.asked_people);

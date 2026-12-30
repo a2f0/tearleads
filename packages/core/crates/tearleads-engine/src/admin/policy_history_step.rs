@@ -5,11 +5,12 @@
 use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{HttpHeader, StoragePort, TransparencyStepTape};
 use tearleads_client::repos::checkpoints::{
     PrincipalPolicyPin, get_principal_policy_checkpoint, pin_principal_policy_owner,
 };
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::transparency::TransparencyTrustManifest;
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
@@ -36,7 +37,8 @@ use crate::sync::SyncError;
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::verified_read::{
-    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, take_read_response,
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep,
+    take_read_response,
 };
 
 const MAX_HISTORY_PAGES: usize = 512;
@@ -102,6 +104,7 @@ enum Phase {
 /// Pages, verifies, and commits one principal's policy history.
 pub struct PolicyHistoryReadStep {
     read: PolicyHistoryRead,
+    transparency_manifest: Option<TransparencyTrustManifest>,
     phase: Phase,
     restarts: Restarts,
     /// See [`lacks_only_unpinned_signers`], for the page that was refused.
@@ -125,10 +128,21 @@ impl PolicyHistoryReadStep {
     pub const fn new(read: PolicyHistoryRead) -> Self {
         Self {
             read,
+            transparency_manifest: None,
             phase: Phase::Start,
             restarts: Restarts::ZERO,
             unpinned_signers_only: false,
         }
+    }
+
+    /// Enables online transparency enforcement on unpinned signer identity fetches.
+    #[must_use]
+    pub fn with_transparency_manifest(
+        mut self,
+        manifest: Option<TransparencyTrustManifest>,
+    ) -> Self {
+        self.transparency_manifest = manifest;
+        self
     }
 
     /// Loads the local checkpoint, refusing a principal pinned to another
@@ -197,6 +211,7 @@ impl PolicyHistoryReadStep {
         now_iso: &str,
         mut walk: Box<Walk>,
         body: &Value,
+        tape: Option<&mut TransparencyStepTape>,
     ) -> Result<Progress, SyncError> {
         let mut page = super::policy_history_walk::parse_policy_page(body, walk.after_version)?;
         assert_or_pin_page_state_hash(&mut walk.active_pin, &page.current_state)?;
@@ -223,12 +238,14 @@ impl PolicyHistoryReadStep {
             &walk.held,
             &walk.warmed_users,
             self.read.external_authority.as_ref(),
+            self.transparency_manifest.clone(),
         ));
-        self.warm_signers(storage, api_origin, now_iso, walk, warmup, None)
+        self.warm_signers(storage, api_origin, now_iso, walk, warmup, None, tape)
     }
 
     /// Reads the signer identities and device chains that `warmup` still needs,
     /// then checks its page.
+    #[allow(clippy::too_many_arguments)]
     fn warm_signers<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -237,6 +254,7 @@ impl PolicyHistoryReadStep {
         mut walk: Box<Walk>,
         mut warmup: Box<SignerWarmup>,
         incoming: Option<Result<Value, SyncError>>,
+        tape: Option<&mut TransparencyStepTape>,
     ) -> Result<Progress, SyncError> {
         match warmup.step(
             storage,
@@ -246,6 +264,7 @@ impl PolicyHistoryReadStep {
             &mut walk.held,
             &mut walk.warmed_users,
             incoming,
+            tape,
         )? {
             VerifiedReadProgress::Get(path) => {
                 self.phase = Phase::AwaitSigners(walk, warmup);
@@ -351,35 +370,34 @@ impl PolicyHistoryReadStep {
             &read.principal_id,
             &read.organization_id,
         )?;
-        let verified = finalize_verified_history(
-            storage,
-            &mut walk.state,
-            &FinalizeHistoryContext {
-                organization_id: &read.organization_id,
-                principal_type: &read.principal_type,
-                principal_id: &read.principal_id,
-                current_state: &page.current_state,
-                current_projection: &page.current_projection,
-                current_grants: &page.current_grants,
-                current_payload: page.current_payload.as_ref(),
-                current_member_envelopes: page.current_member_envelopes.as_ref(),
-                existing_pin: &checkpoint.pin,
-                held_signers: &walk.held,
-                now_iso,
-                now_epoch_ms: read.now_epoch_ms,
-                stage_id_opt: match &read.source {
-                    PolicyHistorySource::Principal { stage_id, .. } => stage_id.as_deref(),
-                    PolicyHistorySource::Projection { .. } => None,
-                },
-                is_newest: matches!(
-                    read.source,
-                    PolicyHistorySource::Principal {
-                        pinned_state_hash: None,
-                        ..
-                    }
-                ),
-            },
-        )?;
+        let is_newest = matches!(
+            read.source,
+            PolicyHistorySource::Principal {
+                pinned_state_hash: None,
+                ..
+            }
+        );
+        let stage_id_opt = match &read.source {
+            PolicyHistorySource::Principal { stage_id, .. } => stage_id.as_deref(),
+            PolicyHistorySource::Projection { .. } => None,
+        };
+        let ctx = FinalizeHistoryContext {
+            organization_id: &read.organization_id,
+            principal_type: &read.principal_type,
+            principal_id: &read.principal_id,
+            current_state: &page.current_state,
+            current_projection: &page.current_projection,
+            current_grants: &page.current_grants,
+            current_payload: page.current_payload.as_ref(),
+            current_member_envelopes: page.current_member_envelopes.as_ref(),
+            existing_pin: &checkpoint.pin,
+            held_signers: &walk.held,
+            now_iso,
+            now_epoch_ms: read.now_epoch_ms,
+            stage_id_opt,
+            is_newest,
+        };
+        let verified = finalize_verified_history(storage, &mut walk.state, &ctx)?;
         if self.read.principal_type == "organization"
             && walk.requested_head.is_none()
             && let Some(directory) = signed_directory(&verified)
@@ -402,17 +420,16 @@ impl PolicyHistoryReadStep {
         Ok(VerifiedReadProgress::Done(verified))
     }
 
-    /// Starts over, or returns `None` if it did so often enough.
     fn restart<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
         restarts: impl FnOnce(&mut Restarts) -> &mut u8,
     ) -> Option<Result<Progress, SyncError>> {
-        let restarts = restarts(&mut self.restarts);
-        if *restarts >= MAX_VERIFIED_READ_RESTARTS {
+        let count = restarts(&mut self.restarts);
+        if *count >= MAX_VERIFIED_READ_RESTARTS {
             return None;
         }
-        *restarts += 1;
+        *count += 1;
         Some(self.start(storage))
     }
 }
@@ -420,28 +437,40 @@ impl PolicyHistoryReadStep {
 impl VerifiedReadStep for PolicyHistoryReadStep {
     type Output = VerifiedPrincipalHistorySummary;
 
-    fn step<S: StoragePort + ?Sized>(
+    fn request_headers(&self) -> Vec<HttpHeader> {
+        match &self.phase {
+            Phase::AwaitSigners(_, warmup) => warmup.request_headers(),
+            Phase::Start | Phase::AwaitPage(_) => Vec::new(),
+        }
+    }
+
+    fn manages_own_savepoint(&self) -> bool {
+        self.transparency_manifest.is_some()
+    }
+
+    fn step_with_tape<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        api_origin: &str,
-        now_iso: &str,
-        incoming: Option<Result<Value, SyncError>>,
+        call: VerifiedReadCall<'_>,
     ) -> Result<VerifiedReadProgress<Self::Output>, SyncError> {
+        let VerifiedReadCall {
+            api_origin,
+            now_iso,
+            incoming,
+            tape,
+        } = call;
         match std::mem::replace(&mut self.phase, Phase::Start) {
             Phase::Start => self.start(storage),
             Phase::AwaitPage(walk) => {
                 if walk.resume_mode.can_fallback_on_400()
                     && walk.state.pages_fetched == 0
-                    && matches!(
-                        incoming.as_ref(),
-                        Some(Err(SyncError::HttpStatus(http))) if http.status == 400
-                    )
+                    && matches!(incoming.as_ref(), Some(Err(SyncError::HttpStatus(h))) if h.status == 400)
                 {
-                    let fresh_state =
+                    let state =
                         HistoryWalkState::with_base(walk.state.prefix_base.reset_to_genesis());
                     let fresh = Box::new(Walk {
                         checkpoint: walk.checkpoint,
-                        state: fresh_state,
+                        state,
                         after_version: 0,
                         resume_mode: WalkResumeMode::Fresh,
                         active_pin: walk.requested_head.clone(),
@@ -453,10 +482,10 @@ impl VerifiedReadStep for PolicyHistoryReadStep {
                     return Ok(self.request_page(fresh));
                 }
                 let body = take_read_response(incoming)?;
-                self.receive_page(storage, api_origin, now_iso, walk, &body)
+                self.receive_page(storage, api_origin, now_iso, walk, &body, tape)
             }
             Phase::AwaitSigners(walk, warmup) => {
-                self.warm_signers(storage, api_origin, now_iso, walk, warmup, incoming)
+                self.warm_signers(storage, api_origin, now_iso, walk, warmup, incoming, tape)
             }
         }
     }

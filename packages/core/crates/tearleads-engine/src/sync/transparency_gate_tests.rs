@@ -40,15 +40,15 @@ use crate::transparency_enforce_tests::{
     EngineLogFixture, GLOBAL_LOG, enforce_single, make_manifest, open_db,
 };
 
-pub(super) const ORIGIN: &str = "https://api.tearleads.test";
-pub(super) const NOW_ISO: &str = "2026-12-29T12:00:00.000Z";
+pub(crate) const ORIGIN: &str = "https://api.tearleads.test";
+pub(crate) const NOW_ISO: &str = "2026-12-29T12:00:00.000Z";
 const LATER_EXPIRED_ISO: &str = "2026-12-30T13:00:00.000Z";
 
-pub(super) fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     parse_now_unix_seconds(NOW_ISO).unwrap()
 }
 
-pub(super) fn setup_log(
+pub(crate) fn setup_log(
     seed: u8,
 ) -> (
     NativeSqliteConnection,
@@ -96,15 +96,15 @@ pub(super) fn encode_proof_envelope(bundles: &[LogProofBundle]) -> Value {
     json!({ "logs": logs })
 }
 
-pub(super) struct IdentityProofFixture {
-    pub(super) user_id: String,
+pub(crate) struct IdentityProofFixture {
+    pub(crate) user_id: String,
     keys: RootKeyMaterial,
-    pub(super) base_json: Value,
-    pub(super) leaf: TransparencyLeaf,
+    pub(crate) base_json: Value,
+    pub(crate) leaf: TransparencyLeaf,
 }
 
 impl IdentityProofFixture {
-    pub(super) fn new(user_id: &str, seed: u8) -> Self {
+    pub(crate) fn new(user_id: &str, seed: u8) -> Self {
         let mut rng = TestRng(seed);
         let keys = gen_root_keys(&mut rng);
         let base_json = test_signed_root_identity_json(ORIGIN, user_id, &keys);
@@ -126,13 +126,13 @@ impl IdentityProofFixture {
         }
     }
 
-    pub(super) fn with_bundle(&self, bundle: &LogProofBundle) -> Value {
+    pub(crate) fn with_bundle(&self, bundle: &LogProofBundle) -> Value {
         let mut resp = self.base_json.clone();
         resp["transparencyProof"] = encode_proof_envelope(std::slice::from_ref(bundle));
         resp
     }
 
-    pub(super) fn bundle_fingerprint(&self) -> String {
+    pub(crate) fn bundle_fingerprint(&self) -> String {
         user_identity_bundle_fingerprint(
             ORIGIN,
             &self.user_id,
@@ -142,17 +142,17 @@ impl IdentityProofFixture {
     }
 }
 
-pub(super) fn has_pin(storage: &mut impl StoragePort, user_id: &str) -> bool {
+pub(crate) fn has_pin(storage: &mut impl StoragePort, user_id: &str) -> bool {
     get_trusted_user_identity_pin(storage, ORIGIN, user_id)
         .unwrap()
         .is_some()
 }
 
-pub(super) fn assert_no_incidents(storage: &mut impl StoragePort) {
+pub(crate) fn assert_no_incidents(storage: &mut impl StoragePort) {
     assert_eq!(list_security_incidents(storage, 100).unwrap().len(), 0);
 }
 
-pub(super) fn pinned_sizes(storage: &mut impl StoragePort) -> (u64, u64) {
+pub(crate) fn pinned_sizes(storage: &mut impl StoragePort) -> (u64, u64) {
     let pin = get_transparency_log_pin(storage, GLOBAL_LOG)
         .unwrap()
         .unwrap();
@@ -207,16 +207,25 @@ fn setup_two_user_log(
     (db, fx, manifest, clock, alice, bob, b1, idx_b)
 }
 
-#[test]
-fn identity_fetch_sends_known_checkpoints_and_advances_pins_atomically() {
-    let (mut db, fx, manifest, clock, alice, bob, b1, idx_b) = setup_two_user_log(0x11, 101, 102);
+fn run_two_user_log_fetch(
+    seed: u8,
+    alice_seed: u8,
+    bob_seed: u8,
+    bob_now_iso: &str,
+) -> (
+    NativeSqliteConnection,
+    ScriptedHttp,
+    Result<tearleads_client::repos::identity_pins::TrustedUserIdentityPin, SyncError>,
+) {
+    let (mut db, fx, manifest, clock, alice, bob, b1, idx_b) =
+        setup_two_user_log(seed, alice_seed, bob_seed);
     let b2 = fx.bundle((2, 2), (1, 1), now_unix(), &[idx_b], 2);
 
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &alice.with_bundle(&b1)),
         json_resp(200, &bob.with_bundle(&b2)),
     ]);
-    {
+    let second = {
         let mut client = authed_client(&mut http, &clock);
         client.set_transparency_manifest(Some(manifest));
         assert_eq!(
@@ -227,14 +236,16 @@ fn identity_fetch_sends_known_checkpoints_and_advances_pins_atomically() {
         );
         assert!(has_pin(&mut db, "alice"));
         assert_eq!(pinned_sizes(&mut db), (1, 1));
-        assert_eq!(
-            fetch_link(&mut db, &mut client, "bob", NOW_ISO)
-                .unwrap()
-                .user_id,
-            "bob"
-        );
-        assert_eq!(pinned_sizes(&mut db), (2, 2));
-    }
+        fetch_link(&mut db, &mut client, "bob", bob_now_iso)
+    };
+    (db, http, second)
+}
+
+#[test]
+fn identity_fetch_sends_known_checkpoints_and_advances_pins_atomically() {
+    let (mut db, http, second) = run_two_user_log_fetch(0x11, 101, 102, NOW_ISO);
+    assert_eq!(second.unwrap().user_id, "bob");
+    assert_eq!(pinned_sizes(&mut db), (2, 2));
     assert_eq!(known_sizes_from_request(&http.seen[0]), (0, 0));
     assert_eq!(known_sizes_from_request(&http.seen[1]), (1, 1));
     assert_no_incidents(&mut db);
@@ -358,19 +369,8 @@ fn identity_fetch_detects_rollback_and_equivocation_and_persists_incident() {
 
 #[test]
 fn identity_fetch_refuses_expired_witness_while_advancing_monotonic_pins() {
-    let (mut db, fx, manifest, clock, alice, bob, b1, idx_b) = setup_two_user_log(0x14, 108, 109);
-    let b2_stale_witness = fx.bundle((2, 2), (1, 1), now_unix(), &[idx_b], 2);
-
-    let mut http = ScriptedHttp::new(vec![
-        json_resp(200, &alice.with_bundle(&b1)),
-        json_resp(200, &bob.with_bundle(&b2_stale_witness)),
-    ]);
-    let mut client = authed_client(&mut http, &clock);
-    client.set_transparency_manifest(Some(manifest));
-
-    let _ = fetch_link(&mut db, &mut client, "alice", NOW_ISO).unwrap();
-    let err = fetch_link(&mut db, &mut client, "bob", LATER_EXPIRED_ISO)
-        .expect_err("stale witness must fail closed");
+    let (mut db, _, second) = run_two_user_log_fetch(0x14, 108, 109, LATER_EXPIRED_ISO);
+    let err = second.expect_err("stale witness must fail closed");
     assert!(matches!(
         err,
         SyncError::TransparencyWitnessFreshnessExpired(_)

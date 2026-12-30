@@ -230,6 +230,7 @@ impl WasmSyncRuntime {
         clock: &'a FixedClock,
     ) -> Result<SyncHttpClient<'a, StepHttpPort, FixedClock>, SyncError> {
         let mut client = SyncHttpClient::new(&self.engine.config().api_origin, http, clock)?;
+        client.set_transparency_manifest(self.transparency_manifest().cloned());
         if let Some(session) = self.engine.session() {
             client.set_session(session.clone())?;
         }
@@ -311,6 +312,7 @@ impl WasmSyncRuntime {
             completed: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
             recite_snapshots: Vec::new(),
+            transparency_snapshots: Vec::new(),
             initial_held_citations,
             pinned_projections,
             hinted_user_key_epochs: self.hinted_user_key_epochs.clone(),
