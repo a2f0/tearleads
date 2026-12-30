@@ -122,11 +122,9 @@ async function pullRosterProfile(
 
 /** Runs one load's `RosterProfileHydration` machine and its pulls. */
 export function startRosterProfileHydration(
-  input: RosterProfileHydrationInput & {
-    readonly enabled?: boolean | undefined;
-  },
+  input: RosterProfileHydrationInput,
 ) {
-  let state = initialRosterProfileHydration(input.enabled ?? true);
+  let state = initialRosterProfileHydration();
   const abort = new AbortController();
   let busyPause: ReturnType<typeof setTimeout> | undefined;
   const pull = async (bindings: ReadonlyArray<RosterProfileBinding>) => {
@@ -164,19 +162,16 @@ export function startRosterProfileHydration(
       );
     }
   };
-  const unsubscribe =
-    state.status === "disabled"
-      ? undefined
-      : input.subscribeToContainers(() =>
-          dispatch({ type: "containersChanged" }),
-        );
+  const unsubscribe = input.subscribeToContainers(() =>
+    dispatch({ type: "containersChanged" }),
+  );
   return {
     profilesMissing: (bindings: ReadonlyArray<RosterProfileBinding>) =>
       dispatch({ type: "profilesMissing", bindings }),
     stop: () => {
       abort.abort();
       clearTimeout(busyPause);
-      unsubscribe?.();
+      unsubscribe();
     },
   };
 }

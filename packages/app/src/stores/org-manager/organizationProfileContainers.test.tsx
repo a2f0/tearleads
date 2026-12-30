@@ -4,6 +4,7 @@ import {
   type ContainerNode,
   createDomainScope,
   deriveOrganizationMetadataContainerSystemSlot,
+  deriveOrganizationRosterProfileContainerSystemSlot,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { cleanup, renderHook } from "@testing-library/react";
@@ -23,44 +24,55 @@ function createScope(): OrgManagerOperationScope {
   };
 }
 
-async function metadataNode(): Promise<ContainerNode> {
+async function systemRootNode(
+  kind: "metadata" | "roster",
+): Promise<ContainerNode> {
   return {
     effectiveAccessLevel: "admin",
-    id: "provisioned-metadata",
+    id: kind === "metadata" ? "provisioned-metadata" : "provisioned-roster",
     kind: "container",
-    metadataDocumentId: "metadata-document",
-    name: "Organization metadata",
+    metadataDocumentId: `${kind}-document`,
+    name: kind === "metadata" ? "Organization metadata" : "Roster Profiles",
     organizationId: "org-1",
     parentId: null,
     syncState: syncedContainerDocumentObjectSyncState,
-    systemSlot: await deriveOrganizationMetadataContainerSystemSlot({
-      organizationId: "org-1",
-    }),
+    systemSlot:
+      kind === "metadata"
+        ? await deriveOrganizationMetadataContainerSystemSlot({
+            organizationId: "org-1",
+          })
+        : await deriveOrganizationRosterProfileContainerSystemSlot({
+            organizationId: "org-1",
+          }),
   };
 }
 
 test.each([
-  "before-hydration",
-  "foreign-root",
-  "invalid-child",
-  "cached-root",
+  ["metadata", "before-hydration"],
+  ["metadata", "foreign-root"],
+  ["metadata", "invalid-child"],
+  ["metadata", "cached-root"],
+  ["roster", "before-hydration"],
+  ["roster", "foreign-root"],
+  ["roster", "invalid-child"],
+  ["roster", "cached-root"],
 ] as const)(
-  "organization profile editing resolves the scoped metadata root (%s)",
-  async (scenario) => {
+  "profile editing resolves %s independent root without child creation (%s)",
+  async (kind, scenario) => {
     const scope = createScope();
-    const metadata = await metadataNode();
+    const expected = await systemRootNode(kind);
     const nodes =
       scenario === "before-hydration"
         ? []
         : [
             {
-              ...metadata,
+              ...expected,
               organizationId:
-                scenario === "foreign-root" ? "org-2" : metadata.organizationId,
+                scenario === "foreign-root" ? "org-2" : expected.organizationId,
               parentId: scenario === "invalid-child" ? "personal-root" : null,
             },
           ];
-    const ensureSystemContainer = mock(async () => metadata);
+    const ensureSystemContainer = mock(async () => expected);
     const { result } = renderHook(() =>
       useOrganizationProfileContainers({
         captureOperationScope: () => scope,
@@ -71,31 +83,30 @@ test.each([
         } as unknown as ContainerContentsStore,
       }),
     );
-    expect(await result.current.ensureOrganizationMetadataContainer()).toEqual(
-      metadata,
-    );
-    expect(ensureSystemContainer).toHaveBeenCalledTimes(
-      scenario === "cached-root" ? 0 : 1,
-    );
+    const resolved =
+      kind === "metadata"
+        ? await result.current.ensureOrganizationMetadataContainer()
+        : await result.current.ensureRosterProfileContainer();
+    expect(resolved).toEqual(scenario === "cached-root" ? expected : null);
+    // Independent roots are provisioned server-side and must never queue a
+    // local child container creation when not yet listed.
+    expect(ensureSystemContainer).toHaveBeenCalledTimes(0);
   },
 );
 
-test("profile editing discards metadata discovered after its organization scope changed", async () => {
+test("profile editing discards roots when its organization scope becomes inactive", async () => {
   const scope = createScope();
-  const metadata = await metadataNode();
-  let active = true;
+  const metadata = await systemRootNode("metadata");
   const { result } = renderHook(() =>
     useOrganizationProfileContainers({
       captureOperationScope: () => scope,
-      isOperationScopeActive: () => active,
+      isOperationScopeActive: () => false,
       containerContentsStore: {
-        getSnapshot: () => ({ nodes: [] }),
-        ensureSystemContainer: async () => {
-          active = false;
-          return metadata;
-        },
+        getSnapshot: () => ({ nodes: [metadata] }),
+        ensureSystemContainer: mock(async () => metadata),
       } as unknown as ContainerContentsStore,
     }),
   );
   expect(await result.current.ensureOrganizationMetadataContainer()).toBeNull();
+  expect(await result.current.ensureRosterProfileContainer()).toBeNull();
 });

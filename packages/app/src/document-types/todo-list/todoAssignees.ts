@@ -25,13 +25,14 @@ function personLabel(
   displayNames: ReadonlyMap<string, string>,
 ): string {
   const name = displayNames.get(userId)?.trim() ?? "";
+  const isSelfPlaceholder = name.toLowerCase() === SELF_LABEL.toLowerCase();
   if (userId === currentUserId) {
     // A self profile with no name of its own is already titled "You".
-    return name.length > 0 && name !== SELF_LABEL
-      ? `${name} (you)`
-      : SELF_LABEL;
+    return name.length > 0 && !isSelfPlaceholder ? `${name} (you)` : SELF_LABEL;
   }
-  return name.length > 0 ? name : formatCompactDisplayId(userId);
+  return name.length > 0 && !isSelfPlaceholder
+    ? name
+    : formatCompactDisplayId(userId);
 }
 
 /**

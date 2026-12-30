@@ -259,6 +259,62 @@ fn resolve_display_identities_ranks_canonical_rows_and_filters_placeholders() {
 }
 
 #[test]
+fn resolve_display_identities_treats_you_placeholder_as_unnamed_for_peers() {
+    let mut conn = open_db();
+    seed_org_directory(&mut conn);
+    let founder_local = format!("org-profile:{ORG}:{SELF_UID}");
+    insert_contact_projection(
+        &mut conn,
+        &ContactProjectionSeed {
+            local_id: &founder_local,
+            document_id: "doc-self",
+            title: "You",
+            updated_at: "2026-04-02T00:00:00Z",
+            nickname: "You",
+            first_name: "",
+            last_name: "",
+        },
+    );
+
+    let dir_names = load_org_directory_display_names(&mut conn, ORG).unwrap();
+    assert!(!dir_names.contains_key(SELF_UID));
+
+    let ids = vec![SELF_UID.to_owned()];
+    // Peer view: unnamed founder must never appear as "You".
+    let peer_view = resolve_display_identities(
+        &mut conn,
+        &DisplayIdentityQuery {
+            organization_id: Some(ORG),
+            identity_trust_domain: Some(DOMAIN),
+            requester_user_id: Some(ADA_UID),
+            user_ids: &ids,
+            device_ids: &[],
+        },
+    )
+    .unwrap();
+    assert_eq!(peer_view.users.len(), 1);
+    assert!(!peer_view.users[0].is_self);
+    assert_eq!(peer_view.users[0].display_name, None);
+    assert_eq!(peer_view.users[0].fallback_label, short_display_id(SELF_UID));
+
+    // Self view: still falls back to "You".
+    let self_view = resolve_display_identities(
+        &mut conn,
+        &DisplayIdentityQuery {
+            organization_id: Some(ORG),
+            identity_trust_domain: Some(DOMAIN),
+            requester_user_id: Some(SELF_UID),
+            user_ids: &ids,
+            device_ids: &[],
+        },
+    )
+    .unwrap();
+    assert!(self_view.users[0].is_self);
+    assert_eq!(self_view.users[0].display_name, None);
+    assert_eq!(self_view.users[0].fallback_label, "You");
+}
+
+#[test]
 fn resolve_display_identities_resolves_own_device_labels_and_signer_fallbacks() {
     let mut conn = open_db();
     conn.exec(&SqlQuery {

@@ -4,7 +4,13 @@ import {
   accessManifestContainerGrantProjection,
   attachmentBindings,
 } from "@tearleads/api-shared/schema";
+import { toFingerprint } from "@tearleads/crypto";
+import { createTestUser } from "@tearleads/test-utils";
+import { isRegistrationResponse } from "@tearleads/validators/response";
 import { and, eq, isNull } from "drizzle-orm";
+import invariant from "invariant";
+import { submitRegistration } from "../../../test/helpers/api";
+import { authenticate } from "../../../test/helpers/authenticate";
 import {
   accessiblePendingDeletionPath,
   authHeaders,
@@ -13,11 +19,15 @@ import {
   seedDetachedBlobForDocument,
   setupSharedPendingDeletionOrgFixture,
 } from "../../../test/helpers/blobs/accessiblePendingDeletionFixtures";
-import { removeMemberGroupUser } from "../../../test/helpers/organizationMember";
+import {
+  addMemberGroupUser,
+  removeMemberGroupUser,
+} from "../../../test/helpers/organizationMember";
 import {
   revokePureApiContainer,
   sharePureApiContainer,
 } from "../../../test/helpers/pureApiContainerOps";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { runListAccessiblePendingBlobDeletionsWorkflow } from "../../workflows/blobs/accessiblePendingDeletions";
@@ -95,7 +105,7 @@ test("revocation, new grants and organization departure take effect immediately 
   expect(afterDeparture.status).toBe(403);
 });
 
-test("multiple former bindings, rebinding, projection tampering and foreign roster profiles obey cryptographic authority", async () => {
+test("multiple former bindings, rebinding, and projection tampering obey cryptographic authority", async () => {
   const f = await setupSharedPendingDeletionOrgFixture();
 
   const multiBound = await seedDetachedBlobForDocument({
@@ -237,4 +247,60 @@ test("pagination skips rejected candidates and resumes cleanly across a scan-cap
   const cappedPage3 = await runCapped(cappedPage2.nextAfterId);
   expect(cappedPage3.blobs.map((b) => b.blobId)).toEqual([accessible2.blobId]);
   expect(cappedPage3.nextAfterId).toBeNull();
+});
+
+test("ordinary organization members see pending deletions for peer roster-profile blobs", async () => {
+  const owner = createTestUser();
+  owner.fingerprint = await toFingerprint(owner.signing.signingPublicKey);
+  const regRes = await submitRegistration(
+    owner.signing.signingPublicKey,
+    owner.signing.signingPrivateKey,
+    owner.kem.publicKey,
+    {
+      device: owner.device,
+      includeRosterProfileDocument: true,
+      onGenesisStateHash: (stateHash) => {
+        owner.userDeviceStateHash = stateHash;
+        owner.userKeyEpoch = 1;
+      },
+      userKeyEpochSecret: owner.userKeyEpochSecret,
+    },
+  );
+  expect(regRes.status, await regRes.clone().text()).toBe(200);
+  const registered = await regRes.json();
+  invariant(
+    isRegistrationResponse(registered),
+    "expected registration response",
+  );
+  owner.userId = registered.userId;
+  owner.rootContainerId = registered.rootContainerId;
+  await authenticate(owner);
+
+  const member = await registeredUser();
+  const outsider = await registeredUser();
+  await addMemberGroupUser({
+    actor: owner,
+    memberUserId: member.userId,
+    organizationId: registered.organizationId,
+  });
+
+  const ownerProfileDocId = registered.rosterProfileDocumentId;
+  invariant(ownerProfileDocId, "expected provisioned roster profile document");
+  const rosterBlob = await seedDetachedBlobForDocument({
+    documentId: ownerProfileDocId,
+    organizationId: registered.organizationId,
+    slotId: "avatar",
+  });
+
+  const memberPage = await fetchAccessiblePendingDeletionsPage(
+    registered.organizationId,
+    member,
+  );
+  expect(memberPage.blobs.map((b) => b.blobId)).toEqual([rosterBlob.blobId]);
+
+  const outsiderRes = await routeApp.request(
+    accessiblePendingDeletionPath(registered.organizationId),
+    { headers: authHeaders(outsider) },
+  );
+  expect(outsiderRes.status).toBe(403);
 });

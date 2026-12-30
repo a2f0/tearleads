@@ -12,18 +12,16 @@ type Bindings = ReadonlyArray<RosterProfileBinding>;
  * One roster load's pull of the profiles this device holds no row for.
  *
  * Every organization member can read the Roster Profiles independent root, so
- * hydration starts `idle` whenever enabled (`disabled` only when explicitly
- * opted out). A load pulls at most once: a new member changes the binding key,
- * which starts a new load. A device that has not listed the container yet
- * waits for its container listing to change, then pulls. A listing change
- * during a pass is remembered, so a pass that found no container retries at
- * once instead of waiting for another change. A pass that stops at a profile
- * the SQLite worker kept refusing behind another tab's transaction waits a
- * moment, then pulls the profiles it did not reach (#3360). Each pass has its
- * own `attempt`.
+ * hydration always starts `idle`. A load pulls at most once: a new member
+ * changes the binding key, which starts a new load. A device that has not
+ * listed the container yet waits for its container listing to change, then
+ * pulls. A listing change during a pass is remembered, so a pass that found no
+ * container retries at once instead of waiting for another change. A pass that
+ * stops at a profile the SQLite worker kept refusing behind another tab's
+ * transaction waits a moment, then pulls the profiles it did not reach
+ * (#3360). Each pass has its own `attempt`.
  */
 export type RosterProfileHydration =
-  | { readonly status: "disabled" }
   | { readonly status: "idle" }
   | { readonly status: "awaitingContainer"; readonly bindings: Bindings }
   | {
@@ -53,10 +51,8 @@ export type RosterProfileHydrationEvent =
   /** The pause after a busy refusal ended. */
   | { readonly type: "busyPauseEnded" };
 
-export function initialRosterProfileHydration(
-  enabled = true,
-): RosterProfileHydration {
-  return enabled ? { status: "idle" } : { status: "disabled" };
+export function initialRosterProfileHydration(): RosterProfileHydration {
+  return { status: "idle" };
 }
 
 function encodeHydrationState(state: RosterProfileHydration): {
@@ -65,12 +61,6 @@ function encodeHydrationState(state: RosterProfileHydration): {
   status: RosterHydrationStatus;
 } {
   switch (state.status) {
-    case "disabled":
-      return {
-        currentAttempt: 0,
-        currentContainersChanged: false,
-        status: RosterHydrationStatus.DISABLED,
-      };
     case "idle":
       return {
         currentAttempt: 0,
@@ -177,8 +167,6 @@ export function transitionRosterProfileHydration(
     return state;
   }
   switch (response.status) {
-    case RosterHydrationStatus.DISABLED:
-      return { status: "disabled" };
     case RosterHydrationStatus.IDLE:
       return { status: "idle" };
     case RosterHydrationStatus.DONE:

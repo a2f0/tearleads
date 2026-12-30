@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
-import type { EngineOrgReadModelResult } from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../../engine";
 import {
-  extractEngineOrgDirectoryDisplayNames,
   formatCompactDisplayId,
   formatShortDisplayId,
   resolveEngineDisplayIdentities,
@@ -61,20 +59,6 @@ test("resolveEngineDisplayIdentities dispatches through EngineClient", async () 
   ]);
   expect(result.users[0]?.displayName).toBe("Ada Lovelace");
   expect(result.devices[0]?.deviceLabel).toBe("MacBook Pro");
-});
-
-test("extractEngineOrgDirectoryDisplayNames collects non-empty resolved names", () => {
-  const readModel = {
-    directoryUsers: [
-      { displayName: "  Ada Lovelace ", userId: "u1" },
-      { displayName: null, userId: "u2" },
-      { displayName: "   ", userId: "u3" },
-    ],
-  } as unknown as EngineOrgReadModelResult;
-
-  expect(extractEngineOrgDirectoryDisplayNames(readModel)).toEqual(
-    new Map([["u1", "Ada Lovelace"]]),
-  );
 });
 
 test("canonical short and compact display ID formatters match Rust short_display_id", () => {

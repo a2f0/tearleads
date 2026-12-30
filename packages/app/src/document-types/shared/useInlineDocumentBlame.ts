@@ -59,23 +59,119 @@ function collectBlameWriterUserIds(state: InlineBlameState): string[] {
   return [...ids];
 }
 
-function useResolveBlameDisplayNames(input: {
-  readonly currentAuthorId: string | null;
-  readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
+interface KeyedBlameDisplayNames {
+  readonly names: ReadonlyMap<string, string>;
   readonly organizationId: string | null;
-  readonly state: InlineBlameState;
-}): ReadonlyMap<string, string> {
-  const { currentAuthorId, engineClient, organizationId, state } = input;
-  const [names, setNames] =
-    useState<ReadonlyMap<string, string>>(EMPTY_DISPLAY_NAMES);
-  const userIds = useMemo(() => collectBlameWriterUserIds(state), [state]);
-  const userIdsKey = userIds.join("\0");
+}
+
+const EMPTY_KEYED_NAMES: KeyedBlameDisplayNames = {
+  names: EMPTY_DISPLAY_NAMES,
+  organizationId: null,
+};
+
+function findContainerOrganizationId(
+  containerIds: ReadonlyArray<string>,
+  nodes: ReadonlyArray<{
+    readonly id: string;
+    readonly organizationId: string | null;
+  }>,
+): string | null {
+  for (const cid of containerIds) {
+    const match = nodes.find((node) => node.id === cid);
+    if (match?.organizationId) return match.organizationId;
+  }
+  return null;
+}
+
+function useDocumentOrganizationId(input: {
+  readonly containerIdsKey: string;
+  readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
+  readonly fallbackOrganizationId: string | null;
+  readonly isOpen: boolean;
+}): string | null {
+  const { containerIdsKey, engineClient, fallbackOrganizationId, isOpen } =
+    input;
+  const [listedOrg, setListedOrg] = useState<{
+    readonly containerIdsKey: string;
+    readonly organizationId: string | null;
+  }>({ containerIdsKey: "", organizationId: null });
 
   useEffect(() => {
-    if (!engineClient || !organizationId || userIds.length === 0) {
-      setNames(EMPTY_DISPLAY_NAMES);
+    if (!isOpen || !engineClient || containerIdsKey.length === 0) return;
+    const ids = containerIdsKey.split("\0");
+    let cancelled = false;
+    void engineClient
+      .dispatch({ method: "listContainers" })
+      .then((res) => {
+        if (cancelled) return;
+        const orgId =
+          res.kind === "containers"
+            ? findContainerOrganizationId(ids, res.containers)
+            : null;
+        setListedOrg({ containerIdsKey, organizationId: orgId });
+      })
+      .catch(() => {
+        if (!cancelled) setListedOrg({ containerIdsKey, organizationId: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [containerIdsKey, engineClient, isOpen]);
+
+  if (containerIdsKey.length === 0) return fallbackOrganizationId;
+  if (listedOrg.containerIdsKey === containerIdsKey) {
+    return listedOrg.organizationId ?? fallbackOrganizationId;
+  }
+  return null;
+}
+
+function useResolveBlameDisplayNames(input: {
+  readonly containerIdsKey: string;
+  readonly currentAuthorId: string | null;
+  readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
+  readonly fallbackOrganizationId: string | null;
+  readonly isOpen: boolean;
+  readonly state: InlineBlameState;
+}): ReadonlyMap<string, string> {
+  const {
+    containerIdsKey,
+    currentAuthorId,
+    engineClient,
+    fallbackOrganizationId,
+    isOpen,
+    state,
+  } = input;
+  const organizationId = useDocumentOrganizationId({
+    containerIdsKey,
+    engineClient,
+    fallbackOrganizationId,
+    isOpen,
+  });
+  const [stored, setStored] =
+    useState<KeyedBlameDisplayNames>(EMPTY_KEYED_NAMES);
+  const [rosterRevision, setRosterRevision] = useState(0);
+  const userIdsKey = useMemo(
+    () => collectBlameWriterUserIds(state).join("\0"),
+    [state],
+  );
+
+  useEffect(() => {
+    if (!engineClient || !isOpen) return;
+    const bump = () => setRosterRevision((rev) => rev + 1);
+    const unsubContacts = engineClient.subscribe("contacts", bump);
+    const unsubOrg = engineClient.subscribe("org-manager", bump);
+    return () => {
+      unsubContacts();
+      unsubOrg();
+    };
+  }, [engineClient, isOpen]);
+
+  useEffect(() => {
+    if (!engineClient || !organizationId || userIdsKey.length === 0) {
+      setStored(EMPTY_KEYED_NAMES);
       return;
     }
+    const userIds = userIdsKey.split("\0");
     let cancelled = false;
     void resolveEngineDisplayIdentities(engineClient, {
       organizationId,
@@ -88,17 +184,30 @@ function useResolveBlameDisplayNames(input: {
         for (const user of resolved.users) {
           if (user.displayName) map.set(user.userId, user.displayName);
         }
-        setNames(map.size > 0 ? map : EMPTY_DISPLAY_NAMES);
+        setStored({
+          names: map.size > 0 ? map : EMPTY_DISPLAY_NAMES,
+          organizationId,
+        });
       })
       .catch(() => {
-        if (!cancelled) setNames(EMPTY_DISPLAY_NAMES);
+        if (!cancelled) {
+          setStored({ names: EMPTY_DISPLAY_NAMES, organizationId });
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [currentAuthorId, engineClient, organizationId, userIds, userIdsKey]);
+  }, [
+    currentAuthorId,
+    engineClient,
+    organizationId,
+    rosterRevision,
+    userIdsKey,
+  ]);
 
-  return names;
+  return organizationId !== null && stored.organizationId === organizationId
+    ? stored.names
+    : EMPTY_DISPLAY_NAMES;
 }
 
 function useFetchInlineBlame(
@@ -140,6 +249,29 @@ function useFetchInlineBlame(
       cancelled = true;
     };
   }, [dispatch, engineClient, localId, state]);
+}
+
+function useBlameTitleBarAction(input: {
+  readonly enabled: boolean;
+  readonly id: string;
+  readonly isOpen: boolean;
+  readonly toggle: () => void;
+}) {
+  const { enabled, id, isOpen, toggle } = input;
+  const action = useMemo(
+    () =>
+      enabled
+        ? {
+            icon: createElement(UsersIcon, { "aria-hidden": true, size: 18 }),
+            id,
+            label: isOpen ? "Hide Blame" : "Show Blame",
+            onClick: toggle,
+            priority: 75,
+          }
+        : null,
+    [enabled, id, isOpen, toggle],
+  );
+  useWindowTitleBarAction(action);
 }
 
 /**
@@ -213,33 +345,28 @@ export function useInlineDocumentBlame(params: {
   const toggle = useCallback(() => dispatch({ type: "toggled" }), []);
   const close = useCallback(() => dispatch({ type: "closed" }), []);
 
-  const canShowAction =
-    enabled &&
-    !isRowShown &&
-    !isSuppressed &&
-    Boolean(localId) &&
-    engineClient !== null;
-  const action = useMemo(
-    () =>
-      canShowAction
-        ? {
-            icon: createElement(UsersIcon, { "aria-hidden": true, size: 18 }),
-            id,
-            label: isOpen ? "Hide Blame" : "Show Blame",
-            onClick: toggle,
-            priority: 75,
-          }
-        : null,
-    [canShowAction, id, isOpen, toggle],
-  );
-  useWindowTitleBarAction(action);
+  useBlameTitleBarAction({
+    enabled:
+      enabled &&
+      !isRowShown &&
+      !isSuppressed &&
+      Boolean(localId) &&
+      engineClient !== null,
+    id,
+    isOpen,
+    toggle,
+  });
 
   const runtime = useOptionalTearleadsRuntime();
-  const organizationId = runtime?.auth.organizationId ?? null;
   const displayNames = useResolveBlameDisplayNames({
+    containerIdsKey:
+      engineSlice?.status === "ready"
+        ? engineSlice.state.containerIds.join("\0")
+        : "",
     currentAuthorId,
     engineClient,
-    organizationId,
+    fallbackOrganizationId: runtime?.auth.organizationId ?? null,
+    isOpen,
     state,
   });
 

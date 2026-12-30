@@ -289,7 +289,6 @@ export {
   runEngineShareContainerWithUser,
 } from "./org/engineContainerShareWorkflow";
 export {
-  extractEngineOrgDirectoryDisplayNames,
   formatCompactDisplayId,
   formatShortDisplayId,
   resolveEngineDisplayIdentities,

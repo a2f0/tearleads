@@ -428,10 +428,9 @@ fn build_roster_profile_doc<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     );
     let _ = fields.insert("isSelf".to_owned(), Some("1".to_owned()));
     let _ = fields.insert("userId".to_owned(), Some(ctx.user_id.to_owned()));
-    let _ = fields.insert(
-        "nickname".to_owned(),
-        Some(nickname.unwrap_or("You").to_owned()),
-    );
+    if let Some(name) = nickname.map(str::trim).filter(|s| !s.is_empty()) {
+        let _ = fields.insert("nickname".to_owned(), Some(name.to_owned()));
+    }
     let (upd, vv) = build_structured_profile_loro_update(rng, "contact", &fields, commit_ts_secs)?;
     build_provisioned_document(
         crypto,

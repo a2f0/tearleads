@@ -1,5 +1,4 @@
 import type {
-  EngineOrgReadModelResult,
   EngineResolveDisplayIdentitiesInput,
   EngineResolveDisplayIdentitiesResult,
 } from "@tearleads/core/engine-wasm";
@@ -25,22 +24,6 @@ export async function resolveEngineDisplayIdentities(
   return response.kind === "displayIdentities"
     ? response.identities
     : EMPTY_DISPLAY_IDENTITIES;
-}
-
-/**
- * Extracts `userId -> displayName` from a Rust `GetOrgReadModel` response
- * (populated via a single SQLite join against projected roster profiles).
- */
-export function extractEngineOrgDirectoryDisplayNames(
-  readModel: EngineOrgReadModelResult,
-): ReadonlyMap<string, string> {
-  const names = new Map<string, string>();
-  for (const user of readModel.directoryUsers) {
-    if (user.displayName && user.displayName.trim().length > 0) {
-      names.set(user.userId, user.displayName.trim());
-    }
-  }
-  return names;
 }
 
 /**

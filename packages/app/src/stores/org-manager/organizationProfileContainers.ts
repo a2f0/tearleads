@@ -1,7 +1,4 @@
-import {
-  ensureOrganizationSystemContainer,
-  findOrganizationSystemContainer,
-} from "@tearleads/app-domain/stores/org-manager/rosterProfile";
+import { findOrganizationSystemContainer } from "@tearleads/app-domain/stores/org-manager/rosterProfile";
 import type {
   ContainerContentsStore,
   ContainerNode,
@@ -9,8 +6,6 @@ import type {
 import {
   deriveOrganizationMetadataContainerSystemSlot,
   deriveOrganizationRosterProfileContainerSystemSlot,
-  ORGANIZATION_METADATA_CONTAINER_NAME,
-  ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME,
 } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { useCallback, useMemo } from "react";
@@ -25,11 +20,15 @@ interface OrganizationProfileContainersInput {
 /**
  * The two system containers the org-manager profile editors write into.
  *
- * Both are independent organization roots (`parentId === null`) granted
- * `Admins: admin` and `Members: read`: `Organization Metadata` holds the
- * encrypted `organization_profile` document, and `Roster Profiles` holds the
- * encrypted per-member contact profiles so every organization member can
- * resolve peer display names locally without admin privileges.
+ * Both are independent organization roots (`parentId === null`) provisioned
+ * server-side with `Admins: admin` and `Members: read`: `Organization Metadata`
+ * holds the encrypted `organization_profile` document, and `Roster Profiles`
+ * holds the encrypted per-member contact profiles so every organization member
+ * can resolve peer display names locally without admin privileges.
+ *
+ * Lookups never create a local child fallback (which `verify.rs` rejects for
+ * reserved root slots); when a root is not yet listed locally, returning `null`
+ * lets callers wait for discovery via their container-retry path.
  */
 export function useOrganizationProfileContainers(
   input: OrganizationProfileContainersInput,
@@ -44,13 +43,11 @@ export function useOrganizationProfileContainers(
     containerContentsStore,
     isOperationScopeActive,
   } = input;
-  const ensureSystemContainer = useCallback(
+  const findSystemRootContainer = useCallback(
     async (
       deriveSystemSlot: (input: {
         readonly organizationId: string;
       }) => Promise<ContainerSystemSlot>,
-      name: string,
-      independentRoot: boolean,
     ) => {
       const operationScope = captureOperationScope();
       if (!operationScope || !isOperationScopeActive(operationScope)) {
@@ -63,55 +60,27 @@ export function useOrganizationProfileContainers(
       if (!isOperationScopeActive(operationScope)) {
         return null;
       }
-      const container = await ensureOrganizationSystemContainer({
+      return findOrganizationSystemContainer({
         containerStore: containerContentsStore,
-        independentRoot,
-        name,
         organizationId: operationScope.organizationId,
         systemSlot,
       });
-      return isOperationScopeActive(operationScope) ? container : null;
     },
     [captureOperationScope, containerContentsStore, isOperationScopeActive],
   );
 
-  const ensureRosterProfileContainer = useCallback(
+  const findRosterProfileContainer = useCallback(
     () =>
-      ensureSystemContainer(
+      findSystemRootContainer(
         deriveOrganizationRosterProfileContainerSystemSlot,
-        ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME,
-        true,
       ),
-    [ensureSystemContainer],
+    [findSystemRootContainer],
   );
-  // Reads never provision: a device that has not listed the container yet
-  // gets null rather than a duplicate.
-  const findRosterProfileContainer = useCallback(async () => {
-    const operationScope = captureOperationScope();
-    if (!operationScope || !isOperationScopeActive(operationScope)) {
-      return null;
-    }
-    const systemSlot = await deriveOrganizationRosterProfileContainerSystemSlot(
-      { organizationId: operationScope.organizationId },
-    );
-    if (!isOperationScopeActive(operationScope)) {
-      return null;
-    }
-    return findOrganizationSystemContainer({
-      containerStore: containerContentsStore,
-      independentRoot: true,
-      organizationId: operationScope.organizationId,
-      systemSlot,
-    });
-  }, [captureOperationScope, containerContentsStore, isOperationScopeActive]);
+  const ensureRosterProfileContainer = findRosterProfileContainer;
   const ensureOrganizationMetadataContainer = useCallback(
     () =>
-      ensureSystemContainer(
-        deriveOrganizationMetadataContainerSystemSlot,
-        ORGANIZATION_METADATA_CONTAINER_NAME,
-        true,
-      ),
-    [ensureSystemContainer],
+      findSystemRootContainer(deriveOrganizationMetadataContainerSystemSlot),
+    [findSystemRootContainer],
   );
 
   const subscribeToContainers = useCallback(

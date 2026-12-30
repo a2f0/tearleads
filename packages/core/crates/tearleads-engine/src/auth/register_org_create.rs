@@ -39,7 +39,7 @@ pub struct ProvisionOrganizationInput<'a> {
     pub user_id: &'a str,
     /// Optional organization profile display name.
     pub organization_profile_name: Option<&'a str>,
-    /// Optional founding admin roster-profile nickname (defaults to `"You"`).
+    /// Optional founding admin roster-profile nickname (omitted when unnamed so peers do not see `"You"`).
     pub roster_profile_nickname: Option<&'a str>,
     /// Optional additional app-owned system containers provisioned atomically.
     pub system_containers: &'a [ProvisionedSystemContainerSpec],
