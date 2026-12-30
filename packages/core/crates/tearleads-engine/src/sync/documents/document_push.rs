@@ -1,0 +1,357 @@
+//! Outgoing queued update encryption & submission (`POST /documents/{id}/sync`),
+//! `OutgoingQueueMerge` settlement, bounded `409` rekeying, and structured
+//! `409`/`400`/`404` conflict classification.
+
+use serde_json::{Map, Value};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::history::{
+    HistoryUpdateState, list_queued_history_updates, mark_queued_history_updates_push_attempted,
+};
+use tearleads_client::sync::settlement::OutgoingSettlementDecision;
+use zeroize::Zeroizing;
+
+use crate::crdt::{decode_base64, get_import_blob_metadata};
+
+pub use crate::sync::documents::document_push_seed::{
+    FrozenInitialSeed, snapshot_initial_seed_for_local_doc,
+};
+pub(crate) use crate::sync::documents::document_push_seed::{
+    InitialSeedUpdateInput, build_initial_seed_update_for_local_doc,
+    settle_committed_initial_seed_update,
+};
+pub(in crate::sync) use crate::sync::documents::document_push_settle::{
+    handle_push_conflict, rekey_sent_updates_after_conflict, settle_push_success,
+};
+use crate::sync::documents::document_sync_wire::{
+    DocumentOutgoingUpdateWire, DocumentPeerFrontier, DocumentPullFrontier,
+    DocumentSyncConflictKind, DocumentSyncResponseWire, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
+    MAX_DOCUMENT_SYNC_REQUEST_BYTES,
+};
+pub use crate::sync::documents::document_write::{
+    DocumentCreateAck, SignedWriteHeader, WriteHeaderSignInput, create_document_on_server,
+    random_uuid_v4, sign_write_header,
+};
+use crate::sync::documents::tail_settlement::PeerRefusalKind;
+use crate::sync::keys::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
+use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::remote_reset_plans::is_recovery_outbox_row_id;
+use crate::sync::{SyncError, validate_path_segment};
+
+/// Maximum per-row rekey attempts before treating an update ID conflict as exhausted.
+pub const MAX_PENDING_UPDATE_REKEY_COUNT: i64 = 5;
+
+/// Parameters for [`push_queued_document_updates`].
+pub struct DocumentPushRequest<'a> {
+    /// Local document `app_kind`.
+    pub app_kind: &'a str,
+    /// Local document `local_id`.
+    pub local_id: &'a str,
+    /// Owning organization ID.
+    pub organization_id: &'a str,
+    /// Pull frontier for the sync request.
+    pub frontier: &'a DocumentPullFrontier,
+    /// Current 32-byte document DEK for `frontier.content_key_epoch`.
+    pub current_dek: Zeroizing<[u8; 32]>,
+    /// Authorizing container path refs JSON (`authorizingContainerPathRefs`).
+    pub authorizing_container_path_refs: &'a Value,
+    /// Container manifest hashes cited in each update's `WriteHeader`.
+    pub dependency_manifest_hashes: &'a [String],
+    /// Writer user ID.
+    pub writer_user_id: &'a str,
+    /// Writer device ID.
+    pub writer_device_id: &'a str,
+    /// Writer ML-DSA-87 public key (`2,592` bytes).
+    pub writer_public_key: &'a [u8],
+    /// Writer ML-DSA-87 secret key (`4,896` bytes).
+    pub writer_secret_key: Zeroizing<Vec<u8>>,
+    /// Optional `contentKeyBundle` request payload when rotating/opening epoch.
+    pub content_key_bundle: Option<&'a Value>,
+    /// Current consecutive rekey-only pass counter on this lane.
+    pub rekey_only_pass_count: u32,
+    /// Current ISO-8601 timestamp.
+    pub now_iso: &'a str,
+}
+
+impl std::fmt::Debug for DocumentPushRequest<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DocumentPushRequest")
+            .field("app_kind", &self.app_kind)
+            .field("local_id", &self.local_id)
+            .field("organization_id", &self.organization_id)
+            .field("document_id", &self.frontier.document_id)
+            .field("current_dek", &"[REDACTED]")
+            .field("writer_secret_key", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Typed outcome of [`push_queued_document_updates`].
+#[derive(Debug, Clone)]
+pub enum DocumentPushOutcome {
+    /// No queued updates existed locally.
+    NothingQueued,
+    /// Push succeeded (`200`); accepted updates were settled locally.
+    Synced {
+        /// Validated response (may also carry pulled peer updates).
+        response: Box<DocumentSyncResponseWire>,
+        /// Count of queued rows settled locally.
+        settled_count: u32,
+        /// Settlement re-arm decision (`OutgoingQueueMerge.tla`).
+        settlement: OutgoingSettlementDecision,
+    },
+    /// `409 document_sync_update_id_conflict`: queued IDs were rekeyed locally.
+    RekeyedForRetry {
+        /// Number of queued rows rekeyed to fresh `UUIDv4` values.
+        rekeyed_count: u32,
+        /// Settlement re-arm decision (caps consecutive rekey-only passes at 3).
+        settlement: OutgoingSettlementDecision,
+    },
+    /// `409 document_sync_peer_owned` or `document_sync_dependency_uncommitted`.
+    PeerRefusal {
+        /// Peer refusal rule.
+        kind: PeerRefusalKind,
+        /// Committed peer frontiers named by the server.
+        peer_frontiers: Vec<DocumentPeerFrontier>,
+    },
+    /// `409 document_sync_state_stale`: caller must refresh projection and replan.
+    StateStale {
+        /// Optional stale principal heads named by the server.
+        principal_heads: Vec<Value>,
+    },
+    /// `409 document_sync_descendant_rekeys_required` or generic `document_sync_conflict`.
+    Conflict(DocumentSyncConflictKind),
+    /// `400 document_sync_content_key_epoch_ahead`: refresh projection once and
+    /// retry only if server actually reports an older epoch.
+    ContentKeyEpochAhead,
+    /// Authoritative `404 document_not_found` (bare 404 is returned as `Err`).
+    AuthoritativeNotFound,
+}
+
+#[derive(Debug, Clone)]
+pub(in crate::sync) struct SentUpdateMeta {
+    pub(in crate::sync) update_id: String,
+    pub(in crate::sync) rekey_count: i64,
+    pub(in crate::sync) partial_start_vv: String,
+    pub(in crate::sync) partial_end_vv: String,
+    pub(in crate::sync) writer_user_id: String,
+    pub(in crate::sync) writer_device_id: String,
+    pub(in crate::sync) writer_key_fingerprint: String,
+    pub(in crate::sync) signed_at: String,
+}
+
+/// Encrypts, signs, and pushes queued updates for `(app_kind, local_id)` via
+/// `POST /documents/{documentId}/sync`, obeying the 64-update and `16 MiB`
+/// serialized byte ceilings, settling accepted IDs, and handling `409`/`400`/`404`.
+///
+/// # Errors
+/// Returns [`SyncError`] on non-recoverable HTTP errors (including bare `404`),
+/// crypto/signing failure, protocol violation, or SQLite failure.
+pub fn push_queued_document_updates<S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    req: &DocumentPushRequest<'_>,
+) -> Result<DocumentPushOutcome, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    validate_path_segment(&req.frontier.document_id, "documentId")?;
+    if req.frontier.pull_cursor.is_some() {
+        return Err(SyncError::protocol(
+            "continued pulls with pullCursor must be read-only",
+        ));
+    }
+
+    let queued = list_queued_history_updates(storage, req.app_kind, req.local_id)?;
+    if queued.is_empty() {
+        return Ok(DocumentPushOutcome::NothingQueued);
+    }
+
+    let (outgoing_wires, sent_meta, recovery_republish) =
+        encrypt_outgoing_batch(crypto, rng, req, &queued)?;
+    let body_val = build_push_body(req, &outgoing_wires, recovery_republish)?;
+    let sent_ids: Vec<String> = sent_meta.iter().map(|m| m.update_id.clone()).collect();
+    mark_queued_history_updates_push_attempted(storage, req.app_kind, req.local_id, &sent_ids)?;
+    let path = format!("/documents/{}/sync", req.frontier.document_id);
+
+    match client.post_json_verified(storage, &path, Some(&body_val), true) {
+        Ok(resp_val) => settle_push_success(
+            storage,
+            req,
+            &resp_val,
+            &sent_meta,
+            queued.len(),
+            Some(client.transparency_coords()),
+        ),
+        Err(SyncError::HttpStatus(http))
+            if http.status == 400
+                && http.code.as_deref() == Some("document_sync_content_key_epoch_ahead") =>
+        {
+            Ok(DocumentPushOutcome::ContentKeyEpochAhead)
+        }
+        Err(SyncError::HttpStatus(http))
+            if http.status == 404 && http.code.as_deref() == Some("document_not_found") =>
+        {
+            Ok(DocumentPushOutcome::AuthoritativeNotFound)
+        }
+        Err(SyncError::HttpStatus(ref http)) if http.status == 409 => handle_push_conflict(
+            storage,
+            rng,
+            req,
+            &sent_meta,
+            queued.len(),
+            http.code.as_deref(),
+            http.body.as_ref(),
+        ),
+        Err(err) => Err(err),
+    }
+}
+
+pub(in crate::sync) fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+    crypto: &C,
+    rng: &mut R,
+    req: &DocumentPushRequest<'_>,
+    queued: &[tearleads_client::repos::history::DocumentHistoryUpdate],
+) -> Result<(Vec<DocumentOutgoingUpdateWire>, Vec<SentUpdateMeta>, bool), SyncError> {
+    let mut outgoing_wires = Vec::new();
+    let mut sent_meta = Vec::new();
+    let mut approx_bytes = 4_096_usize;
+    let recovery_republish = queued
+        .first()
+        .is_some_and(|row| is_recovery_outbox_row_id(&row.id));
+
+    for row in queued.iter().take(MAX_DOCUMENT_SYNC_OUTGOING_UPDATES) {
+        if is_recovery_outbox_row_id(&row.id) != recovery_republish {
+            break;
+        }
+        let (update_id, rekey_count) = match &row.state {
+            HistoryUpdateState::QueuedLocal {
+                update_id,
+                rekey_count,
+                ..
+            }
+            | HistoryUpdateState::Outbox {
+                update_id,
+                rekey_count,
+                ..
+            } => (update_id.clone(), *rekey_count),
+            HistoryUpdateState::SettledTail { .. } => continue,
+        };
+        let raw_bytes = Zeroizing::new(decode_base64(&row.update_data)?);
+        let blob_meta = get_import_blob_metadata(&raw_bytes)?;
+        let enc = encrypt_document_loro_update(
+            crypto,
+            rng,
+            &req.current_dek,
+            &DocumentUpdateRecordMeta {
+                organization_id: req.organization_id,
+                document_id: &req.frontier.document_id,
+                content_key_epoch: req.frontier.content_key_epoch,
+                update_id: &update_id,
+                partial_start_vv: &blob_meta.partial_start_version_vector,
+                partial_end_vv: &blob_meta.partial_end_version_vector,
+                dependency_vv: &blob_meta.dependency_version_vector,
+            },
+            &raw_bytes,
+        )?;
+        let signed_hdr = sign_write_header(
+            rng,
+            &WriteHeaderSignInput {
+                organization_id: req.organization_id,
+                object_kind: "document",
+                object_id: &req.frontier.document_id,
+                access_manifest_hash: &req.frontier.expected_link_set_manifest_hash,
+                content_key_epoch: req.frontier.content_key_epoch,
+                target_hash: &req.frontier.expected_target_hash,
+                content_record_id: &update_id,
+                nonce_domain_hash: &enc.nonce_domain_hash,
+                metadata_hash: &enc.metadata_hash,
+                ciphertext_hash: &enc.ciphertext_hash,
+                dependency_manifest_hashes: req.dependency_manifest_hashes,
+                writer_user_id: req.writer_user_id,
+                writer_device_id: req.writer_device_id,
+                writer_public_key: req.writer_public_key,
+                signed_at: req.now_iso,
+            },
+            &req.writer_secret_key,
+        )?;
+        let writer_key_fingerprint = signed_hdr
+            .header_json
+            .get("writerKeyFingerprint")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let wire = DocumentOutgoingUpdateWire {
+            id: update_id.clone(),
+            dependency_version_vector: blob_meta.dependency_version_vector,
+            partial_start_version_vector: blob_meta.partial_start_version_vector.clone(),
+            partial_end_version_vector: blob_meta.partial_end_version_vector.clone(),
+            plaintext_hash: enc.plaintext_hash,
+            encrypted_data: enc.encrypted_data,
+            write_header: signed_hdr.header_json,
+        };
+        let wire_size = serde_json::to_vec(&wire.to_json())
+            .map_err(|e| SyncError::Protocol(format!("failed to serialize outgoing update: {e}")))?
+            .len();
+        if !outgoing_wires.is_empty()
+            && approx_bytes.saturating_add(wire_size) > MAX_DOCUMENT_SYNC_REQUEST_BYTES
+        {
+            break;
+        }
+        approx_bytes = approx_bytes.saturating_add(wire_size);
+        outgoing_wires.push(wire);
+        sent_meta.push(SentUpdateMeta {
+            update_id,
+            rekey_count,
+            partial_start_vv: blob_meta.partial_start_version_vector,
+            partial_end_vv: blob_meta.partial_end_version_vector,
+            writer_user_id: req.writer_user_id.to_owned(),
+            writer_device_id: req.writer_device_id.to_owned(),
+            writer_key_fingerprint,
+            signed_at: req.now_iso.to_owned(),
+        });
+    }
+    Ok((outgoing_wires, sent_meta, recovery_republish))
+}
+
+pub(in crate::sync) fn build_push_body(
+    req: &DocumentPushRequest<'_>,
+    outgoing_wires: &[DocumentOutgoingUpdateWire],
+    recovery_republish: bool,
+) -> Result<Value, SyncError> {
+    let mut body = Map::new();
+    req.frontier.write_fields_into(&mut body)?;
+    body.insert(
+        "outgoingUpdates".to_owned(),
+        Value::Array(
+            outgoing_wires
+                .iter()
+                .map(DocumentOutgoingUpdateWire::to_json)
+                .collect(),
+        ),
+    );
+    body.insert(
+        "authorizingContainerPathRefs".to_owned(),
+        req.authorizing_container_path_refs.clone(),
+    );
+    if recovery_republish {
+        body.insert("recoveryRepublish".to_owned(), Value::Bool(true));
+    }
+    if let Some(bundle) = req.content_key_bundle {
+        body.insert("contentKeyBundle".to_owned(), bundle.clone());
+    }
+    let body_val = Value::Object(body);
+    let body_bytes = serde_json::to_vec(&body_val)
+        .map_err(|e| SyncError::Protocol(format!("failed to serialize push body: {e}")))?;
+    if body_bytes.len() > MAX_DOCUMENT_SYNC_REQUEST_BYTES {
+        return Err(SyncError::protocol(
+            "serialized outgoing document sync request exceeds 16 MiB ceiling",
+        ));
+    }
+    Ok(body_val)
+}

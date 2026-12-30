@@ -72,7 +72,7 @@ For the full document link, unlink, sync, and purge permission matrix, see
   `documents.create_target_container_ids` before a prior `POST /documents`
   attempt. The client **MUST** verify the served projection and its full
   manifest history before advancing checkpoints
-  ([`classify_birth_manifest_match`](../../packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs),
+  ([`classify_birth_manifest_match`](../../packages/core/crates/tearleads-engine/src/sync/documents/adopt_decisions.rs),
   proved in
   [`DocumentBirth.lean`](../../formal/lean/Tearleads/Sync/DocumentBirth.lean)).
   It **MUST NOT** require the head's link set to equal the retry's target:
@@ -86,7 +86,7 @@ For the full document link, unlink, sync, and purge permission matrix, see
   the birth container, the client **MUST** preserve peer-added links alongside
   `desired` and queue a non-replace `document.placement` intent linking or
   keeping `desired` while unlinking only still-linked birth containers
-  ([`plan_adopted_document_link_delta`](../../packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs),
+  ([`plan_adopted_document_link_delta`](../../packages/core/crates/tearleads-engine/src/sync/documents/adopt_decisions.rs),
   proved in
   [`DocumentLinkDelta.lean`](../../formal/lean/Tearleads/Sync/DocumentLinkDelta.lean));
   if that placement move is later refused while the document remains readable,
@@ -110,7 +110,7 @@ For the full document link, unlink, sync, and purge permission matrix, see
   the client frees such a record from that document, queues its whole text and
   its attachments again, as a part may already have gone to that document,
   parks them as `foreign_document_create`, and records a security incident
-  ([`leave_foreign_document`](../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_cleanup.rs)).
+  ([`leave_foreign_document`](../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt_cleanup.rs)).
   If the user moves such a record, its create is refused and parked again while
   the server holds the other document under that id. A copy of the record gets an
   id of its own and syncs.
@@ -126,7 +126,7 @@ For the full document link, unlink, sync, and purge permission matrix, see
   `create_target_container_ids`, settling `LocalIntents` so sibling writes keep
   draining, and keeping the refusal across crawl recovery and discovery until
   the user moves the local copy to another folder or discards it
-  ([`adopt_conflicted_document_manifest`](../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs),
+  ([`adopt_conflicted_document_manifest`](../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt.rs),
   [`DocumentCreateAdoption.tla`](../../formal/tla/local-trust/DocumentCreateAdoption.md)).
 
 ## Atomic Link-Set Blob Rewraps

@@ -4,7 +4,7 @@ import Tearleads.Access.CheckpointLineage
 # Cited ancestor lineage-floor definitions (#2167 / Gate F4 of #2682)
 
 Check-for-check model of the lineage-floor and ancestor non-regression rules in
-`packages/core/crates/tearleads-engine/src/sync/cited_paths_floors.rs`
+`packages/core/crates/tearleads-engine/src/sync/crawl/cited_paths_floors.rs`
 (`descends_from`, `assert_container_heads_descend_from_floors`,
 `assert_cited_ancestors_do_not_regress`) and
 `packages/core/crates/tearleads-engine/src/sync/mutations/projection_citations.rs`

@@ -19,7 +19,6 @@ use super::super::cited_paths::{
     collect_document_chain_since, reconstruct_cited_container_paths, record_document_chain_floors,
     select_target_container_path,
 };
-use super::super::cited_paths_floors::assert_container_heads_descend_from_floors;
 use super::super::step_projection_checkpoints::{linked_folder_leaf_id, linked_folder_paths};
 use super::super::{SyncError, artifact_from_json, artifact_undefined, hex_lower};
 use super::ack_verify::req_str;
@@ -32,6 +31,7 @@ use super::projection_replay::{
 };
 use super::projection_verify::verify_signed_access_bundle_event;
 use super::projection_verify_doc_key::linked_folders;
+use crate::sync::crawl::cited_paths_floors::assert_container_heads_descend_from_floors;
 
 /// Iteratively verifies `head_bundle` and every predecessor in `doc_history`
 /// from genesis to head via `tearleads-core`'s [`verify_document_link_set_manifest`],

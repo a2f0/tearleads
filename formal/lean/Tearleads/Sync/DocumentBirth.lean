@@ -2,7 +2,7 @@
 # Document birth-manifest ownership classification
 
 Models `classify_birth_manifest_match` in
-`packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs`:
+`packages/core/crates/tearleads-engine/src/sync/documents/adopt_decisions.rs`:
 ownership classification of a conflicted server document's birth manifest
 relative to this device's current and previously attempted create targets.
 -/

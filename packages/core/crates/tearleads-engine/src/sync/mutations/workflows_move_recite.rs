@@ -6,9 +6,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use super::super::group_owners::check_stored_group_owners;
 use super::super::http::SyncHttpClient;
-use super::super::people_with_newer_keys::RESERVED_WORKFLOW_STEPS_AFTER_REPAIR;
 use super::super::projections_wire::HeldProjectionCitations;
 use super::super::step_recipient_refresh::MutationPorts;
 use super::super::{SyncError, validate_path_segment};
@@ -32,6 +30,8 @@ pub(in crate::sync) use super::workflows_recite_pinned::{
 pub use super::workflows_recite_pinned::{
     recite_held_pinned_descendants, recite_pinned_descendants_best_effort, rotation_changed_ids,
 };
+use crate::sync::trust::group_owners::check_stored_group_owners;
+use crate::sync::trust::people_with_newer_keys::RESERVED_WORKFLOW_STEPS_AFTER_REPAIR;
 
 /// Submits a single `POST /containers/{id}/recite` and conditionally persists
 /// the verified recitation ack when every pinned path checkpoint still matches.

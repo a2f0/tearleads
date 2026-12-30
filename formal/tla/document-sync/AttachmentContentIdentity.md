@@ -6,10 +6,10 @@ current authenticated document.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `BeginHydration` / `CheckContentDigest` | [`hydrate_document_attachments`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs) and [`persist_hydrated_attachment_slot`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_hydrate_download.rs) compare [`sha256_bytes`](../../../packages/core/crates/tearleads-core/src/hash.rs) with `DocumentAttachmentSlotIntent` |
+| `BeginHydration` / `CheckContentDigest` | [`hydrate_document_attachments`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs) and [`persist_hydrated_attachment_slot`](../../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_hydrate_download.rs) compare [`sha256_bytes`](../../../packages/core/crates/tearleads-core/src/hash.rs) with `DocumentAttachmentSlotIntent` |
 | `AdvanceView` | [`add_document_attachments`](../../../packages/core/crates/tearleads-engine/src/crdt/attachments_rows.rs) and [`apply_edit_to_doc`](../../../packages/core/crates/tearleads-engine/src/editing/session_ops.rs) record the content digest inside encrypted Loro content |
-| `PersistView` | [`cmd_save_document`](../../../packages/core/crates/tearleads-runtime/src/commands_documents.rs) and [`persist_session_delta`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) advance the durable document frontier after local content changes |
-| `CheckLiveIntent` | [`HydrateAttachmentsStep`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_hydrate.rs) loads live slots with [`list_document_attachments`](../../../packages/core/crates/tearleads-engine/src/crdt/attachments_rows.rs) before [`persist_hydrated_attachment_slot`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_hydrate_download.rs) commits |
+| `PersistView` | [`cmd_save_document`](../../../packages/core/crates/tearleads-runtime/src/documents/commands_documents.rs) and [`persist_session_delta`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) advance the durable document frontier after local content changes |
+| `CheckLiveIntent` | [`HydrateAttachmentsStep`](../../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_hydrate.rs) loads live slots with [`list_document_attachments`](../../../packages/core/crates/tearleads-engine/src/crdt/attachments_rows.rs) before [`persist_hydrated_attachment_slot`](../../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_hydrate_download.rs) commits |
 | `CompareStoredCopy` | [`commit_bound_attachment_projection`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) and [`upsert_attachment_blob_projection`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) compare and update the durable slot inside a SQLite savepoint |
 | `CheckStoredIntent` | [`persist_session_delta`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) and [`commit_bound_attachment_projection`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) check the durable frontier and content digest in the same savepoint |
 | `Cancel` / `RefreshRefusedCopy` / `RefusedCopyReloaded` | [`should_hydrate_slot`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs) and [`rejected_binding_key`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs) refuse mismatching served bindings while [`refresh_session_from_storage`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) reloads durable state |
@@ -67,7 +67,7 @@ attachment.
 
 Pending upload rows persist the staging digest with the bytes and slot metadata.
 [`list_pending_attachments`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs)
-and [`persist_recovered_attachment_slot`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_recover_support.rs)
+and [`persist_recovered_attachment_slot`](../../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_recover_support.rs)
 preserve and restore that local intent without reading the byte file until
 upload staging, including after the file becomes unavailable. This is the local
 input boundary for the model; runtime crash-recovery tests cover the

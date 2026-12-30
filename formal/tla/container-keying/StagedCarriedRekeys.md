@@ -22,10 +22,10 @@ organization structural carry cap
 ([`assertOrganizationCarriedRekeyCap`](../../../packages/api/src/workflows/containers/mutations/shared/carriedRekeyCap.ts)),
 and Rust client staged uploaders
 ([`submit_staged_rotation_carrying_descendants`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/carried_rekey_stages_submit.rs),
-[`step_repair_staged.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_staged.rs),
+[`step_repair_staged.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_staged.rs),
 [`submit_with_carried_rekeys`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_staged.rs),
 and
-[`submit_staged_group_commit`](../../../packages/core/crates/tearleads-runtime/src/commands_remote_org_remat_staged.rs))
+[`submit_staged_group_commit`](../../../packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_remat_staged.rs))
 for issue #3602.
 
 | Model action or predicate | Production seam |

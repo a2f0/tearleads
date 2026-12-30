@@ -24,7 +24,7 @@ live [writer projection](../../glossary/sync.md#writer-projection).
 While sync verifies a [writer
 projection](../../glossary/sync.md#writer-projection), it reads each group state
 that the projection names at most once
-([`step_policy_warmup.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup.rs)).
+([`step_policy_warmup.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup.rs)).
 It uses a policy that the running sync has verified already. A saved one it uses
 only after a [new check of its
 signatures](principal-history-recovery.md#using-a-saved-history-again). Any
@@ -35,7 +35,7 @@ covers which reuse is safe.
 
 Once the projection that names the policies has verified, their checkpoints are
 stored. Sync stores a policy itself only in three cases
-([`step_policy_warmup_pages.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_pages.rs)):
+([`step_policy_warmup_pages.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup_pages.rs)):
 
 - Reading it took more than two answers of the server.
 - It is an organization's, and a new root folder has to be checked against its
@@ -51,7 +51,7 @@ creation of the organization, or a change that this device signed.
 A caller that holds a verified policy can ask whether it is still the current
 one. An `unchanged` reply counts only if it names exactly the head of the local
 checkpoint
-([`principal_sync_fetch.rs`](../../../packages/core/crates/tearleads-engine/src/sync/principal_sync_fetch.rs)).
+([`principal_sync_fetch.rs`](../../../packages/core/crates/tearleads-engine/src/sync/trust/principal_sync_fetch.rs)).
 
 ## Group mutations and history views
 
@@ -80,7 +80,7 @@ directory payload with the hash in the signed entry of its version, persisting
 verified directory ciphertexts in `organization_policy_directories` (always
 re-hashed against the signed `payloadCiphertextHash` before reuse). For the
 active, unpaused organization, a low-priority background warmer
-([`sync_org_policy_warm.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_org_policy_warm.rs))
+([`sync_org_policy_warm.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_org_policy_warm.rs))
 checks local warmth with zero HTTP once realtime is acknowledged and sync is
 quiet, warming only the latest display window and unread custom group names
 when missing; foreign organizations and older `beforeVersion` pages remain

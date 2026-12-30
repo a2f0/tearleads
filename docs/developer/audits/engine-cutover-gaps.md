@@ -55,11 +55,11 @@ afterwards. **Read** means it comes from the code alone.
 | 12 | Deleting attachment bytes nothing names | Run | Fixed by B14, with [limits](../../sync/orphan-and-container-recovery.md#attachment-files-that-nothing-uses) |
 | 13 | Smaller ones | Read | see the entry, and [three more](engine-uncalled-functions.md#found-while-commands-were-removed) |
 | 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
-| 15 | Checking a listed folder's access level | Read | Fixed: verified from signed paths in [`container_path_access.rs`](../../../packages/core/crates/tearleads-engine/src/sync/container_path_access.rs) and [`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/container_roles.rs) |
+| 15 | Checking a listed folder's access level | Read | Fixed: verified from signed paths in [`container_path_access.rs`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/container_path_access.rs) and [`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/container_roles.rs) |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
 | 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Run | Fixed: such a row is dropped |
 | 18 | Checking a folder that comes back | Read | Fixed: [its signed state decides](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences) |
-| 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | Partially fixed: wired in [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs) under `IsolateOnly`; hosts still need clean-exit markers for `CountVisibleDeaths` |
+| 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | Partially fixed: wired in [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_loro_isolation.rs) under `IsolateOnly`; hosts still need clean-exit markers for `CountVisibleDeaths` |
 | 20 | Restoring a store subscription | Read | Fixed by B19 |
 
 Three more are covered by work already under way, and are not described below:
@@ -117,7 +117,7 @@ What a dishonest server gains:
 **Fixed:** a removal or a changed folder list is a request to read the document's
 signed head, and only that changes the links and the access level
 ([document links](../client-sdk/document-links.md#what-a-folder-listing-can-change),
-[`held_placements.rs`](../../../packages/core/crates/tearleads-engine/src/sync/held_placements.rs)).
+[`held_placements.rs`](../../../packages/core/crates/tearleads-engine/src/sync/placements/held_placements.rs)).
 A false removal can still hide a document in a folder until its head is read, and
 put it in Recovery if no other folder shows it. The access level of the folder
 itself still comes from an unsigned listing (row 15).
@@ -154,7 +154,7 @@ showed five faults:
 Removing a member rewrites every folder the group's signed grants name. If one
 of them was deleted, the engine fails the whole change with "Container not
 found" (`fetch_verified_projections_batch`,
-[`commands_remote_org_remat_plan.rs:107`](../../../packages/core/crates/tearleads-runtime/src/commands_remote_org_remat_plan.rs)).
+[`commands_remote_org_remat_plan.rs:107`](../../../packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_remat_plan.rs)).
 The member stays in the group and keeps reading. In the run, neither a refresh
 nor a restart helped: the organization view no longer lists the folder, but the
 signed grants still name it.
@@ -185,7 +185,7 @@ What a dishonest server can still do is in
 
 **Fixed**, for folder names too, which had the same gap. The debt is stored with
 the listing's position, asked for again at start, and paid by a completed read
-([`listing_reads.rs`](../../../packages/core/crates/tearleads-engine/src/sync/listing_reads.rs)).
+([`listing_reads.rs`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/listing_reads.rs)).
 The simulator's [`app_restart_tests.rs`](../../../packages/core/crates/tearleads-sim/src/app_restart_tests.rs)
 closes the app between a listing and its read. The rest describes `3bc45ccf7`.
 
@@ -205,7 +205,7 @@ seconds. The state machine was ported
 ([`reconciliation.rs:204`](../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs)),
 but nothing in the engine starts it. The engine lists once after the first
 failed connection
-([`sync_realtime.rs:71`](../../../packages/core/crates/tearleads-runtime/src/sync_realtime.rs)),
+([`sync_realtime.rs:71`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_realtime.rs)),
 then only tries to connect again.
 
 In the run, every request for a connection ticket was refused. An edit made
@@ -250,7 +250,7 @@ queued.
 
 "Retry sync" also no longer resets an edit that stopped after five update id
 conflicts (`MAX_PENDING_UPDATE_REKEY_COUNT`,
-[`document_push.rs:40`](../../../packages/core/crates/tearleads-engine/src/sync/document_push.rs)).
+[`document_push.rs:40`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_push.rs)).
 Only the recovery of a purged organization does. That part is read.
 
 **Fix:** B10.
@@ -269,7 +269,7 @@ two-factor enforcement stayed refused until Retry or the next sign-in.
 **Fixed** (B7d, and in the engine itself since): the engine
 [repeats an enrollment](../client-sdk/runtime-behavior.md) that failed for a
 passing reason, without retrying removed devices or permanent refusals
-([`enrollment_retry.rs`](../../../packages/core/crates/tearleads-runtime/src/enrollment_retry.rs)).
+([`enrollment_retry.rs`](../../../packages/core/crates/tearleads-runtime/src/auth/enrollment_retry.rs)).
 
 Before (`5eb6eb47f`), `ensureRootLoginDeviceEnrolled` ran once per sign-in or
 renewal and logged a failure.
@@ -301,12 +301,12 @@ organization, and "another organization cannot sync" never showed.
 ### 11. Attribution includes rejected updates
 
 **Fixed** (B13, superseded by #4643): `EngineQueryService/ListDocumentFinalVoidUpdateIds`
-([`proto_queries.rs`](../../../packages/core/crates/tearleads-runtime/src/proto_queries.rs))
+([`proto_queries.rs`](../../../packages/core/crates/tearleads-runtime/src/queries/proto_queries.rs))
 reads final void verdicts via `list_final_void_update_ids`
 ([`verdicts.rs:108`](../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs)),
 and #4643 replaced HTTP `/attribution` filtering with the local SQLite
 `document_verified_attribution` ledger served directly by
-[`proto_documents_attribution.rs`](../../../packages/core/crates/tearleads-runtime/src/proto_documents_attribution.rs)
+[`proto_documents_attribution.rs`](../../../packages/core/crates/tearleads-runtime/src/documents/proto_documents_attribution.rs)
 and [`documentInfoLocal.ts`](../../../packages/app/src/stores/explorer/documentInfoLocal.ts).
 
 Before (`5eb6eb47f`), the shell returned the server's attribution unfiltered and
@@ -315,7 +315,7 @@ reported `voidUpdateCount: 0`.
 ### 12. Attachment bytes stay after their document is gone
 
 **Fixed** (B14): the engine deletes queued files while it is idle
-([`sync_unused_files.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_unused_files.rs)).
+([`sync_unused_files.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_unused_files.rs)).
 Queued are a document's downloaded files when sync deletes its local copy, and a
 new file until an edit attaches it. A replaced, removed or given-up file can be
 the only copy that a document's history can restore, so it stays, with
@@ -331,17 +331,17 @@ its documents, and when a duplicate was adopted.
 | --- | --- | --- |
 | The server-events feed. Nothing writes to it since #3970, so Explorer's catch-up on opening never runs and the event count stays 0 | Nothing. The catch-up listed the root folders once, so folders shared while the app was away appeared. The engine does that at start, on the first live connection and after a reconnect. Entry 5 is the exception | Remove the feed and the count later |
 | `documents.retryDownload`, which always rejects now. "Refresh" in Explorer's Downloads panel calls it | A file whose download ended without its bytes waits for a reconnect, a restart, or the file's own Retry button | **Fixed.** [`ExplorerDownloadsPanel.tsx`](../../../packages/app/src/mini-apps/explorer/detail/transfers/ExplorerDownloadsPanel.tsx) dispatches `syncRequestAttachmentSync` directly to the engine, and the retired `documents.retryDownload` stub was removed |
-| The API version and network failures of sync. The engine keeps the version and nothing reads it ([`http.rs:138`](../../../packages/core/crates/tearleads-engine/src/sync/http.rs)) | The System Monitor can show the API version as unknown | Put it in the engine's status |
-| Dropping the cached key projection behind Document Info. It hung on the events feed (`engineRuntimeShell.ts:292`) | Document Info can show old access details until the app restarts | **Fixed.** Document Get Info reads verified manifest, path, key, and attachment details directly from the engine via `readDocumentAccess` ([`document_access.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_access.rs)) |
-| The names of custom groups while offline. They were kept in memory only | After a restart without a network, the group was called "Group name unavailable" | **Fixed.** Sync reads and stores them ([`sync_group_names.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_group_names.rs)) |
+| The API version and network failures of sync. The engine keeps the version and nothing reads it ([`http.rs:138`](../../../packages/core/crates/tearleads-engine/src/sync/transport/http.rs)) | The System Monitor can show the API version as unknown | Put it in the engine's status |
+| Dropping the cached key projection behind Document Info. It hung on the events feed (`engineRuntimeShell.ts:292`) | Document Info can show old access details until the app restarts | **Fixed.** Document Get Info reads verified manifest, path, key, and attachment details directly from the engine via `readDocumentAccess` ([`document_access.rs`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_access.rs)) |
+| The names of custom groups while offline. They were kept in memory only | After a restart without a network, the group was called "Group name unavailable" | **Fixed.** Sync reads and stores them ([`sync_group_names.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_group_names.rs)) |
 | Linking a stored file to its imported document. The app writes the bytes first and attaches them in a second step ([`engineDocumentStoreOps.ts:68`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreOps.ts)), and nothing records in between which document they belong to. The document itself, which used to stay unsent, now goes out after two minutes ([`held_births.rs`](../../../packages/core/crates/tearleads-engine/src/editing/held_births.rs)) | If the app closes between the two steps, the document arrives without its file, and nothing says so. The user's own file is untouched and can be imported again. The next session deletes the stored bytes (entry 12) | Record the document and the key before the bytes are written, and say in the document that it has no file |
-| Signing the folders below a moved, rekeyed or unshared folder again, so that they cite its new head. [The list](engine-uncalled-functions.md#folders-below-a-changed-folder-are-not-signed-again) has each place | Nothing. A dishonest server can show the older evidence beside those folders for longer | **Fixed.** Move, revoke, and synchronous/resumable ancestor rekeys recite locally pinned descendants best-effort ([`workflows_recite_pinned.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs), [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_recite.rs)) |
+| Signing the folders below a moved, rekeyed or unshared folder again, so that they cite its new head. [The list](engine-uncalled-functions.md#folders-below-a-changed-folder-are-not-signed-again) has each place | Nothing. A dishonest server can show the older evidence beside those folders for longer | **Fixed.** Move, revoke, and synchronous/resumable ancestor rekeys recite locally pinned descendants best-effort ([`workflows_recite_pinned.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs), [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_recite.rs)) |
 | Wiping a database that cannot be decrypted. #3970 removed this on purpose | The open fails and shows an error | Correct [the Sentry runbook](../operations/sentry.md), which still describes the wipe |
 
 ### 14. The listing says which folder is Trash
 
 **Fixed.** A listed role or name counts only if the folder's signed head has it
-([`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/container_roles.rs)).
+([`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/container_roles.rs)).
 A false role stored before the fix stays until the folder is next verified; B17's
 second part covers that. The rest describes `3bc45ccf7`.
 
@@ -349,7 +349,7 @@ A folder's signed head names its parent, its role (Trash, Contacts and so on)
 and the document that holds its name. Before, the client checked a listed folder
 against that head. The engine stores what the listing says
 (`build_hydrated_container_record`,
-[`containers_types.rs:353`](../../../packages/core/crates/tearleads-engine/src/sync/containers_types.rs)),
+[`containers_types.rs:353`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_types.rs)),
 and looks a role up by the stored value alone (`find_existing_system_container`,
 [`container_mutations.rs:184`](../../../packages/core/crates/tearleads-engine/src/editing/container_mutations.rs)).
 
@@ -378,15 +378,15 @@ again. It does now, before it reads or writes a name.
 
 The listing also says whether the user may read, write or administer a folder.
 Previously the engine stored that level as it came
-([`containers_wire.rs:324`](../../../packages/core/crates/tearleads-engine/src/sync/containers_wire.rs));
+([`containers_wire.rs:324`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_wire.rs));
 a level too low made a folder read-only and one too high advertised writes the
 API refused.
 
 **Fixed:** verified container paths compute the caller's effective access via
-[`container_path_effective_levels`](../../../packages/core/crates/tearleads-engine/src/sync/container_path_access.rs)
+[`container_path_effective_levels`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/container_path_access.rs)
 and persist it on `container_signed_places`; unsigned listings and root sweeps
 cannot downgrade or inflate verified access and owe a signed-head read on
-discrepancy ([`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/container_roles.rs)).
+discrepancy ([`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/container_roles.rs)).
 
 ### 16. Leave requests are not checked
 
@@ -450,7 +450,7 @@ These are the jobs it does that the app does not, or does elsewhere.
 | --- | --- |
 | Fills in the device's signer ([`engineDeviceSecondaryFacades.ts:167`](../../../packages/bob-and-alice/src/harness/engineDeviceSecondaryFacades.ts)) | Nothing. Entry 6 |
 | Installs the credentials again and syncs after two-factor is turned on (`engineDeviceSecondaryFacades.ts:49`) | Removed in B7d; [`enableEngineTwoFactor`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) wakes parked writes directly |
-| Leaves rejected updates out of attribution (`engineDeviceAttribution.ts:37`) | Removed in B13 / superseded by #4643: Rust pull/push settlement writes only verified spans to SQLite (`document_verified_attribution`) served by [`proto_documents_attribution.rs`](../../../packages/core/crates/tearleads-runtime/src/proto_documents_attribution.rs) |
+| Leaves rejected updates out of attribution (`engineDeviceAttribution.ts:37`) | Removed in B13 / superseded by #4643: Rust pull/push settlement writes only verified spans to SQLite (`document_verified_attribution`) served by [`proto_documents_attribution.rs`](../../../packages/core/crates/tearleads-runtime/src/documents/proto_documents_attribution.rs) |
 | Installs the credentials again after a login, a new organization or a recovery (`engineDeviceAuthFacade.ts:52`) | [`useEngineLiveSync.ts:175`](../../../packages/app/src/providers/engine/useEngineLiveSync.ts) does |
 | Renews expired sessions ([`engineDeviceSdk.ts:108`](../../../packages/bob-and-alice/src/harness/engineDeviceSdk.ts)) | [`useEngineSessionRenewal.ts:18`](../../../packages/app/src/providers/crypto/useEngineSessionRenewal.ts) does |
 | Tells the engine about the network | `useEngineLiveSync.ts` does |
@@ -472,16 +472,16 @@ These were checked and are covered.
 | Deleted | Does the job now |
 | --- | --- |
 | Starting, stopping and re-arming sync; sessions, credentials, network and host changes | `useEngineLiveSync.ts` |
-| Realtime connection, back-off and resync; access, membership, shared folder and organization hints | The engine's realtime module, with [`sync_runtime_events.rs:170`](../../../packages/core/crates/tearleads-runtime/src/sync_runtime_events.rs) |
-| Per-lane watchdogs and retries | Lane back-off from 2 to 60 seconds ([`coordinator_lanes.rs:17`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs)) and a 30-second request limit ([`coLocatedRustSyncHttp.ts:5`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncHttp.ts)) |
-| Waking folder creates at start | [`sync_step_setup.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_step_setup.rs) |
+| Realtime connection, back-off and resync; access, membership, shared folder and organization hints | The engine's realtime module, with [`sync_runtime_events.rs:170`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_runtime_events.rs) |
+| Per-lane watchdogs and retries | Lane back-off from 2 to 60 seconds ([`coordinator_lanes.rs:17`](../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator_lanes.rs)) and a 30-second request limit ([`coLocatedRustSyncHttp.ts:5`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncHttp.ts)) |
+| Waking folder creates at start | [`sync_step_setup.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_step_setup.rs) |
 | Trying refused document edits again | The document lane |
 | Resuming uploads and fetching missing files | [`upload_stage.rs:76`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload_stage.rs) and `sync_durable_recovery.rs` |
-| Refreshing the user's own device keys | [`step_self_keys.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_self_keys.rs) |
+| Refreshing the user's own device keys | [`step_self_keys.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/policy/step_self_keys.rs) |
 | Session renewal and the remembered two-factor token | `useEngineSessionRenewal.ts` and the engine's login |
 | Pausing an organization, leaving it, and recovering a purged one | [`useOrganizationSyncChoices.ts`](../../../packages/app/src/mini-apps/shared-with-me/hooks/useOrganizationSyncChoices.ts), [`usePurgedOrganizationRecovery.ts`](../../../packages/app/src/mini-apps/org-manager/hooks/usePurgedOrganizationRecovery.ts) |
 | Finishing an interrupted group or organization change | [`usePendingPolicyMutation.ts`](../../../packages/app/src/mini-apps/org-manager/groups/usePendingPolicyMutation.ts) |
-| Names of groups | [`sync_group_names.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_group_names.rs), which [`engineGroupNames.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNames.ts) asks |
+| Names of groups | [`sync_group_names.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_group_names.rs), which [`engineGroupNames.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNames.ts) asks |
 | The security incident ledger | The engine writes it and the app reads it |
 | Building the search and calendar indexes | [`engineDocumentIndexes.ts`](../../../packages/app/src/providers/engine/engineDocumentIndexes.ts) |
 | Asking for persistent storage | [`appRuntimeLifecycleBootstrap.ts:80`](../../../packages/app/src/providers/engine/appRuntimeLifecycleBootstrap.ts) |

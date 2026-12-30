@@ -151,7 +151,7 @@ order, which this device trusts as it does for every sync page.
 local history against the signed updates the server retains. It resolves to a
 `DocumentHistoryVerification`, or to `null` while the database is not ready.
 The Rust engine implements raw history verification in
-[`step_doc_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)
+[`step_doc_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs)
 and
 [`history_verify.rs`](../../../packages/core/crates/tearleads-engine/src/editing/history_verify.rs);
 external hosts call `documents.verifyHistory`.

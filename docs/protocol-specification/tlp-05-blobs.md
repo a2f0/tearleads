@@ -161,7 +161,7 @@ Normative bind verification and acknowledgement rules:
 - Because staged ciphertext is encrypted under the blob's random 32-byte
   content key rather than container KEKs, the attachment upload workflow
   ([`upload.rs`](../../packages/core/crates/tearleads-engine/src/sync/attachments/upload.rs),
-  [`step_attach_upload.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_attach_upload.rs))
+  [`step_attach_upload.rs`](../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_upload.rs))
   **MUST NOT** re-encrypt or re-upload bytes on
   `409 attachment_access_state_stale`: it evicts the cached projection,
   verifies a fresh projection (refusing organization changes with

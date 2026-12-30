@@ -118,7 +118,7 @@ listing ([row 24](../../../sync/edge-cases.md)).
   documents land there via the documents store, so the cache is authoritative.
 - Layer B's reconciler primes remote container and document sync lanes in the
   background through the Rust engine coordinator
-  ([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs))
+  ([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs))
   when sync-ready and unpaused.
 
 ## Offline contract and coverage

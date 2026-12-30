@@ -48,8 +48,8 @@
       "bytes": 16474
     },
     "docs/limits-hard.md": {
-      "lines": 311,
-      "bytes": 51595
+      "lines": 308,
+      "bytes": 51580
     },
     "docs/subsystems.md": {
       "lines": 154,
@@ -447,110 +447,77 @@
     "packages/core/crates/tearleads-engine/src/sync/attachments/upload_stage.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/sync/container_path_access.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/crawl/container_path_access.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/container_roles.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/crawl/container_roles.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/containers.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/crawl/containers.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/containers_docs.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/crawl/containers_docs.rs": {
       "rustTooManyArguments": 3
     },
-    "packages/core/crates/tearleads-engine/src/sync/containers_root_crawl.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/crawl/containers_root_crawl.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/coordinator_types.rs": {
-      "rustTooManyArguments": 4
+    "packages/core/crates/tearleads-engine/src/sync/crawl/local_root_reconcile_fold.rs": {
+      "rustTooManyArguments": 3
     },
-    "packages/core/crates/tearleads-engine/src/sync/device_chain_warmup.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/document_access.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/document_link_set.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/crawl/signed_places.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/sync/document_link_set_blobs.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/document_link_set_blobs_signers_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/document_link_set_bundle.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/document_link_set_helpers.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/deletions/purge.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/sync/document_link_set_submit.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_claim.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_placement.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_settle.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_access.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_link_set.rs": {
+      "rustTooManyArguments": 2
+    },
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_link_set_blobs.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_link_set_blobs_signers_tests.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_link_set_bundle.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_link_set_helpers.rs": {
+      "rustTooManyArguments": 2
+    },
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_link_set_submit.rs": {
+      "rustTooManyArguments": 2
+    },
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_loro_isolation.rs": {
       "rustTooManyArguments": 5
     },
-    "packages/core/crates/tearleads-engine/src/sync/document_push_seed.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_push_seed.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/document_stale_heal.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_stale_heal.rs": {
       "rustTooManyArguments": 4
     },
-    "packages/core/crates/tearleads-engine/src/sync/document_stale_heal_seal.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_stale_heal_seal.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/document_stale_heal_support.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_stale_heal_support.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/document_sync_types.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_sync_types.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_attach.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_authz.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_chain_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_chains.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_doc.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_doc_ops.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_doc_promote.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_doc_pull.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_doc_purge.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_keys.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_trust.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/executor_workflows.rs": {
-      "rustTooManyArguments": 8
-    },
-    "packages/core/crates/tearleads-engine/src/sync/false_deletions.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/local_root_reconcile_fold.rs": {
-      "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs": {
       "rustTooManyArguments": 6
@@ -627,8 +594,8 @@
     "packages/core/crates/tearleads-engine/src/sync/mutations/wraps.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/principal_sync_resume.rs": {
-      "rustTooManyArguments": 1
+    "packages/core/crates/tearleads-engine/src/sync/proj/projections_logs.rs": {
+      "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs": {
       "rustTooManyArguments": 1
@@ -636,70 +603,103 @@
     "packages/core/crates/tearleads-engine/src/sync/projections/deletion_standing.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/projections_logs.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_attach.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_authz.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_chain_tests.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_chains.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_ops.rs": {
       "rustTooManyArguments": 3
     },
-    "packages/core/crates/tearleads-engine/src/sync/purge.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_promote.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_pull.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_purge.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/sync/purge_claim.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_keys.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_trust.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/sync/purge_placement.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_workflows.rs": {
+      "rustTooManyArguments": 8
+    },
+    "packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_hydrate.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/purge_settle.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/remote_reset.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/remote_reset_plans.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/session_root.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/signed_places.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_recover_candidate.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/sync/step_attach_hydrate.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/step_attach_recover_candidate.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_key_pin.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/sync/step_doc_key_pin.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/step_doc_push.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_push.rs": {
       "rustTooManyArguments": 3
     },
-    "packages/core/crates/tearleads-engine/src/sync/step_doc_seed_reconcile.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_seed_reconcile.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/step_http_blocking.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup_pages.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup_verify.rs": {
+      "rustTooManyArguments": 2
+    },
+    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_post.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_targets.rs": {
+      "rustTooManyArguments": 2
+    },
+    "packages/core/crates/tearleads-engine/src/sync/steps/step_http_blocking.rs": {
       "rustTooManyArguments": 5
     },
-    "packages/core/crates/tearleads-engine/src/sync/step_machine_repair_fixture_levels.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/steps/step_machine_repair_fixture_levels.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_pages.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/transport/coordinator_types.rs": {
+      "rustTooManyArguments": 4
+    },
+    "packages/core/crates/tearleads-engine/src/sync/transport/false_deletions.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/step_projection_checkpoints.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/transport/remote_reset.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/step_repair_post.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/transport/remote_reset_plans.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/step_repair_targets.rs": {
-      "rustTooManyArguments": 2
+    "packages/core/crates/tearleads-engine/src/sync/trust/device_chain_warmup.rs": {
+      "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/vouched_users.rs": {
+    "packages/core/crates/tearleads-engine/src/sync/trust/principal_sync_resume.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/trust/session_root.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-engine/src/sync/trust/vouched_users.rs": {
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync_container_carried_rekeys_tests.rs": {
@@ -762,82 +762,82 @@
     "packages/core/crates/tearleads-native/src/sync/worker.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_container_delete_purge.rs": {
+    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_doc_lifecycle.rs": {
+    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth_pairing.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth_removal.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_auth.rs": {
+    "packages/core/crates/tearleads-runtime/src/containers/commands_container_delete_purge.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_auth_pairing.rs": {
+    "packages/core/crates/tearleads-runtime/src/containers/commands_remote_containers.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_auth_removal.rs": {
+    "packages/core/crates/tearleads-runtime/src/containers/tests_remote_purge_fixtures.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/documents/commands_doc_lifecycle.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_containers.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_dispatch.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_admission.rs": {
+    "packages/core/crates/tearleads-runtime/src/documents/tests_child_projection_fixtures.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_group_basis.rs": {
+    "packages/core/crates/tearleads-runtime/src/org/commands_remote_org.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_group_folders.rs": {
+    "packages/core/crates/tearleads-runtime/src/org/commands_remote_org_admission.rs": {
+      "rustTooManyArguments": 2
+    },
+    "packages/core/crates/tearleads-runtime/src/org/commands_remote_org_leave.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_groups.rs": {
+    "packages/core/crates/tearleads-runtime/src/org/commands_remote_org_mutations.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/org/commands_remote_rotation_marker.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_group_basis.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_group_folders.rs": {
+      "rustTooManyArguments": 1
+    },
+    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_groups.rs": {
       "rustTooManyArguments": 4
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_leave.rs": {
+    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_remat_plan.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_mutations.rs": {
+    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_remat_staged.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_remat_plan.rs": {
+    "packages/core/crates/tearleads-runtime/src/remote/commands_remote_dispatch.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_org_remat_staged.rs": {
+    "packages/core/crates/tearleads-runtime/src/remote/commands_remote_tape_step.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_rotation_marker.rs": {
+    "packages/core/crates/tearleads-runtime/src/remote/seed/tests_seed_sync_server.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/commands_remote_tape_step.rs": {
+    "packages/core/crates/tearleads-runtime/src/sync/intents/sync_intent_select.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/sync_intent_select.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/sync_lanes.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/sync_root_membership.rs": {
+    "packages/core/crates/tearleads-runtime/src/sync/recovery/sync_root_membership.rs": {
       "rustTooManyArguments": 4
     },
-    "packages/core/crates/tearleads-runtime/src/sync_step_lanes.rs": {
+    "packages/core/crates/tearleads-runtime/src/sync/sync_lanes.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/sync_step_setup.rs": {
+    "packages/core/crates/tearleads-runtime/src/sync/sync_step_lanes.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-runtime/src/tests_child_projection_fixtures.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-runtime/src/tests_remote_purge_fixtures.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/tests_seed_sync_server.rs": {
+    "packages/core/crates/tearleads-runtime/src/sync/sync_step_setup.rs": {
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-sim/src/app_authz_parity_tests.rs": {

@@ -69,7 +69,7 @@ uploads, durable history, kind projections, and the failure row dropped;
 identity, title, placement, and links kept) and the store re-pulls the server
 copy. Local-only, unlinked, and move-pending documents are refused. Priming
 and container sync re-arming run through the engine sync coordinator
-([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)).
+([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs)).
 
 Document attribution is local-first in the Rust engine:
 `listDocumentAttribution`, `inspectDocumentBlame`, `inspectFieldHistory`,

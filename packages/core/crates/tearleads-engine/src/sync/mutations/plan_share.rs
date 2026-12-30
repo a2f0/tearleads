@@ -29,8 +29,8 @@ use super::wraps::{
     CallerUnwrapKeys, add_recipient_wrap, assert_author_access_on_projection,
     build_container_group_wrap, build_container_user_wrap, unwrap_container_kek_path_for_mutation,
 };
-use crate::sync::people_with_newer_keys::check_named_key;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::trust::people_with_newer_keys::check_named_key;
 
 /// Recipient for a `container.grant` (`share_container`) mutation.
 #[derive(Debug, Clone)]

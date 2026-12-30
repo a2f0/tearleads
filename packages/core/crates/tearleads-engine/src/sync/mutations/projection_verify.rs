@@ -12,7 +12,6 @@ use tearleads_core::keying::{Obligations, read_artifacts};
 use super::super::crypto_kek_wrap::{
     compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
 };
-use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 use super::ack_verify::{expected_targets_json, req_str};
 use super::author::GroupPrincipalPolicyRef;
@@ -22,6 +21,7 @@ use super::projection_replay::{
 };
 pub use super::projection_verify_doc::verify_document_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
+use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 
 /// Matches server `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`) plus maximum path
 /// depth (`MAX_CONTAINER_PATH_LENGTH = 100`) so containers with >512 grants still verify.

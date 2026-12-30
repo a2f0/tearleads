@@ -8,7 +8,6 @@ use zeroize::Zeroizing;
 
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
-use super::super::signed_places::assert_signed_child_place_is_known;
 use super::super::{SyncError, validate_path_segment};
 use super::ancestor_repair::{fetch_single_container_projection, projection_for_wrapping};
 use super::plan_helpers::read_projection_leaf;
@@ -19,6 +18,7 @@ use super::stale_levels::StaleLevels;
 use super::workflows::{
     ContainerMutationContext, RotatedContainerResult, finish_rotation_workflow,
 };
+use crate::sync::crawl::signed_places::assert_signed_child_place_is_known;
 
 /// Outcome of [`move_container`] or [`replay_move_container`].
 #[derive(Debug)]

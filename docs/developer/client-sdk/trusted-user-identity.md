@@ -23,7 +23,7 @@ The pinned bundle is the user's root identity. Which devices act for it, and
 which user encryption key epoch currently receives wraps for it, are governed by
 a separate signed [device chain](../user-device-state.md) verified against that
 pin via
-[`device_chain.rs`](../../../packages/core/crates/tearleads-engine/src/sync/device_chain.rs)
+[`device_chain.rs`](../../../packages/core/crates/tearleads-engine/src/sync/trust/device_chain.rs)
 with durable checkpoints, and [the chain each pins](#stored-device-chains), in
 `user_device_chain_checkpoints`
 ([`device_chain_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/device_chain_checkpoints.rs)).
@@ -298,7 +298,7 @@ not in it. As another admin may just have removed them,
 enrolls only an identity that this device holds a `self`/`link` pin of, and
 nobody whom it still lists as an active member. A former member comes back only
 through Members itself, once listed as disabled. Otherwise it sends nothing and
-returns the retryable [`MembersChanged`](../../../packages/core/crates/tearleads-engine/src/sync/error.rs),
+returns the retryable [`MembersChanged`](../../../packages/core/crates/tearleads-engine/src/sync/transport/error.rs),
 no demand for another identity link, and reads the list again.
 
 Admission is not head-bound: it authenticates the recipient against the Members
@@ -368,7 +368,7 @@ checks do not themselves authenticate an `observed` identity; admission still
 needs an independent anchor or the chain below.
 
 Before the Rust engine wraps a new group or organization key,
-[`check_member`](../../../packages/core/crates/tearleads-engine/src/sync/recipient_checkpoints.rs)
+[`check_member`](../../../packages/core/crates/tearleads-engine/src/sync/trust/recipient_checkpoints.rs)
 compares each recipient with their entry in the policy that carries the key: the
 device chain that the key goes to must be one that this install has verified from
 a pinned root, and that root must hash to the entry's `identityBundleFingerprint`.

@@ -27,7 +27,7 @@ across local storage (via `syncRefreshRootLane` with
 the [recovery of a purged
 organization](../billing/billing-purge-recovery.md) deletes them for that
 [organization](../../glossary/principals.md#organization)
-([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)),
+([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/transport/remote_reset_clear.rs)),
 and a [restored
 backup](../../backup-and-restore.md#what-a-restore-does-not-take-from-the-file)
 starts without any.

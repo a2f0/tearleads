@@ -25,18 +25,18 @@ use tearleads_proto::engine::v1::{
 use tearleads_proto::v1::ErrorCode;
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands_containers::shown_container_ids;
-use crate::commands_containers_summary::build_container_summaries;
-use crate::commands_queries::encode_rich_document_summaries_proto;
 use crate::commands_slices::{resolve_orphaned_document_count, resolve_slice_badge_counts};
+use crate::containers::commands_containers::shown_container_ids;
+use crate::containers::commands_containers_summary::build_container_summaries;
+use crate::containers::proto_containers::encode_container_summary;
+use crate::containers::proto_containers_recovery::usize_to_u64;
+use crate::documents::proto_documents_attribution::read_document_slice_attribution_proto;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::proto_containers::encode_container_summary;
-use crate::proto_containers_recovery::usize_to_u64;
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, usize_to_u32, validate_opt_limit, validate_opt_non_empty,
 };
-use crate::proto_documents_attribution::read_document_slice_attribution_proto;
-use crate::proto_sync_status::encode_sync_status_proto;
+use crate::queries::commands_queries::encode_rich_document_summaries_proto;
+use crate::sync::proto_sync_status::encode_sync_status_proto;
 
 const MAX_FAVORITE_IDS: usize = 500;
 

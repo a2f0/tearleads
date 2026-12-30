@@ -97,7 +97,7 @@ Saved history is used again without a new check of its signatures:
   ([`policy_history_proof.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_proof.rs)).
 
 Sync reads the groups that a folder or document names on its own
-([`step_policy_warmup.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup.rs)).
+([`step_policy_warmup.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup.rs)).
 It uses a saved policy only after it has checked the signatures of the whole
 chain again. It reads a long history on from the states that are saved, and
 checks the result as a whole too.
@@ -133,12 +133,12 @@ and adds the same saved states to the next answer.
 (all seven derived policy and history SQLite cache tables plus in-memory group
 policies and cited directories) while keeping the checkpoints
 ([`principal_key_archive.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_key_archive.rs),
-[`sync_root_refresh_runtime.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_root_refresh_runtime.rs)),
+[`sync_root_refresh_runtime.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_root_refresh_runtime.rs)),
 and then reads folders and documents again so damaged cached histories verify
 fresh from the first page. The
 [recovery of a purged organization](../billing/billing-purge-recovery.md) also
 deletes those of that organization, and keeps the checkpoints
-([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)).
+([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/transport/remote_reset_clear.rs)).
 
 See [HTTP acceptance evidence](../../principals/principal-history-acceptance.md)
 for the cost of a long history, and [commit

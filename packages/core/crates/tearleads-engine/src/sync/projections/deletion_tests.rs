@@ -13,12 +13,12 @@ use super::{FolderDeletions, ProvenDeletions};
 use crate::admin_roster_vouching_fixtures::{ALICE, CAROL, EVE, MEMBER_GRP as TEAM, ORG_ID as ORG};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
-use crate::sync::projections_citations::UsedHeldCitations;
-use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::purge_world::{
+use crate::sync::deletions::purge_world::{
     ALICE_, CAROL_, DAVE_, EVE_, OLD, Person, ROOT, SUB, TRASH, World, forge_signature,
 };
-use crate::sync::purge_world_people::remove_carol;
+use crate::sync::deletions::purge_world_people::remove_carol;
+use crate::sync::proj::projections_citations::UsedHeldCitations;
+use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{

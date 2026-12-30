@@ -4,7 +4,7 @@
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcResponse, rpc_response};
 
 use crate::session_state::WasmEngineState;
-use crate::sync_runtime::shared_org_rotation_retry::SharedKeyRotationTimingMs;
+use crate::sync::sync_runtime::shared_org_rotation_retry::SharedKeyRotationTimingMs;
 
 const TEST_SET_LANE_BACKOFF_METHOD: &str = "tearleads.engine.v1.EngineTestControl/SetLaneBackoff";
 const TEST_SET_SHARED_KEY_ROTATION_TIMING_METHOD: &str =
@@ -21,7 +21,7 @@ fn error_response(code: ErrorCode, message: String) -> RpcResponse {
 
 pub(crate) fn apply_test_overrides(
     state: &WasmEngineState,
-    runtime: &mut crate::sync_runtime::WasmSyncRuntime,
+    runtime: &mut crate::sync::sync_runtime::WasmSyncRuntime,
 ) {
     if let Some((base_ms, max_ms)) = state.lane_backoff_ms {
         runtime
@@ -321,7 +321,7 @@ mod tests {
         )?;
         let rt_after = state.sync.as_ref().ok_or("sync present")?;
         assert_eq!(rt_after.engine.scheduler().backoff_bounds(), (50, 250));
-        let default_rt = crate::sync_runtime::WasmSyncRuntime::new(SyncEngineConfig {
+        let default_rt = crate::sync::sync_runtime::WasmSyncRuntime::new(SyncEngineConfig {
             api_origin: "https://api.tearleads.test".to_owned(),
             app_kind: "documents".to_owned(),
             user_id: "u1".to_owned(),

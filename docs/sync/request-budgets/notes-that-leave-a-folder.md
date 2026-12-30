@@ -25,10 +25,10 @@ that brought the news, and is not counted here.
 The read of a changed note is one head and one pull for that note alone. An
 unchanged listing and a listed edit cost what they did before.
 
-[`tests_held_placements.rs`](../../../packages/core/crates/tearleads-runtime/src/tests_held_placements.rs)
+[`tests_held_placements.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/tests_held_placements.rs)
 pins the rows about 1 and 33 notes, a refused move and the last row on the app's
 engine, and
-[`step_held_placements_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_held_placements_tests.rs)
+[`step_held_placements_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/placements/step_held_placements_tests.rs)
 the waiting times.
-[`held_placements_settle_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/held_placements_settle_tests.rs)
+[`held_placements_settle_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/placements/held_placements_settle_tests.rs)
 pins the row about this device's own link or unlink.

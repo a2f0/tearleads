@@ -41,7 +41,7 @@ A sign-in with the root key also makes the install a device of the account. If
 only that part fails, the sign-in stands, and its answer names the failure in
 `enrollmentError`. After a temporary failure, such as no network, a `5xx` or a
 `409 user_device_state_conflict`, the engine
-[tries again](../../../packages/core/crates/tearleads-runtime/src/enrollment_retry.rs)
+[tries again](../../../packages/core/crates/tearleads-runtime/src/auth/enrollment_retry.rs)
 while that session lasts: after 5 seconds, then at growing intervals of up to 10
 minutes, and at once when the network returns. It gives up after a refusal, and
 after three failures that it cannot tell from one. A host has nothing to mount.
@@ -71,7 +71,7 @@ administrator's install rotates them. Removing another device through
 `removeDevice` rotates the user's personal organization in the same workflow. If
 only the rotation fails or stalls, the removal stands (`personalOrgRotated:
 false`) and the engine
-[retries it](../../../packages/core/crates/tearleads-runtime/src/personal_org_rotation_retry.rs)
+[retries it](../../../packages/core/crates/tearleads-runtime/src/org/personal_org_rotation_retry.rs)
 while the session lasts, with growing intervals from 5 seconds up to 30 minutes
 and immediately when the network returns or the user asks to sync. A host has
 nothing to mount for the personal organization.
@@ -110,7 +110,7 @@ What a check costs is in the
 ### Shared organizations
 
 The Rust engine
-([`shared_org_rotation_retry.rs`](../../../packages/core/crates/tearleads-runtime/src/shared_org_rotation_retry.rs))
+([`shared_org_rotation_retry.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/shared_org_rotation_retry.rs))
 follows every organization that the user has not paused, including a personal
 organization with invited members. A host has nothing to mount. The engine
 checks when realtime is acknowledged, when organization read models or verified
@@ -140,7 +140,7 @@ has read until the look is finished, but drops it when the session ends or the
 - **Nobody has to wait for an administrator.** An install that may change such a
   folder, and knows of the member's new key, gives the folder one before it writes
   there
-  ([`people_with_newer_keys.rs`](../../../packages/core/crates/tearleads-engine/src/sync/people_with_newer_keys.rs)).
+  ([`people_with_newer_keys.rs`](../../../packages/core/crates/tearleads-engine/src/sync/trust/people_with_newer_keys.rs)).
   To know, it first [asks the people whom the folder names](../../sync/request-budgets/questions-before-a-write.md)
   for their devices, at most once for each connection while the server announces
   the changes of that organization. If any of that fails, it writes under the old
@@ -154,7 +154,7 @@ has read until the look is finished, but drops it when the session ends or the
   in it already names their newest key in the folder's signed state. Afterwards
   no install could tell that a removed device opens the folder's key, so the
   engine gives the folder a new one first
-  ([`folder_key_share.rs`](../../../packages/core/crates/tearleads-engine/src/sync/folder_key_share.rs)).
+  ([`folder_key_share.rs`](../../../packages/core/crates/tearleads-engine/src/sync/folders/folder_key_share.rs)).
   After a conflict it reads the folder and its people again and tries once more.
   If there is still no new key, nothing is shared. The app says so if a key may
   come later, for example from a busy server. Any other reason is returned as it
@@ -424,7 +424,7 @@ for known document and folder metadata pulls (initial hydration or remaining
 pages), including durable errors. The queue does not estimate undiscovered
 objects or on-demand blob reads. The Rust engine keeps the downloads that
 finished in the active session
-([`sync_download_history.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_download_history.rs)),
+([`sync_download_history.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_download_history.rs)),
 newest first (bounded to 2,000 entries), in memory whether or not any view is
 watching, and cleared on session reset or reload. It records one as
 [`CompletedDownloadItem`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts)

@@ -21,7 +21,7 @@ use crate::sync::{SyncError, hex_lower};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RootPinPolicy {
     /// Fail closed unless `(api_origin, user_id)` already has a matching pin
-    /// (matching `sync/device_chain.rs` so alternate root keys cannot silently
+    /// (matching `sync/trust/device_chain.rs` so alternate root keys cannot silently
     /// reset rollback/equivocation protection).
     RequirePinned,
     /// Used exclusively by `finish_device_pairing` on a fresh device before
@@ -91,7 +91,7 @@ pub fn pinned_root_keys<S: StoragePort + ?Sized>(
 
 /// Verifies caller-supplied root key fingerprints against
 /// `trusted_user_identity_pins` before reading checkpoints or fetching links.
-/// Mirrors `sync/device_chain.rs::verify_root_identity_pin` (`sync/` is kept
+/// Mirrors `sync/trust/device_chain.rs::verify_root_identity_pin` (`sync/` is kept
 /// untouched in this PR to preserve module non-overlap).
 pub(super) fn verify_root_identity_pin<S: StoragePort + ?Sized>(
     storage: &mut S,

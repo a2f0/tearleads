@@ -81,7 +81,7 @@ Dangling non-null projections — where a document still points at a container i
 whose local container row is missing, such as a cold-cache sign-in whose session
 root points at a deleted pre-auth device-first root — do not belong to orphan
 priming. They are handled by stale-session-root recovery
-([`reconcile_local_root_container`](../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile_fold.rs)),
+([`reconcile_local_root_container`](../../packages/core/crates/tearleads-engine/src/sync/crawl/local_root_reconcile_fold.rs)),
 which verifies the session-acknowledged remote root in the default organization,
 durably reassigns documents from the stale root id to that remote root, and
 adopts it in live session state.
@@ -108,11 +108,11 @@ On the client, every container removed by a discovery cascade is recorded in
 and clock can never permanently bar a valid live container, and no listing lifts
 the fence. A listing that names a fenced container stores a row in
 `container_restorations` with the removal it came after
-([`owe_listed_container`](../../packages/core/crates/tearleads-engine/src/sync/containers_fence.rs)).
+([`owe_listed_container`](../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_fence.rs)).
 The listing's position moves on, because the row remembers the container.
 
 The lane `struct:restorations`
-([`ContainerRestorationStep`](../../packages/core/crates/tearleads-engine/src/sync/step_container_restore.rs))
+([`ContainerRestorationStep`](../../packages/core/crates/tearleads-engine/src/sync/crawl/step_container_restore.rs))
 then reads the signed state of up to 32 such containers in one request. A
 container comes back only if that state gives this user access, directly or
 through a group, is not older than the one this device verified before, and
@@ -204,7 +204,7 @@ only the documents that its listings owe.
 The stored copy of a folder's name can become unreadable: its checkpoint, a
 settled update, or a change that waits to be sent no longer decodes. The server
 still has the whole signed history, so the next sync of the name recovers by
-itself ([`step_doc_damaged_name.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_doc_damaged_name.rs)):
+itself ([`step_doc_damaged_name.rs`](../../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_damaged_name.rs)):
 
 1. It reads the history from the beginning instead of only what is new, and
    checks the signature and the write access of every update. This takes as many
@@ -255,7 +255,7 @@ needed. Two things put a file in the queue:
   (`blob-<blob id>`), in the same transaction, unless another row names them.
 - An edit attaches a file. It brings the bytes, and the engine stores them as
   `blob-local-<sha256>` right before it applies the edit
-  ([`proto_session_files.rs`](../../packages/core/crates/tearleads-runtime/src/proto_session_files.rs)).
+  ([`proto_session_files.rs`](../../packages/core/crates/tearleads-runtime/src/documents/proto_session_files.rs)).
   If the document does not take the edit, nothing would ever name the file.
 
 Writing any row that names a file takes it out of the queue in the same
@@ -265,7 +265,7 @@ removed, or when its upload is given up: the history of its document can restore
 it, and the device can hold the only copy.
 
 The engine goes through the queue
-([`sync_unused_files.rs`](../../packages/core/crates/tearleads-runtime/src/sync_unused_files.rs))
+([`sync_unused_files.rs`](../../packages/core/crates/tearleads-runtime/src/sync/sync_unused_files.rs))
 eight files at a time, only while no request is in flight, and not in the first
 five minutes of a session. The file of an edit that an open document has not saved
 yet stays. Before each

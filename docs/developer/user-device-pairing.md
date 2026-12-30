@@ -147,7 +147,7 @@ in once more if the device was not removed.
 
 Live sync gets no key at all, not even the root key of an install that has one,
 while the install's own record of its device says `removed` or cannot be read
-([`sync_stored_device.rs`](../../packages/core/crates/tearleads-runtime/src/sync_stored_device.rs)).
+([`sync_stored_device.rs`](../../packages/core/crates/tearleads-runtime/src/sync/sync_stored_device.rs)).
 If the page offers a key all the same, a removed install is signed out with that
 reason at once. If the page already knows, it offers none, and the next request
 signs the install out, because the API has ended its sessions. Nothing else does:
@@ -175,7 +175,7 @@ signs nothing, and its stored keys are erased.
 The engine picks who signs a change to the user's devices: a new name or
 description, a removal, a new key epoch, or the approval of a pairing. It goes by
 what the install has stored about its own device
-([`sync_stored_device.rs`](../../packages/core/crates/tearleads-runtime/src/sync_stored_device.rs)).
+([`sync_stored_device.rs`](../../packages/core/crates/tearleads-runtime/src/sync/sync_stored_device.rs)).
 The page opens the root identity once via `openIdentity` and names it by
 `rootSigningKeyFingerprint` if it holds one, and has no other say.
 

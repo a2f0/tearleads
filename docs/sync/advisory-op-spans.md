@@ -118,9 +118,9 @@ restart](../developer/client-sdk/runtime-behavior.md#runtime-restart)).
 A payload can also kill the process outright (an out-of-memory crash, or a
 renderer crash) rather than throw. Document sync reads a page inside a durable
 read window (`document_loro_windows`, managed by
-[`document_loro_isolation.rs`](../../packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs)
+[`document_loro_isolation.rs`](../../packages/core/crates/tearleads-engine/src/sync/documents/document_loro_isolation.rs)
 and
-[`document_loro_lifetime.rs`](../../packages/core/crates/tearleads-engine/src/sync/document_loro_lifetime.rs)):
+[`document_loro_lifetime.rs`](../../packages/core/crates/tearleads-engine/src/sync/documents/document_loro_lifetime.rs)):
 a local row naming the page's unsettled updates, committed once the reader's
 history is built, before the first update is read, and deleted atomically by
 the page's save. Each executor runs under a `LoroWindowPolicy` matching what
@@ -156,7 +156,7 @@ counting (`mark_loro_windows_not_counting`), and a death then isolates them
 all. Each sync pass holds a window of its own and CAS-deletes only that row, so
 a stale pass cannot close another pass's window. Container metadata pulls read
 inside the same read windows. A history verifier's window (`history`, in
-[`step_doc_verify.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs))
+[`step_doc_verify.rs`](../../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs))
 claims foreign orphans first, returns `unavailable` (`unsettled`) on an
 isolating scope, skips final `loro_runtime` voids already recorded under the
 running judge without decrypting or importing them, charges a death to nothing,

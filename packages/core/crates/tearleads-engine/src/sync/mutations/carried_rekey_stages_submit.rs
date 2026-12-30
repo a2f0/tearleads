@@ -12,7 +12,6 @@ use zeroize::Zeroizing;
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
-use super::super::served_organization::hold_to_known_organization;
 use super::ack_verify::parse_and_verify_container_rotation_ack;
 use super::carried_rekey_stages::{
     CarriedRekeyStageConflict, CarriedRekeyStageTarget, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
@@ -32,6 +31,7 @@ use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::projection_verify::is_missing_projection_signer;
 use super::wire_types::{ContainerMutationPlanHead, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
+use crate::sync::trust::served_organization::hold_to_known_organization;
 
 fn validate_stale_stage_ids(
     expected_ids: &[String],
