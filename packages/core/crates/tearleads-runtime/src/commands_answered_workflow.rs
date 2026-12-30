@@ -184,6 +184,7 @@ impl WasmSyncRuntime {
                 let now_ms = workflow.now_ms;
                 let op = workflow.ask((workflow_id, workflow_id), &request, 1);
                 self.start_foreground_http(
+                    host,
                     PendingHttpOp::RemoteWorkflow(Box::new(op)),
                     request,
                     now_ms,
@@ -226,7 +227,7 @@ impl WasmSyncRuntime {
                 let request_id = self.driver.alloc_request_id();
                 let attempts = attempts_for(asked, http_request_digest(&request), attempts);
                 let op = workflow.ask((workflow_id, request_id), &request, attempts);
-                self.schedule_remote_http(op, request, effects);
+                self.schedule_remote_http(host, op, request, effects);
                 None
             }
         }

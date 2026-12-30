@@ -43,6 +43,7 @@ export function createEngineSyncServiceClient(transport: CoreWasmTransport): Eng
       assertWellFormedString("app kind", request?.appKind);
       assertWellFormedString("user id", request?.userId);
       assertWellFormedString("device id", request?.deviceId);
+      assertWellFormedString("transparency trust manifest json", request?.transparencyTrustManifestJson);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineSyncService/SyncInit", SyncInitRequestSchema, SyncInitResponseSchema, request);
     },
     syncSetSession(request) {
@@ -212,6 +213,7 @@ export function createAsyncEngineSyncServiceClient(transport: CoreAsyncTransport
       assertWellFormedString("app kind", request?.appKind);
       assertWellFormedString("user id", request?.userId);
       assertWellFormedString("device id", request?.deviceId);
+      assertWellFormedString("transparency trust manifest json", request?.transparencyTrustManifestJson);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSyncService/SyncInit", SyncInitRequestSchema, SyncInitResponseSchema, request);
     },
     async syncSetSession(request) {

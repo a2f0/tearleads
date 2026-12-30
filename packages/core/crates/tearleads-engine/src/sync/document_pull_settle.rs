@@ -30,6 +30,7 @@ use super::document_loro_isolation::{
 use super::document_pull::{ApplyPulledPageInput, DOCUMENT_VERDICT_JUDGE};
 use super::document_pull_judge::JudgedPullPage;
 use super::document_sync_wire::DocumentSyncResponseWire;
+use crate::transparency::VerifiedTransparencyCoordsCache;
 
 /// Verified signer identity and timestamp extracted from an authenticated `WriteHeader`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,18 +110,23 @@ pub(super) fn settle_matching_queued_updates_by_content<S: StoragePort + ?Sized>
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct PulledPageSettleContext<'a> {
+    pub(super) response: &'a DocumentSyncResponseWire,
+    pub(super) input: &'a ApplyPulledPageInput<'a>,
+    pub(super) judged: &'a JudgedPullPage,
+    pub(super) accepted_ids: &'a [String],
+    pub(super) processed_ids: &'a [String],
+    pub(super) pull_pos: &'a PullPagePosition,
+    pub(super) has_incomplete: bool,
+    pub(super) transparency_coords: Option<&'a VerifiedTransparencyCoordsCache>,
+}
+
 pub(super) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?Sized>(
     tx: &mut S,
-    response: &DocumentSyncResponseWire,
-    input: &ApplyPulledPageInput<'_>,
-    judged: &JudgedPullPage,
-    accepted_ids: &[String],
-    processed_ids: &[String],
-    pull_pos: &PullPagePosition,
-    has_incomplete: bool,
+    ctx: &PulledPageSettleContext<'_>,
     opened_window: Option<LoroReadWindowScope<'_>>,
 ) -> Result<(), RepoError> {
+    let (response, input, judged) = (ctx.response, ctx.input, ctx.judged);
     let pulled_slots: Vec<String> = list_document_attachments(&judged.scratch)
         .into_iter()
         .map(|slot| slot.slot_id)
@@ -143,15 +149,18 @@ pub(super) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?Sized>(
             document_id: &response.document_id,
             judge: DOCUMENT_VERDICT_JUDGE,
             now_iso: input.now_iso,
-            accepted_update_ids: accepted_ids,
+            accepted_update_ids: ctx.accepted_ids,
             voids: &judged.voids,
             preemptions: &judged.preemptions,
-            pull_page: Some(pull_pos),
+            pull_page: Some(ctx.pull_pos),
         },
     )?;
     if !judged.accepted.is_empty() {
         let mut incoming = Vec::with_capacity(judged.accepted.len());
         for acc in &judged.accepted {
+            let coords = ctx
+                .transparency_coords
+                .map(|c| c.get_for_doc_epoch(&response.document_id, acc.content_key_epoch));
             incoming.push(build_verified_incoming_update(&VerifiedSpanUpdateInput {
                 update_id: &acc.id,
                 partial_start_vv: &acc.partial_start_vv,
@@ -161,6 +170,7 @@ pub(super) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?Sized>(
                 writer_key_fingerprint: &acc.verified_header.writer_key_fingerprint,
                 signed_at: &acc.verified_header.signed_at,
                 server_created_at: &acc.created_at,
+                transparency: coords.as_ref(),
             })?);
         }
         let _ = record_document_verified_attribution_in_tx(
@@ -181,8 +191,8 @@ pub(super) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?Sized>(
         input.app_kind,
         input.local_id,
         &response.document_id,
-        processed_ids,
-        !has_incomplete,
+        ctx.processed_ids,
+        !ctx.has_incomplete,
     )?;
     if let Some(scope) = opened_window {
         let _ = close_loro_window(tx, input.app_kind, input.local_id, scope)?;

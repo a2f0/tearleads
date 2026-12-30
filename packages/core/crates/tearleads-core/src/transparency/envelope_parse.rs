@@ -9,7 +9,9 @@ use super::c2sp::validate_c2sp_origin;
 use super::checkpoint::SignedTransparencyCheckpoint;
 use super::checkpoint_parse::parse_signed_transparency_checkpoint_value;
 use super::frame::digest_from_hex;
-use super::json_read::{expect_exact_object, read_hash, read_non_negative_u64, read_string};
+use super::json_read::{
+    expect_exact_object, read_hash, read_non_negative_u64, read_nullable_hash, read_string,
+};
 use super::leaf::MAX_TRANSPARENCY_SAFE_INT;
 use super::leaf_validate::safe_u64_to_f64;
 use super::{MAX_CONSISTENCY_PROOF_LEN, MAX_INCLUSION_PATH_LEN};
@@ -41,7 +43,14 @@ const BUNDLE_KEYS: [&str; 7] = [
     "witnessConsistencyProof",
     "witnessedCheckpoint",
 ];
-const INCLUSION_KEYS: [&str; 3] = ["auditPath", "leafHash", "leafIndex"];
+const INCLUSION_REQUIRED_KEYS: [&str; 3] = ["auditPath", "leafHash", "leafIndex"];
+const INCLUSION_ALLOWED_KEYS: [&str; 5] = [
+    "auditPath",
+    "leafHash",
+    "leafIndex",
+    "lineageHash",
+    "prevHash",
+];
 const KNOWN_ENTRY_KEYS: [&str; 2] = ["seenTreeSize", "witnessedTreeSize"];
 
 /// Per-`logId` known checkpoint sizes sent by clients in `knownCheckpoints`.
@@ -168,6 +177,13 @@ pub struct TransparencyInclusionProofEntry {
     pub leaf_index: u64,
     /// Ordered audit path sibling hashes (64-character lowercase hex, `<= 64`).
     pub audit_path: Vec<String>,
+    /// Optional 64-character lowercase hex lineage digest (`bundleHash`,
+    /// `eventHash`, `manifestHash`, etc.) allowing cold clients to match
+    /// `prev_hash` hints without extra round-trips.
+    pub lineage_hash: Option<String>,
+    /// Optional predecessor lineage digest hint (`Some(None)` = explicit JSON
+    /// `null`, `Some(Some(hash))` = 64-hex string, `None` = field omitted).
+    pub prev_hash: Option<Option<String>>,
 }
 
 /// Per-`logId` proof bundle inside a unified multi-log Gate 3
@@ -197,6 +213,26 @@ pub struct LogProofBundle {
 pub struct TransparencyProofEnvelope {
     /// Distinct per-`logId` proof bundles (`<= 64`).
     pub logs: Vec<LogProofBundle>,
+}
+
+impl TransparencyProofEnvelope {
+    /// Looks up a cold-client `prevHash` hint for `lineage_hash` across all
+    /// inline inclusion entries. Returns `Some(Some(prev))` when a matching
+    /// entry carries a non-null `prevHash`, `Some(None)` when it carries
+    /// explicit `null`, and `None` if no matching entry carries a `prevHash` hint.
+    #[must_use]
+    pub fn prev_hash_hint_for_lineage(&self, lineage_hash: &str) -> Option<Option<&str>> {
+        for bundle in &self.logs {
+            for entry in &bundle.inclusions {
+                if entry.lineage_hash.as_deref() == Some(lineage_hash)
+                    && let Some(prev) = &entry.prev_hash
+                {
+                    return Some(prev.as_deref());
+                }
+            }
+        }
+        None
+    }
 }
 
 fn read_hex_hash_array(
@@ -239,11 +275,41 @@ fn read_hex_hash_array(
 fn parse_inclusion_entry(
     value: &CanonicalJson<'_>,
 ) -> KeyingResult<TransparencyInclusionProofEntry> {
-    let rec = expect_exact_object(value, &INCLUSION_KEYS, INCLUSION_LABEL)?;
+    let CanonicalJson::Object(rec) = value else {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            format!("{INCLUSION_LABEL} must be an object"),
+        );
+    };
+    if !INCLUSION_REQUIRED_KEYS
+        .iter()
+        .all(|key| rec.get(key).is_some())
+        || !rec
+            .entries()
+            .iter()
+            .all(|(key, _)| INCLUSION_ALLOWED_KEYS.contains(&key.as_ref()))
+    {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            format!("{INCLUSION_LABEL} contains missing or unknown keys"),
+        );
+    }
+    let lineage_hash = if rec.get("lineageHash").is_some() {
+        Some(read_hash(rec, "lineageHash", INCLUSION_LABEL)?)
+    } else {
+        None
+    };
+    let prev_hash = if rec.get("prevHash").is_some() {
+        Some(read_nullable_hash(rec, "prevHash", INCLUSION_LABEL)?)
+    } else {
+        None
+    };
     Ok(TransparencyInclusionProofEntry {
         leaf_hash: read_hash(rec, "leafHash", INCLUSION_LABEL)?,
         leaf_index: read_non_negative_u64(rec, "leafIndex", INCLUSION_LABEL)?,
         audit_path: read_hex_hash_array(rec, "auditPath", MAX_INCLUSION_PATH_LEN, INCLUSION_LABEL)?,
+        lineage_hash,
+        prev_hash,
     })
 }
 

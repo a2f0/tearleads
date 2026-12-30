@@ -271,6 +271,7 @@ impl SyncEngine {
         clock: &'a K,
     ) -> Result<SyncHttpClient<'a, H, K>, SyncError> {
         let mut client = SyncHttpClient::new(&self.config.api_origin, http, clock)?;
+        client.set_transparency_manifest(self.transparency_trust_manifest.clone());
         if let Some(sess) = self.session.clone() {
             client.set_session(sess)?;
         }

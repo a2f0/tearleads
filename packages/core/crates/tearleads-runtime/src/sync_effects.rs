@@ -24,6 +24,7 @@ use crate::remote_tape::{RecordedHttpStep, RemoteWorkflowOpState};
 pub(crate) use crate::step_http_port::{StepHttpPort, TapePhase};
 use crate::sync_intent_roots::ReplayWorkItem;
 use crate::sync_root_membership::ParentLanePageState;
+use crate::sync_transparency::TransparencyFollowupOpState;
 
 /// One admitted container document lane inside a batched document-lane page request.
 #[derive(Debug)]
@@ -120,9 +121,31 @@ pub(crate) enum PendingHttpOp {
     Logout {
         request_id: u64,
     },
+    TransparencyFollowup(Box<TransparencyFollowupOpState>),
 }
 
 impl PendingHttpOp {
+    pub(crate) fn inner(&self) -> &Self {
+        match self {
+            Self::TransparencyFollowup(f) => f.original_op.inner(),
+            other => other,
+        }
+    }
+
+    pub(crate) fn inner_mut(&mut self) -> &mut Self {
+        match self {
+            Self::TransparencyFollowup(f) => f.original_op.inner_mut(),
+            other => other,
+        }
+    }
+
+    pub(crate) fn into_inner(self) -> Self {
+        match self {
+            Self::TransparencyFollowup(f) => f.original_op.into_inner(),
+            other => other,
+        }
+    }
+
     pub(crate) const fn request_id(&self) -> u64 {
         match self {
             Self::MintWsTicket { request_id }
@@ -135,6 +158,7 @@ impl PendingHttpOp {
             Self::AttachmentSync(a) => a.request_id,
             Self::SignedRead(r) => r.request_id,
             Self::RemoteWorkflow(r) => r.request_id(),
+            Self::TransparencyFollowup(f) => f.request_id,
         }
     }
 }
@@ -377,7 +401,7 @@ pub(crate) enum CancelledLiveSync {
 
 impl PendingHttpOp {
     pub(crate) fn cancel_live_sync(&mut self) -> Option<CancelledLiveSync> {
-        match self {
+        match self.inner_mut() {
             Self::DocumentSync(doc_op) if !doc_op.cancelled => {
                 doc_op.cancelled = true;
                 let is_meta = doc_op.machine.app_kind()

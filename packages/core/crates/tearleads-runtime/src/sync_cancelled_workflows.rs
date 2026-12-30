@@ -54,6 +54,7 @@ pub(crate) fn cancel_workflow<H: EngineHostCallbacks>(
     reason: CancelReason,
     effects: &mut Vec<HostEffect>,
 ) -> Option<Value> {
+    let op = op.into_inner();
     if let PendingHttpOp::RemoteWorkflow(ref wf) = op
         && let RemoteWorkflowOpState::Tape(st) = wf.as_ref()
     {
@@ -82,7 +83,8 @@ pub(crate) fn cancel_workflow<H: EngineHostCallbacks>(
         | PendingHttpOp::AttachmentSync(_)
         | PendingHttpOp::SignedRead(_)
         | PendingHttpOp::RefreshOrganizationMemberships { .. }
-        | PendingHttpOp::Logout { .. } => None,
+        | PendingHttpOp::Logout { .. }
+        | PendingHttpOp::TransparencyFollowup(_) => None,
     }
 }
 

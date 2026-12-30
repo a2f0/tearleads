@@ -23,36 +23,34 @@ use super::incidents::{
 use super::types::{
     CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
     TransparencyEnforcementOutcome, TransparencyLogScope, VerifiedTransparencyEnforcement,
+    with_storage_dyn,
 };
 use crate::sync::SyncError;
 
-fn record_captured_log<S: StoragePort + ?Sized>(
-    storage: &mut S,
+#[inline(never)]
+fn record_captured_log(
+    storage: &mut dyn StoragePort,
     log_id: &str,
     captured: &mut CapturedTransparencyPins,
 ) -> Result<(), TransparencyEnforcementError> {
     let pin = get_transparency_log_pin(storage, log_id)?;
     let expected_pin = ExpectedTransparencyPin::from_pin(pin.as_ref());
     let (seen_anchor, wit_anchor, queue, seen_size, wit_size) = match pin.as_ref() {
-        Some(existing) => {
-            let seen_a = TransparencyPinAnchor::from_checkpoint(&existing.latest_seen_checkpoint);
-            let wit_a = existing
+        Some(existing) => (
+            Some(TransparencyPinAnchor::from_checkpoint(
+                &existing.latest_seen_checkpoint,
+            )),
+            existing
                 .latest_witnessed_checkpoint
                 .as_ref()
-                .map(TransparencyPinAnchor::from_checkpoint);
-            let s_size = existing.latest_seen_checkpoint.unsigned.tree_size;
-            let w_size = existing
+                .map(TransparencyPinAnchor::from_checkpoint),
+            existing.unwitnessed_checkpoints.clone(),
+            existing.latest_seen_checkpoint.unsigned.tree_size,
+            existing
                 .latest_witnessed_checkpoint
                 .as_ref()
-                .map_or(0, |wit| wit.unsigned.tree_size);
-            (
-                Some(seen_a),
-                wit_a,
-                existing.unwitnessed_checkpoints.clone(),
-                s_size,
-                w_size,
-            )
-        }
+                .map_or(0, |wit| wit.unsigned.tree_size),
+        ),
         None => (None, None, UnwitnessedCheckpointQueue::default(), 0, 0),
     };
     captured.insert_log(
@@ -72,14 +70,13 @@ fn record_captured_log<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Captures durable `transparency_log_pins` for the authoritative logs of
-/// `scopes` before sending an online API request.
+/// Non-generic pin capture for `scopes` before an online request.
 ///
 /// # Errors
-/// Returns [`TransparencyEnforcementError::Refused`] if `manifest` is invalid
-/// or [`TransparencyEnforcementError::Repo`] on storage/corrupt-row failure.
-pub fn capture_expected_transparency_pins<S: StoragePort + ?Sized>(
-    storage: &mut S,
+/// Returns [`TransparencyEnforcementError::Refused`] or [`TransparencyEnforcementError::Repo`].
+#[inline(never)]
+pub fn capture_expected_transparency_pins_dyn(
+    storage: &mut dyn StoragePort,
     manifest: &TransparencyTrustManifest,
     scopes: &[TransparencyLogScope],
 ) -> Result<CapturedTransparencyPins, TransparencyEnforcementError> {
@@ -97,6 +94,14 @@ pub fn capture_expected_transparency_pins<S: StoragePort + ?Sized>(
         };
         let _ = log_ids.insert(log_id);
     }
+    capture_log_ids_dyn(storage, log_ids)
+}
+
+#[inline(never)]
+fn capture_log_ids_dyn(
+    storage: &mut dyn StoragePort,
+    log_ids: BTreeSet<&str>,
+) -> Result<CapturedTransparencyPins, TransparencyEnforcementError> {
     let mut captured = CapturedTransparencyPins::default();
     for log_id in log_ids {
         record_captured_log(storage, log_id, &mut captured)?;
@@ -104,14 +109,27 @@ pub fn capture_expected_transparency_pins<S: StoragePort + ?Sized>(
     Ok(captured)
 }
 
-/// Captures durable `transparency_log_pins` for every log pinned in `manifest`
-/// (global log plus all bound org shards), sorted canonically by `logId`.
+/// Captures durable `transparency_log_pins` for `scopes` before an online request.
 ///
 /// # Errors
-/// Returns [`TransparencyEnforcementError::Refused`] if `manifest` is invalid
-/// or [`TransparencyEnforcementError::Repo`] on storage/corrupt-row failure.
-pub fn capture_all_manifest_transparency_pins<S: StoragePort + ?Sized>(
+/// Returns [`TransparencyEnforcementError::Refused`] or [`TransparencyEnforcementError::Repo`].
+pub fn capture_expected_transparency_pins<S: StoragePort + ?Sized>(
     storage: &mut S,
+    manifest: &TransparencyTrustManifest,
+    scopes: &[TransparencyLogScope],
+) -> Result<CapturedTransparencyPins, TransparencyEnforcementError> {
+    with_storage_dyn(storage, |s| {
+        capture_expected_transparency_pins_dyn(s, manifest, scopes)
+    })
+}
+
+/// Non-generic pin capture for every log pinned in `manifest`.
+///
+/// # Errors
+/// Returns [`TransparencyEnforcementError::Refused`] or [`TransparencyEnforcementError::Repo`].
+#[inline(never)]
+pub fn capture_all_manifest_transparency_pins_dyn(
+    storage: &mut dyn StoragePort,
     manifest: &TransparencyTrustManifest,
 ) -> Result<CapturedTransparencyPins, TransparencyEnforcementError> {
     manifest.validate()?;
@@ -120,11 +138,20 @@ pub fn capture_all_manifest_transparency_pins<S: StoragePort + ?Sized>(
     for shard in manifest.org_shards.values() {
         let _ = log_ids.insert(shard.log_id.as_str());
     }
-    let mut captured = CapturedTransparencyPins::default();
-    for log_id in log_ids {
-        record_captured_log(storage, log_id, &mut captured)?;
-    }
-    Ok(captured)
+    capture_log_ids_dyn(storage, log_ids)
+}
+
+/// Captures durable `transparency_log_pins` for every log pinned in `manifest`.
+///
+/// # Errors
+/// Returns [`TransparencyEnforcementError::Refused`] or [`TransparencyEnforcementError::Repo`].
+pub fn capture_all_manifest_transparency_pins<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    manifest: &TransparencyTrustManifest,
+) -> Result<CapturedTransparencyPins, TransparencyEnforcementError> {
+    with_storage_dyn(storage, |s| {
+        capture_all_manifest_transparency_pins_dyn(s, manifest)
+    })
 }
 
 enum SavepointOutcome<T> {
@@ -153,8 +180,9 @@ enum SingleLogAdvance {
     Refused(KeyingRefusal),
 }
 
-fn advance_single_log_pin<S: StoragePort + ?Sized>(
-    tx: &mut S,
+#[inline(never)]
+fn advance_single_log_pin(
+    tx: &mut dyn StoragePort,
     ctx: &TransparencyEnforcementContext<'_>,
     expected: &ExpectedTransparencyPin,
     bundle: &VerifiedLogProofBundle,
@@ -192,24 +220,24 @@ fn advance_single_log_pin<S: StoragePort + ?Sized>(
     }
 }
 
-fn run_savepoint_atomically<S, T, F>(
-    storage: &mut S,
+#[inline(never)]
+fn run_savepoint_atomically_dyn(
+    storage: &mut dyn StoragePort,
     ctx: &TransparencyEnforcementContext<'_>,
     verified_env: &VerifiedTransparencyProofEnvelope,
-    on_verified: F,
-) -> Result<SavepointOutcome<T>, RepoError>
-where
-    S: StoragePort + ?Sized,
-    F: FnOnce(&mut S, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
-{
-    let mut carry: Option<SavepointOutcome<T>> = None;
+    on_verified: &mut dyn FnMut(
+        &mut dyn StoragePort,
+        &VerifiedTransparencyEnforcement,
+    ) -> Result<(), SyncError>,
+) -> Result<SavepointOutcome<()>, RepoError> {
+    let mut carry: Option<SavepointOutcome<()>> = None;
 
     let sp_res = run_in_savepoint(storage, "enforce_transparency", |tx| {
         let mut committed_pins = BTreeMap::new();
         let mut freshness_by_log = BTreeMap::new();
         let mut degraded_log_ids = Vec::new();
         let mut moved_log_ids = Vec::new();
-        let mut expired_freshness: Option<SavepointOutcome<T>> = None;
+        let mut expired_freshness: Option<SavepointOutcome<()>> = None;
 
         for (log_id, bundle) in &verified_env.bundles {
             let Some(expected) = ctx.captured.get(log_id).map(|entry| &entry.cas) else {
@@ -274,7 +302,7 @@ where
             verified_leaves: verified_env.verified_leaves.clone(),
         };
         match on_verified(tx, &verified) {
-            Ok(value) => Ok(SavepointOutcome::Committed(verified, value)),
+            Ok(()) => Ok(SavepointOutcome::Committed(verified, ())),
             Err(err) => {
                 carry = Some(SavepointOutcome::CommitFailed(err));
                 Err(RepoError::invalid_input("caller commit rollback"))
@@ -301,30 +329,20 @@ where
     }
 }
 
-/// Atomically verifies `ctx.envelope`, advances all affected
-/// `transparency_log_pins` via dual-pin CAS, and executes `on_verified` inside
-/// a single SQLite `SAVEPOINT`.
-///
-/// **Transaction boundary requirement:** callers MUST invoke this function
-/// outside any enclosing SQLite transaction or outer `SAVEPOINT` (place caller
-/// SQLite writes inside `on_verified` instead). On
-/// [`TransparencyEnforcementError::SecurityViolation`] and
-/// [`TransparencyEnforcementError::FreshnessExpired`], this function persists
-/// durable `security_incidents` rows or verified monotonic pins before
-/// returning `Err`; an enclosing transaction that rolls back on `Err` would
-/// discard both.
+/// Non-generic core of [`enforce_transparency_proof_with_commit`].
+/// Callers MUST invoke this outside any enclosing SQLite transaction or `SAVEPOINT`.
 ///
 /// # Errors
 /// Returns [`TransparencyEnforcementError`].
-pub fn enforce_transparency_proof_with_commit<S, T, F>(
-    storage: &mut S,
+#[inline(never)]
+pub fn enforce_transparency_proof_dyn(
+    storage: &mut dyn StoragePort,
     ctx: &TransparencyEnforcementContext<'_>,
-    on_verified: F,
-) -> Result<TransparencyEnforcementOutcome<T>, TransparencyEnforcementError>
-where
-    S: StoragePort + ?Sized,
-    F: FnOnce(&mut S, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
-{
+    on_verified: &mut dyn FnMut(
+        &mut dyn StoragePort,
+        &VerifiedTransparencyEnforcement,
+    ) -> Result<(), SyncError>,
+) -> Result<TransparencyEnforcementOutcome<()>, TransparencyEnforcementError> {
     ctx.manifest.validate()?;
     let crypto_policy = TransparencyVerificationPolicy {
         require_witnessed_inclusion: ctx.policy.require_witnessed_inclusion,
@@ -371,9 +389,12 @@ where
         }
     };
 
-    match run_savepoint_atomically(storage, ctx, &verified_env, on_verified)? {
-        SavepointOutcome::Committed(verified, value) => {
-            Ok(TransparencyEnforcementOutcome::Committed { verified, value })
+    match run_savepoint_atomically_dyn(storage, ctx, &verified_env, on_verified)? {
+        SavepointOutcome::Committed(verified, ()) => {
+            Ok(TransparencyEnforcementOutcome::Committed {
+                verified,
+                value: (),
+            })
         }
         SavepointOutcome::Concurrent(moved_log_ids) => {
             Ok(TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids })
@@ -411,9 +432,48 @@ where
     }
 }
 
-/// Convenience wrapper around [`enforce_transparency_proof_with_commit`] when
-/// no additional SQLite writes need to share the savepoint. Must likewise be
-/// called outside any enclosing SQLite transaction or outer `SAVEPOINT`.
+/// Atomically verifies `ctx.envelope`, advances `transparency_log_pins` via
+/// dual-pin CAS, and runs `on_verified` inside one `SAVEPOINT`.
+///
+/// # Errors
+/// Returns [`TransparencyEnforcementError`].
+pub fn enforce_transparency_proof_with_commit<S, T, F>(
+    storage: &mut S,
+    ctx: &TransparencyEnforcementContext<'_>,
+    on_verified: F,
+) -> Result<TransparencyEnforcementOutcome<T>, TransparencyEnforcementError>
+where
+    S: StoragePort + ?Sized,
+    F: FnOnce(&mut dyn StoragePort, &VerifiedTransparencyEnforcement) -> Result<T, SyncError>,
+{
+    let mut on_verified = Some(on_verified);
+    let mut result: Option<T> = None;
+    let outcome = with_storage_dyn(storage, |s| {
+        enforce_transparency_proof_dyn(s, ctx, &mut |tx, verified| {
+            if let Some(cb) = on_verified.take() {
+                result = Some(cb(tx, verified)?);
+            }
+            Ok(())
+        })
+    })?;
+    match outcome {
+        TransparencyEnforcementOutcome::Committed { verified, .. } => {
+            Ok(TransparencyEnforcementOutcome::Committed {
+                verified,
+                value: result.ok_or_else(|| {
+                    TransparencyEnforcementError::CommitFailed(SyncError::protocol(
+                        "transparency commit callback did not produce a value",
+                    ))
+                })?,
+            })
+        }
+        TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids } => {
+            Ok(TransparencyEnforcementOutcome::ConcurrentPinAdvance { moved_log_ids })
+        }
+    }
+}
+
+/// Convenience wrapper around [`enforce_transparency_proof_dyn`].
 ///
 /// # Errors
 /// Returns [`TransparencyEnforcementError`].
@@ -421,5 +481,7 @@ pub fn enforce_transparency_proof_and_commit<S: StoragePort + ?Sized>(
     storage: &mut S,
     ctx: &TransparencyEnforcementContext<'_>,
 ) -> Result<TransparencyEnforcementOutcome<()>, TransparencyEnforcementError> {
-    enforce_transparency_proof_with_commit(storage, ctx, |_, _| Ok(()))
+    with_storage_dyn(storage, |s| {
+        enforce_transparency_proof_dyn(s, ctx, &mut |_, _| Ok(()))
+    })
 }

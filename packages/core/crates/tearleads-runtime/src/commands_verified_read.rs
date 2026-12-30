@@ -206,6 +206,7 @@ impl WasmSyncRuntime {
         };
         let mut effects = Vec::new();
         if let Err(err) = self.start_initial_admin_get(
+            host,
             now_ms,
             &path,
             |workflow_id| {
@@ -224,8 +225,9 @@ impl WasmSyncRuntime {
         Ok((effects, None))
     }
 
-    pub(super) fn start_initial_admin_get(
+    pub(super) fn start_initial_admin_get<H: EngineHostCallbacks>(
         &mut self,
+        host: &H,
         now_ms: u64,
         path: &str,
         build_op: impl FnOnce(u64) -> RemoteWorkflowOpState,
@@ -237,6 +239,7 @@ impl WasmSyncRuntime {
         };
         let workflow_id = self.driver.alloc_request_id();
         self.start_foreground_http(
+            host,
             PendingHttpOp::RemoteWorkflow(Box::new(build_op(workflow_id))),
             request,
             now_ms,
@@ -324,6 +327,7 @@ impl WasmSyncRuntime {
             Ok(request) => {
                 st.request_id = self.driver.alloc_request_id();
                 self.schedule_remote_http(
+                    host,
                     RemoteWorkflowOpState::VerifiedRead(Box::new(st)),
                     request,
                     effects,

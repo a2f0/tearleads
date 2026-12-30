@@ -105,7 +105,7 @@ where
     let mut incoming = None;
     loop {
         match step(storage, &api_origin, incoming.take())? {
-            Some(path) => incoming = Some(client.get_json(&path, true)),
+            Some(path) => incoming = Some(client.get_json_verified(storage, &path, true)),
             None => return Ok(()),
         }
     }

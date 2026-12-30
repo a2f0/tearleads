@@ -9,15 +9,15 @@ import type {
 } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
-import { isTransientDatabaseFailure } from "../../utils/databaseErrors";
 import { computeAttachmentSlotIdHash } from "../../workflows/transparency/activeLog";
-import { sequenceAndSignTransparencyLog } from "../../workflows/transparency/checkpointSigner";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
 import {
+  drainTransparencyLogForEnvelope,
   MAX_ENVELOPE_REQUIRED_LEAVES,
   resolveTransparencySigningKey,
+  type TransparencyDrainGuard,
 } from "../../workflows/transparency/proofEnvelope";
-import { createQuarantinedLeafReporter } from "../../workflows/transparency/sequenceSweep";
+import { TransparencyLogError } from "../../workflows/transparency/readLog";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   type DocumentContentKeyEpochRef,
@@ -158,33 +158,29 @@ async function queryMatchedAttachmentBindLeaves(
 async function drainActiveLogForAttachmentRead(
   runtime: ApiServiceRuntime,
   logId: string,
+  drainGuard?: TransparencyDrainGuard | undefined,
 ): Promise<boolean> {
-  const signingKey = resolveTransparencySigningKey(
-    logId,
-    runtime.transparencySigningKeys,
-  );
-  if (signingKey === undefined) {
-    return false;
-  }
   try {
-    await sequenceAndSignTransparencyLog(runtime.db, {
+    return await drainTransparencyLogForEnvelope(
+      {
+        db: runtime.db,
+        drainGuard,
+        reportFailure:
+          runtime.reportTransparencyFailure ?? reportBackgroundFailure,
+        signingKey: () =>
+          resolveTransparencySigningKey(logId, runtime.transparencySigningKeys),
+      },
       logId,
-      onQuarantinedLeaf: createQuarantinedLeafReporter(
-        undefined,
-        runtime.reportTransparencyFailure ?? reportBackgroundFailure,
-      ),
-      signingKey,
-    });
-    return true;
-  } catch (error) {
-    if (isTransientDatabaseFailure(error)) {
-      throw error;
-    }
-    throw new TransparencyProofServiceError(
-      "Transparency log sequencing or checkpoint signing failed",
-      503,
-      { cause: error },
     );
+  } catch (error) {
+    if (error instanceof TransparencyLogError) {
+      throw new TransparencyProofServiceError(
+        error.message,
+        error.status === 404 ? 503 : error.status,
+        { cause: error },
+      );
+    }
+    throw error;
   }
 }
 
@@ -228,6 +224,7 @@ export async function loadMatchedAttachmentBindLeaves(
   logId: string,
   expectedList: readonly ExpectedAttachmentBindLeaf[],
   isolateMissing: boolean,
+  drainGuard?: TransparencyDrainGuard | undefined,
 ): Promise<Map<string, CanonicalTransparencyLeaf>> {
   const [log] = await runtime.db
     .select({
@@ -255,7 +252,7 @@ export async function loadMatchedAttachmentBindLeaves(
   if (
     matched.size < expectedList.length &&
     log.status === "active" &&
-    (await drainActiveLogForAttachmentRead(runtime, logId))
+    (await drainActiveLogForAttachmentRead(runtime, logId, drainGuard))
   ) {
     matched = await queryMatchedAttachmentBindLeaves(
       runtime,

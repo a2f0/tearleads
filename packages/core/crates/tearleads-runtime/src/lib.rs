@@ -191,6 +191,7 @@ mod sync_state;
 mod sync_step_lanes;
 mod sync_step_setup;
 mod sync_stored_device;
+mod sync_transparency;
 mod sync_workflow_codec;
 
 #[cfg(test)]
@@ -323,6 +324,8 @@ mod tests_proto_slices;
 mod tests_proto_sync_remote;
 #[cfg(test)]
 mod tests_proto_sync_unwrap;
+#[cfg(test)]
+mod tests_proto_transparency;
 #[cfg(all(test, feature = "dev-services"))]
 mod tests_proto_vfs;
 #[cfg(all(test, feature = "dev-services"))]

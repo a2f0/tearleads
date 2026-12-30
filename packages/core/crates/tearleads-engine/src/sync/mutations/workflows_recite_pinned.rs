@@ -307,7 +307,7 @@ where
         };
         attempted += 1;
         let resp = match client
-            .post_json(&endpoint, Some(&plan.request), true)
+            .post_json_verified(storage, &endpoint, Some(&plan.request), true)
             .map_err(classify_container_mutation_http_error)
         {
             Ok(resp) => resp,

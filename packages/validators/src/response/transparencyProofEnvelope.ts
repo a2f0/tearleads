@@ -24,6 +24,8 @@ export const TransparencyInclusionProofEntrySchema = loosePlainObject({
   auditPath: arraySchema(sha256HexStringSchema, MAX_TRANSPARENCY_PROOF_NODES),
   leafHash: sha256HexStringSchema,
   leafIndex: safeNonNegativeIntegerSchema,
+  lineageHash: sha256HexStringSchema.optional(),
+  prevHash: sha256HexStringSchema.nullable().optional(),
 });
 
 export type TransparencyInclusionProofEntry = z.infer<

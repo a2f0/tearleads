@@ -6784,6 +6784,10 @@ export type components = {
             leafHash: string;
             /** @description Zero-based dense leaf index in the transparency log. */
             leafIndex: number;
+            /** @description Optional 64-character lowercase hex lineage digest for this leaf (e.g. bundleHash for DEK bundles, eventHash for attachment bindings) so cold clients can match prevHash hints without extra round-trips. */
+            lineageHash?: string;
+            /** @description Optional 64-character lowercase hex predecessor lineage digest committed in this leaf, or null on an initial leaf. */
+            prevHash?: string | null;
         } & {
             [key: string]: unknown;
         };

@@ -32,7 +32,7 @@ pub(crate) const SYNC_LIFECYCLE_SLICES: &[SliceId] = &[
 pub(crate) fn init_sync_runtime_core(
     state: &mut WasmEngineState,
     cfg: SyncEngineConfig,
-) -> &WasmSyncRuntime {
+) -> &mut WasmSyncRuntime {
     let user_id = cfg.user_id.clone();
     let carried_root_binding = state
         .sync
@@ -397,6 +397,7 @@ mod tests {
                 app_kind: Some("documents".to_owned()),
                 user_id: "alice".to_owned(),
                 device_id: "dev-http".to_owned(),
+                transparency_trust_manifest_json: None,
             },
         )?;
         let _: SyncSetSessionResponse = h.call(

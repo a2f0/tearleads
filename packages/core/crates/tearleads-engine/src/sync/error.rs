@@ -25,7 +25,7 @@ pub use error_types::{
 
 #[path = "http_error.rs"]
 mod http_error;
-pub(super) use http_error::{classify_http_error, parse_json_response_body, parse_retry_after_ms};
+pub(crate) use http_error::{classify_http_error, parse_json_response_body, parse_retry_after_ms};
 pub use http_error::{find_header, is_captive_portal_http_response};
 
 #[path = "own_device_fault.rs"]

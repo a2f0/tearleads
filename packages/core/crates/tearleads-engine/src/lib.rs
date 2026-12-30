@@ -360,4 +360,8 @@ mod transparency_enforce_evidence_tests;
 #[cfg(test)]
 mod transparency_enforce_tests;
 #[cfg(test)]
+mod transparency_wire_followup_tests;
+#[cfg(test)]
+mod transparency_wire_tests;
+#[cfg(test)]
 mod verified_read_race_tests;

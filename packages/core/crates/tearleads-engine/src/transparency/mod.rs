@@ -7,15 +7,36 @@
 //! cache publication never commit ahead of verified transparency proofs.
 
 mod enforce;
+mod extract;
+mod extract_containers;
+mod extract_documents;
+mod extract_principals;
 mod incidents;
+mod route;
 mod types;
+mod wire;
+mod wire_followup;
+mod wire_verify;
 
 pub use enforce::{
-    capture_all_manifest_transparency_pins, capture_expected_transparency_pins,
-    enforce_transparency_proof_and_commit, enforce_transparency_proof_with_commit,
+    capture_all_manifest_transparency_pins, capture_all_manifest_transparency_pins_dyn,
+    capture_expected_transparency_pins, capture_expected_transparency_pins_dyn,
+    enforce_transparency_proof_and_commit, enforce_transparency_proof_dyn,
+    enforce_transparency_proof_with_commit,
 };
+pub use extract::{ExtractedObligation, extract_transparency_obligation};
+pub use route::{
+    TransparencyRouteKind, build_consistency_proof_path, build_inclusion_proof_path,
+    classify_transparency_route, extract_pathname, percent_encode_log_id,
+};
+pub(crate) use types::with_storage_dyn;
 pub use types::{
     CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
     TransparencyEnforcementOutcome, TransparencyIncidentReport, TransparencyLogScope,
-    VerifiedTransparencyEnforcement,
+    VerifiedTransparencyCoordsCache, VerifiedTransparencyEnforcement,
 };
+pub use wire::{
+    KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER, TransparencyInFlight, WireVerifyMeta, WireVerifyStep,
+    prepare_transparency_request_dyn, start_transparency_response_verify_dyn,
+};
+pub use wire_followup::TransparencyFollowupMachine;

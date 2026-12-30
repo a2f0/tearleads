@@ -492,9 +492,6 @@
     "packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs": {
       "rustTooManyArguments": 5
     },
-    "packages/core/crates/tearleads-engine/src/sync/document_pull_settle.rs": {
-      "rustTooManyArguments": 1
-    },
     "packages/core/crates/tearleads-engine/src/sync/document_push_seed.rs": {
       "rustTooManyArguments": 1
     },

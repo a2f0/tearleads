@@ -18,7 +18,9 @@ use super::containers::container_roles::{names_another_document, require_signed_
 use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::device_keys::EpochSecretMap;
 use super::document_loro_isolation::{OwnedLoroWindowScope, next_pull_page_frontier};
-use super::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page_in_window};
+use super::document_pull::{
+    ApplyPulledPageInput, judge_and_apply_pulled_document_page_with_transparency,
+};
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_stale_heal_support::{collect_document_container_keks, req_field};
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
@@ -367,7 +369,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     let writer_public_keys = page
         .held
         .effective_signers_for_org(deps.exec, Some(&organization_id));
-    let applied_res = judge_and_apply_pulled_document_page_in_window(
+    let applied_res = judge_and_apply_pulled_document_page_with_transparency(
         deps.storage,
         deps.crypto,
         &page.response,
@@ -392,6 +394,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
             now_iso: deps.env.now_iso,
         },
         window_scope.as_ref().map(OwnedLoroWindowScope::as_ref),
+        Some(deps.exec.verified_transparency_coords()),
     );
     drop(writer_public_keys);
     if window_scope.is_some() {

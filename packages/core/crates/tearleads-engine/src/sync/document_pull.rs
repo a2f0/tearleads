@@ -24,8 +24,9 @@ use super::document_pull_judge::{
     JudgePageContext, JudgedPullPage, judge_pulled_updates_on_scratch,
 };
 use super::document_pull_settle::{
-    build_pull_page_position, build_remote_tail_rows, build_updated_document_row,
-    settle_matching_queued_updates_by_content, settle_pulled_verdicts_and_loro_window,
+    PulledPageSettleContext, build_pull_page_position, build_remote_tail_rows,
+    build_updated_document_row, settle_matching_queued_updates_by_content,
+    settle_pulled_verdicts_and_loro_window,
 };
 pub use super::document_sync_types::{AppliedPullPageOutcome, DocumentPullBatchResult};
 use super::document_sync_wire::{
@@ -39,6 +40,7 @@ use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_finalize::lost_ops::maybe_mark_reconcile_lost_ops;
 use super::tail_settlement::reconstruct_document_from_storage;
 use super::{SyncError, validate_path_segment};
+use crate::transparency::VerifiedTransparencyCoordsCache;
 
 /// Running void-verdict judge identifier (matches `DOCUMENT_VOID_RULES_VERSION`).
 pub const DOCUMENT_VERDICT_JUDGE: &str = "void-rules-8:loro-rs-1.20.0";
@@ -272,6 +274,27 @@ pub fn judge_and_apply_pulled_document_page_in_window<
     input: &ApplyPulledPageInput<'_>,
     window: Option<LoroReadWindowScope<'_>>,
 ) -> Result<AppliedPullPageOutcome, SyncError> {
+    judge_and_apply_pulled_document_page_with_transparency(
+        storage, crypto, response, input, window, None,
+    )
+}
+
+/// Like [`judge_and_apply_pulled_document_page_in_window`], also threading
+/// verified Gate 3 DEK inclusion coordinates into `document_verified_attribution`.
+///
+/// # Errors
+/// As for [`judge_and_apply_pulled_document_page`].
+pub fn judge_and_apply_pulled_document_page_with_transparency<
+    S: StoragePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+>(
+    storage: &mut S,
+    crypto: &C,
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+    window: Option<LoroReadWindowScope<'_>>,
+    transparency_coords: Option<&VerifiedTransparencyCoordsCache>,
+) -> Result<AppliedPullPageOutcome, SyncError> {
     if get_document_purge_checkpoint(storage, &response.document_id)?.is_some() {
         return Err(SyncError::Protocol(format!(
             "refusing pull page for terminally purged document {}",
@@ -342,7 +365,14 @@ pub fn judge_and_apply_pulled_document_page_in_window<
         }
     };
 
-    match commit_pulled_page_to_storage(storage, response, input, &judged, opened_window) {
+    match commit_pulled_page_to_storage(
+        storage,
+        response,
+        input,
+        &judged,
+        opened_window,
+        transparency_coords,
+    ) {
         Ok(outcome) => Ok(outcome),
         Err(err) => {
             if let Some(scope) = opened_window {
@@ -359,6 +389,7 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
     input: &ApplyPulledPageInput<'_>,
     judged: &JudgedPullPage,
     opened_window: Option<LoroReadWindowScope<'_>>,
+    transparency_coords: Option<&VerifiedTransparencyCoordsCache>,
 ) -> Result<AppliedPullPageOutcome, SyncError> {
     let final_frontier = encode_version_vector(&judged.scratch);
     let accepted_ids: Vec<_> = judged.accepted.iter().map(|u| u.id.clone()).collect();
@@ -415,13 +446,16 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
         let _ = touch_or_upsert_document(tx, &doc_row)?;
         settle_pulled_verdicts_and_loro_window(
             tx,
-            response,
-            input,
-            judged,
-            &accepted_ids,
-            &processed_ids,
-            &pull_pos,
-            has_incomplete,
+            &PulledPageSettleContext {
+                response,
+                input,
+                judged,
+                accepted_ids: &accepted_ids,
+                processed_ids: &processed_ids,
+                pull_pos: &pull_pos,
+                has_incomplete,
+                transparency_coords,
+            },
             opened_window,
         )?;
         maybe_mark_reconcile_lost_ops(

@@ -324,7 +324,7 @@ where
             }
 
             let promote_body = build_staged_promote_body(primary_plan, &stage_id);
-            match client.post_json(endpoint_path, Some(&promote_body), true) {
+            match client.post_json_verified(storage, endpoint_path, Some(&promote_body), true) {
                 Ok(resp) => {
                     let carried_heads: Vec<ContainerMutationPlanHead> =
                         carried_plans.iter().map(|p| p.head.clone()).collect();

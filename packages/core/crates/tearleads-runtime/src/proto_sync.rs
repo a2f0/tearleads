@@ -49,7 +49,11 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             .to_owned();
         let user_id = require_non_empty(&request.user_id, "userId")?.to_owned();
         let device_id = require_non_empty(&request.device_id, "deviceId")?.to_owned();
-        let _ = init_sync_runtime_core(
+        let manifest = crate::sync_transparency::parse_opt_transparency_manifest(
+            request.transparency_trust_manifest_json.as_deref(),
+        )
+        .map_err(EngineProtoError::from_cmd_err)?;
+        let rt = init_sync_runtime_core(
             self.state,
             SyncEngineConfig {
                 api_origin,
@@ -58,6 +62,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
                 device_id,
             },
         );
+        rt.engine.set_transparency_manifest(manifest);
         let status = status_after_credential_change(self.state)?;
         Ok(SyncInitResponse { status })
     }

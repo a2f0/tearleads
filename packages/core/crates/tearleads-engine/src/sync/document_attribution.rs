@@ -43,6 +43,7 @@ pub(super) struct VerifiedSpanUpdateInput<'a> {
     pub(super) writer_key_fingerprint: &'a str,
     pub(super) signed_at: &'a str,
     pub(super) server_created_at: &'a str,
+    pub(super) transparency: Option<&'a TransparencyProofCoords>,
 }
 
 /// Decodes Loro counter spans from `[partial_start_vv, partial_end_vv]` into one
@@ -63,7 +64,7 @@ pub(super) fn build_verified_incoming_update(
         authority_kind: AttributionAuthorityKind::Direct,
         signed_at: input.signed_at.to_owned(),
         server_created_at: input.server_created_at.to_owned(),
-        transparency: TransparencyProofCoords::default(),
+        transparency: input.transparency.cloned().unwrap_or_default(),
         spans,
     })
 }
@@ -85,6 +86,7 @@ pub(super) fn build_verified_incoming_updates_from_credited(
             writer_key_fingerprint: &item.writer_key_fingerprint,
             signed_at: &item.signed_at,
             server_created_at: &item.created_at,
+            transparency: None,
         })?);
     }
     Ok(out)
@@ -440,6 +442,7 @@ mod tests {
             writer_key_fingerprint: "fp-m",
             signed_at: "2026-04-10T00:01:00.000Z",
             server_created_at: "2026-04-10T00:01:01.000Z",
+            transparency: None,
         })
         .unwrap();
         let written = record_document_verified_attribution_in_tx(

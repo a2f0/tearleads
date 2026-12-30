@@ -432,7 +432,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    match client.post_json(endpoint_path, Some(&primary_plan.request), true) {
+    match client.post_json_verified(storage, endpoint_path, Some(&primary_plan.request), true) {
         Ok(resp) => {
             let ack = parse_and_verify_container_rotation_ack(&primary_plan.head, &[], &resp)?;
             Ok(SubmittedContainerRotation {
@@ -482,7 +482,7 @@ where
                 obj.insert("containerRekeys".to_owned(), Value::Array(carried_reqs));
             }
             let resp = client
-                .post_json(endpoint_path, Some(&body), true)
+                .post_json_verified(storage, endpoint_path, Some(&body), true)
                 .map_err(classify_container_mutation_http_error)?;
             let carried_heads: Vec<ContainerMutationPlanHead> =
                 carried_plans.iter().map(|p| p.head.clone()).collect();

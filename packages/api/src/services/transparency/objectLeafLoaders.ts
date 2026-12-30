@@ -13,6 +13,7 @@ import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/lea
 import {
   resolveCommittedTransparencyLeafHashes,
   resolveTransparencySigningKey,
+  type TransparencyDrainGuard,
 } from "../../workflows/transparency/proofEnvelope";
 import { TransparencyLogError } from "../../workflows/transparency/readLog";
 import type { ApiServiceRuntime } from "../runtime";
@@ -306,10 +307,12 @@ export async function resolveCommittedLeafHashesOrThrow(
   runtime: ApiServiceRuntime,
   logId: string,
   requiredLeafHashes: readonly string[],
+  drainGuard?: TransparencyDrainGuard | undefined,
 ): Promise<ReadonlySet<string>> {
   try {
     return await resolveCommittedTransparencyLeafHashes({
       db: runtime.db,
+      drainGuard,
       logId,
       reportFailure:
         runtime.reportTransparencyFailure ?? reportBackgroundFailure,

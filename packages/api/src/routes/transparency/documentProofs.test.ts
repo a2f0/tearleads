@@ -4,6 +4,7 @@ import {
   transparencyLogEntries,
   transparencyLogPendingLeaves,
 } from "@tearleads/api-shared/schema";
+import { computeDocumentContentKeyBundleHash } from "@tearleads/crypto";
 import {
   DOCUMENT_SYNC_ERROR_CODES,
   isDocumentCreateResponse,
@@ -241,7 +242,8 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
     expect(isQueryDocumentPullsResponse(pullBatch)).toBe(true);
     await verifyAndAdvancePin(pullBatch.transparencyProof, 2);
 
-    // 6. GET /documents/:documentId/dek-log (proves both epochs + their opening manifests).
+    // 6. GET /documents/:documentId/dek-log (proves both epochs + their opening manifests,
+    //    and attaches cold-client lineageHash/prevHash hints on each inclusion entry).
     const dekLogRes = await app.request(`/documents/${doc1.id}/dek-log`, {
       headers: pinnedHeaders(false),
       method: "GET",
@@ -250,7 +252,43 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
     const dekLog = await dekLogRes.json();
     expect(isDocumentDekLogResponse(dekLog)).toBe(true);
     expect(dekLog.epochs).toHaveLength(2);
-    await verifyAndAdvancePin(dekLog.transparencyProof, 4);
+    const dekLogBundle = await verifyAndAdvancePin(dekLog.transparencyProof, 4);
+    const epoch1BundleHash = await computeDocumentContentKeyBundleHash(
+      dekLog.epochs[0].signedBundle,
+    );
+    const epoch2BundleHash = await computeDocumentContentKeyBundleHash(
+      dekLog.epochs[1].signedBundle,
+    );
+    expect(
+      dekLogBundle.inclusions.find((i) => i.lineageHash === epoch1BundleHash)
+        ?.prevHash,
+    ).toBeNull();
+    expect(
+      dekLogBundle.inclusions.find((i) => i.lineageHash === epoch2BundleHash)
+        ?.prevHash,
+    ).toBe(epoch1BundleHash);
+
+    // 6b. Idempotent retry of a DEK-carrying POST /documents/:documentId/sync
+    //     (where epochCreated === false after an earlier 503) still attaches
+    //     the requested contentKeyBundle leaf proof.
+    const carriedSyncReq = await createSignedDocumentSyncRequest({
+      created: unlinkedDoc1,
+      includeContentKeyBundle: true,
+      owner: alice,
+      root,
+    });
+    const carriedSyncRetry = await postJson(
+      `/documents/${doc1.id}/sync`,
+      carriedSyncReq.request,
+    );
+    expect(isDocumentSyncResponse(carriedSyncRetry)).toBe(true);
+    const carriedBundle = await verifyAndAdvancePin(
+      carriedSyncRetry.transparencyProof,
+      1,
+    );
+    expect(
+      carriedBundle.inclusions.some((i) => i.lineageHash === epoch2BundleHash),
+    ).toBe(true);
 
     // 7. POST /documents/pulls/query per-item 409 isolation: drop doc2's DEK
     //    log entries so doc2 isolates as per-item 409 `document_sync_conflict`

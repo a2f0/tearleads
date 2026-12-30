@@ -149,7 +149,8 @@ where
         (durable, durable_body) = load_or_save_attempt(storage, &candidate)?;
     }
 
-    let http_result = client.post_json("/organizations", Some(&durable_body), true);
+    let http_result =
+        client.post_json_verified(storage, "/organizations", Some(&durable_body), true);
     let (result_ok, result_is_http, http_status, error_code) = match &http_result {
         Ok(_) => (true, false, 0, ""),
         Err(SyncError::HttpStatus(http)) => (
@@ -312,7 +313,7 @@ where
         "replacesOrganizationId".to_owned(),
         Value::String(replaced_organization_id.to_owned()),
     );
-    let raw = client.post_json("/organizations", Some(&body), true)?;
+    let raw = client.post_json_verified(storage, "/organizations", Some(&body), true)?;
     let response = parse_create_organization_response(&raw)?;
     let verifier_pk = resolve_replacement_verifier_key(
         storage,

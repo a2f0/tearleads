@@ -170,7 +170,7 @@ function buildCursorPredicate(input: {
   );
 }
 
-function resolveRecoverablePageLimit(limit: number | undefined): number {
+export function resolveRecoverablePageLimit(limit: number | undefined): number {
   return Math.min(
     MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
     Math.max(
@@ -292,7 +292,6 @@ export interface RecoverableAttachmentPageResult {
   readonly attachments: RecoverableBlobAttachmentSummary[];
   readonly exhausted: boolean;
   readonly nextCursor?: RecoverableAttachmentPageCursor | undefined;
-  readonly pageLimit: number;
 }
 
 export async function runListRecoverableDocumentAttachmentsPage(
@@ -323,7 +322,7 @@ export async function runListRecoverableDocumentAttachmentsPage(
       }
     : undefined;
   if (rows.length === 0) {
-    return { attachments: [], exhausted: true, pageLimit };
+    return { attachments: [], exhausted: true };
   }
 
   const blobIds = uniqueSortedStrings(rows.map((row) => row.blobId));
@@ -358,7 +357,6 @@ export async function runListRecoverableDocumentAttachmentsPage(
     attachments: summaries,
     exhausted,
     ...(nextCursor === undefined ? {} : { nextCursor }),
-    pageLimit,
   };
 }
 

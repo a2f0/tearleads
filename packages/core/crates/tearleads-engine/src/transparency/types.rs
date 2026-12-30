@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::document_attribution::TransparencyProofCoords;
 use tearleads_client::repos::transparency_pins::{ExpectedTransparencyPin, TransparencyLogPin};
 use tearleads_core::keying::KeyingRefusal;
 use tearleads_core::transparency::{
@@ -241,6 +243,98 @@ impl TransparencyEnforcementError {
             )),
             Self::Repo(err) => SyncError::Repo(err),
             Self::CommitFailed(err) => err,
+        }
+    }
+}
+
+struct StorageRef<'a, S: StoragePort + ?Sized>(&'a mut S);
+
+impl<S: StoragePort + ?Sized> StoragePort for StorageRef<'_, S> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        self.0.exec(query)
+    }
+    fn exec_many(
+        &mut self,
+        sql: &str,
+        batch: &[Vec<tearleads_client::ports::SqlValue>],
+    ) -> Result<u64, PortError> {
+        self.0.exec_many(sql, batch)
+    }
+    fn exec_batch(&mut self, queries: &[SqlQuery]) -> Result<Vec<SqlQueryResult>, PortError> {
+        self.0.exec_batch(queries)
+    }
+}
+
+pub(crate) fn with_storage_dyn<S: StoragePort + ?Sized, R>(
+    storage: &mut S,
+    f: impl FnOnce(&mut dyn StoragePort) -> R,
+) -> R {
+    f(&mut StorageRef(storage))
+}
+
+const MAX_COORD_CACHE_ENTRIES: usize = 512;
+
+/// Bounded in-memory cache mapping verified `(document_id, content_key_epoch)`
+/// pairs to committed transparency log inclusion coordinates for
+/// `document_verified_attribution`.
+#[derive(Debug, Default, Clone)]
+pub struct VerifiedTransparencyCoordsCache {
+    by_doc_epoch: BTreeMap<(String, u32), TransparencyProofCoords>,
+}
+
+impl VerifiedTransparencyCoordsCache {
+    /// Records verified DEK inclusion coordinates from an enforced response.
+    pub fn record_from_verified(
+        &mut self,
+        obligation: &super::extract::ExtractedObligation,
+        verified: &VerifiedTransparencyEnforcement,
+        overflow_coords: &BTreeMap<String, TransparencyProofCoords>,
+    ) {
+        if obligation.attribution_dek_leaves.is_empty() {
+            return;
+        }
+        for (doc_id, epoch, leaf_hash) in &obligation.attribution_dek_leaves {
+            let coords = verified
+                .verified_leaves
+                .iter()
+                .find(|v| v.leaf_hash == *leaf_hash)
+                .map(|v| TransparencyProofCoords {
+                    log_id: Some(v.log_id.clone()),
+                    tree_size: i64::try_from(v.tree_size).ok(),
+                    leaf_index: i64::try_from(v.leaf_index).ok(),
+                })
+                .or_else(|| overflow_coords.get(leaf_hash).cloned());
+            if let Some(coords) = coords {
+                if self.by_doc_epoch.len() >= MAX_COORD_CACHE_ENTRIES {
+                    let _ = self.by_doc_epoch.pop_first();
+                }
+                let _ = self.by_doc_epoch.insert((doc_id.clone(), *epoch), coords);
+            }
+        }
+    }
+
+    /// Looks up verified transparency coordinates for `(document_id, content_key_epoch)`.
+    #[must_use]
+    pub fn get_for_doc_epoch(
+        &self,
+        document_id: &str,
+        content_key_epoch: u32,
+    ) -> TransparencyProofCoords {
+        self.by_doc_epoch
+            .get(&(document_id.to_owned(), content_key_epoch))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Merges newly verified coordinates from `other` into `self`.
+    pub fn merge_from(&mut self, other: &Self) {
+        for (key, coords) in &other.by_doc_epoch {
+            if self.by_doc_epoch.len() >= MAX_COORD_CACHE_ENTRIES
+                && !self.by_doc_epoch.contains_key(key)
+            {
+                let _ = self.by_doc_epoch.pop_first();
+            }
+            let _ = self.by_doc_epoch.insert(key.clone(), coords.clone());
         }
     }
 }

@@ -39,6 +39,7 @@ use super::mutations::wraps::CallerUnwrapKeys;
 use super::people_with_newer_keys::{AskedPeople, KeptFolderKeys};
 pub use super::people_with_newer_keys::{MAX_HINTED_USER_KEY_EPOCHS, insert_hinted_user_key_epoch};
 use crate::admin::member_key_look::UnfinishedKeyLook;
+use crate::transparency::VerifiedTransparencyCoordsCache;
 
 /// Production [`SyncLaneExecutor`] implementing cryptographically verified
 /// container, document, and attachment synchronization without any synthetic
@@ -73,6 +74,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) hinted_user_key_epochs: StringMap<u32>,
     pub(super) loro_lifetime: super::document_loro_isolation::LoroLifetimeState,
     pub(super) signed_access_side_effects: SignedAccessSideEffects,
+    pub(super) verified_transparency_coords: VerifiedTransparencyCoordsCache,
     stats: SyncExecutorStats,
 }
 
@@ -145,8 +147,20 @@ impl DefaultSyncLaneExecutor {
             hinted_user_key_epochs: StringMap::new(),
             loro_lifetime: super::document_loro_isolation::LoroLifetimeState::default(),
             signed_access_side_effects: SignedAccessSideEffects::default(),
+            verified_transparency_coords: VerifiedTransparencyCoordsCache::default(),
             stats: SyncExecutorStats::default(),
         }
+    }
+
+    /// Merges newly verified DEK transparency coordinates into this executor.
+    pub fn merge_transparency_coords(&mut self, cache: &VerifiedTransparencyCoordsCache) {
+        self.verified_transparency_coords.merge_from(cache);
+    }
+
+    /// Verified DEK inclusion coordinates for `document_verified_attribution`.
+    #[must_use]
+    pub const fn verified_transparency_coords(&self) -> &VerifiedTransparencyCoordsCache {
+        &self.verified_transparency_coords
     }
 
     /// Registers one trusted `(userId, deviceId, keyFingerprint) -> publicKey` binding,

@@ -1,6 +1,8 @@
 //! Configuration, dependency bundle, lane-executor trait, and report types for
 //! [`super::coordinator::SyncEngine`].
 
+use std::sync::Arc;
+
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
@@ -12,6 +14,7 @@ use tearleads_client::sync::pauses::{
     transition_org_sync_pause_read,
 };
 use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::transparency::TransparencyTrustManifest;
 
 use crate::blobs::BlobStorePort;
 
@@ -22,6 +25,29 @@ use super::projections_wire::HeldProjectionCitations;
 use super::purge_standing::is_refused_deletion;
 use super::realtime_interest::InterestContainerNode;
 use super::signed_reads::{SignedReadOutcome, SignedReadStep};
+
+impl super::coordinator::SyncEngine {
+    /// Attaches an optional Gate 3 [`TransparencyTrustManifest`] to this engine.
+    #[must_use]
+    pub fn with_transparency_manifest(
+        mut self,
+        manifest: Option<Arc<TransparencyTrustManifest>>,
+    ) -> Self {
+        self.transparency_trust_manifest = manifest;
+        self
+    }
+
+    /// Replaces the optional Gate 3 [`TransparencyTrustManifest`].
+    pub fn set_transparency_manifest(&mut self, manifest: Option<Arc<TransparencyTrustManifest>>) {
+        self.transparency_trust_manifest = manifest;
+    }
+
+    /// Configured Gate 3 [`TransparencyTrustManifest`], if enabled.
+    #[must_use]
+    pub fn transparency_manifest(&self) -> Option<&Arc<TransparencyTrustManifest>> {
+        self.transparency_trust_manifest.as_ref()
+    }
+}
 
 /// Closed lifecycle state of one [`super::coordinator::SyncEngine`] instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -406,5 +432,18 @@ impl OrganizationPauseGate {
 
     pub(super) fn clear_parked(&mut self) {
         self.parked_lanes.clear();
+    }
+}
+
+impl std::fmt::Debug for super::coordinator::SyncEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncEngine")
+            .field("config", &self.config)
+            .field("lifecycle", &self.lifecycle)
+            .field("session", &self.session)
+            .field("realtime_state", self.realtime().connection_state())
+            .field("pause_read", &self.pause_gate.read_state())
+            .field("tree_ready", &self.tree_ready)
+            .finish_non_exhaustive()
     }
 }

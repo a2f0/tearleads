@@ -75,6 +75,7 @@ impl WasmSyncRuntime {
             bg_revocation: false,
         }));
         self.start_foreground_http(
+            host,
             PendingHttpOp::RemoteWorkflow(Box::new(op)),
             request,
             now_ms,
@@ -145,7 +146,7 @@ impl WasmSyncRuntime {
             bg_attempts: prior_attempts,
             bg_revocation: revocation,
         }));
-        self.schedule_remote_http(op, request, effects);
+        self.schedule_remote_http(host, op, request, effects);
     }
 
     pub(crate) fn deliver_org_read_model_page<H: EngineHostCallbacks>(
@@ -196,6 +197,7 @@ impl WasmSyncRuntime {
                         st.sent_at_epoch = st.sent_at_epoch.is_some().then(|| self.trust_epoch());
                         st.path_and_query = path_and_query;
                         self.schedule_remote_http(
+                            host,
                             RemoteWorkflowOpState::OrgReadModel(Box::new(st)),
                             next_request,
                             effects,

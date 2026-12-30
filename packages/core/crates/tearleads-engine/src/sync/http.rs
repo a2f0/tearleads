@@ -4,10 +4,15 @@
 //! `202 principal_history_preparation_pending` retry loops, and structured
 //! error decoding.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 use tearleads_client::ports::{
     ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse,
 };
+use tearleads_core::transparency::TransparencyTrustManifest;
+
+use crate::transparency::VerifiedTransparencyCoordsCache;
 
 use super::SyncError;
 pub use super::error::find_header;
@@ -18,6 +23,8 @@ pub use super::origin::canonical_auth_origin;
 use super::people_with_newer_keys::SpentOnKeys;
 use json_body::parse_json_body;
 
+#[path = "http_transparency.rs"]
+mod http_transparency;
 // sync/mod.rs has no line left.
 #[path = "json_body.rs"]
 pub(super) mod json_body;
@@ -49,30 +56,18 @@ impl PrepAttemptState {
 
 /// Target-neutral HTTP transport client over [`HttpPort`] and [`ClockPort`].
 pub struct SyncHttpClient<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> {
-    api_origin: String,
+    pub(super) api_origin: String,
     http: &'a mut H,
     clock: &'a K,
     session: Option<SessionContext>,
-    last_api_version: Option<u64>,
+    pub(super) last_api_version: Option<u64>,
     requests_sent: usize,
     /// What the write that this client was made for has sent for the keys of its folders.
     pub(super) spent_on_keys: SpentOnKeys,
-    max_preparation_attempts: u32,
+    pub(super) max_preparation_attempts: u32,
     preparation_wait: Option<Box<dyn FnMut(u64)>>,
-}
-
-impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> std::fmt::Debug for SyncHttpClient<'_, H, K> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SyncHttpClient")
-            .field("api_origin", &self.api_origin)
-            .field(
-                "authenticated_user_id",
-                &self.session.as_ref().map(|s| s.user_id.as_str()),
-            )
-            .field("last_api_version", &self.last_api_version)
-            .field("max_preparation_attempts", &self.max_preparation_attempts)
-            .finish()
-    }
+    pub(super) transparency_manifest: Option<Arc<TransparencyTrustManifest>>,
+    pub(super) transparency_coords: VerifiedTransparencyCoordsCache,
 }
 
 impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
@@ -91,6 +86,8 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             spent_on_keys: SpentOnKeys::default(),
             max_preparation_attempts: DEFAULT_MAX_PREPARATION_ATTEMPTS,
             preparation_wait: None,
+            transparency_manifest: None,
+            transparency_coords: VerifiedTransparencyCoordsCache::default(),
         })
     }
 
@@ -182,7 +179,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         self.http.remaining_step_budget()
     }
 
-    /// Sends a JSON `GET` request to `path_and_query` (e.g. `"/auth/device-states/..."`).
+    /// Sends a JSON `GET` request to `path_and_query`.
     ///
     /// # Errors
     /// Returns [`SyncError`] on transport, HTTP error status, or invalid JSON.
@@ -452,7 +449,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         }
     }
 
-    fn build_url(&self, path_and_query: &str) -> String {
+    pub(super) fn build_url(&self, path_and_query: &str) -> String {
         if path_and_query.starts_with('/') {
             format!("{}{path_and_query}", self.api_origin)
         } else {
@@ -460,7 +457,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         }
     }
 
-    fn bearer_header(&self) -> Result<HttpHeader, SyncError> {
+    pub(super) fn bearer_header(&self) -> Result<HttpHeader, SyncError> {
         let session = self.session.as_ref().ok_or_else(|| {
             SyncError::protocol("authenticated request attempted without active session")
         })?;

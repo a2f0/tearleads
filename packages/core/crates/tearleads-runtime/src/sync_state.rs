@@ -251,7 +251,7 @@ impl WasmSyncDriverState {
     pub(crate) fn has_discovery_http_in_flight(&self) -> bool {
         self.ops().any(|op| {
             matches!(
-                op,
+                op.inner(),
                 PendingHttpOp::ParentLanePage(_) | PendingHttpOp::DocumentLanePage(_)
             )
         })
@@ -265,7 +265,7 @@ impl WasmSyncDriverState {
     ) -> bool {
         self.ops().any(|op| {
             matches!(
-                op,
+                op.inner(),
                 PendingHttpOp::IntentReplay(state)
                     if matches!(
                         &state.work,
@@ -283,7 +283,7 @@ impl WasmSyncDriverState {
 
     #[must_use]
     pub(crate) fn in_flight_document_sync(&self) -> Option<(&str, &str)> {
-        self.ops().find_map(|op| match op {
+        self.ops().find_map(|op| match op.inner() {
             PendingHttpOp::DocumentSync(doc) if !doc.cancelled => {
                 Some((doc.local_id.as_str(), doc.document_id.as_str()))
             }
@@ -293,7 +293,7 @@ impl WasmSyncDriverState {
 
     #[must_use]
     pub(crate) fn in_flight_attachment_sync(&self) -> Option<(&str, &str)> {
-        self.ops().find_map(|op| match op {
+        self.ops().find_map(|op| match op.inner() {
             PendingHttpOp::AttachmentSync(att) if !att.cancelled => {
                 Some((att.local_id.as_str(), att.document_id.as_str()))
             }
@@ -305,7 +305,7 @@ impl WasmSyncDriverState {
     #[must_use]
     pub(crate) fn in_flight_live_document_ops(&self) -> Vec<(&str, &str, &str)> {
         self.ops()
-            .filter_map(|op| match op {
+            .filter_map(|op| match op.inner() {
                 PendingHttpOp::DocumentSync(doc) if !doc.cancelled => Some((
                     doc.machine.app_kind(),
                     doc.local_id.as_str(),
@@ -377,7 +377,7 @@ impl WasmSyncDriverState {
     pub(crate) fn drop_remote_workflow(&mut self, workflow_id: u64) -> bool {
         let before = self.http_ops.len();
         self.http_ops.retain(|flight| {
-            !matches!(&flight.op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
+            !matches!(flight.op.inner(), PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
         });
         self.http_ops.len() < before
     }
@@ -390,7 +390,7 @@ impl WasmSyncDriverState {
     ) -> bool {
         let mut dropped_ids = Vec::new();
         self.http_ops.retain(|flight| {
-            let drop = matches!(&flight.op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id);
+            let drop = matches!(flight.op.inner(), PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id);
             if drop {
                 dropped_ids.push(flight.op.request_id());
             }
@@ -450,7 +450,7 @@ impl WasmSyncDriverState {
                 || server_doc_id.is_some_and(|sid| doc_id == sid)
         };
         for flight in &mut self.http_ops {
-            match &mut flight.op {
+            match flight.op.inner_mut() {
                 PendingHttpOp::DocumentSync(doc_op)
                     if matches(&doc_op.local_id) || matches(&doc_op.document_id) =>
                 {

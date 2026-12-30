@@ -163,6 +163,11 @@ export function buildSyncInitRequest(config: EngineWasmSyncConfig) {
     apiOrigin: config.apiOrigin,
     ...(config.appKind !== undefined ? { appKind: config.appKind } : {}),
     deviceId: config.deviceId,
+    ...(config.transparencyTrustManifestJson !== undefined
+      ? {
+          transparencyTrustManifestJson: config.transparencyTrustManifestJson,
+        }
+      : {}),
     userId: config.userId,
   };
 }

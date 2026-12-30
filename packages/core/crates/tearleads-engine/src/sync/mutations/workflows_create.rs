@@ -131,7 +131,12 @@ where
         meta_seed.as_ref(),
     );
     let resp = client
-        .post_json("/containers/with-metadata-document", Some(&payload), true)
+        .post_json_verified(
+            storage,
+            "/containers/with-metadata-document",
+            Some(&payload),
+            true,
+        )
         .map_err(classify_container_mutation_http_error)?;
     let ack = parse_and_verify_container_create_ack(
         &ctr_plan.head,
@@ -160,6 +165,9 @@ where
         &meta_plan.document_id,
         meta_seed.as_ref(),
         &ack,
+        client
+            .transparency_coords()
+            .get_for_doc_epoch(&meta_plan.document_id, 1),
         ctx.now_iso,
     )?;
     cache_created_container_artifacts(held, known_keks, &ctr_plan, &meta_plan.manifest_bundle);
@@ -243,12 +251,14 @@ fn settle_created_metadata_seed<S: StoragePort + ?Sized>(
     meta_document_id: &str,
     meta_seed: Option<&PreparedInitialSeedUpdate>,
     ack: &ContainerCreateWithMetadataAck,
+    transparency: tearleads_client::repos::document_attribution::TransparencyProofCoords,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if let (Some(seed), Some(cid)) = (meta_seed, container_id)
         && ack.metadata_document.accepted_seed_update_id.as_deref() == Some(seed.update_id.as_str())
     {
-        let seed_attr = seed.to_committed_attribution(&ack.metadata_document.created_at);
+        let seed_attr =
+            seed.to_committed_attribution(&ack.metadata_document.created_at, transparency);
         settle_committed_initial_seed_update(
             storage,
             crate::editing::CONTAINER_METADATA_APP_KIND,

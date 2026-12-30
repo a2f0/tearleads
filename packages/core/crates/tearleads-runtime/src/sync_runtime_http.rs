@@ -11,6 +11,7 @@ use crate::sync_background::DroppedHttpPump;
 use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync_effects::PendingHttpOp;
 use crate::sync_runtime::WasmSyncRuntime;
+use crate::sync_transparency::InboundTransparencyOutcome;
 
 impl WasmSyncRuntime {
     pub(crate) fn deliver_http<H: EngineHostCallbacks>(
@@ -83,9 +84,10 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
         let session_refused = self.note_session_refusal(op.request_id(), &response, host.now_ms());
-        let renews_session = matches!(&op, PendingHttpOp::RemoteWorkflow(wf)
+        let renews_session = matches!(op.inner(), PendingHttpOp::RemoteWorkflow(wf)
             if self.session_renewal.in_flight_workflow_id() == Some(wf.workflow_id()));
         if !renews_session && self.is_outdated_by_restore(&op) {
+            let _ = self.transparency_in_flight.remove(&op.request_id());
             if !self.claim_cancelled_policy_history_slot(&op, Some(effects)) {
                 return None;
             }
@@ -93,9 +95,15 @@ impl WasmSyncRuntime {
             return cancel_workflow(host, op, CancelReason::Restored, effects);
         }
         let op = if session_refused && !renews_session && !op.is_cancelled() {
+            let _ = self.transparency_in_flight.remove(&op.request_id());
             self.requeue_interrupted_op(host, op, effects)?
         } else {
             op
+        };
+        let (op, response) = match self.enforce_inbound_transparency(host, op, response, effects) {
+            InboundTransparencyOutcome::Deliver { op, response } => (op, response),
+            InboundTransparencyOutcome::FollowupScheduled => return None,
+            InboundTransparencyOutcome::Failed(wf) => return wf,
         };
         match op {
             PendingHttpOp::MintWsTicket { .. } => {
@@ -140,7 +148,7 @@ impl WasmSyncRuntime {
                 );
                 None
             }
-            PendingHttpOp::Logout { .. } => None,
+            PendingHttpOp::Logout { .. } | PendingHttpOp::TransparencyFollowup(_) => None,
         }
     }
 }

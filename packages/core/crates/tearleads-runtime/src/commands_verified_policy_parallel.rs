@@ -108,6 +108,7 @@ impl WasmSyncRuntime {
         };
         let mut effects = Vec::new();
         let workflow_id = match self.start_initial_admin_get(
+            host,
             now_ms,
             &path,
             |workflow_id| {
@@ -170,6 +171,7 @@ impl WasmSyncRuntime {
                 Ok(request) => {
                     st.request_id = self.driver.alloc_request_id();
                     self.schedule_remote_http(
+                        host,
                         RemoteWorkflowOpState::PolicyHistorySlot(Box::new(st)),
                         request,
                         effects,
@@ -259,6 +261,7 @@ impl WasmSyncRuntime {
                         Ok(request) => {
                             let request_id = self.driver.alloc_request_id();
                             self.schedule_remote_http(
+                                host,
                                 RemoteWorkflowOpState::PolicyHistorySlot(Box::new(
                                     PolicyHistorySlotOpState {
                                         workflow_id,
@@ -334,7 +337,7 @@ impl WasmSyncRuntime {
         op: &PendingHttpOp,
         drop_siblings: Option<&mut Vec<HostEffect>>,
     ) -> bool {
-        let PendingHttpOp::RemoteWorkflow(wf) = op else {
+        let PendingHttpOp::RemoteWorkflow(wf) = op.inner() else {
             return true;
         };
         let RemoteWorkflowOpState::PolicyHistorySlot(st) = wf.as_ref() else {

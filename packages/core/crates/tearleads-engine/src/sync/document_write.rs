@@ -203,7 +203,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let resp = client.post_json("/documents", Some(request_body), true)?;
+    let resp = client.post_json_verified(storage, "/documents", Some(request_body), true)?;
     let id = req_str(&resp, "id", "document create ack")?.to_owned();
     let bundle_digest = req_str(&resp, "bundleDigest", "document create ack")?.to_owned();
     let event_hash = req_str(&resp, "eventHash", "document create ack")?.to_owned();

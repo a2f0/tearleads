@@ -206,6 +206,10 @@ describeSchema(
       "Ordered 64-character lowercase hex RFC 6962 sibling hashes from leaf to root.",
     leafHash: "64-character lowercase hex RFC 6962 leaf digest.",
     leafIndex: "Zero-based dense leaf index in the transparency log.",
+    lineageHash:
+      "Optional 64-character lowercase hex lineage digest for this leaf (e.g. bundleHash for DEK bundles, eventHash for attachment bindings) so cold clients can match prevHash hints without extra round-trips.",
+    prevHash:
+      "Optional 64-character lowercase hex predecessor lineage digest committed in this leaf, or null on an initial leaf.",
   },
 );
 

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{SqlQuery, SqlValue};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::transparency_pins::{
     get_transparency_log_pin, list_transparency_log_pins,
@@ -148,6 +148,8 @@ impl EngineLogFixture {
                     leaf_hash: encode_lower_hex(&self.leaf_hashes[idx]),
                     leaf_index: u64::try_from(idx).unwrap(),
                     audit_path: path.iter().map(|d| encode_lower_hex(d)).collect(),
+                    lineage_hash: None,
+                    prev_hash: None,
                 }
             })
             .collect();
@@ -161,6 +163,77 @@ impl EngineLogFixture {
             inclusions,
         }
     }
+
+    pub(crate) fn inclusion_proof_hex(
+        &self,
+        tree_size: usize,
+        idx: usize,
+    ) -> (String, u64, Vec<String>) {
+        let path = rfc6962_create_inclusion_proof(
+            &self.leaf_hashes[..tree_size],
+            u64::try_from(idx).unwrap(),
+        )
+        .unwrap();
+        (
+            encode_lower_hex(&self.leaf_hashes[idx]),
+            u64::try_from(idx).unwrap(),
+            path.iter().map(|d| encode_lower_hex(d)).collect(),
+        )
+    }
+
+    pub(crate) fn consistency_proof_hex(&self, first: usize, second: usize) -> Vec<String> {
+        if first == 0 || first == second {
+            return Vec::new();
+        }
+        rfc6962_create_consistency_proof(&self.leaf_hashes[..second], u64::try_from(first).unwrap())
+            .unwrap()
+            .iter()
+            .map(|d| encode_lower_hex(d))
+            .collect()
+    }
+}
+
+pub(crate) fn envelope_to_json(env: &TransparencyProofEnvelope) -> serde_json::Value {
+    let logs: Vec<serde_json::Value> = env
+        .logs
+        .iter()
+        .map(|b| {
+            let cur: serde_json::Value =
+                serde_json::from_str(&b.current_checkpoint.to_canonical_json().unwrap()).unwrap();
+            let wit: serde_json::Value =
+                serde_json::from_str(&b.witnessed_checkpoint.to_canonical_json().unwrap()).unwrap();
+            let inclusions: Vec<serde_json::Value> = b
+                .inclusions
+                .iter()
+                .map(|inc| {
+                    let mut obj = serde_json::json!({
+                        "leafHash": inc.leaf_hash,
+                        "leafIndex": inc.leaf_index,
+                        "auditPath": inc.audit_path,
+                    });
+                    if let Some(ref lh) = inc.lineage_hash {
+                        obj["lineageHash"] = serde_json::Value::String(lh.clone());
+                    }
+                    if let Some(ref ph) = inc.prev_hash {
+                        obj["prevHash"] = ph.as_ref().map_or(serde_json::Value::Null, |s| {
+                            serde_json::Value::String(s.clone())
+                        });
+                    }
+                    obj
+                })
+                .collect();
+            serde_json::json!({
+                "logId": b.log_id,
+                "currentCheckpoint": cur,
+                "witnessedCheckpoint": wit,
+                "witnessConsistencyProof": b.witness_consistency_proof,
+                "clientConsistencyProof": b.client_consistency_proof,
+                "clientWitnessConsistencyProof": b.client_witness_consistency_proof,
+                "inclusions": inclusions,
+            })
+        })
+        .collect();
+    serde_json::json!({ "logs": logs })
 }
 
 pub(crate) fn open_db() -> NativeSqliteConnection {

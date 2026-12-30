@@ -100,7 +100,7 @@ pub struct ShareReadModelContext<'a> {
 /// # Errors
 /// Returns [`SyncError`] on invalid container ID, HTTP error, or delta failure.
 pub fn share_container<S, H, K>(
-    storage: Option<&mut S>,
+    mut storage: Option<&mut S>,
     client: &mut AdminHttpClient<'_, H, K>,
     container_id: &str,
     request_body: &Value,
@@ -116,7 +116,10 @@ where
     if let Some(rm_ctx) = read_model_ctx {
         push_query_param(&mut path, "readModelCursor", rm_ctx.held_cursor);
     }
-    let resp = client.post_json(&path, Some(request_body), true)?;
+    let resp = match storage.as_deref_mut() {
+        Some(st) => client.post_json_verified(st, &path, Some(request_body), true)?,
+        None => client.post_json(&path, Some(request_body), true)?,
+    };
     if let (Some(st), Some(rm_ctx), Some(rm)) = (
         storage,
         read_model_ctx,

@@ -50,6 +50,7 @@ pub(crate) fn init_authed_sync(h: &mut ProtoHarness) -> TestRes<()> {
             app_kind: Some("documents".to_owned()),
             user_id: "alice".to_owned(),
             device_id: "dev-a".to_owned(),
+            transparency_trust_manifest_json: None,
         },
     )?;
     assert_eq!(

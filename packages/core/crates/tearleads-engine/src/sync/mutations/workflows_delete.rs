@@ -64,12 +64,15 @@ where
         let outcome = projection.and_then(|projection| {
             sign_and_delete(
                 exec,
+                storage,
                 client,
                 rng,
                 &projection,
-                container_id,
-                required_ancestor_id,
-                now_iso,
+                &DeleteContainerTarget {
+                    container_id,
+                    required_ancestor_id,
+                    now_iso,
+                },
             )
         });
         let outcome = match outcome {
@@ -94,16 +97,22 @@ where
     }
 }
 
-fn sign_and_delete<H, K, R>(
+struct DeleteContainerTarget<'a> {
+    container_id: &'a str,
+    required_ancestor_id: Option<&'a str>,
+    now_iso: &'a str,
+}
+
+fn sign_and_delete<S, H, K, R>(
     exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     projection: &Value,
-    container_id: &str,
-    required_ancestor_id: Option<&str>,
-    now_iso: &str,
+    target: &DeleteContainerTarget<'_>,
 ) -> Result<Option<String>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
@@ -111,17 +120,17 @@ where
     let Some(request) = build_container_delete_request(
         rng,
         projection,
-        required_ancestor_id,
+        target.required_ancestor_id,
         exec.author(),
         exec.group_policies(),
-        now_iso,
+        target.now_iso,
     )?
     else {
         return Ok(None);
     };
-    let endpoint = format!("/containers/{container_id}/delete");
-    let answer = client.post_json(&endpoint, Some(&request), true)?;
+    let endpoint = format!("/containers/{}/delete", target.container_id);
+    let answer = client.post_json_verified(storage, &endpoint, Some(&request), true)?;
     let deleted_at = answer.get("deletedAt").and_then(Value::as_str);
     let deleted_at = deleted_at.filter(|at| !at.is_empty());
-    Ok(Some(deleted_at.unwrap_or(now_iso).to_owned()))
+    Ok(Some(deleted_at.unwrap_or(target.now_iso).to_owned()))
 }

@@ -43,6 +43,7 @@ fn init_sync(h: &mut ProtoHarness) -> TestRes<()> {
             app_kind: Some("documents".to_owned()),
             user_id: "alice".to_owned(),
             device_id: ENROLLED_DEV_ID.to_owned(),
+            transparency_trust_manifest_json: None,
         },
     )?;
     let _: SyncSetSessionResponse = h.call(

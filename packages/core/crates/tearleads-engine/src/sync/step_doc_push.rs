@@ -378,6 +378,7 @@ pub(super) fn settle_push_http_response<P: StepPorts>(
             &resp_val,
             &meta.sent_meta,
             meta.total_queued,
+            Some(deps.exec.verified_transparency_coords()),
         ),
         Err(SyncError::HttpStatus(http))
             if http.status == 400

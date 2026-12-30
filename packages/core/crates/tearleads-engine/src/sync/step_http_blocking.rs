@@ -264,7 +264,13 @@ where
             step(&mut deps, incoming.take(), &mut tape_ref)?
         };
         match next {
-            Some(request) => incoming = Some(client.send_step_http_request(&request)?),
+            Some(request) => {
+                let res = crate::transparency::with_storage_dyn(storage, |s| {
+                    client.send_step_http_with_transparency(s, request, now_iso)
+                })?;
+                exec.merge_transparency_coords(client.transparency_coords());
+                incoming = Some(res);
+            }
             None => return Ok(()),
         }
     }

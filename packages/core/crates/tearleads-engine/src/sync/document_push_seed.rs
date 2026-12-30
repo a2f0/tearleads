@@ -3,7 +3,9 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort, StoragePort};
-use tearleads_client::repos::document_attribution::record_document_verified_attribution;
+use tearleads_client::repos::document_attribution::{
+    TransparencyProofCoords, record_document_verified_attribution,
+};
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
     HistoryUpdateState, list_queued_history_updates, mark_queued_history_updates_push_attempted,
@@ -55,6 +57,7 @@ pub(crate) struct CommittedSeedAttribution {
     pub(crate) writer_key_fingerprint: String,
     pub(crate) signed_at: String,
     pub(crate) server_created_at: String,
+    pub(crate) transparency: TransparencyProofCoords,
 }
 
 /// Prepared single initial seed update ready to attach as `initialSync` /
@@ -85,6 +88,7 @@ impl PreparedInitialSeedUpdate {
     pub(crate) fn to_committed_attribution(
         &self,
         server_created_at: &str,
+        transparency: TransparencyProofCoords,
     ) -> CommittedSeedAttribution {
         CommittedSeedAttribution {
             partial_start_vv: self.partial_start_vv.clone(),
@@ -93,6 +97,7 @@ impl PreparedInitialSeedUpdate {
             writer_key_fingerprint: self.writer_key_fingerprint.clone(),
             signed_at: self.signed_at.clone(),
             server_created_at: server_created_at.to_owned(),
+            transparency,
         }
     }
 }
@@ -328,6 +333,7 @@ pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
                 writer_key_fingerprint: &attr.writer_key_fingerprint,
                 signed_at: &attr.signed_at,
                 server_created_at: &attr.server_created_at,
+                transparency: Some(&attr.transparency),
             })?;
             let _ = record_document_verified_attribution(tx, app_kind, local_id, &[incoming])?;
         }

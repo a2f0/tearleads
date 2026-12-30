@@ -292,6 +292,9 @@ impl WasmSyncRuntime {
         self.org_read_model_syncs.clear();
         self.hinted_user_key_epochs.clear();
         self.parallel_policy_reads.clear();
+        self.transparency_in_flight.clear();
+        self.verified_transparency_coords =
+            tearleads_engine::transparency::VerifiedTransparencyCoordsCache::default();
         self.checks.clear();
         self.inspected_pairings.clear();
         self.pending_ack_discovery_recovery = false;
@@ -352,6 +355,7 @@ impl WasmSyncRuntime {
         host: &H,
         effects: &mut Vec<HostEffect>,
     ) {
+        self.transparency_in_flight.clear();
         for op in self.driver.take_all_http() {
             if !self.claim_cancelled_policy_history_slot(&op, None) {
                 continue;
@@ -359,7 +363,7 @@ impl WasmSyncRuntime {
             let result = self
                 .requeue_interrupted_op(host, op, effects)
                 .and_then(|op| {
-                    if let PendingHttpOp::RemoteWorkflow(ref wf) = op
+                    if let PendingHttpOp::RemoteWorkflow(wf) = op.inner()
                         && let crate::remote_tape::RemoteWorkflowOpState::Tape(st) = wf.as_ref()
                     {
                         self.arm_unanswered_removal_rotation(

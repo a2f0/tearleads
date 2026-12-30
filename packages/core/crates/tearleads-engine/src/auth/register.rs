@@ -151,7 +151,7 @@ where
         &bundle.custom_containers,
     );
 
-    let resp = match client.post_json("/auth/register", Some(&req_body), false) {
+    let resp = match client.post_json_verified(storage, "/auth/register", Some(&req_body), false) {
         Ok(val) => val,
         Err(SyncError::HttpStatus(http))
             if http.status == 409

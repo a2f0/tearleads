@@ -68,6 +68,7 @@ impl WasmSyncRuntime {
         if let Some(prev) = self.executor.as_ref() {
             executor.carry_over_caches_from(prev);
         }
+        executor.merge_transparency_coords(&self.verified_transparency_coords);
         for (uid, &epoch) in &self.hinted_user_key_epochs {
             executor.note_hinted_user_key_epoch(uid, epoch);
         }

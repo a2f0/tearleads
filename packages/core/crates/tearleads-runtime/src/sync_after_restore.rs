@@ -23,6 +23,9 @@ impl WasmSyncRuntime {
         self.first_request_since_restore = self.driver.next_request_id();
         self.lost_ops_reconcile_cursor = None;
         self.attempted_root_proof_backfills.get_mut().clear();
+        self.transparency_in_flight.clear();
+        self.verified_transparency_coords =
+            tearleads_engine::transparency::VerifiedTransparencyCoordsCache::default();
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.engine.forget_organization_pauses();
         self.memberships.refresh_pending = true;
@@ -122,8 +125,8 @@ impl WasmSyncRuntime {
     /// of the restored ones that they are up to date. A sign-out ends the session whatever
     /// the rows are.
     pub(crate) fn is_outdated_by_restore(&self, op: &PendingHttpOp) -> bool {
-        op.request_id() < self.first_request_since_restore
-            && !matches!(op, PendingHttpOp::MintWsTicket { .. })
+        op.inner().request_id() < self.first_request_since_restore
+            && !matches!(op.inner(), PendingHttpOp::MintWsTicket { .. })
             && op.slot_use().class != HttpSlotClass::Logout
     }
 }
