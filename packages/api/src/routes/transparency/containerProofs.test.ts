@@ -49,16 +49,6 @@ import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/l
 
 type PinnedCheckpoint = { readonly root: string; readonly size: number };
 
-function knownHeader(
-  logId: string,
-  seen: PinnedCheckpoint,
-  witnessed: PinnedCheckpoint,
-) {
-  return {
-    [logId]: { seenTreeSize: seen.size, witnessedTreeSize: witnessed.size },
-  };
-}
-
 describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () => {
   test("all 8 container routes and both writer-projection queries serve Rust-verified proofs", async () => {
     const { app, provisioned, witness } =
@@ -70,16 +60,23 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
 
     let pinnedSeen: PinnedCheckpoint | undefined;
     let pinnedWitnessed: PinnedCheckpoint | undefined;
+    const pinnedHeaders = (jsonBody: boolean) =>
+      transparencyAuthHeaders(
+        alice.token,
+        pinnedSeen && pinnedWitnessed
+          ? {
+              [provisioned.logId]: {
+                seenTreeSize: pinnedSeen.size,
+                witnessedTreeSize: pinnedWitnessed.size,
+              },
+            }
+          : undefined,
+        jsonBody,
+      );
     const postJson = async (path: string, body: unknown) => {
       const res = await app.request(path, {
         body: JSON.stringify(body),
-        headers: transparencyAuthHeaders(
-          alice.token,
-          pinnedSeen && pinnedWitnessed
-            ? knownHeader(provisioned.logId, pinnedSeen, pinnedWitnessed)
-            : undefined,
-          true,
-        ),
+        headers: pinnedHeaders(true),
         method: "POST",
       });
       expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
@@ -107,63 +104,54 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
       };
       return bundle;
     };
+    const createLoggedChild = async () => {
+      const containerId = crypto.randomUUID();
+      const created = await postJson(
+        "/containers/with-metadata-document",
+        await withMetadataDocumentForCreate({
+          container: await buildCreateRequest({
+            containerId,
+            parent: root.bundle,
+            parentKekState: root.kekState,
+            signer: alice,
+          }),
+          parent: root.bundle,
+          signer: alice,
+        }),
+      );
+      expect(isContainerCreateWithMetadataDocumentResponse(created)).toBe(true);
+      await verifyAndAdvancePin(created.transparencyProof, 3);
+      return {
+        bundle: await accessManifestFromContainerResponse(created.container),
+        containerId,
+        kek: await kekStateFromContainerResponse(created.container),
+        metadataDocumentId: created.metadataDocument.id as string,
+      };
+    };
 
     // 1. POST /containers/with-metadata-document (child + sibling destination)
-    const childId = crypto.randomUUID();
-    const childCreated = await postJson(
-      "/containers/with-metadata-document",
-      await withMetadataDocumentForCreate({
-        container: await buildCreateRequest({
-          containerId: childId,
-          parent: root.bundle,
-          parentKekState: root.kekState,
-          signer: alice,
-        }),
-        parent: root.bundle,
-        signer: alice,
-      }),
-    );
-    expect(isContainerCreateWithMetadataDocumentResponse(childCreated)).toBe(
-      true,
-    );
-    await verifyAndAdvancePin(childCreated.transparencyProof, 3);
+    const child = await createLoggedChild();
+    const sibling = await createLoggedChild();
+    let childBundle = child.bundle;
+    let childKek = child.kek;
 
-    const siblingId = crypto.randomUUID();
-    const siblingCreated = await postJson(
-      "/containers/with-metadata-document",
-      await withMetadataDocumentForCreate({
-        container: await buildCreateRequest({
-          containerId: siblingId,
-          parent: root.bundle,
-          parentKekState: root.kekState,
-          signer: alice,
-        }),
-        parent: root.bundle,
-        signer: alice,
-      }),
-    );
-    await verifyAndAdvancePin(siblingCreated.transparencyProof, 3);
-    const siblingBundle = await accessManifestFromContainerResponse(
-      siblingCreated.container,
-    );
-    const siblingKek = await kekStateFromContainerResponse(
-      siblingCreated.container,
-    );
+    const applyRotationStep = async (path: string, body: unknown) => {
+      const json = await postJson(path, body);
+      expect(isContainerRotationResponse(json)).toBe(true);
+      await verifyAndAdvancePin(json.transparencyProof, 1);
+      childBundle = await accessManifestFromContainerResponse(json);
+      childKek = await kekStateFromContainerResponse(json);
+    };
 
-    // 2. Enroll Bob in Alice's org through `app` (so org/member policy v2 is
-    //    logged), then POST /containers/:containerId/share.
+    // 2-6. share -> recite -> rekey -> move -> revoke
     await addMemberGroupUser({
       actor: alice,
       memberUserId: bob.userId,
       organizationId: orgId,
       request: (path, init) => app.request(path, init),
     });
-    let childBundle = await accessManifestFromContainerResponse(
-      childCreated.container,
-    );
-    let childKek = await kekStateFromContainerResponse(childCreated.container);
-    const shareRes = await postJson(
-      `/containers/${childId}/share`,
+    await applyRotationStep(
+      `/containers/${child.containerId}/share`,
       await buildGrantRequest({
         parentKekState: root.kekState,
         previous: childBundle,
@@ -173,14 +161,9 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
         signer: alice,
       }),
     );
-    expect(isContainerRotationResponse(shareRes)).toBe(true);
-    await verifyAndAdvancePin(shareRes.transparencyProof, 1);
-    childBundle = await accessManifestFromContainerResponse(shareRes);
-    childKek = await kekStateFromContainerResponse(shareRes);
 
-    // 3. POST /containers/:containerId/recite
     const reciteRes = await postJson(
-      `/containers/${childId}/recite`,
+      `/containers/${child.containerId}/recite`,
       await buildReciteRequest({
         path: [root.bundle, childBundle],
         signer: alice,
@@ -190,9 +173,8 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
     await verifyAndAdvancePin(reciteRes.transparencyProof, 1);
     childBundle = await accessManifestFromContainerResponse(reciteRes);
 
-    // 4. POST /containers/:containerId/rekey
-    const rekeyRes = await postJson(
-      `/containers/${childId}/rekey`,
+    await applyRotationStep(
+      `/containers/${child.containerId}/rekey`,
       await buildRekeyRequest({
         parentKekState: root.kekState,
         previous: childBundle,
@@ -201,56 +183,35 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
         signer: alice,
       }),
     );
-    expect(isContainerRotationResponse(rekeyRes)).toBe(true);
-    await verifyAndAdvancePin(rekeyRes.transparencyProof, 1);
-    childBundle = await accessManifestFromContainerResponse(rekeyRes);
-    childKek = await kekStateFromContainerResponse(rekeyRes);
-
-    // 5. POST /containers/:containerId/move (move child under sibling)
-    const moveRes = await postJson(
-      `/containers/${childId}/move`,
+    await applyRotationStep(
+      `/containers/${child.containerId}/move`,
       await buildMoveRequest({
-        destinationParent: siblingBundle,
-        destinationParentKekState: siblingKek,
-        destinationParentPath: [root.bundle, siblingBundle],
+        destinationParent: sibling.bundle,
+        destinationParentKekState: sibling.kek,
+        destinationParentPath: [root.bundle, sibling.bundle],
         previous: childBundle,
         previousContainerPath: [root.bundle, childBundle],
         previousKekState: childKek,
         signer: alice,
       }),
     );
-    expect(isContainerRotationResponse(moveRes)).toBe(true);
-    await verifyAndAdvancePin(moveRes.transparencyProof, 1);
-    childBundle = await accessManifestFromContainerResponse(moveRes);
-    childKek = await kekStateFromContainerResponse(moveRes);
-
-    // 6. POST /containers/:containerId/revoke (revoke Bob)
-    const revokeRes = await postJson(
-      `/containers/${childId}/revoke`,
+    await applyRotationStep(
+      `/containers/${child.containerId}/revoke`,
       await buildRevokeRequest({
-        parentKekState: siblingKek,
+        parentKekState: sibling.kek,
         previous: childBundle,
-        previousContainerPath: [root.bundle, siblingBundle, childBundle],
+        previousContainerPath: [root.bundle, sibling.bundle, childBundle],
         previousKekState: childKek,
         revokedUser: bob,
         signer: alice,
       }),
     );
-    expect(isContainerRotationResponse(revokeRes)).toBe(true);
-    await verifyAndAdvancePin(revokeRes.transparencyProof, 1);
-    childBundle = await accessManifestFromContainerResponse(revokeRes);
-    childKek = await kekStateFromContainerResponse(revokeRes);
 
-    // 7. GET /containers/:containerId/kek-log proves every returned epoch manifest
-    const kekLogRes = await app.request(`/containers/${childId}/kek-log`, {
-      headers: transparencyAuthHeaders(
-        alice.token,
-        pinnedSeen && pinnedWitnessed
-          ? knownHeader(provisioned.logId, pinnedSeen, pinnedWitnessed)
-          : undefined,
-      ),
-      method: "GET",
-    });
+    // 7. GET /containers/:containerId/kek-log
+    const kekLogRes = await app.request(
+      `/containers/${child.containerId}/kek-log`,
+      { headers: pinnedHeaders(false), method: "GET" },
+    );
     expect(kekLogRes.status, await kekLogRes.clone().text()).toBe(200);
     const kekLogJson = await kekLogRes.json();
     expect(isContainerKekLogResponse(kekLogJson)).toBe(true);
@@ -263,17 +224,16 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
     // 8. POST /containers/writer-projections/query (with includeMetadataDocument)
     const containerProjJson = await postJson(
       "/containers/writer-projections/query",
-      { containerIds: [childId], includeMetadataDocument: true },
+      { containerIds: [child.containerId], includeMetadataDocument: true },
     );
     expect(
       isQueryContainerWriterProjectionsWireResponse(containerProjJson),
     ).toBe(true);
     await verifyAndAdvancePin(containerProjJson.transparencyProof, 5);
 
-    // 9. POST /documents/writer-projections/query (with omitted knownCitations
-    //    to confirm omitted manifest hashes are still included in the proof).
+    // 9. POST /documents/writer-projections/query (including omitted knownCitations)
     const docProjJson = await postJson("/documents/writer-projections/query", {
-      documentIds: [childCreated.metadataDocument.id],
+      documentIds: [child.metadataDocumentId],
       knownCitations: { manifests: [root.bundle.manifestHash] },
     });
     expect(isQueryDocumentWriterProjectionsWireResponse(docProjJson)).toBe(
@@ -284,7 +244,7 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
       docProjJson.transparencyProof,
       4,
     );
-    const expectedRootManifestLeaf = await prepareCanonicalTransparencyLeaf({
+    const expectedRootLeaf = await prepareCanonicalTransparencyLeaf({
       epoch: 1,
       leafKind: "access_manifest_head",
       manifestHash: root.bundle.manifestHash,
@@ -294,7 +254,7 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
       prevHash: null,
     });
     expect(docProjBundle.inclusions.map((i) => i.leafHash)).toContain(
-      expectedRootManifestLeaf.leafHash,
+      expectedRootLeaf.leafHash,
     );
 
     // 10. Group-grant child, then POST /containers/:containerId/delete
@@ -318,9 +278,9 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
     const grantedGroup = await signGroupSuccessor({
       actor: alice,
       current: readGroupPolicy,
-      grants: [{ accessLevel: "read", containerId: childId }],
+      grants: [{ accessLevel: "read", containerId: child.containerId }],
     });
-    const prevPath = [root.bundle, siblingBundle, childBundle];
+    const prevPath = [root.bundle, sibling.bundle, childBundle];
     const groupMutation = await submitSuccessor({
       actor: alice,
       containerMutation: await buildManagedGroupGrantMutation({
@@ -331,7 +291,7 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
           kekState: childKek,
           plaintextKek: new Uint8Array(32).fill(9),
         },
-        parentKekState: siblingKek,
+        parentKekState: sibling.kek,
         policy: grantedGroup.policy,
         previousContainerPath: prevPath,
         principalPolicies: await loadPrincipalPoliciesForContainerPaths([
@@ -344,10 +304,12 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
       successor: grantedGroup,
     });
     childBundle = await accessManifestFromContainerResponse(groupMutation);
-    const deletePath = [root.bundle, siblingBundle, childBundle];
     const deleteRes = await postJson(
-      `/containers/${childId}/delete`,
-      await buildContainerDeleteRequest({ path: deletePath, signer: alice }),
+      `/containers/${child.containerId}/delete`,
+      await buildContainerDeleteRequest({
+        path: [root.bundle, sibling.bundle, childBundle],
+        signer: alice,
+      }),
     );
     expect(isContainerDeleteResponse(deleteRes)).toBe(true);
     const deleteBundle = await verifyAndAdvancePin(
@@ -361,27 +323,27 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
       .where(
         and(
           eq(accessEvents.objectKind, "container"),
-          eq(accessEvents.objectId, childId),
+          eq(accessEvents.objectId, child.containerId),
           eq(accessEvents.eventType, "container.delete"),
         ),
       );
     invariant(deleteEventRow, "expected stored container.delete event");
-    const expectedContainerPurge = await prepareCanonicalTransparencyLeaf({
+    const expectedPurge = await prepareCanonicalTransparencyLeaf({
       eventHash: deleteEventRow.eventHash,
       leafKind: "purge_proof",
-      objectId: childId,
+      objectId: child.containerId,
       objectKind: "container",
       organizationId: orgId,
       prevHash: childBundle.manifestHash,
       sourceContainerId: null,
     });
     expect(deleteBundle.inclusions.map((i) => i.leafHash)).toContain(
-      expectedContainerPurge.leafHash,
+      expectedPurge.leafHash,
     );
 
     const deletedProjJson = await postJson(
       "/containers/writer-projections/query",
-      { containerIds: [childId], includeDeletionProofs: true },
+      { containerIds: [child.containerId], includeDeletionProofs: true },
     );
     expect(isQueryContainerWriterProjectionsWireResponse(deletedProjJson)).toBe(
       true,
@@ -391,7 +353,7 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
       4,
     );
     expect(delProjBundle.inclusions.map((i) => i.leafHash)).toContain(
-      expectedContainerPurge.leafHash,
+      expectedPurge.leafHash,
     );
   });
 });

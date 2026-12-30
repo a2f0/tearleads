@@ -94,9 +94,7 @@ export async function createWitnessedTransparencyRouteApp(
   return { app, provisioned, witness };
 }
 
-export async function registerActorInTransparencyLog(
-  app: ReturnType<typeof createRouteApp>,
-): Promise<TestUser> {
+export async function buildRegisteredActorPayload() {
   const actor = createTestUser();
   actor.fingerprint = await toFingerprint(actor.signing.signingPublicKey);
   const body = await createRegistrationRequestBody(
@@ -112,6 +110,13 @@ export async function registerActorInTransparencyLog(
       userKeyEpochSecret: actor.userKeyEpochSecret,
     },
   );
+  return { actor, body };
+}
+
+export async function registerActorInTransparencyLog(
+  app: ReturnType<typeof createRouteApp>,
+): Promise<TestUser> {
+  const { actor, body } = await buildRegisteredActorPayload();
   const res = await app.request("/auth/register", {
     body: JSON.stringify(body),
     headers: { "Content-Type": "application/json" },

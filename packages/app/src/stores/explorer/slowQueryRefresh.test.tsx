@@ -6,6 +6,9 @@ import type {
   DocumentSearchResult,
   Tearleads,
 } from "@tearleads/client-sdk";
+import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { useExplorerContainerItemWindow } from "../../mini-apps/explorer/detail/container/explorerContainerItemWindow";
 import { readDisplayedSearchResults } from "../../mini-apps/shared/search/searchQueryMachine";
@@ -245,4 +248,112 @@ test("useDocumentSearchQuery recovers from a failed search when refreshRevision 
     SAMPLE_SEARCH_ROW,
   ]);
   expect(searchCalls).toBe(2);
+});
+
+const REAL_CONTACTS_SLOT =
+  "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as ContainerSystemSlot;
+const IMPOSTER_CONTACTS_SLOT =
+  "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as ContainerSystemSlot;
+const ITEM_WINDOW_SORT = { direction: "asc" as const, key: "name" as const };
+
+type ItemWindowQuery = Parameters<
+  ContainerDocumentQueries["listContainerItemWindow"]
+>[0];
+
+function makeWindowNode(
+  overrides: Partial<ContainerNode> & Pick<ContainerNode, "id" | "name">,
+): ContainerNode {
+  return {
+    effectiveAccessLevel: "admin",
+    kind: "container",
+    organizationId: "org-1",
+    parentId: "root-1",
+    syncState: syncedContainerDocumentObjectSyncState,
+    systemSlot: null,
+    ...overrides,
+  };
+}
+
+async function queryVisibleSystemSlots(input: {
+  readonly containerNodes: ReadonlyArray<ContainerNode>;
+  readonly currentOrganizationId: string;
+  readonly selectedNode: ContainerNode;
+  readonly visibleSystemSlots: ReadonlySet<ContainerSystemSlot>;
+}): Promise<ReadonlyArray<string> | undefined> {
+  const queries: ItemWindowQuery[] = [];
+  const documentQueries = {
+    listContainerItemWindow: async (query: ItemWindowQuery) => {
+      queries.push(query);
+      return { rows: [], totalCount: 0 };
+    },
+  } as unknown as ContainerDocumentQueries;
+
+  renderHook(() =>
+    useExplorerContainerItemWindow({
+      ...input,
+      documentListRevision: 0,
+      documentQueries,
+      enabled: true,
+      limit: 50,
+      offset: 0,
+      sort: ITEM_WINDOW_SORT,
+    }),
+  );
+
+  await waitFor(() => expect(queries).toHaveLength(1));
+  return queries[0]?.visibleSystemSlots;
+}
+
+test("useExplorerContainerItemWindow aligns visible slots before resolution, filters imposters, and swaps foreign Trash", async () => {
+  const root = makeWindowNode({ id: "root-1", name: "/", parentId: null });
+  const contacts = makeWindowNode({
+    id: "contacts-1",
+    name: "Contacts",
+    systemSlot: REAL_CONTACTS_SLOT,
+  });
+  const imposter = makeWindowNode({
+    id: "contacts-imposter",
+    name: "Contacts",
+    systemSlot: IMPOSTER_CONTACTS_SLOT,
+  });
+  const ownTrash = deriveOrganizationTrashSystemSlot("org-1");
+
+  expect(
+    await queryVisibleSystemSlots({
+      containerNodes: [
+        root,
+        contacts,
+        makeWindowNode({ id: "trash-1", name: "Trash", systemSlot: ownTrash }),
+      ],
+      currentOrganizationId: "org-1",
+      selectedNode: root,
+      visibleSystemSlots: new Set(),
+    }),
+  ).toEqual([REAL_CONTACTS_SLOT, ownTrash].sort());
+
+  const resolvedSlots = await queryVisibleSystemSlots({
+    containerNodes: [root, contacts, imposter],
+    currentOrganizationId: "org-1",
+    selectedNode: root,
+    visibleSystemSlots: new Set([REAL_CONTACTS_SLOT, ownTrash]),
+  });
+  expect(resolvedSlots).toEqual([REAL_CONTACTS_SLOT, ownTrash].sort());
+  expect(resolvedSlots).not.toContain(IMPOSTER_CONTACTS_SLOT);
+
+  const foreignRoot = makeWindowNode({
+    id: "shared-root",
+    name: "Shared Root",
+    organizationId: "owner-org",
+    parentId: null,
+  });
+  const viewerTrash = deriveOrganizationTrashSystemSlot("viewer-org");
+  const ownerTrash = deriveOrganizationTrashSystemSlot("owner-org");
+  const foreignSlots = await queryVisibleSystemSlots({
+    containerNodes: [foreignRoot],
+    currentOrganizationId: "viewer-org",
+    selectedNode: foreignRoot,
+    visibleSystemSlots: new Set([REAL_CONTACTS_SLOT, viewerTrash]),
+  });
+  expect(foreignSlots).toEqual([REAL_CONTACTS_SLOT, ownerTrash].sort());
+  expect(foreignSlots).not.toContain(viewerTrash);
 });

@@ -140,16 +140,35 @@ export async function resolveServiceTransparencyProof(
   }
 }
 
-function userDeviceStateTransparencyLeaf(input: {
-  readonly deviceStateVersion: number;
+export const USER_DEVICE_STATE_LEAF_COLUMNS = {
+  keyEpoch: userDeviceStates.keyEpoch,
+  prevStateHash: userDeviceStates.prevStateHash,
+  stateHash: userDeviceStates.stateHash,
+  userEncryptionKeyFingerprint: userDeviceStates.userEncryptionKeyFingerprint,
+  userId: userDeviceStates.userId,
+  version: userDeviceStates.version,
+} as const;
+
+export const PRINCIPAL_STATE_LEAF_COLUMNS = {
+  keyEpoch: principalStates.keyEpoch,
+  keyFingerprint: principalStates.keyFingerprint,
+  prevStateHash: principalStates.prevStateHash,
+  principalId: principalStates.principalId,
+  principalType: principalStates.principalType,
+  stateHash: principalStates.stateHash,
+  version: principalStates.version,
+} as const;
+
+export function userDeviceStateTransparencyLeaf(input: {
   readonly keyEpoch: number;
   readonly prevStateHash: string | null;
   readonly stateHash: string;
   readonly userEncryptionKeyFingerprint: string;
   readonly userId: string;
+  readonly version: number;
 }): CanonicalTransparencyLeaf {
   return {
-    deviceStateVersion: input.deviceStateVersion,
+    deviceStateVersion: input.version,
     keyEpoch: input.keyEpoch,
     leafKind: "user_device_state_head",
     prevHash: input.prevStateHash,
@@ -159,7 +178,7 @@ function userDeviceStateTransparencyLeaf(input: {
   };
 }
 
-function principalPolicyTransparencyLeaf(
+export function principalPolicyTransparencyLeaf(
   organizationId: string,
   state: Pick<
     PrincipalStateResponse,
@@ -220,15 +239,7 @@ export async function resolveUserDeviceStateTransparencyProof(
   }
   try {
     const rows = await runtime.db
-      .select({
-        keyEpoch: userDeviceStates.keyEpoch,
-        prevStateHash: userDeviceStates.prevStateHash,
-        stateHash: userDeviceStates.stateHash,
-        userEncryptionKeyFingerprint:
-          userDeviceStates.userEncryptionKeyFingerprint,
-        userId: userDeviceStates.userId,
-        version: userDeviceStates.version,
-      })
+      .select(USER_DEVICE_STATE_LEAF_COLUMNS)
       .from(userDeviceStates)
       .where(
         and(
@@ -244,16 +255,7 @@ export async function resolveUserDeviceStateTransparencyProof(
     }
     return await resolveServiceTransparencyProof(
       runtime,
-      rows.map((row) =>
-        userDeviceStateTransparencyLeaf({
-          deviceStateVersion: row.version,
-          keyEpoch: row.keyEpoch,
-          prevStateHash: row.prevStateHash,
-          stateHash: row.stateHash,
-          userEncryptionKeyFingerprint: row.userEncryptionKeyFingerprint,
-          userId: row.userId,
-        }),
-      ),
+      rows.map(userDeviceStateTransparencyLeaf),
       options,
     );
   } catch (error) {
@@ -335,15 +337,7 @@ export async function loadPrincipalPolicyLeaves(
       ];
       const stateHashes = [...new Set(refsForType.map((ref) => ref.stateHash))];
       return db
-        .select({
-          keyEpoch: principalStates.keyEpoch,
-          keyFingerprint: principalStates.keyFingerprint,
-          prevStateHash: principalStates.prevStateHash,
-          principalId: principalStates.principalId,
-          principalType: principalStates.principalType,
-          stateHash: principalStates.stateHash,
-          version: principalStates.version,
-        })
+        .select(PRINCIPAL_STATE_LEAF_COLUMNS)
         .from(principalStates)
         .where(
           and(

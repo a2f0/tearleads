@@ -9,7 +9,13 @@ import {
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray, or } from "drizzle-orm";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
-import { TransparencyProofServiceError } from "./proofAttachment";
+import {
+  PRINCIPAL_STATE_LEAF_COLUMNS,
+  principalPolicyTransparencyLeaf,
+  TransparencyProofServiceError,
+  USER_DEVICE_STATE_LEAF_COLUMNS,
+  userDeviceStateTransparencyLeaf,
+} from "./proofAttachment";
 
 export interface DocumentContentKeyEpochRef {
   readonly contentKeyEpoch: number;
@@ -127,15 +133,7 @@ export async function loadRegistrationUserLeaves(
       .where(eq(userRootIdentityPops.userId, userId))
       .limit(1),
     db
-      .select({
-        keyEpoch: userDeviceStates.keyEpoch,
-        prevStateHash: userDeviceStates.prevStateHash,
-        stateHash: userDeviceStates.stateHash,
-        userEncryptionKeyFingerprint:
-          userDeviceStates.userEncryptionKeyFingerprint,
-        userId: userDeviceStates.userId,
-        version: userDeviceStates.version,
-      })
+      .select(USER_DEVICE_STATE_LEAF_COLUMNS)
       .from(userDeviceStates)
       .where(
         and(
@@ -160,15 +158,7 @@ export async function loadRegistrationUserLeaves(
       statementHash: pop.statementHash,
       userId: pop.userId,
     },
-    {
-      deviceStateVersion: device.version,
-      keyEpoch: device.keyEpoch,
-      leafKind: "user_device_state_head",
-      prevHash: device.prevStateHash,
-      stateHash: device.stateHash,
-      userEncryptionKeyFingerprint: device.userEncryptionKeyFingerprint,
-      userId: device.userId,
-    },
+    userDeviceStateTransparencyLeaf(device),
   ];
 }
 
@@ -191,15 +181,7 @@ export async function loadGenesisOrganizationPolicyLeaves(
     );
   }
   const rows = await db
-    .select({
-      keyEpoch: principalStates.keyEpoch,
-      keyFingerprint: principalStates.keyFingerprint,
-      prevStateHash: principalStates.prevStateHash,
-      principalId: principalStates.principalId,
-      principalType: principalStates.principalType,
-      stateHash: principalStates.stateHash,
-      version: principalStates.version,
-    })
+    .select(PRINCIPAL_STATE_LEAF_COLUMNS)
     .from(principalStates)
     .where(
       and(
@@ -225,17 +207,9 @@ export async function loadGenesisOrganizationPolicyLeaves(
       409,
     );
   }
-  return rows.map((row) => ({
-    keyEpoch: row.keyEpoch,
-    keyFingerprint: row.keyFingerprint,
-    leafKind: "principal_policy_head" as const,
-    organizationId,
-    policyVersion: row.version,
-    prevHash: row.prevStateHash,
-    principalId: row.principalId,
-    principalType: row.principalType,
-    stateHash: row.stateHash,
-  }));
+  return rows.map((row) =>
+    principalPolicyTransparencyLeaf(organizationId, row),
+  );
 }
 
 export async function loadContainerDeletePurgeLeaves(
