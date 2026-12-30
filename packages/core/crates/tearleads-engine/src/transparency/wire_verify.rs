@@ -41,6 +41,7 @@ pub(super) fn merge_verified_enforcement(
     dst.verified_leaves.extend(extra.verified_leaves);
 }
 
+#[inline(never)]
 fn maybe_advance_dominated_witness_pin(
     storage: &mut dyn StoragePort,
     log_id: &str,
@@ -125,13 +126,17 @@ pub(super) fn accept_dominated_logs_and_prune(
         .map(String::as_str)
         .collect();
     let expected_anchors = state.in_flight.captured.expected_anchors_map();
+    let crypto_policy = TransparencyVerificationPolicy {
+        allow_expired_freshness: true,
+        ..TransparencyVerificationPolicy::default()
+    };
     let verified_env = verify_transparency_proof_envelope_detailed(
         &state.manifest,
         &expected_anchors,
         &dom_envelope,
         &dom_leaves,
         &dom_req_logs,
-        TransparencyVerificationPolicy::default(),
+        crypto_policy,
         state.meta.now_unix_seconds,
     )
     .map_err(|e| SyncError::TransparencyProofRefused(Box::new(e.refusal)))?;

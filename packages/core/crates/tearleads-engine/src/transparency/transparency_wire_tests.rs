@@ -720,3 +720,53 @@ fn threat_matrix_rollback_equivocation_and_stale_witness() {
     );
     assert_eq!(list_security_incidents(&mut db, 50).unwrap().len(), before);
 }
+
+#[test]
+fn kek_log_dek_log_and_dek_bundles_fail_closed_on_missing_required_fields() {
+    let fx = EngineLogFixture::new(GLOBAL_LOG, [0x58; 32], "wit-1", [0x59; 32]);
+    let manifest = Arc::new(make_manifest(&fx, None));
+    let clock = FixedClock(NOW_MS);
+    let mut db = open_db();
+
+    let cases = [
+        (
+            "kek-log epoch stripped accessManifestHash",
+            HttpMethod::Get,
+            "/containers/ctr-1/kek-log",
+            json!({ "epochs": [{ "epoch": 1 }] }),
+        ),
+        (
+            "kek-log missing epochs array",
+            HttpMethod::Get,
+            "/containers/ctr-1/kek-log",
+            json!({}),
+        ),
+        (
+            "dek-log missing epochs array",
+            HttpMethod::Get,
+            "/documents/doc-1/dek-log",
+            json!({}),
+        ),
+        (
+            "document sync contentKeyBundles entry missing signedBundle",
+            HttpMethod::Post,
+            "/documents/doc-1/sync",
+            json!({ "contentKeyBundles": [{ "contentKeyEpoch": 1 }] }),
+        ),
+    ];
+    for (label, method, path, body) in cases {
+        let mut http = ScriptedHttp::new(vec![json_resp(200, &body)]);
+        let mut client = make_authed_client(&mut http, &clock, Arc::clone(&manifest));
+        let err = match method {
+            HttpMethod::Get => client.get_json_verified(&mut db, path, true).unwrap_err(),
+            HttpMethod::Post => client
+                .post_json_verified(&mut db, path, Some(&json!({})), true)
+                .unwrap_err(),
+            _ => unreachable!(),
+        };
+        assert!(
+            matches!(err, SyncError::TransparencyProofRefused(_)),
+            "{label} must fail closed with TransparencyProofRefused, got {err:?}"
+        );
+    }
+}

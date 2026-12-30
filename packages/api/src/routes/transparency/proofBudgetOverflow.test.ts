@@ -31,7 +31,10 @@ import {
 import { computeAttachmentSlotIdHash } from "../../workflows/transparency/activeLog";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import { enqueuePendingTransparencyLeaves } from "../../workflows/transparency/pendingQueue";
-import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
+import {
+  drainTransparencyLogForEnvelope,
+  MAX_ENVELOPE_REQUIRED_LEAVES,
+} from "../../workflows/transparency/proofEnvelope";
 import {
   digestTag,
   witnessCurrentFrontierForTest,
@@ -402,7 +405,23 @@ describe("Gate 3 Slice 6a overflow leaf-budget priority", () => {
       });
     }
     await enqueuePendingTransparencyLeaves(db, {
-      leaves: attLeaves,
+      leaves: attLeaves.slice(0, MAX_ENVELOPE_REQUIRED_LEAVES),
+      logId: provisioned.logId,
+    });
+    await drainTransparencyLogForEnvelope(
+      { db, signingKey: provisioned.signingKey },
+      provisioned.logId,
+    );
+    const beforeOverflow = await witnessCurrentFrontierForTest(
+      provisioned,
+      witness,
+      new Date("2026-12-29T14:26:00.000Z"),
+    );
+    // Queue overflow leaves after the inline 1,024 are already sequenced so
+    // draining overflow before building the envelope is required for treeSize
+    // to cover follow-up /proofs/inclusion lookups.
+    await enqueuePendingTransparencyLeaves(db, {
+      leaves: attLeaves.slice(MAX_ENVELOPE_REQUIRED_LEAVES),
       logId: provisioned.logId,
     });
     const attResult = await resolveAttachmentListWithTransparencyProof(
@@ -412,6 +431,9 @@ describe("Gate 3 Slice 6a overflow leaf-budget priority", () => {
     expect(attResult.transparencyProof?.logs[0]?.inclusions).toHaveLength(
       MAX_ENVELOPE_REQUIRED_LEAVES,
     );
+    expect(
+      attResult.transparencyProof?.logs[0]?.currentCheckpoint.treeSize,
+    ).toBeGreaterThanOrEqual(beforeOverflow.treeSize + 2);
     expect(attResult.attachments).toHaveLength(totalAtts);
     expect(
       Reflect.get(attResult.attachments[0] ?? {}, "previousEventHash"),

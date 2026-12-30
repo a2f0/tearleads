@@ -453,23 +453,23 @@ export async function resolveAttachmentListWithTransparencyProof<
     runtime.db,
     manifestHashes,
   );
+  const attachments =
+    input.attachments.length <= MAX_ENVELOPE_REQUIRED_LEAVES
+      ? input.attachments
+      : [
+          ...budgetedAttachments,
+          ...(await enrichOverflowAttachmentsWithPrevEventHash(
+            runtime,
+            activeLogId,
+            input.documentId,
+            input.attachments.slice(MAX_ENVELOPE_REQUIRED_LEAVES),
+            drainGuard,
+          )),
+        ];
   const transparencyProof = await resolveServiceTransparencyProof(
     runtime,
     [...bindingLeaves, ...manifestLeaves],
     options,
   );
-  if (input.attachments.length <= MAX_ENVELOPE_REQUIRED_LEAVES) {
-    return { attachments: input.attachments, transparencyProof };
-  }
-  const enrichedOverflow = await enrichOverflowAttachmentsWithPrevEventHash(
-    runtime,
-    activeLogId,
-    input.documentId,
-    input.attachments.slice(MAX_ENVELOPE_REQUIRED_LEAVES),
-    drainGuard,
-  );
-  return {
-    attachments: [...budgetedAttachments, ...enrichedOverflow],
-    transparencyProof,
-  };
+  return { attachments, transparencyProof };
 }

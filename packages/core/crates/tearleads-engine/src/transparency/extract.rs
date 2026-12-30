@@ -460,7 +460,7 @@ pub fn extract_transparency_obligation(
             extract_container_delete(&mut out, req_body, resp_body)?;
         }
         TransparencyRouteKind::ContainerKekLog => {
-            extract_container_kek_log(&mut out, path_and_query, resp_body);
+            extract_container_kek_log(&mut out, path_and_query, resp_body)?;
         }
         TransparencyRouteKind::DocumentCreate | TransparencyRouteKind::DocumentLinkSetMutation => {
             extract_document_create_link(

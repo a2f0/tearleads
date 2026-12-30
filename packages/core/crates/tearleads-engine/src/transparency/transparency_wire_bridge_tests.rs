@@ -275,3 +275,39 @@ fn equal_size_witness_equivocation_on_advancing_seen_records_security_violation(
     assert_eq!(durable_sizes(&mut db), (3, 2));
     assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 1);
 }
+
+#[test]
+fn dominated_log_with_stale_witness_returns_transient_freshness_expired() {
+    let (fx, manifest, mut items) = build_six_leaf_fixture();
+    let mut db = open_db();
+    seed_pin_pair(
+        &mut db,
+        &fx,
+        &manifest,
+        (1, 1),
+        (0, 0),
+        &items[0].1,
+        items[0].2,
+    );
+    let idx2 = items[1].2;
+    // Dominated response (2, 2) whose witness cosignature is >24h stale (90,000s old).
+    items[1].0["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
+        logs: vec![fx.bundle((2, 2), (1, 1), NOW_UNIX - 90_000, &[idx2], 2)],
+    });
+    let (leaf3, idx3) = (items[2].1.clone(), items[2].2);
+    let err = drive_consistency_bridges(
+        &mut db,
+        &fx,
+        &manifest,
+        "/auth/user-identity/u-mix-2",
+        &items[1].0,
+        |db| seed_pin_pair(db, &fx, &manifest, (3, 3), (1, 1), &leaf3, idx3),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, SyncError::TransparencyWitnessFreshnessExpired(_)),
+        "dominated log with stale witness must classify as transient TransparencyWitnessFreshnessExpired, got {err:?}"
+    );
+    assert!(err.is_transient_failure());
+    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 0);
+}

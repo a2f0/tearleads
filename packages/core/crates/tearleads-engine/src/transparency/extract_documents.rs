@@ -1,7 +1,5 @@
 //! Document and attachment route leaf extractors backing [`super::extract`].
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
@@ -76,33 +74,33 @@ pub(super) fn extract_document_create_link(
     Ok(())
 }
 
+#[inline(never)]
 fn push_dek_bundle_array(
     out: &mut ExtractedObligation,
     bundles: &[&Value],
     leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
-    let mut hashes_by_doc_epoch: BTreeMap<(String, u64), String> = BTreeMap::new();
+    let mut parsed: Vec<(&Value, &Value, &str, u64, String)> = Vec::with_capacity(bundles.len());
     for bundle in bundles {
-        if let Some(sb) = bundle.get("signedBundle") {
-            let doc_id = req_str(sb, "documentId")?.to_owned();
-            let ep = req_u64(sb, "contentKeyEpoch")?;
-            let bh = compute_signed_bundle_hash(sb)?;
-            let _ = hashes_by_doc_epoch.insert((doc_id, ep), bh);
-        }
+        let sb = bundle
+            .get("signedBundle")
+            .ok_or_else(|| shape_refusal("contentKeyBundles entry missing signedBundle"))?;
+        let doc_id = req_str(sb, "documentId")?;
+        let ep = req_u64(sb, "contentKeyEpoch")?;
+        let bh = compute_signed_bundle_hash(sb)?;
+        parsed.push((bundle, sb, doc_id, ep, bh));
     }
-    for bundle in bundles {
-        if let Some(sb) = bundle.get("signedBundle") {
-            let doc_id = req_str(sb, "documentId")?;
-            let ep = req_u64(sb, "contentKeyEpoch")?;
-            let explicit_prev = opt_str(bundle, "previousBundleHash").or_else(|| {
-                ep.checked_sub(1).and_then(|prev_ep| {
-                    hashes_by_doc_epoch
-                        .get(&(doc_id.to_owned(), prev_ep))
-                        .map(String::as_str)
-                })
-            });
-            let _ = push_dek_bundle_leaf(out, sb, explicit_prev, leaf_index)?;
-        }
+    for (bundle, sb, doc_id, ep, _) in &parsed {
+        let explicit_prev = opt_str(bundle, "previousBundleHash").or_else(|| {
+            ep.checked_sub(1).and_then(|prev_ep| {
+                parsed
+                    .iter()
+                    .rev()
+                    .find(|(_, _, d, e, _)| *d == *doc_id && *e == prev_ep)
+                    .map(|(_, _, _, _, bh)| bh.as_str())
+            })
+        });
+        let _ = push_dek_bundle_leaf(out, sb, explicit_prev, leaf_index)?;
     }
     Ok(())
 }
@@ -150,26 +148,31 @@ pub(super) fn extract_document_pulls(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn extract_document_dek_log(
     out: &mut ExtractedObligation,
     resp_body: &Value,
     leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
-    let Some(epochs) = resp_body.get("epochs").and_then(Value::as_array) else {
-        return Ok(());
-    };
-    let mut bundle_hashes_by_epoch: BTreeMap<u64, String> = BTreeMap::new();
+    let epochs = resp_body
+        .get("epochs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| shape_refusal("dek-log response missing epochs"))?;
+    let mut bundle_hashes_by_epoch: Vec<(u64, String)> = Vec::with_capacity(epochs.len());
     for entry in epochs {
         let sb = entry
             .get("signedBundle")
             .ok_or_else(|| shape_refusal("dek-log epoch missing signedBundle"))?;
         let epoch_num = req_u64(sb, "contentKeyEpoch")?;
-        let prev = epoch_num
-            .checked_sub(1)
-            .and_then(|prev_ep| bundle_hashes_by_epoch.get(&prev_ep))
-            .map(String::as_str);
+        let prev = epoch_num.checked_sub(1).and_then(|prev_ep| {
+            bundle_hashes_by_epoch
+                .iter()
+                .rev()
+                .find(|(e, _)| *e == prev_ep)
+                .map(|(_, bh)| bh.as_str())
+        });
         let bh = push_dek_bundle_leaf(out, sb, prev, leaf_index)?;
-        let _ = bundle_hashes_by_epoch.insert(epoch_num, bh);
+        bundle_hashes_by_epoch.push((epoch_num, bh));
         if let Some(mh) = opt_str(sb, "linkSetManifestHash") {
             out.push_compact(CompactLeafObligation {
                 leaf_kind: TransparencyLeafKind::AccessManifestHead,

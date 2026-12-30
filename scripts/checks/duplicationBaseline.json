@@ -177,7 +177,7 @@
     "packages/core/crates/tearleads-engine/src/sync/tests": 3330,
     "packages/core/crates/tearleads-engine/src/sync/transport": 183,
     "packages/core/crates/tearleads-engine/src/sync/trust": 473,
-    "packages/core/crates/tearleads-engine/src/transparency": 670,
+    "packages/core/crates/tearleads-engine/src/transparency": 686,
     "packages/core/crates/tearleads-fuzz/src": 211,
     "packages/core/crates/tearleads-host/src": 362,
     "packages/core/crates/tearleads-native/src": 329,

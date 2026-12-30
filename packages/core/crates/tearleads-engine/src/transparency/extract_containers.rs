@@ -260,21 +260,23 @@ pub(super) fn extract_container_kek_log(
     out: &mut ExtractedObligation,
     path_and_query: &str,
     resp_body: &Value,
-) {
+) -> Result<(), SyncError> {
     let container_id = path_segment(path_and_query, 1).map(str::to_owned);
-    if let Some(epochs) = resp_body.get("epochs").and_then(Value::as_array) {
-        for epoch in epochs {
-            if let Some(mh) = opt_str(epoch, "accessManifestHash") {
-                out.push_compact(CompactLeafObligation {
-                    leaf_kind: TransparencyLeafKind::AccessManifestHead,
-                    object_kind: Some(TransparencyManifestObjectKind::Container),
-                    object_id: opt_str(epoch, "containerId")
-                        .map(str::to_owned)
-                        .or_else(|| container_id.clone()),
-                    organization_id: None,
-                    lineage_hash: mh.to_owned(),
-                });
-            }
-        }
+    let epochs = resp_body
+        .get("epochs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| shape_refusal("kek-log response missing epochs"))?;
+    for epoch in epochs {
+        let mh = req_str(epoch, "accessManifestHash")?;
+        out.push_compact(CompactLeafObligation {
+            leaf_kind: TransparencyLeafKind::AccessManifestHead,
+            object_kind: Some(TransparencyManifestObjectKind::Container),
+            object_id: opt_str(epoch, "containerId")
+                .map(str::to_owned)
+                .or_else(|| container_id.clone()),
+            organization_id: None,
+            lineage_hash: mh.to_owned(),
+        });
     }
+    Ok(())
 }
