@@ -4,14 +4,19 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { serializeKeyingCanonicalJson } from "@tearleads/crypto";
 import {
+  deriveTransparencyTrustManifestFromEnv,
+  verifyClientManifestMatchesApiEnv,
+} from "./exportManifest";
+import {
   formatExportedTransparencyManifest,
   parseExportTransparencyManifestArgs,
 } from "./exportManifestCli";
 import type { TransparencyTrustManifest } from "./exportManifestSchema";
 import { createTestWitnessTarget } from "./sequencerWitness.testFixtures";
 
-function createProdCliEnv(): NodeJS.ProcessEnv {
-  const logId = "transparency.tearleads.com/v1/prod";
+function createProdCliEnv(
+  logId = "transparency.tearleads.com/v1/prod",
+): NodeJS.ProcessEnv {
   const witnesses = [0xa1, 0xa2, 0xa3, 0xa4].map((seed, index) =>
     createTestWitnessTarget(`w${index + 1}.cli.example/v1`, seed),
   );
@@ -165,6 +170,9 @@ describe("exportTransparencyManifest CLI", () => {
     expect(verifyEnvRun.stdout.toString("utf8")).toContain(
       "Verified transparency trust manifest for 'transparency.tearleads.com/v1/prod'",
     );
+    expect(verifyEnvRun.stdout.toString("utf8")).toContain(
+      "genesis treeSize=0",
+    );
 
     const tempDir = mkdtempSync(join(tmpdir(), "tl-export-manifest-"));
     try {
@@ -202,5 +210,70 @@ describe("exportTransparencyManifest CLI", () => {
     } finally {
       rmSync(tempDir, { force: true, recursive: true });
     }
+  });
+
+  test("refuses implicit greenfield genesisAnchor for non-default cutover/DR logIds", () => {
+    const rotatedLogId = "transparency.tearleads.com/v1/prod/r2";
+    const rotatedEnv = createProdCliEnv(rotatedLogId);
+    expect(() =>
+      deriveTransparencyTrustManifestFromEnv(rotatedEnv, { tier: "prod" }),
+    ).toThrow("explicit genesisAnchor");
+
+    const explicitCutover = deriveTransparencyTrustManifestFromEnv(rotatedEnv, {
+      genesisAnchor: {
+        logRoot: "a".repeat(64),
+        sourceCheckpoint: {
+          breakGlassDr: true,
+          logId: "transparency.tearleads.com/v1/prod",
+          logRoot: "b".repeat(64),
+          treeSize: 99,
+        },
+        treeSize: 42,
+      },
+      tier: "prod",
+    });
+    expect(() =>
+      verifyClientManifestMatchesApiEnv(
+        explicitCutover.manifestJson,
+        rotatedEnv,
+        { tier: "prod" },
+      ),
+    ).toThrow("explicit genesisAnchor");
+
+    // Explicit greenfield (treeSize: 0) works when genuinely intentional.
+    const explicitZero = deriveTransparencyTrustManifestFromEnv(rotatedEnv, {
+      genesisAnchor: {
+        logRoot:
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        sourceCheckpoint: null,
+        treeSize: 0,
+      },
+      tier: "prod",
+    });
+    expect(
+      verifyClientManifestMatchesApiEnv(explicitZero.manifestJson, rotatedEnv, {
+        genesisAnchor: explicitZero.manifest.globalLog.genesisAnchor,
+        tier: "prod",
+      }).genesisTreeSize,
+    ).toBe(0);
+
+    // Core-valid manifest with null c2spEd25519PublicKey reports specific C2SP drift.
+    const defaultEnv = createProdCliEnv();
+    const defaultDerived = deriveTransparencyTrustManifestFromEnv(defaultEnv, {
+      tier: "prod",
+    });
+    expect(() =>
+      verifyClientManifestMatchesApiEnv(
+        serializeKeyingCanonicalJson({
+          ...defaultDerived.manifest,
+          globalLog: {
+            ...defaultDerived.manifest.globalLog,
+            c2spEd25519PublicKey: null,
+          },
+        } as unknown as Parameters<typeof serializeKeyingCanonicalJson>[0]),
+        defaultEnv,
+        { tier: "prod" },
+      ),
+    ).toThrow("globalLog.c2spEd25519PublicKey");
   });
 });

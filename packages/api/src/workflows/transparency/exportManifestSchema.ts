@@ -22,7 +22,7 @@ export interface TransparencyManifestWitness {
 }
 
 export interface TransparencyManifestTrustedLog {
-  readonly c2spEd25519PublicKey: string;
+  readonly c2spEd25519PublicKey: string | null;
   readonly genesisAnchor: TransparencyManifestGenesisAnchor;
   readonly logId: string;
   readonly logMlDsa87PublicKey: string;
@@ -58,7 +58,7 @@ const WitnessSchema = z.strictObject({
 });
 
 const TrustedLogSchema = z.strictObject({
-  c2spEd25519PublicKey: z.string(),
+  c2spEd25519PublicKey: z.string().nullable(),
   genesisAnchor: GenesisAnchorSchema,
   logId: z.string(),
   logMlDsa87PublicKey: z.string(),
@@ -84,8 +84,11 @@ export function parseValidatedTransparencyManifest(
   const parsed: unknown = JSON.parse(manifestJson);
   const result = TransparencyTrustManifestSchema.safeParse(parsed);
   if (!result.success) {
+    const issue = result.error.issues[0];
+    const path =
+      issue && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
     throw new Error(
-      `Validated transparency trust manifest has unsupported witness or field structure: ${result.error.issues[0]?.message ?? "invalid shape"}`,
+      `Validated transparency trust manifest has unsupported witness or field structure (${path}${issue?.message ?? "invalid shape"})`,
     );
   }
   return result.data;

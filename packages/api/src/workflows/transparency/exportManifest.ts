@@ -59,6 +59,7 @@ export interface DerivedTransparencyTrustManifestResult {
 }
 
 export interface VerifyClientManifestResult {
+  readonly genesisTreeSize: number;
   readonly logId: string;
   readonly logKeyFingerprint: string;
   readonly maxColludingFaults: number;
@@ -198,6 +199,28 @@ function deriveConfiguredLogFromValidated(
   });
 }
 
+function resolveExpectedGenesisAnchor(
+  targetLogId: string,
+  tier: TransparencyManifestTier,
+  explicitGenesisAnchor: TransparencyManifestGenesisAnchor | undefined,
+): TransparencyManifestGenesisAnchor {
+  const defaultLogId = `transparency.tearleads.com/v1/${tier}`;
+  const isDefault = targetLogId === defaultLogId;
+  const isTierCutover =
+    targetLogId.startsWith(`${defaultLogId}/`) &&
+    !targetLogId.startsWith(`${defaultLogId}/shards/`);
+  if (!isDefault && !isTierCutover) {
+    throw new Error(
+      `Global transparency logId '${targetLogId}' does not match deployment tier '${tier}'`,
+    );
+  }
+  if (explicitGenesisAnchor !== undefined) return explicitGenesisAnchor;
+  if (isDefault) return GREENFIELD_GENESIS_ANCHOR;
+  throw new Error(
+    `Non-default transparency logId '${targetLogId}' requires an explicit genesisAnchor (--genesis-tree-size, --genesis-log-root, and --source-checkpoint-json, or --genesis-tree-size 0 for a greenfield cutover)`,
+  );
+}
+
 function assertNoUnpinnedTierShards(
   validated: ReturnType<typeof validateTransparencyEnvConfig>,
   tier: TransparencyManifestTier,
@@ -230,12 +253,17 @@ export function deriveTransparencyTrustManifestFromEnv(
       options.logId,
       validated.activeLogId,
     );
+    const genesisAnchor = resolveExpectedGenesisAnchor(
+      targetLogId,
+      options.tier,
+      options.genesisAnchor,
+    );
     const { c2spLogVkey, logKeyFingerprint, trustedLog } =
       deriveConfiguredLogFromValidated(
         validated,
         targetLogId,
         "Transparency log",
-        options.genesisAnchor ?? GREENFIELD_GENESIS_ANCHOR,
+        genesisAnchor,
       );
 
     const orgShards: Record<string, TransparencyManifestTrustedLog> = {};
@@ -417,11 +445,16 @@ export function verifyClientManifestMatchesApiEnv(
       options.logId,
       validated.activeLogId,
     );
+    const expectedGenesisAnchor = resolveExpectedGenesisAnchor(
+      targetLogId,
+      options.tier,
+      options.genesisAnchor,
+    );
     const expectedGlobal = deriveConfiguredLogFromValidated(
       validated,
       targetLogId,
       "Transparency log",
-      options.genesisAnchor ?? GREENFIELD_GENESIS_ANCHOR,
+      expectedGenesisAnchor,
     );
     assertTrustedLogMatches(
       clientManifest.globalLog,
@@ -450,6 +483,7 @@ export function verifyClientManifestMatchesApiEnv(
     assertNoUnpinnedTierShards(validated, options.tier, pinnedShardLogIds);
 
     return {
+      genesisTreeSize: expectedGlobal.trustedLog.genesisAnchor.treeSize,
       logId: targetLogId,
       logKeyFingerprint: expectedGlobal.logKeyFingerprint,
       maxColludingFaults: expectedGlobal.trustedLog.maxColludingFaults,

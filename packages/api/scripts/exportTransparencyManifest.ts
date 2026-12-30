@@ -49,7 +49,7 @@ switch (command.kind) {
       },
     );
     console.log(
-      `Verified transparency trust manifest for '${verified.logId}' (tier ${verified.tier}, key fingerprint ${verified.logKeyFingerprint.slice(0, 12)}..., quorum ${verified.requiredWitnesses}-of-${verified.witnessCount}, f=${verified.maxColludingFaults}, ${verified.orgShardCount} org shard(s)).`,
+      `Verified transparency trust manifest for '${verified.logId}' (tier ${verified.tier}, key fingerprint ${verified.logKeyFingerprint.slice(0, 12)}..., genesis treeSize=${verified.genesisTreeSize}, quorum ${verified.requiredWitnesses}-of-${verified.witnessCount}, f=${verified.maxColludingFaults}, ${verified.orgShardCount} org shard(s)).`,
     );
     break;
   }
