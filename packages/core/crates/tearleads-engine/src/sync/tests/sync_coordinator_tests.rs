@@ -442,6 +442,13 @@ fn queued_document_and_attachment_syncs_filter_to_runnable_idle_lanes() {
     let parent = sched.admit_next(100).unwrap();
     sched.settle_success(&parent.key, parent.token);
 
+    let meta = sched.admit_next(100).unwrap();
+    assert!(matches!(
+        meta.kind,
+        SyncLaneKind::MetadataDocumentSync { .. }
+    ));
+    sched.settle_success(&meta.key, meta.token);
+
     let admitted = sched.admit_next(100).unwrap();
     let SyncLaneKind::DocumentSync {
         local_id,
@@ -473,4 +480,93 @@ fn queued_document_and_attachment_syncs_filter_to_runnable_idle_lanes() {
     sched.dispose();
     assert_eq!(sched.queued_document_syncs(), Vec::<(&str, &str)>::new());
     assert_eq!(sched.queued_attachment_syncs(), Vec::<(&str, &str)>::new());
+}
+
+#[test]
+fn metadata_sync_and_prefetch_prioritize_folders_over_documents_and_container_doc_crawls() {
+    let mut sched = SyncLaneScheduler::new();
+    let root_meta = SyncLaneKind::MetadataDocumentSync {
+        container_id: "ctr-root".to_owned(),
+        document_id: "meta-root".to_owned(),
+    };
+    let child_meta = SyncLaneKind::MetadataDocumentSync {
+        container_id: "ctr-child".to_owned(),
+        document_id: "meta-child".to_owned(),
+    };
+
+    // Simulate root metadata being admitted once before credentials were installed
+    // (bumping its `last_run_order` past `NEVER_RUN_ORDER`), then re-queued alongside
+    // `ContainerDocuments` and 45 newly discovered never-run `DocumentSync` lanes.
+    sched.request_immediate(root_meta.clone(), Some(0.0));
+    let early = sched.admit_next(10).unwrap();
+    sched.settle_success(&early.key, early.token);
+
+    for i in 0..45 {
+        sched.request_immediate(
+            SyncLaneKind::DocumentSync {
+                local_id: format!("loc-{i:02}"),
+                document_id: format!("doc-{i:02}"),
+            },
+            None,
+        );
+    }
+    sched.request_immediate(
+        SyncLaneKind::ContainerDocuments {
+            container_id: "ctr-root".to_owned(),
+        },
+        None,
+    );
+    sched.request_immediate(
+        SyncLaneKind::ContainerParent {
+            parent_id: Some("ctr-root".to_owned()),
+        },
+        None,
+    );
+    sched.request_immediate(child_meta.clone(), Some(0.2));
+    sched.request_immediate(root_meta.clone(), Some(0.0));
+
+    // Even with 45 queued `doc:*` lanes sorting lexicographically ahead of `meta:*`,
+    // `peek_ready_doc_lanes` must surface folder metadata lanes first in priority order.
+    let peeked = sched.peek_ready_doc_lanes(20, "meta-other", 31);
+    assert_eq!(peeked.len(), 31);
+    assert_eq!(
+        peeked[0],
+        (true, "ctr-root".to_owned(), "meta-root".to_owned())
+    );
+    assert_eq!(
+        peeked[1],
+        (true, "ctr-child".to_owned(), "meta-child".to_owned())
+    );
+
+    // Structural lanes drain first, then within Document phase data-root metadata (0.0)
+    // beats child metadata (0.2), both strictly ahead of all 45 never-run DocumentSync (1.0)
+    // lanes even though `root_meta` has a higher `last_run_order`.
+    let first = sched.admit_next(20).unwrap();
+    assert_eq!(
+        first.kind,
+        SyncLaneKind::ContainerParent {
+            parent_id: Some("ctr-root".to_owned()),
+        }
+    );
+    sched.settle_success(&first.key, first.token);
+
+    let second = sched.admit_next(20).unwrap();
+    assert_eq!(
+        second.kind,
+        SyncLaneKind::ContainerDocuments {
+            container_id: "ctr-root".to_owned(),
+        }
+    );
+    sched.settle_success(&second.key, second.token);
+
+    let third = sched.admit_next(20).unwrap();
+    assert_eq!(third.kind, root_meta);
+    sched.settle_success(&third.key, third.token);
+
+    let fourth = sched.admit_next(20).unwrap();
+    assert_eq!(fourth.kind, child_meta);
+    sched.settle_success(&fourth.key, fourth.token);
+
+    let fifth = sched.admit_next(20).unwrap();
+    assert!(matches!(fifth.kind, SyncLaneKind::DocumentSync { .. }));
 }

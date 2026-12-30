@@ -2,6 +2,7 @@
 //! completion/failure followups on [`WasmSyncRuntime`].
 
 use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_roles::{
     ClaimedContainerRole, find_container_role_claim, list_claimed_child_roles,
@@ -19,7 +20,10 @@ use tearleads_core::keying::container::{
 };
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::coordinator::{SyncEngineLifecycle, claimed_roles_failure_key};
+use tearleads_engine::sync::coordinator::{
+    SyncEngineLifecycle, SyncLaneKind, claimed_roles_failure_key,
+};
+use tearleads_engine::sync::coordinator_lanes::metadata_sync_priority;
 
 use crate::cmd_errors::{repo_err, sync_err};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
@@ -56,6 +60,22 @@ pub(crate) fn is_group_names_slot(organization_id: &str, system_slot: &str) -> b
 }
 
 impl WasmSyncRuntime {
+    pub(crate) fn request_prioritized_metadata_sync<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        container_id: String,
+        document_id: String,
+    ) {
+        let priority = metadata_sync_priority(storage, &container_id);
+        self.engine.scheduler_mut().request_immediate(
+            SyncLaneKind::MetadataDocumentSync {
+                container_id,
+                document_id,
+            },
+            Some(priority),
+        );
+    }
+
     pub(crate) fn enqueue_hydrated_container_followups<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -68,8 +88,7 @@ impl WasmSyncRuntime {
             self.engine.request_container_crawl(Some(cid.clone()));
         }
         for (cid, meta_id) in metadata_sync_container_ids {
-            self.engine
-                .request_metadata_document_sync(cid.clone(), meta_id.clone());
+            self.request_prioritized_metadata_sync(&mut storage, cid.clone(), meta_id.clone());
         }
         for cid in hydrated_container_ids {
             self.engine.request_document_lane_crawl(cid.clone());
@@ -80,8 +99,7 @@ impl WasmSyncRuntime {
                     .flatten()
                     .is_none_or(|d| d.snapshot_end_version.is_empty())
             {
-                self.engine
-                    .request_metadata_document_sync(cid.clone(), meta_id);
+                self.request_prioritized_metadata_sync(&mut storage, cid.clone(), meta_id);
             }
         }
     }
@@ -230,7 +248,8 @@ impl WasmSyncRuntime {
         }
         let mut ids = StringSet::new();
         for claim in claims {
-            self.engine.request_metadata_document_sync(
+            self.request_prioritized_metadata_sync(
+                &mut storage,
                 claim.container_id.clone(),
                 claim.metadata_document_id,
             );
@@ -241,8 +260,7 @@ impl WasmSyncRuntime {
             list_containers_with_listed_access(&mut storage, parent_id, org_filter)?
         {
             if !self.engine.is_organization_sync_blocked(&org_id) {
-                self.engine
-                    .request_metadata_document_sync(cid.clone(), meta_id);
+                self.request_prioritized_metadata_sync(&mut storage, cid.clone(), meta_id);
                 ids.insert(cid);
             }
         }

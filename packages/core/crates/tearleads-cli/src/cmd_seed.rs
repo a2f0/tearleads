@@ -1,14 +1,11 @@
 //! Continuity dataset seeding command (`tearleads seed [--roster] [--accept-terms]`).
 
 use std::path::Path;
-use std::time::Duration;
 
 use tearleads_client::ports::ClockPort;
 use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_engine::admin::http::AdminHttpClient;
-use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::calendar_resolve::format_utc_iso_date;
 use tearleads_engine::seed::documents::{
     ContinuityFolder, SELF_CONTACT_LOCAL_ID_PREFIX, continuity_folders,
@@ -24,16 +21,19 @@ use crate::cmd_seed_additions::{
 };
 use crate::cmd_seed_delegated_grants::maybe_apply_delegated_admin_grants;
 use crate::cmd_seed_report::{SeedRunSummary, report_seed_summary};
-use crate::cmd_seed_roster::{invoke_seed_online_engine, prepare_roster_state};
+use crate::cmd_seed_roster::{
+    invoke_seed_online_engine, prepare_roster_state, with_seed_admin_client,
+};
 use crate::cmd_seed_v9::{SeedV9Params, apply_online_v9_enhancements};
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_api_origin, resolve_credential,
 };
 use crate::online_sync_orgs::sync_principal_and_unwrap;
+use crate::online_sync_policy::retry_on_stale_user;
 use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::with_factory_session;
-use crate::sync_transfer::resolve_personal_account;
+use crate::sync_transfer::{refresh_stale_seed_user, resolve_personal_account};
 use crate::trace::{Tracer, TracingHttpPort};
 
 /// `tearleads seed [--roster] [--accept-terms] [--dataset-dir <dir>]`.
@@ -272,162 +272,143 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
     tracer: &Tracer,
     inner_io: &mut I,
 ) -> Result<OnlineSeedOutput, CliError> {
-    let (root_projection, epoch1_user_encryption_secret_key) = require_online_seed_keys(account)?;
-    let admin_clock = NativeClock;
-    let raw_admin_http = http_factory.create(params.api_origin)?;
-    let mut admin_http = TracingHttpPort::new(raw_admin_http, params.api_origin, tracer.clone());
-    let mut admin_client = new_seed_admin_client(
+    with_seed_admin_client(
+        http_factory,
         params.api_origin,
-        &mut admin_http,
-        &admin_clock,
         auth_session,
         tracer,
-    )?;
+        |admin_client| {
+            let owner_self_local_id = format!(
+                "{SELF_CONTACT_LOCAL_ID_PREFIX}{}",
+                params.derived.signing_fingerprint
+            );
+            let owner_enc_pub_b64 =
+                encode_canonical_base64(&params.derived.keys.encapsulation_public_key);
+            let mut state = (store, client, account);
+            retry_on_stale_user(
+                &mut state,
+                |(store, client, account)| {
+                    let (root_projection, epoch1_sk) = account.require_online_seed_keys()?;
+                    let prepared_roster = params
+                        .roster
+                        .then(|| {
+                            prepare_roster_state(
+                                store,
+                                client,
+                                admin_client,
+                                account,
+                                params.derived,
+                                params.api_origin,
+                                params.now_iso,
+                                tracer,
+                            )
+                        })
+                        .transpose()?;
+                    let (
+                        pre_existing_grants,
+                        org_metadata_container_id,
+                        roster_profile_container_id,
+                    ) = extract_roster_containers(prepared_roster.as_ref());
+                    let mut held_citations = std::mem::take(&mut account.sync.held_citations);
+                    let trust_scope = account
+                        .sync
+                        .executor
+                        .trust_scope_for_org(Some(&account.author.organization_id));
+                    let online_input = build_online_seed_input(
+                        account,
+                        params,
+                        crate::online_sync_keys::mutation_context_for_scope(
+                            &account.sync.executor,
+                            &trust_scope,
+                            params.now_iso,
+                        ),
+                        root_projection,
+                        epoch1_sk.as_slice(),
+                        &pre_existing_grants,
+                        (&owner_self_local_id, &owner_enc_pub_b64),
+                    );
+                    let seed_res = invoke_seed_online_engine(
+                        store,
+                        client,
+                        admin_client,
+                        NativeClock,
+                        rng,
+                        asset_source,
+                        &mut held_citations,
+                        online_input,
+                        prepared_roster.as_ref(),
+                        account,
+                        params,
+                        http_factory,
+                        tracer,
+                        inner_io,
+                    );
+                    drop(trust_scope);
+                    account.sync.held_citations = held_citations;
+                    Ok(OnlineSeedOutput {
+                        report: seed_res?,
+                        pre_existing_grants,
+                        org_metadata_container_id,
+                        roster_profile_container_id,
+                    })
+                },
+                |(store, client, account), stale_uid, _| {
+                    tracer.event(&format!(
+                        "refreshing stale device state for user {stale_uid} and retrying seed"
+                    ));
+                    refresh_stale_seed_user(
+                        store,
+                        client,
+                        account,
+                        params.derived,
+                        stale_uid,
+                        params.roster,
+                        params.now_iso,
+                    )
+                },
+            )
+        },
+    )
+}
 
-    let prepared_roster = if params.roster {
-        Some(prepare_roster_state(
-            store,
-            client,
-            &mut admin_client,
-            account,
-            params.derived,
-            params.api_origin,
-            params.now_iso,
-            tracer,
-        )?)
-    } else {
-        None
-    };
+fn extract_roster_containers(
+    prepared: Option<&crate::cmd_seed_roster::PreparedRosterState>,
+) -> (Vec<OrgContainerGrantRow>, Option<String>, Option<String>) {
+    prepared.map_or_else(
+        || (Vec::new(), None, None),
+        |r| {
+            (
+                r.existing_grants.clone(),
+                Some(r.group_meta_container_id.clone()),
+                Some(r.roster_profile_container_id.clone()),
+            )
+        },
+    )
+}
 
-    let known_keks = account.sync.executor.known_container_keks().clone();
-    let (pre_existing_grants, org_metadata_container_id, roster_profile_container_id) =
-        prepared_roster.as_ref().map_or_else(
-            || (Vec::new(), None, None),
-            |r| {
-                (
-                    r.existing_grants.clone(),
-                    Some(r.group_meta_container_id.clone()),
-                    Some(r.roster_profile_container_id.clone()),
-                )
-            },
-        );
-
-    let mut held_citations = std::mem::take(&mut account.sync.held_citations);
-    let trust_scope = account
-        .sync
-        .executor
-        .trust_scope_for_org(Some(&account.author.organization_id));
-    let owner_self_local_id = format!(
-        "{SELF_CONTACT_LOCAL_ID_PREFIX}{}",
-        params.derived.signing_fingerprint
-    );
-    let owner_enc_pub_b64 = encode_canonical_base64(&params.derived.keys.encapsulation_public_key);
-    let online_input = SeedContinuityOnlineInput {
+fn build_online_seed_input<'a>(
+    account: &'a crate::sync_transfer::PersonalAccountContext,
+    params: &'a SeedSessionParams<'_>,
+    mutation_ctx: tearleads_engine::sync::mutations::ContainerMutationContext<'a>,
+    root_projection: serde_json::Value,
+    epoch1_sk: &'a [u8],
+    existing_grants: &[OrgContainerGrantRow],
+    owner_self: (&'a str, &'a str),
+) -> SeedContinuityOnlineInput<'a> {
+    SeedContinuityOnlineInput {
         organization_id: &account.author.organization_id,
         root_id: &account.root_id,
         root_projection,
         signing_private_key: &params.derived.keys.signing_secret_key,
-        epoch1_user_encryption_secret_key: epoch1_user_encryption_secret_key.as_slice(),
-        mutation_ctx: crate::online_sync_keys::mutation_context_for_scope(
-            &account.sync.executor,
-            &trust_scope,
-            params.now_iso,
-        ),
+        epoch1_user_encryption_secret_key: epoch1_sk,
+        mutation_ctx,
         container_projections: account.container_projections.clone(),
-        known_keks,
-        existing_grants: pre_existing_grants.clone(),
+        known_keks: account.sync.executor.known_container_keks().clone(),
+        existing_grants: existing_grants.to_vec(),
         reference_date: Some(params.reference_date),
-        owner_self_contact_local_id: Some(&owner_self_local_id),
-        owner_encapsulation_public_key_b64: Some(&owner_enc_pub_b64),
-    };
-
-    let seed_res = invoke_seed_online_engine(
-        store,
-        client,
-        &mut admin_client,
-        admin_clock,
-        rng,
-        asset_source,
-        &mut held_citations,
-        online_input,
-        prepared_roster.as_ref(),
-        account,
-        params,
-        http_factory,
-        tracer,
-        inner_io,
-    );
-    drop(trust_scope);
-    account.sync.held_citations = held_citations;
-    let report = seed_res?;
-    Ok(OnlineSeedOutput {
-        report,
-        pre_existing_grants,
-        org_metadata_container_id,
-        roster_profile_container_id,
-    })
-}
-
-fn require_online_seed_keys(
-    account: &crate::sync_transfer::PersonalAccountContext,
-) -> Result<(serde_json::Value, zeroize::Zeroizing<Vec<u8>>), CliError> {
-    let root_projection = account
-        .container_projections
-        .get(&account.root_id)
-        .cloned()
-        .ok_or_else(|| {
-            CliError::Runtime("Missing verified personal root projection.".to_owned())
-        })?;
-    let epoch1 = account
-        .sync
-        .own_epoch1_encryption_secret_key
-        .clone()
-        .ok_or_else(|| {
-            CliError::Seed(SeedError::InvalidSpec(
-                "online seeding requires the enrolled epoch-1 ML-KEM-1024 user encryption secret key for Contacts"
-                    .to_owned(),
-            ))
-        })?;
-    Ok((root_projection, epoch1))
-}
-
-pub(crate) fn new_seed_admin_client_with_manifest<
-    'a,
-    H: tearleads_client::ports::HttpPort + ?Sized,
->(
-    api_origin: &'a str,
-    admin_http: &'a mut H,
-    admin_clock: &'a NativeClock,
-    auth_session: &tearleads_engine::sync::http::SessionContext,
-    tracer: &Tracer,
-    manifest: Option<tearleads_core::transparency::TransparencyTrustManifest>,
-) -> Result<AdminHttpClient<'a, H, NativeClock>, CliError> {
-    let mut admin_client = AdminHttpClient::new(api_origin, admin_http, admin_clock)?;
-    admin_client.set_transparency_manifest(manifest);
-    let wait_tracer = tracer.clone();
-    admin_client.set_preparation_wait_hook(move |delay_ms| {
-        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
-        std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
-    });
-    admin_client.set_session(auth_session.clone())?;
-    Ok(admin_client)
-}
-
-pub(crate) fn new_seed_admin_client<'a, H: tearleads_client::ports::HttpPort + ?Sized>(
-    api_origin: &'a str,
-    admin_http: &'a mut H,
-    admin_clock: &'a NativeClock,
-    auth_session: &tearleads_engine::sync::http::SessionContext,
-    tracer: &Tracer,
-) -> Result<AdminHttpClient<'a, H, NativeClock>, CliError> {
-    new_seed_admin_client_with_manifest(
-        api_origin,
-        admin_http,
-        admin_clock,
-        auth_session,
-        tracer,
-        crate::io_ctx::load_env_transparency_manifest()?,
-    )
+        owner_self_contact_local_id: Some(owner_self.0),
+        owner_encapsulation_public_key_b64: Some(owner_self.1),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

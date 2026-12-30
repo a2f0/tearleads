@@ -422,10 +422,12 @@ impl SyncEngine {
                 if doc_id.is_empty() {
                     continue;
                 }
+                let (lid, did) = (local_id.clone(), doc_id.clone());
                 if row_kind == meta_kind {
-                    self.request_metadata_document_sync(local_id.clone(), doc_id.clone());
+                    self.scheduler_mut()
+                        .request_prioritized_metadata_sync(storage, lid, did);
                 } else {
-                    self.request_document_sync(local_id.clone(), doc_id.clone());
+                    self.request_document_sync(lid, did);
                 }
             }
         }

@@ -29,13 +29,13 @@ use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use zeroize::Zeroizing;
 
-use crate::cmd_seed::new_seed_admin_client;
 use crate::cmd_seed_delegated_grants::{
     DelegatedGrantsReport, DelegatedGrantsScope, PendingDelegatedGrant, bootstrap_co_admin_session,
     collect_existing_custom_groups,
 };
 use crate::cmd_seed_roster::{
     load_roster_recipient_checkpoints, require_policy_snapshot, resolve_existing_member_targets,
+    with_seed_admin_client,
 };
 use crate::error::CliError;
 use crate::io_ctx::{DerivedIdentity, HttpPortFactory};
@@ -83,41 +83,38 @@ pub(crate) fn execute_co_admin_session<F: HttpPortFactory>(
         now_iso,
     )?;
 
-    let admin_clock = NativeClock;
-    let raw_admin_http = http_factory.create(scope.api_origin)?;
-    let mut admin_http = TracingHttpPort::new(raw_admin_http, scope.api_origin, tracer.clone());
-    let mut admin_client = new_seed_admin_client(
+    with_seed_admin_client(
+        http_factory,
         scope.api_origin,
-        &mut admin_http,
-        &admin_clock,
         &auth.session,
         tracer,
-    )?;
-
-    let state = prepare_co_admin_org_state(
-        store,
-        client,
-        &mut admin_client,
-        &mut session,
-        crypto,
-        scope,
-        &admin_user_id,
-        tasks,
-        now_iso,
-    )?;
-    apply_co_admin_grant_tasks(
-        store,
-        client,
-        &mut admin_client,
-        &mut session,
-        crypto,
-        rng,
-        scope,
-        admin_derived,
-        &admin_user_id,
-        state,
-        tasks,
-        now_iso,
+        |admin_client| {
+            let state = prepare_co_admin_org_state(
+                store,
+                client,
+                admin_client,
+                &mut session,
+                crypto,
+                scope,
+                &admin_user_id,
+                tasks,
+                now_iso,
+            )?;
+            apply_co_admin_grant_tasks(
+                store,
+                client,
+                admin_client,
+                &mut session,
+                crypto,
+                rng,
+                scope,
+                admin_derived,
+                &admin_user_id,
+                state,
+                tasks,
+                now_iso,
+            )
+        },
     )
 }
 

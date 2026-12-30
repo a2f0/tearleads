@@ -479,3 +479,71 @@ fn mock_http_seed_v9_retries_failed_pushes_on_persistent_store_and_preserves_lsn
     store.close_now();
     Ok(())
 }
+
+#[test]
+fn retry_on_stale_user_retries_partial_work_and_enforces_retry_cap() {
+    use tearleads_engine::seed::SeedError;
+    use tearleads_engine::sync::SyncError;
+    use tearleads_engine::sync::recipient_checkpoints::Recipient;
+
+    use crate::online_sync_policy::retry_on_stale_user;
+    use crate::sync_transfer::MAX_STALE_USER_RETRIES;
+
+    let stale = || {
+        CliError::Seed(SeedError::Sync(SyncError::RecipientBehind(
+            Recipient::User("user-owner".to_owned()),
+        )))
+    };
+
+    // Partial commit succeeds on retry without duplicating already-committed step 1.
+    let mut ctx = (0_usize, 0_usize, Vec::<String>::new());
+    let done = retry_on_stale_user(
+        &mut ctx,
+        |(step1_commits, step2_commits, refreshed)| {
+            if *step1_commits == 0 {
+                *step1_commits += 1;
+            }
+            if refreshed.is_empty() {
+                return Err(stale());
+            }
+            *step2_commits += 1;
+            Ok((*step1_commits, *step2_commits))
+        },
+        |(_, _, refreshed), uid, attempt| {
+            refreshed.push(format!("{uid}#{attempt}"));
+            Ok(())
+        },
+    );
+    assert_eq!(done.ok(), Some((1, 1)));
+    assert_eq!(ctx.2, vec!["user-owner#1"]);
+
+    // Non-stale errors return immediately without triggering a refresh.
+    let mut refreshes = 0_usize;
+    let non_stale = retry_on_stale_user(
+        &mut refreshes,
+        |_| Err::<(), _>(CliError::Runtime("boom".to_owned())),
+        |r, _, _| {
+            *r += 1;
+            Ok(())
+        },
+    );
+    assert!(non_stale.is_err());
+    assert_eq!(refreshes, 0);
+
+    // Persistent stale-user errors stop strictly after MAX_STALE_USER_RETRIES refreshes.
+    let mut counts = (0_usize, 0_usize);
+    let capped = retry_on_stale_user(
+        &mut counts,
+        |(attempts, _)| {
+            *attempts += 1;
+            Err::<(), _>(stale())
+        },
+        |(_, refresh_calls), _, _| {
+            *refresh_calls += 1;
+            Ok(())
+        },
+    );
+    assert!(capped.is_err());
+    assert_eq!(counts.0, MAX_STALE_USER_RETRIES + 1);
+    assert_eq!(counts.1, MAX_STALE_USER_RETRIES);
+}
