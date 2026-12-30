@@ -169,7 +169,7 @@ fn query_empty_docs_paged_sql<S: StoragePort + ?Sized>(
     Ok(Some(PagedDocRows { docs, total_count }))
 }
 
-/// Core hybrid search shared between Protobuf and JSON/slice dispatchers.
+/// Core hybrid search for Protobuf and slice dispatchers.
 #[inline(never)]
 pub(crate) fn search_documents_core<H: EngineHostCallbacks>(
     host: &H,

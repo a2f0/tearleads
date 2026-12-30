@@ -11,8 +11,6 @@ use tearleads_engine::editing::{
     DocumentBlameReport, DocumentHistoryViewer, compute_document_blame_report,
     count_pending_downloads as count_engine_pending_downloads,
 };
-#[cfg(test)]
-use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(test)]
 use crate::commands::opt_str;
@@ -136,17 +134,4 @@ pub(crate) fn count_pending_downloads<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     count_engine_pending_downloads(&mut storage, organization_id)
         .map_err(|err| map_editing_error(&err))
-}
-
-#[cfg(test)]
-pub(crate) fn dirty_slices_for_projection_command(method: &str) -> Vec<SliceId> {
-    match method {
-        "setContainerPrimaryDocument" => vec![
-            SliceId::Explorer,
-            SliceId::Favorites,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ],
-        _ => Vec::new(),
-    }
 }

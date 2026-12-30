@@ -7,8 +7,6 @@ use tearleads_client::execution::HostEffect;
 use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(test)]
-use crate::documents::commands_projection::dirty_slices_for_projection_command;
-#[cfg(test)]
 use crate::documents::commands_sessions::dirty_slices_for_session_command;
 #[cfg(test)]
 use crate::org::commands_remote_org_local::dirty_slices_for_policy_journal_command;
@@ -270,7 +268,12 @@ pub(crate) fn dirty_slices_for_command(
         "openDocumentSession" | "applyDocumentSessionEdit" => {
             dirty_slices_for_session_command(method, result)
         }
-        "setContainerPrimaryDocument" => dirty_slices_for_projection_command(method),
+        "setContainerPrimaryDocument" => vec![
+            SliceId::Explorer,
+            SliceId::Favorites,
+            SliceId::SyncQueues,
+            SliceId::SystemMonitor,
+        ],
         "abandonPolicyJournal" | "discardUnreadablePolicyJournal" => {
             dirty_slices_for_policy_journal_command(method, result)
         }

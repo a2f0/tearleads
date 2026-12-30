@@ -1,5 +1,5 @@
-//! Container upsert for `tearleads-engine-wasm`, and the read and search commands
-//! that its tests share.
+//! Container upsert for `tearleads-engine-wasm`, and the test-only read
+//! commands that remaining legacy tests share.
 
 #[cfg(test)]
 use serde_json::{Value, json};

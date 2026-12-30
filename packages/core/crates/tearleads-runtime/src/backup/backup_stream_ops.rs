@@ -1,5 +1,5 @@
 //! Core typed chunked streaming `.tbu` v19 backup export and restore operations
-//! shared by both JSON (`commands_backup_stream.rs`) and Protobuf (`proto_backup.rs`).
+//! backing Protobuf RPC (`proto_backup.rs`).
 
 use tearleads_engine::backup::decoder::read_backup_file_header_from_source;
 use tearleads_engine::backup::pipeline::{

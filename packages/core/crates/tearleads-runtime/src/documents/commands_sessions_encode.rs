@@ -1,5 +1,5 @@
-//! JSON response encoders for interactive document session, history, blame,
-//! and index backfill commands in `tearleads-engine-wasm`.
+//! JSON response encoders for test-only interactive document session
+//! commands in `tearleads-engine-wasm`.
 
 use tearleads_core::canonical::StringMap;
 
@@ -61,7 +61,7 @@ pub(crate) fn encode_rows(rows: &[DocumentRow]) -> Vec<Value> {
 
 fn encode_attachments(
     attachments: &[DocumentAttachment],
-    files: Option<&StringMap<RecordedFile>>,
+    files: &StringMap<RecordedFile>,
 ) -> Vec<Value> {
     attachments
         .iter()
@@ -75,7 +75,7 @@ fn encode_attachments(
                 "contentSha256".to_owned(),
                 Value::String(a.content_sha256.clone()),
             );
-            if let Some(file) = files.and_then(|map| map.get(&a.slot_id)) {
+            if let Some(file) = files.get(&a.slot_id) {
                 obj.insert(
                     "storageKey".to_owned(),
                     Value::String(file.storage_key.clone()),
@@ -119,7 +119,7 @@ pub(crate) fn encode_session_snapshot(
         "text": snap.text,
         "structuredFields": fields,
         "rows": encode_rows(&snap.rows),
-        "attachments": encode_attachments(&snap.attachments, Some(files)),
+        "attachments": encode_attachments(&snap.attachments, files),
         "fieldValidationIssues": encode_validation_issues(&snap.field_validation_issues),
         "effectiveAccessLevel": snap.effective_access_level,
         "writeAccess": write_access_str(snap.write_access),

@@ -238,7 +238,7 @@ pub(crate) struct QueryCalendarCoreResult {
     pub(crate) unhydrated: u64,
 }
 
-/// Core enriched calendar query shared by Protobuf and JSON/slice dispatchers.
+/// Core enriched calendar query for Protobuf dispatch.
 #[inline(never)]
 pub(crate) fn query_calendar_core<H: EngineHostCallbacks>(
     host: &H,
