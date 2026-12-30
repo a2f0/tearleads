@@ -293,6 +293,7 @@ impl WasmSyncRuntime {
         self.transparency_in_flight.clear();
         self.verified_transparency_coords =
             tearleads_engine::transparency::VerifiedTransparencyCoordsCache::default();
+        self.transparency_freshness.clear();
         self.checks.clear();
         self.inspected_pairings.clear();
         self.pending_ack_discovery_recovery = false;

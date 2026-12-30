@@ -59,6 +59,15 @@ test("report includes every section a support ticket needs", () => {
   expect(report).toContain("## Status");
   expect(report).toContain("| SQLite Worker | ready |");
   expect(report).toContain("| Web Socket | connected |");
+  expect(report).not.toContain("| Transparency |");
+  expect(
+    formatSystemMonitorReport({
+      capturedAt: CAPTURED_AT,
+      environment: [],
+      logEntries: [],
+      status: createStatus({ transparency: "degraded (1 log)" }),
+    }),
+  ).toContain("| Transparency | degraded (1 log) |");
   expect(report).toContain("## Logs");
   expect(report).not.toContain("entry 1");
   expect(report).toContain(

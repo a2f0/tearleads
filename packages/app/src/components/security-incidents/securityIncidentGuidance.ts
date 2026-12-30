@@ -34,7 +34,7 @@ export type SecurityIncidentRecovery =
 
 /** What tells incidents apart that need different guidance. */
 type SecurityIncidentKind = Pick<SecurityIncident, "code" | "operation"> &
-  Partial<Pick<SecurityIncident, "objectKind">>;
+  Partial<Pick<SecurityIncident, "evidenceHashes" | "objectKind">>;
 
 export interface SecurityIncidentGuidance {
   readonly explanation: string;
@@ -207,12 +207,67 @@ function isRefusedKeys(incident: SecurityIncidentKind): boolean {
   );
 }
 
+const TRANSPARENCY_ROLLBACK_GUIDANCE = restoreRequired(
+  "Transparency log went backwards",
+  "The server served a transparency log checkpoint older than one this device already verified. An honest server does this only after a database restore (which requires a log rotation); otherwise this indicates rollback tampering.",
+);
+
+const TRANSPARENCY_EQUIVOCATION_GUIDANCE = restoreRequired(
+  "Conflicting transparency log history",
+  "The server signed two conflicting transparency log checkpoints for the same tree size, or failed a consistency proof against this device's verified checkpoint. Report this as log equivocation tampering.",
+);
+
+const TRANSPARENCY_PROOF_REFUSED_GUIDANCE = refusedData(
+  "Transparency proof refused",
+  "Data from the server did not carry a valid inclusion or consistency proof in the pinned transparency log. This device refused it and kept its verified state.",
+);
+
+/**
+ * Operation tags recorded by `tearleads-engine` transparency enforcement
+ * (`TransparencyRouteKind::operation_tag` and `transparency_gate`).
+ */
+const TRANSPARENCY_OPERATIONS: ReadonlySet<string> = new Set([
+  "auth.register",
+  "auth.user_identity",
+  "sync.attachments",
+  "sync.containers",
+  "sync.device_state",
+  "sync.documents",
+  "sync.policy",
+  "sync.user_identity",
+]);
+
+const TRANSPARENCY_EVIDENCE_LOG_ID_KEY = "logId";
+
+function isTransparencyIncident(incident: SecurityIncidentKind): boolean {
+  if (incident.objectKind !== "unknown") return false;
+  const hashes = incident.evidenceHashes;
+  const logId =
+    hashes && Object.hasOwn(hashes, TRANSPARENCY_EVIDENCE_LOG_ID_KEY)
+      ? hashes[TRANSPARENCY_EVIDENCE_LOG_ID_KEY]
+      : undefined;
+  if (typeof logId === "string" && logId.length > 0) return true;
+  return TRANSPARENCY_OPERATIONS.has(incident.operation);
+}
+
+function getTransparencyIncidentGuidance(
+  incident: SecurityIncidentKind,
+): SecurityIncidentGuidance | null {
+  if (!isTransparencyIncident(incident)) return null;
+  if (incident.code === "rollback") return TRANSPARENCY_ROLLBACK_GUIDANCE;
+  if (incident.code === "equivocation" || incident.code === "hash_mismatch") {
+    return TRANSPARENCY_EQUIVOCATION_GUIDANCE;
+  }
+  return TRANSPARENCY_PROOF_REFUSED_GUIDANCE;
+}
+
 export function getSecurityIncidentGuidance(
   incident: SecurityIncidentKind,
 ): SecurityIncidentGuidance {
   const { code, operation } = incident;
   if (isRefusedKeys(incident)) return REFUSED_KEYS_GUIDANCE;
   return (
+    getTransparencyIncidentGuidance(incident) ??
     OPERATION_GUIDANCE.get(operation) ??
     FOREIGN_ITEM_GUIDANCE.get(`${operation} ${code}`) ??
     INCIDENT_GUIDANCE[code]

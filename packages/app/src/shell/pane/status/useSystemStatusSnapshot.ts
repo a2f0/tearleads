@@ -21,6 +21,7 @@ export const STATUS_LABELS = {
   session: "Session",
   network: "Network",
   ws: "Web Socket",
+  transparency: "Transparency",
   events: "Events",
 } as const;
 
@@ -54,8 +55,24 @@ export interface SystemStatusSnapshot {
   readonly publicKey: string;
   readonly session: string;
   readonly sqliteWorker: string;
+  /** `null`/omitted when transparency verification is disabled on this runtime. */
+  readonly transparency?: string | null;
   readonly userId: string;
   readonly ws: string;
+}
+
+function formatTransparencyStatus(
+  engineSyncStatus: ReturnType<typeof useEngineSyncStatus>,
+): string | null {
+  const status = engineSyncStatus?.transparencyFreshnessStatus;
+  if (!status || status === "disabled") return null;
+  if (status === "degraded") {
+    const count = engineSyncStatus?.transparencyDegradedLogIds?.length ?? 0;
+    return count > 0
+      ? `degraded (${count} log${count === 1 ? "" : "s"})`
+      : "degraded";
+  }
+  return status;
 }
 
 function resolveRealtimeWsStatus(
@@ -116,6 +133,7 @@ export function useSystemStatusSnapshot(): SystemStatusSnapshot {
       // paste, but a prefix is enough to correlate against server-side logs.
       session: authToken ? `${authToken.slice(0, 6)}...` : NO_STATUS_VALUE,
       sqliteWorker: status,
+      transparency: formatTransparencyStatus(engineSyncStatus),
       userId: userId ?? NO_STATUS_VALUE,
       ws: wsStatus,
     };

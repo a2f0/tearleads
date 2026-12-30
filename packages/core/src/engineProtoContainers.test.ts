@@ -23,6 +23,7 @@ import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import {
   SessionStanding,
   SyncStatusSchema,
+  TransparencyFreshnessStatus,
 } from "./generated/tearleads/engine/v1/sync_types_pb";
 import { openNativeMemoryEngine } from "./native";
 
@@ -225,6 +226,9 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
       rootListingConfirmedAt: "2026-12-16T00:00:00.000Z",
       rootListingConfirmedGeneration: 3n,
       rootRefreshInProgress: false,
+      transparencyDegradedLogIds: ["transparency.tearleads.com/v1/prod"],
+      transparencyFreshnessError: "lag exceeded 24h",
+      transparencyFreshnessStatus: TransparencyFreshnessStatus.EXPIRED,
       treeReady: true,
     });
 
@@ -233,6 +237,11 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
     expect(mapped.realtimeState).toBe("acknowledged");
     expect(mapped.renewedSessionWorkflowId).toBe(31);
     expect(mapped.sessionStanding).toBe("renewing");
+    expect(mapped.transparencyFreshnessStatus).toBe("expired");
+    expect(mapped.transparencyDegradedLogIds).toEqual([
+      "transparency.tearleads.com/v1/prod",
+    ]);
+    expect(mapped.transparencyFreshnessError).toBe("lag exceeded 24h");
     expect(mapped.pendingHttpRequestId).toBe(42);
     expect(mapped.lastLaneErrors).toEqual({ "doc:d1": "timeout" });
     expect(mapped.effects).toHaveLength(8);

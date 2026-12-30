@@ -7,6 +7,7 @@ import type {
   EngineWasmSyncLifecycle,
   EngineWasmSyncStatus,
   EngineWasmSyncWorkflowResult,
+  EngineWasmTransparencyFreshnessStatus,
 } from "./engineWasmSyncTypes";
 import {
   type HostEffect,
@@ -18,6 +19,7 @@ import {
   SyncLifecycle,
   type SyncStatus,
   type SyncWorkflowResult,
+  TransparencyFreshnessStatus,
 } from "./generated/tearleads/engine/v1/sync_types_pb";
 
 function asRecord(value: unknown, label: string): Record<string, unknown> {
@@ -218,6 +220,22 @@ function mapSyncWorkflowResult(
   }
 }
 
+const TRANSPARENCY_FRESHNESS_STATUSES = new Map<
+  TransparencyFreshnessStatus,
+  EngineWasmTransparencyFreshnessStatus
+>([
+  [TransparencyFreshnessStatus.DISABLED, "disabled"],
+  [TransparencyFreshnessStatus.VERIFIED, "verified"],
+  [TransparencyFreshnessStatus.DEGRADED, "degraded"],
+  [TransparencyFreshnessStatus.EXPIRED, "expired"],
+]);
+
+function mapTransparencyFreshnessStatus(
+  value: TransparencyFreshnessStatus,
+): EngineWasmTransparencyFreshnessStatus {
+  return TRANSPARENCY_FRESHNESS_STATUSES.get(value) ?? "disabled";
+}
+
 /**
  * Converts a generated `tearleads.engine.v1.SyncStatus` Protobuf message into
  * the public `EngineWasmSyncStatus` shape with raw binary `HostEffect` bytes.
@@ -273,6 +291,11 @@ export function mapProtoSyncStatus(status: SyncStatus): EngineWasmSyncStatus {
     ),
     rootRefreshInProgress: status.rootRefreshInProgress,
     sessionStanding: mapSessionStanding(status.sessionStanding),
+    transparencyDegradedLogIds: [...status.transparencyDegradedLogIds],
+    transparencyFreshnessError: status.transparencyFreshnessError ?? null,
+    transparencyFreshnessStatus: mapTransparencyFreshnessStatus(
+      status.transparencyFreshnessStatus,
+    ),
     treeReady: status.treeReady,
   };
 }
