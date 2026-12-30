@@ -7,10 +7,28 @@ import {
 } from "./validateTransparencyManifestEnv";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
-const STAGING_MANIFEST =
-  '{"version":1,"tier":"staging","globalLog":{"logId":"transparency.tearleads.com/v1/staging"}}';
-const PROD_MANIFEST =
-  '{"version":1,"tier":"prod","globalLog":{"logId":"transparency.tearleads.com/v1/prod"}}';
+const BASE_LOG_JSON =
+  '{"logId":"transparency.tearleads.com/v1/prod","logMlDsa87PublicKey":"AAAA","c2spEd25519PublicKey":null,"genesisAnchor":{"treeSize":0,"logRoot":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sourceCheckpoint":null},"witnesses":[{"witnessId":"witness.tearleads.com/v1/primary","algorithm":"ed25519-cosignature-v1","publicKey":"BBBB"}],"requiredWitnesses":1,"maxColludingFaults":0}';
+
+function makeLog(logId: string, overrides: Record<string, unknown> = {}) {
+  return { ...JSON.parse(BASE_LOG_JSON), logId, ...overrides };
+}
+
+function makeManifest(
+  tier: "staging" | "prod",
+  overrides: Record<string, unknown> = {},
+): string {
+  return JSON.stringify({
+    version: 1,
+    tier,
+    globalLog: makeLog(`transparency.tearleads.com/v1/${tier}`),
+    orgShards: {},
+    ...overrides,
+  });
+}
+
+const STAGING_MANIFEST = makeManifest("staging");
+const PROD_MANIFEST = makeManifest("prod");
 
 describe("validateTransparencyManifestEnv", () => {
   test("accepts empty/unset and valid tier-matched v1 manifests", () => {
@@ -24,33 +42,67 @@ describe("validateTransparencyManifestEnv", () => {
       validateTransparencyManifestJson(STAGING_MANIFEST, "staging"),
     ).toBeNull();
     expect(validateTransparencyManifestJson(PROD_MANIFEST, "prod")).toBeNull();
+    const shardAnchor = JSON.parse(
+      `{"treeSize":4,"logRoot":"${"a".repeat(64)}","sourceCheckpoint":{"logId":"transparency.tearleads.com/v1/prod","treeSize":10,"logRoot":"${"b".repeat(64)}","breakGlassDr":false}}`,
+    );
+    expect(
+      validateTransparencyManifestJson(
+        makeManifest("prod", {
+          orgShards: {
+            "org-1": makeLog("transparency.tearleads.com/v1/org/org-1", {
+              genesisAnchor: shardAnchor,
+            }),
+          },
+        }),
+        "prod",
+      ),
+    ).toBeNull();
   });
 
-  test("rejects unquoted/malformed JSON, cross-tier manifests, and missing globalLog.logId", () => {
-    expect(validateTransparencyManifestJson("{tier:prod}", "prod")).toContain(
-      "valid JSON",
-    );
-    expect(validateTransparencyManifestJson("[]", "prod")).toContain(
-      "JSON object",
-    );
-    expect(
-      validateTransparencyManifestJson(
-        '{"version":2,"tier":"prod","globalLog":{"logId":"x"}}',
+  test("rejects malformed JSON, cross-tier, truncated shapes, unknown keys, and invalid quorums", () => {
+    const cases: readonly [string, "prod" | "staging", string][] = [
+      ["{tier:prod}", "prod", "valid JSON"],
+      ["[]", "prod", "JSON object"],
+      [makeManifest("prod", { version: 2 }), "prod", "version 1"],
+      [STAGING_MANIFEST, "prod", 'tier must be "prod"'],
+      [PROD_MANIFEST, "staging", 'tier must be "staging"'],
+      [
+        '{"version":1,"tier":"prod","globalLog":{"logId":"x"}}',
         "prod",
-      ),
-    ).toContain("version 1");
-    expect(
-      validateTransparencyManifestJson(STAGING_MANIFEST, "prod"),
-    ).toContain('tier must be "prod"');
-    expect(
-      validateTransparencyManifestJson(PROD_MANIFEST, "staging"),
-    ).toContain('tier must be "staging"');
-    expect(
-      validateTransparencyManifestJson(
-        '{"version":1,"tier":"prod","globalLog":{}}',
+        "exact keys",
+      ],
+      [makeManifest("prod", { extraField: true }), "prod", "exact keys"],
+      [
+        makeManifest("prod", {
+          globalLog: makeLog("transparency.tearleads.com/v1/prod", {
+            unknownKey: 1,
+          }),
+        }),
         "prod",
-      ),
-    ).toContain("globalLog.logId");
+        "exact keys",
+      ],
+      [
+        makeManifest("prod", {
+          globalLog: makeLog("transparency.tearleads.com/v1/prod", {
+            witnesses: [],
+          }),
+        }),
+        "prod",
+        "witnesses",
+      ],
+      [
+        makeManifest("prod", {
+          globalLog: makeLog("transparency.tearleads.com/v1/prod", {
+            maxColludingFaults: 1,
+          }),
+        }),
+        "prod",
+        "quorum intersection",
+      ],
+    ];
+    for (const [raw, tier, expected] of cases) {
+      expect(validateTransparencyManifestJson(raw, tier)).toContain(expected);
+    }
   });
 
   test("Windows workflow passes separate tier manifest vars and buildWindowsNative.sh never falls back to staging in production", async () => {

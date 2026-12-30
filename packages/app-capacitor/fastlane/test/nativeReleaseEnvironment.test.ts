@@ -82,10 +82,10 @@ describe("native release environments", () => {
   });
 
   test("imports tier-scoped VITE_TRANSPARENCY_TRUST_MANIFEST_JSON without leaking production into staging", async () => {
-    const prodManifest =
-      '{"version":1,"tier":"prod","globalLog":{"logId":"transparency.tearleads.com/v1/prod"}}';
-    const stagingManifest =
-      '{"version":1,"tier":"staging","globalLog":{"logId":"transparency.tearleads.com/v1/staging"}}';
+    const manifestFor = (tier: "staging" | "prod") =>
+      `{"version":1,"tier":"${tier}","globalLog":{"logId":"transparency.tearleads.com/v1/${tier}","logMlDsa87PublicKey":"AAAA","c2spEd25519PublicKey":null,"genesisAnchor":{"treeSize":0,"logRoot":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sourceCheckpoint":null},"witnesses":[{"witnessId":"witness.tearleads.com/v1/${tier}","algorithm":"ed25519-cosignature-v1","publicKey":"BBBB"}],"requiredWitnesses":1,"maxColludingFaults":0},"orgShards":{}}`;
+    const prodManifest = manifestFor("prod");
+    const stagingManifest = manifestFor("staging");
     const prodShared = `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='${prodManifest}'\n`;
     const stagingApp = `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='${stagingManifest}'\n`;
 
@@ -124,21 +124,31 @@ describe("native release environments", () => {
       ),
     ).toBe(prodManifest);
 
-    // Cross-tier and unquoted/malformed manifests fail closed before build.
-    await expect(
-      readNativeReleaseEnvironment(
+    // Cross-tier, truncated, and malformed manifests fail closed before build.
+    for (const [shared, app, tier, expectedError] of [
+      [
         `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='${stagingManifest}'\n`,
         "",
-        {},
         null,
-      ),
-    ).rejects.toThrow('tier must be "prod"');
-    await expect(
-      readNativeReleaseEnvironment(
+        'tier must be "prod"',
+      ],
+      [
+        "",
+        `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='{"version":1,"tier":"staging","globalLog":{"logId":"x"}}'\n`,
+        "staging",
+        "exact keys",
+      ],
+      [
         "",
         "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON={tier:staging}\n",
-      ),
-    ).rejects.toThrow("must be valid JSON");
+        "staging",
+        "must be valid JSON",
+      ],
+    ] as const) {
+      await expect(
+        readNativeReleaseEnvironment(shared, app, {}, tier),
+      ).rejects.toThrow(expectedError);
+    }
   });
 
   test("warns when staging's app.env contains ignored Vite settings", async () => {

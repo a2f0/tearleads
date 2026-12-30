@@ -26,6 +26,13 @@ export interface DeployFixtureOptions {
   readonly failure?: string;
 }
 
+export function testTransparencyManifestJson(
+  tier: "staging" | "production",
+): string {
+  const manifestTier = tier === "staging" ? "staging" : "prod";
+  return `{"version":1,"tier":"${manifestTier}","globalLog":{"logId":"transparency.tearleads.com/v1/${manifestTier}","logMlDsa87PublicKey":"AAAA","c2spEd25519PublicKey":null,"genesisAnchor":{"treeSize":0,"logRoot":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sourceCheckpoint":null},"witnesses":[{"witnessId":"witness.tearleads.com/v1/${manifestTier}","algorithm":"ed25519-cosignature-v1","publicKey":"BBBB"}],"requiredWitnesses":1,"maxColludingFaults":0},"orgShards":{}}`;
+}
+
 export async function deployFixture(
   tier: "staging" | "production",
   options: string | DeployFixtureOptions = {},
@@ -63,10 +70,7 @@ export async function deployFixture(
     await copyFile(join(import.meta.dir, name), join(scripts, name));
     await chmod(join(scripts, name), 0o755);
   }
-  const manifestForTier =
-    tier === "staging"
-      ? '{"version":1,"tier":"staging","globalLog":{"logId":"transparency.tearleads.com/v1/staging"}}'
-      : '{"version":1,"tier":"prod","globalLog":{"logId":"transparency.tearleads.com/v1/prod"}}';
+  const manifestForTier = testTransparencyManifestJson(tier);
   await copyFile(
     join(
       import.meta.dir,

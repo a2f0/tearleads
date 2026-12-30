@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { deployFixture, writeFixtureFile } from "./deployAppWeb.testUtils";
+import {
+  deployFixture,
+  testTransparencyManifestJson,
+  writeFixtureFile,
+} from "./deployAppWeb.testUtils";
 import { PRODUCTION_URL_TAGS, STAGING_ROBOTS_META } from "./injectTierMeta";
 
 test.each(["staging", "production"] as const)(
@@ -88,10 +92,7 @@ test.each(["staging", "production"] as const)(
         ).rejects.toThrow();
       }
       const calls = await readFile(fixture.log, "utf8");
-      const expectedManifest =
-        tier === "staging"
-          ? '{"version":1,"tier":"staging","globalLog":{"logId":"transparency.tearleads.com/v1/staging"}}'
-          : '{"version":1,"tier":"prod","globalLog":{"logId":"transparency.tearleads.com/v1/prod"}}';
+      const expectedManifest = testTransparencyManifestJson(tier);
       expect(calls).toContain(
         `manifest|app|${wranglerTier}|${expectedManifest}`,
       );

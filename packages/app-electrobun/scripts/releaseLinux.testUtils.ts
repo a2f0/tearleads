@@ -159,14 +159,6 @@ export async function runLinuxRelease(
       "desktopReleaseStorage.ts",
     ])
       await cp(join(import.meta.dirname, name), join(scripts, name));
-    await mkdir(join(root, "scripts/lib"), { recursive: true });
-    await cp(
-      join(
-        import.meta.dirname,
-        "../../../scripts/lib/validateTransparencyManifestEnv.ts",
-      ),
-      join(root, "scripts/lib/validateTransparencyManifestEnv.ts"),
-    );
     await write(
       "packages/app-electrobun/scripts/uploadDeferredSourceMaps.ts",
       sourceMapUploadStub,
