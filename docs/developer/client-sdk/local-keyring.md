@@ -225,8 +225,10 @@ factor. Their server routes answer it with 403 and code
 organization's local data. Writes and moves it refuses stay queued, not denied,
 and `enableEngineTwoFactor` wakes them with `syncNow({ resetBackoff: true })`
 once this session passes a second factor. An administrator sets the requirement
-per member with `organizations.setRosterTwoFactorRequired(userId, required)`,
-and directory users report it as `twoFactorRequired`.
+per member with
+[`createEngineOrgManagerActions`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgManagerActions.ts)'s
+`setRosterTwoFactorRequired(userId, required)`, and directory users report it as
+`twoFactorRequired`.
 
 [`prepareStoreRestoreOrganization`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgProvision.ts)
 durably replays one fresh restore organization through the Rust engine. Claim

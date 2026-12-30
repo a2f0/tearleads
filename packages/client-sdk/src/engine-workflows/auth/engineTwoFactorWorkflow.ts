@@ -320,14 +320,20 @@ export async function enableEngineTwoFactor(
 
 export async function disableEngineTwoFactor(
   client: EngineClient,
+  tearleads: Tearleads,
   answer: TwoFactorAnswer,
 ): Promise<TwoFactorStatus> {
+  const identitySnapshot = tearleads.identity.snapshot;
+  const sameSignIn = tearleads.session.captureSignIn();
   try {
     const data = await runEngineRemoteAuthWorkflow(client, {
       code: answer.code,
       method: answer.method,
       operation: "twoFactorDisable",
     });
+    if (sameSignIn() && tearleads.identity.snapshot === identitySnapshot) {
+      tearleads.session.setContext({ twoFactorDeviceToken: null });
+    }
     const status = parseTwoFactorStatus(data);
     notifyTwoFactorCache(client, status);
     return status;

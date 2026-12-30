@@ -414,12 +414,12 @@ test("OrganizationTwoFactorNotice keeps a newer answer when the overtaken read f
     onCommand: () => signIn.promise,
     onWorkflow: () => TWO_FACTOR_REQUIRED,
   });
-  const { logs, view } = await openTwoFactorNotice(harness);
+  const { logs, tearleads, view } = await openTwoFactorNotice(harness);
   expect(view.queryByRole("alert")).toBeNull();
 
   // The first read still waits for the engine to sign in.
   await act(async () => {
-    await disableEngineTwoFactor(harness.client, {
+    await disableEngineTwoFactor(harness.client, tearleads, {
       code: "123456",
       method: "totp",
     });

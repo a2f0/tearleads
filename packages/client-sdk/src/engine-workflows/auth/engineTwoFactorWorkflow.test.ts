@@ -336,10 +336,14 @@ describe("getCachedEngineTwoFactorStatus", () => {
   });
 
   test("does not keep an answer that a change has overtaken", async () => {
+    const tearleads = createShellWithRootKey();
     const { client, read } = createStatusClient();
     const early = getCachedEngineTwoFactorStatus(client, "token-1");
     await flush();
-    await disableEngineTwoFactor(client, { code: "123456", method: "totp" });
+    await disableEngineTwoFactor(client, tearleads, {
+      code: "123456",
+      method: "totp",
+    });
     read(0).answer("org-old");
     await early;
     expect(
@@ -365,5 +369,104 @@ describe("getCachedEngineTwoFactorStatus", () => {
     expect(cached(alice.client, "token-1")).toBeUndefined();
     expect(cached(alice.client, "token-2")).toEqual(["org-second"]);
     expect(cached(bob.client, "token-2")).toEqual(["org-bob"]);
+  });
+});
+
+describe("disableEngineTwoFactor", () => {
+  function createDeferredDisableClient() {
+    const inFlight = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const client = {
+      async dispatch(command: EngineClientCommand) {
+        if (command.method !== "remoteAuthWorkflow") {
+          throw new Error(`unexpected command: ${command.method}`);
+        }
+        started.resolve();
+        await inFlight.promise;
+        return {
+          kind: "syncStatus" as const,
+          status: {
+            effects: [],
+            lastWorkflowResult: {
+              data: {
+                enabled: false,
+                recoveryCodesRemaining: 0,
+                requiredByOrganizationIds: [],
+                sessionVerified: false,
+              },
+              kind: "remoteAuthWorkflow" as const,
+              ok: true as const,
+              operation: "twoFactorDisable",
+              requestId: 1,
+            },
+          },
+        };
+      },
+      onSyncStatus: () => () => {},
+    } as unknown as EngineClient;
+    return { client, inFlight, started };
+  }
+
+  async function runDeferredDisable(
+    mutate?: (
+      tearleads: ReturnType<typeof createShellWithRootKey>,
+    ) => Promise<void>,
+  ) {
+    const tearleads = createShellWithRootKey();
+    tearleads.session.setContext({
+      authToken: "tok-1",
+      isAuthenticated: true,
+      twoFactorDeviceToken: "remembered-device",
+      userId: "user-1",
+    });
+    const { client, inFlight, started } = createDeferredDisableClient();
+    const disabling = disableEngineTwoFactor(client, tearleads, {
+      code: "123456",
+      method: "totp",
+    });
+    await started.promise;
+    if (mutate) await mutate(tearleads);
+    inFlight.resolve();
+    return { status: await disabling, tearleads };
+  }
+
+  test.each([
+    {
+      expectedToken: null,
+      label: "clears twoFactorDeviceToken when the same sign-in remains active",
+      mutate: undefined,
+    },
+    {
+      expectedToken: "next-sign-in-token",
+      label:
+        "does not clear twoFactorDeviceToken if the user signs in again mid-flight",
+      mutate: async (tearleads: ReturnType<typeof createShellWithRootKey>) => {
+        tearleads.session.logout();
+        tearleads.session.setContext({
+          authToken: "tok-2",
+          isAuthenticated: true,
+          twoFactorDeviceToken: "next-sign-in-token",
+          userId: "user-1",
+        });
+      },
+    },
+    {
+      expectedToken: "other-identity-token",
+      label:
+        "does not clear twoFactorDeviceToken if the identity changes mid-flight",
+      mutate: async (tearleads: ReturnType<typeof createShellWithRootKey>) => {
+        await tearleads.identity.setKeyPairs({
+          encapsulationKeyPair: generateKemSeedAndKeyPair(),
+          signingKeyPair: generateSigningKeyPair(new Uint8Array(32).fill(9)),
+        });
+        tearleads.session.setContext({
+          twoFactorDeviceToken: "other-identity-token",
+        });
+      },
+    },
+  ])("$label", async ({ expectedToken, mutate }) => {
+    const { status, tearleads } = await runDeferredDisable(mutate);
+    expect(status.enabled).toBe(false);
+    expect(tearleads.session.snapshot.twoFactorDeviceToken).toBe(expectedToken);
   });
 });
