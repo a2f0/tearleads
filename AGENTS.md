@@ -79,12 +79,15 @@ migrations (unless generating a migration), or `generated/` (regenerate per
   authorization.
 - **Downward baseline ratchet.** Keep files under 500 lines / 20 KB (40 KB for
   Markdown, 25 KB for production `.rs`, 800 lines / 36 KB for Rust test and
-  fixture files; `scripts/checks/lintSourceShape.ts`). Do not grow over-limit
-  files incidentally, avoid casual suppressions (including Rust
+  fixture files) and directories at most 60 direct non-excluded tracked files
+  (`scripts/checks/lintSourceShape.ts`). Do not grow over-limit
+  files or folders incidentally, avoid casual suppressions (including Rust
   `clippy::too_many_arguments`) or new `export *` barrels, and lower budgets in
   `scripts/checks/sourceShapeBaseline.json` in the same commit when an
-  over-limit file shrinks or a suppression is removed. Record duplication drops
-  or justified rises via `bun run lint:duplication -- --apply`
+  over-limit file or folder shrinks or a suppression is removed (verify merged
+  with fresh `main` when changing `directoryFileCounts` or hitting the 60-file
+  cap). Record
+  duplication drops or justified rises via `bun run lint:duplication -- --apply`
   (`scripts/checks/duplicationBaseline.json`); whenever a recording lowers any
   entry, verify the branch merged with fresh `main` before merging per the
   [duplication ratchet](docs/developer/static-analysis.md#duplication-ratchet).
