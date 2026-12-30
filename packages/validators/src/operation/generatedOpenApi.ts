@@ -175,7 +175,7 @@ export type paths = {
         get?: never;
         /**
          * Commit the next user device state
-         * @description Appends one signed state to the signed-in user's device chain: genesis, which the root identity signs, or a successor that pairs a device, removes one, or rotates the user encryption key. The server verifies the state against the registered root identity and the stored chain, and that the key envelopes and sealed keyring are the ones the state signs. A state that does not extend the current head returns 409; sending the stored head again succeeds without change. One a signer may not make (including device-signed states past the root-reserved headroom) returns 403, rapid commits return 429, and any other invalid state returns 400.
+         * @description Appends one signed state to the signed-in user's device chain: genesis, which the root identity signs, or a successor that pairs a device, removes one, or rotates the user encryption key. The server verifies the state against the registered root identity and the stored chain, and that the key envelopes and sealed keyring are the ones the state signs. A state that does not extend the current head returns 409; sending the stored head again succeeds without change, so retrying after a 503 (which may follow a committed write if transparency proof assembly is unavailable) is safe. One a signer may not make (including device-signed states past the root-reserved headroom) returns 403, rapid commits return 429, and any other invalid state returns 400.
          */
         put: operations["auth.deviceState.commit"];
         post?: never;
@@ -256,7 +256,7 @@ export type paths = {
         put?: never;
         /**
          * Register an identity and bootstrap its root state
-         * @description Creates a new identity from its signing and encapsulation public keys and, in one transaction, provisions its personal organization: the reserved `Admins` and `Members` groups, the root container, and their signed policies and metadata documents. The response carries a fresh login challenge, so the client signs in next with `POST /auth/verify`. A signing key that is already registered returns 409, as does a legal terms revision other than the current one, with code `legal_terms_outdated`.
+         * @description Creates a new identity from its signing and encapsulation public keys and, in one transaction, provisions its personal organization: the reserved `Admins` and `Members` groups, the root container, and their signed policies and metadata documents. The response carries a fresh login challenge, so the client signs in next with `POST /auth/verify`. A signing key that is already registered returns 409, as does a legal terms revision other than the current one, with code `legal_terms_outdated`. A 503 response may follow a committed registration when post-commit transparency proof assembly is unavailable; because retrying `POST /auth/register` then returns 409 and discards the initial challenge, recover by signing in via `POST /auth/challenge` and `POST /auth/verify` and verifying the registered state.
          */
         post: operations["auth.register"];
         delete?: never;
@@ -676,7 +676,7 @@ export type paths = {
         put?: never;
         /**
          * Delete a container
-         * @description Deletes an empty folder: a container with no child containers and no linked user documents, along with its own metadata document. A signed `container.delete` event cites its exact current path, and the API keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. Peers learn of the deletion from a sync tombstone. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`.
+         * @description Deletes an empty folder: a container with no child containers and no linked user documents, along with its own metadata document. A signed `container.delete` event cites its exact current path, and the API keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. Peers learn of the deletion from a sync tombstone. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`. A 503 response may follow a committed deletion when post-commit transparency proof assembly is unavailable; because retrying returns 404 `container_not_found`, recover by refetching container listings or deletion proofs via `POST /containers/writer-projections/query`.
          */
         post: operations["containers.delete"];
         delete?: never;
@@ -716,7 +716,7 @@ export type paths = {
         put?: never;
         /**
          * Move a container
-         * @description Moves a container under a new parent through a signed `container.move` event and rotates its container KEK. Requires admin access at the source and write access at the destination; root and system containers cannot move. Moving into Trash is an ordinary move and can be undone.
+         * @description Moves a container under a new parent through a signed `container.move` event and rotates its container KEK. Requires admin access at the source and write access at the destination; root and system containers cannot move. Moving into Trash is an ordinary move and can be undone. A 503 response may follow a committed move when post-commit transparency proof assembly is unavailable; because resending the same signed rotation then cites a stale head (409), recover by refetching the container writer projection.
          */
         post: operations["containers.move"];
         delete?: never;
@@ -736,7 +736,7 @@ export type paths = {
         put?: never;
         /**
          * Re-cite a held container's current ancestor path
-         * @description Advances a container's access manifest so it cites its ancestors' current heads, without changing grants, keys, or parent. Clients call it after changing an ancestor so descendants they already hold stop citing superseded heads. Requires admin access; after 512 epochs the container no longer accepts re-citations.
+         * @description Advances a container's access manifest so it cites its ancestors' current heads, without changing grants, keys, or parent. Clients call it after changing an ancestor so descendants they already hold stop citing superseded heads. Requires admin access; after 512 epochs the container no longer accepts re-citations. A 503 response may follow a committed re-citation when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the container writer projection.
          */
         post: operations["containers.recite"];
         delete?: never;
@@ -756,7 +756,7 @@ export type paths = {
         put?: never;
         /**
          * Rekey a container
-         * @description Rotates a container's KEK to a new epoch without changing grants, carrying the predecessor bridge and the re-sealed container KEK keyring. Requires write access. Stale cited heads return 409, and epochs above 65536 are refused.
+         * @description Rotates a container's KEK to a new epoch without changing grants, carrying the predecessor bridge and the re-sealed container KEK keyring. Requires write access. Stale cited heads return 409, and epochs above 65536 are refused. A 503 response may follow a committed rekey when post-commit transparency proof assembly is unavailable; because resending the same signed rotation then cites a stale head (409), recover by refetching the container writer projection.
          */
         post: operations["containers.rekey"];
         delete?: never;
@@ -776,7 +776,7 @@ export type paths = {
         put?: never;
         /**
          * Revoke a container grant
-         * @description Removes a grant from a container through a signed `container.revoke` event and rotates the container KEK so the removed principal cannot read later content. The request carries the new KEK epoch, its predecessor bridge, and the re-sealed container KEK keyring. Requires admin access; stale cited heads return 409.
+         * @description Removes a grant from a container through a signed `container.revoke` event and rotates the container KEK so the removed principal cannot read later content. The request carries the new KEK epoch, its predecessor bridge, and the re-sealed container KEK keyring. Requires admin access; stale cited heads return 409. A 503 response may follow a committed revocation when post-commit transparency proof assembly is unavailable; because resending the same signed rotation then cites a stale head (409), recover by refetching the container writer projection.
          */
         post: operations["containers.revoke"];
         delete?: never;
@@ -796,7 +796,7 @@ export type paths = {
         put?: never;
         /**
          * Share a container
-         * @description Adds or changes a user or group grant on a container through a signed `container.grant` event, wrapping the current container KEK to the new recipients. Requires admin access through the container's path. Cited heads must be current: a stale container head returns 409 `container_mutation_state_stale`, and a stale principal policy returns 409 `principal_policy_stale` with the current heads. When `readModelCursor` names the read-model head the share's grants stamp advanced from, the response carries the read-model delta a feed read from that cursor returns.
+         * @description Adds or changes a user or group grant on a container through a signed `container.grant` event, wrapping the current container KEK to the new recipients. Requires admin access through the container's path. Cited heads must be current: a stale container head returns 409 `container_mutation_state_stale`, and a stale principal policy returns 409 `principal_policy_stale` with the current heads. When `readModelCursor` names the read-model head the share's grants stamp advanced from, the response carries the read-model delta a feed read from that cursor returns. A 503 response may follow a committed share when post-commit transparency proof assembly is unavailable; because resending the same signed mutation then cites a stale head (409), recover by refetching the container writer projection.
          */
         post: operations["containers.share"];
         delete?: never;
@@ -920,7 +920,7 @@ export type paths = {
         put?: never;
         /**
          * Create a container with its metadata document
-         * @description Creates a container and its encrypted metadata document in one transaction, optionally seeding the document's first update. Requires write access to the parent container, or admin access for a system container; a 409 `container_manifest_already_exists` lets the client adopt a retried create, a stale parent returns 409 `container_mutation_state_stale`, a taken system slot returns an uncoded 409 with `systemSlotTaken: true`, an id reserved by a billing purge returns an uncoded 409 to any other user that the client must not adopt, and a 409 `document_manifest_already_exists` may have rolled the new container back so clients treat it as terminal unless they verify both artifacts.
+         * @description Creates a container and its encrypted metadata document in one transaction, optionally seeding the document's first update. Requires write access to the parent container, or admin access for a system container; a 409 `container_manifest_already_exists` lets the client adopt a retried create, a stale parent returns 409 `container_mutation_state_stale`, a taken system slot returns an uncoded 409 with `systemSlotTaken: true`, an id reserved by a billing purge returns an uncoded 409 to any other user that the client must not adopt, and a 409 `document_manifest_already_exists` may have rolled the new container back so clients treat it as terminal unless they verify both artifacts. A 503 response may follow a committed create when post-commit transparency proof assembly is unavailable; recover by querying container listings or writer projections before retrying.
          */
         post: operations["containers.withMetadataDocument.create"];
         delete?: never;
@@ -1268,7 +1268,7 @@ export type paths = {
         put?: never;
         /**
          * Create an organization
-         * @description Provisions an additional organization for the signed-in user, who becomes its founding administrator: reserved `Admins` and `Members` groups, root container, signed policies, and metadata documents in one transaction. It also creates the replacement for the caller's purged personal organization, which must use a fresh organization id. A root container id that is in use, or that an organization billing purge reserved for another user, returns 409. After checking replays, a fresh request whose bootstrap member envelopes target an older user key epoch than the caller's current device chain head returns HTTP 409 with `user_key_epoch_stale`, certifying the request did not commit so the client may refresh its device chain and rebuild. An exact ordinary-create replay returns HTTP 410 with organization_creation_purged only after current signer and user/request binding validation proves that its previously committed organization was purged. Reversible unavailability and other failures do not certify abandonment.
+         * @description Provisions an additional organization for the signed-in user, who becomes its founding administrator: reserved `Admins` and `Members` groups, root container, signed policies, and metadata documents in one transaction. It also creates the replacement for the caller's purged personal organization, which must use a fresh organization id. A root container id that is in use, or that an organization billing purge reserved for another user, returns 409. After checking replays, a fresh request whose bootstrap member envelopes target an older user key epoch than the caller's current device chain head returns HTTP 409 with `user_key_epoch_stale`, certifying the request did not commit so the client may refresh its device chain and rebuild. An exact ordinary-create replay returns HTTP 410 with organization_creation_purged only after current signer and user/request binding validation proves that its previously committed organization was purged. A 503 response may follow a committed creation when post-commit transparency proof assembly is unavailable; safely retry the identical idempotent request once proofs recover to receive a dynamically attached fresh `transparencyProof`. Reversible unavailability and other failures do not certify abandonment.
          */
         post: operations["organizations.create"];
         delete?: never;
@@ -2885,6 +2885,7 @@ export type components = {
         ContainerCreateWithMetadataDocumentResponse: {
             container: components["schemas"]["ContainerMutationResponse"];
             metadataDocument: components["schemas"]["DocumentCreateResponse"];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -2901,6 +2902,7 @@ export type components = {
         ContainerDeleteResponse: {
             containerId: string;
             deletedAt: string;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3007,6 +3009,7 @@ export type components = {
             epochs: components["schemas"]["ContainerKekLogEpochResponse"][];
             /** @description True when later epochs remain. */
             hasMore: boolean;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         } & {
             [key: string]: unknown;
         };
@@ -3171,6 +3174,7 @@ export type components = {
             organizationId: string;
             parentId: string | null;
             systemSlot?: string | null;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             updatedAt: string;
         } & {
             [key: string]: unknown;
@@ -3251,6 +3255,7 @@ export type components = {
             organizationId: string;
             parentId: string | null;
             systemSlot?: string | null;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             updatedAt: string;
         } & {
             [key: string]: unknown;
@@ -3282,6 +3287,7 @@ export type components = {
             /** @description The read-model delta a feed read from `readModelCursor` returns once the share lands. Present only when the share stamped the grants lane, that cursor was the head it advanced from, and the caller may read the feed. */
             readModel?: components["schemas"]["OrganizationReadModelDelta"];
             systemSlot?: string | null;
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             updatedAt: string;
         } & {
             [key: string]: unknown;
@@ -3479,6 +3485,7 @@ export type components = {
             rosterProfileDocument?: components["schemas"]["DocumentCreateResponse"];
             rosterProfileDocumentId?: string;
             systemContainers: components["schemas"]["ContainerCreateWithMetadataDocumentResponse"][];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             userId: string;
         } & {
             [key: string]: unknown;
@@ -5669,6 +5676,7 @@ export type components = {
                 deletion?: components["schemas"]["ContainerDeletionProofWire"];
                 failure: components["schemas"]["ContainerWriterProjectionBatchFailure"];
             })[];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         };
         /** @description Batch request for up to 32 pure read-only paginated document pulls. */
         QueryDocumentPullsRequest: {
@@ -5707,6 +5715,7 @@ export type components = {
                 documentId: string;
                 failure: components["schemas"]["DocumentWriterProjectionBatchFailure"];
             })[];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
         };
         /** @description One detached attachment binding whose encrypted blob remains within the retention grace period, with everything a writer needs to verify and decrypt it. */
         RecoverableBlobAttachmentSummary: {
@@ -5858,6 +5867,7 @@ export type components = {
             rosterProfileDocument?: components["schemas"]["DocumentCreateResponse"];
             rosterProfileDocumentId?: string;
             systemContainers: components["schemas"]["ContainerCreateWithMetadataDocumentResponse"][];
+            transparencyProof?: components["schemas"]["TransparencyProofEnvelope"];
             userId: string;
         } & {
             [key: string]: unknown;
@@ -6802,7 +6812,7 @@ export type components = {
             clientWitnessConsistencyProof: string[];
             /** @description Latest ML-DSA-87 log-signed checkpoint covering every included leaf in this bundle. */
             currentCheckpoint: components["schemas"]["TransparencyCheckpointResponse"];
-            /** @description Deduplicated RFC 9162 inclusion proofs for the leaves returned by this response. */
+            /** @description Deduplicated RFC 9162 inclusion proofs for up to 1,024 prioritized leaves in this response. On large batches exceeding 1,024 leaves (such as full staged carried-rekey rotations or wide writer-projection batches), primary heads/purge/DEK leaves are always included first and clients may verify any remaining manifest leaves against the same verified `currentCheckpoint` via `GET /transparency/logs/{logId}/proofs/inclusion`. */
             inclusions: components["schemas"]["TransparencyInclusionProofEntry"][];
             /** @description Authoritative canonical transparency log identifier. */
             logId: string;
@@ -6834,9 +6844,9 @@ export type components = {
         };
         /** @description One entry in a tenant-scoped transparency monitor page: either full authorized leaf data or an opaque hash. */
         TransparencyMonitorEntryResponse: components["schemas"]["TransparencyVisibleEntryResponse"] | components["schemas"]["TransparencyRedactedEntryResponse"];
-        /** @description Unified multi-log Gate 3 transparency proof envelope keyed by distinct logId bundles. */
+        /** @description Unified multi-log Gate 3 transparency proof envelope keyed by distinct logId bundles (at most 1,024 inline leaf inclusions per log bundle; verify any overflow leaves via `GET /transparency/logs/{logId}/proofs/inclusion`). */
         TransparencyProofEnvelope: {
-            /** @description Distinct per-log proof bundles covering every required transparency leaf in the response. */
+            /** @description Distinct per-log proof bundles covering the prioritized transparency leaves in the response. */
             logs: components["schemas"]["TransparencyLogProofBundle"][];
         } & {
             [key: string]: unknown;
@@ -8240,7 +8250,9 @@ export interface operations {
     "auth.register": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9890,7 +9902,9 @@ export interface operations {
     "containers.delete": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -9991,7 +10005,9 @@ export interface operations {
                 afterKeyEpoch?: number;
                 keyringForEpoch?: number;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -10076,7 +10092,9 @@ export interface operations {
     "containers.move": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -10174,7 +10192,9 @@ export interface operations {
     "containers.recite": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -10272,7 +10292,9 @@ export interface operations {
     "containers.rekey": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -10370,7 +10392,9 @@ export interface operations {
     "containers.revoke": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -10470,7 +10494,9 @@ export interface operations {
             query?: {
                 readModelCursor?: string;
             };
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path: {
                 containerId: string;
             };
@@ -11073,7 +11099,9 @@ export interface operations {
     "containers.withMetadataDocument.create": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -11169,7 +11197,9 @@ export interface operations {
     "containers.writerProjections.query": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -11213,6 +11243,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -12371,7 +12410,9 @@ export interface operations {
     "documents.writerProjections.query": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -12415,6 +12456,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -12696,7 +12746,9 @@ export interface operations {
     "organizations.create": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-tearleads-known-checkpoints"?: string;
+            };
             path?: never;
             cookie?: never;
         };

@@ -1,10 +1,14 @@
-import type { CreateOrganizationRequest } from "@tearleads/validators/request";
+import type {
+  CreateOrganizationRequest,
+  KnownTransparencyCheckpoints,
+} from "@tearleads/validators/request";
 import type { CreateOrganizationResponse } from "@tearleads/validators/response";
 import { resolveApiIdentityTrustDomain } from "../../apiIdentityTrustDomain";
 import { publishBestEffort } from "../../utils/publishBestEffort";
 import { runCreateOrganizationWorkflow } from "../../workflows/organizations/createOrganization";
 import { OrganizationProvisioningError } from "../../workflows/organizations/provisionOrganizationError";
 import type { ApiServiceRuntime } from "../runtime";
+import { resolveProvisioningTransparencyProof } from "../transparency/objectProofAttachment";
 
 export { OrganizationProvisioningError };
 
@@ -23,6 +27,7 @@ export async function createOrganization(
   authenticatedSessionId: string,
   input: CreateOrganizationRequest,
   requestUrl?: string,
+  knownCheckpoints?: KnownTransparencyCheckpoints,
 ): Promise<CreateOrganizationResponse> {
   if (input.userId !== authenticatedUserId) {
     throw new OrganizationProvisioningError(
@@ -55,5 +60,16 @@ export async function createOrganization(
     );
   }
 
-  return response;
+  // Attach dynamically outside cached replay rows so retries receive fresh
+  // checkpoints and consistency proofs.
+  const transparencyProof = await resolveProvisioningTransparencyProof(
+    runtime,
+    { response },
+    { knownCheckpoints, postCommit: true },
+  );
+
+  return {
+    ...response,
+    ...(transparencyProof === undefined ? {} : { transparencyProof }),
+  };
 }

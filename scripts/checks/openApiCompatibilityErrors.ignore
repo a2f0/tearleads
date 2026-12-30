@@ -1,0 +1,5 @@
+# Issue #3771: Gate 3 Slice 6a adds optional `transparencyProof` to the
+# strict-object writer-projection query responses. Remove this file as soon as
+# main contains the updated contract.
+POST /containers/writer-projections/query added the optional property `transparencyProof` to the response with the `200` status
+POST /documents/writer-projections/query added the optional property `transparencyProof` to the response with the `200` status

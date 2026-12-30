@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020";
+import { KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY } from "../request";
 import { registerOperation } from "./auth";
 import {
   expectOpenApiOperationContract,
@@ -22,7 +23,13 @@ const validateEncapsulationKey = ajv.compile(encapsulationPublicKey ?? false);
 test("registration OpenAPI documents its nested contract and all errors", () => {
   expectOpenApiOperationContract(registerPost, {
     operationId: "auth.register",
-    parameters: [],
+    parameterMatches: [
+      {
+        in: "header",
+        name: KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY,
+        required: false,
+      },
+    ],
     responses: ["200", "400", "403", "404", "409", "500", "503"],
     runtimeRefinements: registerOperation.runtimeRefinements,
     security: [],

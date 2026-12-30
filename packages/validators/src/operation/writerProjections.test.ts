@@ -10,6 +10,7 @@ import {
   encodeContainerWriterProjectionBatch,
   encodeDocumentWriterProjectionBatch,
 } from "../response";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import {
   containerWriterProjectionQueryRuntimeRefinements,
   documentWriterProjectionQueryRuntimeRefinements,
@@ -30,17 +31,23 @@ import {
 test("writer projection query operations own their complete wire metadata", () => {
   expect(queryContainerWriterProjectionsOperation).toMatchObject({
     auth: "session",
-    failureStatuses: [400, 401, 500, 503],
+    failureStatuses: [400, 401, 409, 500, 503],
     method: "POST",
     path: "/containers/writer-projections/query",
-    runtimeRefinements: [...containerWriterProjectionQueryRuntimeRefinements],
+    runtimeRefinements: [
+      ...containerWriterProjectionQueryRuntimeRefinements,
+      ...transparencyProofOperationRefinements,
+    ],
   });
   expect(queryDocumentWriterProjectionsOperation).toMatchObject({
     auth: "session",
-    failureStatuses: [400, 401, 500, 503],
+    failureStatuses: [400, 401, 409, 500, 503],
     method: "POST",
     path: "/documents/writer-projections/query",
-    runtimeRefinements: [...documentWriterProjectionQueryRuntimeRefinements],
+    runtimeRefinements: [
+      ...documentWriterProjectionQueryRuntimeRefinements,
+      ...transparencyProofOperationRefinements,
+    ],
   });
   expect(
     ContainerWriterProjectionBatchFailureSchema.safeParse({
@@ -139,6 +146,7 @@ test("OpenAPI declares the runtime-only path, KEK count, and bundle invariants",
 
   expect(operation?.["x-tearleads-runtime-refinements"]).toEqual([
     ...containerWriterProjectionQueryRuntimeRefinements,
+    ...transparencyProofOperationRefinements,
   ]);
 
   const { policyEvidence, ...containerPath } =

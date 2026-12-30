@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   isQueryContainerWriterProjectionsRequest,
   isQueryDocumentWriterProjectionsRequest,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
   QueryContainerWriterProjectionsRequestSchema,
   QueryDocumentWriterProjectionsRequestSchema,
 } from "../request";
@@ -12,6 +13,7 @@ import {
   QueryDocumentWriterProjectionsWireResponseSchema,
 } from "../response";
 import { PrincipalHistoryPreparationResponseSchema } from "../response/principalHistoryPreparation";
+import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import {
   containerWriterProjectionQueryRuntimeRefinements,
   documentWriterProjectionQueryRuntimeRefinements,
@@ -21,7 +23,8 @@ import { defineJsonOperation, operationFailures } from "./definition";
 export const queryContainerWriterProjectionsOperation = defineJsonOperation({
   auth: "session",
   body: QueryContainerWriterProjectionsRequestSchema,
-  ...operationFailures([400, 401, 500]),
+  ...operationFailures([400, 401, 409, 500]),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "containers.writerProjections.query",
   summary: "Query container writer projections in batch",
   description:
@@ -33,13 +36,17 @@ export const queryContainerWriterProjectionsOperation = defineJsonOperation({
     200: QueryContainerWriterProjectionsWireResponseSchema,
     202: PrincipalHistoryPreparationResponseSchema,
   },
-  runtimeRefinements: containerWriterProjectionQueryRuntimeRefinements,
+  runtimeRefinements: [
+    ...containerWriterProjectionQueryRuntimeRefinements,
+    ...transparencyProofOperationRefinements,
+  ],
 });
 
 export const queryDocumentWriterProjectionsOperation = defineJsonOperation({
   auth: "session",
   body: QueryDocumentWriterProjectionsRequestSchema,
-  ...operationFailures([400, 401, 500]),
+  ...operationFailures([400, 401, 409, 500]),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "documents.writerProjections.query",
   summary: "Query document writer projections in batch",
   description:
@@ -51,7 +58,10 @@ export const queryDocumentWriterProjectionsOperation = defineJsonOperation({
     200: QueryDocumentWriterProjectionsWireResponseSchema,
     202: PrincipalHistoryPreparationResponseSchema,
   },
-  runtimeRefinements: documentWriterProjectionQueryRuntimeRefinements,
+  runtimeRefinements: [
+    ...documentWriterProjectionQueryRuntimeRefinements,
+    ...transparencyProofOperationRefinements,
+  ],
 });
 
 export const isQueryContainerWriterProjectionsOperationRequest =
