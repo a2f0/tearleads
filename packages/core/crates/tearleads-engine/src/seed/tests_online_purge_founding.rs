@@ -15,8 +15,8 @@ use tearleads_core::canonical::StringMap;
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync_container_query_helpers::share_container_with_writer;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::share_container_with_writer;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for,
 };

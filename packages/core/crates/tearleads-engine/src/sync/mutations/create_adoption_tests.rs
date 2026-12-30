@@ -345,7 +345,7 @@ pub(crate) fn crawl_parent_page_once(
     ts: &str,
 ) {
     use crate::sync::containers::crawl_container_parent_lane;
-    use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+    use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 
     let page = json!({
         "results": [{
@@ -369,7 +369,9 @@ fn post_hydration_move_cancel_retargets_unsynced_container_create() {
     use tearleads_client::repos::intents::{LocalIntentLane, upsert_local_intent};
 
     use crate::editing::container_move::{cancel_container_move, move_container};
-    use crate::sync_root_membership_tests::{T0, T1, T2, full_item, open_test_db, seed_ctr};
+    use crate::sync::tests::sync_root_membership_tests::{
+        T0, T1, T2, full_item, open_test_db, seed_ctr,
+    };
     use crate::test_support::TestRng;
 
     let (_dir, mut db, clock) = open_test_db("move-cancel-retargets-create", 0x5f);
@@ -458,7 +460,7 @@ fn post_hydration_move_cancel_retargets_unsynced_container_create() {
 #[test]
 fn moving_local_child_out_of_hydrated_foreign_folder_allows_discarding_foreign() {
     use crate::editing::container_move::move_container;
-    use crate::sync_root_membership_tests::{T0, T1, open_test_db, seed_ctr};
+    use crate::sync::tests::sync_root_membership_tests::{T0, T1, open_test_db, seed_ctr};
     use crate::test_support::TestRng;
     use tearleads_client::repos::containers::count_pending_container_intents;
     use tearleads_client::repos::intent_ops::{

@@ -21,7 +21,9 @@ use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client, status_resp};
+use crate::sync::tests::sync_container_test_helpers::{
+    DynamicMockHttp, authed_mock_client, status_resp,
+};
 use crate::test_support::{FixedClock, TestRng};
 
 use crate::sync::SyncError;
@@ -269,12 +271,12 @@ fn step_repair_yield_on_people_target_still_recites_both_folders_on_replay() {
     use crate::sync::steps::repair::step_repair::{RepairDocumentAncestorsStep, RepairPhase};
     use crate::sync::steps::repair::step_repair_people::{KeptKeys, NeededBy};
     use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
+    use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+    use crate::sync::tests::sync_container_repair_tests::build_updated_proj_from_req;
+    use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
+    use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, ack_from_mutation_request};
+    use crate::sync::tests::sync_transport_tests::json_resp;
     use crate::sync::trust::recite_test_fixtures::{leaf_bundle, seed_pinned_projection};
-    use crate::sync_container_query_helpers::encode_container_query_response;
-    use crate::sync_container_repair_tests::build_updated_proj_from_req;
-    use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
-    use crate::sync_container_test_helpers::{SplitMixRng, ack_from_mutation_request};
-    use crate::sync_transport_tests::json_resp;
     use std::collections::VecDeque;
     use std::sync::Arc;
     use tearleads_client::ports::PortError;

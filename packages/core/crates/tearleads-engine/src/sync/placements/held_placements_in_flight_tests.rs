@@ -29,10 +29,10 @@ use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
 
 const HEADS: &str = "/documents/writer-projections/query";

@@ -11,15 +11,17 @@ use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin::group_commit::GroupCommitChange;
-use crate::admin_group_commit_fixtures::{
+use crate::admin::tests::admin_group_commit_fixtures::{
     ADMINS, Authoring, BOB, CAROL, ORG, Organization, SIGNED_AT, TEAM, no_caller_keys,
 };
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
-use crate::sync_container_test_helpers::{DynamicMockHttp, UserActor, authed_mock_client};
-use crate::sync_device_chain_tests::pin_fixture_root_identity;
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_container_test_helpers::{
+    DynamicMockHttp, UserActor, authed_mock_client,
+};
+use crate::sync::tests::sync_device_chain_tests::pin_fixture_root_identity;
+use crate::sync::tests::sync_transport_tests::json_resp;
 
 use crate::sync::SyncError;
 use crate::sync::crawl::containers::container_roles::signed_metadata_document_id;

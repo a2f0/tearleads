@@ -8,11 +8,11 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_core::canonical::StringMap;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
+use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{share_container_at, share_container_to};
-use crate::sync_container_stale_projection_helpers::{folder_plan_in, rekeyed_for};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{share_container_at, share_container_to};
+use crate::sync::tests::sync_container_stale_projection_helpers::{folder_plan_in, rekeyed_for};
+use crate::sync::tests::sync_container_test_helpers::{
     SplitMixRng, authed_mock_client, make_root_plan, signer_keys_for,
 };
 use crate::test_support::TestRng;

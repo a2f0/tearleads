@@ -6,14 +6,14 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
 use tearleads_core::hash::sha256_bytes;
 
-use crate::admin_group_commit_fixtures::ORG;
+use crate::admin::tests::admin_group_commit_fixtures::ORG;
 use crate::sync::crypto::derive_user_encryption_key_pair;
-use crate::sync_container_query_helpers::encode_container_query_response;
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
     pin_fixture_root_identity,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 
 use crate::sync::SyncError;
 use crate::sync::hex_lower;

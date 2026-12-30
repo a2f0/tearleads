@@ -193,7 +193,7 @@ schedules periodic watermarked catch-up sweeps (default 60s) without letting
 flapping reconnect attempts reset the timer, cancelling it as soon as realtime
 connects, prerequisites drop, or the service stops. Quiet settled folders cost
 zero document-lane listings;
-[`sync_coordinator_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync_coordinator_tests.rs)
+[`sync_coordinator_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_coordinator_tests.rs)
 covers cut-short boots and unacknowledged catch-up.
 
 #### Document content pull policy

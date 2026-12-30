@@ -38,3 +38,6 @@ pub fn project_loro_document(doc: &LoroDoc) -> ProjectedDocumentState {
     let rows = list_document_rows(doc);
     project_loro_document_with_rows(doc, &rows)
 }
+
+#[cfg(test)]
+mod projector_parity_tests;

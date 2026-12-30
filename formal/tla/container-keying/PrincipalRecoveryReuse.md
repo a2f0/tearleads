@@ -83,7 +83,7 @@ disable one guard each:
 - `MemoPerOperation = FALSE` violates `FreshPerOperation`: a memo that outlives
   its operation serves a directory older than the next operation's start. A
   caller's shared policy cache must not become a second such memo;
-  [`sync_principal_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_principal_policy_tests.rs)
+  [`sync_principal_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_principal_policy_tests.rs)
   exercises per-pass caching, conditional discovery, and pin advancement.
 - `EvictOnHint = FALSE` violates `NoStaleAfterHint`: a hinted advance would not
   reach later collections of an operation already in flight.
@@ -108,7 +108,7 @@ disable one guard each:
 - `PrimeChecksScope = FALSE` violates `NoPrimeAfterScopeSwitch`: priming that
   binds its scope late writes progress (in production, it could pin a trust
   binding) for the replacement identity or database;
-  [`auth_register_tests.rs`](../../../packages/core/crates/tearleads-engine/src/auth_register_tests.rs)
+  [`auth_register_tests.rs`](../../../packages/core/crates/tearleads-engine/src/auth/tests/auth_register_tests.rs)
   and
   [`repo_principal_tests.rs`](../../../packages/core/crates/tearleads-sqlite/src/repo_principal_tests.rs)
   cover registration bootstrap priming and scoped durable checkpoint writes.
@@ -132,9 +132,9 @@ verifies every page that it fetches. Hints are lossy, so
 shortens reuse inside an operation. The model abstracts signatures, pages, the
 public/private split, the producer lease, and concurrent recovery writers; the
 signed engine regressions in
-[`admin_policy_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_tests.rs),
-[`admin_policy_history_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_security_tests.rs),
-[`sync_principal_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_principal_policy_tests.rs),
+[`admin_policy_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_history_tests.rs),
+[`admin_policy_history_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_history_security_tests.rs),
+[`sync_principal_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_principal_policy_tests.rs),
 and
 [`step_machine_detach_policy_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/step_machine_detach_policy_security_tests.rs)
 cover those boundaries. It does not model the server's read authorization:

@@ -14,9 +14,9 @@ use crate::sync::mutations::{
     MAX_STAGED_CARRIED_REKEYS, PurgeContainerOutcome, purge_container_tree_remote,
     rebase_container_writer_projection, selection_for_remote_purge,
 };
-use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_stale_projection_helpers::{NOW, folder_in, rekeyed};
-use crate::sync_container_test_helpers::SplitMixRng;
+use crate::sync::tests::sync_container_query_helpers::share_container_at;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in, rekeyed};
+use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 use crate::test_support::{TestRng, seed_container};
 
 use super::fixture::{DOCUMENT, HOME, NOTE, Removed, SUB, device_from_before, relabel};

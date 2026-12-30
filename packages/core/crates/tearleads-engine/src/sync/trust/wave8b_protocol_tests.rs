@@ -41,7 +41,7 @@ use crate::crdt::{
     create_document_with_peer_id, decode_base64, encode_base64, encode_version_vector,
     export_updates_since, get_import_blob_metadata, import_updates,
 };
-use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
 use crate::test_support::{FixedClock, TestRng, seed_document_stub};
 
 use crate::sync::crawl::container_restorations::containers_batch_entry::LatePages;

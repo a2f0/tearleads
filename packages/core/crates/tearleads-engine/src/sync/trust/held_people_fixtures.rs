@@ -10,19 +10,19 @@ use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
-use crate::admin_roster_vouching_fixtures::ORIGIN;
+use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT};
+use crate::admin::tests::admin_roster_vouching_fixtures::ORIGIN;
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan, signer_keys_for,
 };
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use crate::sync::SyncError;

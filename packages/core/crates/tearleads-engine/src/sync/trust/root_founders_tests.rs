@@ -11,14 +11,18 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin_group_commit_fixtures::SIGNED_AT;
-use crate::admin_roster_vouching_fixtures::{
+use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
+use crate::admin::tests::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, CAROL, EVE, MEMBER_GRP, MockRosterHttp, ORG_ID, RosterUser, init_group,
 };
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_at};
-use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan, signer_keys_for};
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_at,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::{assert_refused, folder_in};
+use crate::sync::tests::sync_container_test_helpers::{
+    SplitMixRng, UserActor, make_root_plan, signer_keys_for,
+};
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 use crate::sync::SyncError;

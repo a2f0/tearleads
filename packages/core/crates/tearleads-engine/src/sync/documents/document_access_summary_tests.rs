@@ -19,9 +19,11 @@ use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::keys::content_key_signer_fixture::{
     BundleSpec, content_key_bundle, document_projection, link_document,
 };
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_document_query_response, share_container_at,
+};
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
 use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, World, document_in};
-use crate::sync_container_query_helpers::{encode_document_query_response, share_container_at};
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
 use crate::test_support::TestRng;
 
 const KEY: [u8; 32] = [0x5C; 32];

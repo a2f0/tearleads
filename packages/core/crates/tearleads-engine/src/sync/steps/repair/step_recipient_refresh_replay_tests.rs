@@ -14,17 +14,19 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
+use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{CreateChildContainerInput, create_child_container, move_container};
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };
-use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in, rekeyed};
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_stale_projection_helpers::{
+    assert_refused, folder_in, rekeyed,
+};
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan, signer_keys_for,
 };
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
     pin_fixture_root_identity,
 };

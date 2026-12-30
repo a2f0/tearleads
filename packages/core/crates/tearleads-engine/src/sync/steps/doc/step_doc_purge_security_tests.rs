@@ -11,9 +11,9 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORIGIN, RosterUser};
-use crate::sync_container_query_helpers::share_container_to;
-use crate::sync_container_test_helpers::SplitMixRng;
+use crate::admin::tests::admin_roster_vouching_fixtures::{NOW_ISO, ORIGIN, RosterUser};
+use crate::sync::tests::sync_container_query_helpers::share_container_to;
+use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 use crate::test_support::TestRng;
 
 use crate::sync::deletions::purge_world::{
@@ -168,11 +168,11 @@ fn a_history_event_missing_an_ancestor_citation_is_refused_not_deferred() {
         .as_str()
         .map(str::to_owned);
     let resigned = crate::sync::mutations::sign_access_event(
-        &mut crate::sync_container_test_helpers::SplitMixRng(0x51A1),
+        &mut crate::sync::tests::sync_container_test_helpers::SplitMixRng(0x51A1),
         &crate::sync::mutations::AccessEventSignInput {
             object_kind: "document",
             object_id: crate::sync::keys::content_key_signer_fixture::DOC,
-            organization_id: crate::admin_roster_vouching_fixtures::ORG_ID,
+            organization_id: crate::admin::tests::admin_roster_vouching_fixtures::ORG_ID,
             event_type: head["event"]["event"]["eventType"].as_str().unwrap(),
             previous_manifest_hash: prev.as_deref(),
             dependency_manifest_hashes: &dep_hashes,

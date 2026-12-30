@@ -9,11 +9,11 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 use zeroize::Zeroizing;
 
-use crate::admin_group_commit_fixtures::SIGNED_AT;
-use crate::admin_roster_vouching_fixtures::{ADMIN_GRP, EVE, MEMBER_GRP, ORG_ID};
+use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
+use crate::admin::tests::admin_roster_vouching_fixtures::{ADMIN_GRP, EVE, MEMBER_GRP, ORG_ID};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::SplitMixRng;
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 
 use crate::sync::SyncError;
 use crate::sync::keys::crypto_dek::open_document_dek_keyring;

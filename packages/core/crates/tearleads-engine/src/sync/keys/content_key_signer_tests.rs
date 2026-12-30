@@ -6,9 +6,9 @@
 
 use serde_json::Value;
 
-use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor};
+use crate::sync::tests::sync_container_query_helpers::share_container_at;
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor};
 use crate::test_support::TestRng;
 
 use crate::sync::keys::content_key_signer_device::{Device, Pass, opens};

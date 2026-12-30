@@ -19,3 +19,10 @@ pub use types::{
     TransparencyEnforcementOutcome, TransparencyIncidentReport, TransparencyLogScope,
     VerifiedTransparencyEnforcement,
 };
+
+#[cfg(test)]
+mod transparency_enforce_concurrency_tests;
+#[cfg(test)]
+mod transparency_enforce_evidence_tests;
+#[cfg(test)]
+mod transparency_enforce_tests;

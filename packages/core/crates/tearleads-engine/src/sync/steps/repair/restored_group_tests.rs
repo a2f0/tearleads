@@ -11,17 +11,17 @@ use tearleads_core::pqc::ml_kem1024_keygen;
 use crate::admin::policy_history::{PolicyHistoryRead, PolicyHistorySource};
 use crate::admin::policy_history_directory::{GroupHistory, GroupHistoryReadStep};
 use crate::admin::policy_snapshot::group_policy_ref;
-use crate::admin_group_commit_fixtures::{ALICE, ORG, Organization, SIGNED_AT, TEAM};
+use crate::admin::tests::admin_group_commit_fixtures::{ALICE, ORG, Organization, SIGNED_AT, TEAM};
 use crate::backup::prepared_file::PreparedFile;
 use crate::sync::mutations::ContainerShareRecipient;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
-use crate::sync::verified_read::run_verified_read;
-use crate::sync::{SyncError, hex_lower};
-use crate::sync_container_stale_projection_helpers::opened_with;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_stale_projection_helpers::opened_with;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, authed_mock_client, make_root_plan,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::sync::verified_read::run_verified_read;
+use crate::sync::{SyncError, hex_lower};
 use crate::test_support::TestRng;
 
 use super::{

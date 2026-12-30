@@ -77,9 +77,9 @@ disable one guard each:
   re-sending a carried `documentSync` signed against the old epoch loops forever.
 
 The Rust engine regressions in
-[`sync_attachments_upload_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_upload_tests.rs)
+[`sync_attachments_upload_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_upload_tests.rs)
 and
-[`sync_attachments_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_security_tests.rs)
+[`sync_attachments_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_security_tests.rs)
 cover stage reuse, dropping carried `documentSync`, bounded retry exhaustion,
 cross-organization refresh refusal, and stale-access detach retry. The end-to-end
 API integration test in

@@ -272,3 +272,6 @@ pub fn format_unix_ms_iso8601(ms: u64) -> String {
     let year = if month <= 2 { y + 1 } else { y };
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
+
+#[cfg(test)]
+mod keyring_tests;

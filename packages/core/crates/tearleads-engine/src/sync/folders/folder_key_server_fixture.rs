@@ -10,17 +10,17 @@ use tearleads_client::repos::attachments::upsert_pending_attachment;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
-use crate::sync_container_repair_tests::build_updated_proj_from_req;
-use crate::sync_container_stale_projection_helpers::NOW;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_repair_tests::build_updated_proj_from_req;
+use crate::sync::tests::sync_container_stale_projection_helpers::NOW;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, ack_from_mutation_request, authed_mock_client,
     status_resp,
 };
-use crate::sync_device_chain_tests::DeviceChainFixture;
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_device_chain_tests::DeviceChainFixture;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, staged_pending_attachment};
 
 use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, last_kek, served_in};

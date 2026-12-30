@@ -10,15 +10,15 @@ use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 
-use crate::admin_roster_vouching_fixtures::ORG_ID as ORG;
+use crate::admin::tests::admin_roster_vouching_fixtures::ORG_ID as ORG;
 use crate::backup::prepared_file::PreparedFile;
 use crate::editing::{
     DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager,
     DocumentSessionWriteAccess, OpenDocumentSessionOptions,
 };
 use crate::materializer::ProjectionSliceChanges;
-use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
 use crate::sync::deletions::purge_claim::fetch_and_commit_claim;

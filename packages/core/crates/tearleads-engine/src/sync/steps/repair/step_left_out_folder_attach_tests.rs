@@ -11,11 +11,13 @@ use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
+use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT};
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::crdt::document_shape::DocumentAttachment;
-use crate::sync_container_stale_projection_helpers::folder_plan_in;
-use crate::sync_container_test_helpers::{SplitMixRng, authed_mock_client, make_root_plan};
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_plan_in;
+use crate::sync::tests::sync_container_test_helpers::{
+    SplitMixRng, authed_mock_client, make_root_plan,
+};
 use crate::test_support::{AttachmentTestFixture, TestRng, staged_pending_attachment};
 
 use crate::sync::SyncError;

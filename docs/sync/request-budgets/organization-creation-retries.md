@@ -35,7 +35,7 @@ response, keeping its binding metadata for that refusal. See the API
 [terminal-binding
 regression](../../../packages/api/src/routes/organizations/createOrganization.terminalBinding.test.ts)
 and Rust engine [org-create retry
-tests](../../../packages/core/crates/tearleads-engine/src/admin_org_create_tests.rs).
+tests](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_org_create_tests.rs).
 
 The client also drops an attempt by itself when the user's key has changed since
 the request was stored, as it does when a device is removed. The request is
@@ -59,4 +59,4 @@ backups that could restore the obsolete provisioning table.
 See the API
 [replay regression](../../../packages/api/src/routes/organizations/createOrganization.replay.test.ts)
 and Rust engine
-[org-create retry tests](../../../packages/core/crates/tearleads-engine/src/admin_org_create_tests.rs).
+[org-create retry tests](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_org_create_tests.rs).

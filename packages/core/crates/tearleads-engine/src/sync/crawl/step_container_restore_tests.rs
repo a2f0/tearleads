@@ -12,10 +12,10 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_stale_projection_helpers::{NOW, World};
-use crate::sync_container_test_helpers::{SplitMixRng, signer_keys_for};
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_container_query_helpers::share_container_at;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World};
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, signer_keys_for};
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::seed_container;
 
 use super::step_container_restore_fixtures::{Answer, Device, PARENT, Run, Shared, folder_answer};

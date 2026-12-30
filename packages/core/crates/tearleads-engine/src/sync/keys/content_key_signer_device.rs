@@ -16,10 +16,10 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
 use crate::editing::CONTAINER_METADATA_APP_KIND;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, signer_keys_for, status_resp,
 };
 use crate::test_support::{FixedClock, seed_document_stub};

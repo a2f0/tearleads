@@ -34,7 +34,7 @@ use crate::sync::document_sync_wire::{
     DocumentSyncPullPageWire, DocumentSyncResponseWire, DocumentSyncUpdateWire,
 };
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
-use crate::sync_document_voids_tests::{
+use crate::sync::tests::sync_document_voids_tests::{
     build_encrypted_wire_update, make_apply_input, make_doc_auths, make_single_dek,
     make_valid_note_update_bytes, make_writer_keys,
 };

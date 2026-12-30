@@ -101,3 +101,6 @@ pub use self::trust::principal_sync_fetch::{
     sync_principal_policy_with_resolver,
 };
 pub use self::trust::served_organization::check_known_organization;
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -15,8 +15,8 @@ use crate::editing::{EnsureSystemContainerInput, ensure_system_container};
 use crate::sync::containers::{ParentLaneBatchEntry, step_container_parent_lanes_batch};
 use crate::sync::containers_wire::SyncWatermarkWire;
 use crate::sync::refuted_roles_tests::{LATER, NOW, ROLE, open_db, read_head_of};
-use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng, seed_container};
 
 const LANE: &str = "parent:root";

@@ -10,10 +10,10 @@ use tearleads_client::repos::documents::{
 };
 
 use crate::crdt::document_shape::read_document_text;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_at,
 };
-use crate::sync_container_test_helpers::{UserActor, make_root_plan, status_resp};
+use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan, status_resp};
 use crate::test_support::{TestRng, seed_founder};
 
 use crate::sync::SyncError;

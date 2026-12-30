@@ -14,8 +14,8 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::sync::SyncError;
 use crate::sync::recipient_checkpoints::Recipient;
 use crate::sync::root_founders::{Founders, check_organization};
-use crate::sync_container_stale_projection_helpers::assert_refused;
-use crate::sync_container_test_helpers::{UserActor, make_root_plan};
+use crate::sync::tests::sync_container_stale_projection_helpers::assert_refused;
+use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan};
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db, seed_founder};
 
 const ORG: &str = "org-1";

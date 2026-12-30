@@ -13,9 +13,9 @@ use crate::sync::mutations::{
     create_container, move_container, rebase_container_writer_projection, rekey_container,
     revoke_container,
 };
-use crate::sync_container_query_helpers::share_container_with_writer;
-use crate::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with};
-use crate::sync_container_test_helpers::{RecordedRequest, SplitMixRng};
+use crate::sync::tests::sync_container_query_helpers::share_container_with_writer;
+use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with};
+use crate::sync::tests::sync_container_test_helpers::{RecordedRequest, SplitMixRng};
 use crate::test_support::TestRng;
 
 use super::fixture::{

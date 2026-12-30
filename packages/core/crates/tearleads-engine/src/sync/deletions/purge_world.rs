@@ -18,17 +18,19 @@ use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin_roster_vouching_fixtures::{
+use crate::admin::tests::admin_roster_vouching_fixtures::{
     DAVE, MEMBER_GRP as TEAM, MockRosterHttp, ORG_ID as ORG, ORIGIN, RosterUser,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan,
 };
-use crate::sync_purge_tests::{pin_head, seed_local_note};
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_purge_tests::{pin_head, seed_local_note};
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
 use crate::sync::SyncError;

@@ -12,9 +12,11 @@ use tearleads_client::repos::container_restorations::renew_container_restoration
 use tearleads_client::repos::incidents::list_security_incidents;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_stale_projection_helpers::NOW;
-use crate::sync_container_test_helpers::{DynamicMockHttp, SplitMixRng, authed_mock_client};
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_container_stale_projection_helpers::NOW;
+use crate::sync::tests::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, authed_mock_client,
+};
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
 
 use super::step_container_restore::ContainerRestorationStep;

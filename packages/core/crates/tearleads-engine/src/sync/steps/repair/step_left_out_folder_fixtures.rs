@@ -9,18 +9,18 @@ use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
+use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };
-use crate::sync_container_repair_tests::build_updated_proj_from_req;
-use crate::sync_container_stale_projection_helpers::rekeyed;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_repair_tests::build_updated_proj_from_req;
+use crate::sync::tests::sync_container_stale_projection_helpers::rekeyed;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, ack_from_mutation_request, authed_mock_client,
     make_root_plan,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use crate::sync::SyncError;

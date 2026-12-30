@@ -37,13 +37,13 @@ use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection_checkpoints::advance_document_manifest_checkpoint;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync::trust::invented_signer_batch_tests::answer_for;
-use crate::sync::trust::served_organization_tests::document_named;
-use crate::sync_container_stale_projection_helpers::World;
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_stale_projection_helpers::World;
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, status_resp,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::sync::trust::invented_signer_batch_tests::answer_for;
+use crate::sync::trust::served_organization_tests::document_named;
 use crate::test_support::{FixedClock, TestRng, seed_container, seed_document_stub, seed_founder};
 
 /// The folder that each note is made in.

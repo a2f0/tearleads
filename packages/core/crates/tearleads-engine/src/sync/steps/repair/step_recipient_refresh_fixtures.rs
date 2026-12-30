@@ -18,18 +18,20 @@ use crate::admin::policy_mutations::PrincipalGrantEntry;
 use crate::admin::policy_snapshot::{
     group_policy_ref, load_cached_group_policy, opened_group_keys,
 };
-use crate::admin_group_commit_fixtures::{
+use crate::admin::tests::admin_group_commit_fixtures::{
     ADMINS, ALICE, BOB, CONTAINER, ORG, Organization, SIGNED_AT, TEAM,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
-use crate::sync_container_stale_projection_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_to,
+};
+use crate::sync::tests::sync_container_stale_projection_helpers::{
     folder_plan_in, opened_with, rekeyed, rekeyed_for,
 };
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
 use crate::sync::SyncError;

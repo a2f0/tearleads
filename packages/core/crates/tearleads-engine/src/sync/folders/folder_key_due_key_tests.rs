@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+use crate::sync::tests::sync_device_chain_tests::{DeviceChainFixture, pin_fixture_root_identity};
 use crate::sync::trust::people_with_newer_keys::SpentOnKeys;
-use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_device_chain_tests::{DeviceChainFixture, pin_fixture_root_identity};
 use crate::test_support::TestRng;
 
 use super::super::super::fixture::{DOCUMENT, HOME, SUB};

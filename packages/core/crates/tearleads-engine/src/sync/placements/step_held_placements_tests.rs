@@ -23,8 +23,10 @@ use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection_checkpoints::advance_document_manifest_checkpoint;
-use crate::sync_container_test_helpers::{DynamicMockHttp, SplitMixRng, authed_mock_client};
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, authed_mock_client,
+};
+use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
 use tearleads_sqlite::NativeSqliteConnection;
 

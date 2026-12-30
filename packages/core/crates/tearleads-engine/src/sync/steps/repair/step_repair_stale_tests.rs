@@ -13,13 +13,13 @@ use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::keying::device::progress::UserDeviceChain;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, share_container_with_writer,
 };
-use crate::sync_container_stale_projection_helpers::{
+use crate::sync::tests::sync_container_stale_projection_helpers::{
     NOW, World, assert_refused, folder_in, opened_by_bob,
 };
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, status_resp,
 };
 use crate::test_support::FixedClock;

@@ -349,3 +349,6 @@ pub fn import_update_slice(doc: &LoroDoc, update: &[u8]) -> Result<(), EngineCrd
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod crdt_interop_tests;

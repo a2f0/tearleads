@@ -33,12 +33,14 @@ use crate::sync::steps::step_http::{
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_repair_sequence,
 };
-use crate::sync::transport::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
-use crate::sync_container_test_helpers::{UserActor, ack_from_mutation_request, make_root_plan};
-use crate::sync_device_chain_tests::{
+use crate::sync::tests::sync_container_test_helpers::{
+    UserActor, ack_from_mutation_request, make_root_plan,
+};
+use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
 };
-use crate::sync_transport_tests::json_resp;
+use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::sync::transport::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
 use crate::test_support::TestRng;
 
 const ORIGIN: &str = "https://api.tearleads.test";

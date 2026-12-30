@@ -10,9 +10,9 @@ use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_stale_projection_helpers::{folder_in, rekeyed};
-use crate::sync_container_test_helpers::UserActor;
+use crate::sync::tests::sync_container_query_helpers::share_container_at;
+use crate::sync::tests::sync_container_stale_projection_helpers::{folder_in, rekeyed};
+use crate::sync::tests::sync_container_test_helpers::UserActor;
 use crate::test_support::{TestRng, seed_founder};
 
 use super::DocumentLinkSetOp;

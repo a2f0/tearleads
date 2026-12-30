@@ -319,9 +319,9 @@ the SQLite tables intact for database compatibility and cache clearing via
   `discard_principal_history_prefix` and `discard_principal_history_stage`. The
   engine [reads a damaged policy
   again](../principals/principal-history-recovery.md#what-protects-it)
-  ([`admin_damaged_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_damaged_policy_tests.rs))
+  ([`admin_damaged_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_damaged_policy_tests.rs))
   and overwrites a rejected prefix via `save_principal_history_prefix`
-  ([`admin_policy_history_resume_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_resume_tests.rs)).
+  ([`admin_policy_history_resume_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_history_resume_tests.rs)).
   Damage in the earlier states of a saved multi-page policy is not repaired
   automatically during normal sync; **Rebuild Sync State** clears all derived
   policy and history cache tables via `clear_principal_policy_caches` so they

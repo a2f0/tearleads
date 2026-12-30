@@ -20,8 +20,10 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::hex_lower;
 use crate::sync::http::SessionContext;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync_container_query_helpers::encode_container_query_response;
-use crate::sync_container_test_helpers::{UserActor, ack_from_mutation_request, status_resp};
+use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+use crate::sync::tests::sync_container_test_helpers::{
+    UserActor, ack_from_mutation_request, status_resp,
+};
 use crate::test_support::{FixedClock, TestRng};
 
 use super::roster::RosterProvisioningContext;
