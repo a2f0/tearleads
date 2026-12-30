@@ -1,5 +1,6 @@
+import { afterEach } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -68,4 +69,17 @@ export function fixture(parent = tmpdir()) {
   git("config", "user.email", "fixture@example.invalid");
   baseline(emptyBaseline);
   return { cwd, env, git, write, baseline, commit, scan };
+}
+
+export function createFixtureSuite() {
+  const fixtures: ReturnType<typeof fixture>[] = [];
+  afterEach(() => {
+    for (const repo of fixtures.splice(0))
+      rmSync(repo.cwd, { recursive: true, force: true });
+  });
+  return () => {
+    const repo = fixture();
+    fixtures.push(repo);
+    return repo;
+  };
 }

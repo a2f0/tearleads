@@ -234,9 +234,10 @@ For each planned PR:
 1. Create a conforming branch from live `main`:
    `bun run agent-tool branch create <type/slug> --base main --remote origin`.
 2. Implement the fix/optimization cleanly:
-   - Keep source files under 500 lines / 20 KB (`lint:source-shape`), explicit
-     state machines tagged with `status`, and new API/SDK/app files registered
-     in `scripts/architecture/subsystems.ts`.
+   - Keep source files within `lint:source-shape` budgets (500 lines / 20 KB
+     default, 25 KB for production `.rs`, 800 lines / 36 KB for Rust tests),
+     explicit state machines tagged with `status`, and new API/SDK/app files
+     registered in `scripts/architecture/subsystems.ts`.
    - Update TLA+ specifications (`formal/tla/`), abstraction maps
      (`bun run lint:formal-maps`), and negative controls whenever protocol,
      realtime, or convergence assumptions change; verify with
