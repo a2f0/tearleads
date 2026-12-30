@@ -38,7 +38,7 @@ function sanitizedGitEnv(): NodeJS.ProcessEnv {
 }
 
 function git(repoRoot: string, args: readonly string[]): string {
-  return execFileSync("git", [...args], {
+  return execFileSync("git", ["-c", "log.showSignature=false", ...args], {
     cwd: repoRoot,
     env: sanitizedGitEnv(),
     encoding: "utf8",
@@ -125,6 +125,13 @@ export function measureStabilizationGate(
   repoRoot: string,
   options: StabilizationGateCliOptions,
 ): StabilizationGateReport {
+  if (
+    git(repoRoot, ["rev-parse", "--is-shallow-repository"]).trim() === "true"
+  ) {
+    throw new Error(
+      "Shallow repository detected; fetch full history before running the stabilization gate",
+    );
+  }
   const tipTimestampRaw = git(repoRoot, [
     "show",
     "-s",
@@ -181,11 +188,12 @@ export function measureStabilizationGate(
     });
   }
 
+  const { ref, json: _json, strict: _strict, ...thresholds } = options;
   return evaluateStabilizationGate({
-    ref: options.ref,
+    ref,
     asOfUnixSeconds,
     commits,
-    thresholds: options,
+    thresholds,
   });
 }
 

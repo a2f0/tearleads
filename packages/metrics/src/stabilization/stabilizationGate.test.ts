@@ -32,38 +32,34 @@ function cleanGitEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 
 describe("isGeneratedDiffPath", () => {
   test("classifies lockfiles, generated artifacts, and baselines as generated", () => {
-    expect(isGeneratedDiffPath("bun.lock")).toBe(true);
-    expect(isGeneratedDiffPath("packages/core/Cargo.lock")).toBe(true);
-    expect(isGeneratedDiffPath("packages/app-capacitor/Gemfile.lock")).toBe(
-      true,
-    );
-    expect(isGeneratedDiffPath("generated/openapi.json")).toBe(true);
-    expect(
-      isGeneratedDiffPath("packages/core/src/generated/sync_types_pb.ts"),
-    ).toBe(true);
-    expect(isGeneratedDiffPath("packages/core/src/generatedNativeAbi.ts")).toBe(
-      true,
-    );
-    expect(
-      isGeneratedDiffPath("packages/core/include/tearleads_native.h"),
-    ).toBe(true);
-    expect(
-      isGeneratedDiffPath("packages/api-shared/drizzle/0001_init.sql"),
-    ).toBe(true);
-    expect(isGeneratedDiffPath("packages/app/test-timings.json")).toBe(true);
-    expect(isGeneratedDiffPath("packages/metrics/data/codeHealth.json")).toBe(
-      true,
-    );
-    expect(isGeneratedDiffPath("packages/metrics/data/milestones.json")).toBe(
-      false,
-    );
-    expect(isGeneratedDiffPath("scripts/checks/duplicationBaseline.json")).toBe(
-      true,
-    );
-    expect(
-      isGeneratedDiffPath("packages/core/crates/tearleads-core/src/lib.rs"),
-    ).toBe(false);
-    expect(isGeneratedDiffPath("packages/app/src/App.tsx")).toBe(false);
+    const cases: readonly (readonly [path: string, generated: boolean])[] = [
+      ["bun.lock", true],
+      ["packages/core/Cargo.lock", true],
+      ["packages/app-capacitor/Gemfile.lock", true],
+      ["generated/openapi.json", true],
+      ["packages/core/src/generated/sync_types_pb.ts", true],
+      ["packages/core/src/generatedNativeAbi.ts", true],
+      ["packages/core/src/avatarGallerySlots.ts", true],
+      ["packages/core/include/tearleads_native.h", true],
+      ["packages/api-shared/drizzle/0001_init.sql", true],
+      ["packages/app/test-timings.json", true],
+      ["packages/metrics/data/codeHealth.json", true],
+      [
+        "packages/core/crates/tearleads-core/src/canonical/vectors/nfc.tsv",
+        true,
+      ],
+      [
+        "packages/core/crates/tearleads-engine/src/auth/vectors/device.jsonl",
+        true,
+      ],
+      ["scripts/checks/duplicationBaseline.json", true],
+      ["packages/metrics/data/milestones.json", false],
+      ["packages/core/crates/tearleads-core/src/lib.rs", false],
+      ["packages/app/src/App.tsx", false],
+    ];
+    for (const [filePath, expected] of cases) {
+      expect(isGeneratedDiffPath(filePath), filePath).toBe(expected);
+    }
   });
 });
 
@@ -356,8 +352,9 @@ describe("measureStabilizationGate (real git fixture)", () => {
 
       gitRun(["init", "-q"]);
       gitRun(["config", "core.hooksPath", "/dev/null"]);
-      // Simulate a developer with diff.noprefix = true to prove the tool is unaffected.
+      // Simulate developers with diff.noprefix and log.showSignature enabled.
       gitRun(["config", "diff.noprefix", "true"]);
+      gitRun(["config", "log.showSignature", "true"]);
 
       const baseEpoch = 1_767_000_000;
       const day = 86_400;
@@ -402,10 +399,10 @@ describe("measureStabilizationGate (real git fixture)", () => {
         ["commit", "--no-gpg-sign", "-m", "fix: move recent module"],
         baseEpoch - 2 * day,
       );
-      // 2 days ago: fix touching only generated output -> NOT a recent regression
+      // 2 days ago: fix touching only generated output (120 lines > 100 p90 gate) -> excluded
       commitFile(
         "generated/openapi.json",
-        `${'{"line":1}\n'.repeat(40)}`,
+        `${'{"line":1}\n'.repeat(120)}`,
         "fix: regenerate openapi",
         baseEpoch - 2 * day + 60,
       );
@@ -438,6 +435,18 @@ describe("measureStabilizationGate (real git fixture)", () => {
       expect(report.fixPrs).toBe(4);
       expect(report.recentRegressionPrs).toBe(1);
       expect(report.recentRegressionRate).toBeCloseTo(1 / 6);
+      expect(report.medianNonGeneratedLines).toBe(1);
+      expect(report.p90NonGeneratedLines).toBe(54);
+      expect(report.medianTotalLines).toBe(2);
+      expect(report.p90TotalLines).toBe(120);
+      expect(report.thresholds).toEqual({
+        windowDays: 14,
+        regressionLookbackDays: 14,
+        minPrs: 6,
+        maxRecentRegressionRate: 0.25,
+        maxMedianNonGeneratedLines: 50,
+        maxP90NonGeneratedLines: 100,
+      });
       expect(report.passed).toBe(true);
     } finally {
       rmSync(repo, { recursive: true, force: true });
