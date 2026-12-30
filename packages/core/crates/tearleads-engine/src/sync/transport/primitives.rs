@@ -35,7 +35,7 @@ pub fn verify_obligations(obligations: &Obligations) -> Result<(), SyncError> {
 }
 
 /// Maximum exact integer representable in JavaScript IEEE-754 `number` (`2^53 - 1`).
-pub const MAX_SAFE_JS_INTEGER: u64 = (1_u64 << 53) - 1;
+pub(crate) const MAX_SAFE_JS_INTEGER: u64 = (1_u64 << 53) - 1;
 
 /// Validates that `value` is a safe, single URL path segment (non-empty,
 /// ASCII unreserved characters only, and neither `"."` nor `".."`).
@@ -46,7 +46,7 @@ pub const MAX_SAFE_JS_INTEGER: u64 = (1_u64 << 53) - 1;
 /// # Errors
 /// Returns [`SyncError::Protocol`] if `value` is empty or contains disallowed characters.
 #[inline(never)]
-pub fn validate_path_segment(value: &str, label: &str) -> Result<(), SyncError> {
+pub(crate) fn validate_path_segment(value: &str, label: &str) -> Result<(), SyncError> {
     if value.is_empty()
         || value == "."
         || value == ".."

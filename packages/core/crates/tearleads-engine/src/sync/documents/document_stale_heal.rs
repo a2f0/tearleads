@@ -27,7 +27,10 @@ use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current
 use crate::sync::keys::crypto_dek::{
     derive_document_content_key_commitment, unwrap_document_dek_from_targets,
 };
-use crate::sync::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
+use crate::sync::mutations::author::ContainerMutationAuthor;
+#[cfg(test)]
+use crate::sync::mutations::author::GroupPrincipalPolicyRef;
+#[cfg(test)]
 use crate::sync::mutations::projection_verify::verify_document_writer_projection;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::mutations::workflows::ContainerMutationContext;
@@ -44,7 +47,7 @@ use crate::sync::transport::http::SyncHttpClient;
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if required fields are missing.
-pub fn is_content_key_bundle_stale(doc_projection: &Value) -> Result<bool, SyncError> {
+pub(crate) fn is_content_key_bundle_stale(doc_projection: &Value) -> Result<bool, SyncError> {
     let bundle = doc_projection
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
@@ -60,7 +63,7 @@ pub fn is_content_key_bundle_stale(doc_projection: &Value) -> Result<bool, SyncE
 
 /// Resolved stale-heal content-key rotation payload ready for
 /// [`DocumentPushRequest::content_key_bundle`].
-pub struct ResolvedStaleHealMaterial {
+pub(crate) struct ResolvedStaleHealMaterial {
     /// Document identifier.
     pub document_id: String,
     /// Freshly minted 32-byte successor document DEK (zeroized on drop).
@@ -94,8 +97,9 @@ impl fmt::Debug for ResolvedStaleHealMaterial {
 /// # Errors
 /// Returns [`SyncError`] if any authorizing container KEK path is still stale,
 /// prior DEK/history cannot be recovered, target hashes disagree, or signing fails.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-pub fn plan_stale_document_content_key_heal<H, K, C, R>(
+pub(crate) fn plan_stale_document_content_key_heal<H, K, C, R>(
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
@@ -276,13 +280,15 @@ pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
 
 /// Outcome of [`push_queued_document_updates_with_heal`].
 #[derive(Debug)]
-pub struct DocumentHealedPushResult {
+pub(crate) struct DocumentHealedPushResult {
     /// Underlying [`push_queued_document_updates`] outcome.
-    pub outcome: DocumentPushOutcome,
+    pub(crate) outcome: DocumentPushOutcome,
     /// Containers repaired parent-first before or during the push.
-    pub repaired_containers: Vec<String>,
+    #[cfg(test)]
+    pub(crate) repaired_containers: Vec<String>,
     /// Resolved stale-heal DEK material if the bundle was healed.
-    pub healed_material: Option<ResolvedStaleHealMaterial>,
+    #[cfg(test)]
+    pub(crate) healed_material: Option<ResolvedStaleHealMaterial>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,7 +305,7 @@ enum PushHealPass {
 /// Returns [`SyncError`] on repair refusal (`ContainerKekRepairInaccessible`),
 /// crypto/healing failure, HTTP error, or SQLite failure.
 #[allow(clippy::too_many_arguments)]
-pub fn push_queued_document_updates_with_heal<S, H, K, C, R>(
+pub(crate) fn push_queued_document_updates_with_heal<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
@@ -408,9 +414,12 @@ where
             continue;
         }
 
+        let _ = &repaired_containers;
         return Ok(DocumentHealedPushResult {
             outcome,
+            #[cfg(test)]
             repaired_containers,
+            #[cfg(test)]
             healed_material: active.healed,
         });
     }
