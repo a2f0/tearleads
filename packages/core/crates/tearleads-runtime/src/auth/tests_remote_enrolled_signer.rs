@@ -26,7 +26,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::org::groups::tests_remote_org_groups::{ORG_ID, known_organization};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync_fixtures::find_http_effect;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, list_security_incidents_proto};
 
 const ORIGIN: &str = "https://api.tearleads.test";
 const NOW_ISO: &str = "2026-06-01T00:00:00.000Z";
@@ -113,8 +113,7 @@ impl Install {
     }
 
     fn incidents(&mut self) -> usize {
-        let listed = self.call("listSecurityIncidents", &json!({}));
-        listed["incidents"].as_array().unwrap().len()
+        list_security_incidents_proto(&self.host, &mut self.state).len()
     }
 }
 

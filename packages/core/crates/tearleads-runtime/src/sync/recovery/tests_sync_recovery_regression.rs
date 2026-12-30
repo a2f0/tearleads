@@ -23,7 +23,7 @@ use crate::sync::tests_wave8b_runtime::{
     init_authed_sync, open_acknowledged_sync, seed_container, seed_doc_row,
 };
 use crate::test_host::{
-    NativeCallbackHost, deliver_http_json_proto, find_send_ws_text_effect,
+    NativeCallbackHost, deliver_http_json_proto, find_send_http_by_url, find_send_ws_text_effect,
     require_send_http_effect, send_known_containers_ack_proto, sync_on_ws_close_proto,
     sync_on_ws_open_proto, sync_set_online_proto,
 };
@@ -166,18 +166,9 @@ fn reconnect_and_acknowledge_ws(
     state: &mut WasmEngineState,
     online_response: &pb::SyncStatus,
 ) -> pb::SyncStatus {
-    let ticket_req_id = online_response
-        .effects
-        .iter()
-        .find_map(|eff| match &eff.effect {
-            Some(pb::host_effect::Effect::SendHttp(http))
-                if http.url.contains("/auth/ws-ticket") =>
-            {
-                Some(http.request_id)
-            }
-            _ => None,
-        })
-        .expect("ws-ticket request emitted on reconnect");
+    let ticket_req_id = find_send_http_by_url(online_response, "/auth/ws-ticket")
+        .expect("ws-ticket request emitted on reconnect")
+        .request_id;
     let _ = deliver_http_json_proto(
         host,
         state,

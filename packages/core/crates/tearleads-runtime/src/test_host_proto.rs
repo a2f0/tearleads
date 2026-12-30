@@ -597,13 +597,40 @@ pub(crate) fn close_session_proto(
     )
 }
 
+#[derive(Clone, Copy)]
+enum SyncLane {
+    Document { if_needed: bool },
+    Attachment,
+}
+
 pub(crate) fn queue_doc_sync_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
     local_id: &str,
     document_id: &str,
 ) {
-    queue_sync_lane_proto(host, state, local_id, document_id, false);
+    queue_sync_lane_proto(
+        host,
+        state,
+        local_id,
+        document_id,
+        SyncLane::Document { if_needed: false },
+    );
+}
+
+pub(crate) fn queue_doc_sync_if_needed_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    document_id: &str,
+) {
+    queue_sync_lane_proto(
+        host,
+        state,
+        local_id,
+        document_id,
+        SyncLane::Document { if_needed: true },
+    );
 }
 
 pub(crate) fn queue_attachment_sync_proto(
@@ -612,7 +639,7 @@ pub(crate) fn queue_attachment_sync_proto(
     local_id: &str,
     document_id: &str,
 ) {
-    queue_sync_lane_proto(host, state, local_id, document_id, true);
+    queue_sync_lane_proto(host, state, local_id, document_id, SyncLane::Attachment);
 }
 
 fn queue_sync_lane_proto(
@@ -620,29 +647,32 @@ fn queue_sync_lane_proto(
     state: &mut WasmEngineState,
     local_id: &str,
     document_id: &str,
-    attachment: bool,
+    lane: SyncLane,
 ) {
-    if attachment {
-        let _ = call_proto_ok::<_, pb::SyncRequestAttachmentSyncResponse>(
-            host,
-            state,
-            "tearleads.engine.v1.EngineSyncService/SyncRequestAttachmentSync",
-            &pb::SyncRequestAttachmentSyncRequest {
-                local_id: local_id.to_owned(),
-                document_id: document_id.to_owned(),
-            },
-        );
-    } else {
-        let _ = call_proto_ok::<_, pb::SyncRequestDocumentSyncResponse>(
-            host,
-            state,
-            "tearleads.engine.v1.EngineSyncService/SyncRequestDocumentSync",
-            &pb::SyncRequestDocumentSyncRequest {
-                local_id: local_id.to_owned(),
-                document_id: document_id.to_owned(),
-                if_needed: false,
-            },
-        );
+    match lane {
+        SyncLane::Attachment => {
+            let _ = call_proto_ok::<_, pb::SyncRequestAttachmentSyncResponse>(
+                host,
+                state,
+                "tearleads.engine.v1.EngineSyncService/SyncRequestAttachmentSync",
+                &pb::SyncRequestAttachmentSyncRequest {
+                    local_id: local_id.to_owned(),
+                    document_id: document_id.to_owned(),
+                },
+            );
+        }
+        SyncLane::Document { if_needed } => {
+            let _ = call_proto_ok::<_, pb::SyncRequestDocumentSyncResponse>(
+                host,
+                state,
+                "tearleads.engine.v1.EngineSyncService/SyncRequestDocumentSync",
+                &pb::SyncRequestDocumentSyncRequest {
+                    local_id: local_id.to_owned(),
+                    document_id: document_id.to_owned(),
+                    if_needed,
+                },
+            );
+        }
     }
 }
 

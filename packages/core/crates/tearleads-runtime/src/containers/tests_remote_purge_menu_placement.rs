@@ -24,6 +24,7 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED};
 use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
+use crate::test_host::read_blob_proto;
 use crate::tests::test_blob_key_b64;
 
 fn run_doc_purge(
@@ -377,8 +378,6 @@ fn local_only_attachment_purge_requires_blob_key_and_deletes_blob_when_installed
         "expectedContainerId": CHILD,
         "expectedTrashId": TRASH,
     });
-    let read_blob_arg = json!({ "storageKey": storage_key });
-
     // Without a blob key installed, purging a local note with attachments must
     // fail closed and keep both the document row and the stored blob.
     state.blob_encryption = None;
@@ -392,12 +391,12 @@ fn local_only_attachment_purge_requires_blob_key_and_deletes_blob_when_installed
     // Re-installing the blob key lets the purge delete both the note and its blob.
     let _ = call_ok(&host, &mut state, "installBlobKey", &key_params);
     assert_eq!(
-        call_ok(&host, &mut state, "readBlob", &read_blob_arg)["dataBase64"],
-        encode_canonical_base64(plaintext)
+        read_blob_proto(&host, &mut state, storage_key).as_deref(),
+        Some(plaintext.as_slice())
     );
     let purged = purge_local_in(&host, &mut state, "l-local-att", CHILD, TRASH);
     assert_eq!(purged["mode"], "local");
     assert_eq!(purged["deleted"], true);
     assert_eq!(shown_folder(&host, "l-local-att"), None);
-    assert!(call_ok(&host, &mut state, "readBlob", &read_blob_arg)["dataBase64"].is_null());
+    assert_eq!(read_blob_proto(&host, &mut state, storage_key), None);
 }

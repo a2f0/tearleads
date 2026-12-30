@@ -241,15 +241,15 @@ pub(crate) fn restore_backup_core<H: EngineHostCallbacks>(
 }
 
 #[cfg(test)]
-pub(crate) use json_cmds::{cmd_read_blob, cmd_write_blob};
+pub(crate) use json_cmds::cmd_write_blob;
 
 #[cfg(test)]
 mod json_cmds {
     use serde_json::{Value, json};
-    use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+    use tearleads_core::keying::base64::decode_canonical_base64;
     use zeroize::Zeroize as _;
 
-    use super::{MAX_BACKUP_ARCHIVE_BYTES, read_blob_with_encryption, write_blob_with_encryption};
+    use super::{MAX_BACKUP_ARCHIVE_BYTES, write_blob_with_encryption};
     use crate::commands::req_str;
     use crate::host_bridge::EngineHostCallbacks;
     use crate::session_state::WasmEngineState;
@@ -300,31 +300,5 @@ mod json_cmds {
         bytes.zeroize();
         res?;
         Ok(json!({ "storageKey": storage_key, "byteLength": byte_length }))
-    }
-
-    pub(crate) fn cmd_read_blob<H: EngineHostCallbacks>(
-        host: &H,
-        state: &WasmEngineState,
-        params: &Value,
-    ) -> Result<Value, (&'static str, String)> {
-        let storage_key = req_str(params, "storageKey")?;
-        let enc = state.resolve_blob_encryption(params)?;
-        let maybe_bytes =
-            read_blob_with_encryption(host, &enc, storage_key).map_err(|(tag, msg)| {
-                (
-                    if tag == "resource_exhausted" {
-                        "blob_error"
-                    } else {
-                        tag
-                    },
-                    msg,
-                )
-            })?;
-        let data_b64 = maybe_bytes.map(|mut plain| {
-            let encoded = encode_canonical_base64(&plain);
-            plain.zeroize();
-            encoded
-        });
-        Ok(json!({ "storageKey": storage_key, "dataBase64": data_b64 }))
     }
 }

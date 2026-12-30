@@ -10,6 +10,7 @@ use crate::documents::tests_child_projection_fixtures::{
 use crate::host_bridge::HostRng;
 use crate::sync::tests_live_sync::USER_ID;
 use crate::sync::tests_live_sync_fixtures::build_doc_projection_for_container;
+use crate::test_host::call_proto_ok;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 pub(super) fn confirm_place(
@@ -19,13 +20,17 @@ pub(super) fn confirm_place(
     local_id: &str,
     held_path: &str,
 ) -> bool {
-    let res = call_ok(
+    let res: ConfirmHeldPlaceResponse = call_proto_ok(
         host,
         state,
-        "confirmHeldPlace",
-        &json!({ "appKind": app_kind, "localId": local_id, "heldPath": held_path }),
+        "tearleads.engine.v1.EngineQueryService/ConfirmHeldPlace",
+        &ConfirmHeldPlaceRequest {
+            app_kind: app_kind.to_owned(),
+            local_id: local_id.to_owned(),
+            held_path: held_path.to_owned(),
+        },
     );
-    res["confirmed"].as_bool().unwrap()
+    res.confirmed
 }
 
 fn first_held_path(host: &NativeCallbackHost, state: &mut WasmEngineState) -> (Value, String) {

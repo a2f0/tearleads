@@ -381,17 +381,23 @@ fn ws_close_during_lane_backoff_preserves_both_wakeups() -> Result<(), Box<dyn s
         find_scheduled_timer_effect(&ws_closed).ok_or("expected 1000ms WS reconnect timer")?;
     assert_eq!(ws_delay, 1_000);
 
+    let fire_timer_http = |state: &mut WasmEngineState,
+                           delay: u64,
+                           timer_id: u64,
+                           suffix: &str|
+     -> Result<(pb::SyncStatus, u64), Box<dyn std::error::Error>> {
+        host.inner.advance_ms(delay);
+        let status = sync_on_timer_proto(&host, state, timer_id);
+        let req_id = status
+            .pending_http_request_id
+            .ok_or("expected HTTP on timer wakeup")?;
+        assert!(require_send_http_effect(&status).url.ends_with(suffix));
+        Ok((status, req_id))
+    };
+
     // Fire 1000ms WS reconnect timer -> starts WS ticket mint AND re-arms the remaining 1000ms lane wakeup!
-    host.inner.advance_ms(ws_delay);
-    let ws_fired = sync_on_timer_proto(&host, &mut state, ws_timer_id);
-    let ticket_req = ws_fired
-        .pending_http_request_id
-        .ok_or("expected WS ticket mint HTTP on first timer")?;
-    assert!(
-        require_send_http_effect(&ws_fired)
-            .url
-            .ends_with("/auth/ws-ticket")
-    );
+    let (ws_fired, ticket_req) =
+        fire_timer_http(&mut state, ws_delay, ws_timer_id, "/auth/ws-ticket")?;
     let (rearmed_lane_timer, remaining_lane_delay) =
         find_scheduled_timer_effect(&ws_fired).ok_or("expected re-armed lane backoff timer")?;
     assert_eq!(remaining_lane_delay, 1_000);
@@ -407,16 +413,12 @@ fn ws_close_during_lane_backoff_preserves_both_wakeups() -> Result<(), Box<dyn s
     assert_eq!(after_ticket.realtime_state, connecting);
 
     // Advance remaining 1000ms -> re-armed lane timer MUST fire and complete the root crawl!
-    host.inner.advance_ms(remaining_lane_delay);
-    let lane_fired = sync_on_timer_proto(&host, &mut state, rearmed_lane_timer);
-    let crawl_retry_req = lane_fired
-        .pending_http_request_id
-        .ok_or("expected root lane retry HTTP on second timer")?;
-    assert!(
-        require_send_http_effect(&lane_fired)
-            .url
-            .ends_with("/containers/parent-lanes/query")
-    );
+    let (_, crawl_retry_req) = fire_timer_http(
+        &mut state,
+        remaining_lane_delay,
+        rearmed_lane_timer,
+        "/containers/parent-lanes/query",
+    )?;
     let done = deliver_http_json_proto(
         &host,
         &mut state,

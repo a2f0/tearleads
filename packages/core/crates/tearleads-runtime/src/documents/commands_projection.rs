@@ -1,6 +1,5 @@
-//! Device-first local projection, container primary document, dormant recovery
-//! folder, pending download queue, and focused document blame command handlers
-//! for `tearleads-engine-wasm`.
+//! Device-first local projection helpers, pending download counting, and
+//! focused document blame core logic for `tearleads-engine-wasm`.
 
 #[cfg(test)]
 use serde_json::{Value, json};
@@ -12,12 +11,6 @@ use tearleads_engine::editing::{
     count_pending_downloads as count_engine_pending_downloads,
 };
 
-#[cfg(test)]
-use crate::commands::opt_str;
-#[cfg(test)]
-use crate::containers::commands_container_mutations::{
-    ContainerMetadataEdit, cmd_edit_container_metadata,
-};
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::documents::proto_documents_attribution::{
     read_runtime_document_attribution_context, spans_to_attribution_intervals,
@@ -41,21 +34,6 @@ pub(crate) fn encode_projection_container_node(node: &ProjectionContainerNode) -
         "rootLaneMember": node.root_lane_member,
         "metadataReady": node.metadata_ready,
     })
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_set_container_primary_document<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_id = opt_str(params, "documentId")?;
-    cmd_edit_container_metadata(
-        host,
-        state,
-        params,
-        ContainerMetadataEdit::SetPrimaryDocument(document_id),
-    )
 }
 
 pub(crate) fn inspect_document_blame_core<H: EngineHostCallbacks>(

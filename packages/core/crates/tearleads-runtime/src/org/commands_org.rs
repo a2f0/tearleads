@@ -1,5 +1,5 @@
-//! Sync-pause administration, local intent / sync-notice inspection, security
-//! incident recording/listing, and device enrollment query commands for
+//! Core helpers for org sync-pause administration, local intent inspection,
+//! security incident recording, and device enrollment queries for
 //! `tearleads-engine-wasm`.
 
 use tearleads_core::canonical::StringMap;
@@ -10,13 +10,9 @@ use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_pending_personal_org_rotation,
     get_user_device_enrollment,
 };
-#[cfg(test)]
-use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::incidents::{
     SecurityIncidentRecord, SecurityIncidentWrite, append_security_incident,
 };
-#[cfg(test)]
-use tearleads_client::repos::intents::list_local_sync_notices;
 use tearleads_client::repos::intents::{
     LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, list_all_local_intents,
     list_local_intents_by_lane_status_bounded,
@@ -29,7 +25,7 @@ use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::hex_lower;
 
 #[cfg(test)]
-use crate::commands::{opt_limit, opt_str, req_str};
+use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
@@ -164,49 +160,6 @@ pub(crate) fn list_local_intents_core<H: EngineHostCallbacks>(
     }
 }
 
-#[cfg(test)]
-pub(crate) fn cmd_list_local_sync_notices<H: EngineHostCallbacks>(
-    host: &H,
-) -> Result<Value, (&'static str, String)> {
-    let mut storage = HostStoragePort::new(host);
-    let notices = list_local_sync_notices(&mut storage).map_err(crate::cmd_errors::repo_err)?;
-    let items: Vec<Value> = notices
-        .into_iter()
-        .map(|n| {
-            json!({
-                "id": n.id, "kind": n.kind, "organizationId": n.organization_id,
-                "objectId": n.object_id, "refusalCode": n.refusal_code,
-                "message": n.message, "createdAt": n.created_at,
-            })
-        })
-        .collect();
-    Ok(json!({ "notices": items }))
-}
-
-#[cfg(test)]
-fn encode_security_incident(i: &SecurityIncidentRecord) -> Value {
-    json!({
-        "id": i.id, "trustDomain": i.trust_domain, "code": i.code,
-        "operation": i.operation, "objectKind": i.object_kind,
-        "objectId": i.object_id, "organizationId": i.organization_id,
-        "evidenceHashesJson": i.evidence_hashes_json, "detectedAt": i.detected_at,
-        "lastDetectedAt": i.last_detected_at, "occurrenceCount": i.occurrence_count,
-    })
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_list_security_incidents<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let limit = opt_limit(params, "limit", 100, 1000)?;
-    let mut storage = HostStoragePort::new(host);
-    let incidents =
-        list_security_incidents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?;
-    let items: Vec<Value> = incidents.iter().map(encode_security_incident).collect();
-    Ok(json!({ "incidents": items }))
-}
-
 pub(crate) fn record_security_incident_core<H: EngineHostCallbacks>(
     host: &H,
     input: RecordSecurityIncidentCoreInput,
@@ -236,58 +189,6 @@ pub(crate) fn record_security_incident_core<H: EngineHostCallbacks>(
         tearleads_client::repos::RepoError::InvalidInput(msg) => ("invalid_params", msg),
         other => crate::cmd_errors::repo_err(other),
     })
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_record_security_incident<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let mut evidence_hashes = StringMap::new();
-    if let Some(raw_hashes) = params.get("evidenceHashes")
-        && !raw_hashes.is_null()
-    {
-        let obj = raw_hashes.as_object().ok_or_else(|| {
-            (
-                "invalid_params",
-                "optional field 'evidenceHashes' must be an object".to_owned(),
-            )
-        })?;
-        for (k, v) in obj {
-            let val = v.as_str().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    format!("evidenceHashes['{k}'] must be a string"),
-                )
-            })?;
-            evidence_hashes.insert(k.clone(), val.to_owned());
-        }
-    }
-    let occurrence_count = match params.get("occurrenceCount") {
-        None | Some(Value::Null) => 1_i64,
-        Some(raw) => raw.as_i64().ok_or_else(|| {
-            (
-                "invalid_params",
-                "optional field 'occurrenceCount' must be a positive integer".to_owned(),
-            )
-        })?,
-    };
-    let persisted = record_security_incident_core(
-        host,
-        RecordSecurityIncidentCoreInput {
-            code: req_str(params, "code")?.to_owned(),
-            operation: req_str(params, "operation")?.to_owned(),
-            object_kind: req_str(params, "objectKind")?.to_owned(),
-            object_id: opt_str(params, "objectId")?.map(str::to_owned),
-            organization_id: opt_str(params, "organizationId")?.map(str::to_owned),
-            trust_domain: opt_str(params, "trustDomain")?.map(str::to_owned),
-            evidence_hashes,
-            detected_at: opt_str(params, "detectedAt")?.map(str::to_owned),
-            last_detected_at: opt_str(params, "lastDetectedAt")?.map(str::to_owned),
-            occurrence_count,
-        },
-    )?;
-    Ok(json!({ "incident": persisted.as_ref().map(encode_security_incident) }))
 }
 
 pub(crate) fn get_device_enrollment_core<H: EngineHostCallbacks>(
@@ -327,30 +228,4 @@ pub(crate) fn get_device_enrollment_core<H: EngineHostCallbacks>(
             contacts_system_slot_v2,
         }
     }))
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_get_device_enrollment<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let trust_domain = req_str(params, "identityTrustDomain")?;
-    let user_id = params
-        .get("userId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let encoded = get_device_enrollment_core(host, trust_domain, user_id)?.map(|c| {
-        let e = c.record;
-        json!({
-            "identityTrustDomain": e.identity_trust_domain, "userId": e.user_id,
-            "status": e.status.as_str(), "deviceId": e.device_id,
-            "signingPublicKey": e.signing_public_key,
-            "encapsulationPublicKey": e.encapsulation_public_key,
-            "chainVersion": e.chain_version, "chainStateHash": e.chain_state_hash,
-            "keyEpochCount": c.key_epoch_count,
-            "keyRotationMarked": c.key_rotation_marked,
-            "contactsSystemSlotV2": c.contacts_system_slot_v2, "updatedAt": e.updated_at,
-        })
-    });
-    Ok(json!({ "enrollment": encoded }))
 }

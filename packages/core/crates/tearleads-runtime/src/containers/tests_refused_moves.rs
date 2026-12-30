@@ -25,7 +25,7 @@ use crate::sync::tests_live_sync::{
 use crate::sync::tests_live_sync_fixtures::{
     build_doc_projection_for_container, call_ok, deliver_http_json, find_http_effect,
 };
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, list_security_incidents_proto};
 
 const NOTE: &str = "moved-note";
 /// The folder that needs a new key, and the one above it.
@@ -473,9 +473,13 @@ fn a_forged_folder_is_still_an_incident_and_also_the_reason_of_the_move() {
     let named = [json!(STUCK), json!("pending"), json!("server_rejected")];
     assert!(device.moves().contains(&named), "{:?}", device.moves());
     for times in [1_u64, 2] {
-        let found = device.call("listSecurityIncidents", &json!({}));
-        assert_eq!(found["incidents"][0]["occurrenceCount"], times, "{found}");
-        assert_eq!(found["incidents"].as_array().unwrap().len(), 1, "{found}");
+        let found = list_security_incidents_proto(&device.host, &mut device.state);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].occurrence_count,
+            i64::try_from(times).unwrap(),
+            "{found:?}"
+        );
         device.host.advance_ms(2_000 * times);
         assert_eq!(device.sync(), [""; 0]);
         assert!(

@@ -30,7 +30,7 @@ use crate::sync::sync_stored_device::{
 #[path = "commands_container_mutations_json.rs"]
 mod json_dispatch;
 #[cfg(test)]
-pub(crate) use json_dispatch::{cmd_edit_container_metadata, dispatch_mutation_or_seed_method};
+pub(crate) use json_dispatch::dispatch_mutation_or_seed_method;
 
 /// Auto-enqueues a `container-metadata` document sync lane whenever the sync
 /// runtime is active and the container already has a server `metadata_document_id`.

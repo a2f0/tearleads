@@ -1,5 +1,5 @@
-//! Document lifecycle (delete, container link and history listing)
-//! commands for `tearleads-engine-wasm`.
+//! Document deletion and history-state classification helpers for
+//! `tearleads-engine-wasm`.
 
 #[cfg(test)]
 use serde_json::{Value, json};
@@ -10,8 +10,6 @@ use tearleads_client::repos::documents::{
     delete_document_local_records, get_document, get_document_projection,
     is_storage_key_referenced_by_any_attachment,
 };
-#[cfg(test)]
-use tearleads_client::repos::history::list_history_tail_updates_bounded;
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 use tearleads_client::repos::intents::count_document_local_intents;
 use tearleads_client::repos::run_in_savepoint;
@@ -23,7 +21,7 @@ use tearleads_proto::engine::v1::LocalCopyCondition;
 
 use crate::backup::commands_backup::HostEncryptedBlobStore;
 #[cfg(test)]
-use crate::commands::{opt_bool, opt_limit, req_str};
+use crate::commands::{opt_bool, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
@@ -271,44 +269,4 @@ pub(crate) fn history_update_state_parts(
             rekey_count,
         } => ("settled", Some(origin.as_str()), None, rekey_count),
     }
-}
-
-/// Lists bounded replayable document history tail updates (`origin <> 'outbox'`,
-/// so outbox rows are never returned by this query).
-#[cfg(test)]
-pub(crate) fn cmd_list_document_history<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let include_payloads = opt_bool(params, "includePayloads", false)?;
-    let limit = opt_limit(params, "limit", 500, 5000)?;
-    let mut storage = HostStoragePort::new(host);
-    let updates = list_history_tail_updates_bounded(
-        &mut storage,
-        "documents",
-        local_id,
-        include_payloads,
-        limit,
-    )
-    .map_err(crate::cmd_errors::repo_err)?;
-    let items: Vec<Value> = updates
-        .into_iter()
-        .map(|u| {
-            let (status, origin, update_id, rekey_count) = history_update_state_parts(u.state);
-            let mut obj = json!({
-                "id": u.id,
-                "status": status,
-                "origin": origin,
-                "updateId": update_id,
-                "rekeyCount": rekey_count,
-                "createdAt": u.created_at,
-            });
-            if include_payloads && let Some(map) = obj.as_object_mut() {
-                map.insert("updateData".to_owned(), Value::String(u.update_data));
-            }
-            obj
-        })
-        .collect();
-    Ok(json!({ "updates": items }))
 }

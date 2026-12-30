@@ -22,7 +22,7 @@ use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_a
 use crate::sync::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, list_download_history_proto};
 use crate::tests::test_blob_key_b64;
 
 #[path = "tests_live_sync_attach_refused.rs"]
@@ -244,8 +244,8 @@ fn live_attachment_sync_uploads_binds_and_hydrates_over_encrypted_blob_store() {
     );
     assert_eq!(projections[0].content_sha256, sha);
     assert_eq!(
-        call_ok(&host, &mut state, "listDownloadHistory", &json!({}))["items"],
-        json!([]),
+        list_download_history_proto(&host, &mut state).len(),
+        0,
         "uploading an attachment must never record it in completed download history"
     );
 }

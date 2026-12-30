@@ -36,7 +36,10 @@ use crate::sync::tests_live_sync_fixtures::{
     LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect,
 };
 use crate::sync::tests_wave8b_runtime::init_authed_sync;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{
+    NativeCallbackHost, call_proto_ok, list_security_incidents_proto,
+    record_security_incident_proto,
+};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 const ABOVE: &str = "ctr-above";
@@ -44,15 +47,26 @@ const BELOW: &str = "ctr-below";
 
 /// The device refused a root folder of the organization that both folders are in.
 fn refuse_a_root(host: &NativeCallbackHost, state: &mut WasmEngineState) {
-    let incident = json!({
-        "code": "signer_mismatch", "operation": "organization.founder",
-        "objectKind": "container", "objectId": "ctr-made-up", "organizationId": "org-1",
-    });
-    let _ = call_ok(host, state, "recordSecurityIncident", &incident);
+    record_security_incident_proto(
+        host,
+        state,
+        "signer_mismatch",
+        "organization.founder",
+        "container",
+        Some("ctr-made-up"),
+        Some("org-1"),
+    );
 }
 
-fn shown(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
-    call_ok(host, state, "listContainers", &json!({}))["containers"].take()
+fn shown_count(host: &NativeCallbackHost, state: &mut WasmEngineState) -> usize {
+    call_proto_ok::<_, ListContainersResponse>(
+        host,
+        state,
+        "tearleads.engine.v1.EngineContainerService/ListContainers",
+        &ListContainersRequest::default(),
+    )
+    .containers
+    .len()
 }
 
 fn page_with(id: &str, parent_id: Option<&str>, has_children: bool) -> Value {
@@ -118,7 +132,7 @@ fn sync_reads_listed_folders_that_are_not_shown() {
     for id in [ABOVE, BELOW] {
         assert!(names.values().any(|(folder, _)| folder == id), "{id}");
     }
-    assert_eq!(shown(&host, &mut state), json!([]));
+    assert_eq!(shown_count(&host, &mut state), 0);
 }
 
 /// The queue of a launch is lost with it, and the listing only tells what changed.
@@ -143,7 +157,7 @@ fn a_restart_reads_folders_that_were_never_verified() {
             .any(|(is_name, folder, _)| *is_name && folder == id);
         assert!(found, "{id}: {queued:?}");
     }
-    assert_eq!(shown(&host, &mut restarted), json!([]));
+    assert_eq!(shown_count(&host, &mut restarted), 0);
 }
 
 fn slice(
@@ -244,8 +258,7 @@ fn a_hidden_folder_is_not_listed_or_found_until_it_is_verified() {
 }
 
 fn has_incident(host: &NativeCallbackHost, state: &mut WasmEngineState) -> bool {
-    let listed = call_ok(host, state, "listSecurityIncidents", &json!({}));
-    !listed["incidents"].as_array().unwrap().is_empty()
+    !list_security_incidents_proto(host, state).is_empty()
 }
 
 fn reads_folders_again(step: &Value) -> bool {

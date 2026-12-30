@@ -10,6 +10,7 @@ use crate::remote::tests_mutations::{
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
+use crate::test_host::set_container_primary_doc_proto;
 
 #[test]
 fn rename_icon_and_primary_doc_update_metadata_without_relaxing_session_guard() {
@@ -100,16 +101,8 @@ fn rename_icon_and_primary_doc_update_metadata_without_relaxing_session_guard() 
             "text": "Primary note"
         }),
     );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "setContainerPrimaryDocument",
-        &json!({
-            "containerId": cid,
-            "documentId": "srv-doc-p1",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
+    let _ =
+        set_container_primary_doc_proto(&host, &mut state, &cid, Some("srv-doc-p1"), RUNTIME_SEED);
     let _ = call_ok(&host, &mut state, "syncStep", &json!({}));
     assert!(
         state

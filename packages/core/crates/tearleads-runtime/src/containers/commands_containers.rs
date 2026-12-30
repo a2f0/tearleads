@@ -116,22 +116,3 @@ pub(crate) fn shown_container_ids<S: StoragePort + ?Sized>(
     let ids = all.into_iter().map(|it| it.id);
     Ok(tearleads_core::canonical::StringSet::from_iter(ids))
 }
-
-#[cfg(test)]
-pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let org_filter = opt_str(params, "organizationId")?;
-    let mut storage = HostStoragePort::new(host);
-    let all = list_all_containers(&mut storage)
-        .and_then(|all| without_refused_roots(&mut storage, all))
-        .map_err(crate::cmd_errors::repo_err)?;
-    let filtered: Vec<ContainerRecord> = all
-        .into_iter()
-        .filter(|c| org_filter.is_none_or(|org| c.organization_id == org))
-        .collect();
-    let items = encode_container_summaries(&mut storage, &filtered, &mut state.primary_doc_cache)?;
-    Ok(json!({ "containers": items }))
-}

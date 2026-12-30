@@ -5,17 +5,12 @@
 use std::collections::VecDeque;
 use std::sync::OnceLock;
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{DocumentRecord, get_document, get_document_projection};
 use tearleads_engine::crdt::empty_version_vector;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::step_attach::HydratedAttachmentDownload;
-
-#[cfg(test)]
-use crate::session_state::WasmEngineState;
 
 /// Maximum completed download entries retained in memory (newest first).
 pub(crate) const MAX_COMPLETED_DOWNLOADS: usize = 2_000;
@@ -56,54 +51,6 @@ impl CompletedDownloadItem {
             } => format!("attachment:{local_id}:{slot_id}"),
         }
     }
-
-    #[cfg(test)]
-    fn to_json(&self) -> Value {
-        match self {
-            Self::Document {
-                local_id,
-                document_id,
-                title,
-                container_id,
-            } => json!({
-                "objectKind": "document",
-                "localId": local_id,
-                "documentId": document_id,
-                "title": title,
-                "containerId": container_id,
-            }),
-            Self::Container {
-                local_id,
-                document_id,
-                title,
-            } => json!({
-                "objectKind": "container",
-                "localId": local_id,
-                "documentId": document_id,
-                "title": title,
-            }),
-            Self::Attachment {
-                local_id,
-                document_id,
-                slot_id,
-                file_name,
-                title,
-                container_id,
-                storage_key,
-                blob_id,
-            } => json!({
-                "objectKind": "attachment",
-                "localId": local_id,
-                "documentId": document_id,
-                "slotId": slot_id,
-                "fileName": file_name,
-                "title": title,
-                "containerId": container_id,
-                "storageKey": storage_key,
-                "blobId": blob_id,
-            }),
-        }
-    }
 }
 
 /// Session-scoped bounded history of completed downloads (oldest at front,
@@ -133,13 +80,6 @@ impl CompletedDownloadHistory {
 
     pub(crate) fn items_newest_first(&self) -> impl Iterator<Item = &CompletedDownloadItem> {
         self.entries.iter().rev().map(|(_, item)| item)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn encode_newest_first(&self) -> Vec<Value> {
-        self.items_newest_first()
-            .map(CompletedDownloadItem::to_json)
-            .collect()
     }
 }
 
@@ -233,22 +173,4 @@ pub(crate) fn record_completed_attachment_downloads<S: StoragePort + ?Sized>(
             blob_id: Some(dl.blob_id),
         });
     }
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_list_download_history(state: &WasmEngineState) -> Value {
-    let items = state
-        .sync
-        .as_ref()
-        .map_or_else(Vec::new, |sync| sync.download_history.encode_newest_first());
-    json!({ "items": items })
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_clear_download_history(state: &mut WasmEngineState) -> Value {
-    let cleared = state
-        .sync
-        .as_mut()
-        .is_some_and(|sync| sync.download_history.clear());
-    json!({ "cleared": cleared })
 }

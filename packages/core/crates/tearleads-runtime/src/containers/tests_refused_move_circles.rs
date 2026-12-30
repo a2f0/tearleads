@@ -27,10 +27,10 @@ fn was_listed_in(world: &World, folder: &str, parent: &str) {
 }
 
 fn notices(world: &mut World) -> Vec<[Value; 2]> {
-    let found = world.call("listLocalSyncNotices", &json!({}));
-    let found = found["notices"].as_array().unwrap().iter();
-    found
-        .map(|notice| ["objectId", "refusalCode"].map(|field| notice[field].clone()))
+    world
+        .list_local_sync_notices()
+        .into_iter()
+        .map(|notice| [json!(notice.object_id), json!(notice.refusal_code)])
         .collect()
 }
 

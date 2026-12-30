@@ -18,7 +18,7 @@ use crate::sync::tests_live_sync::{
 use crate::sync::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, list_security_incidents_proto};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 /// Starts a root-lane crawl and returns its status with the request in flight.
@@ -78,9 +78,8 @@ fn a_refused_live_sync_makes_the_page_read_its_folders_again() {
     key["signedBundle"]["contentKeyCommitment"] = json!("a".repeat(64));
     key["contentKeyCommitment"] = json!("a".repeat(64));
     let refused = deliver_http_json(&host, &mut state, request_id, 200, &served);
-    let incidents = call_ok(&host, &mut state, "listSecurityIncidents", &json!({}));
     assert_eq!(
-        incidents["incidents"].as_array().unwrap().len(),
+        list_security_incidents_proto(&host, &mut state).len(),
         1,
         "{refused}"
     );

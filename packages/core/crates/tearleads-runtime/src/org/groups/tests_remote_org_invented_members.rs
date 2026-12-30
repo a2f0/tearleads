@@ -6,6 +6,7 @@ use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 
 use super::*;
+use crate::test_host::list_security_incidents_proto;
 
 /// The organization that Eve administers, and its groups.
 pub(super) const EVES_ORG: &str = "99999999-9999-4999-8999-999999999999";
@@ -163,9 +164,9 @@ impl Installs {
         assert_eq!(self.pinned(), None);
     }
 
-    fn incidents(&mut self) -> Value {
+    fn incidents(&mut self) -> Vec<tearleads_proto::engine::v1::SecurityIncidentSummary> {
         let Groups { host, state, .. } = &mut self.device;
-        call_ok(host, state, "listSecurityIncidents", &json!({}))["incidents"].clone()
+        list_security_incidents_proto(host, state)
     }
 }
 
@@ -202,9 +203,9 @@ fn a_member_whom_the_server_makes_up_is_reported() {
         assert_eq!(installs.pinned(), None);
 
         let incidents = installs.incidents();
-        assert_eq!(incidents.as_array().unwrap().len(), 1, "{incidents}");
-        assert_eq!(incidents[0]["code"], "hash_mismatch");
-        assert_eq!(incidents[0]["operation"], "importVerifiedUser");
+        assert_eq!(incidents.len(), 1, "{incidents:?}");
+        assert_eq!(incidents[0].code, "hash_mismatch");
+        assert_eq!(incidents[0].operation, "importVerifiedUser");
     }
 }
 
@@ -225,7 +226,7 @@ fn a_member_has_the_keys_that_the_page_expects() {
         assert_eq!(installs.pinned(), pinned);
         let _ = installs.import_bob();
     }
-    assert_eq!(installs.incidents(), json!([]));
+    assert_eq!(installs.incidents().len(), 0);
 }
 
 /// The device that has met nobody asks for each member once.
@@ -244,7 +245,7 @@ fn a_member_whom_a_signed_policy_names_is_pinned_and_known_from_then_on() {
         .unwrap(),
         None
     );
-    assert_eq!(installs.incidents(), json!([]));
+    assert_eq!(installs.incidents().len(), 0);
 
     // What the server says of him later changes nothing.
     installs.posing = Some(false_bob());
@@ -294,7 +295,7 @@ fn a_question_without_an_answer_leaves_nothing_behind() {
     let Groups { host, state, .. } = &mut installs.device;
     *state = start_app(host, USER_ID, true);
     assert_eq!(installs.pinned(), None);
-    assert_eq!(installs.incidents(), json!([]));
+    assert_eq!(installs.incidents().len(), 0);
 
     let commit = installs.change_group();
     assert_eq!(members(&commit, "groupPolicy"), [BOB_ID, USER_ID]);

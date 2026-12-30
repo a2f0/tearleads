@@ -8,7 +8,26 @@ use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::sync::hex_lower;
 
 use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::session_state::WasmEngineState;
 use crate::sync::tests_http_slot_races::{identity_answer, import_user};
+use crate::test_host::{NativeCallbackHost, call_proto_ok};
+
+fn bound_user_id(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    signing_fp: &str,
+) -> Option<String> {
+    call_proto_ok::<_, tearleads_proto::engine::v1::GetBoundUserIdResponse>(
+        host,
+        state,
+        "tearleads.engine.v1.EngineOrgService/GetBoundUserId",
+        &tearleads_proto::engine::v1::GetBoundUserIdRequest {
+            identity_trust_domain: "https://api.example".to_owned(),
+            signing_key_fingerprint: signing_fp.to_owned(),
+        },
+    )
+    .user_id
+}
 
 #[test]
 fn remote_org_memberships_profile_and_roster_two_factor() {
@@ -150,13 +169,7 @@ fn remote_org_import_verified_user_rolls_back_on_fingerprint_mismatch() {
     let bad_done = deliver_json(&host, &mut state, breq, 200, &user_id_resp);
     assert_eq!(bad_done["lastWorkflowResult"]["ok"], false);
     // Verify savepoint rolled back: bob's key MUST NOT be pinned in SQLite!
-    let check_unpinned = call_ok(
-        &host,
-        &mut state,
-        "getBoundUserId",
-        &json!({ "identityTrustDomain": "https://api.example", "signingKeyFingerprint": bob_fp }),
-    );
-    assert!(check_unpinned["userId"].is_null());
+    assert_eq!(bound_user_id(&host, &mut state, &bob_fp), None);
 
     // Now import with matching fingerprint -> succeeds and persists pin!
     let good_imp = call_ok(
@@ -193,13 +206,10 @@ fn remote_org_import_verified_user_rolls_back_on_fingerprint_mismatch() {
     let pinned = &pinned["lastWorkflowResult"]["data"];
     assert_eq!(pinned["found"], true);
     assert_eq!(pinned["bundleFingerprint"], fingerprint.as_str());
-    let check_pinned = call_ok(
-        &host,
-        &mut state,
-        "getBoundUserId",
-        &json!({ "identityTrustDomain": "https://api.example", "signingKeyFingerprint": bob_fp }),
+    assert_eq!(
+        bound_user_id(&host, &mut state, &bob_fp).as_deref(),
+        Some("u-bob")
     );
-    assert_eq!(check_pinned["userId"], "u-bob");
 }
 
 /// Nothing but the engine compares a link with the keys that the server sends.
