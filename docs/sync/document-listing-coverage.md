@@ -223,10 +223,11 @@ crawl that the same acknowledgement starts already says which folders moved.
 - Outside an acknowledged catch-up. A hint's tree listing, a start's, or a
   retried crawl's owes lanes the same way and lists nothing for them at once.
   The request is durable, so the next acknowledged catch-up lists the lane, as
-  does an unacknowledged catch-up (on `owed-discovery` at startup and
-  periodically while online without an acknowledged socket, each running its
-  own watermarked tree crawl first and falling back to every known lane if
-  that crawl did not complete cleanly), and a listing of
+  does an `owed-discovery` catch-up at startup (each running its own watermarked
+  tree crawl first and falling back to every known lane if that crawl did not
+  complete cleanly; wiring the periodic unacknowledged-socket timer into the
+  Rust runtime is tracked in
+  [#4687](https://github.com/a2f0/tearleads/issues/4687)), and a listing of
   that lane sent for any other reason settles it. A row this device's own write
   republished owes its lane the same way, so that listing is paid at the next
   catch-up, where it finds nothing new. A hint that arrives still forces its

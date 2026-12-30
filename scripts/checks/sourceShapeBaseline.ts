@@ -17,6 +17,7 @@ export type SuppressionCounts = Record<
 >;
 
 export interface SourceShapeBaseline {
+  readonly directoryFileCounts: Readonly<Record<string, number>>;
   readonly fileSizes: Readonly<Record<string, FileSizeBudget>>;
   readonly suppressions: Readonly<Record<string, Partial<SuppressionCounts>>>;
   readonly approvedStarExports: Readonly<Record<string, readonly string[]>>;
@@ -112,15 +113,24 @@ export function parseSourceShapeBaseline(source: string): SourceShapeBaseline {
   const baseline = record(JSON.parse(source), "source-shape baseline");
   keys(
     baseline,
-    ["fileSizes", "suppressions", "approvedStarExports"],
+    ["directoryFileCounts", "fileSizes", "suppressions", "approvedStarExports"],
     "source-shape baseline",
   );
   const {
+    directoryFileCounts: directoryCountEntries,
     fileSizes: sizeEntries,
     suppressions: suppressionEntries,
     approvedStarExports: exportEntries,
   } = baseline;
   return {
+    directoryFileCounts: Object.fromEntries(
+      entries(directoryCountEntries, "directoryFileCounts").map(
+        ([path, value]) => [
+          path,
+          count(value, `directoryFileCounts.${path}`, 1),
+        ],
+      ),
+    ),
     fileSizes: Object.fromEntries(
       entries(sizeEntries, "fileSizes").map(([path, value]) => [
         path,
