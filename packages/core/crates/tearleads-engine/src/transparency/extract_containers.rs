@@ -1,4 +1,4 @@
-//! Provisioning and container route leaf extractors backing [`super::extract`].
+//! Container route leaf extractors backing [`super::extract`].
 
 use std::collections::BTreeMap;
 
@@ -9,10 +9,9 @@ use tearleads_core::transparency::{
 };
 
 use super::extract::{
-    CompactLeafObligation, ExtractedObligation, compute_access_event_hash_from_value,
-    compute_user_device_state_hash_from_value, opt_str, push_dek_bundle_leaf,
-    push_device_state_leaf_from_state, push_manifest_bundle_leaf, push_policy_evidence_leaves,
-    push_root_identity_pop_leaf, req_str, req_u64, resolve_prev_hash, shape_refusal,
+    CompactLeafObligation, ExtractedObligation, compute_access_event_hash_from_value, opt_str,
+    push_dek_bundle_leaf, push_manifest_bundle_leaf, push_policy_evidence_leaves, req_str, req_u64,
+    resolve_prev_hash, shape_refusal,
 };
 use super::route::path_segment;
 use crate::sync::SyncError;
@@ -36,137 +35,6 @@ pub(super) fn push_batch_bundles_and_policies(
         }
     }
     Ok(())
-}
-
-pub(super) fn extract_provisioning(
-    out: &mut ExtractedObligation,
-    req_body: Option<&Value>,
-    resp_body: &Value,
-    include_user_reg: bool,
-    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
-) -> Result<(), SyncError> {
-    out.requires_envelope = true;
-    if include_user_reg {
-        let req =
-            req_body.ok_or_else(|| shape_refusal("auth register request missing request body"))?;
-        let pop = req
-            .get("rootIdentityPop")
-            .ok_or_else(|| shape_refusal("auth register request missing rootIdentityPop"))?;
-        push_root_identity_pop_leaf(out, pop)?;
-        let state = req
-            .get("initialUserDeviceState")
-            .and_then(|d| d.get("link"))
-            .and_then(|l| l.get("state"))
-            .ok_or_else(|| {
-                shape_refusal("auth register request missing initialUserDeviceState.link.state")
-            })?;
-        let sh = compute_user_device_state_hash_from_value(state)?;
-        push_device_state_leaf_from_state(out, state, &sh)?;
-    }
-    let org_id = opt_str(resp_body, "organizationId")
-        .or_else(|| resp_body.get("organization").and_then(|o| opt_str(o, "id")));
-    if let Some(root_hash) = opt_str(resp_body, "rootMetadataAccessStateHash") {
-        let root_cid = opt_str(resp_body, "rootContainerId");
-        let root_epoch = resp_body
-            .get("rootMetadataAccessEpoch")
-            .and_then(Value::as_u64);
-        if let (Some(cid), Some(oid), Some(1)) = (root_cid, org_id, root_epoch) {
-            let _ = out.push_leaf(TransparencyLeaf::AccessManifestHead(
-                AccessManifestHeadLeaf {
-                    object_kind: TransparencyManifestObjectKind::Container,
-                    object_id: cid.to_owned(),
-                    organization_id: oid.to_owned(),
-                    epoch: 1,
-                    prev_hash: None,
-                    manifest_hash: root_hash.to_owned(),
-                },
-            ))?;
-        } else {
-            out.push_compact(CompactLeafObligation {
-                leaf_kind: TransparencyLeafKind::AccessManifestHead,
-                object_kind: Some(TransparencyManifestObjectKind::Container),
-                object_id: root_cid.map(str::to_owned),
-                organization_id: org_id.map(str::to_owned),
-                lineage_hash: root_hash.to_owned(),
-            });
-        }
-    }
-    for container_key in ["organizationMetadataContainer", "rosterProfileContainer"] {
-        if let Some(entry) = resp_body.get(container_key).filter(|v| v.is_object()) {
-            push_provisioned_container_entry(out, org_id, entry);
-        }
-    }
-    if let Some(sys) = resp_body.get("systemContainers").and_then(Value::as_array) {
-        for entry in sys {
-            push_provisioned_container_entry(out, org_id, entry);
-        }
-    }
-    for doc_key in [
-        "rootMetadataDocument",
-        "organizationProfileDocument",
-        "rosterProfileDocument",
-    ] {
-        if let Some(doc) = resp_body.get(doc_key).filter(|v| v.is_object())
-            && let Some(mh) = opt_str(doc, "manifestHash")
-        {
-            out.push_compact(CompactLeafObligation {
-                leaf_kind: TransparencyLeafKind::AccessManifestHead,
-                object_kind: Some(TransparencyManifestObjectKind::Document),
-                object_id: opt_str(doc, "id").map(str::to_owned),
-                organization_id: org_id.map(str::to_owned),
-                lineage_hash: mh.to_owned(),
-            });
-        }
-    }
-    if let Some(req) = req_body {
-        for key in [
-            "initialRootMetadataDocument",
-            "initialOrganizationProfileDocument",
-            "initialRosterProfileDocument",
-        ] {
-            if let Some(sb) = req
-                .get(key)
-                .and_then(|d| d.get("contentKeyBundle"))
-                .and_then(|c| c.get("signedBundle"))
-            {
-                let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn push_provisioned_container_entry(
-    out: &mut ExtractedObligation,
-    org_id: Option<&str>,
-    entry: &Value,
-) {
-    if let Some(container) = entry.get("container")
-        && let Some(mh) = container
-            .get("manifestHead")
-            .and_then(|m| opt_str(m, "manifestHash"))
-    {
-        out.push_compact(CompactLeafObligation {
-            leaf_kind: TransparencyLeafKind::AccessManifestHead,
-            object_kind: Some(TransparencyManifestObjectKind::Container),
-            object_id: opt_str(container, "containerId").map(str::to_owned),
-            organization_id: opt_str(container, "organizationId")
-                .or(org_id)
-                .map(str::to_owned),
-            lineage_hash: mh.to_owned(),
-        });
-    }
-    if let Some(doc) = entry.get("metadataDocument")
-        && let Some(mh) = opt_str(doc, "manifestHash")
-    {
-        out.push_compact(CompactLeafObligation {
-            leaf_kind: TransparencyLeafKind::AccessManifestHead,
-            object_kind: Some(TransparencyManifestObjectKind::Document),
-            object_id: opt_str(doc, "id").map(str::to_owned),
-            organization_id: org_id.map(str::to_owned),
-            lineage_hash: mh.to_owned(),
-        });
-    }
 }
 
 pub(super) fn extract_container_writer_projections(

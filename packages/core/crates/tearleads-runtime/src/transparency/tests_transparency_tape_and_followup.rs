@@ -6,12 +6,18 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::containers::get_container;
+#[cfg(feature = "dev-services")]
+use tearleads_client::repos::document_attribution::list_document_verified_attribution;
 use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
 use tearleads_core::keying::device::state::UserDeviceState;
+#[cfg(feature = "dev-services")]
+use tearleads_core::keying::document::document_content_key_bundle_hash;
 use tearleads_core::keying::read_artifact;
+#[cfg(feature = "dev-services")]
+use tearleads_core::transparency::DocumentContentKeyBundleLeaf;
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, PurgeProofLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
     TransparencyProofEnvelope, TransparencyVerificationPolicy, UserDeviceStateHeadLeaf,
@@ -32,14 +38,44 @@ use crate::documents::tests_child_projection_fixtures::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::org::tests_remote_unanswered_rotation::{Install, pending};
+#[cfg(feature = "dev-services")]
+use crate::remote::seed::tests_seed_local::sync_tests::mock_server::{
+    SeedSyncServer, StoredContainer,
+};
 use crate::remote::tests_mutations::ROOT_ID;
+#[cfg(feature = "dev-services")]
+use crate::remote::tests_mutations::upsert_root;
 use crate::session_state::WasmEngineState;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
+#[cfg(feature = "dev-services")]
+use crate::sync::tests_live_sync::RUNTIME_SEED;
 use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
 use crate::test_host::NativeCallbackHost;
 
 const CHILD_ID: &str = "20000000-0000-4000-8000-0000000000c1";
+
+fn ctr_manifest_leaf(object_id: &str, manifest_hash: &str) -> TransparencyLeaf {
+    TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+        object_kind: TransparencyManifestObjectKind::Container,
+        object_id: object_id.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        epoch: 1,
+        prev_hash: None,
+        manifest_hash: manifest_hash.to_owned(),
+    })
+}
+
+fn ctr_purge_leaf(object_id: &str, prev_hash: &str, event_hash: &str) -> TransparencyLeaf {
+    TransparencyLeaf::PurgeProof(PurgeProofLeaf {
+        object_kind: TransparencyManifestObjectKind::Container,
+        object_id: object_id.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        prev_hash: prev_hash.to_owned(),
+        event_hash: event_hash.to_owned(),
+        source_container_id: None,
+    })
+}
 
 fn decode_send_http_body(status: &Value) -> Value {
     let b64 = status["effects"]
@@ -98,26 +134,8 @@ fn start_uncached_delete_to_mutation_step(seed: u8) -> DeleteTapeFixture {
         );
         (root, child)
     };
-    let idx_root = fx.append(&TransparencyLeaf::AccessManifestHead(
-        AccessManifestHeadLeaf {
-            object_kind: TransparencyManifestObjectKind::Container,
-            object_id: ROOT_ID.to_owned(),
-            organization_id: ORG_ID.to_owned(),
-            epoch: 1,
-            prev_hash: None,
-            manifest_hash: root_ctr.manifest_hash.clone(),
-        },
-    ));
-    let idx_child = fx.append(&TransparencyLeaf::AccessManifestHead(
-        AccessManifestHeadLeaf {
-            object_kind: TransparencyManifestObjectKind::Container,
-            object_id: CHILD_ID.to_owned(),
-            organization_id: ORG_ID.to_owned(),
-            epoch: 1,
-            prev_hash: None,
-            manifest_hash: child_ctr.manifest_hash.clone(),
-        },
-    ));
+    let idx_root = fx.append(&ctr_manifest_leaf(ROOT_ID, &root_ctr.manifest_hash));
+    let idx_child = fx.append(&ctr_manifest_leaf(CHILD_ID, &child_ctr.manifest_hash));
 
     let mut proj_resp = projection_batch(ORG_ID, &[&root_ctr, &child_ctr]);
     proj_resp["transparencyProof"] = bundle_envelope_json(&fx.bundle_indices(
@@ -169,14 +187,7 @@ fn start_uncached_delete_to_mutation_step(seed: u8) -> DeleteTapeFixture {
 fn tape_step_machine_fetch_mutation_and_replay_across_pin_advance() {
     let mut f = start_uncached_delete_to_mutation_step(0x31);
 
-    let purge_leaf = TransparencyLeaf::PurgeProof(PurgeProofLeaf {
-        object_kind: TransparencyManifestObjectKind::Container,
-        object_id: CHILD_ID.to_owned(),
-        organization_id: ORG_ID.to_owned(),
-        prev_hash: f.child_manifest_hash.clone(),
-        event_hash: f.delete_event_hash.clone(),
-        source_container_id: None,
-    });
+    let purge_leaf = ctr_purge_leaf(CHILD_ID, &f.child_manifest_hash, &f.delete_event_hash);
     let idx_purge = f.fx.append(&purge_leaf);
     let del_resp = json!({
         "containerId": CHILD_ID,
@@ -207,14 +218,8 @@ fn followup_401_session_refresh_preserves_server_may_have_committed() {
     let manifest = f.fx.manifest();
 
     // Concurrently advance the durable pin 2 -> 3 while POST /delete is in flight.
-    let concurrent_leaf = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
-        object_kind: TransparencyManifestObjectKind::Container,
-        object_id: "20000000-0000-4000-8000-0000000000c9".to_owned(),
-        organization_id: ORG_ID.to_owned(),
-        epoch: 1,
-        prev_hash: None,
-        manifest_hash: "c".repeat(64),
-    });
+    let concurrent_leaf =
+        ctr_manifest_leaf("20000000-0000-4000-8000-0000000000c9", &"c".repeat(64));
     let idx_concurrent = f.fx.append(&concurrent_leaf);
     {
         let mut storage = HostStoragePort::new(&f.host);
@@ -239,14 +244,7 @@ fn followup_401_session_refresh_preserves_server_may_have_committed() {
     }
 
     // Deliver the delete 200 OK built against captured pin=2 -> schedules /proofs/consistency?first=3&second=4.
-    let purge_leaf = TransparencyLeaf::PurgeProof(PurgeProofLeaf {
-        object_kind: TransparencyManifestObjectKind::Container,
-        object_id: CHILD_ID.to_owned(),
-        organization_id: ORG_ID.to_owned(),
-        prev_hash: f.child_manifest_hash.clone(),
-        event_hash: f.delete_event_hash.clone(),
-        source_container_id: None,
-    });
+    let purge_leaf = ctr_purge_leaf(CHILD_ID, &f.child_manifest_hash, &f.delete_event_hash);
     let idx_purge = f.fx.append(&purge_leaf);
     let del_resp = json!({
         "containerId": CHILD_ID,
@@ -601,5 +599,150 @@ fn refused_proof_on_mutating_request_clears_prefetched_doc_caches() {
     assert!(
         exec.cached_verified_doc_projection("doc-cached").is_none(),
         "mutating step with refused proof must clear prefetched doc projection cache"
+    );
+}
+
+#[cfg(feature = "dev-services")]
+fn attach_created_container_proof(
+    fx: &mut ProtoLogFixture,
+    child_id: &str,
+    req_body: &Value,
+    resp: &mut Value,
+    now_iso: &str,
+    now_unix: u64,
+) -> usize {
+    let ctr_mh = resp["container"]["manifestHead"]["manifestHash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let doc_id = resp["metadataDocument"]["id"].as_str().unwrap().to_owned();
+    let doc_mh = resp["metadataDocument"]["manifestHash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let sb = &req_body["metadataDocument"]["contentKeyBundle"]["signedBundle"];
+    let art = artifact_from_json(sb).unwrap();
+    let bh = encode_lower_hex(
+        &read_artifact(Some(&art), "signedBundle", document_content_key_bundle_hash)
+            .unwrap()
+            .unwrap(),
+    );
+    let idx_ctr = fx.append(&ctr_manifest_leaf(child_id, &ctr_mh));
+    let idx_doc = fx.append(&TransparencyLeaf::AccessManifestHead(
+        AccessManifestHeadLeaf {
+            object_kind: TransparencyManifestObjectKind::Document,
+            object_id: doc_id.clone(),
+            organization_id: ORG_ID.to_owned(),
+            epoch: 1,
+            prev_hash: None,
+            manifest_hash: doc_mh.clone(),
+        },
+    ));
+    let idx_dek = fx.append(&TransparencyLeaf::DocumentContentKeyBundle(
+        DocumentContentKeyBundleLeaf {
+            document_id: doc_id,
+            organization_id: ORG_ID.to_owned(),
+            content_key_epoch: 1,
+            prev_hash: None,
+            bundle_hash: bh,
+            link_set_manifest_hash: doc_mh,
+            content_key_commitment: sb["contentKeyCommitment"].as_str().unwrap().to_owned(),
+        },
+    ));
+    resp["transparencyProof"] = bundle_envelope_json(&fx.bundle_indices(
+        4,
+        1,
+        now_iso,
+        now_unix - 5,
+        &[idx_ctr, idx_doc, idx_dek],
+    ));
+    idx_dek
+}
+
+#[cfg(feature = "dev-services")]
+#[test]
+fn container_create_intent_replay_records_metadata_transparency_coords() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let (now_unix, now_iso) = (host.now_ms() / 1_000, format_epoch_ms_iso(host.now_ms()));
+    let mut fx = ProtoLogFixture::new([0x91; 32], [0x92; 32]);
+    state
+        .sync
+        .as_mut()
+        .unwrap()
+        .set_transparency_manifest(Some(fx.manifest()));
+
+    upsert_root(&host, &mut state);
+    let root_ctr = build_container_fixture_impl(
+        &mut HostRng::new(&host),
+        ORG_ID,
+        ROOT_ID,
+        None,
+        None,
+        &actor,
+        None,
+    );
+    let mut server = SeedSyncServer::default();
+    let mut root_bundles = std::collections::BTreeMap::new();
+    root_bundles.insert(root_ctr.manifest_hash.clone(), root_ctr.bundle.clone());
+    server.containers.insert(
+        ROOT_ID.to_owned(),
+        StoredContainer {
+            proj_wire: root_ctr.proj_wire.clone(),
+            bundles: root_bundles,
+            meta_doc_id: None,
+        },
+    );
+
+    let created = call_ok(
+        &host,
+        &mut state,
+        "createChildContainer",
+        &json!({
+            "parentId": ROOT_ID, "organizationId": ORG_ID,
+            "name": "TrackedFolder", "runtimePeerSeed": RUNTIME_SEED,
+        }),
+    );
+    let child_id = created["container"]["id"].as_str().unwrap().to_owned();
+
+    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (proj_req_id, _, proj_url, _) = find_http_effect(&step1).expect("writer-projections query");
+    assert!(proj_url.contains("/containers/writer-projections/query"));
+    let idx_root = fx.append(&ctr_manifest_leaf(ROOT_ID, &root_ctr.manifest_hash));
+    let mut proj_resp = projection_batch(ORG_ID, &[&root_ctr]);
+    proj_resp["transparencyProof"] =
+        bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 10, idx_root));
+
+    let step2 = deliver_http_json(&host, &mut state, proj_req_id, 200, &proj_resp);
+    let (create_req_id, method, url, _) =
+        find_http_effect(&step2).expect("POST /containers/with-metadata-document");
+    assert_eq!(method, "POST");
+    assert!(url.contains("/containers/with-metadata-document"), "{url}");
+
+    let req_body = decode_send_http_body(&step2);
+    let (status, _, mut create_resp) =
+        server.handle("POST", "/containers/with-metadata-document", &req_body);
+    assert_eq!(status, 201);
+    let idx_dek = attach_created_container_proof(
+        &mut fx,
+        &child_id,
+        &req_body,
+        &mut create_resp,
+        &now_iso,
+        now_unix,
+    );
+    let _done = deliver_http_json(&host, &mut state, create_req_id, status, &create_resp);
+
+    let rows = list_document_verified_attribution(
+        &mut HostStoragePort::new(&host),
+        tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
+        &child_id,
+    )
+    .unwrap();
+    assert!(!rows.is_empty(), "expected verified attribution row");
+    assert_eq!(rows[0].transparency.log_id.as_deref(), Some(LOG_ID));
+    assert_eq!(rows[0].transparency.tree_size, Some(4));
+    assert_eq!(
+        rows[0].transparency.leaf_index,
+        Some(i64::try_from(idx_dek).unwrap())
     );
 }

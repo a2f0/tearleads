@@ -22,7 +22,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 use super::transparency_enforce_tests::{
     EngineLogFixture, GLOBAL_LOG, SHARD_LOG, envelope_to_json, make_ctx, make_manifest, open_db,
 };
-use super::transparency_wire_matrix_tests::make_signed_device_state;
+use super::transparency_wire_matrix_tests::{make_genesis_policy_state, make_signed_device_state};
 use super::transparency_wire_routes_tests::h;
 use super::transparency_wire_tests::{
     API_ORIGIN, FixedClock, NOW_ISO, NOW_MS, NOW_UNIX, ScriptedHttp, build_user_identity_payload,
@@ -466,6 +466,34 @@ fn mk_genesis_dev_leaf(user_id: &str, state_hash: String) -> TransparencyLeaf {
     })
 }
 
+fn pin_seen_tree_size(db: &mut NativeSqliteConnection, log_id: &str) -> u64 {
+    get_transparency_log_pin(db, log_id)
+        .unwrap()
+        .unwrap()
+        .latest_seen_checkpoint
+        .unsigned
+        .tree_size
+}
+
+fn append_shard_genesis_policies(
+    shard_fx: &mut EngineLogFixture,
+    org_id: &str,
+) -> ([usize; 3], Value, Value, Value) {
+    let (org_st, org_pl) = make_genesis_policy_state("organization", org_id, org_id);
+    let (adm_st, adm_pl) = make_genesis_policy_state("group", "grp-adm-a", org_id);
+    let (mem_st, mem_pl) = make_genesis_policy_state("group", "grp-mem-a", org_id);
+    (
+        [
+            shard_fx.append(&org_pl),
+            shard_fx.append(&adm_pl),
+            shard_fx.append(&mem_pl),
+        ],
+        org_st,
+        adm_st,
+        mem_st,
+    )
+}
+
 #[test]
 fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_incidents() {
     let mut global_fx = EngineLogFixture::new(GLOBAL_LOG, [0xa1; 32], "wit-g", [0xa2; 32]);
@@ -489,15 +517,16 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
         mk_shard_doc_leaf("sd-2", "s2"),
         mk_shard_doc_leaf("sd-3", "s3"),
     );
-    let s_idx = [
+    let base_s = [
         shard_fx.append(&s1),
         shard_fx.append(&s2),
         shard_fx.append(&s3),
     ];
+    let (pol_s, org_st, adm_st, mem_st) = append_shard_genesis_policies(&mut shard_fx, "org-alpha");
 
     let mut db = open_db();
     seed_pin(&mut db, &global_fx, &manifest, 1, 0, &g1, g_idx[0]);
-    seed_pin(&mut db, &shard_fx, &manifest, 1, 0, &s1, s_idx[0]);
+    seed_pin(&mut db, &shard_fx, &manifest, 1, 0, &s1, base_s[0]);
 
     let mut req = HttpRequest {
         method: HttpMethod::Post,
@@ -506,6 +535,9 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
         body: serde_json::to_vec(&json!({
             "rootIdentityPop": g2_body["rootIdentityPop"],
             "initialUserDeviceState": { "link": { "state": g2_dev_state } },
+            "initialOrganizationPolicy": { "state": org_st },
+            "initialAdminGroup": { "groupId": "grp-adm-a", "initialGroupPolicy": { "state": adm_st } },
+            "initialMemberGroup": { "groupId": "grp-mem-a", "initialGroupPolicy": { "state": mem_st } },
         }))
         .unwrap(),
     };
@@ -514,9 +546,9 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
             .unwrap()
             .unwrap();
 
-    // Concurrently advance global to 4 (dominating resp's 3) and shard to 2 (behind resp's 3).
+    // Concurrently advance global to 4 (dominating resp's 3) and shard to 2 (behind resp's 6).
     seed_pin(&mut db, &global_fx, &manifest, 4, 1, &g3, g_idx[3]);
-    seed_pin(&mut db, &shard_fx, &manifest, 2, 1, &s2, s_idx[1]);
+    seed_pin(&mut db, &shard_fx, &manifest, 2, 1, &s2, base_s[1]);
 
     let resp = json!({
         "organization": { "id": "org-alpha" },
@@ -524,7 +556,13 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
         "transparencyProof": envelope_to_json(&TransparencyProofEnvelope {
             logs: vec![
                 global_fx.bundle((3, 3), (1, 1), NOW_UNIX - 5, &[g_idx[1], g_idx[2]], 3),
-                shard_fx.bundle((3, 3), (1, 1), NOW_UNIX - 5, &[s_idx[2]], 3),
+                shard_fx.bundle(
+                    (6, 6),
+                    (1, 1),
+                    NOW_UNIX - 5,
+                    &[base_s[2], pol_s[0], pol_s[1], pol_s[2]],
+                    6,
+                ),
             ],
         }),
     });
@@ -543,7 +581,7 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
     let mut bridges = 0_usize;
     while let WireVerifyStep::NeedFollowup { request, machine } = step {
         let hashes = if request.url.contains(&shard_enc) {
-            shard_fx.consistency_proof_hex(2, 3)
+            shard_fx.consistency_proof_hex(2, 6)
         } else if request.url.contains(&global_enc) {
             global_fx.consistency_proof_hex(3, 4)
         } else {
@@ -556,17 +594,12 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
     }
     assert!(bridges >= 2 && matches!(step, WireVerifyStep::Complete { .. }));
     assert_eq!(list_security_incidents(&mut db, 50).unwrap().len(), 0);
-    let pin_size = |db: &mut NativeSqliteConnection, log_id: &str| {
-        get_transparency_log_pin(db, log_id)
-            .unwrap()
-            .unwrap()
-            .latest_seen_checkpoint
-            .unsigned
-            .tree_size
-    };
     assert_eq!(
-        (pin_size(&mut db, GLOBAL_LOG), pin_size(&mut db, SHARD_LOG)),
-        (4, 3)
+        (
+            pin_seen_tree_size(&mut db, GLOBAL_LOG),
+            pin_seen_tree_size(&mut db, SHARD_LOG)
+        ),
+        (4, 6)
     );
 }
 

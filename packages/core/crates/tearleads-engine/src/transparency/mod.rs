@@ -11,6 +11,7 @@ mod extract;
 mod extract_containers;
 mod extract_documents;
 mod extract_principals;
+mod extract_provisioning;
 mod incidents;
 mod route;
 mod types;

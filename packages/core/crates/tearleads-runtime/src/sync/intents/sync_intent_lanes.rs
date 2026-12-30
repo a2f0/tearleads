@@ -413,6 +413,7 @@ impl WasmSyncRuntime {
                     Err(err) => return intent_replay_error(&err),
                 };
                 client.set_transparency_manifest(transparency_manifest.clone());
+                client.merge_transparency_coords(scratch_exec.verified_transparency_coords());
                 if let Some(ref s) = session_snapshot
                     && let Err(err) = client.set_session(s.clone())
                 {
@@ -478,6 +479,7 @@ impl WasmSyncRuntime {
         exec.set_replay_eviction_since(None);
         exec.replay_evictions_since(op.initial_cache_eviction_epoch);
         exec.note_trust_commit();
+        exec.merge_transparency_coords(&self.verified_transparency_coords);
         exec.replace_hinted_user_key_epochs(self.hinted_user_key_epochs.clone());
         self.executor = Some(exec);
     }

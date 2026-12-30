@@ -18,7 +18,7 @@ use tearleads_core::transparency::{
 
 use super::extract_containers::{
     extract_container_create_with_metadata, extract_container_delete, extract_container_kek_log,
-    extract_container_mutation, extract_container_writer_projections, extract_provisioning,
+    extract_container_mutation, extract_container_writer_projections,
 };
 use super::extract_documents::{
     extract_attachment_bind, extract_attachment_detach, extract_attachment_list,
@@ -438,11 +438,11 @@ pub fn extract_transparency_obligation(
                 leaf_index,
             )?;
         }
-        TransparencyRouteKind::AuthRegister => {
-            extract_provisioning(&mut out, req_body, resp_body, true, leaf_index)?;
-        }
-        TransparencyRouteKind::OrgCreate => {
-            extract_provisioning(&mut out, req_body, resp_body, false, leaf_index)?;
+        TransparencyRouteKind::AuthRegister | TransparencyRouteKind::OrgCreate => {
+            let reg = matches!(route, TransparencyRouteKind::AuthRegister);
+            super::extract_provisioning::extract_provisioning(
+                &mut out, req_body, resp_body, reg, leaf_index,
+            )?;
         }
         TransparencyRouteKind::ContainerWriterProjectionsQuery => {
             extract_container_writer_projections(&mut out, resp_body, leaf_index)?;

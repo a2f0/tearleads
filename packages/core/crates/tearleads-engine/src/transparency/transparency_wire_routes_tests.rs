@@ -25,7 +25,7 @@ use tearleads_core::transparency::{
 use super::transparency_enforce_tests::{
     EngineLogFixture, GLOBAL_LOG, envelope_to_json, make_manifest, open_db,
 };
-use super::transparency_wire_matrix_tests::make_signed_device_state;
+use super::transparency_wire_matrix_tests::{make_genesis_policy_state, make_signed_device_state};
 use super::transparency_wire_tests::{
     API_ORIGIN, NOW_ISO, NOW_UNIX, build_user_identity_payload, json_resp,
 };
@@ -252,8 +252,11 @@ fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest()
         h("root-doc"),
     );
     let (dev_state, dev_sh) = make_signed_device_state(alice_uid);
+    let (org_st, org_pl) = make_genesis_policy_state("organization", "org-1", "org-1");
+    let (adm_st, adm_pl) = make_genesis_policy_state("group", "grp-adm", "org-1");
+    let (mem_st, mem_pl) = make_genesis_policy_state("group", "grp-mem", "org-1");
     let (dek_sb, dek_bh) = make_signed_dek_bundle("doc-root", "org-1", 1, &doc_mh, &h("comm-1"));
-    let idxs = append_provisioning_leaves(
+    let base_idxs = append_provisioning_leaves(
         &mut fx,
         alice_uid,
         &pop_leaf,
@@ -261,9 +264,15 @@ fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest()
         (&root_mh, &org_meta_mh, &sys_mh, &doc_mh),
         dek_bh,
     );
+    let pol_idxs = [fx.append(&org_pl), fx.append(&adm_pl), fx.append(&mem_pl)];
+    let mut idxs = base_idxs.to_vec();
+    idxs.extend_from_slice(&pol_idxs);
     let req = json!({
         "rootIdentityPop": id_body["rootIdentityPop"],
         "initialUserDeviceState": { "link": { "state": dev_state } },
+        "initialOrganizationPolicy": { "state": org_st },
+        "initialAdminGroup": { "groupId": "grp-adm", "initialGroupPolicy": { "state": adm_st } },
+        "initialMemberGroup": { "groupId": "grp-mem", "initialGroupPolicy": { "state": mem_st } },
         "initialRootMetadataDocument": { "contentKeyBundle": { "signedBundle": dek_sb } },
     });
     let resp = json!({
@@ -283,25 +292,21 @@ fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest()
         "transparencyProof": proof_json(&fx, &idxs),
     });
 
-    assert!(matches!(
-        verify_single_response(
-            &manifest,
-            HttpMethod::Post,
-            "/auth/register",
-            Some(&req),
-            &resp
-        )
-        .unwrap(),
-        WireVerifyStep::Complete { .. }
-    ));
-    assert!(matches!(
-        verify_single_response(&manifest, HttpMethod::Post, "/organizations", None, &resp).unwrap(),
-        WireVerifyStep::Complete { .. }
-    ));
+    for path in ["/auth/register", "/organizations"] {
+        assert!(matches!(
+            verify_single_response(&manifest, HttpMethod::Post, path, Some(&req), &resp).unwrap(),
+            WireVerifyStep::Complete { .. }
+        ));
+    }
 
+    let without = |drop_pos: usize| -> Vec<usize> {
+        idxs.iter()
+            .enumerate()
+            .filter_map(|(i, &v)| (i != drop_pos).then_some(v))
+            .collect()
+    };
     let mut missing_dev = resp.clone();
-    missing_dev["transparencyProof"] =
-        proof_json(&fx, &[idxs[0], idxs[2], idxs[3], idxs[4], idxs[5], idxs[6]]);
+    missing_dev["transparencyProof"] = proof_json(&fx, &without(1));
     let err = verify_single_response(
         &manifest,
         HttpMethod::Post,
@@ -328,8 +333,7 @@ fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest()
     ));
 
     let mut missing_root = resp;
-    missing_root["transparencyProof"] =
-        proof_json(&fx, &[idxs[0], idxs[1], idxs[3], idxs[4], idxs[5], idxs[6]]);
+    missing_root["transparencyProof"] = proof_json(&fx, &without(2));
     let err = verify_single_response(
         &manifest,
         HttpMethod::Post,

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
 use tearleads_core::keying::enums::ManagedPrincipalKind;
+use tearleads_core::keying::principal::PrincipalState;
 use tearleads_core::transparency::{
     AttachmentBindingEventLeaf, DocumentContentKeyBundleLeaf, PurgeProofLeaf,
     TransparencyAttachmentEventType, TransparencyLeaf, TransparencyManifestObjectKind,
@@ -75,6 +76,65 @@ pub(super) fn make_signed_device_state(user_id: &str) -> (Value, String) {
     .unwrap()
     .unwrap();
     (state, crate::sync::hex_lower(&digest))
+}
+
+pub(super) fn make_genesis_policy_state(
+    ptype: &str,
+    pid: &str,
+    org_id: &str,
+) -> (Value, TransparencyLeaf) {
+    let enc_pk = [pid.as_bytes().last().copied().unwrap_or(0x07); 1568];
+    let enc_pk_b64 = tearleads_core::keying::base64::encode_canonical_base64(&enc_pk);
+    let key_fp = tearleads_core::encode_lower_hex(&tearleads_core::hash::sha256_bytes(&enc_pk));
+    let state = json!({
+        "principalType": ptype,
+        "principalId": pid,
+        "version": 1,
+        "prevStateHash": Value::Null,
+        "keyEpoch": 1,
+        "encapsulationPublicKey": enc_pk_b64,
+        "keyFingerprint": key_fp,
+        "membershipMode": "projection",
+        "membershipRoot": h(&format!("mem-{pid}")),
+        "memberEnvelopesRoot": h(&format!("env-{pid}")),
+        "projectionRoot": h(&format!("proj-{pid}")),
+        "grantRoot": h(&format!("grant-{pid}")),
+        "payloadCiphertextHash": h(&format!("pay-{pid}")),
+        "memberCount": 1,
+        "grantCount": 0,
+        "externalAuthority": Value::Null,
+        "signedAt": "2026-12-29T12:00:00.000Z",
+        "signerDeviceId": "root",
+        "signerUserId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "signerUserKeyFingerprint": h("root-sign-fp"),
+        "signature": "AAAA",
+    });
+    let art = crate::sync::artifact_from_json(&state).unwrap();
+    let state_hash = tearleads_core::keying::read_artifact(Some(&art), "principalState", |val| {
+        Ok::<_, tearleads_core::keying::KeyingRefusal>(crate::sync::hex_lower(
+            &PrincipalState::normalize(val)?.hash(),
+        ))
+    })
+    .unwrap()
+    .unwrap();
+    let kind = if ptype == "organization" {
+        ManagedPrincipalKind::Organization
+    } else {
+        ManagedPrincipalKind::Group
+    };
+    let leaf = TransparencyLeaf::PrincipalPolicyHead(
+        tearleads_core::transparency::PrincipalPolicyHeadLeaf {
+            organization_id: org_id.to_owned(),
+            principal_type: kind,
+            principal_id: pid.to_owned(),
+            policy_version: 1,
+            prev_hash: None,
+            key_epoch: 1,
+            state_hash,
+            key_fingerprint: key_fp,
+        },
+    );
+    (state, leaf)
 }
 
 fn append_core_leaves(
@@ -507,4 +567,190 @@ fn server_shaped_extractors_cover_purge_and_attachment_routes() {
             ),
         ],
     );
+}
+
+fn mk_genesis_dek_leaf(id: &str, lmh: &str, comm: &str, bh: String) -> TransparencyLeaf {
+    TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
+        document_id: id.to_owned(),
+        organization_id: "org-1".to_owned(),
+        content_key_epoch: 1,
+        prev_hash: None,
+        bundle_hash: bh,
+        link_set_manifest_hash: lmh.to_owned(),
+        content_key_commitment: h(comm),
+    })
+}
+
+fn mk_ctr_leaf(id: &str, mh: &str) -> TransparencyLeaf {
+    make_manifest_leaf(
+        TransparencyManifestObjectKind::Container,
+        id,
+        "org-1",
+        1,
+        None,
+        mh,
+    )
+}
+
+fn mk_doc_leaf(id: &str, mh: &str) -> TransparencyLeaf {
+    make_manifest_leaf(
+        TransparencyManifestObjectKind::Document,
+        id,
+        "org-1",
+        1,
+        None,
+        mh,
+    )
+}
+
+fn build_full_provisioning_fixture() -> (
+    EngineLogFixture,
+    Arc<TransparencyTrustManifest>,
+    Vec<usize>,
+    Value,
+    Value,
+) {
+    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x21; 32], "wit-1", [0x22; 32]);
+    let manifest = Arc::new(make_manifest(&fx, None));
+    let uid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let (id_body, pop_leaf) = build_user_identity_payload(uid, [0x23; 32]);
+    let (dev_state, dev_sh) = make_signed_device_state(uid);
+    let (org_state, org_pol_leaf) = make_genesis_policy_state("organization", "org-1", "org-1");
+    let (adm_state, adm_pol_leaf) = make_genesis_policy_state("group", "grp-adm", "org-1");
+    let (mem_state, mem_pol_leaf) = make_genesis_policy_state("group", "grp-mem", "org-1");
+    let (root_mh, org_meta_mh, profile_mh, sys_mh) =
+        (h("p-root"), h("p-orgm"), h("p-rost"), h("p-sys"));
+    let (root_doc_mh, org_meta_doc_mh, profile_doc_mh, sys_doc_mh) =
+        (h("pd-root"), h("pd-orgm"), h("pd-rost"), h("pd-sys"));
+    let (root_dek_sb, root_dek_bh) =
+        make_signed_dek_bundle("doc-root", "org-1", 1, &root_doc_mh, &h("cm-r"));
+    let (orgm_dek_sb, orgm_dek_bh) =
+        make_signed_dek_bundle("doc-orgm", "org-1", 1, &org_meta_doc_mh, &h("cm-o"));
+    let (profile_dek_sb, profile_dek_bh) =
+        make_signed_dek_bundle("doc-rost", "org-1", 1, &profile_doc_mh, &h("cm-s"));
+    let (sys_dek_sb, sys_dek_bh) =
+        make_signed_dek_bundle("doc-sys", "org-1", 1, &sys_doc_mh, &h("cm-t"));
+    let all_idxs = vec![
+        fx.append(&pop_leaf),
+        fx.append(&TransparencyLeaf::UserDeviceStateHead(
+            UserDeviceStateHeadLeaf {
+                user_id: uid.to_owned(),
+                device_state_version: 1,
+                prev_hash: None,
+                state_hash: dev_sh,
+                key_epoch: 1,
+                user_encryption_key_fingerprint: h("uek-1"),
+            },
+        )),
+        fx.append(&mk_ctr_leaf("ctr-root", &root_mh)),
+        fx.append(&mk_ctr_leaf("ctr-orgm", &org_meta_mh)),
+        fx.append(&mk_ctr_leaf("ctr-rost", &profile_mh)),
+        fx.append(&mk_ctr_leaf("ctr-sys", &sys_mh)),
+        fx.append(&mk_doc_leaf("doc-root", &root_doc_mh)),
+        fx.append(&mk_doc_leaf("doc-orgm", &org_meta_doc_mh)),
+        fx.append(&mk_doc_leaf("doc-rost", &profile_doc_mh)),
+        fx.append(&mk_doc_leaf("doc-sys", &sys_doc_mh)),
+        fx.append(&mk_genesis_dek_leaf(
+            "doc-root",
+            &root_doc_mh,
+            "cm-r",
+            root_dek_bh,
+        )),
+        fx.append(&org_pol_leaf),
+        fx.append(&adm_pol_leaf),
+        fx.append(&mem_pol_leaf),
+        fx.append(&mk_genesis_dek_leaf(
+            "doc-orgm",
+            &org_meta_doc_mh,
+            "cm-o",
+            orgm_dek_bh,
+        )),
+        fx.append(&mk_genesis_dek_leaf(
+            "doc-rost",
+            &profile_doc_mh,
+            "cm-s",
+            profile_dek_bh,
+        )),
+        fx.append(&mk_genesis_dek_leaf(
+            "doc-sys",
+            &sys_doc_mh,
+            "cm-t",
+            sys_dek_bh,
+        )),
+    ];
+    let req = json!({
+        "organizationId": "org-1",
+        "rootIdentityPop": id_body["rootIdentityPop"],
+        "initialUserDeviceState": { "link": { "state": dev_state } },
+        "initialOrganizationPolicy": { "state": org_state },
+        "initialAdminGroup": { "groupId": "grp-adm", "initialGroupPolicy": { "state": adm_state } },
+        "initialMemberGroup": { "groupId": "grp-mem", "initialGroupPolicy": { "state": mem_state } },
+        "initialRootMetadataDocument": { "contentKeyBundle": { "signedBundle": root_dek_sb } },
+        "initialOrganizationMetadataContainer": { "metadataDocument": { "contentKeyBundle": { "signedBundle": orgm_dek_sb } } },
+        "initialRosterProfileContainer": { "metadataDocument": { "contentKeyBundle": { "signedBundle": profile_dek_sb } } },
+        "initialSystemContainers": [{ "metadataDocument": { "contentKeyBundle": { "signedBundle": sys_dek_sb } } }],
+    });
+    let resp = json!({
+        "organizationId": "org-1", "rootContainerId": "ctr-root",
+        "rootMetadataAccessEpoch": 1, "rootMetadataAccessStateHash": root_mh,
+        "organizationMetadataContainer": {
+            "container": { "containerId": "ctr-orgm", "organizationId": "org-1", "manifestHead": { "epoch": 1, "manifestHash": org_meta_mh } },
+            "metadataDocument": { "id": "doc-orgm", "manifestHash": org_meta_doc_mh },
+        },
+        "rosterProfileContainer": {
+            "container": { "containerId": "ctr-rost", "organizationId": "org-1", "manifestHead": { "epoch": 1, "manifestHash": profile_mh } },
+            "metadataDocument": { "id": "doc-rost", "manifestHash": profile_doc_mh },
+        },
+        "systemContainers": [{
+            "container": { "containerId": "ctr-sys", "organizationId": "org-1", "manifestHead": { "epoch": 1, "manifestHash": sys_mh } },
+            "metadataDocument": { "id": "doc-sys", "manifestHash": sys_doc_mh },
+        }],
+        "rootMetadataDocument": { "id": "doc-root", "manifestHash": root_doc_mh },
+        "transparencyProof": proof_json(&fx, &all_idxs),
+    });
+    (fx, manifest, all_idxs, req, resp)
+}
+
+#[test]
+fn provisioning_enforces_genesis_policies_and_system_container_deks() {
+    let (fx, manifest, all_idxs, req, resp) = build_full_provisioning_fixture();
+    for path in ["/auth/register", "/organizations"] {
+        assert!(matches!(
+            verify_single_response(&manifest, HttpMethod::Post, path, Some(&req), &resp).unwrap(),
+            WireVerifyStep::Complete { .. }
+        ));
+    }
+    let cases = [
+        (11, "org policy"),
+        (12, "admin group policy"),
+        (13, "member group policy"),
+        (14, "org metadata container DEK"),
+        (15, "roster profile container DEK"),
+        (16, "system container DEK"),
+    ];
+    for (omit_pos, label) in cases {
+        let partial: Vec<usize> = all_idxs
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, &idx)| (pos != omit_pos).then_some(idx))
+            .collect();
+        let mut omitted = resp.clone();
+        omitted["transparencyProof"] = proof_json(&fx, &partial);
+        for path in ["/auth/register", "/organizations"] {
+            let err =
+                verify_single_response(&manifest, HttpMethod::Post, path, Some(&req), &omitted)
+                    .expect_err(&format!("{path} must refuse missing {label} leaf"));
+            assert!(matches!(
+                err,
+                crate::sync::SyncError::TransparencyProofRefused(_)
+            ));
+        }
+    }
+    let no_req_err =
+        verify_single_response(&manifest, HttpMethod::Post, "/organizations", None, &resp)
+            .expect_err("POST /organizations without request body must fail closed");
+    assert!(matches!(
+        no_req_err,
+        crate::sync::SyncError::TransparencyProofRefused(_)
+    ));
 }
