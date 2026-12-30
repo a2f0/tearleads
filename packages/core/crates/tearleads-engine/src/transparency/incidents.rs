@@ -113,6 +113,38 @@ fn insert_anchor_evidence(
     }
 }
 
+fn insert_durable_pin_evidence(
+    evidence: &mut StringMap<String>,
+    durable_pin: Result<Option<&TransparencyLogPin>, &'static str>,
+) {
+    match durable_pin {
+        Ok(Some(pin)) => {
+            let seen = &pin.latest_seen_checkpoint.unsigned;
+            insert_anchor_evidence(
+                evidence,
+                "durableSeen",
+                seen.tree_size,
+                &seen.log_root,
+                seen.map_root.as_deref(),
+            );
+            if let Some(wit_cp) = &pin.latest_witnessed_checkpoint {
+                let wit = &wit_cp.unsigned;
+                insert_anchor_evidence(
+                    evidence,
+                    "durableWitnessed",
+                    wit.tree_size,
+                    &wit.log_root,
+                    wit.map_root.as_deref(),
+                );
+            }
+        }
+        Ok(None) => {}
+        Err(status_token) => {
+            let _ = evidence.insert("durablePinReadStatus".to_owned(), status_token.to_owned());
+        }
+    }
+}
+
 fn build_violation_evidence(
     ctx: &TransparencyEnforcementContext<'_>,
     log_id: &str,
@@ -141,32 +173,7 @@ fn build_violation_evidence(
             );
         }
     }
-    match durable_pin {
-        Ok(Some(pin)) => {
-            let seen = &pin.latest_seen_checkpoint.unsigned;
-            insert_anchor_evidence(
-                &mut evidence,
-                "durableSeen",
-                seen.tree_size,
-                &seen.log_root,
-                seen.map_root.as_deref(),
-            );
-            if let Some(wit_cp) = &pin.latest_witnessed_checkpoint {
-                let wit = &wit_cp.unsigned;
-                insert_anchor_evidence(
-                    &mut evidence,
-                    "durableWitnessed",
-                    wit.tree_size,
-                    &wit.log_root,
-                    wit.map_root.as_deref(),
-                );
-            }
-        }
-        Ok(None) => {}
-        Err(status_token) => {
-            let _ = evidence.insert("durablePinReadStatus".to_owned(), status_token.to_owned());
-        }
-    }
+    insert_durable_pin_evidence(&mut evidence, durable_pin);
     if let Some((ref_a, ref_b)) = auth.conflicting_pair
         && let (Some(cp_a), Some(cp_b)) = (
             resolve_checkpoint_ref(ctx, log_id, ref_a),
@@ -364,4 +371,67 @@ pub(super) fn probe_envelope_checkpoint_violation(
     };
     err.is_security_violation()
         .then(|| record_wire_security_violation(storage, manifest, in_flight, envelope, meta, err))
+}
+
+/// Authenticated evidence inputs for recording a proven transparency security
+/// violation detected by a standalone monitor/auditor (e.g. `tearleads-cli`).
+#[derive(Debug)]
+pub struct MonitorSecurityViolation<'a> {
+    /// Target transparency log identifier.
+    pub log_id: &'a str,
+    /// Canonical API origin / identity trust domain.
+    pub trust_domain: &'a str,
+    /// Operation tag persisted on `security_incidents.operation`.
+    pub operation: &'a str,
+    /// Owning organization ID for org shards (`None` for the global log).
+    pub organization_id: Option<&'a str>,
+    /// Classified verification failure code (`rollback`, `equivocation`, `hash_mismatch`).
+    pub code: KeyingVerificationCode,
+    /// Existing durable pin at detection time, if any.
+    pub durable_pin: Option<&'a TransparencyLogPin>,
+    /// ML-DSA-87-authenticated candidate signed checkpoint, if verified.
+    pub candidate_seen: Option<&'a SignedTransparencyCheckpoint>,
+    /// ML-DSA-87-authenticated candidate witnessed checkpoint, if verified.
+    pub candidate_witnessed: Option<&'a SignedTransparencyCheckpoint>,
+    /// ISO-8601 UTC timestamp of detection.
+    pub now_iso: &'a str,
+}
+
+/// Persists a durable `security_incidents` row for a proven rollback,
+/// equivocation, or consistency/root mismatch detected by an independent
+/// transparency auditor without advancing `transparency_log_pins`.
+pub fn record_monitor_security_violation<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    violation: &MonitorSecurityViolation<'_>,
+) -> IncidentRecordingOutcome {
+    let mut evidence = StringMap::new();
+    let _ = evidence.insert("logId".to_owned(), violation.log_id.to_owned());
+    insert_durable_pin_evidence(&mut evidence, Ok(violation.durable_pin));
+    if let Some(seen) = violation.candidate_seen {
+        insert_signed_checkpoint_evidence(&mut evidence, "candidateSeen", seen);
+    }
+    if let Some(witnessed) = violation.candidate_witnessed {
+        insert_signed_checkpoint_evidence(&mut evidence, "candidateWitnessed", witnessed);
+    }
+    match append_security_incident(
+        storage,
+        &SecurityIncidentWrite {
+            trust_domain: Some(violation.trust_domain.to_owned()),
+            code: violation.code.as_str().to_owned(),
+            operation: violation.operation.to_owned(),
+            object_kind: TRANSPARENCY_INCIDENT_OBJECT_KIND.to_owned(),
+            object_id: Some(violation.log_id.to_owned()),
+            organization_id: violation.organization_id.map(str::to_owned),
+            evidence_hashes: evidence,
+            detected_at: violation.now_iso.to_owned(),
+            last_detected_at: violation.now_iso.to_owned(),
+            occurrence_count: 1,
+        },
+    ) {
+        Ok(Some(rec)) => IncidentRecordingOutcome::Recorded {
+            incident_id: rec.id,
+        },
+        Ok(None) => IncidentRecordingOutcome::NotRetained,
+        Err(err) => IncidentRecordingOutcome::Failed(err.to_string()),
+    }
 }

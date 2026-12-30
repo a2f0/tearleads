@@ -9,8 +9,8 @@ use tearleads_engine::admin::key_look_schedule::{
     KeyLookStart, begin_key_look, record_finished_key_look,
 };
 use tearleads_engine::admin::personal_org_rotation::{
-    PendingPersonalOrgRotationFlushOutcome, PersonalOrgRotationActor, PersonalOrgRotationEffects,
-    flush_pending_personal_org_rotation,
+    OrgRotationContext, PendingPersonalOrgRotationFlushOutcome, PersonalOrgRotationActor,
+    PersonalOrgRotationEffects, RotationPorts, flush_pending_personal_org_rotation,
 };
 use tearleads_engine::admin::roster_vouching::{
     RosterRecipientAdmission, VerifyRosterRecipientInput, verify_roster_vouched_recipient,
@@ -23,6 +23,7 @@ use tearleads_engine::auth::device_management::DeviceMutationActor;
 use tearleads_engine::auth::enrolled_signer::EnrolledSigner;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::ids::OrganizationId;
 use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
@@ -324,17 +325,23 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
     let signer = collect_rotation_signer(storage, &api_origin, spec, Some(&*session))?;
     session.evict_stale_key_look_chains_for_org(&spec.organization_id, &facts.reasons);
     let look = session.unfinished_key_look_mut();
-    let outcome = rotate_stale_shared_org_groups(
+    let actor = rotation_actor(spec, &signer);
+    let mut ports = RotationPorts {
         storage,
         client,
-        &PureRustBulkCrypto,
+        crypto: &PureRustBulkCrypto,
         rng,
         held,
+    };
+    let outcome = rotate_stale_shared_org_groups(
+        &mut ports,
         look,
-        &rotation_actor(spec, &signer),
-        &spec.organization_id,
-        now_ms,
-        now_iso,
+        &OrgRotationContext {
+            actor: &actor,
+            organization_id: OrganizationId::new(&spec.organization_id),
+            now_ms,
+            now_iso,
+        },
     )?;
     apply_rotation_effects(
         storage,
@@ -374,17 +381,23 @@ pub(crate) fn exec_flush_personal_org_rotation<H: EngineHostCallbacks>(
     }
     let api_origin = client.as_sync_client().api_origin().to_owned();
     let signer = collect_rotation_signer(storage, &api_origin, spec, executor.as_deref())?;
-    let outcome = flush_pending_personal_org_rotation(
+    let actor = rotation_actor(spec, &signer);
+    let mut ports = RotationPorts {
         storage,
         client,
-        &PureRustBulkCrypto,
+        crypto: &PureRustBulkCrypto,
         rng,
         held,
-        &rotation_actor(spec, &signer),
-        &spec.organization_id,
+    };
+    let outcome = flush_pending_personal_org_rotation(
+        &mut ports,
+        &OrgRotationContext {
+            actor: &actor,
+            organization_id: OrganizationId::new(&spec.organization_id),
+            now_ms,
+            now_iso,
+        },
         spec.explicit_current_key_epoch,
-        now_ms,
-        now_iso,
     )?;
     match outcome {
         PendingPersonalOrgRotationFlushOutcome::None => Ok((

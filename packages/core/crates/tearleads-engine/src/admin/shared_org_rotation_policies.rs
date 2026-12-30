@@ -1,23 +1,21 @@
 //! The signed policies that [`super::shared_org_rotation`] reads.
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 
 use super::http::AdminHttpClient;
+use super::personal_org_rotation_acks::GroupSummaryRead;
 use super::personal_org_rotation_trust::{
-    ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
-    load_org_and_descriptor,
+    ResolvedRotationTrust, find_group_head_hash, load_group_summary, load_org_and_descriptor,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_types::OrganizationAuthorityDescriptor;
 use crate::sync::SyncError;
+use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
 
 pub(super) struct LoadedOrganization {
     pub(super) summary: VerifiedPrincipalHistorySummary,
     pub(super) descriptor: OrganizationAuthorityDescriptor,
     pub(super) admins: VerifiedPrincipalHistorySummary,
-    /// The `Admins` history as the states of the other groups cite it.
-    pub(super) admins_authority: Value,
 }
 
 pub(super) struct LoadOrganizationError {
@@ -56,12 +54,15 @@ where
         storage,
         client,
         trust,
-        organization_id,
-        &descriptor.admin_group_id,
-        find_group_head_hash(&descriptor, &descriptor.admin_group_id),
-        None,
-        now_iso,
-        now_epoch_ms,
+        &GroupSummaryRead {
+            organization_id: OrganizationId::new(organization_id),
+            group_id: PrincipalId::new(&descriptor.admin_group_id),
+            pinned_state_hash: find_group_head_hash(&descriptor, &descriptor.admin_group_id)
+                .map(StateHash::new),
+            external_authority: None,
+            now_iso,
+            now_epoch_ms,
+        },
     )
     .map_err(|error| {
         Box::new(LoadOrganizationError {
@@ -69,12 +70,10 @@ where
             error,
         })
     })?;
-    let admins_authority = build_ext_auth_json(&admins);
     Ok(LoadedOrganization {
         summary,
         descriptor,
         admins,
-        admins_authority,
     })
 }
 
@@ -99,11 +98,14 @@ where
         storage,
         client,
         trust,
-        &organization.summary.head.principal_id,
-        group_id,
-        find_group_head_hash(&organization.descriptor, group_id),
-        Some(&organization.admins_authority),
-        now_iso,
-        now_epoch_ms,
+        &GroupSummaryRead {
+            organization_id: OrganizationId::new(&organization.summary.head.principal_id),
+            group_id: PrincipalId::new(group_id),
+            pinned_state_hash: find_group_head_hash(&organization.descriptor, group_id)
+                .map(StateHash::new),
+            external_authority: Some(&organization.admins),
+            now_iso,
+            now_epoch_ms,
+        },
     )
 }

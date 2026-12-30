@@ -72,10 +72,16 @@ impl Harness {
         )
     }
 
-    pub(crate) fn req_att(&mut self, local_id: &str, document_id: &str) -> Value {
-        self.call(
-            "syncRequestAttachmentSync",
-            &json!({ "localId": local_id, "documentId": document_id }),
+    pub(crate) fn req_att(
+        &mut self,
+        local_id: &str,
+        document_id: &str,
+    ) -> tearleads_proto::engine::v1::SyncStatus {
+        crate::test_host::sync_request_attachment_proto(
+            &self.host,
+            &mut self.state,
+            local_id,
+            document_id,
         )
     }
 
@@ -188,7 +194,7 @@ fn queued_doc_and_attachment_syncs_appear_before_step_in_json_and_proto() {
 
     let req_att = h.req_att("loc-1", DOC_ID);
     assert_eq!(
-        json_pairs(&req_att, "pendingAttachmentSyncs"),
+        proto_pairs(&req_att.pending_attachment_syncs),
         to_owned_pairs(&[("loc-1", DOC_ID)])
     );
     h.assert_pending(&[("loc-1", DOC_ID)], &[("loc-1", DOC_ID)]);

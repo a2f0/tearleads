@@ -3,7 +3,7 @@
 use crate::args::{
     Command, FLAG_ACCEPT_TERMS, FLAG_ALL, FLAG_ENV_SET, FLAG_FORCE, FLAG_INSPECT, FLAG_JSON,
     FLAG_NO_BLOBS, FLAG_NO_PASSWORD, FLAG_OFFLINE, FLAG_ROSTER, FLAG_SKIP_REMOTE, FlagValues,
-    ProvenanceCommand,
+    ProvenanceCommand, TransparencyCommand,
 };
 use crate::error::CliError;
 
@@ -86,13 +86,14 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
                 | Command::Attribution { .. }
                 | Command::History(_)
                 | Command::Provenance(ProvenanceCommand::Export { .. })
+                | Command::Transparency(TransparencyCommand::Audit { .. })
                 | Command::Seed { .. }
                 | Command::RestoreMatrixSecrets { .. }
                 | Command::RestoreKeepass { .. }
         )
     {
         return Err(CliError::Usage(
-            "--ephemeral is only supported on register, whoami, orgs, ls, backup, attribution, history, provenance export, seed, restore-keepass, and restore-matrix-secrets"
+            "--ephemeral is only supported on register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, restore-keepass, and restore-matrix-secrets"
                 .to_owned(),
         ));
     }
@@ -107,6 +108,7 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
                 | Command::Attribution { .. }
                 | Command::History(_)
                 | Command::Provenance(ProvenanceCommand::Export { .. })
+                | Command::Transparency(TransparencyCommand::Audit { .. })
                 | Command::Seed { .. }
                 | Command::VerifySeed { .. }
                 | Command::SeedSyncRefusals { .. }
@@ -117,7 +119,7 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
         )
     {
         return Err(CliError::Usage(
-            "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, attribution, history, provenance export, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)"
+            "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)"
                 .to_owned(),
         ));
     }
@@ -157,20 +159,31 @@ fn validate_provenance_and_output_flags(p: &FlagValues, command: &Command) -> Re
             "-o / --output is only supported on `provenance export`".to_owned(),
         ));
     }
-    if p.trust_manifest.is_some() && !matches!(command, Command::Provenance(_)) {
+    if p.trust_manifest.is_some()
+        && !matches!(
+            command,
+            Command::Provenance(_)
+                | Command::Transparency(
+                    TransparencyCommand::VerifyManifest { .. } | TransparencyCommand::Audit { .. }
+                )
+        )
+    {
         return Err(CliError::Usage(
-            "--trust-manifest is only supported on `provenance export` and `provenance verify`"
+            "--trust-manifest is only supported on `provenance export`, `provenance verify`, `transparency verify-manifest`, and `transparency audit`"
                 .to_owned(),
         ));
     }
     if p.has(FLAG_JSON)
         && !matches!(
             command,
-            Command::Attribution { .. } | Command::History(_) | Command::Provenance(_)
+            Command::Attribution { .. }
+                | Command::History(_)
+                | Command::Provenance(_)
+                | Command::Transparency(_)
         )
     {
         return Err(CliError::Usage(
-            "--json is only supported on `attribution`, `history verify`, and `provenance`"
+            "--json is only supported on `attribution`, `history verify`, `provenance`, and `transparency`"
                 .to_owned(),
         ));
     }
@@ -328,6 +341,9 @@ fn validate_identity_flag(p: &FlagValues, command: &Command) -> Result<(), CliEr
             | Command::Attribution { .. }
             | Command::History(_)
             | Command::Provenance(ProvenanceCommand::Export { .. })
+            | Command::Transparency(
+                TransparencyCommand::Pins { .. } | TransparencyCommand::Audit { .. },
+            )
             | Command::Logout {
                 selector: None,
                 all: false,

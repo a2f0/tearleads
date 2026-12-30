@@ -5,6 +5,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use tearleads_engine::sync::coordinator_lanes::MAX_LANE_BACKOFF_MS;
+
 use crate::AppWorld;
 use crate::app_mutation_tests::folder_names;
 use crate::error::SimError;
@@ -116,6 +118,12 @@ fn run_transparency_bolero_schedule(seed: u64, schedule: [u8; 8]) -> Result<(), 
             world.device(dev)?.go_online()?;
         }
     }
+    world.settle()?;
+    // Consecutive adversarial faults can back off a document lane up to
+    // `MAX_LANE_BACKOFF_MS` (60s), beyond `AppWorld::settle`'s 2s horizon, and
+    // `AppWorld::refresh` keeps `reset_backoff: false`. Advance past the max
+    // backoff so backed-off lanes retry automatically before final refresh.
+    world.advance_clock_ms(MAX_LANE_BACKOFF_MS);
     world.settle()?;
     for dev in ALL_DEVS {
         world.refresh(dev)?;
@@ -255,6 +263,19 @@ fn apply_step(
         }
     }
     Ok(())
+}
+
+#[test]
+fn consecutive_transparency_faults_recover_after_backoff_expiry() -> Result<(), SimError> {
+    // Regression seed captured from CI run 52854474886
+    // (`BOLERO_RANDOM_SEED=79271152951412687840826406635338093192`): consecutive
+    // faults on `ALICE_B` back off `doc:{shared_doc_id}` beyond `AppWorld::settle`'s
+    // 2s horizon, so healing must advance past `MAX_LANE_BACKOFF_MS` to observe
+    // automatic exponential-backoff recovery.
+    run_transparency_bolero_schedule(
+        3_569_062_575_517_335_937,
+        [202, 169, 146, 243, 252, 34, 63, 220],
+    )
 }
 
 #[test]

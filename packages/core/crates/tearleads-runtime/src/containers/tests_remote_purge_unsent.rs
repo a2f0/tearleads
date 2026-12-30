@@ -141,7 +141,6 @@ fn unsaved_text_stays_in_an_open_note_that_is_taken_out_of_the_trash() {
     let flushed = call_ok(&host, &mut state, "applyDocumentSessionEdit", &flush);
     assert_eq!(flushed["persisted"], true);
     assert_eq!(flushed["containerId"], KEEP);
-    let input = json!({ "localId": "l-shared" });
-    let note = call_ok(&host, &mut state, "readDocument", &input);
-    assert_eq!(note["text"], TEXT);
+    let note = crate::test_host::read_document_proto(&host, &mut state, "l-shared").unwrap();
+    assert_eq!(note.text, TEXT);
 }

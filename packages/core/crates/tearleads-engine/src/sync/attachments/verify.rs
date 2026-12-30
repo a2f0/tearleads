@@ -124,16 +124,27 @@ fn verify_blob_kek_targets_projection(
             "blobKekTargets blobAccessManifestHash mismatch",
         ));
     }
+    let BlobKekTargetsWire {
+        blob_id,
+        organization_id,
+        active_binding_ids,
+        document_manifest_hashes,
+        linked_container_manifest_hashes,
+        linked_container_key_epoch_ids,
+        claimed_target_hash: blob_key_target_hash,
+        claimed_manifest_hash: blob_access_manifest_hash,
+        targets,
+    } = wire;
     Ok(VerifiedBlobKekProjection {
-        blob_id: wire.blob_id,
-        organization_id: wire.organization_id,
-        active_binding_ids: wire.active_binding_ids,
-        document_manifest_hashes: wire.document_manifest_hashes,
-        linked_container_manifest_hashes: wire.linked_container_manifest_hashes,
-        linked_container_key_epoch_ids: wire.linked_container_key_epoch_ids,
-        targets: wire.targets,
-        blob_key_target_hash: wire.claimed_target_hash,
-        blob_access_manifest_hash: wire.claimed_manifest_hash,
+        blob_id,
+        organization_id,
+        active_binding_ids,
+        document_manifest_hashes,
+        linked_container_manifest_hashes,
+        linked_container_key_epoch_ids,
+        targets,
+        blob_key_target_hash,
+        blob_access_manifest_hash,
     })
 }
 

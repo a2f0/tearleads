@@ -44,8 +44,7 @@ fn let_only_the_attachment_wait(
     let key = encode_canonical_base64(&[0x5C_u8; 32]);
     let key = json!({ "blobKeyBase64": key, "blobNamespace": "waiting" });
     let _ = call_ok(host, state, "installBlobKey", &key);
-    let request = json!({ "localId": LOCAL_ID, "documentId": doc_id });
-    let _ = call_ok(host, state, "syncRequestAttachmentSync", &request);
+    let _ = crate::test_host::sync_request_attachment_proto(host, state, LOCAL_ID, doc_id);
 }
 
 /// A server with the user's folders, and with a stranger's document under the note's id.
@@ -211,12 +210,30 @@ fn assert_waits_once(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     assert_eq!(waiting_files(host).0, ["blob-1"]);
     let files = list_pending_attachments(&mut HostStoragePort::new(host), LOCAL_ID).unwrap();
     assert_eq!(files[0].upload, None, "the file starts again");
-    let unsent = call_ok(host, state, "listPendingWrites", &json!({}));
-    let mut text = unsent["queuedUpdates"].as_array().unwrap().iter();
-    let note = text.find(|row| row["localId"] == LOCAL_ID).unwrap();
-    assert_eq!(note["syncFailureCode"], "foreign_document_create", "{note}");
-    let files = unsent["pendingAttachments"].as_array().unwrap();
-    assert_eq!(files.len(), 1, "{unsent}");
+    let unsent = crate::test_host::list_pending_writes_proto(host, state, None);
+    let note = unsent
+        .items
+        .iter()
+        .find(|row| row.local_id == LOCAL_ID)
+        .unwrap();
+    let update = note
+        .operations
+        .iter()
+        .find(|op| op.kind() == tearleads_proto::engine::v1::PendingWriteOperationKind::Update)
+        .unwrap();
+    assert_eq!(
+        update.refusal_code.as_deref(),
+        Some("foreign_document_create"),
+        "{note:?}"
+    );
+    let files = note
+        .operations
+        .iter()
+        .filter(|op| {
+            op.kind() == tearleads_proto::engine::v1::PendingWriteOperationKind::Attachment
+        })
+        .count();
+    assert_eq!(files, 1, "{unsent:?}");
 }
 
 /// The note's text on another device that gets these updates, one after the other.

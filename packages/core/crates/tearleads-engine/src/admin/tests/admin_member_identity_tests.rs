@@ -12,11 +12,14 @@ use crate::admin::group_commit::{
     AuthoredGroupCommit, GroupCommitChange, GroupCommitInput, author_group_commit,
 };
 use crate::admin::member_key_look::UnfinishedKeyLook;
-use crate::admin::personal_org_rotation::PersonalOrgRotationActor;
+use crate::admin::personal_org_rotation::{
+    OrgRotationContext, PersonalOrgRotationActor, RotationPorts,
+};
 use crate::admin::policy_types::PrincipalSigner;
 use crate::admin::shared_org_rotation::{KeyLookState, rotate_stale_shared_org_groups};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
+use crate::sync::ids::OrganizationId;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::TestRng;
@@ -167,17 +170,22 @@ fn a_rotation_gives_no_group_key_to_an_invented_identity_pinned_earlier() {
     let mut rng = TestRng(97);
     let mut state = KeyLookState::Unfinished;
     for _ in 0..8 {
+        let mut ports = RotationPorts {
+            storage: db,
+            client: &mut client,
+            crypto: &PureRustBulkCrypto,
+            rng: &mut rng,
+            held: &mut citations,
+        };
         let rotated = rotate_stale_shared_org_groups(
-            db,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &mut citations,
+            &mut ports,
             &mut look,
-            &actor,
-            ORG_ID,
-            1_775_100_000_000,
-            NOW_ISO,
+            &OrgRotationContext {
+                actor: &actor,
+                organization_id: OrganizationId::new(ORG_ID),
+                now_ms: 1_775_100_000_000,
+                now_iso: NOW_ISO,
+            },
         )
         .unwrap();
         state = rotated.state;

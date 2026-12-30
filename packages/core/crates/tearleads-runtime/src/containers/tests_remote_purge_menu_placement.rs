@@ -251,22 +251,19 @@ fn device_first_pre_registration_trash_local_purge_matches_planned_trash_slot() 
     );
     let planned_org_id = tearleads_engine::auth::derive_registration_organization_id(root_id);
     let trash_slot = derive_organization_trash_system_slot(&planned_org_id);
-    let trash_id = call_ok(
-        &host,
-        &mut state,
-        "ensureSystemContainer",
-        &json!({
-            "parentId": root_id,
-            "organizationId": "",
-            "systemSlot": trash_slot,
-            "name": "Trash",
-            "runtimePeerSeed": RUNTIME_SEED,
-            "deferRemoteSync": true,
-        }),
-    )["container"]["id"]
-        .as_str()
+    let trash_req = crate::test_host::ensure_system_container_req(
+        root_id,
+        "",
+        &trash_slot,
+        "Trash",
+        RUNTIME_SEED,
+        true,
+    );
+    let trash_id = crate::test_host::ensure_system_container_proto(&host, &mut state, &trash_req)
         .unwrap()
-        .to_owned();
+        .container
+        .unwrap()
+        .id;
     let _ = call_ok(
         &host,
         &mut state,

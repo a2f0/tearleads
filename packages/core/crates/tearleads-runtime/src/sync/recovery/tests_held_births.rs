@@ -168,12 +168,7 @@ fn an_import_whose_tab_closed_is_released_by_the_engine_that_goes_on() {
     open_import(&host, &mut state, "doc-import");
     let due_at = host.now_ms() + MAX_BIRTH_HOLD_MS;
     assert_eq!(next_pass_at(&mut state), Some(due_at));
-    call_ok(
-        &host,
-        &mut state,
-        "closeDocumentSession",
-        &json!({ "localId": "doc-import" }),
-    );
+    let _ = crate::test_host::close_session_proto(&host, &mut state, "doc-import", false);
 
     // A pass for something else must not lose the plan.
     host.advance_ms(1_000);

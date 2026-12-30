@@ -64,10 +64,9 @@ pub(super) fn ask_for_sync(
     local_id: &str,
     doc_id: &str,
 ) {
-    for method in ["syncRequestDocumentSync", "syncRequestAttachmentSync"] {
-        let request = json!({ "localId": local_id, "documentId": doc_id });
-        let _ = call_ok(host, state, method, &request);
-    }
+    let request = json!({ "localId": local_id, "documentId": doc_id });
+    let _ = call_ok(host, state, "syncRequestDocumentSync", &request);
+    let _ = crate::test_host::sync_request_attachment_proto(host, state, local_id, doc_id);
 }
 
 /// Lets an attachment of the note wait for its upload.
@@ -193,13 +192,8 @@ fn a_note_held_for_a_strangers_document_is_freed_with_its_text() {
     assert_eq!(shown.document_id, None);
     let links = list_document_container_links(&mut storage, &doc_id).unwrap();
     assert_eq!(links, Vec::<String>::new());
-    let read = call_ok(
-        &host,
-        &mut state,
-        "readDocument",
-        &json!({ "localId": LOCAL_ID }),
-    );
-    assert_eq!(read["text"], TEXT, "{read}");
+    let read = crate::test_host::read_document_proto(&host, &mut state, LOCAL_ID).unwrap();
+    assert_eq!(read.text, TEXT, "{read:?}");
 
     // The incident names the note, once, and no later edit leaves.
     seed_local_doc(&host, &mut state, LOCAL_ID, "a private note, continued");
@@ -277,13 +271,8 @@ fn a_reset_does_not_turn_somebody_elses_document_into_a_note_made_here() {
     assert_eq!(server.read_sent(), Vec::<String>::new());
     assert_parked_foreign_doc(&host, doc_id);
     assert_eq!(incidents(&host), Vec::new());
-    let read = call_ok(
-        &host,
-        &mut state,
-        "readDocument",
-        &json!({ "localId": doc_id }),
-    );
-    assert_eq!(read["text"], TEXT, "{read}");
+    let read = crate::test_host::read_document_proto(&host, &mut state, doc_id).unwrap();
+    assert_eq!(read.text, TEXT, "{read:?}");
 
     // An earlier version took the id back from a listing. Everybody was honest.
     storage

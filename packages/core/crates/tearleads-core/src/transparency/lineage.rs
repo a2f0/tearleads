@@ -164,6 +164,34 @@ impl TransparencyLineageTracker {
             .contains(&doc_scope_key(organization_id, document_id))
     }
 
+    fn next_dense_index(&self, leaf_index: u64) -> KeyingResult<u64> {
+        if leaf_index != self.next_leaf_index {
+            return refuse(
+                KeyingVerificationCode::InvalidShape,
+                "transparency leaf index must advance densely from tree size",
+            );
+        }
+        leaf_index.checked_add(1).ok_or_else(|| {
+            crate::keying::KeyingRefusal::verification(
+                KeyingVerificationCode::InvalidShape,
+                "transparency tree size overflowed u64",
+            )
+        })
+    }
+
+    /// Advances past an opaque (non-visible) leaf at `leaf_index` on a shared
+    /// multi-tenant transparency log without modifying any visible `objectKey`
+    /// tip.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `invalid_shape` when `leaf_index` does not advance densely
+    /// from `tree_size()`, or if `tree_size` overflows `u64`.
+    pub fn skip_opaque_leaf(&mut self, leaf_index: u64) -> KeyingResult<()> {
+        self.next_leaf_index = self.next_dense_index(leaf_index)?;
+        Ok(())
+    }
+
     /// Validates and records `leaf` at `leaf_index`.
     ///
     /// # Errors
@@ -173,12 +201,7 @@ impl TransparencyLineageTracker {
     /// `unauthorized` when `leaf` violates the ADR's lineage rules.
     pub fn apply_leaf(&mut self, leaf_index: u64, leaf: &TransparencyLeaf) -> KeyingResult<()> {
         leaf.validate()?;
-        if leaf_index != self.next_leaf_index {
-            return refuse(
-                KeyingVerificationCode::InvalidShape,
-                "transparency leaf index must advance densely from tree size",
-            );
-        }
+        let next_index = self.next_dense_index(leaf_index)?;
 
         let in_genesis = leaf_index < self.genesis_tree_size;
         let object_key = leaf.object_key();
@@ -217,12 +240,7 @@ impl TransparencyLineageTracker {
                 .genesis_live_documents
                 .insert(doc_scope_key(org_id, doc_id));
         }
-        self.next_leaf_index = leaf_index.checked_add(1).ok_or_else(|| {
-            crate::keying::KeyingRefusal::verification(
-                KeyingVerificationCode::InvalidShape,
-                "transparency tree size overflowed u64",
-            )
-        })?;
+        self.next_leaf_index = next_index;
         Ok(())
     }
 

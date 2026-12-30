@@ -8,6 +8,7 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::sync::mutations::CODE_CONTAINER_MUTATION_STATE_STALE;
+use tearleads_proto::engine::v1::{PendingWriteOperationKind, PendingWriteStatus};
 
 use crate::WasmEngineState;
 use crate::documents::tests_child_projection_fixtures::{
@@ -26,7 +27,8 @@ use crate::sync::tests_live_sync_fixtures::{
     build_doc_projection_for_container, call_ok, deliver_http_json, find_http_effect,
 };
 use crate::test_host::{
-    NativeCallbackHost, cancel_container_move_proto, list_security_incidents_proto,
+    NativeCallbackHost, cancel_container_move_proto, list_pending_writes_proto,
+    list_security_incidents_proto,
 };
 
 const NOTE: &str = "moved-note";
@@ -213,14 +215,43 @@ impl Device {
     }
 
     /// The moves that are not settled, with their state and reason.
-    fn moves(&mut self) -> Vec<[Value; 3]> {
-        let pending = self.call("listPendingWrites", &json!({}));
-        let entries = pending["localIntents"].as_array().unwrap().iter();
-        let shown = ["subjectId", "syncStatus", "failureCode"];
-        entries
-            .map(|entry| shown.map(|field| entry[field].clone()))
+    fn moves(&mut self) -> Vec<(String, PendingWriteStatus, Option<String>)> {
+        list_pending_writes_proto(&self.host, &mut self.state, None)
+            .items
+            .iter()
+            .flat_map(|item| {
+                let subject = item.remote_id.as_deref().unwrap_or(&item.local_id);
+                item.operations
+                    .iter()
+                    .filter(|op| op.kind() == PendingWriteOperationKind::Move)
+                    .map(move |op| (subject.to_owned(), op.status(), op.refusal_code.clone()))
+            })
             .collect()
     }
+
+    fn note_update_refusal(&mut self) -> Option<String> {
+        list_pending_writes_proto(&self.host, &mut self.state, None)
+            .items
+            .iter()
+            .find(|item| item.local_id == NOTE)
+            .and_then(|item| {
+                item.operations
+                    .iter()
+                    .find(|op| op.kind() == PendingWriteOperationKind::Update)
+            })
+            .expect("waiting note update")
+            .refusal_code
+            .clone()
+    }
+}
+
+fn move_entry(subject: &str, reason: Option<&str>) -> (String, PendingWriteStatus, Option<String>) {
+    let status = if reason.is_some() {
+        PendingWriteStatus::Blocked
+    } else {
+        PendingWriteStatus::Pending
+    };
+    (subject.to_owned(), status, reason.map(str::to_owned))
 }
 
 fn is_change(path: &str) -> bool {
@@ -273,12 +304,9 @@ fn others_go_out_past_a_move_that_needs_a_key_from_somebody_else() {
 fn such_a_folder_move_names_its_reason_until_it_is_cancelled() {
     let mut device = Device::new();
     device.move_folder(STUCK, TEAM);
-    assert_eq!(
-        device.moves(),
-        [[json!(STUCK), json!("pending"), Value::Null]]
-    );
+    assert_eq!(device.moves(), [move_entry(STUCK, None)]);
     let _ = device.sync();
-    let named = [json!(STUCK), json!("pending"), json!(REASON)];
+    let named = move_entry(STUCK, Some(REASON));
     assert_eq!(device.moves(), std::slice::from_ref(&named));
     device.host.advance_ms(60_000);
     assert_eq!(device.sync(), [path("containers", TEAM, "rekey")]);
@@ -286,16 +314,13 @@ fn such_a_folder_move_names_its_reason_until_it_is_cancelled() {
 
     let cancelled = cancel_container_move_proto(&device.host, &mut device.state, STUCK).unwrap();
     assert!(cancelled.cancelled);
-    assert_eq!(
-        device.moves(),
-        [[json!(STUCK), json!("pending"), Value::Null]]
-    );
+    assert_eq!(device.moves(), [move_entry(STUCK, None)]);
     let mut storage = HostStoragePort::new(&device.host);
     let folder = get_container(&mut storage, STUCK).unwrap().unwrap();
     assert_eq!(folder.parent_id.as_deref(), Some(ROOT_ID));
     device.host.advance_ms(60_000);
     assert_eq!(device.sync(), [""; 0]);
-    assert_eq!(device.moves(), Vec::<[Value; 3]>::new());
+    assert_eq!(device.moves(), Vec::new());
 }
 
 #[test]
@@ -304,7 +329,7 @@ fn such_a_note_move_names_its_reason_until_it_is_cancelled() {
     device.move_note(TEAM);
     device.move_folder(OTHER, ARCHIVE);
     let _ = device.sync();
-    let reason = [json!(DOC_ID), json!("pending"), json!(REASON)];
+    let reason = move_entry(DOC_ID, Some(REASON));
     assert!(device.moves().contains(&reason), "{:?}", device.moves());
 
     let cancelled = device.call("relinkDocument", &json!({ "localId": NOTE }));
@@ -312,13 +337,9 @@ fn such_a_note_move_names_its_reason_until_it_is_cancelled() {
     let mut storage = HostStoragePort::new(&device.host);
     let links = list_document_container_links(&mut storage, DOC_ID).unwrap();
     assert_eq!(links, [CTR_ID]);
-    assert!(
-        device
-            .moves()
-            .contains(&[json!(DOC_ID), json!("pending"), Value::Null])
-    );
+    assert!(device.moves().contains(&move_entry(DOC_ID, None)));
     assert_eq!(device.sync(), [""; 0]);
-    assert!(device.moves().iter().all(|[subject, ..]| subject != DOC_ID));
+    assert!(device.moves().iter().all(|(subject, ..)| subject != DOC_ID));
 }
 
 #[test]
@@ -351,7 +372,7 @@ fn a_move_that_the_server_calls_outdated_waits_and_goes_through_once_accepted() 
         let mut expected = [path("containers", OTHER, "move"), stale.clone()];
         expected.sort();
         assert_eq!(asked, expected);
-        let named = [json!(subject), json!("pending"), json!("server_rejected")];
+        let named = move_entry(subject, Some("server_rejected"));
         assert!(device.moves().contains(&named), "{:?}", device.moves());
 
         if subject == STUCK {
@@ -360,7 +381,7 @@ fn a_move_that_the_server_calls_outdated_waits_and_goes_through_once_accepted() 
         device.host.advance_ms(2_000);
         assert!(device.sync().contains(&stale), "{subject}");
         let mut left = device.moves().into_iter();
-        assert_eq!(left.any(|[id, ..]| id == subject), subject == DOC_ID);
+        assert_eq!(left.any(|(id, ..)| id == subject), subject == DOC_ID);
     }
 }
 
@@ -373,8 +394,8 @@ fn a_move_that_is_still_prepared_names_a_reason_only_if_that_lasts() {
     device.move_folder(OTHER, ARCHIVE);
     let others = path("containers", OTHER, "move");
     assert_eq!(device.sync(), [prepared.clone(), others]);
-    for reason in [Value::Null, json!("server_rejected")] {
-        let shown = [json!(STUCK), json!("pending"), reason];
+    for reason in [None, Some("server_rejected")] {
+        let shown = move_entry(STUCK, reason);
         assert!(device.moves().contains(&shown), "{:?}", device.moves());
         device.host.advance_ms(4_000);
         assert_eq!(device.sync(), [prepared.as_str()]);
@@ -389,10 +410,7 @@ fn a_server_that_is_unavailable_is_no_reason() {
     let (id, ..) = find_http_effect(&step).unwrap();
     let no = json!({ "error": "not now" });
     let _ = deliver_http_json(&device.host, &mut device.state, id, 503, &no);
-    assert_eq!(
-        device.moves(),
-        [[json!(STUCK), json!("pending"), Value::Null]]
-    );
+    assert_eq!(device.moves(), [move_entry(STUCK, None)]);
 }
 
 /// The note went along with its folder, and the old folder's members must not read on.
@@ -405,9 +423,10 @@ fn text_below_such_a_move_waits_until_the_move_is_cancelled() {
     device.host.advance_ms(60_000);
     assert_eq!(device.sync(), [path("containers", TEAM, "rekey")]);
     assert_eq!(device.sent_texts, 0);
-    let pending = device.call("listPendingWrites", &json!({}));
-    let text = &pending["queuedUpdates"][0];
-    assert_eq!(text["syncFailureCode"], "folder_move_refused", "{pending}");
+    assert_eq!(
+        device.note_update_refusal().as_deref(),
+        Some("folder_move_refused")
+    );
 
     let cancelled = cancel_container_move_proto(&device.host, &mut device.state, CTR_ID).unwrap();
     assert!(cancelled.cancelled);
@@ -472,7 +491,7 @@ fn a_forged_folder_is_still_an_incident_and_also_the_reason_of_the_move() {
         "{:?}",
         device.invalidated
     );
-    let named = [json!(STUCK), json!("pending"), json!("server_rejected")];
+    let named = move_entry(STUCK, Some("server_rejected"));
     assert!(device.moves().contains(&named), "{:?}", device.moves());
     for times in [1_u64, 2] {
         let found = list_security_incidents_proto(&device.host, &mut device.state);

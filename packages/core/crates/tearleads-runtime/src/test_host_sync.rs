@@ -15,6 +15,18 @@ use crate::test_host_proto::{
 
 const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
 const REMOTE_SVC: &str = "tearleads.engine.v1.EngineRemoteWorkflowService";
+const CTR_SVC: &str = "tearleads.engine.v1.EngineContainerService";
+const DOC_SVC: &str = "tearleads.engine.v1.EngineDocumentService";
+
+fn rpc_res<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    svc: &str,
+    rpc: &str,
+    req: &Req,
+) -> Result<Resp, ErrorResponse> {
+    call_proto_result(host, state, &format!("{svc}/{rpc}"), req)
+}
 
 fn status_rpc<Req, Resp>(
     host: &dyn EngineHostCallbacks,
@@ -609,17 +621,35 @@ pub(crate) fn set_identity_account_binding_proto(
     );
 }
 
-pub(crate) fn restore_document_content_proto(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
-    req: &pb::RestoreDocumentContentRequest,
-) -> Result<pb::RestoreDocumentContentResponse, ErrorResponse> {
-    call_proto_result(
-        host,
-        state,
-        "tearleads.engine.v1.EngineDocumentService/RestoreDocumentContent",
-        req,
-    )
+macro_rules! result_rpcs {
+    ($( $fn_name:ident($svc:expr, $rpc:literal, $req:ident $( { $field:ident } )?) -> $resp:ident; )*) => {
+        $( result_rpcs!(@one $fn_name, $svc, $rpc, $req $( { $field } )?, $resp); )*
+    };
+    (@one $fn_name:ident, $svc:expr, $rpc:literal, $req:ident, $resp:ident) => {
+        pub(crate) fn $fn_name(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            req: &pb::$req,
+        ) -> Result<pb::$resp, ErrorResponse> {
+            rpc_res(host, state, $svc, $rpc, req)
+        }
+    };
+    (@one $fn_name:ident, $svc:expr, $rpc:literal, $req:ident { $field:ident }, $resp:ident) => {
+        pub(crate) fn $fn_name(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            id: &str,
+        ) -> Result<pb::$resp, ErrorResponse> {
+            rpc_res(host, state, $svc, $rpc, &pb::$req { $field: id.to_owned() })
+        }
+    };
+}
+
+result_rpcs! {
+    restore_document_content_proto(DOC_SVC, "RestoreDocumentContent", RestoreDocumentContentRequest) -> RestoreDocumentContentResponse;
+    ensure_system_container_proto(CTR_SVC, "EnsureSystemContainer", EnsureSystemContainerRequest) -> EnsureSystemContainerResponse;
+    cancel_container_move_proto(CTR_SVC, "CancelContainerMove", CancelContainerMoveRequest { container_id }) -> CancelContainerMoveResponse;
+    read_document_proto(DOC_SVC, "ReadDocument", ReadDocumentRequest { local_id }) -> ReadDocumentResponse;
 }
 
 pub(crate) fn clear_remote_sync_state_proto(
@@ -629,16 +659,12 @@ pub(crate) fn clear_remote_sync_state_proto(
     now_iso: Option<&str>,
     replacement: Option<pb::RemoteSyncStateReplacement>,
 ) -> Result<pb::ClearRemoteSyncStateResponse, ErrorResponse> {
-    call_proto_result(
-        host,
-        state,
-        &format!("{SYNC_SVC}/ClearRemoteSyncState"),
-        &pb::ClearRemoteSyncStateRequest {
-            organization_id: organization_id.to_owned(),
-            now_iso: now_iso.map(str::to_owned),
-            replacement,
-        },
-    )
+    let req = pb::ClearRemoteSyncStateRequest {
+        organization_id: organization_id.to_owned(),
+        now_iso: now_iso.map(str::to_owned),
+        replacement,
+    };
+    rpc_res(host, state, SYNC_SVC, "ClearRemoteSyncState", &req)
 }
 
 pub(crate) fn rename_container_proto(
@@ -654,26 +680,75 @@ pub(crate) fn rename_container_proto(
     name.clone_into(&mut req.name);
     runtime_peer_seed.clone_into(&mut req.runtime_peer_seed);
     req.user_id = user_id.map(str::to_owned);
-    call_proto_result::<_, pb::RenameContainerResponse>(
-        host,
-        state,
-        "tearleads.engine.v1.EngineContainerService/RenameContainer",
-        &req,
-    )
-    .map(|resp| resp.container.expect("rename_container container"))
+    let resp: pb::RenameContainerResponse = rpc_res(host, state, CTR_SVC, "RenameContainer", &req)?;
+    Ok(resp.container.expect("rename_container container"))
 }
 
-pub(crate) fn cancel_container_move_proto(
+pub(crate) fn list_pending_writes_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
-    container_id: &str,
-) -> Result<pb::CancelContainerMoveResponse, ErrorResponse> {
-    call_proto_result(
+    limit: Option<u32>,
+) -> pb::ListPendingWritesResponse {
+    call_proto_ok(
         host,
         state,
-        "tearleads.engine.v1.EngineContainerService/CancelContainerMove",
-        &pb::CancelContainerMoveRequest {
-            container_id: container_id.to_owned(),
+        "tearleads.engine.v1.EngineQueryService/ListPendingWrites",
+        &pb::ListPendingWritesRequest {
+            limit,
+            with_leavers: false,
         },
     )
+}
+
+pub(crate) fn ensure_system_container_req(
+    parent_id: &str,
+    organization_id: &str,
+    system_slot: &str,
+    name: &str,
+    runtime_peer_seed: &str,
+    defer_remote_sync: bool,
+) -> pb::EnsureSystemContainerRequest {
+    let mut req = pb::EnsureSystemContainerRequest::default();
+    parent_id.clone_into(&mut req.parent_id);
+    organization_id.clone_into(&mut req.organization_id);
+    system_slot.clone_into(&mut req.system_slot);
+    name.clone_into(&mut req.name);
+    runtime_peer_seed.clone_into(&mut req.runtime_peer_seed);
+    req.defer_remote_sync = defer_remote_sync;
+    req
+}
+
+pub(crate) fn sync_request_attachment_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    document_id: &str,
+) -> pb::SyncStatus {
+    status_rpc(
+        host,
+        state,
+        SYNC_SVC,
+        "SyncRequestAttachmentSync",
+        &pb::SyncRequestAttachmentSyncRequest {
+            local_id: local_id.to_owned(),
+            document_id: document_id.to_owned(),
+        },
+        |r: pb::SyncRequestAttachmentSyncResponse| r.status,
+    )
+}
+
+pub(crate) fn parse_taken_workflow_data(resp: &pb::TakeRemoteWorkflowResultResponse) -> Value {
+    assert!(resp.found, "expected workflow result found: {resp:?}");
+    serde_json::from_str(resp.data_json.as_deref().expect("taken data_json"))
+        .expect("valid taken workflow data JSON")
+}
+
+pub(crate) fn take_remote_data_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    workflow_id: u64,
+    claim_token: &str,
+) -> Value {
+    let resp = take_remote_result_proto(host, state, workflow_id, claim_token);
+    parse_taken_workflow_data(&resp)
 }

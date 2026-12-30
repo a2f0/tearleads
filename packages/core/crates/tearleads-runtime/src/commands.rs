@@ -8,29 +8,25 @@ use tearleads_client::schema::{ensure_full_database_schema, run_local_repairs};
 
 pub(crate) use crate::commands_params::req_str;
 #[cfg(test)]
-pub(crate) use crate::commands_params::{err_json, opt_bool, opt_limit, opt_str};
+pub(crate) use crate::commands_params::{err_json, opt_bool, opt_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 #[cfg(test)]
 use crate::{
     commands_slices::dirty_slices_for_command,
-    containers::commands_container_mutations::dispatch_mutation_or_seed_method,
+    containers::commands_container_mutations::dispatch_mutation_method,
     containers::commands_containers::cmd_upsert_container,
-    documents::commands_documents::{cmd_read_document, cmd_save_document},
-    documents::commands_sessions::{
-        cmd_apply_document_session_edit, cmd_close_document_session, cmd_open_document_session,
-    },
+    documents::commands_documents::cmd_save_document,
+    documents::commands_sessions::{cmd_apply_document_session_edit, cmd_open_document_session},
     org::commands_org::cmd_set_org_sync_pause,
-    queries::commands_pending_writes::json::cmd_list_pending_writes,
     remote::commands_remote::{
         cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
     },
-    remote::remote_secrets::cmd_take_remote_workflow_result,
     sync::commands_sync::{
         cmd_install_blob_key, cmd_sync_http_error, cmd_sync_http_response, cmd_sync_init,
-        cmd_sync_logout, cmd_sync_refresh_root_lane, cmd_sync_request_attachment,
-        cmd_sync_request_crawl, cmd_sync_request_document, cmd_sync_set_online,
-        cmd_sync_set_session, cmd_sync_status, cmd_sync_step, cmd_sync_ws_frame, cmd_sync_ws_open,
+        cmd_sync_logout, cmd_sync_refresh_root_lane, cmd_sync_request_crawl,
+        cmd_sync_request_document, cmd_sync_set_online, cmd_sync_set_session, cmd_sync_status,
+        cmd_sync_step, cmd_sync_ws_frame, cmd_sync_ws_open,
     },
     sync::commands_sync_creds::cmd_sync_install_credentials,
 };
@@ -105,12 +101,9 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
         }
         "upsertContainer" => cmd_upsert_container(host, params),
         "saveDocument" => cmd_save_document(host, state, params),
-        "readDocument" => cmd_read_document(host, params),
         "openDocumentSession" => cmd_open_document_session(host, state, params),
         "applyDocumentSessionEdit" => cmd_apply_document_session_edit(host, state, params),
-        "closeDocumentSession" => cmd_close_document_session(host, state, params),
         "setOrgSyncPause" => cmd_set_org_sync_pause(host, state, params),
-        "listPendingWrites" => cmd_list_pending_writes(host, params),
         _ => return None,
     };
     Some(outcome)
@@ -143,11 +136,9 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         "syncRequestCrawl" => cmd_sync_request_crawl(host, state, params),
         "syncRefreshRootLane" => cmd_sync_refresh_root_lane(host, state, params),
         "syncRequestDocumentSync" => cmd_sync_request_document(host, state, params),
-        "syncRequestAttachmentSync" => cmd_sync_request_attachment(state, params),
         "remoteContainerMutation" => cmd_remote_container_mutation(host, state, params),
         "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
         "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
-        "takeRemoteWorkflowResult" => cmd_take_remote_workflow_result(state, params),
         "syncStep" => cmd_sync_step(host, state),
         "syncDeliverHttpResponse" => cmd_sync_http_response(host, state, params),
         "syncDeliverHttpError" => cmd_sync_http_error(host, state, params),
@@ -156,14 +147,12 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         "syncLogout" => cmd_sync_logout(host, state, params),
         "syncSetOnline" => cmd_sync_set_online(host, state, params),
         "syncStatus" => cmd_sync_status(state),
-        other => {
-            dispatch_mutation_or_seed_method(host, state, other, params).unwrap_or_else(|| {
-                Err((
-                    "unknown_method",
-                    format!("unknown tearleads-runtime method '{other}'"),
-                ))
-            })
-        }
+        other => dispatch_mutation_method(host, state, other, params).unwrap_or_else(|| {
+            Err((
+                "unknown_method",
+                format!("unknown tearleads-runtime method '{other}'"),
+            ))
+        }),
     }
 }
 

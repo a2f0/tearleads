@@ -76,13 +76,13 @@ pub(super) fn start_inspected_pairing(
     let swf = &started["lastWorkflowResult"];
     assert_eq!(swf["ok"], true);
     assert!(swf["data"].get("pairingToken").is_none());
-    let claimed = call_ok(
+    let claimed_data = crate::test_host::take_remote_data_proto(
         init_host,
         init_state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": swf["requestId"].as_u64().unwrap(), "claimToken": CLAIM_TOKEN }),
+        swf["requestId"].as_u64().unwrap(),
+        CLAIM_TOKEN,
     );
-    let pair_tok = claimed["data"]["pairingToken"].as_str().unwrap().to_owned();
+    let pair_tok = claimed_data["pairingToken"].as_str().unwrap().to_owned();
     let pair_id = swf["data"]["pairingId"].as_str().unwrap().to_owned();
 
     let ins_raw = call_ok(
@@ -175,20 +175,20 @@ pub(crate) fn pair_device(
     assert_eq!(fwf["sensitiveResultAvailable"], true);
     assert!(fwf["data"].get("token").is_none());
     assert_eq!(finished["authenticated"], true);
-    let claimed_fin = call_ok(
+    let claimed_fin_data = crate::test_host::take_remote_data_proto(
         init_host,
         init_state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": fwf["requestId"].as_u64().unwrap(), "claimToken": CLAIM_TOKEN }),
+        fwf["requestId"].as_u64().unwrap(),
+        CLAIM_TOKEN,
     );
     assert!(
-        claimed_fin["data"]["token"]
+        claimed_fin_data["token"]
             .as_str()
             .unwrap()
             .starts_with("secret-tok-")
     );
     // The served root waits for its verification.
-    assert!(claimed_fin["data"]["rootContainerId"].is_null());
+    assert!(claimed_fin_data["rootContainerId"].is_null());
     let mut storage = HostStoragePort::new(init_host);
     let row = get_user_device_enrollment(&mut storage, "https://api.tearleads.test", TEST_USER_ID)
         .unwrap()

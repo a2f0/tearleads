@@ -20,14 +20,18 @@ use tearleads_client::ports::HttpMethod;
 use tearleads_core::canonical::StringMap;
 
 use super::super::http::AdminHttpClient;
-use super::super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
+use super::super::personal_org_rotation::{
+    PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
+};
+use super::super::personal_org_rotation_acks::{SignedPolicyRequest, VerifiedRotationProjection};
 use super::super::personal_org_rotation_remat::RekeyPlanState;
 use super::super::policy_mutations::{
     InitialGroupPolicyInput, InitialOrgPolicyInput, MemberEncryptionTarget,
     PrincipalProjectionEntry, PrincipalSigner, build_initial_group_policy,
     build_initial_organization_policy, compute_authored_policy_head,
 };
-use super::submit_with_carried_rekeys;
+use super::{CarriedRekeySubmitInput, submit_with_carried_rekeys};
+use crate::sync::ids::{OrganizationId, PrincipalId};
 
 const TEST_ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const TEST_GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
@@ -62,17 +66,21 @@ fn build_257_plan_state() -> RekeyPlanState {
     state.requests.push(json!({ "id": "ctr-direct" }));
     state
         .authored_paths
-        .push(json!({ "path": [{ "state": { "containerId": "ctr-direct" } }] }));
+        .push(VerifiedRotationProjection::from_test_value(
+            json!({ "path": [{ "state": { "containerId": "ctr-direct" } }] }),
+        ));
     for i in 0..=MAX_ROTATION_CONTAINER_REKEYS {
         let cid = format!("ctr-carried-{i:03}");
         state.heads.push(dummy_head(&cid));
         state.requests.push(json!({ "id": cid }));
-        state.authored_paths.push(json!({
-            "path": [
-                { "state": { "containerId": "ctr-direct" } },
-                { "state": { "containerId": cid } }
-            ]
-        }));
+        state
+            .authored_paths
+            .push(VerifiedRotationProjection::from_test_value(json!({
+                "path": [
+                    { "state": { "containerId": "ctr-direct" } },
+                    { "state": { "containerId": cid } }
+                ]
+            })));
         let _ = state.carried_container_ids.insert(cid);
     }
     state
@@ -272,7 +280,7 @@ fn build_personal_policies(rng: &mut SplitMixRng, alice: &UserActor) -> (Value, 
 
 fn run_personal_driver_case(
     behavior: CommitBehavior,
-) -> (Result<Value, crate::sync::SyncError>, DriverTrace) {
+) -> (Result<(), crate::sync::SyncError>, DriverTrace) {
     let dir = TempTestDir::new("personal-stage-drv");
     let mut db = open_chacha_db(&dir, "client.db", 11);
     let mut actor_rng = TestRng(31);
@@ -314,21 +322,28 @@ fn run_personal_driver_case(
     let mut held = HeldProjectionCitations::default();
     let mut plan_state = build_257_plan_state();
     let mut effects = PersonalOrgRotationEffects::default();
+    let mut ports = RotationPorts {
+        storage: &mut db,
+        client: &mut client,
+        crypto: &PureRustBulkCrypto,
+        rng: &mut rng,
+        held: &mut held,
+    };
+    let org_policy_req = SignedPolicyRequest::from_test_value(org_req);
     let res = submit_with_carried_rekeys(
-        &mut db,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
-        &actor,
-        TEST_ORG_ID,
-        TEST_GROUP_ID,
-        grp_req,
-        &org_req,
+        &mut ports,
         &ctx,
+        CarriedRekeySubmitInput {
+            actor: &actor,
+            organization_id: OrganizationId::new(TEST_ORG_ID),
+            group_id: PrincipalId::new(TEST_GROUP_ID),
+            group_policy_req: SignedPolicyRequest::from_test_value(grp_req),
+            org_policy_req: &org_policy_req,
+        },
         &mut plan_state,
         &mut effects,
-    );
+    )
+    .map(|_| ());
     let snapshot = std::mem::take(&mut *trace.lock().unwrap());
     (res, snapshot)
 }

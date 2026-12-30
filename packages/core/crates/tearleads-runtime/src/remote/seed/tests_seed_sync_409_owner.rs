@@ -201,12 +201,7 @@ pub(super) fn edit_open_doc(
         "applyDocumentSessionEdit",
         &json!({ "localId": local_id, "commitMode": "immediate", "edit": edit }),
     );
-    let _ = call_ok(
-        host,
-        state,
-        "closeDocumentSession",
-        &json!({ "localId": local_id }),
-    );
+    let _ = crate::test_host::close_session_proto(host, state, local_id, false);
 }
 
 pub(super) fn customize_bootstrapped_you_on_b(
@@ -255,12 +250,7 @@ pub(super) fn customize_bootstrapped_you_on_b(
             },
         }),
     );
-    let _ = call_ok(
-        host_b,
-        state_b,
-        "closeDocumentSession",
-        &json!({ "localId": owner_local }),
-    );
+    let _ = crate::test_host::close_session_proto(host_b, state_b, owner_local, false);
     let storage_key = seed_file_key(&sha);
     state_b
         .resolve_blob_encryption_raw(None)

@@ -4,6 +4,22 @@
 use super::*;
 
 impl Device {
+    fn first_pending_note_intent(&mut self) -> tearleads_client::repos::intents::LocalIntentRecord {
+        let pending = list_pending_writes_proto(&self.host, &mut self.state, None);
+        assert!(
+            pending.items.iter().any(|item| item.local_id == NOTE),
+            "{pending:?}"
+        );
+        let only = json!([NOTE, DOC_ID]).to_string();
+        tearleads_client::repos::intents::list_unsynced_local_intents(
+            &mut HostStoragePort::new(&self.host),
+            16,
+            Some(&only),
+        )
+        .unwrap()
+        .remove(0)
+    }
+
     fn with_refused_note_move(write: impl FnOnce(&mut Self)) -> Self {
         let mut device = Self::new();
         let _ = device.sync();
@@ -13,9 +29,15 @@ impl Device {
         let asked = device.sync();
         assert_eq!(asked.first(), Some(&"move"), "{asked:?}");
         assert!(!asked.contains(&"send"), "{asked:?}");
-        let pending = device.call("listPendingWrites", &json!({}));
-        let entry = &pending["localIntents"][0];
-        assert_eq!(entry["holdKind"], "placement_reconciled", "{pending}");
+        let entry = device.first_pending_note_intent();
+        assert!(
+            matches!(
+                &entry.hold,
+                tearleads_client::repos::intents::LocalIntentHold::Held { kind, .. }
+                    if kind == "placement_reconciled"
+            ),
+            "{entry:?}"
+        );
         device
     }
 
@@ -64,11 +86,14 @@ fn text_goes_out_while_a_second_folder_waits_or_was_refused() {
         let asked = device.sync();
         let case = format!("{refusal} {was_read} {asked:?}");
         assert_eq!(asked, ["move", "send"], "{case}");
-        let pending = device.call("listPendingWrites", &json!({}));
-        let entry = &pending["localIntents"][0];
-        assert_eq!(entry["intentType"], "document.link", "{pending}");
-        let is_put_back = entry["holdKind"] == "placement_reconciled";
-        assert_eq!(is_put_back, refusal == 403, "{case} {pending}");
+        let entry = device.first_pending_note_intent();
+        assert_eq!(entry.intent_type, "document.link", "{entry:?}");
+        let is_put_back = matches!(
+            &entry.hold,
+            tearleads_client::repos::intents::LocalIntentHold::Held { kind, .. }
+                if kind == "placement_reconciled"
+        );
+        assert_eq!(is_put_back, refusal == 403, "{case} {entry:?}");
         assert!(!device.has_unsent_edits(), "{case}");
     }
 }

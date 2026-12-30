@@ -142,15 +142,11 @@ fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_
     assert!(wf["data"].get("twoFactorDeviceToken").is_none());
 
     let wf_id = wf["requestId"].as_u64().unwrap();
-    let claimed = call_ok(
-        &host,
-        &mut state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": wf_id, "claimToken": CLAIM_TOKEN }),
-    );
-    assert_eq!(claimed["data"]["token"], "secret-session-tok-1");
-    assert_eq!(claimed["data"]["wsTicket"], "secret-ws-ticket-1");
-    assert_eq!(claimed["data"]["twoFactorDeviceToken"], "secret-tf-dev-1");
+    let claimed_data =
+        crate::test_host::take_remote_data_proto(&host, &mut state, wf_id, CLAIM_TOKEN);
+    assert_eq!(claimed_data["token"], "secret-session-tok-1");
+    assert_eq!(claimed_data["wsTicket"], "secret-ws-ticket-1");
+    assert_eq!(claimed_data["twoFactorDeviceToken"], "secret-tf-dev-1");
 
     // 2) Logout clears session on runtime.
     let logout_step = call_ok(
@@ -319,14 +315,14 @@ fn remote_auth_seed_phrase_invalid_refuses_locally_and_pairing_start_cancel() {
     assert_eq!(swf["ok"], true);
     assert_eq!(swf["sensitiveResultAvailable"], true);
     assert!(swf["data"].get("pairingToken").is_none());
-    let claimed = call_ok(
+    let claimed_data = crate::test_host::take_remote_data_proto(
         &host,
         &mut state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": swf["requestId"].as_u64().unwrap(), "claimToken": CLAIM_TOKEN }),
+        swf["requestId"].as_u64().unwrap(),
+        CLAIM_TOKEN,
     );
     assert!(
-        claimed["data"]["pairingToken"]
+        claimed_data["pairingToken"]
             .as_str()
             .unwrap()
             .starts_with("tearleads-pair:v1:")

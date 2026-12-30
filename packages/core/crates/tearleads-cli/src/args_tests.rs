@@ -227,19 +227,19 @@ fn rejects_unsafe_and_misscoped_flag_combinations() {
     );
     assert_usage_err(
         &["login", "--key-stdin"],
-        "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, attribution, history, provenance export, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
+        "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
     );
     assert_usage_err(
         &["fs", "ls", "--key-stdin"],
-        "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, attribution, history, provenance export, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
+        "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
     );
     assert_usage_err(
         &["login", "--ephemeral"],
-        "--ephemeral is only supported on register, whoami, orgs, ls, backup, attribution, history, provenance export, seed, restore-keepass, and restore-matrix-secrets",
+        "--ephemeral is only supported on register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, restore-keepass, and restore-matrix-secrets",
     );
     assert_usage_err(
         &["restore", "a.tbu", "--ephemeral"],
-        "--ephemeral is only supported on register, whoami, orgs, ls, backup, attribution, history, provenance export, seed, restore-keepass, and restore-matrix-secrets",
+        "--ephemeral is only supported on register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, restore-keepass, and restore-matrix-secrets",
     );
     assert_usage_err(
         &["whoami", "--offline"],

@@ -26,7 +26,7 @@ use crate::documents::commands_documents::{
 };
 #[cfg(test)]
 pub(crate) use crate::documents::commands_sessions_history::{
-    cmd_apply_document_session_edit, cmd_close_document_session, cmd_open_document_session,
+    cmd_apply_document_session_edit, cmd_open_document_session,
 };
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};

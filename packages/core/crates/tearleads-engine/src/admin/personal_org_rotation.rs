@@ -10,28 +10,29 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
-use crate::auth::device_enrollment::decode_key_epoch_secrets;
-use crate::sync::SyncError;
-use crate::sync::mutations::{
-    CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
-    is_stage_overtaken_conflict,
-};
-use crate::sync::projections_wire::HeldProjectionCitations;
-
 use super::http::AdminHttpClient;
 use super::personal_org_rotation_acks::{
-    GroupRotationState, RotationProgress, should_rotate_group,
+    GroupRotationState, GroupRotationTarget, GroupSummaryRead, PersonalRotationRun,
+    RotationProgress, should_rotate_group,
 };
+pub use super::personal_org_rotation_acks::{OrgRotationContext, RotationPorts};
 use super::personal_org_rotation_rekey::rotate_one_personal_group;
 use super::personal_org_rotation_remat::is_rotation_pending;
 use super::personal_org_rotation_trust::{
-    ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
-    load_org_and_descriptor, refresh_own_devices, trust_own_devices,
+    ResolvedRotationTrust, find_group_head_hash, load_group_summary, load_org_and_descriptor,
+    refresh_own_devices, trust_own_devices,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal_settlement::resend_before_rotation;
 use super::policy_mutations::OrganizationAuthorityDescriptor;
 use super::policy_snapshot::parse_snapshot_from_summary;
+use crate::auth::device_enrollment::decode_key_epoch_secrets;
+use crate::sync::SyncError;
+use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
+use crate::sync::mutations::{
+    CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
+    is_stage_overtaken_conflict,
+};
 
 /// Authenticated signing & unwrap credentials for rotating a personal organization.
 pub struct PersonalOrgRotationActor<'a> {
@@ -124,7 +125,35 @@ pub enum PendingPersonalOrgRotationFlushOutcome {
     },
 }
 
+struct SelectedPersonalRotations {
+    cur_org: VerifiedPrincipalHistorySummary,
+    cur_desc: OrganizationAuthorityDescriptor,
+    cur_admins: VerifiedPrincipalHistorySummary,
+    rotate_admins: bool,
+    rotate_members: bool,
+}
+
 const MAX_CONFLICT_RETRIES: usize = 2;
+
+fn is_retryable_rotation_conflict(err: &SyncError) -> bool {
+    (err.is_http_status(409)
+        && !err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED)
+        && !err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH))
+        || is_stage_overtaken_conflict(err)
+}
+
+fn finish_personal_outcome(
+    skipped: bool,
+    progress: &RotationProgress,
+    effects: PersonalOrgRotationEffects,
+) -> PersonalOrgRotationOutcome {
+    PersonalOrgRotationOutcome {
+        skipped,
+        rotated_admins: progress.admins.is_done(),
+        rotated_members: progress.members.is_done(),
+        effects,
+    }
+}
 
 /// Rotates the user's personal organization `Admins` and `Members` reserved
 /// groups (plus directory policy and all granted containers, including the
@@ -133,18 +162,10 @@ const MAX_CONFLICT_RETRIES: usize = 2;
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, verification refusal, or storage error.
-#[allow(clippy::too_many_arguments)]
 pub fn rotate_personal_org_after_device_removal<S, H, K, R, C>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    actor: &PersonalOrgRotationActor<'_>,
-    organization_id: &str,
+    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+    params: &OrgRotationContext<'_>,
     min_user_key_epoch: Option<u64>,
-    now_ms: u64,
-    now_iso: &str,
 ) -> Result<PersonalOrgRotationOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -153,28 +174,36 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    let organization_id = params.organization_id;
+    let org_id_str = organization_id.as_str();
+    let now_epoch_ms = i64::try_from(params.now_ms).unwrap_or(i64::MAX);
     let mut effects = PersonalOrgRotationEffects::default();
-    let mut trust = trust_own_devices(storage, client, actor, now_iso)?;
-    let resent = resend_before_rotation(storage, client, actor, organization_id, &mut effects)?;
+    let mut trust = trust_own_devices(ports.storage, ports.client, params.actor, params.now_iso)?;
+    let resent = resend_before_rotation(
+        ports.storage,
+        ports.client,
+        params.actor,
+        org_id_str,
+        &mut effects,
+    )?;
 
     let (mut cur_org, mut cur_desc, mut cur_admins, mut members_summary) =
         load_initial_personal_groups(
-            storage,
-            client,
+            ports.storage,
+            ports.client,
             &trust,
             organization_id,
-            now_iso,
+            params.now_iso,
             now_epoch_ms,
         )?;
-    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let api_origin = ports.client.as_sync_client().api_origin().to_owned();
     effects.settled_change = resent.settle(
-        storage,
+        ports.storage,
         &api_origin,
-        actor,
-        organization_id,
+        params.actor,
+        org_id_str,
         &cur_org,
-        now_iso,
+        params.now_iso,
     )?;
     let mut progress = RotationProgress::from_recovered(resent.group_id.as_deref(), &cur_desc);
     let mut retries = 0;
@@ -182,68 +211,62 @@ where
         let rotate_admins = !progress.admins.rotated_this_call()
             && should_rotate_group(
                 &parse_snapshot_from_summary(&cur_admins)?.member_envelopes,
-                actor.user_id,
+                params.actor.user_id,
                 min_user_key_epoch,
             );
         let rotate_members = !progress.members.rotated_this_call()
             && cur_desc.member_group_id != cur_desc.admin_group_id
             && should_rotate_group(
                 &parse_snapshot_from_summary(&members_summary)?.member_envelopes,
-                actor.user_id,
+                params.actor.user_id,
                 min_user_key_epoch,
             );
         if !rotate_admins && !rotate_members {
-            return Ok(PersonalOrgRotationOutcome {
-                skipped: !progress.admins.is_done() && !progress.members.is_done(),
-                rotated_admins: progress.admins.is_done(),
-                rotated_members: progress.members.is_done(),
-                effects,
-            });
+            let skipped = !progress.admins.is_done() && !progress.members.is_done();
+            return Ok(finish_personal_outcome(skipped, &progress, effects));
         }
-        match execute_selected_personal_rotations(
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
-            actor,
-            &mut trust,
+        let mut run = PersonalRotationRun {
+            actor: params.actor,
+            trust: &mut trust,
             organization_id,
+            now_iso: params.now_iso,
+            now_epoch_ms,
+            effects: &mut effects,
+        };
+        let selected = SelectedPersonalRotations {
             cur_org,
             cur_desc,
             cur_admins,
             rotate_admins,
             rotate_members,
-            &mut progress,
-            now_iso,
-            now_epoch_ms,
-            &mut effects,
-        ) {
-            Ok(()) => {
-                return Ok(PersonalOrgRotationOutcome {
-                    skipped: false,
-                    rotated_admins: progress.admins.is_done(),
-                    rotated_members: progress.members.is_done(),
-                    effects,
-                });
-            }
+        };
+        match execute_selected_personal_rotations(ports, &mut run, selected, &mut progress) {
+            Ok(()) => return Ok(finish_personal_outcome(false, &progress, effects)),
             Err(err)
-                if ((err.is_http_status(409)
-                    && !err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED)
-                    && !err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH))
-                    || is_stage_overtaken_conflict(&err))
+                if is_retryable_rotation_conflict(&err)
                     && retries < MAX_CONFLICT_RETRIES
-                    && !is_rotation_pending(storage, &api_origin, organization_id, actor)? =>
+                    && !is_rotation_pending(
+                        ports.storage,
+                        &api_origin,
+                        org_id_str,
+                        params.actor,
+                    )? =>
             {
                 retries += 1;
                 trust.member_targets.clear();
-                refresh_own_devices(storage, client, actor, &mut trust, now_iso)?;
+                refresh_own_devices(
+                    ports.storage,
+                    ports.client,
+                    params.actor,
+                    &mut trust,
+                    params.now_iso,
+                )?;
                 (cur_org, cur_desc, cur_admins, members_summary) = load_initial_personal_groups(
-                    storage,
-                    client,
+                    ports.storage,
+                    ports.client,
                     &trust,
                     organization_id,
-                    now_iso,
+                    params.now_iso,
                     now_epoch_ms,
                 )?;
             }
@@ -252,25 +275,11 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn execute_selected_personal_rotations<S, H, K, R, C>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    actor: &PersonalOrgRotationActor<'_>,
-    trust: &mut ResolvedRotationTrust,
-    organization_id: &str,
-    mut cur_org: VerifiedPrincipalHistorySummary,
-    mut cur_desc: OrganizationAuthorityDescriptor,
-    mut cur_admins: VerifiedPrincipalHistorySummary,
-    rotate_admins: bool,
-    rotate_members: bool,
+    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+    run: &mut PersonalRotationRun<'_>,
+    mut selected: SelectedPersonalRotations,
     progress: &mut RotationProgress,
-    now_iso: &str,
-    now_epoch_ms: i64,
-    effects: &mut PersonalOrgRotationEffects,
 ) -> Result<(), SyncError>
 where
     S: StoragePort + ?Sized,
@@ -279,79 +288,76 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    if rotate_admins {
+    if selected.rotate_admins {
         rotate_one_personal_group(
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
-            actor,
-            trust,
-            organization_id,
-            &cur_org,
-            &cur_desc,
-            &cur_admins,
-            &cur_admins,
-            None,
-            now_iso,
-            now_epoch_ms,
-            effects,
+            ports,
+            run,
+            &GroupRotationTarget {
+                org_summary: &selected.cur_org,
+                descriptor: &selected.cur_desc,
+                admins_summary: &selected.cur_admins,
+                target_summary: &selected.cur_admins,
+                external_authority_head: None,
+            },
         )?;
         progress.admins = GroupRotationState::RotatedThisCall;
-        if rotate_members {
-            (cur_org, cur_desc) = load_org_and_descriptor(
-                storage,
-                client,
-                trust,
-                organization_id,
-                now_iso,
-                now_epoch_ms,
+        if selected.rotate_members {
+            (selected.cur_org, selected.cur_desc) = load_org_and_descriptor(
+                ports.storage,
+                ports.client,
+                run.trust,
+                run.organization_id.as_str(),
+                run.now_iso,
+                run.now_epoch_ms,
             )?;
-            cur_admins = load_group_summary(
-                storage,
-                client,
-                trust,
-                organization_id,
-                &cur_desc.admin_group_id,
-                find_group_head_hash(&cur_desc, &cur_desc.admin_group_id),
-                None,
-                now_iso,
-                now_epoch_ms,
+            selected.cur_admins = load_group_summary(
+                ports.storage,
+                ports.client,
+                run.trust,
+                &GroupSummaryRead {
+                    organization_id: run.organization_id,
+                    group_id: PrincipalId::new(&selected.cur_desc.admin_group_id),
+                    pinned_state_hash: find_group_head_hash(
+                        &selected.cur_desc,
+                        &selected.cur_desc.admin_group_id,
+                    )
+                    .map(StateHash::new),
+                    external_authority: None,
+                    now_iso: run.now_iso,
+                    now_epoch_ms: run.now_epoch_ms,
+                },
             )?;
         }
     }
-    if rotate_members {
-        let latest_admins_ext = build_ext_auth_json(&cur_admins);
+    if selected.rotate_members {
         let latest_members = load_group_summary(
-            storage,
-            client,
-            trust,
-            organization_id,
-            &cur_desc.member_group_id,
-            find_group_head_hash(&cur_desc, &cur_desc.member_group_id),
-            Some(&latest_admins_ext),
-            now_iso,
-            now_epoch_ms,
+            ports.storage,
+            ports.client,
+            run.trust,
+            &GroupSummaryRead {
+                organization_id: run.organization_id,
+                group_id: PrincipalId::new(&selected.cur_desc.member_group_id),
+                pinned_state_hash: find_group_head_hash(
+                    &selected.cur_desc,
+                    &selected.cur_desc.member_group_id,
+                )
+                .map(StateHash::new),
+                external_authority: Some(&selected.cur_admins),
+                now_iso: run.now_iso,
+                now_epoch_ms: run.now_epoch_ms,
+            },
         )?;
-        let ext_head = cur_admins.head.clone();
+        let ext_head = selected.cur_admins.head.clone();
         rotate_one_personal_group(
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
-            actor,
-            trust,
-            organization_id,
-            &cur_org,
-            &cur_desc,
-            &cur_admins,
-            &latest_members,
-            Some(&ext_head),
-            now_iso,
-            now_epoch_ms,
-            effects,
+            ports,
+            run,
+            &GroupRotationTarget {
+                org_summary: &selected.cur_org,
+                descriptor: &selected.cur_desc,
+                admins_summary: &selected.cur_admins,
+                target_summary: &latest_members,
+                external_authority_head: Some(&ext_head),
+            },
         )?;
         progress.members = GroupRotationState::RotatedThisCall;
     }
@@ -365,18 +371,10 @@ where
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, verification refusal, or storage error.
-#[allow(clippy::too_many_arguments)]
 pub fn flush_pending_personal_org_rotation<S, H, K, R, C>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    actor: &PersonalOrgRotationActor<'_>,
-    organization_id: &str,
+    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+    params: &OrgRotationContext<'_>,
     explicit_current_key_epoch: Option<u64>,
-    now_ms: u64,
-    now_iso: &str,
 ) -> Result<PendingPersonalOrgRotationFlushOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -385,11 +383,13 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let api_origin = ports.client.as_sync_client().api_origin().to_owned();
     let current_key_epoch = if let Some(ep) = explicit_current_key_epoch {
         ep
     } else {
-        let Some(row) = get_user_device_enrollment(storage, &api_origin, actor.user_id)? else {
+        let Some(row) =
+            get_user_device_enrollment(ports.storage, &api_origin, params.actor.user_id)?
+        else {
             return Ok(PendingPersonalOrgRotationFlushOutcome::None);
         };
         u64::try_from(decode_key_epoch_secrets(&row.key_epoch_secrets)?.len()).unwrap_or(0)
@@ -397,28 +397,23 @@ where
     if current_key_epoch < 1 {
         return Ok(PendingPersonalOrgRotationFlushOutcome::None);
     }
-    let pending_epoch = get_pending_personal_org_rotation(storage, &api_origin, actor.user_id)?
-        .and_then(|v| u64::try_from(v).ok());
+    let pending_epoch =
+        get_pending_personal_org_rotation(ports.storage, &api_origin, params.actor.user_id)?
+            .and_then(|v| u64::try_from(v).ok());
     let has_satisfied_pending_marker = pending_epoch.is_some_and(|p| current_key_epoch >= p);
     let should_inspect_stale_envelopes = pending_epoch.is_none() && current_key_epoch > 1;
     if !has_satisfied_pending_marker && !should_inspect_stale_envelopes {
         return Ok(PendingPersonalOrgRotationFlushOutcome::None);
     }
     let target_key_epoch = pending_epoch.map_or(current_key_epoch, |p| p.max(current_key_epoch));
-    let outcome = rotate_personal_org_after_device_removal(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        actor,
-        organization_id,
-        Some(target_key_epoch),
-        now_ms,
-        now_iso,
-    )?;
+    let outcome = rotate_personal_org_after_device_removal(ports, params, Some(target_key_epoch))?;
     if has_satisfied_pending_marker && let Ok(ep_i64) = i64::try_from(target_key_epoch) {
-        let _ = clear_pending_personal_org_rotation(storage, &api_origin, actor.user_id, ep_i64)?;
+        let _ = clear_pending_personal_org_rotation(
+            ports.storage,
+            &api_origin,
+            params.actor.user_id,
+            ep_i64,
+        )?;
     }
     if outcome.skipped && !has_satisfied_pending_marker && !outcome.effects.settled_change {
         return Ok(PendingPersonalOrgRotationFlushOutcome::None);
@@ -434,7 +429,7 @@ fn load_initial_personal_groups<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     trust: &ResolvedRotationTrust,
-    organization_id: &str,
+    organization_id: OrganizationId<'_>,
     now_iso: &str,
     now_epoch_ms: i64,
 ) -> Result<
@@ -455,7 +450,7 @@ where
         storage,
         client,
         trust,
-        organization_id,
+        organization_id.as_str(),
         now_iso,
         now_epoch_ms,
     )?;
@@ -463,14 +458,16 @@ where
         storage,
         client,
         trust,
-        organization_id,
-        &cur_desc.admin_group_id,
-        find_group_head_hash(&cur_desc, &cur_desc.admin_group_id),
-        None,
-        now_iso,
-        now_epoch_ms,
+        &GroupSummaryRead {
+            organization_id,
+            group_id: PrincipalId::new(&cur_desc.admin_group_id),
+            pinned_state_hash: find_group_head_hash(&cur_desc, &cur_desc.admin_group_id)
+                .map(StateHash::new),
+            external_authority: None,
+            now_iso,
+            now_epoch_ms,
+        },
     )?;
-    let admins_ext = build_ext_auth_json(&cur_admins);
     let members_summary = if cur_desc.member_group_id == cur_desc.admin_group_id {
         cur_admins.clone()
     } else {
@@ -478,12 +475,15 @@ where
             storage,
             client,
             trust,
-            organization_id,
-            &cur_desc.member_group_id,
-            find_group_head_hash(&cur_desc, &cur_desc.member_group_id),
-            Some(&admins_ext),
-            now_iso,
-            now_epoch_ms,
+            &GroupSummaryRead {
+                organization_id,
+                group_id: PrincipalId::new(&cur_desc.member_group_id),
+                pinned_state_hash: find_group_head_hash(&cur_desc, &cur_desc.member_group_id)
+                    .map(StateHash::new),
+                external_authority: Some(&cur_admins),
+                now_iso,
+                now_epoch_ms,
+            },
         )?
     };
     Ok((cur_org, cur_desc, cur_admins, members_summary))

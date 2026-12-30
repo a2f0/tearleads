@@ -20,11 +20,14 @@ use super::admin_personal_org_rotation_tests::{
     setup_with_admin_grants,
 };
 use crate::admin::member_key_look::UnfinishedKeyLook;
-use crate::admin::personal_org_rotation::PersonalOrgRotationActor;
+use crate::admin::personal_org_rotation::{
+    OrgRotationContext, PersonalOrgRotationActor, RotationPorts,
+};
 use crate::admin::policy_types::PrincipalGrantEntry;
 use crate::admin::shared_org_rotation::rotate_stale_shared_org_groups;
 use crate::auth::device_enrollment::RootKeyMaterial;
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::{
     ContainerShareRecipient, GroupPrincipalPolicyRef, rebase_container_writer_projection,
 };
@@ -96,17 +99,24 @@ fn rotate(
         return run_flush(db, http, rng, &mut held, actor).map(drop);
     }
     let clock = FixedClock(NOW_MS);
-    rotate_stale_shared_org_groups(
-        db,
-        &mut admin_client(http, &clock),
-        &PureRustBulkCrypto,
+    let mut client = admin_client(http, &clock);
+    let mut held = HeldProjectionCitations::default();
+    let mut ports = RotationPorts {
+        storage: db,
+        client: &mut client,
+        crypto: &PureRustBulkCrypto,
         rng,
-        &mut HeldProjectionCitations::default(),
+        held: &mut held,
+    };
+    rotate_stale_shared_org_groups(
+        &mut ports,
         &mut UnfinishedKeyLook::default(),
-        actor,
-        ORG_ID,
-        NOW_MS,
-        NOW_ISO,
+        &OrgRotationContext {
+            actor,
+            organization_id: OrganizationId::new(ORG_ID),
+            now_ms: NOW_MS,
+            now_iso: NOW_ISO,
+        },
     )
     .map(drop)
 }

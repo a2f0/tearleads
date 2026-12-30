@@ -30,9 +30,7 @@ use crate::sync::intents::tests_intent_replay_extra::{
     empty_parent_pages_for_request, upsert_synced_ctr,
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{
-    call_cmd, call_ok, deliver_http_json, find_http_effect,
-};
+use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
 use crate::sync::tests_owed_reads::seed_read_name;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_proto_dispatch::ProtoHarness;
@@ -370,12 +368,16 @@ fn no_second_system_folder_is_made_while_a_listed_root_claims_the_role() {
     upsert_synced_ctr(&host, &mut state, FOLDER_ID, None, "Metadata", None);
     let mut storage = HostStoragePort::new(&host);
     save_container_role_claim(&mut storage, FOLDER_ID, Some(SLOT)).unwrap();
-    let ensure = json!({
-        "organizationId": ORG_ID, "parentId": ROOT_ID, "systemSlot": SLOT, "name": "Metadata",
-        "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let refused = call_cmd(&host, &mut state, "ensureSystemContainer", &ensure);
-    assert_eq!(refused["ok"], false, "{refused}");
+    let ensure = crate::test_host::ensure_system_container_req(
+        ROOT_ID,
+        ORG_ID,
+        SLOT,
+        "Metadata",
+        RUNTIME_SEED,
+        true,
+    );
+    let refused = crate::test_host::ensure_system_container_proto(&host, &mut state, &ensure);
+    assert!(refused.is_err(), "{refused:?}");
 
     // A claim in another organization says nothing about this one.
     let mut bobs = get_container(&mut storage, FOLDER_ID).unwrap().unwrap();
@@ -384,8 +386,8 @@ fn no_second_system_folder_is_made_while_a_listed_root_claims_the_role() {
     upsert_container(&mut storage, &bobs).unwrap();
     save_container_role_claim(&mut storage, "bobs", Some(SLOT)).unwrap();
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
-    let made = call_ok(&host, &mut state, "ensureSystemContainer", &ensure);
-    assert_ne!(made["container"]["id"], FOLDER_ID);
+    let made = crate::test_host::ensure_system_container_proto(&host, &mut state, &ensure).unwrap();
+    assert_ne!(made.container.unwrap().id, FOLDER_ID);
 }
 
 #[test]

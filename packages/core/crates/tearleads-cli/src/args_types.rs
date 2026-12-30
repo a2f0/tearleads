@@ -87,6 +87,30 @@ pub(crate) enum ProvenanceCommand {
     },
 }
 
+/// Sub-action for `tearleads transparency <action>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TransparencyCommand {
+    /// Offline-validate a versioned `TransparencyTrustManifest` JSON file or env var.
+    VerifyManifest {
+        /// Optional pinned transparency trust manifest JSON file (`--trust-manifest`).
+        trust_manifest: Option<PathBuf>,
+        /// Emit structured JSON summary instead of human-readable text.
+        json: bool,
+    },
+    /// Inspect durable per-log anti-rollback pins stored in local SQLite.
+    Pins {
+        /// Emit structured JSON summary instead of human-readable text.
+        json: bool,
+    },
+    /// Independently audit pinned transparency logs against live API endpoints.
+    Audit {
+        /// Optional pinned transparency trust manifest JSON file (`--trust-manifest`).
+        trust_manifest: Option<PathBuf>,
+        /// Emit structured JSON report instead of human-readable text.
+        json: bool,
+    },
+}
+
 /// Sub-action for `tearleads fs <action>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FsCommand {
@@ -207,6 +231,8 @@ pub(crate) enum Command {
     History(HistoryCommand),
     /// Export or offline-verify `.tlproof` v1 cryptographic provenance bundles.
     Provenance(ProvenanceCommand),
+    /// Verify manifests, inspect pins, or independently audit transparency logs.
+    Transparency(TransparencyCommand),
     /// Restore a matrix-secrets directory into a new folder under the personal root.
     RestoreMatrixSecrets {
         /// Local matrix-secrets directory path to read.
