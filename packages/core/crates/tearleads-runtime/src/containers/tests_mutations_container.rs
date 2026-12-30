@@ -11,8 +11,8 @@ use crate::remote::tests_mutations::{
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
 use crate::test_host::{
-    delete_document_proto, discard_blocked_container_create_proto, get_container_proto,
-    set_container_icon_proto, set_container_primary_doc_proto,
+    assert_proto_err_tag, delete_document_proto, discard_blocked_container_create_proto,
+    get_container_proto, set_container_icon_proto, set_container_primary_doc_proto,
 };
 
 #[test]
@@ -173,8 +173,18 @@ fn discard_blocked_container_create_enforces_state_and_empty_guards() {
     mark_container_synced(&host, &a_id, "meta-a");
 
     // SECURITY: discardBlockedContainerCreate refuses synced, pending, or non-empty folders.
-    assert!(discard_blocked_container_create_proto(&host, &mut state, &a_id).is_err());
-    assert!(discard_blocked_container_create_proto(&host, &mut state, &b_id).is_err());
+    let assert_refused =
+        |state: &mut crate::session_state::WasmEngineState, cid: &str, needle: &str| {
+            let err = discard_blocked_container_create_proto(&host, state, cid).unwrap_err();
+            assert_proto_err_tag(&err, tearleads_proto::v1::ErrorCode::Internal, "repo_error");
+            assert!(
+                err.message.contains(needle),
+                "expected '{needle}' in: {}",
+                err.message
+            );
+        };
+    assert_refused(&mut state, &a_id, "cannot discard synced container");
+    assert_refused(&mut state, &b_id, "create intent is not blocked or errored");
     {
         let mut storage = HostStoragePort::new(&host);
         let _ = storage
@@ -196,7 +206,7 @@ fn discard_blocked_container_create_enforces_state_and_empty_guards() {
             "text": "Keep me"
         }),
     );
-    assert!(discard_blocked_container_create_proto(&host, &mut state, &b_id).is_err());
+    assert_refused(&mut state, &b_id, "contains documents");
     let _ = delete_document_proto(&host, &mut state, "doc-in-b", true, false);
     assert_eq!(
         discard_blocked_container_create_proto(&host, &mut state, &b_id),

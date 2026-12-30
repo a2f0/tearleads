@@ -106,7 +106,6 @@ fn delete_document_records_in_savepoint<H: EngineHostCallbacks>(
 
 /// With `only_if` a copy that has changed since the caller read it stays, and
 /// counts as not deleted.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn delete_document_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
