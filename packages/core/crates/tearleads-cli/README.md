@@ -67,7 +67,7 @@ types in [`args_types.rs`](src/args_types.rs)):
 | `fs tree [path]` | Print recursive VFS directory tree (default `/`) |
 | `fs export <vfs-path> <dest-dir>` | Export a VFS subtree to disk with `0700` directories and `0600` files |
 | `fs update-note <folder-path> <file-name>` | Update an existing server-bound Markdown note in place from stdin |
-| `attribution <target> [--offline] [--org <id>] [--json]` | Inspect verified document, folder, blob, or storage-key provenance from local SQLite (or refresh verified metadata online without downloading blob bytes) |
+| `attribution <target> [--offline \| --org <id>] [--json]` | Inspect verified document, folder, blob, or storage-key provenance from local SQLite (or refresh verified metadata online without downloading blob bytes) |
 | `history verify <doc-target> [--org <id>] [--json]` | Re-verify every signed write header, Loro oplog span, `PeerClaim`, and authorizing policy/manifest chain from genesis |
 | `provenance export <doc-target> -o <file.tlproof> [--trust-manifest <path>] [--org <id>] [--force] [--json]` | Export and self-verify a strict-witnessed `.tlproof` v1 cryptographic provenance bundle (`0600` on disk; contains plaintext document history and unwrapped epoch content encryption keys — treat as sensitive) |
 | `provenance verify <bundle.tlproof> [--trust-manifest <path>] [--json]` | Offline-verify a `.tlproof` v1 provenance bundle (signatures, Loro replay, `PeerClaim`, and witnessed STH inclusion; zero network or keychain required) |

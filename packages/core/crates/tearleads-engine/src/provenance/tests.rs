@@ -1,19 +1,23 @@
 //! End-to-end cryptographic, Loro replay, `PeerClaim`, strict-witnessed
 //! transparency, and negative tamper test suite for `.tlproof` v1 bundles.
 
+use tearleads_core::canonical::KeyingHashDomain;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::provenance::{parse_provenance_bundle, serialize_provenance_bundle};
 use tearleads_core::transparency::{
-    encode_transparency_proof_envelope_json, parse_transparency_proof_envelope,
-    rfc6962_create_consistency_proof,
+    AccessManifestHeadLeaf, TransparencyInclusionProofEntry, TransparencyLeaf,
+    TransparencyManifestObjectKind, encode_transparency_proof_envelope_json,
+    parse_transparency_proof_envelope, rfc6962_create_consistency_proof,
+    rfc6962_create_inclusion_proof,
 };
 
 use super::export_bundle::{collect_peer_claim_authors_from_updates, encode_log_id_segment};
 use super::report::verify_provenance_report_to_json;
 use super::test_fixture::{
-    DOC_ID, DocManifestChainMode, FixtureOptions, LOG_ID, RevokeDevBMode, U1_ID,
-    build_valid_fixture, build_valid_fixture_with_options, sign_witnessed_checkpoint,
+    DOC_ID, DocManifestChainMode, FixtureOptions, LOG_ID, ORG_ID, RevokeDevBMode, U1_ID,
+    build_valid_fixture, build_valid_fixture_with_options, hash_canonical_domain,
+    sign_canonical_domain, sign_witnessed_checkpoint,
 };
 use super::verify::verify_provenance_bundle_offline;
 
@@ -485,5 +489,232 @@ fn tlproof_rejects_stripped_container_and_predecessor_access_manifests() {
     assert!(
         err_pred.to_string().contains("previousManifestHash"),
         "unexpected error: {err_pred}"
+    );
+}
+
+fn resign_bundle_with_extra_leaf(
+    f: &super::test_fixture::TestFixture,
+    bundle: &mut tearleads_core::provenance::ProvenanceBundle,
+    extra_leaf: TransparencyLeaf,
+) -> String {
+    let mut leaves = f.leaves.clone();
+    leaves.push(extra_leaf);
+    let cp = sign_witnessed_checkpoint(
+        &leaves,
+        leaves.len(),
+        &f.manifest.global_log.log_ml_dsa87_public_key,
+        &f.log_sk,
+        &f.witness_seed,
+        f.witnessed_ts_final,
+        "2026-06-01T00:03:00.000Z",
+    );
+    let hashes: Vec<[u8; 32]> = leaves.iter().map(|l| l.leaf_hash().expect("lh")).collect();
+    let inclusions = hashes
+        .iter()
+        .enumerate()
+        .map(|(i, h)| TransparencyInclusionProofEntry {
+            leaf_hash: encode_lower_hex(h),
+            leaf_index: i as u64,
+            audit_path: rfc6962_create_inclusion_proof(&hashes, i as u64)
+                .expect("inc")
+                .iter()
+                .map(|x| encode_lower_hex(x))
+                .collect(),
+            canonical_leaf_json: None,
+        })
+        .collect();
+    bundle.historical_checkpoints.clear();
+    bundle.transparency_proof.logs[0].current_checkpoint = cp.clone();
+    bundle.transparency_proof.logs[0].witnessed_checkpoint = cp;
+    bundle.transparency_proof.logs[0].inclusions = inclusions;
+    serialize_provenance_bundle(bundle).expect("ser forged")
+}
+
+struct ForgeManifestInput<'a> {
+    template_json: &'a str,
+    alpha_sig_sec: &'a [u8],
+    ev_object_id: &'a str,
+    ev_prev_hash: Option<&'a str>,
+    man_object_id: &'a str,
+    man_epoch: u64,
+    man_prev_hash: Option<&'a str>,
+}
+
+fn forge_signed_manifest_bundle(input: &ForgeManifestInput<'_>) -> (String, String) {
+    let mut val: serde_json::Value = serde_json::from_str(input.template_json).expect("tmpl");
+    let mut ev_unsigned = val["event"].clone();
+    ev_unsigned.as_object_mut().expect("ev").remove("signature");
+    ev_unsigned["objectId"] = serde_json::Value::String(input.ev_object_id.to_owned());
+    ev_unsigned["previousManifestHash"] = input.ev_prev_hash.map_or(serde_json::Value::Null, |h| {
+        serde_json::Value::String(h.to_owned())
+    });
+    let sig = sign_canonical_domain(
+        KeyingHashDomain::AccessEventSigning,
+        &ev_unsigned,
+        input.alpha_sig_sec,
+    );
+    let mut ev_signed = ev_unsigned;
+    ev_signed["signature"] = serde_json::Value::String(sig);
+    let ev_hash = hash_canonical_domain(KeyingHashDomain::AccessEvent, &ev_signed);
+    val["event"] = ev_signed;
+    val["manifest"]["eventHash"] = serde_json::Value::String(ev_hash);
+    val["manifest"]["objectId"] = serde_json::Value::String(input.man_object_id.to_owned());
+    val["manifest"]["epoch"] = serde_json::json!(input.man_epoch);
+    val["manifest"]["previousManifestHash"] =
+        input.man_prev_hash.map_or(serde_json::Value::Null, |h| {
+            serde_json::Value::String(h.to_owned())
+        });
+    let mh = hash_canonical_domain(KeyingHashDomain::AccessManifest, &val["manifest"]);
+    let json = crate::sync::artifact_from_json(&val).expect("canon").json;
+    (json, mh)
+}
+
+#[test]
+fn tlproof_rejects_mismatched_event_object_and_predecessor_in_manifest() {
+    let f = build_valid_fixture(false, false);
+    let doc_m1_val: serde_json::Value =
+        serde_json::from_str(&f.bundle.document_manifests[0]).expect("m1");
+    let doc_m1_hash =
+        hash_canonical_domain(KeyingHashDomain::AccessManifest, &doc_m1_val["manifest"]);
+
+    // 1. Real signed event for a DIFFERENT document ("other-doc-id") paired with a
+    //    manifest claiming DOC_ID — even with a re-signed witnessed log checkpoint!
+    let (bad_obj_json, bad_obj_mh) = forge_signed_manifest_bundle(&ForgeManifestInput {
+        template_json: &f.bundle.document_manifests[0],
+        alpha_sig_sec: &f.alpha_sig_sec,
+        ev_object_id: "other-doc-id",
+        ev_prev_hash: Some(&doc_m1_hash),
+        man_object_id: DOC_ID,
+        man_epoch: 2,
+        man_prev_hash: Some(&doc_m1_hash),
+    });
+    let mut b1 = f.bundle.clone();
+    b1.document_manifests.push(bad_obj_json);
+    let b1_json = resign_bundle_with_extra_leaf(
+        &f,
+        &mut b1,
+        TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+            object_kind: TransparencyManifestObjectKind::Document,
+            object_id: DOC_ID.to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            epoch: 2,
+            prev_hash: Some(doc_m1_hash.clone()),
+            manifest_hash: bad_obj_mh,
+        }),
+    );
+    let err1 = verify_provenance_bundle_offline(&b1_json, Some(&f.manifest_json), None, true)
+        .expect_err("manifest paired with signed event for another object must fail closed");
+    assert!(
+        err1.to_string()
+            .contains("object does not match verified event"),
+        "unexpected error: {err1}"
+    );
+
+    // 2. Signed event with previousManifestHash=null paired with manifest claiming prev=doc_m1_hash.
+    let (bad_prev_json, bad_prev_mh) = forge_signed_manifest_bundle(&ForgeManifestInput {
+        template_json: &f.bundle.document_manifests[0],
+        alpha_sig_sec: &f.alpha_sig_sec,
+        ev_object_id: DOC_ID,
+        ev_prev_hash: None,
+        man_object_id: DOC_ID,
+        man_epoch: 2,
+        man_prev_hash: Some(&doc_m1_hash),
+    });
+    let mut b2 = f.bundle.clone();
+    b2.document_manifests.push(bad_prev_json);
+    let b2_json = resign_bundle_with_extra_leaf(
+        &f,
+        &mut b2,
+        TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+            object_kind: TransparencyManifestObjectKind::Document,
+            object_id: DOC_ID.to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            epoch: 2,
+            prev_hash: Some(doc_m1_hash),
+            manifest_hash: bad_prev_mh,
+        }),
+    );
+    let err2 = verify_provenance_bundle_offline(&b2_json, Some(&f.manifest_json), None, true)
+        .expect_err("manifest whose predecessor disagrees with signed event must fail closed");
+    assert!(
+        err2.to_string()
+            .contains("predecessor does not match verified event"),
+        "unexpected error: {err2}"
+    );
+}
+
+#[test]
+fn tlproof_rejects_cross_object_and_epoch_gap_manifest_predecessor() {
+    let f = build_valid_fixture(false, false);
+    let ctr_m1_val: serde_json::Value =
+        serde_json::from_str(&f.bundle.container_manifests[0]).expect("ctr1");
+    let ctr_m1_hash =
+        hash_canonical_domain(KeyingHashDomain::AccessManifest, &ctr_m1_val["manifest"]);
+    let doc_m1_val: serde_json::Value =
+        serde_json::from_str(&f.bundle.document_manifests[0]).expect("doc1");
+    let doc_m1_hash =
+        hash_canonical_domain(KeyingHashDomain::AccessManifest, &doc_m1_val["manifest"]);
+
+    // 1. Cross-object predecessor: container "ctr-other" epoch 2 citing "ctr-prov-test" epoch 1.
+    let (cross_json, cross_mh) = forge_signed_manifest_bundle(&ForgeManifestInput {
+        template_json: &f.bundle.container_manifests[0],
+        alpha_sig_sec: &f.alpha_sig_sec,
+        ev_object_id: "ctr-other",
+        ev_prev_hash: Some(&ctr_m1_hash),
+        man_object_id: "ctr-other",
+        man_epoch: 2,
+        man_prev_hash: Some(&ctr_m1_hash),
+    });
+    let mut b_cross = f.bundle.clone();
+    b_cross.container_manifests.push(cross_json);
+    let b_cross_json = resign_bundle_with_extra_leaf(
+        &f,
+        &mut b_cross,
+        TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+            object_kind: TransparencyManifestObjectKind::Container,
+            object_id: "ctr-other".to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            epoch: 2,
+            prev_hash: Some(ctr_m1_hash),
+            manifest_hash: cross_mh,
+        }),
+    );
+    let err_cross =
+        verify_provenance_bundle_offline(&b_cross_json, Some(&f.manifest_json), None, true)
+            .expect_err("cross-object previousManifestHash must fail closed");
+    assert!(
+        err_cross.to_string().contains("different objectId"),
+        "unexpected error: {err_cross}"
+    );
+
+    // 2. Epoch gap: document epoch 3 citing epoch 1 directly (skipping epoch 2).
+    let (gap_json, gap_mh) = forge_signed_manifest_bundle(&ForgeManifestInput {
+        template_json: &f.bundle.document_manifests[0],
+        alpha_sig_sec: &f.alpha_sig_sec,
+        ev_object_id: DOC_ID,
+        ev_prev_hash: Some(&doc_m1_hash),
+        man_object_id: DOC_ID,
+        man_epoch: 3,
+        man_prev_hash: Some(&doc_m1_hash),
+    });
+    let mut b_gap = f.bundle.clone();
+    b_gap.document_manifests.push(gap_json);
+    let b_gap_json = resign_bundle_with_extra_leaf(
+        &f,
+        &mut b_gap,
+        TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+            object_kind: TransparencyManifestObjectKind::Document,
+            object_id: DOC_ID.to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            epoch: 3,
+            prev_hash: Some(doc_m1_hash),
+            manifest_hash: gap_mh,
+        }),
+    );
+    let err_gap = verify_provenance_bundle_offline(&b_gap_json, Some(&f.manifest_json), None, true)
+        .expect_err("manifest skipping an epoch from previousManifestHash must fail closed");
+    assert!(
+        err_gap.to_string().contains("increment by 1"),
+        "unexpected error: {err_gap}"
     );
 }

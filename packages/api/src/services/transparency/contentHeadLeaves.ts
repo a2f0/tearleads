@@ -96,7 +96,11 @@ async function queryContentHeadLeafRows(
     .where(
       and(
         eq(transparencyLogPendingLeaves.logId, logId),
-        inArray(transparencyLogPendingLeaves.status, ["pending", "sequenced"]),
+        inArray(transparencyLogPendingLeaves.status, [
+          "pending",
+          "sequenced",
+          "quarantined",
+        ]),
         eq(transparencyLogPendingLeaves.leafKind, "document_content_head"),
         inArray(transparencyLogPendingLeaves.objectKey, objectKeys),
         inArray(

@@ -40,25 +40,6 @@ import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/l
 
 type PinnedCheckpoint = { readonly root: string; readonly size: number };
 
-async function deleteLoggedContentHead(logId: string, objectKey: string) {
-  await db
-    .delete(transparencyLogEntries)
-    .where(
-      and(
-        eq(transparencyLogEntries.logId, logId),
-        eq(transparencyLogEntries.objectKey, objectKey),
-      ),
-    );
-  await db
-    .delete(transparencyLogPendingLeaves)
-    .where(
-      and(
-        eq(transparencyLogPendingLeaves.logId, logId),
-        eq(transparencyLogPendingLeaves.objectKey, objectKey),
-      ),
-    );
-}
-
 describe("Phase 5 document_content_head transparency logging & proofs", () => {
   test("sync writes, pulls, and batch pulls chain document_content_head leaves and verify in Rust", async () => {
     const { app, provisioned, witness } =
@@ -251,20 +232,49 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
       u2Leaf.leafHash,
     );
 
-    // Dropping doc2's content-head leaf while keeping pending/corrupted state
-    // leaves doc1 verifiable.
-    await deleteLoggedContentHead(
-      provisioned.logId,
-      `content:${orgId}:${doc2.id}`,
-    );
+    // Quarantining doc2's content-head leaf (removed from committed
+    // transparency_log_entries and marked status="quarantined" in pending queue)
+    // isolates doc2 with per-item 409 conflict while leaving doc1 verifiable.
+    const doc2ObjectKey = `content:${orgId}:${doc2.id}`;
+    await db
+      .delete(transparencyLogEntries)
+      .where(
+        and(
+          eq(transparencyLogEntries.logId, provisioned.logId),
+          eq(transparencyLogEntries.objectKey, doc2ObjectKey),
+        ),
+      );
+    await db
+      .update(transparencyLogPendingLeaves)
+      .set({
+        processedAt: new Date(),
+        quarantineReason: "simulated_quarantine",
+        sequencedLeafIndex: null,
+        status: "quarantined",
+      })
+      .where(
+        and(
+          eq(transparencyLogPendingLeaves.logId, provisioned.logId),
+          eq(transparencyLogPendingLeaves.objectKey, doc2ObjectKey),
+        ),
+      );
     const afterDrop = await postJson("/documents/pulls/query", batchReq);
     expect(isQueryDocumentPullsResponse(afterDrop)).toBe(true);
     const item1 = afterDrop.results.find(
       (entry: { documentId: string }) => entry.documentId === doc1.id,
     );
-    expect("sync" in item1).toBe(true);
-    expect(item1.sync.updates[0]?.contentHead).toEqual(u1Head);
-    expect(DOCUMENT_SYNC_ERROR_CODES.conflict).toBe("document_sync_conflict");
+    const item2 = afterDrop.results.find(
+      (entry: { documentId: string }) => entry.documentId === doc2.id,
+    );
+    expect(item1 && "sync" in item1).toBe(true);
+    if (item1 && "sync" in item1) {
+      expect(item1.sync.updates[0]?.contentHead).toEqual(u1Head);
+    }
+    expect(item2 && "failure" in item2).toBe(true);
+    if (item2 && "failure" in item2) {
+      expect(item2.failure.status).toBe(409);
+      expect(item2.failure.body.code).toBe(DOCUMENT_SYNC_ERROR_CODES.conflict);
+    }
   });
 
   test("seeded POST /documents create attaches initialSync.acceptedOutgoingContentHeads and verifies its proof in Rust", async () => {

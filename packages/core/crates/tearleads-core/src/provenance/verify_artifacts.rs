@@ -16,7 +16,8 @@ use super::verify_identities::{
 use crate::canonical::parse_canonical_json_within;
 use crate::encode_lower_hex;
 use crate::keying::container::access::{
-    AccessEventBody, AccessManifest, hash_access_manifest, verify_signed_access_event,
+    AccessEventBody, AccessEventEvidence, AccessManifest, AccessManifestExpectations, Cited,
+    ExpectedAccessObject, hash_access_manifest, verify_access_manifest, verify_signed_access_event,
 };
 use crate::keying::limits::MAX_KEYING_ARTIFACT_VALUES;
 use crate::keying::principal::{PreviousStateHash, verify_signed_principal_state};
@@ -160,11 +161,32 @@ pub(super) fn extract_signer_triplet(
 }
 
 struct VerifiedManifestEntry {
+    object_id: String,
+    epoch: u64,
     manifest_hash: String,
     previous_manifest_hash: Option<String>,
     dependency_manifest_hashes: Vec<String>,
     cited_policy_heads: Vec<PrincipalHeadTuple>,
     leaf: TransparencyLeaf,
+}
+
+fn collect_cited_policy_heads(
+    manifest: &AccessManifest<'_>,
+    expected_org_id: &str,
+) -> KeyingResult<Vec<PrincipalHeadTuple>> {
+    let mut cited = Vec::with_capacity(manifest.referenced_principal_heads.len());
+    for h in &manifest.referenced_principal_heads {
+        cited.push((
+            expected_org_id.to_owned(),
+            h.principal_type.as_str(),
+            h.principal_id.as_str().to_owned(),
+            f64_to_pos_u64(h.version, "referencedPrincipalHead.version")?,
+            f64_to_pos_u64(h.key_epoch, "referencedPrincipalHead.keyEpoch")?,
+            h.state_hash.to_owned(),
+            h.key_fingerprint.to_owned(),
+        ));
+    }
+    Ok(cited)
 }
 
 fn verify_one_manifest_bundle(
@@ -199,15 +221,29 @@ fn verify_one_manifest_bundle(
             let manifest = AccessManifest::normalize(rec.get("manifest"))?;
             let hashed = hash_access_manifest(manifest, None)?;
             let mh = encode_lower_hex(&hashed.manifest_hash);
-            if hashed.manifest.event_hash != encode_lower_hex(&verified_ev.event_hash) {
-                return refuse(
-                    KeyingVerificationCode::HashMismatch,
-                    "access manifest eventHash does not match signed event",
-                );
-            }
+            let ev_hash = encode_lower_hex(&verified_ev.event_hash);
+            let u = &verified_ev.event.unsigned;
+            verify_access_manifest(
+                &hashed,
+                &AccessManifestExpectations {
+                    expected_manifest_hash: Cited::Text(&mh),
+                    event: AccessEventEvidence {
+                        event_hash: Cited::Text(&ev_hash),
+                        object_kind: Cited::Text(u.object_kind.as_str()),
+                        object_id: Cited::Text(u.object_id.as_str()),
+                        organization_id: Cited::Text(u.organization_id.as_str()),
+                        previous_manifest_hash: Cited::nullable(u.previous_manifest_hash),
+                    },
+                    expected_object: expected_doc_id.map(|doc_id| ExpectedAccessObject {
+                        object_kind: Cited::Text(expected_kind.as_str()),
+                        object_id: Cited::Text(doc_id),
+                    }),
+                    expected_previous_manifest_hash: None,
+                },
+                None,
+            )?;
             if hashed.manifest.object_kind.as_str() != expected_kind.as_str()
                 || hashed.manifest.organization_id.as_str() != expected_org_id
-                || expected_doc_id.is_some_and(|d| hashed.manifest.object_id.as_str() != d)
             {
                 return refuse(
                     KeyingVerificationCode::ObjectMismatch,
@@ -215,25 +251,12 @@ fn verify_one_manifest_bundle(
                 );
             }
             let ep = f64_to_pos_u64(hashed.manifest.epoch, "manifest.epoch")?;
-            let deps: Vec<String> = verified_ev
-                .event
-                .unsigned
+            let deps: Vec<String> = u
                 .dependency_manifest_hashes
                 .iter()
                 .map(|h| h.as_str().to_owned())
                 .collect();
-            let mut cited = Vec::with_capacity(hashed.manifest.referenced_principal_heads.len());
-            for h in &hashed.manifest.referenced_principal_heads {
-                cited.push((
-                    expected_org_id.to_owned(),
-                    h.principal_type.as_str(),
-                    h.principal_id.as_str().to_owned(),
-                    f64_to_pos_u64(h.version, "referencedPrincipalHead.version")?,
-                    f64_to_pos_u64(h.key_epoch, "referencedPrincipalHead.keyEpoch")?,
-                    h.state_hash.to_owned(),
-                    h.key_fingerprint.to_owned(),
-                ));
-            }
+            let cited = collect_cited_policy_heads(&hashed.manifest, expected_org_id)?;
             Ok((
                 hashed.manifest.object_id.as_str().to_owned(),
                 ep,
@@ -250,13 +273,15 @@ fn verify_one_manifest_bundle(
     verify_obligations(&obligations)?;
     let leaf = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
         object_kind: expected_kind,
-        object_id,
+        object_id: object_id.clone(),
         organization_id: expected_org_id.to_owned(),
         epoch,
         prev_hash: prev_hash.clone(),
         manifest_hash: manifest_hash.clone(),
     });
     Ok(VerifiedManifestEntry {
+        object_id,
+        epoch,
         manifest_hash,
         previous_manifest_hash: prev_hash,
         dependency_manifest_hashes: dep_hashes,
@@ -274,8 +299,8 @@ fn verify_manifest_bundles(
     verified_policy_heads: &BTreeSet<PrincipalHeadTuple>,
     leaves: &mut Vec<TransparencyLeaf>,
 ) -> KeyingResult<(BTreeSet<String>, Vec<String>)> {
-    let mut verified_hashes = BTreeSet::new();
-    let mut predecessor_refs = Vec::new();
+    let mut verified_by_hash: BTreeMap<String, (String, u64)> = BTreeMap::new();
+    let mut entries = Vec::with_capacity(bundles.len());
     let mut dependency_refs = Vec::new();
     for raw in bundles {
         let entry = verify_one_manifest_bundle(
@@ -293,22 +318,52 @@ fn verify_manifest_bundles(
                 );
             }
         }
-        if let Some(prev) = entry.previous_manifest_hash {
-            predecessor_refs.push(prev);
-        }
-        dependency_refs.extend(entry.dependency_manifest_hashes);
-        verified_hashes.insert(entry.manifest_hash);
-        leaves.push(entry.leaf);
+        dependency_refs.extend(entry.dependency_manifest_hashes.iter().cloned());
+        verified_by_hash.insert(
+            entry.manifest_hash.clone(),
+            (entry.object_id.clone(), entry.epoch),
+        );
+        leaves.push(entry.leaf.clone());
+        entries.push(entry);
     }
-    for prev in &predecessor_refs {
-        if !verified_hashes.contains(prev) {
-            return refuse(
-                KeyingVerificationCode::MissingDependency,
-                "access manifest cites a previousManifestHash absent from verified manifests",
-            );
+    for entry in &entries {
+        match (&entry.previous_manifest_hash, entry.epoch) {
+            (None, 1) => {}
+            (Some(_), 1) => {
+                return refuse(
+                    KeyingVerificationCode::StalePredecessor,
+                    "genesis access manifest epoch 1 must not cite previousManifestHash",
+                );
+            }
+            (None, _) => {
+                return refuse(
+                    KeyingVerificationCode::MissingDependency,
+                    "non-genesis access manifest must cite previousManifestHash",
+                );
+            }
+            (Some(prev), ep) => {
+                let Some((prev_obj_id, prev_epoch)) = verified_by_hash.get(prev) else {
+                    return refuse(
+                        KeyingVerificationCode::MissingDependency,
+                        "access manifest cites a previousManifestHash absent from verified manifests",
+                    );
+                };
+                if prev_obj_id != &entry.object_id {
+                    return refuse(
+                        KeyingVerificationCode::ObjectMismatch,
+                        "access manifest previousManifestHash belongs to a different objectId",
+                    );
+                }
+                if ep != prev_epoch.saturating_add(1) {
+                    return refuse(
+                        KeyingVerificationCode::StalePredecessor,
+                        "access manifest epoch must increment by 1 from previousManifestHash",
+                    );
+                }
+            }
         }
     }
-    Ok((verified_hashes, dependency_refs))
+    Ok((verified_by_hash.into_keys().collect(), dependency_refs))
 }
 
 pub(super) struct VerifiedBundleArtifacts {
