@@ -182,7 +182,13 @@ test("Rust production and test files use dedicated budgets and track too_many_ar
   repo.write(
     "crates/a/src/args.rs",
     [
-      "#[allow(clippy::too_many_arguments)]",
+      "#![allow(clippy::too_many_arguments)]",
+      "// #[allow(clippy::too_many_arguments)]",
+      'const RAW: &str = r#"#[allow(clippy::too_many_arguments)]"#;',
+      'const PREFIX: &str = "#[";',
+      "#[allow(",
+      "    clippy::too_many_arguments, // FFI (C ABI) ]",
+      ")]",
       "fn f1() {}",
       "#[expect(",
       "    clippy::too_many_arguments,",
@@ -198,7 +204,7 @@ test("Rust production and test files use dedicated budgets and track too_many_ar
   const argResult = repo.scan();
   expect(argResult.code).toBe(1);
   expect(argResult.output).toContain(
-    "crates/a/src/args.rs: rustTooManyArguments count is 3 but baseline allows 0",
+    "crates/a/src/args.rs: rustTooManyArguments count is 4 but baseline allows 0",
   );
   expect(argResult.output).toContain(
     "crates/a/src/raw.rs: todo count is 1 but baseline allows 0",
@@ -207,7 +213,7 @@ test("Rust production and test files use dedicated budgets and track too_many_ar
   repo.write("crates/a/src/raw.rs", "pub fn raw() {}\n");
   repo.baseline({
     ...emptyBaseline,
-    suppressions: { "crates/a/src/args.rs": { rustTooManyArguments: 3 } },
+    suppressions: { "crates/a/src/args.rs": { rustTooManyArguments: 4 } },
   });
   expect(repo.scan().code).toBe(0);
 
