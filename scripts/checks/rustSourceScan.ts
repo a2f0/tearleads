@@ -61,8 +61,8 @@ function skipRawString(source: string, i: number): number {
 function skipCharLiteral(source: string, i: number): number {
   if (source[i] !== "'") return -1;
   if (source[i + 1] === "\\") {
-    const end = source.indexOf("'", i + 2);
-    return end >= 0 && end <= i + 10 ? end + 1 : -1;
+    const end = source.indexOf("'", i + 3);
+    return end >= 0 && end <= i + 12 ? end + 1 : -1;
   }
   return source[i + 2] === "'" && source[i + 1] !== "\n" ? i + 3 : -1;
 }

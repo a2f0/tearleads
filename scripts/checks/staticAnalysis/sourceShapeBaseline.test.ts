@@ -184,8 +184,10 @@ test("Rust production and test files use dedicated budgets and track too_many_ar
     [
       "#![allow(clippy::too_many_arguments)]",
       "// #[allow(clippy::too_many_arguments)]",
+      "/* /* nested */ #[allow(clippy::too_many_arguments)] */",
       'const RAW: &str = r#"#[allow(clippy::too_many_arguments)]"#;',
       'const PREFIX: &str = "#[";',
+      "const CHARS: (char, char, char, char) = ('\"','\\'','\"','\\u{10FFFF}');",
       "#[allow(",
       "    clippy::too_many_arguments, // FFI (C ABI) ]",
       ")]",
