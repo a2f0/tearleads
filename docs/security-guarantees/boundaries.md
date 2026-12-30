@@ -227,8 +227,9 @@ Gate 2 log storage, read/proof/monitor routes, sequencing, checkpoint signing,
 external C2SP witnessing, `root_identity_pop` registration/readback, and
 business-route pending-leaf writers, and Gate 3 adds client
 `transparency_log_pins`, `.tbu` anchor merge, and fail-closed verification
-across sync, auth, and admin routes (verified in witnessed live-API parity;
-app/SDK/headless-mobile manifest wiring and tier manifest/witness rollout
+across sync, auth, and admin routes, plus host trust-manifest wiring across
+`@tearleads/client-sdk`, web, Electrobun, and Capacitor foreground/headless
+sync (staging/production tier manifest publication and external witness rollout
 remain pending). Even with an active trust manifest, Merkle proofs prove
 inclusion in a logged view and consistency with a prior pin; they do not
 prevent withholding or first-contact split views without a prior checkpoint,
@@ -487,8 +488,8 @@ comparison, and derived target hash before encrypting or decrypting.
 Durable per-`logId` transparency pins and fail-closed engine proof enforcement
 are implemented per the
 [transparency architecture ADR](../keying-design/transparency-adr.md)
-([#3771](https://github.com/a2f0/tearleads/issues/3771)) and verified in
-witnessed live-API parity; activating them in shipped apps requires wiring
-tier trust manifests through the app, SDK, and headless-mobile hosts plus
-deploying pinned tier manifests and external C2SP witnesses, with cross-device
-checkpoint gossip remaining optional.
+([#3771](https://github.com/a2f0/tearleads/issues/3771)), verified in
+witnessed live-API parity and `tearleads-sim`, and wired across app, SDK,
+Electrobun, and Capacitor foreground/headless hosts; activating them in shipped
+apps requires deploying pinned tier manifests and external C2SP witnesses, with
+cross-device checkpoint gossip remaining optional.

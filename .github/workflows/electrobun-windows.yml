@@ -241,6 +241,7 @@ jobs:
           BUILD_GIT_SHA: ${{ github.sha }}
           SENTRY_ELECTROBUN_STAGING_DSN: ${{ vars.SENTRY_ELECTROBUN_STAGING_DSN }}
           SENTRY_ELECTROBUN_PRODUCTION_DSN: ${{ vars.SENTRY_ELECTROBUN_PRODUCTION_DSN }}
+          BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON: ${{ matrix.tier == 'production' && vars.TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON || vars.TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON }}
         run: |
           cd "$(cygpath -u "$RUNNER_TEMP")/windows-release"
           sh scripts/lib/installDependencies.sh

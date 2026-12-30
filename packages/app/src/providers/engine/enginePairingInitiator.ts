@@ -48,7 +48,6 @@ export async function openEphemeralPairingEngineClient(
       client,
       hostConfig.apiBaseUrl,
       null,
-      hostConfig.transparencyTrustManifestJson,
     );
     return client;
   } catch (error: unknown) {

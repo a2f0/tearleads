@@ -131,9 +131,10 @@ end
 
 # Vite client settings each file may provide for the selected tier. Production
 # reads them from its shared.env only, never the server-oriented prod/app.env.
-# Staging takes only explicitly shared settings from its shared.env and only the
-# native RevenueCat client settings from its app.env, so production keys and
-# unrelated deploy values cannot leak into a staging app.
+# Staging takes only explicitly shared settings from its shared.env and only its
+# tier-scoped client settings (RevenueCat keys and
+# VITE_TRANSPARENCY_TRUST_MANIFEST_JSON) from its app.env, so production keys
+# and unrelated deploy values cannot leak into a staging app.
 def native_release_vite_env_names(file_name)
   if NATIVE_RELEASE_TIER == 'staging'
     file_name == 'app.env' ? NATIVE_STAGING_ENV_NAMES : NATIVE_SHARED_VITE_ENV_NAMES
