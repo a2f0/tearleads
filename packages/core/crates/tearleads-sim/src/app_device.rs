@@ -82,6 +82,8 @@ pub struct AppDevice {
     app: Option<OpenApp>,
     /// Completed remote workflow results observed from `SyncStatus`.
     pub(crate) remote_workflow_results: Vec<pb::RemoteWorkflowResult>,
+    /// Optional Gate 3 transparency trust manifest JSON passed to `SyncInit` and enrollment.
+    transparency_trust_manifest_json: Option<String>,
 }
 
 impl std::fmt::Debug for AppDevice {
@@ -116,6 +118,7 @@ impl AppDevice {
         let mut database_key = [0_u8; 32];
         RngPort::fill_bytes(&mut rng, &mut database_key)?;
         let blobs = AppBlobs::default();
+        let transparency_trust_manifest_json = lock_server(server)?.transparency_manifest_json();
         let mut device = Self {
             name: name.to_owned(),
             user: user.clone(),
@@ -136,6 +139,7 @@ impl AppDevice {
             online: true,
             app: None,
             remote_workflow_results: Vec::new(),
+            transparency_trust_manifest_json,
         };
         device.open()?;
         device.enroll(is_genesis)?;
@@ -150,6 +154,14 @@ impl AppDevice {
 
     fn enroll(&mut self, is_genesis: bool) -> Result<(), SimError> {
         let mut client = SyncHttpClient::new(SIM_API_ORIGIN, self.network.http(), &self.clock)?;
+        if let Some(ref raw_manifest) = self.transparency_trust_manifest_json {
+            let manifest =
+                tearleads_core::transparency::parse_transparency_trust_manifest(raw_manifest)
+                    .map_err(|e| {
+                        SimError::Internal(format!("invalid sim transparency manifest: {e}"))
+                    })?;
+            client.set_transparency_manifest(Some(manifest));
+        }
         client.set_session(SessionContext {
             user_id: self.user.user_id.clone(),
             token: self.session.token.clone(),
@@ -263,6 +275,11 @@ impl AppDevice {
         }
     }
 
+    /// Overrides the transparency trust manifest JSON passed to `SyncInit`.
+    pub fn set_transparency_trust_manifest_json(&mut self, manifest_json: Option<String>) {
+        self.transparency_trust_manifest_json = manifest_json;
+    }
+
     /// Starts the engine's sync runtime in the app's order: the session first,
     /// then the credentials of the enrolled device.
     fn run_sync(&mut self) -> Result<(), SimError> {
@@ -274,7 +291,7 @@ impl AppDevice {
                 app_kind: Some(APP_KIND.to_owned()),
                 user_id: self.user.user_id.clone(),
                 device_id,
-                transparency_trust_manifest_json: None,
+                transparency_trust_manifest_json: self.transparency_trust_manifest_json.clone(),
                 loro_lifetime: None,
             },
         )?;
