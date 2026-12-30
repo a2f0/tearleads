@@ -29,7 +29,8 @@ use crate::remote_tape::{
     RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec, TapeRun, encode_sync_error_payload,
 };
 use crate::remote_tape_transparency::{
-    mark_transparency_incident_rolled_back, run_in_transparency_commit_savepoint,
+    is_taped_security_violation, mark_transparency_incident_rolled_back,
+    persist_taped_transparency_violations, run_in_transparency_commit_savepoint,
 };
 use crate::sync_effects::{StepHttpPort, TapePhase};
 use crate::sync_runtime::WasmSyncRuntime;
@@ -240,7 +241,9 @@ impl WasmSyncRuntime {
         if let Some(mut refusal) = input.refused.take()
             && !std::mem::replace(&mut run.has_recorded_refusal, true)
         {
-            if !matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }) {
+            if !matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. })
+                && !is_taped_security_violation(&run.transparency_snapshots, &refusal)
+            {
                 mark_transparency_incident_rolled_back(&mut refusal);
             }
             record_workflow_keying_incident(
@@ -283,9 +286,20 @@ impl WasmSyncRuntime {
                 &run.now_iso,
             )
         });
-        let (answers, _, transparency_snapshots, phase) = http.into_tape_parts_with_snapshots();
+        let (answers, _, mut transparency_snapshots, phase) = http.into_tape_parts_with_snapshots();
         let read_chain = !answers.is_empty();
         let mut invalidate_slices = Vec::new();
+        let api_origin = self.engine.config().api_origin.clone();
+        if loaded.is_err() {
+            let _ = persist_taped_transparency_violations(
+                &mut storage,
+                &api_origin,
+                crate::remote_operations::incident_operation(run.spec.operation_name()),
+                None,
+                &run.now_iso,
+                &mut transparency_snapshots,
+            );
+        }
         let refusal = match loaded {
             Ok(Some(signer))
                 if awaited
@@ -315,14 +329,15 @@ impl WasmSyncRuntime {
                 _ => err,
             },
         };
-        let api_origin = self.engine.config().api_origin.clone();
-        record_workflow_keying_incident(
-            &mut storage,
-            &api_origin,
-            &run.spec,
-            &refusal,
-            &run.now_iso,
-        );
+        if !is_taped_security_violation(&transparency_snapshots, &refusal) {
+            record_workflow_keying_incident(
+                &mut storage,
+                &api_origin,
+                &run.spec,
+                &refusal,
+                &run.now_iso,
+            );
+        }
         Some(RemoteStepOutcome::Finished {
             ok: false,
             payload: encode_sync_error_payload(

@@ -33,6 +33,7 @@ use crate::transparency::{
 
 #[path = "transparency_gate_tape.rs"]
 mod tape_support;
+pub use tape_support::recorded_violation_to_sync_error;
 
 /// Canonical HTTP request header carrying client-known transparency checkpoints.
 pub const KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER: &str = "X-Tearleads-Known-Checkpoints";
@@ -411,18 +412,20 @@ impl DefaultSyncLaneExecutor {
     }
 }
 
-/// Checks and increments `retries` after a concurrent pin advance, returning an
-/// error once [`MAX_TRANSPARENCY_CONCURRENT_RETRIES`] is exhausted.
+/// Checks and increments `retries` after a concurrent pin advance, returning a
+/// transient [`SyncError::ReadDeferred`] error once
+/// [`MAX_TRANSPARENCY_CONCURRENT_RETRIES`] is exhausted so callers retry later
+/// instead of permanently refusing a valid member or record.
 ///
 /// # Errors
-/// Returns [`SyncError::Protocol`] when `retries` has reached the retry cap.
+/// Returns [`SyncError::ReadDeferred`] when `retries` has reached the retry cap.
 pub fn advance_concurrent_pin_retry(
     operation: &str,
     retries: &mut u8,
     moved_log_ids: &[String],
 ) -> Result<(), SyncError> {
     if *retries >= MAX_TRANSPARENCY_CONCURRENT_RETRIES {
-        return Err(SyncError::Protocol(format!(
+        return Err(SyncError::ReadDeferred(format!(
             "{operation} exhausted transparency concurrent pin retries for logs [{}]",
             moved_log_ids.join(", ")
         )));

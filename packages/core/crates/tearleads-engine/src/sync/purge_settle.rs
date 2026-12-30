@@ -61,6 +61,8 @@ where
                         | SyncError::Keying(_)
                         | SyncError::Crypto(_)
                         | SyncError::Protocol(_)
+                        | SyncError::TransparencyProofRefused(_)
+                        | SyncError::TransparencySecurityViolation(_)
                         | SyncError::Repo(
                             RepoError::RollbackDetected(_) | RepoError::EquivocationDetected(_),
                         )

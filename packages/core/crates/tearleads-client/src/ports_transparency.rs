@@ -46,6 +46,9 @@ pub struct RecordedTransparencyViolation {
     pub evidence_hashes: StringMap<String>,
     /// Incident recording outcome from the first verification pass.
     pub incident_recording: RecordedIncidentStatus,
+    /// Whether this violation has already been durably written to
+    /// `security_incidents` outside a rolled-back outer workflow savepoint.
+    pub durable_outside_savepoint: bool,
 }
 
 /// Recorded transparency-pin capture and enforcement replay state for one

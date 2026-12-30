@@ -33,6 +33,30 @@ fn from_recorded_status(status: &RecordedIncidentStatus) -> IncidentRecordingOut
     }
 }
 
+/// Reconstructs a [`SyncError::TransparencySecurityViolation`] from a taped
+/// [`RecordedTransparencyViolation`], optionally marking its incident recording
+/// as rolled-back (`Failed`) so post-rollback persistence writes it once.
+#[must_use]
+pub fn recorded_violation_to_sync_error(
+    rec: &RecordedTransparencyViolation,
+    rolled_back: bool,
+) -> SyncError {
+    let incident_recording = if rolled_back {
+        IncidentRecordingOutcome::Failed("outer savepoint rolled back".to_owned())
+    } else {
+        from_recorded_status(&rec.incident_recording)
+    };
+    SyncError::TransparencySecurityViolation(Box::new(TransparencySecurityViolationError {
+        refusal: rec.refusal.clone(),
+        incident: TransparencyIncidentReport {
+            log_id: rec.log_id.clone(),
+            code: rec.code,
+            evidence_hashes: rec.evidence_hashes.clone(),
+            incident_recording,
+        },
+    }))
+}
+
 /// Replays a previously recorded non-`Pending` tape state without re-running
 /// transparency verification or CAS against live pins.
 pub(super) fn replay_taped_transparency_state<S, T, F>(
@@ -75,17 +99,7 @@ where
             Err(SyncError::TransparencyProofRefused(refusal.clone()))
         }
         TransparencyTapeStepState::SecurityViolation(rec) => {
-            Err(SyncError::TransparencySecurityViolation(Box::new(
-                TransparencySecurityViolationError {
-                    refusal: rec.refusal.clone(),
-                    incident: TransparencyIncidentReport {
-                        log_id: rec.log_id.clone(),
-                        code: rec.code,
-                        evidence_hashes: rec.evidence_hashes.clone(),
-                        incident_recording: from_recorded_status(&rec.incident_recording),
-                    },
-                },
-            )))
+            Err(recorded_violation_to_sync_error(rec, false))
         }
     }
 }
@@ -118,6 +132,7 @@ pub(super) fn record_taped_transparency_result<T>(
                 code: violation.incident.code,
                 evidence_hashes: violation.incident.evidence_hashes.clone(),
                 incident_recording: to_recorded_status(&violation.incident.incident_recording),
+                durable_outside_savepoint: false,
             }))
         }
         Err(_) => return,

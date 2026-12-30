@@ -25,7 +25,7 @@ use crate::remote_tape::{
     is_mutating_http_request,
 };
 use crate::remote_tape_transparency::{
-    finish_intent_tape_phase, mark_transparency_incident_rolled_back, run_in_transparency_savepoint,
+    finish_intent_tape_phase, run_in_transparency_savepoint, settle_rolled_back_taped_violations,
 };
 use crate::sync_effects::{IntentReplayOpState, PendingHttpOp, StepHttpPort};
 use crate::sync_intent_eligible::{
@@ -446,27 +446,41 @@ impl WasmSyncRuntime {
                 )
             },
         );
-        if let Some(err) = replay_err.as_mut() {
-            mark_transparency_incident_rolled_back(err);
-        }
+        settle_rolled_back_taped_violations(
+            &mut storage,
+            &api_origin,
+            "local_intents.replay",
+            &op.now_iso,
+            matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }),
+            &mut op.transparency_snapshots,
+            replay_err.as_mut(),
+        );
         if let Some(err) = &replay_err {
             record_intent_keying_incident(&mut storage, &api_origin, &op.work, err, &op.now_iso);
         }
         if matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. })
             && let Some(new_held) = committed_held
         {
-            apply_held_citations_delta(
-                self.engine.held_citations_mut(),
-                &op.initial_held_citations,
-                new_held,
-            );
-            scratch_exec.set_replay_eviction_since(None);
-            scratch_exec.replay_evictions_since(op.initial_cache_eviction_epoch);
-            // The replayed mutations moved the checkpoints of what they changed.
-            scratch_exec.note_trust_commit();
-            scratch_exec.replace_hinted_user_key_epochs(self.hinted_user_key_epochs.clone());
-            self.executor = Some(scratch_exec);
+            self.commit_intent_replay_executor(op, scratch_exec, new_held);
         }
         (outcome, replay_err)
+    }
+
+    fn commit_intent_replay_executor(
+        &mut self,
+        op: &IntentReplayOpState,
+        mut exec: tearleads_engine::sync::executor::DefaultSyncLaneExecutor,
+        held: HeldProjectionCitations,
+    ) {
+        apply_held_citations_delta(
+            self.engine.held_citations_mut(),
+            &op.initial_held_citations,
+            held,
+        );
+        exec.set_replay_eviction_since(None);
+        exec.replay_evictions_since(op.initial_cache_eviction_epoch);
+        exec.note_trust_commit();
+        exec.replace_hinted_user_key_epochs(self.hinted_user_key_epochs.clone());
+        self.executor = Some(exec);
     }
 }

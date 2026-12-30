@@ -32,7 +32,8 @@ use crate::remote_tape::{
     push_invalidation_effect,
 };
 use crate::remote_tape_transparency::{
-    finish_tape_phase, mark_transparency_incident_rolled_back, run_in_transparency_savepoint,
+    finish_tape_phase, has_taped_security_violation, run_in_transparency_savepoint,
+    settle_rolled_back_taped_violations,
 };
 use crate::sync_effects::StepHttpPort;
 #[cfg(test)]
@@ -266,6 +267,7 @@ impl WasmSyncRuntime {
             precommit.as_ref(),
             kept_err,
             auth_scratch.as_mut(),
+            transparency_snapshots,
             &mut step_result,
         );
         self.apply_tape_step_outcome(
@@ -292,11 +294,18 @@ impl WasmSyncRuntime {
         precommit: Option<&YieldPrecommit>,
         mut kept_err: Option<SyncError>,
         mut auth_scratch: Option<&mut AuthRuntimeScratch>,
+        transparency_snapshots: &mut [TransparencyTapeSnapshot],
         step_result: &mut RemoteStepOutcome,
     ) {
-        if let Some(err) = kept_err.as_mut() {
-            mark_transparency_incident_rolled_back(err);
-        }
+        settle_rolled_back_taped_violations(
+            storage,
+            api_origin,
+            crate::remote_operations::incident_operation(input.spec.operation_name()),
+            input.now_iso,
+            matches!(step_result, RemoteStepOutcome::Finished { ok: true, .. }),
+            transparency_snapshots,
+            kept_err.as_mut(),
+        );
         if let Some(user_id) = auth_scratch.as_mut().and_then(|s| s.removed_for.take()) {
             self.keep_found_removal(host, &user_id, input.now_iso, precommit_replay);
         }
@@ -316,18 +325,22 @@ impl WasmSyncRuntime {
         if has_failed(step_result, auth_scratch.as_deref()) {
             let _ = cleanup_refused_precommit(storage, precommit_replay, completed);
         }
+        let mut recorded_rotation_incident = false;
         if let Some(SyncError::OwnDevice(OwnDeviceFault::Removed { user_id })) = &kept_err {
             self.remember_own_removal(host, user_id, input.now_iso);
         } else if let Some(ref err) = kept_err {
             record_workflow_keying_incident(storage, api_origin, input.spec, err, input.now_iso);
-            // Nobody asked for a rotation, so nobody else tells who shows incidents.
-            if input.spec.operation_name() == "flushPersonalOrgRotation"
-                && let RemoteStepOutcome::Finished {
-                    invalidate_slices, ..
-                } = step_result
-            {
-                invalidate_slices.push("system-monitor");
-            }
+            recorded_rotation_incident = true;
+        }
+        // Nobody asked for a rotation, so nobody else tells who shows incidents.
+        if input.spec.operation_name() == "flushPersonalOrgRotation"
+            && (recorded_rotation_incident || has_taped_security_violation(transparency_snapshots))
+            && let RemoteStepOutcome::Finished {
+                invalidate_slices, ..
+            } = step_result
+            && !invalidate_slices.contains(&"system-monitor")
+        {
+            invalidate_slices.push("system-monitor");
         }
     }
 

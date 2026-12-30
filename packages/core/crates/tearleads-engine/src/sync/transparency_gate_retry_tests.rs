@@ -157,9 +157,11 @@ fn three_advances<'a>(
 
 fn assert_exhausted(err: &SyncError) {
     assert!(
-        matches!(err, SyncError::Protocol(m) if m.contains("exhausted")),
-        "expected retry exhaustion error, got {err:?}"
+        matches!(err, SyncError::ReadDeferred(m) if m.contains("exhausted")),
+        "expected transient ReadDeferred retry exhaustion error, got {err:?}"
     );
+    assert!(err.is_transient_failure());
+    assert!(err.is_temporary());
 }
 
 #[test]

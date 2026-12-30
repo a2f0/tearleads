@@ -35,7 +35,7 @@ use crate::remote_tape::{
     http_request_digest, is_mutating_http_request, push_invalidation_effect,
 };
 use crate::remote_tape_transparency::{
-    mark_transparency_incident_rolled_back, run_in_transparency_savepoint,
+    run_in_transparency_savepoint, settle_rolled_back_taped_violations,
 };
 use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
@@ -323,9 +323,15 @@ impl WasmSyncRuntime {
                 )
             },
         );
-        if let Some(err) = refusal.as_mut() {
-            mark_transparency_incident_rolled_back(err);
-        }
+        settle_rolled_back_taped_violations(
+            &mut storage,
+            &api_origin,
+            crate::remote_operations::incident_operation(st.spec.operation_name()),
+            &st.now_iso,
+            keeps_rows && matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }),
+            &mut st.transparency_snapshots,
+            refusal.as_mut(),
+        );
         if let Some(err) = &refusal {
             record_workflow_keying_incident(&mut storage, &api_origin, &st.spec, err, &st.now_iso);
         }

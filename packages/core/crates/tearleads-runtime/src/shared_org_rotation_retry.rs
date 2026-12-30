@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "shared_org_rotation_drive.rs"]
 mod drive;
+#[cfg(test)]
+pub(crate) use drive::runtime_tests::{seed_admin_requester_for, seed_directory_user};
 #[path = "shared_org_rotation_types.rs"]
 mod types;
 

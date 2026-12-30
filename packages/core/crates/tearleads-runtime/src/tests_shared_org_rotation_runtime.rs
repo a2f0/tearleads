@@ -91,7 +91,7 @@ pub(super) fn pause_org(
     let _ = SetOrgSyncPauseResponse::decode(payload.as_slice()).unwrap();
 }
 
-pub(super) fn seed_admin_requester(host: &NativeCallbackHost, org_id: &str) {
+pub(crate) fn seed_admin_requester_for(host: &NativeCallbackHost, org_id: &str, user_id: &str) {
     let mut storage = HostStoragePort::new(host);
     storage
         .exec(&SqlQuery {
@@ -101,10 +101,14 @@ pub(super) fn seed_admin_requester(host: &NativeCallbackHost, org_id: &str) {
                 .to_owned(),
             bindings: vec![
                 SqlValue::Text(org_id.to_owned()),
-                SqlValue::Text(TEST_USER_ID.to_owned()),
+                SqlValue::Text(user_id.to_owned()),
             ],
         })
         .unwrap();
+}
+
+pub(super) fn seed_admin_requester(host: &NativeCallbackHost, org_id: &str) {
+    seed_admin_requester_for(host, org_id, TEST_USER_ID);
 }
 
 pub(super) fn seed_cached_refusals(
@@ -191,8 +195,14 @@ pub(super) fn install_enrolled_credentials(install: &mut Install) -> Value {
     )
 }
 
-pub(super) fn seed_due_org(host: &NativeCallbackHost, org_id: &str) {
-    seed_admin_requester(host, org_id);
+pub(crate) fn seed_directory_user(
+    host: &NativeCallbackHost,
+    org_id: &str,
+    user_id: &str,
+    sort_order: i64,
+    signing_fp: &str,
+    encapsulation_fp: &str,
+) {
     let mut storage = HostStoragePort::new(host);
     storage
         .exec(&SqlQuery {
@@ -202,16 +212,24 @@ pub(super) fn seed_due_org(host: &NativeCallbackHost, org_id: &str) {
                      created_at, status, profile_document_id, joined_at, updated_at,
                      disabled_at, disabled_by_user_id, leave_request, two_factor_required,
                      user_key_epoch)
-                    VALUES (?1, ?2, 0, 'fp-sign', 'fp-enc', 0, '2026-01-01T00:00:00Z',
+                    VALUES (?1, ?2, ?3, ?4, ?5, 0, '2026-01-01T00:00:00Z',
                             'active', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',
                             NULL, NULL, NULL, 0, 1)"#
                 .to_owned(),
             bindings: vec![
                 SqlValue::Text(org_id.to_owned()),
-                SqlValue::Text(CAROL.to_owned()),
+                SqlValue::Text(user_id.to_owned()),
+                SqlValue::Integer(sort_order),
+                SqlValue::Text(signing_fp.to_owned()),
+                SqlValue::Text(encapsulation_fp.to_owned()),
             ],
         })
         .unwrap();
+}
+
+pub(super) fn seed_due_org(host: &NativeCallbackHost, org_id: &str) {
+    seed_admin_requester(host, org_id);
+    seed_directory_user(host, org_id, CAROL, 0, "fp-sign", "fp-enc");
 }
 
 pub(super) fn connect_with_orgs(install: &mut Install, orgs: &[(&str, bool)]) {

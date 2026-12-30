@@ -4,7 +4,10 @@
 //! aborted savepoint.
 
 use serde_json::Value;
-use tearleads_client::ports::{PortError, SqlQuery, StoragePort};
+use tearleads_client::ports::{
+    PortError, RecordedIncidentStatus, SqlQuery, StoragePort, TransparencyTapeSnapshot,
+    TransparencyTapeStepState,
+};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::transparency_pins::{
     TransparencyLogPin, list_transparency_log_pins, merge_verified_transparency_log_pin_monotonic,
@@ -12,6 +15,8 @@ use tearleads_client::repos::transparency_pins::{
 use tearleads_engine::backup::IncidentRecordingOutcome;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
+use tearleads_engine::sync::transparency_gate::recorded_violation_to_sync_error;
 
 use crate::commands_remote_rotation_marker::{
     YieldPrecommit, read_yield_precommit, refuse_unmarked_request,
@@ -90,6 +95,102 @@ pub(crate) fn mark_transparency_incident_rolled_back(err: &mut SyncError) {
     {
         violation.incident.incident_recording =
             IncidentRecordingOutcome::Failed("outer savepoint rolled back".to_owned());
+    }
+}
+
+/// Durably persists every taped `TransparencySecurityViolation` recorded inside
+/// a now-rolled-back outer savepoint exactly once, so swallowed member/signer
+/// violations (for example in shared-org rotation or folder share) survive
+/// yields and commits without double-counting on subsequent tape passes.
+///
+/// Returns `true` if at least one incident was written on this call.
+pub(crate) fn persist_taped_transparency_violations<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    operation: &str,
+    organization_id: Option<&str>,
+    now_iso: &str,
+    snapshots: &mut [TransparencyTapeSnapshot],
+) -> bool {
+    let mut persisted_any = false;
+    for snapshot in snapshots {
+        let TransparencyTapeStepState::SecurityViolation(ref mut rec) = snapshot.state else {
+            continue;
+        };
+        if rec.durable_outside_savepoint {
+            continue;
+        }
+        if !matches!(rec.incident_recording, RecordedIncidentStatus::NotRetained) {
+            let err = recorded_violation_to_sync_error(rec, true);
+            record_keying_security_incident(
+                storage,
+                Some(api_origin),
+                operation,
+                "principal",
+                None,
+                organization_id,
+                &err,
+                now_iso,
+            );
+            rec.incident_recording =
+                RecordedIncidentStatus::Recorded("persisted-outside-savepoint".to_owned());
+            persisted_any = true;
+        }
+        rec.durable_outside_savepoint = true;
+    }
+    persisted_any
+}
+
+/// Returns `true` when `err` is a `TransparencySecurityViolation` already
+/// durably persisted from `snapshots` outside a rolled-back savepoint.
+pub(crate) fn is_taped_security_violation(
+    snapshots: &[TransparencyTapeSnapshot],
+    err: &SyncError,
+) -> bool {
+    let SyncError::TransparencySecurityViolation(violation) = err else {
+        return false;
+    };
+    snapshots.iter().any(|snap| {
+        matches!(
+            &snap.state,
+            TransparencyTapeStepState::SecurityViolation(rec)
+                if rec.durable_outside_savepoint
+                    && rec.log_id == violation.incident.log_id
+                    && rec.code == violation.incident.code
+        )
+    })
+}
+
+/// Returns `true` if `snapshots` contains any recorded transparency security
+/// violation (whether persisted on an earlier yield or the current pass).
+pub(crate) fn has_taped_security_violation(snapshots: &[TransparencyTapeSnapshot]) -> bool {
+    snapshots
+        .iter()
+        .any(|snap| matches!(snap.state, TransparencyTapeStepState::SecurityViolation(_)))
+}
+
+/// Settles post-savepoint transparency violation durability for any
+/// tape-replaying workflow: persists rolled-back taped violations once outside
+/// the aborted savepoint, and marks `err` rolled-back only if it was not
+/// already covered by `snapshots`.
+pub(crate) fn settle_rolled_back_taped_violations<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    operation: &str,
+    now_iso: &str,
+    committed: bool,
+    snapshots: &mut [TransparencyTapeSnapshot],
+    err: Option<&mut SyncError>,
+) {
+    if !committed {
+        let _ = persist_taped_transparency_violations(
+            storage, api_origin, operation, None, now_iso, snapshots,
+        );
+    }
+    if let Some(err) = err
+        && !is_taped_security_violation(snapshots, err)
+    {
+        mark_transparency_incident_rolled_back(err);
     }
 }
 

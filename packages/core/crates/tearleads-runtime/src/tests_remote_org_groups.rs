@@ -44,6 +44,8 @@ mod names_readers;
 mod rebuild;
 #[path = "tests_remote_org_group_recipients.rs"]
 mod recipients;
+#[path = "tests_remote_org_rotation_transparency.rs"]
+mod rotation_transparency;
 pub(crate) use asking::known_organization;
 use names::{FOLDER_ID, create, head_json};
 
@@ -82,20 +84,28 @@ fn bobs_keys() -> TestKeys {
 
 /// `colleagues` are in Members beside Alice.
 fn fixture_with(host: &NativeCallbackHost, colleagues: &[GroupMember]) -> GroupFixture {
-    let alice = gen_keys(0x81);
+    fixture_for(host, USER_ID, gen_keys(0x81), colleagues)
+}
+
+fn fixture_for(
+    host: &NativeCallbackHost,
+    founder_id: &str,
+    alice: TestKeys,
+    colleagues: &[GroupMember],
+) -> GroupFixture {
     let bob = bobs_keys();
     let mut rng = HostRng::new(host);
-    alice.verify_as(host, USER_ID);
+    alice.verify_as(host, founder_id);
     bob.verify_as(host, BOB_ID);
     let mut storage = HostStoragePort::new(host);
     let signer = PrincipalSigner {
-        user_id: USER_ID,
+        user_id: founder_id,
         device_id: "root",
         signing_public_key: &alice.verify_key,
         signing_secret_key: &alice.sign_key,
         checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
     };
-    let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
+    let (alice_proj, alice_tgt) = alice.group_member(founder_id, "admin");
     let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str, grants: &[_]| {
         let colleagues = colleagues.iter().filter(|_| gid == MEMBER_GRP).cloned();
         let people = std::iter::once((alice_proj.clone(), alice_tgt.clone())).chain(colleagues);
