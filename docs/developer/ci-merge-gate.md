@@ -224,3 +224,53 @@ under the new name, then update the ruleset and
 [`agent-tool.json`](../../agent-tool.json). Open PRs must merge the workflow
 change before they can satisfy the new gate. Preserve the ruleset's signature,
 pull-request, deletion, and force-push protections when updating it.
+
+## Roadmap stabilization gate
+
+Before opening a new multi-PR roadmap after
+[#4643](https://github.com/a2f0/tearleads/issues/4643), run the roadmap
+stabilization gate against `origin/main`:
+
+```sh
+bun run metrics:stabilization-gate --ref origin/main --strict
+```
+
+This gate is an offline, first-parent Git check (not a per-PR merge blocker)
+implemented in
+[`packages/metrics/src/stabilization/stabilizationGate.ts`](../../packages/metrics/src/stabilization/stabilizationGate.ts)
+and
+[`packages/metrics/scripts/checkStabilizationGate.ts`](../../packages/metrics/scripts/checkStabilizationGate.ts).
+It tracks two quality signals over a rolling 14-day window instead of raw
+30-day fix percentage (which spikes during deliberate gap-closure sprints on
+older code and stays noisy when PRs regenerate lockfiles or specs):
+
+- **Recent-regression rate (`<= 15%` of merged PRs)**: share of first-parent
+  commits in the 14-day window whose Conventional Commit subject starts with
+  `fix` and whose modified/deleted non-generated lines (or adjacent parent line
+  for pure insertions) blame back to a commit landed within the preceding 14
+  days (`git blame --porcelain` on the parent commit). Fixes to older bugs or
+  regenerated artifacts do not count as recent regressions.
+- **Non-generated PR diff size (`median <= 800`, `p90 <= 2,500` lines)**:
+  additions plus deletions across hand-authored files only, excluding lockfiles
+  (`bun.lock`, `mise.lock`, `Cargo.lock`, `Gemfile.lock`),
+  [`generated/`](../../generated/),
+  [`packages/core/src/generated/`](../../packages/core/src/generated/),
+  [`generatedNativeAbi.ts`](../../packages/core/src/generatedNativeAbi.ts),
+  [`tearleads_native.h`](../../packages/core/include/tearleads_native.h),
+  Drizzle migrations/snapshots,
+  collector-generated metrics data (`codebaseLines.json`, `apiSurface.json`,
+  `codeHealth.json`, `formalVerification.json` under
+  [`packages/metrics/data/`](../../packages/metrics/data/), keeping
+  hand-curated `milestones.json` counted),
+  [`packages/performance/results/`](../../packages/performance/results/),
+  `test-timings.json`, `e2e-timings.json`, Lean/keying vectors,
+  `project.pbxproj`, and static ratchet baselines. Keeping non-generated diffs
+  within these bounds preserves human reviewability.
+- **Minimum sample (`>= 10` PRs)**: requires at least 10 merged PRs in the
+  rolling 14-day window before declaring `PASS`.
+
+If any criterion reports `HOLD`, finish stabilizing open regressions and split
+oversized changes into smaller slices before starting the next large roadmap.
+Override thresholds for exploratory checks with `--window-days`,
+`--lookback-days`, `--min-prs`, `--max-regression-rate`, `--max-median-lines`,
+`--max-p90-lines`, or `--json`.

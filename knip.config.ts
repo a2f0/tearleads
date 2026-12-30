@@ -359,6 +359,7 @@ const productionConfig = {
     "packages/metrics": {
       entry: [
         "scripts/buildSite.ts!",
+        "scripts/checkStabilizationGate.ts!",
         "scripts/collectApiSurface.ts!",
         "scripts/collectCodeHealth.ts!",
         "scripts/collectFormalMetrics.ts!",

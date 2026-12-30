@@ -251,6 +251,7 @@ bun run metrics:health --ref origin/main  # walk a specific ref's first-parent h
 bun run metrics:health --no-footprint     # skip the build-dependent footprint samples
 bun run metrics:health --footprint weekly # sample the footprint weekly instead of monthly
 bun run metrics:nightly-probes [--force] [--probes <csv>] [--json]  # record fixed-hardware nightly probes
+bun run metrics:stabilization-gate [--ref origin/main] [--strict] [--json]  # check post-#4643 roadmap stabilization gate
 bun run metrics:lines --pr <n> --agent "<agent>" --effort "<effort>"
 bun run --filter=metrics test             # validate data, logic, and SEO output
 ```
