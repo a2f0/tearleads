@@ -383,6 +383,12 @@ pub(super) fn verify_bundle_artifacts(
             "provenance bundle must contain at least one verified user identity",
         );
     }
+    if bundle.document_manifests.is_empty() {
+        return refuse(
+            KeyingVerificationCode::MissingDependency,
+            "provenance bundle must contain at least one verified document access manifest",
+        );
+    }
     let mut signers = VerifiedSignerIndex::new();
     let mut leaves = Vec::new();
     for id in &bundle.user_identities {

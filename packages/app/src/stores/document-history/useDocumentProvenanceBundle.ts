@@ -22,6 +22,8 @@ import {
 
 export interface DocumentProvenanceBundleControls {
   readonly state: DocumentProvenanceBundleState;
+  /** Remote document ID currently open in the History panel, when synced. */
+  readonly openDocumentId?: string | null;
   /** Export a strict-witnessed `.tlproof` v1 bundle for this document. */
   readonly exportBundle: () => void;
   /** Cryptographically verify a user-selected `.tlproof` file offline. */
@@ -225,9 +227,11 @@ export function useDocumentProvenanceBundle(params: {
   readonly apiBaseUrl: string | undefined;
   readonly engineClient: EngineClient | null;
   readonly localId: string;
+  readonly openDocumentId?: string | null;
   readonly tearleads: Tearleads;
 }): DocumentProvenanceBundleControls {
-  const { apiBaseUrl, engineClient, localId, tearleads } = params;
+  const { apiBaseUrl, engineClient, localId, openDocumentId, tearleads } =
+    params;
   const fileSaver = useFileSaver();
   const [state, dispatch] = useReducer(
     transitionDocumentProvenanceBundle,
@@ -300,5 +304,11 @@ export function useDocumentProvenanceBundle(params: {
     [cancelInFlight, engineClient],
   );
 
-  return { exportBundle, reset, state, verifyBundleFile };
+  return {
+    exportBundle,
+    openDocumentId: openDocumentId ?? null,
+    reset,
+    state,
+    verifyBundleFile,
+  };
 }

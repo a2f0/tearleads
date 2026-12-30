@@ -16,61 +16,94 @@ function formatUpperBound(unixSeconds: number): string {
 }
 
 function ProvenanceReportDetails(params: {
+  readonly openDocumentId: string | null;
   readonly report: VerifiedProvenanceBundleSummary;
 }) {
-  const { report } = params;
+  const { openDocumentId, report } = params;
   const latestUpdate = report.updates[report.updates.length - 1];
   const earliestUpdate = report.updates[0];
+  const hasDocumentMismatch =
+    openDocumentId !== null &&
+    openDocumentId.length > 0 &&
+    report.documentId !== openDocumentId;
   return (
-    <dl className="explorer-document-history-provenance-report">
-      <div>
-        <dt>{EXPLORER_LABELS.documentHistoryProvenanceContributorsLabel}</dt>
-        <dd>
-          {report.contributors.length === 0
-            ? "0"
-            : report.contributors
-                .map(
-                  (c) =>
-                    `${c.writerUserId} (${c.writerKeyFingerprint.slice(0, 12)}, ${c.opCount} ops)`,
-                )
-                .join(", ")}
-        </dd>
-      </div>
-      <div>
-        <dt>{EXPLORER_LABELS.documentHistoryProvenanceLogsLabel}</dt>
-        <dd>
-          {report.logs
-            .map(
-              (l) =>
-                `${l.logId} (tree ${l.witnessedTreeSize}, quorum ${l.verifiedWitnessIds.length}/${l.requiredWitnesses})`,
-            )
-            .join(", ")}
-        </dd>
-      </div>
-      {earliestUpdate === undefined || latestUpdate === undefined ? null : (
+    <>
+      {hasDocumentMismatch ? (
+        <MiniAppNoticeBanner
+          description={EXPLORER_LABELS.documentHistoryProvenanceDocumentMismatchDescription(
+            report.documentId,
+            openDocumentId,
+          )}
+          title={EXPLORER_LABELS.documentHistoryProvenanceDocumentMismatchTitle}
+          tone="warning"
+        />
+      ) : null}
+      <dl className="explorer-document-history-provenance-report">
         <div>
-          <dt>{EXPLORER_LABELS.documentHistoryProvenanceUpdatesLabel}</dt>
+          <dt>{EXPLORER_LABELS.documentHistoryProvenanceDocumentLabel}</dt>
+          <dd>{`${report.documentId} (org ${report.organizationId})`}</dd>
+        </div>
+        <div>
+          <dt>{EXPLORER_LABELS.documentHistoryProvenanceContributorsLabel}</dt>
           <dd>
-            {`<= ${formatUpperBound(earliestUpdate.witnessedUpperBoundUnixSeconds)}`}
-            {report.updates.length > 1
-              ? ` .. <= ${formatUpperBound(latestUpdate.witnessedUpperBoundUnixSeconds)}`
-              : ""}
-            {` (${EXPLORER_LABELS.documentHistoryProvenanceSummary(
-              report.updates.length,
-              report.verifiedLeafCount,
-              report.replayedPeerCount,
-            )})`}
+            {report.contributors.length === 0
+              ? "0"
+              : report.contributors
+                  .map(
+                    (c) =>
+                      `${c.writerUserId} (${c.writerKeyFingerprint.slice(0, 12)}, ${c.opCount} ops)`,
+                  )
+                  .join(", ")}
           </dd>
         </div>
-      )}
-    </dl>
+        <div>
+          <dt>{EXPLORER_LABELS.documentHistoryProvenanceLogsLabel}</dt>
+          <dd>
+            {report.logs
+              .map(
+                (l) =>
+                  `${l.logId} (tree ${l.witnessedTreeSize}, quorum ${l.verifiedWitnessIds.length}/${l.requiredWitnesses})`,
+              )
+              .join(", ")}
+          </dd>
+        </div>
+        {earliestUpdate === undefined || latestUpdate === undefined ? null : (
+          <div>
+            <dt>{EXPLORER_LABELS.documentHistoryProvenanceUpdatesLabel}</dt>
+            <dd>
+              {`<= ${formatUpperBound(earliestUpdate.witnessedUpperBoundUnixSeconds)}`}
+              {report.updates.length > 1
+                ? ` .. <= ${formatUpperBound(latestUpdate.witnessedUpperBoundUnixSeconds)}`
+                : ""}
+              {` (${EXPLORER_LABELS.documentHistoryProvenanceSummary(
+                report.updates.length,
+                report.verifiedLeafCount,
+                report.replayedPeerCount,
+              )})`}
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>{EXPLORER_LABELS.documentHistoryProvenanceScopeLabel}</dt>
+          <dd>
+            {EXPLORER_LABELS.documentHistoryProvenanceWriterAclNotice}
+            {latestUpdate === undefined
+              ? ""
+              : ` ${EXPLORER_LABELS.documentHistoryProvenancePrefixNote(
+                  latestUpdate.sequence,
+                )}`}
+          </dd>
+        </div>
+      </dl>
+    </>
   );
 }
 
 function ProvenanceStatusPanel(params: {
+  readonly openDocumentId: string | null;
   readonly state: DocumentProvenanceBundleControls["state"];
 }) {
-  const { state } = params;
+  const { openDocumentId, state } = params;
   switch (state.status) {
     case "idle":
       return (
@@ -108,7 +141,10 @@ function ProvenanceStatusPanel(params: {
             )}
             tone="warning"
           />
-          <ProvenanceReportDetails report={state.report} />
+          <ProvenanceReportDetails
+            openDocumentId={openDocumentId}
+            report={state.report}
+          />
         </div>
       );
     case "exported":
@@ -128,7 +164,10 @@ function ProvenanceStatusPanel(params: {
               ? ` ${EXPLORER_LABELS.documentHistoryProvenanceExportSensitivityNotice}`
               : ""}
           </MiniAppStatus>
-          <ProvenanceReportDetails report={state.report} />
+          <ProvenanceReportDetails
+            openDocumentId={openDocumentId}
+            report={state.report}
+          />
         </div>
       );
   }
@@ -141,7 +180,8 @@ function ProvenanceStatusPanel(params: {
 export function DocumentHistoryProvenanceBundle(params: {
   readonly provenance: DocumentProvenanceBundleControls;
 }) {
-  const { exportBundle, reset, state, verifyBundleFile } = params.provenance;
+  const { exportBundle, openDocumentId, reset, state, verifyBundleFile } =
+    params.provenance;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canDismiss =
     state.status !== "idle" &&
@@ -186,7 +226,10 @@ export function DocumentHistoryProvenanceBundle(params: {
           </MiniAppButton>
         ) : null}
       </div>
-      <ProvenanceStatusPanel state={state} />
+      <ProvenanceStatusPanel
+        openDocumentId={openDocumentId ?? null}
+        state={state}
+      />
     </div>
   );
 }

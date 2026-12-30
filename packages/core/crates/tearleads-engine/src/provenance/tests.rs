@@ -319,15 +319,48 @@ fn tlproof_rejects_stripped_document_access_manifest() {
     let f = build_valid_fixture(false, false);
     assert_eq!(f.bundle.document_manifests.len(), 1);
 
+    // Clearing all documentManifests fails at the document-manifest anchor check.
     let mut stripped = f.bundle.clone();
     stripped.document_manifests.clear();
     let stripped_json = serialize_provenance_bundle(&stripped).expect("ser stripped");
     let err = verify_provenance_bundle_offline(&stripped_json, Some(&f.manifest_json), None, true)
         .expect_err("stripping documentManifests must fail closed");
     assert!(
-        err.to_string().contains("accessManifestHash")
-            || err.to_string().contains("linkSetManifestHash"),
+        err.to_string()
+            .contains("at least one verified document access manifest"),
         "unexpected error: {err}"
+    );
+
+    // Replacing documentManifests with a different valid manifest for DOC_ID still
+    // fails closed because the CKB linkSetManifestHash / WriteHeader accessManifestHash
+    // is absent from verified documentManifests.
+    let mut other_val: serde_json::Value =
+        serde_json::from_str(&f.bundle.document_manifests[0]).expect("other");
+    other_val["manifest"]["grantRoot"] = serde_json::Value::String(encode_lower_hex(&[0x99; 32]));
+    let other_mh = hash_canonical_domain(KeyingHashDomain::AccessManifest, &other_val["manifest"]);
+    let other_json = crate::sync::artifact_from_json(&other_val)
+        .expect("canon")
+        .json;
+    let mut swapped = f.bundle.clone();
+    swapped.document_manifests = vec![other_json];
+    let swapped_json = resign_bundle_with_extra_leaf(
+        &f,
+        &mut swapped,
+        TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+            object_kind: TransparencyManifestObjectKind::Document,
+            object_id: DOC_ID.to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            epoch: 1,
+            prev_hash: None,
+            manifest_hash: other_mh,
+        }),
+    );
+    let err2 = verify_provenance_bundle_offline(&swapped_json, Some(&f.manifest_json), None, true)
+        .expect_err("unrelated document manifest must fail CKB/WriteHeader manifest binding");
+    assert!(
+        err2.to_string().contains("accessManifestHash")
+            || err2.to_string().contains("linkSetManifestHash"),
+        "unexpected error: {err2}"
     );
 }
 
@@ -716,5 +749,50 @@ fn tlproof_rejects_cross_object_and_epoch_gap_manifest_predecessor() {
     assert!(
         err_gap.to_string().contains("increment by 1"),
         "unexpected error: {err_gap}"
+    );
+}
+
+#[test]
+fn tlproof_rejects_empty_document_manifests() {
+    let f = build_valid_fixture(false, false);
+    let mut b = f.bundle.clone();
+    b.user_identities[0].device_state_chain.clear();
+    b.principal_policies.clear();
+    b.container_manifests.clear();
+    b.document_manifests.clear();
+    b.content_key_bundles.clear();
+    b.content_keys.clear();
+    b.updates.clear();
+    b.historical_checkpoints.clear();
+    let pop_leaves = vec![f.leaves[0].clone()];
+    let cp = sign_witnessed_checkpoint(
+        &pop_leaves,
+        1,
+        &f.manifest.global_log.log_ml_dsa87_public_key,
+        &f.log_sk,
+        &f.witness_seed,
+        f.witnessed_ts_final,
+        "2026-06-01T00:03:00.000Z",
+    );
+    let pop_hash = encode_lower_hex(&f.leaves[0].leaf_hash().expect("pop hash"));
+    let log = &mut b.transparency_proof.logs[0];
+    log.current_checkpoint = cp.clone();
+    log.witnessed_checkpoint = cp;
+    log.witness_consistency_proof.clear();
+    log.client_consistency_proof.clear();
+    log.client_witness_consistency_proof.clear();
+    log.inclusions = vec![TransparencyInclusionProofEntry {
+        leaf_hash: pop_hash,
+        leaf_index: 0,
+        audit_path: Vec::new(),
+        canonical_leaf_json: None,
+    }];
+    let json = serialize_provenance_bundle(&b).expect("serialize");
+    let err = verify_provenance_bundle_offline(&json, Some(&f.manifest_json), None, true)
+        .expect_err("bundle without any verified document manifest must fail closed");
+    assert!(
+        err.to_string()
+            .contains("at least one verified document access manifest"),
+        "unexpected error: {err}"
     );
 }

@@ -62,7 +62,10 @@ const SAMPLE_UNPINNED_REPORT: VerifiedProvenanceBundleSummary = {
   usedEmbeddedTrustManifest: true,
 };
 
-function renderControls(state: DocumentProvenanceBundleState) {
+function renderControls(
+  state: DocumentProvenanceBundleState,
+  openDocumentId: string | null = "doc-1",
+) {
   let exportClicks = 0;
   let resetClicks = 0;
   const verifiedFiles: string[] = [];
@@ -72,6 +75,7 @@ function renderControls(state: DocumentProvenanceBundleState) {
         exportBundle: () => {
           exportClicks += 1;
         },
+        openDocumentId,
         reset: () => {
           resetClicks += 1;
         },
@@ -135,6 +139,7 @@ test("renders pinned verified report, warning banner for verified_unpinned, and 
   const text = verifiedView.container.textContent ?? "";
   expect(text).toContain("Verified doc-1.tlproof offline.");
   expect(text).toContain("pinned trust manifest");
+  expect(text).toContain("doc-1 (org org-1)");
   expect(text).toContain("alice-user (abcdef123456, 12 ops)");
   expect(text).toContain(
     "transparency.tearleads.com/v1/local (tree 5, quorum 1/1)",
@@ -142,8 +147,32 @@ test("renders pinned verified report, warning banner for verified_unpinned, and 
   expect(text).toContain(
     "1 update(s), 5 witnessed leaf(s), 2 replayed peer(s).",
   );
+  expect(text).toContain("Write-ACL policy is not evaluated offline");
+  expect(text).toContain("Complete only through sequence 1");
+  expect(
+    verifiedView.container.querySelector('[data-notice-tone="warning"]'),
+  ).toBeNull();
   fireEvent.click(verifiedView.getByRole("button", { name: "Dismiss" }));
   expect(verifiedView.getResetClicks()).toBe(1);
+
+  cleanup();
+  const mismatchView = renderControls(
+    {
+      fileName: "doc-1.tlproof",
+      report: SAMPLE_REPORT,
+      status: "verified",
+    },
+    "doc-other",
+  );
+  const mismatchBanner = mismatchView.container.querySelector(
+    '[data-notice-tone="warning"]',
+  );
+  expect(mismatchBanner).not.toBeNull();
+  expect(mismatchBanner?.textContent).toContain(
+    "Bundle belongs to a different document",
+  );
+  expect(mismatchBanner?.textContent).toContain("doc-1");
+  expect(mismatchBanner?.textContent).toContain("doc-other");
 
   cleanup();
   const unpinnedView = renderControls({

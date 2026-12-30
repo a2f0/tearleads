@@ -278,6 +278,7 @@ function useVerificationMachine(): {
 export function useDocumentHistoryVerification(
   localId: string,
   capture: DocumentHistory | null,
+  openDocumentId?: string | null,
 ): DocumentHistoryVerificationControls {
   const tearleads = useTearleads();
   const { documents } = tearleads;
@@ -288,6 +289,7 @@ export function useDocumentHistoryVerification(
     apiBaseUrl,
     engineClient,
     localId,
+    openDocumentId: openDocumentId ?? null,
     tearleads,
   });
 

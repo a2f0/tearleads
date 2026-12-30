@@ -366,6 +366,7 @@ impl CompactLeafObligation {
 }
 
 const MAX_COORD_CACHE_ENTRIES: usize = 512;
+const MAX_UPDATE_COORD_CACHE_ENTRIES: usize = 4_096;
 
 /// Bounded in-memory cache mapping verified `update_id` (`document_content_head`)
 /// and `(document_id, content_key_epoch)` pairs to committed transparency log
@@ -411,7 +412,7 @@ impl VerifiedTransparencyCoordsCache {
 
     fn insert_update_coord(&mut self, update_id: String, coords: TransparencyProofCoords) {
         if !self.by_update_id.contains_key(&update_id) {
-            while self.by_update_id.len() >= MAX_COORD_CACHE_ENTRIES {
+            while self.by_update_id.len() >= MAX_UPDATE_COORD_CACHE_ENTRIES {
                 let Some(oldest) = self.update_order.pop_front() else {
                     break;
                 };

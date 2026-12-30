@@ -347,12 +347,15 @@ and `.tlproof` export as incompatible with deniable authoring by design.
   updates or drafts created without an enrolled signing key, attribution proves
   only which authorized key uploaded the batch, not who typed every embedded
   operation.
-- **Does not detect server omission or split views online alone**: offline
+- **Does not detect server omission or trailing truncation**: offline
   `.tlproof` bundles require direct inclusion in a witness-cosigned checkpoint
-  (closing split views within the external C2SP Ed25519 witness quorum bound
-  for exported bundles), whereas online sync reads outside the identity gate
-  remain bounded by local checkpoints until full `#3771` Gate 3 client
-  enforcement lands
+  (closing log split views within the external C2SP Ed25519 witness quorum
+  bound for every included leaf), but dropping trailing updates after sequence
+  `N` still verifies cleanly — a `.tlproof` bundle proves a verified **prefix**
+  of history (complete only through the highest exported update sequence), not
+  the absence of newer or omitted trailing updates. Online sync reads outside
+  the identity gate likewise remain bounded by local checkpoints until full
+  `#3771` Gate 3 client enforcement lands
   ([security boundaries](security-guarantees/boundaries.md#availability-is-out-of-scope)).
 - **Does not verify timestamps from below**: `signedAt` and Loro change times
   are self-reported by the writing device, and `createdAt` is the server's

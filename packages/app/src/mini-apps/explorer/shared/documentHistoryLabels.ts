@@ -73,6 +73,14 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
     "This document has no history on this device yet.",
   documentHistoryProvenanceClearAction: "Dismiss",
   documentHistoryProvenanceContributorsLabel: "Verified contributors",
+  documentHistoryProvenanceDocumentLabel: "Verified document",
+  documentHistoryProvenanceDocumentMismatchDescription: (
+    bundleDocId: string,
+    openDocId: string,
+  ) =>
+    `This verified .tlproof bundle proves document ${bundleDocId}, not the currently open document (${openDocId}).`,
+  documentHistoryProvenanceDocumentMismatchTitle:
+    "Bundle belongs to a different document",
   documentHistoryProvenanceEmbeddedNotice:
     "Unpinned trust: verified only against the bundle's embedded trust manifest, not an externally pinned trust anchor.",
   documentHistoryProvenanceExportAction: "Export .tlproof",
@@ -84,6 +92,9 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
   documentHistoryProvenanceLogsLabel: "Witnessed transparency logs",
   documentHistoryProvenancePinnedNotice:
     "Verified against pinned trust manifest.",
+  documentHistoryProvenancePrefixNote: (maxSeq: number) =>
+    `Complete only through sequence ${maxSeq}; omitted trailing updates are not ruled out.`,
+  documentHistoryProvenanceScopeLabel: "Offline scope",
   documentHistoryProvenanceSummary: (
     updates: number,
     leaves: number,
@@ -98,6 +109,8 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
   documentHistoryProvenanceVerifyAction: "Verify .tlproof",
   documentHistoryProvenanceVerifying: (fileName: string) =>
     `Verifying ${fileName} offline...`,
+  documentHistoryProvenanceWriterAclNotice:
+    "Write-ACL policy is not evaluated offline (signatures, revocations, and witnessed log inclusion only).",
   documentHistoryVerifyAction: "Verify history",
   documentHistoryVerifyAgainAction: "Check again",
   /** Null before the first page of uploads is read. */

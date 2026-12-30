@@ -418,12 +418,19 @@ fn emit_verified_report<I: CliIo>(
         format!("api_origin       {}", report.api_origin),
         format!("exported_at      {}", report.exported_at),
         format!("trust_manifest   {trust_source}"),
+        "writer_acl       not evaluated offline (signatures, revocations, and witnessed log inclusion only)".to_owned(),
         format!("verified_leaves  {}", report.verified_leaf_count),
         format!(
             "replayed_loro    {} peer(s), {} op(s)",
             report.replayed_peer_count, report.replayed_op_count
         ),
     ];
+    if let Some(last) = report.updates.last() {
+        lines.push(format!(
+            "history_prefix   complete only through sequence {} (trailing omissions not ruled out)",
+            last.sequence
+        ));
+    }
     for log in &report.logs {
         lines.push(format!(
             "log              {}  tree_size={}  quorum={}/{}  witnessed_ts={}",
