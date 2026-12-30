@@ -26,6 +26,7 @@ use super::document_pull::DOCUMENT_VERDICT_JUDGE;
 use super::document_sync_wire::{DocumentOutgoingUpdateWire, MAX_DOCUMENT_SYNC_REQUEST_BYTES};
 use super::document_write::{WriteHeaderSignInput, sign_write_header};
 use super::mutations::ContainerMutationAuthor;
+use super::remote_reset_plans::is_recovery_outbox_row_id;
 use super::tail_settlement::extract_span_peer_ids;
 
 impl super::document_push::DocumentPushOutcome {
@@ -66,10 +67,21 @@ pub(crate) struct PreparedInitialSeedUpdate {
     pub(crate) writer_device_id: String,
     pub(crate) writer_key_fingerprint: String,
     pub(crate) signed_at: String,
+    pub(crate) recovery_republish: bool,
     pub(crate) wire_json: Value,
 }
 
 impl PreparedInitialSeedUpdate {
+    pub(crate) fn to_initial_sync_json(&self) -> Value {
+        let mut obj = crate::json_obj! { "outgoingUpdates": crate::json_arr![&self.wire_json] };
+        if self.recovery_republish
+            && let Some(map) = obj.as_object_mut()
+        {
+            map.insert("recoveryRepublish".to_owned(), Value::Bool(true));
+        }
+        obj
+    }
+
     pub(crate) fn to_committed_attribution(
         &self,
         server_created_at: &str,
@@ -94,6 +106,8 @@ pub struct FrozenInitialSeed {
     pub update_id: String,
     /// Base64-encoded Loro update payload.
     pub update_data_base64: String,
+    /// Whether this queued seed is a pre-purge billing-recovery republish.
+    pub recovery_republish: bool,
 }
 
 /// Captures the sole queued local history update eligible to ride
@@ -121,6 +135,7 @@ pub fn snapshot_initial_seed_for_local_doc<S: StoragePort + ?Sized>(
     Ok(Some(FrozenInitialSeed {
         update_id,
         update_data_base64: row.update_data.clone(),
+        recovery_republish: is_recovery_outbox_row_id(&row.id),
     }))
 }
 
@@ -265,6 +280,7 @@ where
         writer_device_id: input.author.signer_device_id.clone(),
         writer_key_fingerprint,
         signed_at: input.now_iso.to_owned(),
+        recovery_republish: snap.recovery_republish,
         wire_json,
     }))
 }
@@ -282,6 +298,7 @@ pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
     frontier_vv: &str,
     commit_lsn: Option<&str>,
     attribution: Option<&CommittedSeedAttribution>,
+    record_own_peers: bool,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     run_in_savepoint(storage, "settle_initial_seed_update", |tx| {
@@ -294,9 +311,11 @@ pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
             frontier_vv,
             DOCUMENT_VERDICT_JUDGE,
         )?;
-        let seed_peers = extract_span_peer_ids(&empty_version_vector(), frontier_vv);
-        if !seed_peers.is_empty() {
-            record_document_own_peers(tx, app_kind, local_id, document_id, &seed_peers)?;
+        if record_own_peers {
+            let seed_peers = extract_span_peer_ids(&empty_version_vector(), frontier_vv);
+            if !seed_peers.is_empty() {
+                record_document_own_peers(tx, app_kind, local_id, document_id, &seed_peers)?;
+            }
         }
         let _ = settle_queued_history_update(tx, app_kind, local_id, seed_update_id)?;
         if let Some(attr) = attribution {

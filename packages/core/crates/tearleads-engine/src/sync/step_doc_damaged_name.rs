@@ -118,6 +118,7 @@ fn replace_stored_history<P: StepPorts>(
             new_rev: &new_rev,
             snap: &snapshot,
             end_vv: &encode_version_vector(next),
+            recovery_outbox: None,
             outbox_uid: &outbox_uid,
             update_bytes: &unsent,
             committed_version: &signed_vv,

@@ -36,7 +36,7 @@ The keying folders:
 | [`src/keying/access`](src/keying/access/) | Access events, access manifests and their snapshots, local checkpoints, and held writer projection citations |
 | [`src/keying/containerAccess`](src/keying/containerAccess/) | Container access manifests: grants, moves, rekeys, recitations, parent edges, and path access levels |
 | [`src/keying/containerKek`](src/keying/containerKek/README.md) | Container KEK state, wrapping, keyrings, and content-key target derivations |
-| [`src/keying/documentAccess`](src/keying/documentAccess/) | Document link sets, citation scopes, write authority, purges, and attachment bindings |
+| [`src/keying/documentAccess`](src/keying/documentAccess/) | Document link sets, citation scopes, write authority, purges, attachment bindings, and `@tearleads/crypto/documentPeerSpans` per-device peer-ownership judgement (`tearleads-core`) |
 | [`src/keying/principalPolicy`](src/keying/principalPolicy/) | Principal policy bundles, chain entries, transitions, signatures, and authorization selection |
 | [`src/keying/principalPolicyCurrent`](src/keying/principalPolicyCurrent/) | The current principal policy and its mutation, successor, and predecessor-reference checks |
 | [`src/keying/principalPolicyHistory`](src/keying/principalPolicyHistory/) | The principal policy history verifier, its index, pages, progress, and reference proofs |

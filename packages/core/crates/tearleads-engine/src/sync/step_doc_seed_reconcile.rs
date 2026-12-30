@@ -403,6 +403,7 @@ impl DocumentSyncStepMachine {
                 new_rev: &new_rev,
                 snap: &snapshot,
                 end_vv: &end_vv,
+                recovery_outbox: None,
                 outbox_uid: &outbox_uid,
                 update_bytes: &unsent,
                 committed_version: signed_vv,

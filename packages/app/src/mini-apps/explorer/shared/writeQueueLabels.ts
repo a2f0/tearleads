@@ -134,7 +134,8 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   // The advice targets the case users meet: a restore lost another writer's
   // edit, which that writer's device automatically relays on its next sync.
   // If that device is permanently gone, PeerOwnership.tla forbids extending
-  // another user's peer, so saving a copy into a new document is the safe path.
+  // another user's or sibling device's peer, so saving a copy into a new
+  // document is the safe path.
   writeQueueRefusalPeerOwnershipTerminal:
     "The server refused this edit because it builds on another writer's changes. It syncs once that writer's device syncs again; if that device is gone, save a copy.",
   writeQueueRefusalRekeyAttemptsExhausted:

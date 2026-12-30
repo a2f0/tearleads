@@ -159,16 +159,23 @@ winning replacement organization id, every owner device derives the exact same
 replacement container and document ids:
 
 - When a stale owner device recovers first and republishes only the history it
-  held, a fresher owner device adopting the same replacement organization
-  derives the same replacement ids, adopts the recreated containers and
-  documents (folding into already-hydrated replacement rows if it synced the
-  replacement before running local recovery), and queues its whole local
-  history from counter zero.
-- Because all recovering devices belong to the same owner user and no non-owner
-  member rebinds pre-purge copies onto the replacement stream, the fresher
-  owner device's full-history republish (including any pre-purge member edits
-  it had pulled) merges cleanly under ordinary Loro convergence with no
-  cross-user peer-ownership conflicts and no parked writers.
+  held, `clear_remote_sync_state` rotates `documents.peer_salt` (so every
+  post-purge live edit uses a fresh device-owned peer) and tags the queued
+  pre-purge republish outbox row so the sync / initial-seed request sends
+  `recoveryRepublish: true`. The server verifies that the caller is the
+  personal owner of that purged organization's replacement and records newly
+  claimed unowned pre-purge peers with `owner_device_id = "user-recovery"`
+  (never overriding existing live device-owned peers).
+- Fresher owner devices adopting the same replacement organization derive the
+  same replacement ids, adopt the recreated containers and documents (folding
+  into already-hydrated replacement rows if they synced the replacement before
+  running local recovery), rotate their own `peer_salt`, and queue their whole
+  pre-purge history with `recoveryRepublish: true`. Because pre-purge peers are
+  claimed as `user-recovery` for that owner user, three or more owner devices
+  converge partially seen pre-purge peers (including pre-purge member edits)
+  under their original op ids with zero `document_sync_peer_owned` conflicts,
+  zero rebases, and zero duplication, while all post-purge live edits keep
+  strict per-device peer ownership.
 - Re-invited non-owner members receive the recreated folder as a fresh share
   under its new ids and never park behind operations missing from a stale owner
   copy ([peer ownership](../../sync/peer-ownership.md#billing-purge-recovery)).

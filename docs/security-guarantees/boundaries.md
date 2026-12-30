@@ -248,13 +248,13 @@ availability boundaries are documented below:
   to that device again while its cursor stands, whereas a version-only pull
   would serve it on the next pass.
 - **Peer ownership & dependency squatting:** The server refuses writes
-  extending a peer another user owns
-  ([peer owner](../glossary/sync.md#peer-owner)), so once a peer commits,
-  another user can preempt later ops only by recreating the document from
+  extending a peer another device (other user or same-user sibling device) owns
+  ([peer owner](../glossary/sync.md#peer-owner)), so once a live peer commits,
+  another device can preempt later ops only by recreating the document from
   history; the refused device moves its unsent ops to a fresh peer
   ([peer ownership](../sync/peer-ownership.md)). The server also refuses
   updates depending on uncommitted operations, and readers void updates whose
-  payload depends on undeclared operations, preventing another user from
+  payload depends on undeclared operations, preventing another writer from
   forcing a device alone to accept an update depending on that device's unsent
   ops ([dependencies](../sync/peer-ownership.md#dependencies)).
 - **Billing-purge recovery & reserved IDs:** A whole-organization billing purge

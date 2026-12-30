@@ -374,11 +374,27 @@ fn assert_derived_containers_and_self_contact(
         query_val(
             db,
             r#"SELECT "parent_id" FROM "containers" WHERE "id" = ?1"#,
-            vec![SqlValue::Text(new_old_child)],
+            vec![SqlValue::Text(new_old_child.clone())],
             "parent_id"
         ),
         SqlValue::Text(new_old_root)
     );
+    for (kind, lid) in [
+        ("documents", "doc-local-1"),
+        ("container-metadata", new_old_child.as_str()),
+    ] {
+        let salt_sql =
+            r#"SELECT "peer_salt" FROM "documents" WHERE "app_kind" = ?1 AND "local_id" = ?2"#;
+        assert!(matches!(
+            query_val(db, salt_sql, texts(&[kind, lid]), "peer_salt"),
+            SqlValue::Text(ref s) if !s.is_empty()
+        ));
+        let rec_sql = r#"SELECT COUNT(*) AS cnt FROM "document_history_updates" WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "origin" = 'outbox' AND "id" LIKE 'recovery:%'"#;
+        assert_eq!(
+            query_val(db, rec_sql, texts(&[kind, lid]), "cnt"),
+            SqlValue::Integer(1)
+        );
+    }
     let sc_prev = derive_stable_document_id("self_contact_v1_user-alice");
     let sc_derived =
         derive_purge_replacement_id(PurgeReplacementDomain::Document, NEW_ORG, &sc_prev, secret)
@@ -451,12 +467,21 @@ fn clear_remote_sync_state_folds_pre_hydrated_replacement_rows_without_duplicate
     assert_eq!(
         query_val(
             &mut db,
-            r#"SELECT COUNT(*) AS cnt FROM "document_history_updates" WHERE "local_id" = 'hyd-local-1' AND "origin" = 'outbox'"#,
+            r#"SELECT COUNT(*) AS cnt FROM "document_history_updates" WHERE "local_id" = 'hyd-local-1' AND "origin" = 'outbox' AND "id" LIKE 'recovery:%'"#,
             Vec::new(),
             "cnt"
         ),
         SqlValue::Integer(1)
     );
+    assert!(matches!(
+        query_val(
+            &mut db,
+            r#"SELECT "peer_salt" FROM "documents" WHERE "app_kind" = 'documents' AND "local_id" = 'hyd-local-1'"#,
+            Vec::new(),
+            "peer_salt"
+        ),
+        SqlValue::Text(ref salt) if !salt.is_empty()
+    ));
     assert_eq!(
         query_val(
             &mut db,

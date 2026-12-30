@@ -7,8 +7,10 @@ import type { CheckDocumentContentKeyKeyringEntryResponse, CheckDocumentContentK
 import { CheckDocumentContentKeyKeyringEntryRequestSchema, CheckDocumentContentKeyKeyringEntryResponseSchema, CheckDocumentContentKeyPredecessorBridgeBindingRequestSchema, CheckDocumentContentKeyPredecessorBridgeBindingResponseSchema, CheckSealedDocumentContentKeyKeyringLengthRequestSchema, CheckSealedDocumentContentKeyKeyringLengthResponseSchema, ContentRecordNonceDomainHashRequestSchema, ContentRecordNonceDomainHashResponseSchema, DocumentContentKeyBundleHashRequestSchema, DocumentContentKeyBundleHashResponseSchema, DocumentContentKeyBundleSigningInputRequestSchema, DocumentContentKeyBundleSigningInputResponseSchema, DocumentContentKeyKeyringHashRequestSchema, DocumentContentKeyKeyringHashResponseSchema, DocumentContentKeyPredecessorBridgeHashRequestSchema, DocumentContentKeyPredecessorBridgeHashResponseSchema, ExpectedSealedDocumentContentKeyKeyringBytesRequestSchema, ExpectedSealedDocumentContentKeyKeyringBytesResponseSchema, MeasureSealedDocumentContentKeyKeyringPartRequestSchema, MeasureSealedDocumentContentKeyKeyringPartResponseSchema, NormalizeDocumentContentKeyBundleRequestSchema, NormalizeDocumentContentKeyBundleResponseSchema, NormalizeDocumentContentKeyKeyringRequestSchema, NormalizeDocumentContentKeyKeyringResponseSchema, NormalizeDocumentContentKeyPredecessorBridgeRequestSchema, NormalizeDocumentContentKeyPredecessorBridgeResponseSchema, ReadWriteHeaderRequestSchema, ReadWriteHeaderResponseSchema, VerifyDocumentContentKeyBundleRequestSchema, VerifyDocumentContentKeyBundleResponseSchema, VerifyWriteHeaderRequestSchema, VerifyWriteHeaderResponseSchema } from "./keying_document_pb";
 import type { DeriveDocumentLinkSetManifestResponse, NormalizeDocumentAccessBodyResponse, VerifyAttachmentEventResponse, VerifyDocumentLinkSetManifestResponse, VerifyDocumentLinkSetSnapshotResponse, VerifyDocumentPurgeEventResponse } from "./keying_document_access_pb";
 import { DeriveDocumentLinkSetManifestRequestSchema, DeriveDocumentLinkSetManifestResponseSchema, NormalizeDocumentAccessBodyRequestSchema, NormalizeDocumentAccessBodyResponseSchema, VerifyAttachmentEventRequestSchema, VerifyAttachmentEventResponseSchema, VerifyDocumentLinkSetManifestRequestSchema, VerifyDocumentLinkSetManifestResponseSchema, VerifyDocumentLinkSetSnapshotRequestSchema, VerifyDocumentLinkSetSnapshotResponseSchema, VerifyDocumentPurgeEventRequestSchema, VerifyDocumentPurgeEventResponseSchema } from "./keying_document_access_pb";
+import type { JudgeDocumentPeerSpansResponse } from "./keying_document_peers_pb";
+import { JudgeDocumentPeerSpansRequestSchema, JudgeDocumentPeerSpansResponseSchema } from "./keying_document_peers_pb";
 import type { CoreWasmTransport } from "../../../../transport";
-import { callCoreRpc } from "../../../../rpc";
+import { assertWellFormedString, callCoreRpc } from "../../../../rpc";
 
 /**
  * Verification of the artifacts that key a document's or a blob's content:
@@ -44,6 +46,7 @@ export interface DocumentKeyingServiceClient {
   readonly verifyDocumentPurgeEvent: (request?: MessageInitShape<typeof VerifyDocumentPurgeEventRequestSchema>) => VerifyDocumentPurgeEventResponse;
   readonly readWriteHeader: (request?: MessageInitShape<typeof ReadWriteHeaderRequestSchema>) => ReadWriteHeaderResponse;
   readonly verifyWriteHeader: (request?: MessageInitShape<typeof VerifyWriteHeaderRequestSchema>) => VerifyWriteHeaderResponse;
+  readonly judgeDocumentPeerSpans: (request?: MessageInitShape<typeof JudgeDocumentPeerSpansRequestSchema>) => JudgeDocumentPeerSpansResponse;
 }
 
 export function createDocumentKeyingServiceClient(transport: CoreWasmTransport): DocumentKeyingServiceClient {
@@ -113,6 +116,34 @@ export function createDocumentKeyingServiceClient(transport: CoreWasmTransport):
     },
     verifyWriteHeader(request) {
       return callCoreRpc(transport, "tearleads.core.v1.DocumentKeyingService/VerifyWriteHeader", VerifyWriteHeaderRequestSchema, VerifyWriteHeaderResponseSchema, request);
+    },
+    judgeDocumentPeerSpans(request) {
+      for (const item of request?.committedPeers ?? []) {
+        assertWellFormedString("committed peers.peer id", item?.peerId);
+      }
+      for (const item of request?.committedPeers ?? []) {
+        assertWellFormedString("committed peers.owner.user id", item?.owner?.userId);
+      }
+      for (const item of request?.committedPeers ?? []) {
+        assertWellFormedString("committed peers.owner.device id", item?.owner?.deviceId);
+      }
+      for (const item of request?.committedPeers ?? []) {
+        assertWellFormedString("committed peers.owner.key fingerprint", item?.owner?.keyFingerprint);
+      }
+      for (const item of request?.updates ?? []) {
+        for (const item1 of item?.dependencies ?? []) {
+          assertWellFormedString("updates.dependencies.peer id", item1?.peerId);
+        }
+      }
+      for (const item of request?.updates ?? []) {
+        for (const item1 of item?.spans ?? []) {
+          assertWellFormedString("updates.spans.peer id", item1?.peerId);
+        }
+      }
+      assertWellFormedString("writer user id", request?.writerUserId);
+      assertWellFormedString("writer device name", request?.writerDeviceName);
+      assertWellFormedString("writer key fingerprint", request?.writerKeyFingerprint);
+      return callCoreRpc(transport, "tearleads.core.v1.DocumentKeyingService/JudgeDocumentPeerSpans", JudgeDocumentPeerSpansRequestSchema, JudgeDocumentPeerSpansResponseSchema, request);
     },
   };
 }

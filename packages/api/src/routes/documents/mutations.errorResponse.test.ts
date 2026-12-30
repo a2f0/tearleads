@@ -23,12 +23,12 @@ test("sync peer-owned responses carry the refused peers' committed frontiers", (
     documentSyncErrorBody({
       code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
       details: { peerFrontiers, principalHeads: [] },
-      error: "Document peer is owned by another user",
+      error: "Document peer is owned by another device",
       status: 409,
     }),
   ).toEqual({
     code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
-    error: "Document peer is owned by another user",
+    error: "Document peer is owned by another device",
     peerFrontiers,
   });
   // Only the peer-owned code carries frontiers.

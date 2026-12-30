@@ -4730,6 +4730,10 @@
               "$ref": "#/components/schemas/DocumentSyncOutgoingUpdate"
             },
             "maxItems": 64
+          },
+          "recoveryRepublish": {
+            "type": "boolean",
+            "description": "When true on a billing-purge replacement personal organization owned by the caller, marks the initial seed's unowned peers as user-scoped recovery peers (`user-recovery`)."
           }
         },
         "required": [
@@ -5079,7 +5083,7 @@
           "committedEndCounter"
         ],
         "additionalProperties": {},
-        "description": "A Loro peer the request extended that another user owns, or depends on past its committed frontier."
+        "description": "A Loro peer the request extended that another device owns, or depends on past its committed frontier."
       },
       "DocumentPullBatchFailure": {
         "anyOf": [
@@ -5517,7 +5521,7 @@
               "$ref": "#/components/schemas/DocumentPeerFrontier"
             },
             "maxItems": 64,
-            "description": "With `document_sync_peer_owned`, up to 64 peers another user owns that the request extends; with `document_sync_dependency_uncommitted`, up to 64 peers the request depends on past their committed frontier. Each carries the frontier committed before the request."
+            "description": "With `document_sync_peer_owned`, up to 64 peers another device owns that the request extends; with `document_sync_dependency_uncommitted`, up to 64 peers the request depends on past their committed frontier. Each carries the frontier committed before the request."
           },
           "principalHeads": {
             "type": "array",
@@ -5533,7 +5537,7 @@
           "error"
         ],
         "additionalProperties": {},
-        "description": "A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another user's peer or off uncommitted dependencies, or stop."
+        "description": "A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another device's peer or off uncommitted dependencies, or stop."
       },
       "DocumentSyncOutgoingUpdate": {
         "type": "object",
@@ -5876,6 +5880,10 @@
             "minLength": 1,
             "type": "string",
             "description": "Continuation cursor from the previous page; a continuation is read-only."
+          },
+          "recoveryRepublish": {
+            "type": "boolean",
+            "description": "When true on a billing-purge replacement personal organization owned by the caller, newly claimed unowned pre-purge peers are recorded as user-scoped recovery peers (`user-recovery`) so sibling devices can converge partially seen pre-purge history without duplicating operations; existing device-owned peers are never overridden."
           },
           "supportsPullPagination": {
             "type": "boolean",

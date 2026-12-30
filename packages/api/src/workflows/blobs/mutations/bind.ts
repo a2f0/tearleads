@@ -286,7 +286,11 @@ async function bindBlobAttachmentTransaction(
     documentId: bindBody.documentId,
     executor: tx,
     processedThroughUpdateId: input.request.processedThroughUpdateId,
-    rejectForeignUncommittedPeersForUserId: input.userId,
+    rejectForeignUncommittedPeersFor: {
+      writerDeviceName: verifiedBinding.event.event.signerDeviceId,
+      writerKeyFingerprint: verifiedBinding.event.event.signerKeyFingerprint,
+      writerUserId: verifiedBinding.event.event.signerUserId,
+    },
     version: input.documentVersion,
   });
   const stagedBlob = await promoteOrVerifyBindBlob({

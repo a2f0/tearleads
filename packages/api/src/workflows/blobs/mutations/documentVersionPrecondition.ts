@@ -1,6 +1,9 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
-import { extendsPeerOwnedByOthers } from "../../../documents/documentPeerOwners";
+import {
+  type DocumentPeerWriterIdentity,
+  extendsPeerOwnedByOthers,
+} from "../../../documents/documentPeerOwners";
 import { readProcessedThroughSequence } from "../../../documents/documentProcessedCursor";
 import {
   DocumentUpdateReadError,
@@ -56,7 +59,9 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
   readonly processedThroughUpdateId: string | undefined;
-  readonly rejectForeignUncommittedPeersForUserId?: string | undefined;
+  readonly rejectForeignUncommittedPeersFor?:
+    | DocumentPeerWriterIdentity
+    | undefined;
   readonly version: ParsedDocumentVersionFrontier;
 }): Promise<void> {
   if (
@@ -72,18 +77,19 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
     throw documentChanged();
   }
   if (
-    input.rejectForeignUncommittedPeersForUserId &&
+    input.rejectForeignUncommittedPeersFor &&
     (await extendsPeerOwnedByOthers(input.executor, {
       documentId: input.documentId,
       spans: input.version.spans,
-      userId: input.rejectForeignUncommittedPeersForUserId,
+      ...input.rejectForeignUncommittedPeersFor,
     }))
   ) {
     // Terminal 400 (uncoded per BLOB_MUTATION_ERROR_CODES) rather than a
-    // retryable 409 conflict: an honest client never names uncommitted ops
-    // beyond the committed frontier of another user's peer.
+    // retryable 409 conflict: an honest client only names uncommitted ops on
+    // its own device's peer (or on a `user-recovery` peer during personal
+    // billing-purge recovery, which `extendsPeerOwnedByOthers` permits).
     throw new BlobMutationError(
-      "Document version names uncommitted operations on another user's peer",
+      "Document version names uncommitted operations on another device's peer",
       400,
     );
   }
@@ -102,9 +108,9 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
  * therefore never holds the binding.
  *
  * The frontier counts declared spans, overclaims included, so it stands for
- * the uploader's commits only because no other user can move it on the
- * uploader's peer: peer ownership refuses another user's span past the
- * frontier of a peer the uploader owns, and the peer is secret until the
+ * the uploader's commits only because no other device can move it on the
+ * uploader's peer: peer ownership refuses another device's span past the
+ * frontier of a live peer the uploader owns, and the peer is secret until the
  * uploader's first commit claims it. The caller holds the document head
  * lock, so no update commits between this read and the detach.
  *

@@ -231,10 +231,7 @@ where
         },
     )?;
     if let (Some(s), Some(obj)) = (&seed, plan.request.as_object_mut()) {
-        obj.insert(
-            "initialSync".to_owned(),
-            crate::json_obj! { "outgoingUpdates": crate::json_arr![&s.wire_json] },
-        );
+        obj.insert("initialSync".to_owned(), s.to_initial_sync_json());
     }
     let served_str = serde_json::to_string(&plan.served_bundle)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
@@ -274,6 +271,7 @@ fn finalize_promoted_local_document<S: StoragePort + ?Sized, R: RngPort + ?Sized
             &s.frontier_vv,
             create_ack.seed_commit_lsn.as_deref(),
             Some(&seed_attr),
+            !s.recovery_republish,
             doc_spec.now_iso,
         )?;
     }

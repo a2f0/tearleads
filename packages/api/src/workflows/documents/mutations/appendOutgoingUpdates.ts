@@ -9,6 +9,7 @@ import { storeDocumentContentWriteHeader } from "../../../access/write/documentC
 import { claimDocumentPeers } from "../../../documents/documentPeerOwners";
 import { insertDocumentUpdateSpans } from "../../../documents/documentUpdateSpans";
 import { uniqueSortedStrings } from "../../../utils/array";
+import { isAuthorizedPersonalReplacementOwner } from "../../billing/personalOrganizationTarget";
 import { requestHeaderSigner } from "../../signerPublicKey";
 import {
   DocumentMutationError,
@@ -295,6 +296,93 @@ async function verifyAndCollectNewOutgoingUpdates(input: {
   return newUpdates;
 }
 
+function resolveConsistentPeerWriterIdentity(input: {
+  readonly acceptedHeaderHashes: ReadonlyMap<
+    string,
+    { header: WriteHeader; headerHash: string }
+  >;
+  readonly newUpdates: readonly DocumentOutgoingUpdate[];
+  readonly userId: string;
+}): {
+  readonly writerDeviceName: string;
+  readonly writerKeyFingerprint: string;
+  readonly writerUserId: string;
+} | null {
+  const [firstUpdate] = input.newUpdates;
+  if (!firstUpdate) return null;
+  const firstHeader = input.acceptedHeaderHashes.get(firstUpdate.id)?.header;
+  if (!firstHeader || firstHeader.writerUserId !== input.userId) {
+    throw new DocumentMutationError(
+      "Document write header signer does not match authenticated user",
+      403,
+    );
+  }
+  for (const update of input.newUpdates.slice(1)) {
+    const header = input.acceptedHeaderHashes.get(update.id)?.header;
+    if (
+      !header ||
+      header.writerUserId !== input.userId ||
+      header.writerKeyFingerprint !== firstHeader.writerKeyFingerprint
+    ) {
+      throw new DocumentMutationError(
+        "Document sync updates must be signed by a single device key",
+        403,
+      );
+    }
+  }
+  return {
+    writerDeviceName: firstHeader.writerDeviceId,
+    writerKeyFingerprint: firstHeader.writerKeyFingerprint,
+    writerUserId: input.userId,
+  };
+}
+
+async function claimPeersOrThrow(input: {
+  readonly acceptedHeaderHashes: ReadonlyMap<
+    string,
+    { header: WriteHeader; headerHash: string }
+  >;
+  readonly appendInput: AppendDocumentUpdatesInput;
+  readonly newUpdates: readonly DocumentOutgoingUpdate[];
+}): Promise<void> {
+  const { appendInput } = input;
+  const writerIdentity = resolveConsistentPeerWriterIdentity({
+    acceptedHeaderHashes: input.acceptedHeaderHashes,
+    newUpdates: input.newUpdates,
+    userId: appendInput.userId,
+  });
+  const claimAsUserRecovery = appendInput.request.recoveryRepublish === true;
+  if (
+    claimAsUserRecovery &&
+    !(await isAuthorizedPersonalReplacementOwner(
+      appendInput.executor,
+      appendInput.userId,
+      appendInput.organizationId,
+    ))
+  ) {
+    throw new DocumentMutationError(
+      "Recovery republish is only allowed for the owner of a billing-purge replacement organization",
+      403,
+    );
+  }
+  const refusal = writerIdentity
+    ? await claimDocumentPeers(appendInput.executor, {
+        claimAsUserRecovery,
+        documentId: appendInput.documentId,
+        documentInsertedInTransaction:
+          appendInput.documentInsertedInTransaction,
+        updates: input.newUpdates,
+        ...writerIdentity,
+      })
+    : null;
+  if (refusal?.kind === "peer_owned") {
+    throw documentPeerOwned(refusal.peerFrontiers);
+  }
+  if (refusal?.kind === "dependency_uncommitted") {
+    throw documentDependencyUncommitted(refusal.peerFrontiers);
+  }
+}
+
 export async function appendDocumentUpdates(
   input: AppendDocumentUpdatesInput,
 ): Promise<AppendDocumentUpdatesResult> {
@@ -337,18 +425,11 @@ export async function appendDocumentUpdates(
   // Retried ids already committed skip the ownership and dependency checks
   // as they skip the insert; the caller's document head lock spans the checks
   // and the insert.
-  const refusal = await claimDocumentPeers(input.executor, {
-    documentId: input.documentId,
-    documentInsertedInTransaction: input.documentInsertedInTransaction,
-    updates: newUpdates,
-    userId: input.userId,
+  await claimPeersOrThrow({
+    acceptedHeaderHashes,
+    appendInput: input,
+    newUpdates,
   });
-  if (refusal?.kind === "peer_owned") {
-    throw documentPeerOwned(refusal.peerFrontiers);
-  }
-  if (refusal?.kind === "dependency_uncommitted") {
-    throw documentDependencyUncommitted(refusal.peerFrontiers);
-  }
 
   const { createdAtById, insertedUpdateIds } = await insertNewDocumentUpdates({
     accessEpoch: input.accessEpoch,

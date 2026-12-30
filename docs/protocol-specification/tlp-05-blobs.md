@@ -188,7 +188,7 @@ replace a slot, binds and detaches carry `documentVersionVector` (and optional
   `documentVersionVector` (an update with no span is ignored; a version ahead
   of the server with the uploader's unsent ops still binds); second, refuse
   with a terminal `400` if `documentVersionVector` extends a peer owned by
-  another user past its committed frontier
+  another device past its committed frontier
   ([`extendsPeerOwnedByOthers`](../../packages/api/src/documents/documentPeerOwners.ts)).
   Because every document update write locks the same document head `FOR UPDATE`
   first, no update can commit between this check and the binding row, so an

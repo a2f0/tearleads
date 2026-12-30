@@ -246,6 +246,13 @@
       "when": 1798514915289,
       "tag": "0034_transparency_log",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798575281353,
+      "tag": "0035_device_scoped_peer_owners",
+      "breakpoints": true
     }
   ]
 }

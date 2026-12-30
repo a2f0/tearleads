@@ -195,6 +195,7 @@ fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
             new_rev: "rev-next",
             snap: b"snap",
             end_vv: "vv1",
+            recovery_outbox: None,
             outbox_uid: "out-1",
             update_bytes: b"upd",
             committed_version: "cv1",
@@ -228,6 +229,7 @@ fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
             new_rev: "rev-next",
             snap: b"snap",
             end_vv: "vv1",
+            recovery_outbox: None,
             outbox_uid: "out-1",
             update_bytes: b"upd",
             committed_version: "cv1",
@@ -303,7 +305,6 @@ fn peer_relay_recovery_preserves_queued_local_edits_on_reconstruction() {
     )
     .unwrap();
 
-    // 3. Server reports regressed frontier (peer 10 -> 0) -> triggers Relay!
     let mut rng = TestRng(77);
     let recovered = apply_peer_refusal_recovery(
         &mut storage,
@@ -326,24 +327,21 @@ fn peer_relay_recovery_preserves_queued_local_edits_on_reconstruction() {
         "regressed dependency frontier must trigger Relay"
     );
 
-    // 4. Outbox must hold the relay update, AND reconstructing immediately (without
-    // any pull from server) MUST preserve the unsent local edit!
     let queued = list_queued_history_updates(&mut storage, "note", "loc-relay").unwrap();
     assert_eq!(queued.len(), 1);
     assert!(matches!(queued[0].state, HistoryUpdateState::Outbox { .. }));
+    assert!(!queued[0].id.starts_with("recovery:"));
     let recon = reconstruct_document_from_storage(&mut storage, "note", "loc-relay", 42).unwrap();
     assert_eq!(
         read_document_text(&recon.doc),
-        "Base committed + unsent local edit",
-        "Relay recovery MUST NOT lose QueuedLocal edits before server pull!"
+        "Base committed + unsent local edit"
     );
     assert!(
         get_document(&mut storage, "note", "loc-relay")
             .unwrap()
             .unwrap()
             .peer_salt
-            .is_none(),
-        "Relay must keep peer_salt unchanged"
+            .is_none()
     );
 }
 

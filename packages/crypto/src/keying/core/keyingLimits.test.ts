@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { MAX_DOCUMENT_PEER_FRONTIERS } from "@tearleads/validators/response";
 import * as validatorLimits from "@tearleads/validators/util";
 import { PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT } from "../principalPolicyHistory/principalPolicyHistoryTypes";
 import { CONTENT_RECORD_ENCRYPTION_SUITE } from "../writeHeader/writeHeaderTypes";
@@ -35,6 +36,7 @@ test("every limit the core mirrors has the value its owner gives it", () => {
   const owned = new Map<string, unknown>([
     ...Object.entries(validatorLimits),
     ...Object.entries(artifactLimits),
+    ["MAX_DOCUMENT_PEER_FRONTIERS", MAX_DOCUMENT_PEER_FRONTIERS],
     ["PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT", PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT],
   ]);
 

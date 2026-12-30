@@ -231,7 +231,7 @@ fn build_create_container_payload(
     if let (Some(seed), Some(obj)) = (meta_seed, payload.as_object_mut()) {
         obj.insert(
             "initialMetadataSync".to_owned(),
-            crate::json_obj! { "outgoingUpdates": crate::json_arr![&seed.wire_json] },
+            seed.to_initial_sync_json(),
         );
     }
     payload
@@ -258,6 +258,7 @@ fn settle_created_metadata_seed<S: StoragePort + ?Sized>(
             &seed.frontier_vv,
             ack.metadata_document.seed_commit_lsn.as_deref(),
             Some(&seed_attr),
+            !seed.recovery_republish,
             now_iso,
         )?;
     }
