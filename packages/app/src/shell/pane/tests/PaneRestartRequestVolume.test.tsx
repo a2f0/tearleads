@@ -161,15 +161,16 @@ async function measureRefreshes(pane: HTMLElement, engine: EngineClient) {
   const requests = await measureClick(
     "explorer rebuild with nothing changed",
     {
-      total: 8,
-      bodyBytes: { request: 6_400, response: 209_000 },
-      // The engine holds no write projection after a launch, so it reads them
-      // first: one for the first document, and one for all the others.
+      total: 11,
+      bodyBytes: { request: 9_000, response: 260_000 },
+      // The engine holds no write projection or group policy in memory after a
+      // launch, so it warms Admins on the first document and Members on the
+      // independent Roster Profiles root's document, then batches the rest.
       byRequest: {
         ...listings,
-        "POST /documents/writer-projections/query": 2,
-        "GET /principals/group/:groupId/policy": 1,
-        "POST /documents/:documentId/sync": 1,
+        "POST /documents/writer-projections/query": 3,
+        "GET /principals/group/:groupId/policy": 2,
+        "POST /documents/:documentId/sync": 2,
         "POST /documents/pulls/query": 1,
       },
     },

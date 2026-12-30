@@ -278,7 +278,7 @@ test("the derived metadata grants are refused through the reserved-root check", 
   ).toBe(1);
 });
 
-test("the roster-profile container stays under root without non-Admins direct grants", async () => {
+test("the roster-profile container mirrors organization metadata as an independent root", async () => {
   const org = await registeredOrganization();
   const rosterSlot = organizationRosterProfileContainerSystemSlot(
     org.organizationId,
@@ -286,7 +286,7 @@ test("the roster-profile container stays under root without non-Admins direct gr
   const rosterContainer = {
     containerId: crypto.randomUUID(),
     organizationId: org.organizationId,
-    parentContainerId: org.rootContainerId,
+    parentContainerId: null,
     systemSlot: rosterSlot,
   };
   const admins: Grant = {
@@ -300,106 +300,80 @@ test("the roster-profile container stays under root without non-Admins direct gr
     subjectType: "group",
   };
 
-  // Creating under root with inherited Admins access succeeds.
+  // Creating as an independent root with exact Admins:admin + Members:read succeeds.
   await guard(
     manifest({
       ...rosterContainer,
       body: {},
-      directGrants: [],
+      directGrants: [admins, members],
       eventType: "container.create",
     }),
     [],
   );
 
-  // Granting Members or any direct user on the roster-profile container fails.
-  await expect(
-    guard(
-      manifest({
-        ...rosterContainer,
-        body: { grant: members },
-        directGrants: [members],
-        eventType: "container.grant",
-      }),
-      [],
-    ),
-  ).rejects.toThrow("Organization roster profiles container must stay under");
-  await expect(
-    guard(
-      manifest({
-        ...rosterContainer,
-        body: {
-          grant: {
-            accessLevel: "read",
-            subjectId: org.ownerId,
-            subjectType: "user",
-          },
-        },
-        directGrants: [
-          {
-            accessLevel: "read",
-            subjectId: org.ownerId,
-            subjectType: "user",
-          },
-        ],
-        eventType: "container.grant",
-      }),
-      [],
-    ),
-  ).rejects.toThrow("Organization roster profiles container must stay under");
-
-  // Placing the roster-profile slot under a non-root parent fails.
+  // Placing the roster-profile slot under the org root or any parent fails.
   await expect(
     guard(
       manifest({
         ...rosterContainer,
         body: {},
-        directGrants: [],
+        directGrants: [admins, members],
         eventType: "container.create",
-        parentContainerId: crypto.randomUUID(),
+        parentContainerId: org.rootContainerId,
       }),
       [],
     ),
-  ).rejects.toThrow("Organization roster profiles container must stay under");
-
-  // An explicit Admins-only admin grant remains allowed.
-  await guard(
-    manifest({
-      ...rosterContainer,
-      body: { grant: admins },
-      directGrants: [admins],
-      eventType: "container.grant",
-    }),
-    [],
+  ).rejects.toThrow(
+    "Organization roster profiles requires only reserved Admins",
   );
 
-  // Revoking one of two pre-policy stray grants strictly shrinks the
-  // non-compliant set and is allowed; a revoke that leaves the stray set
-  // unchanged or introduces a different stray grant is refused.
+  // Missing Members read grant or adding an extra user grant fails.
+  await expect(
+    guard(
+      manifest({
+        ...rosterContainer,
+        body: {},
+        directGrants: [admins],
+        eventType: "container.create",
+      }),
+      [],
+    ),
+  ).rejects.toThrow(
+    "Organization roster profiles requires only reserved Admins",
+  );
   const strayUser: Grant = {
     accessLevel: "read",
     subjectId: org.ownerId,
     subjectType: "user",
   };
-  await guard(
-    manifest({
-      ...rosterContainer,
-      body: { subjectId: org.memberGroupId, subjectType: "group" },
-      directGrants: [strayUser],
-      eventType: "container.revoke",
-    }),
-    [members, strayUser],
-  );
   await expect(
     guard(
       manifest({
         ...rosterContainer,
-        body: { subjectId: org.adminGroupId, subjectType: "group" },
-        directGrants: [members, strayUser],
+        body: { grant: strayUser },
+        directGrants: [admins, members, strayUser],
+        eventType: "container.grant",
+      }),
+      [admins, members],
+    ),
+  ).rejects.toThrow(
+    "Organization roster profiles requires only reserved Admins",
+  );
+
+  // Revoking either built-in grant fails.
+  await expect(
+    guard(
+      manifest({
+        ...rosterContainer,
+        body: { subjectId: org.memberGroupId, subjectType: "group" },
+        directGrants: [admins],
         eventType: "container.revoke",
       }),
-      [admins, members, strayUser],
+      [admins, members],
     ),
-  ).rejects.toThrow("Organization roster profiles container must stay under");
+  ).rejects.toThrow(
+    "Organization roster profiles requires only reserved Admins",
+  );
 });
 
 test("reserved groups on an ordinary container list as not built-in", async () => {

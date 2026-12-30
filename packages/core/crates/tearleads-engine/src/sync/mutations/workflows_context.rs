@@ -138,7 +138,6 @@ impl ContainerMutationContext<'_> {
                 &self.author.signer_user_id,
                 self.group_policies,
                 None,
-                None,
                 self.now_iso,
             )?;
         if let Some(sink) = self.signed_access_sink {

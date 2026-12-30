@@ -9,11 +9,11 @@ const binding = (id: string) =>
   ({ canonicalLocalId: id, profileDocumentId: id }) as RosterProfileBinding;
 
 // Exhaustive hydration/retry/busy transitions live in `cargo test -p tearleads-viewmodels`
-// (`slices/tests_org_contacts.rs`). This test exercises all 6 statuses and all 6
-// event variants end-to-end through the TS ↔ proto ↔ Rust ViewModel adapter.
+// (`slices/tests_org_contacts.rs`). This test exercises all 5 active statuses
+// and all 6 event variants end-to-end through the TS ↔ proto ↔ Rust ViewModel
+// adapter.
 test("rosterProfileHydrationMachine adapter covers every status, event, and binding array", () => {
-  expect(initialRosterProfileHydration(false)).toEqual({ status: "disabled" });
-  const idle = initialRosterProfileHydration(true);
+  const idle = initialRosterProfileHydration();
   const first = [binding("a"), binding("b")];
   const latest = [binding("b")];
 

@@ -294,8 +294,6 @@ pub struct ParentLaneCrawlOutcome {
     pub access_changed: bool,
     /// Number of `documents` rows whose `effective_access_level` changed locally.
     pub updated_document_count: usize,
-    /// `Roster Profiles` containers promoted to `"admin"` needing a fresh document crawl.
-    pub roster_profile_admin_promoted_ids: Vec<String>,
     /// Non-fatal lane refusal (e.g. `403`, `404 container_not_found`, `409`).
     pub lane_failure: Option<ContainerLaneFailure>,
     /// Total pages consumed.

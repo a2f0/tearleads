@@ -339,7 +339,6 @@ impl RootMembershipSweep {
         self,
         storage: &mut S,
         paused_org_ids: &StringSet,
-        revalidation_revision: &str,
         now_iso: &str,
     ) -> Result<Option<RootSweepReconcileOutcome>, RepoError> {
         if !self.is_completed() {
@@ -351,7 +350,6 @@ impl RootMembershipSweep {
                 tx,
                 &self.observed_access_by_id,
                 paused_org_ids,
-                revalidation_revision,
                 now_iso,
             )?;
             let metadata_sync_container_ids = self.owe_withdrawn_verified_access_reads(

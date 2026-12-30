@@ -1,10 +1,6 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { organizations } from "@tearleads/api-shared/schema";
-import type {
-  ContainerAccessManifestState,
-  ContainerDirectGrant,
-  VerifiedContainerAccessManifest,
-} from "@tearleads/crypto";
+import type { ContainerAccessManifestState } from "@tearleads/crypto";
 import {
   deriveOrganizationMetadataContainerSystemSlot,
   organizationRosterProfileContainerSystemSlot,
@@ -60,10 +56,10 @@ export function isOrganizationRosterProfileContainerState(
   );
 }
 
-/** The reserved metadata root never inherits grants or accepts extra recipients. */
-export function assertOrganizationMetadataRoot(
+function assertIndependentSystemRoot(
   organization: OrganizationBuiltinGrantSubjects | null,
   state: ContainerAccessManifestState,
+  errorMessage: string,
 ): void {
   if (
     !organization ||
@@ -82,95 +78,34 @@ export function assertOrganizationMetadataRoot(
         grant.accessLevel === "read",
     )
   ) {
-    throw new ContainerMutationError(
-      "Organization metadata requires only reserved Admins and Members grants on an independent root",
-      403,
-    );
+    throw new ContainerMutationError(errorMessage, 403);
   }
 }
 
-function nonCompliantRosterProfileDirectGrantKeys(
-  organization: OrganizationBuiltinGrantSubjects,
-  directGrants: readonly ContainerDirectGrant[],
-): string[] {
-  return directGrants.flatMap((grant) =>
-    grant.subjectType === "group" &&
-    grant.subjectId === organization.adminGroupId &&
-    grant.accessLevel === "admin"
-      ? []
-      : [`${grant.subjectType}:${grant.subjectId}:${grant.accessLevel}`],
-  );
-}
-
-function isRosterProfileComplianceRevoke(input: {
-  readonly manifest: VerifiedContainerAccessManifest;
-  readonly organization: OrganizationBuiltinGrantSubjects;
-  readonly previousManifest: VerifiedContainerAccessManifest | null;
-}): boolean {
-  const { manifest, organization, previousManifest } = input;
-  if (
-    manifest.event.event.eventType !== "container.revoke" ||
-    previousManifest === null ||
-    previousManifest.state.parentContainerId !== organization.rootContainerId
-  ) {
-    return false;
-  }
-  const previousKeys = new Set(
-    nonCompliantRosterProfileDirectGrantKeys(
-      organization,
-      previousManifest.state.directGrants,
-    ),
-  );
-  const nextKeys = nonCompliantRosterProfileDirectGrantKeys(
+/** The reserved metadata root never inherits grants or accepts extra recipients. */
+export function assertOrganizationMetadataRoot(
+  organization: OrganizationBuiltinGrantSubjects | null,
+  state: ContainerAccessManifestState,
+): void {
+  assertIndependentSystemRoot(
     organization,
-    manifest.state.directGrants,
-  );
-  // A container.revoke removes one grant per mutation; allowing any revoke
-  // that strictly shrinks the non-compliant set prevents containers with
-  // multiple pre-policy stray grants from wedging permanently.
-  return (
-    nextKeys.length < previousKeys.size &&
-    nextKeys.every((key) => previousKeys.has(key))
+    state,
+    "Organization metadata requires only reserved Admins and Members grants on an independent root",
   );
 }
 
 /**
- * The reserved roster-profile container stays under the organization root
- * with no direct grants other than the Admins group at admin. Grants placed
- * on the organization root still inherit down the container tree; container
- * `admin` access governs listing bound roster profiles.
+ * The reserved roster-profiles root mirrors `Organization Metadata`: an
+ * independent root granted exclusively to `Admins` (`admin`) and `Members`
+ * (`read`), so all organization members can decrypt and display peer names.
  */
 export function assertOrganizationRosterProfileContainer(
   organization: OrganizationBuiltinGrantSubjects | null,
-  manifest: VerifiedContainerAccessManifest,
-  previousManifest: VerifiedContainerAccessManifest | null,
+  state: ContainerAccessManifestState,
 ): void {
-  const { state } = manifest;
-  if (
-    !organization ||
-    state.parentContainerId !== organization.rootContainerId
-  ) {
-    throw new ContainerMutationError(
-      "Organization roster profiles container must stay under the organization root with no direct grants other than the Admins group at admin",
-      403,
-    );
-  }
-  const nextNonCompliant = nonCompliantRosterProfileDirectGrantKeys(
+  assertIndependentSystemRoot(
     organization,
-    state.directGrants,
-  );
-  if (
-    nextNonCompliant.length === 0 ||
-    isRosterProfileComplianceRevoke({
-      manifest,
-      organization,
-      previousManifest,
-    })
-  ) {
-    return;
-  }
-  throw new ContainerMutationError(
-    "Organization roster profiles container must stay under the organization root with no direct grants other than the Admins group at admin",
-    403,
+    state,
+    "Organization roster profiles requires only reserved Admins and Members grants on an independent root",
   );
 }

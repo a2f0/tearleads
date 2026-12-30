@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+
+// Batched local user and device display identity resolution messages
+// referenced by `EngineOrgService.ResolveDisplayIdentities` in `org.proto`.
+
+message ResolveDisplayIdentitiesRequest {
+  optional string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string identity_trust_domain = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string requester_user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  repeated string user_ids = 4 [(tearleads.core.v1.require_well_formed) = true];
+  repeated string device_ids = 5 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message DisplayUserIdentity {
+  string user_id = 1;
+  optional string display_name = 2;
+  string fallback_label = 3;
+  bool is_self = 4;
+  optional string roster_status = 5;
+  optional string profile_document_id = 6;
+}
+
+message DisplayDeviceIdentity {
+  string device_id = 1;
+  optional string device_label = 2;
+  string fallback_label = 3;
+  bool is_current_device = 4;
+}
+
+message ResolveDisplayIdentitiesResponse {
+  repeated DisplayUserIdentity users = 1;
+  repeated DisplayDeviceIdentity devices = 2;
+}

@@ -104,7 +104,6 @@ fn a_listing_cannot_downgrade_or_inflate_verified_folder_access_level() {
         &[root_bundle.clone(), write_bundle.clone()],
         "alice",
         &no_groups,
-        None,
         NOW,
     )
     .unwrap();
@@ -139,7 +138,6 @@ fn a_listing_cannot_downgrade_or_inflate_verified_folder_access_level() {
             NAME,
             "alice",
             &no_groups,
-            None,
             NOW,
         )
         .unwrap()
@@ -171,7 +169,6 @@ fn a_listing_cannot_downgrade_or_inflate_verified_folder_access_level() {
             NAME,
             "alice",
             &no_groups,
-            None,
             NOW,
         )
         .unwrap()
@@ -208,7 +205,6 @@ fn current_group_membership_governs_verified_folder_access() {
         "alice",
         &group_policy("grp-1", &["alice"]),
         None,
-        None,
         NOW,
     )
     .unwrap();
@@ -218,7 +214,6 @@ fn current_group_membership_governs_verified_folder_access() {
         &proj,
         "alice",
         &group_policy("grp-1", &[]),
-        None,
         None,
         NOW,
     )
@@ -247,23 +242,14 @@ fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
     let proj = json!({ "path": [root_bundle, group_bundle, child_bundle] });
 
     // Without grp-unread's policy loaded, folder and its descendants must not be saved as "read".
-    let _ = confirm_signed_projection_access(
-        &mut db,
-        &proj,
-        "alice",
-        &StringMap::new(),
-        None,
-        None,
-        NOW,
-    )
-    .unwrap();
+    let _ = confirm_signed_projection_access(&mut db, &proj, "alice", &StringMap::new(), None, NOW)
+        .unwrap();
     assert_eq!(find_signed_access(&mut db, "folder").unwrap(), None);
     assert_eq!(folder(&mut db).effective_access_level, "write");
 
     // A stale cached policy (v1 when the folder cites v2) must also be skipped.
     let stale = group_policy("grp-unread", &[]);
-    let _ =
-        confirm_signed_projection_access(&mut db, &proj, "alice", &stale, None, None, NOW).unwrap();
+    let _ = confirm_signed_projection_access(&mut db, &proj, "alice", &stale, None, NOW).unwrap();
     assert_eq!(find_signed_access(&mut db, "folder").unwrap(), None);
     assert_eq!(folder(&mut db).effective_access_level, "write");
 
@@ -272,75 +258,9 @@ fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
     let pol = current.get_mut("grp-unread").unwrap();
     pol.version = 2;
     pol.state_hash = "g".repeat(64);
-    let _ = confirm_signed_projection_access(&mut db, &proj, "alice", &current, None, None, NOW)
-        .unwrap();
+    let _ = confirm_signed_projection_access(&mut db, &proj, "alice", &current, None, NOW).unwrap();
     assert_eq!(find_signed_access(&mut db, "folder").unwrap(), Some("read"));
     assert_eq!(folder(&mut db).effective_access_level, "read");
-}
-
-#[test]
-fn repeated_roster_admin_promotions_use_distinct_revalidation_revisions() {
-    use tearleads_client::repos::containers::{get_container, upsert_container};
-    use tearleads_client::repos::watermarks::{
-        get_document_lane_revalidation, settle_document_lane_revalidation,
-    };
-
-    let mut db = open_signed_db();
-    let mut ctr = get_container(&mut db, "folder").unwrap().unwrap();
-    ctr.system_slot = Some(
-        tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot(
-            &ctr.organization_id,
-        )
-        .unwrap(),
-    );
-    "read".clone_into(&mut ctr.effective_access_level);
-    upsert_container(&mut db, &ctr).unwrap();
-
-    let root = signed_path_bundle("root", None, &[("alice", "read")], &[]);
-    let read_f = signed_path_bundle("folder", Some("root"), &[("alice", "read")], &[]);
-    let admin_f = signed_path_bundle("folder", Some("root"), &[("alice", "admin")], &[]);
-    let no_groups = StringMap::new();
-
-    let _ = confirm_signed_container_path_access(
-        &mut db,
-        &[root.clone(), admin_f.clone()],
-        "alice",
-        &no_groups,
-        None,
-        NOW,
-    )
-    .unwrap();
-    let rev1 = get_document_lane_revalidation(&mut db, "folder")
-        .unwrap()
-        .unwrap()
-        .revision;
-
-    // Demote then re-promote at the same timestamp while rev1 is still unsettled.
-    let _ = confirm_signed_container_path_access(
-        &mut db,
-        &[root.clone(), read_f],
-        "alice",
-        &no_groups,
-        None,
-        NOW,
-    )
-    .unwrap();
-    let _ = confirm_signed_container_path_access(
-        &mut db,
-        &[root, admin_f],
-        "alice",
-        &no_groups,
-        None,
-        NOW,
-    )
-    .unwrap();
-    let rev2 = get_document_lane_revalidation(&mut db, "folder")
-        .unwrap()
-        .unwrap()
-        .revision;
-    assert_ne!(rev1, rev2);
-    assert!(!settle_document_lane_revalidation(&mut db, "folder", &rev1).unwrap());
-    assert!(settle_document_lane_revalidation(&mut db, "folder", &rev2).unwrap());
 }
 
 #[test]
@@ -361,7 +281,6 @@ fn ids_sweep_fallback_and_cold_start_correction_verify_listed_access() {
         &[root_bundle, write_bundle],
         "alice",
         &StringMap::new(),
-        None,
         NOW,
     )
     .unwrap();
@@ -414,7 +333,6 @@ fn unreferenced_authorizing_path_is_skipped_by_confirm_signed_projection_access(
         "alice",
         &StringMap::new(),
         Some(&empty_sigs),
-        None,
         NOW,
     )
     .unwrap();

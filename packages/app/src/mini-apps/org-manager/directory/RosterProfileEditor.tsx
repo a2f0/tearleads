@@ -212,7 +212,8 @@ export function RosterProfileEditor({
   organizationId: string;
   user: OrganizationDirectoryUser;
 }) {
-  const { ensureRosterProfileContainer } = useOrgManagerActions();
+  const { ensureRosterProfileContainer, subscribeToContainers } =
+    useOrgManagerActions();
   const preferredLocalId = getRosterProfileDocumentLocalId({
     organizationId,
     userId: user.userId,
@@ -223,6 +224,7 @@ export function RosterProfileEditor({
     organizationId,
     preferredLocalId,
     retryContainer: true,
+    subscribeToContainers,
   });
 
   if (!user.profileDocumentId) {

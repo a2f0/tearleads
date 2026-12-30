@@ -189,9 +189,9 @@ pub fn transition_organization_roster_names(
 /// State for `rosterProfileHydrationMachine.ts`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RosterHydrationState {
-    /// Non-admin cannot read Roster Profiles.
+    /// Hydration disabled for this load (for example, no active organization).
     Disabled,
-    /// Admin idle; waiting for missing bindings.
+    /// Idle; waiting for missing roster profile bindings.
     Idle,
     /// Waiting for the Roster Profiles container listing to arrive.
     AwaitingContainer,

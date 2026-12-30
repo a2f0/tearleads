@@ -7,23 +7,20 @@ EXTENDS FiniteSets
 (* active binding -> detach (grace/eligible) -> live-state GC prune        *)
 (* (deletion-pending with transient document provenance) -> physical       *)
 (* object deletion, plus concurrent document purge, organization purge,    *)
-(* legacy pruned blobs with no provenance, foreign bound roster profiles,  *)
-(* container grant/revocation changes, membership changes, and tampered    *)
-(* database read projections.                                              *)
+(* legacy pruned blobs with no provenance, container grant/revocation      *)
+(* changes, membership changes, and tampered database read projections.    *)
 (*                                                                         *)
 (* Visibility requires BOTH current verified direct organization           *)
 (* membership AND current verified read access to at least one live        *)
 (* document holding a detached binding (while live/dereferenced) or a      *)
 (* transient provenance row (while pruned and awaiting physical deletion). *)
-(* Foreign bound roster profiles require container admin on Roster         *)
-(* Profiles. Organization attribution alone never authorizes a member, and *)
-(* legacy or purge-orphaned pruned blobs fail closed.                      *)
+(* Organization attribution alone never authorizes a member, and legacy or *)
+(* purge-orphaned pruned blobs fail closed.                                *)
 (***************************************************************************)
 
-CONSTANTS Docs, ForeignProfileDocs,
+CONSTANTS Docs,
           CheckOrgMembership,         \* require current verified org membership
           RequireSignedVerification,  \* verify signed grants, not projection alone
-          EnforceForeignRosterAdmin,  \* withhold foreign roster profile without admin
           RecordProvenanceOnPrune,    \* copy live detached bindings before prune deletes them
           RequireProvenanceForPruned, \* fail closed for pruned blobs without provenance
           ClearProvenanceOnDelete,    \* clear provenance atomically on physical delete
@@ -31,11 +28,9 @@ CONSTANTS Docs, ForeignProfileDocs,
           ClearProvenanceOnOrgPurge   \* clear org provenance on organization purge
 
 ASSUME /\ IsFiniteSet(Docs)
-       /\ ForeignProfileDocs \subseteq Docs
        /\ \A flag \in {CheckOrgMembership, RequireSignedVerification,
-                       EnforceForeignRosterAdmin, RecordProvenanceOnPrune,
-                       RequireProvenanceForPruned, ClearProvenanceOnDelete,
-                       ClearProvenanceOnDocPurge,
+                       RecordProvenanceOnPrune, RequireProvenanceForPruned,
+                       ClearProvenanceOnDelete, ClearProvenanceOnDocPurge,
                        ClearProvenanceOnOrgPurge} : flag \in BOOLEAN
 
 VARIABLES
@@ -47,12 +42,11 @@ VARIABLES
   purgedDocs,         \* documents removed by document or organization purge
   orgMember,          \* caller's current verified direct org membership
   docReadable,        \* caller's current verified signed read access per doc
-  rosterAdmin,        \* caller's verified admin access on Roster Profiles
   tamperedProjection  \* docs with forged unsigned grant projection rows
 
 vars == << lifecycle, activeBindings, detachedBindings, provenance,
            expectedPrunedDocs, purgedDocs, orgMember, docReadable,
-           rosterAdmin, tamperedProjection >>
+           tamperedProjection >>
 
 TypeOK ==
   /\ lifecycle \in {"none", "live", "deref", "pruned", "deleted"}
@@ -63,7 +57,6 @@ TypeOK ==
   /\ purgedDocs \in SUBSET Docs
   /\ orgMember \in BOOLEAN
   /\ docReadable \in [Docs -> BOOLEAN]
-  /\ rosterAdmin \in BOOLEAN
   /\ tamperedProjection \in SUBSET Docs
 
 Init ==
@@ -75,7 +68,6 @@ Init ==
   /\ purgedDocs = {}
   /\ orgMember \in BOOLEAN
   /\ docReadable \in [Docs -> BOOLEAN]
-  /\ rosterAdmin \in BOOLEAN
   /\ tamperedProjection = {}
 
 LiveDocs == Docs \ purgedDocs
@@ -85,7 +77,6 @@ AuthorizedDoc(d) ==
   /\ orgMember
   /\ d \notin purgedDocs
   /\ docReadable[d]
-  /\ (d \in ForeignProfileDocs => rosterAdmin)
 
 (* What the member-scoped endpoint evaluates under the configured guards. *)
 QueryDocAuthorized(d) ==
@@ -94,7 +85,6 @@ QueryDocAuthorized(d) ==
   /\ (IF RequireSignedVerification
         THEN docReadable[d]
         ELSE (docReadable[d] \/ d \in tamperedProjection))
-  /\ (EnforceForeignRosterAdmin => (d \in ForeignProfileDocs => rosterAdmin))
 
 LiveProvenanceMatch ==
   \E d \in detachedBindings : QueryDocAuthorized(d)
@@ -120,8 +110,7 @@ Bind(d) ==
   /\ lifecycle' = "live"
   /\ activeBindings' = activeBindings \cup {d}
   /\ UNCHANGED << detachedBindings, provenance, expectedPrunedDocs,
-                  purgedDocs, orgMember, docReadable, rosterAdmin,
-                  tamperedProjection >>
+                  purgedDocs, orgMember, docReadable, tamperedProjection >>
 
 (* Detach an active binding on a live document; dereference if last one.   *)
 Detach(d) ==
@@ -131,7 +120,7 @@ Detach(d) ==
         /\ detachedBindings' = detachedBindings \cup {d}
         /\ lifecycle' = IF remaining = {} THEN "deref" ELSE lifecycle
   /\ UNCHANGED << provenance, expectedPrunedDocs, purgedDocs, orgMember,
-                  docReadable, rosterAdmin, tamperedProjection >>
+                  docReadable, tamperedProjection >>
 
 (* Live-state GC prunes a dereferenced blob: copies distinct live-document *)
 (* detached bindings into provenance before deleting bindings and blob.    *)
@@ -144,7 +133,7 @@ Prune ==
         /\ expectedPrunedDocs' = liveDetached
         /\ detachedBindings' = {}
   /\ UNCHANGED << activeBindings, purgedDocs, orgMember, docReadable,
-                  rosterAdmin, tamperedProjection >>
+                  tamperedProjection >>
 
 (* A legacy blob pruned before provenance retention existed has no rows.   *)
 SeedLegacyPruned ==
@@ -153,7 +142,7 @@ SeedLegacyPruned ==
   /\ provenance' = {}
   /\ expectedPrunedDocs' = {}
   /\ UNCHANGED << activeBindings, detachedBindings, purgedDocs, orgMember,
-                  docReadable, rosterAdmin, tamperedProjection >>
+                  docReadable, tamperedProjection >>
 
 (* Physical object deletion completes and atomically clears provenance.    *)
 DeleteObject ==
@@ -162,7 +151,7 @@ DeleteObject ==
   /\ provenance' = IF ClearProvenanceOnDelete THEN {} ELSE provenance
   /\ expectedPrunedDocs' = {}
   /\ UNCHANGED << activeBindings, detachedBindings, purgedDocs, orgMember,
-                  docReadable, rosterAdmin, tamperedProjection >>
+                  docReadable, tamperedProjection >>
 
 (* Purging a document deletes its bindings and provenance rows; if it held *)
 (* the blob's last active binding, the blob becomes dereferenced without   *)
@@ -179,7 +168,7 @@ PurgeDoc(d) ==
         /\ lifecycle' = IF lifecycle = "live" /\ remaining = {}
                           THEN "deref"
                           ELSE lifecycle
-  /\ UNCHANGED << expectedPrunedDocs, orgMember, docReadable, rosterAdmin,
+  /\ UNCHANGED << expectedPrunedDocs, orgMember, docReadable,
                   tamperedProjection >>
 
 (* Organization purge deletes all documents, bindings, membership, and     *)
@@ -192,8 +181,7 @@ OrgPurge ==
   /\ orgMember' = FALSE
   /\ provenance' = IF ClearProvenanceOnOrgPurge THEN {} ELSE provenance
   /\ lifecycle' = IF lifecycle = "live" THEN "deref" ELSE lifecycle
-  /\ UNCHANGED << expectedPrunedDocs, docReadable, rosterAdmin,
-                  tamperedProjection >>
+  /\ UNCHANGED << expectedPrunedDocs, docReadable, tamperedProjection >>
 
 ----------------------------------------------------------------------------
 (* Authority changes and adversarial projection tampering *)
@@ -202,27 +190,20 @@ ToggleOrgMembership ==
   /\ purgedDocs # Docs
   /\ orgMember' = ~orgMember
   /\ UNCHANGED << lifecycle, activeBindings, detachedBindings, provenance,
-                  expectedPrunedDocs, purgedDocs, docReadable, rosterAdmin,
+                  expectedPrunedDocs, purgedDocs, docReadable,
                   tamperedProjection >>
 
 ToggleDocRead(d) ==
   /\ docReadable' = [docReadable EXCEPT ![d] = ~@]
   /\ UNCHANGED << lifecycle, activeBindings, detachedBindings, provenance,
-                  expectedPrunedDocs, purgedDocs, orgMember, rosterAdmin,
-                  tamperedProjection >>
-
-ToggleRosterAdmin ==
-  /\ rosterAdmin' = ~rosterAdmin
-  /\ UNCHANGED << lifecycle, activeBindings, detachedBindings, provenance,
-                  expectedPrunedDocs, purgedDocs, orgMember, docReadable,
+                  expectedPrunedDocs, purgedDocs, orgMember,
                   tamperedProjection >>
 
 TamperProjection(d) ==
   /\ d \notin tamperedProjection
   /\ tamperedProjection' = tamperedProjection \cup {d}
   /\ UNCHANGED << lifecycle, activeBindings, detachedBindings, provenance,
-                  expectedPrunedDocs, purgedDocs, orgMember, docReadable,
-                  rosterAdmin >>
+                  expectedPrunedDocs, purgedDocs, orgMember, docReadable >>
 
 Idle == UNCHANGED vars
 
@@ -230,7 +211,7 @@ Next ==
   \/ \E d \in Docs : Bind(d) \/ Detach(d) \/ PurgeDoc(d)
                      \/ ToggleDocRead(d) \/ TamperProjection(d)
   \/ Prune \/ SeedLegacyPruned \/ DeleteObject \/ OrgPurge
-  \/ ToggleOrgMembership \/ ToggleRosterAdmin
+  \/ ToggleOrgMembership
   \/ Idle
 
 Spec == Init /\ [][Next]_vars

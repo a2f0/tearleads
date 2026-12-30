@@ -17,6 +17,7 @@ export type ProfileDocumentDiscoveryState =
       readonly containerId: string;
       readonly documentId: string;
     }
+  | { readonly status: "awaitingContainer" }
   | { readonly status: "rediscovered" };
 
 interface PersistedEvent {
@@ -32,6 +33,8 @@ export type ProfileDocumentDiscoveryEvent =
       readonly containerId: string;
       readonly documentId: string;
     }
+  | { readonly type: "containerMissing" }
+  | { readonly type: "containersChanged" }
   | { readonly type: "settled" }
   | PersistedEvent;
 
@@ -76,6 +79,17 @@ export function transitionProfileDocumentDiscovery(
             containerId: event.containerId,
             documentId: event.documentId,
           };
+    case "containerMissing":
+      return state.status === "resolving" && state.notified
+        ? { status: "rediscovered" }
+        : { status: "awaitingContainer" };
+    case "containersChanged":
+      if (state.status === "resolving") {
+        return state.notified ? state : { ...state, notified: true };
+      }
+      return state.status === "awaitingContainer"
+        ? { status: "rediscovered" }
+        : state;
     case "settled":
       return { status: "idle" };
     case "persisted":

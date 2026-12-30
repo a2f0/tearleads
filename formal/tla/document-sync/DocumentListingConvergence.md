@@ -182,8 +182,7 @@ again after a failed listing or a restart of the reconciler; another listing
 only owes more reads. The Rust engine has no launch probe. Void updates and
 resumed pulls behave as in
 [MetadataListingConvergence](./MetadataListingConvergence.md), which models the
-same cursor. Outside the model: a lane the client cannot list (including a
-`Roster Profiles` container where the caller lacks `admin` access), whose
+same cursor. Outside the model: a lane the client cannot list, whose
 registered documents are probed directly; a store with no listing authority or
 with no completed pull that probes as
 [RestartProbeConvergence](./RestartProbeConvergence.md) describes; and several

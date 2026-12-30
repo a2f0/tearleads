@@ -258,7 +258,6 @@ fn apply_rotation_effects_records_signed_access_and_wakes_refused_move() {
         signed_access: SignedAccessSideEffects {
             access_changed: true,
             woken_folder_moves: true,
-            roster_profile_admin_promoted_ids: Vec::new(),
         },
         ..PersonalOrgRotationEffects::default()
     };

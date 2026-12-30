@@ -366,11 +366,12 @@ rule:
   5. Paused organizations **MUST** defer access updates until organization sync
      resumes, at which point the client **MUST** request a fresh root crawl.
      Any committed access change **MUST** evict cached writer-projection
-     `knownCitations` (`TLP-03-R08`), and transitioning an organization's
-     `Roster Profiles` container from non-`admin` to `admin` **MUST** reset its
-     document-lane watermark and record an owed listing so previously withheld
-     roster profiles synchronize
-     ([`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla)).
+     `knownCitations` (`TLP-03-R08`,
+     [`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla)).
+     `Roster Profiles` is an independent organization root with built-in
+     `Admins: admin` and `Members: read` grants (mirroring `Organization
+     Metadata`), so ordinary members discover and read roster profile documents
+     directly without admin promotion plumbing.
 
 ## Document Link And Sync Protocol
 

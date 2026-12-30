@@ -297,18 +297,16 @@ pub(in crate::sync) struct AcceptedServed {
 /// Returns [`SyncError`] if this device has verified a newer state or another history of
 /// `projection`, or of a folder that it comes with only in public, or if one of its signers is
 /// somebody else than others say.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
     storage: &mut S,
     env: &StepHttpEnv<'_>,
     caller_user_id: &str,
-    revalidation_revision: Option<&str>,
-    target: &ProjectionTarget,
-    projection: &Value,
+    primary_target: (&ProjectionTarget, &Value),
     verified: VerifiedServedBatch,
     held: &HeldPeople,
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<AcceptedServed, SyncError> {
+    let (target, projection) = primary_target;
     let VerifiedServedBatch { primary, extras } = verified;
     enforce_and_advance_projection_checkpoints(
         storage,
@@ -326,7 +324,6 @@ pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
             caller_user_id,
             groups,
             Some(&primary),
-            revalidation_revision,
             env.now_iso,
         )?
     };
@@ -349,7 +346,6 @@ pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
                 caller_user_id,
                 groups,
                 Some(&signatures),
-                revalidation_revision,
                 env.now_iso,
             )?;
             let more = VouchedUsers::compared_one(extra_org, &signatures, held, groups)?;

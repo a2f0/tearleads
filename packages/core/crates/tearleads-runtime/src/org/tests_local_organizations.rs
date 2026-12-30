@@ -3,7 +3,10 @@
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::container_roles::save_container_role_claim;
-use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
+use tearleads_core::keying::container::{
+    derive_organization_metadata_container_system_slot,
+    derive_organization_roster_profile_container_system_slot,
+};
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 use tearleads_proto::engine::v1::{
     ListLocalOrganizationsRequest, ListLocalOrganizationsResponse, NullableStringValue,
@@ -66,6 +69,12 @@ fn pause(h: &ProtoHarness, org: &str) -> TestRes {
 
 fn names_slot(org: &str) -> TestRes<String> {
     Ok(derive_organization_metadata_container_system_slot(org)?)
+}
+
+fn roster_slot(org: &str) -> TestRes<String> {
+    Ok(derive_organization_roster_profile_container_system_slot(
+        org,
+    )?)
 }
 
 fn claim(h: &ProtoHarness, folder_id: &str, slot: Option<&str>) -> TestRes {
@@ -203,19 +212,25 @@ fn the_folders_from_before_the_first_sign_in_are_listed() -> TestRes {
 fn the_root_is_the_first_folder_without_a_parent_or_a_role() -> TestRes {
     let mut h = ProtoHarness::open_migrated()?;
     let slot = names_slot(ORG)?;
+    let roster = roster_slot(ORG)?;
     folder(&h, "a-child", ORG, ["d-root", ""], "2026-01-01")?;
     folder(&h, "b-names", ORG, ["", &slot], "2026-01-01")?;
+    folder(&h, "b-roster", ORG, ["", &roster], "2026-01-01")?;
     root(&h, "c-claimed", ORG, "2026-01-01")?;
     claim(&h, "c-claimed", Some(&slot))?;
+    root(&h, "c-roster-claimed", ORG, "2026-01-01")?;
+    claim(&h, "c-roster-claimed", Some(&roster))?;
     assert_eq!(root_id(&mut h)?, None);
 
     root(&h, "d-root", ORG, "2026-01-03")?;
     root(&h, "e-root", ORG, "2026-01-01")?;
     assert_eq!(root_id(&mut h)?.as_deref(), Some("d-root"));
 
-    // Only the folder of group names is a root by design. Another role that is claimed
-    // for one is no reason to hide the user's folders.
+    // Only reserved org roots for this org are roots by design. Another org's
+    // reserved role claimed for a root is no reason to hide the user's folders.
     claim(&h, "d-root", Some(&names_slot("org-2")?))?;
+    assert_eq!(root_id(&mut h)?.as_deref(), Some("d-root"));
+    claim(&h, "d-root", Some(&roster_slot("org-2")?))?;
     assert_eq!(root_id(&mut h)?.as_deref(), Some("d-root"));
     Ok(())
 }

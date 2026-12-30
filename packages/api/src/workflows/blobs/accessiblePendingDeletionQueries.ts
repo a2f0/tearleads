@@ -9,9 +9,8 @@ import {
   blobs,
   containers,
   documents,
-  organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
-import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import { uuidValue, wallClockNowExpression } from "../../utils/postgresSql";
 import { discoveryGrantSubjects } from "../containers/containerDiscoveryAccess";
@@ -42,7 +41,6 @@ const candidateBindingRowSchema = z.object({
 
 export interface AccessiblePendingQueryScope {
   readonly organizationId: string;
-  readonly rosterProfileSystemSlot: string;
   readonly userId: string;
 }
 
@@ -74,9 +72,7 @@ function parseCandidateBlobRow(raw: unknown): PendingBlobDeletionRow {
 function discoverableContainersCte(organizationId: string): SQL {
   const orgId = uuidValue(organizationId);
   return sql`direct_container_grants as (
-      select
-        c.id as container_id,
-        bool_or(g.access_level = 'admin') as has_admin
+      select c.id as container_id
       from ${containers} c
       inner join ${accessManifestHeads} head
         on head.object_kind = 'container'
@@ -91,31 +87,21 @@ function discoverableContainersCte(organizationId: string): SQL {
       group by c.id
     ),
     accessible_container_tree as (
-      select
-        c.id as container_id,
-        c.system_slot,
-        dcg.has_admin
+      select c.id as container_id
       from direct_container_grants dcg
       inner join ${containers} c
         on c.id = dcg.container_id
         and c.organization_id = ${orgId}
       union
-      select
-        child.id as container_id,
-        child.system_slot,
-        act.has_admin
+      select child.id as container_id
       from accessible_container_tree act
       inner join ${containers} child
         on child.parent_id = act.container_id
         and child.organization_id = ${orgId}
     ),
     discoverable_containers as (
-      select
-        container_id,
-        system_slot,
-        bool_or(has_admin) as has_admin
+      select distinct container_id
       from accessible_container_tree
-      group by container_id, system_slot
     )`;
 }
 
@@ -141,19 +127,6 @@ function accessibleSourceRowsSql(
     inner join discoverable_containers dc
       on dc.container_id = dlp.container_id
     where ${source.where}
-      and (
-        not exists (
-          select 1
-          from ${organizationRosterEntries} ore
-          where ore.organization_id = ${orgId}
-            and ore.profile_document_id = ${source.documentId}
-            and ore.user_id <> ${uuidValue(scope.userId)}
-        )
-        or (
-          dc.system_slot = ${scope.rosterProfileSystemSlot}
-          and dc.has_admin
-        )
-      )
   `;
 }
 
@@ -323,35 +296,4 @@ export async function queryCandidateProvenanceDocuments(input: {
     byBlobId.set(row.blobId, list);
   }
   return byBlobId;
-}
-
-export async function loadForeignRosterProfileDocumentIds(input: {
-  readonly documentIds: readonly string[];
-  readonly executor: DatabaseSession;
-  readonly organizationId: string;
-  readonly userId: string;
-}): Promise<Set<string>> {
-  if (input.documentIds.length === 0) return new Set();
-  const rows = await input.executor
-    .select({
-      profileDocumentId: organizationRosterEntries.profileDocumentId,
-      userId: organizationRosterEntries.userId,
-    })
-    .from(organizationRosterEntries)
-    .where(
-      and(
-        eq(organizationRosterEntries.organizationId, input.organizationId),
-        isNotNull(organizationRosterEntries.profileDocumentId),
-        inArray(organizationRosterEntries.profileDocumentId, [
-          ...input.documentIds,
-        ]),
-      ),
-    );
-  const foreignDocumentIds = new Set<string>();
-  for (const row of rows) {
-    if (row.profileDocumentId !== null && row.userId !== input.userId) {
-      foreignDocumentIds.add(row.profileDocumentId);
-    }
-  }
-  return foreignDocumentIds;
 }

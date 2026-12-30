@@ -313,7 +313,6 @@ impl ProjectionTarget {
 /// Keeps a projection that was read earlier only if it holds the name of
 /// `container_id`. Its signed head then also settles what a listing claimed. A copy
 /// that does not confirm the listed place or access level can be older than the listing.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     storage: &mut S,
     held: Option<Value>,
@@ -321,7 +320,6 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     document_id: &str,
     caller_user_id: &str,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
-    revalidation_revision: Option<&str>,
     now_iso: &str,
 ) -> Result<(Option<Value>, SignedAccessSideEffects), SyncError> {
     let Some(projection) = held else {
@@ -341,7 +339,6 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
             path,
             caller_user_id,
             group_policies,
-            revalidation_revision,
             now_iso,
         )?
     } else {
@@ -352,16 +349,14 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     Ok(((!is_outdated).then_some(projection), side_effects))
 }
 
-/// [`accept_held_name`] for a `DocumentSync` step, generating a fresh
-/// revalidation revision and recording any signed-access side effects on `deps.exec`.
+/// [`accept_held_name`] for a `DocumentSync` step, recording any signed-access
+/// side effects on `deps.exec`.
 pub(in crate::sync) fn accept_held_name_for_step<P: crate::sync::steps::step_http::StepPorts>(
     deps: &mut crate::sync::steps::step_http::StepRuntimeDeps<'_, P>,
     held: Option<Value>,
     container_id: &str,
     document_id: &str,
 ) -> Result<Option<Value>, SyncError> {
-    let rev =
-        crate::sync::transport::coordinator::SyncEngine::next_revalidation_revision(deps.rng)?;
     let uid = deps.exec.author().signer_user_id.clone();
     let (accepted, sa) = accept_held_name(
         deps.storage,
@@ -370,7 +365,6 @@ pub(in crate::sync) fn accept_held_name_for_step<P: crate::sync::steps::step_htt
         document_id,
         &uid,
         deps.exec.group_policies(),
-        Some(&rev),
         deps.env.now_iso,
     )?;
     deps.exec.record_signed_access_side_effects(sa);

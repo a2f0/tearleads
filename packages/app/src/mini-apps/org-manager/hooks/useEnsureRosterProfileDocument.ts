@@ -6,7 +6,13 @@ import {
   UnverifiedUserIdentityError,
 } from "@tearleads/client-sdk";
 import type { Dispatch, SetStateAction } from "react";
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
@@ -197,6 +203,42 @@ function observeProfileCreation(context: ProfileCreationContext): void {
     });
 }
 
+function useWritableRosterProfileContainerReady(
+  orgManagerActions: ReturnType<typeof useOrgManagerActions>,
+  enabled: boolean,
+  scopeKey: string,
+): boolean {
+  const findContainer = orgManagerActions.findRosterProfileContainer;
+  const subscribeToContainers = orgManagerActions.subscribeToContainers;
+  const [readyScopeKey, setReadyScopeKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!enabled || !findContainer) return;
+    let cancelled = false;
+    const check = () => {
+      void findContainer()
+        .then((container) => {
+          if (cancelled) return;
+          const writable = Boolean(
+            container?.id && container.effectiveAccessLevel !== "read",
+          );
+          setReadyScopeKey(writable ? scopeKey : null);
+        })
+        .catch(() => {
+          if (!cancelled) setReadyScopeKey(null);
+        });
+    };
+    check();
+    const unsubscribe = subscribeToContainers?.(check);
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [enabled, findContainer, scopeKey, subscribeToContainers]);
+
+  return !findContainer || readyScopeKey === scopeKey;
+}
+
 function startProfileCreation(
   input: ProfileCreationInput,
 ): (() => void) | undefined {
@@ -276,12 +318,26 @@ export function useEnsureRosterProfileDocument(
     setDirectory,
     setUserDetail,
   );
+  const needsProfileCreation = Boolean(
+    selectedRosterUser &&
+      !selectedRosterUser.profileDocumentId &&
+      canLoadAuthenticatedOrgData &&
+      canUpdateSelectedRosterEntry &&
+      organizationId &&
+      containerId,
+  );
+  const rosterContainerWritable = useWritableRosterProfileContainerReady(
+    orgManagerActions,
+    needsProfileCreation,
+    scopeKey,
+  );
 
   useEffect(
     () =>
       startProfileCreation({
         canLoadAuthenticatedOrgData,
-        canUpdateSelectedRosterEntry,
+        canUpdateSelectedRosterEntry:
+          canUpdateSelectedRosterEntry && rosterContainerWritable,
         committedScopeKeyRef,
         containerId,
         creationKeysRef: profileDocumentCreationKeysRef,
@@ -302,6 +358,7 @@ export function useEnsureRosterProfileDocument(
       domainScope,
       organizationId,
       orgManagerActions,
+      rosterContainerWritable,
       scopeKey,
       selectedRosterUser,
       selectedUserIdRef,

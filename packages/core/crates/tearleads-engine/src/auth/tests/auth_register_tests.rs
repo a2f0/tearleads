@@ -216,53 +216,43 @@ fn assert_genesis_device_and_policies(
     .to_vec()
 }
 
-fn assert_containers_and_loro_seed<'a>(
+fn assert_roster_profile_root_and_seed<'a>(
     body: &'a Value,
     registered: &crate::auth::register::RegisteredIdentity,
     admin_sk: &[u8],
-) -> (&'a str, &'a str) {
+) -> &'a str {
     let crypto = PureRustBulkCrypto;
-    let root_wrap = &body["initialRootContainer"]["wraps"][0];
-    let root_kek_raw = unwrap_dek(
-        [WrappedDekRef {
-            key_fingerprint: root_wrap["recipientKeyFingerprint"].as_str().unwrap(),
-            kem_ciphertext: &decode_canonical_base64(root_wrap["kemCipherText"].as_str().unwrap())
-                .unwrap(),
-            wrapped_key: &decode_canonical_base64(root_wrap["wrappedKey"].as_str().unwrap())
-                .unwrap(),
-        }],
-        admin_sk,
-    )
-    .unwrap();
-    let root_kek: [u8; 32] = root_kek_raw.as_slice().try_into().unwrap();
-
-    let trash_req = &body["initialSystemContainers"][0];
-    assert_principal_policy_ref_versions(body, trash_req);
-    let trash_cid = trash_req["container"]["event"]["objectId"]
-        .as_str()
-        .unwrap();
-    let trash_wrap = &trash_req["container"]["wraps"][0];
-    let trash_kek = unwrap_container_kek_parent_wrap(
-        &registered.root_container_id,
-        &root_kek,
-        trash_wrap["kemCipherText"].as_str().unwrap(),
-        trash_wrap["wrappedKey"].as_str().unwrap(),
-    )
-    .unwrap();
-    assert_ne!(*trash_kek, [0_u8; 32]);
-
     let roster_req = &body["initialRosterProfileContainer"];
     let roster_cid = roster_req["container"]["event"]["objectId"]
         .as_str()
         .unwrap();
-    let roster_wrap = &roster_req["container"]["wraps"][0];
-    let roster_kek = unwrap_container_kek_parent_wrap(
-        &registered.root_container_id,
-        &root_kek,
-        roster_wrap["kemCipherText"].as_str().unwrap(),
-        roster_wrap["wrappedKey"].as_str().unwrap(),
+    assert!(roster_req["container"]["body"]["parentContainerId"].is_null());
+    let roster_wraps = roster_req["container"]["wraps"].as_array().unwrap();
+    assert_eq!(roster_wraps.len(), 2);
+    let admin_group_id = body["initialAdminGroup"]["groupId"].as_str().unwrap();
+    let roster_admin_wrap = roster_wraps
+        .iter()
+        .find(|w| w["recipientId"].as_str() == Some(admin_group_id))
+        .expect("roster container admin wrap");
+    let roster_kek_raw = unwrap_dek(
+        [WrappedDekRef {
+            key_fingerprint: roster_admin_wrap["recipientKeyFingerprint"]
+                .as_str()
+                .unwrap(),
+            kem_ciphertext: &decode_canonical_base64(
+                roster_admin_wrap["kemCipherText"].as_str().unwrap(),
+            )
+            .unwrap(),
+            wrapped_key: &decode_canonical_base64(
+                roster_admin_wrap["wrappedKey"].as_str().unwrap(),
+            )
+            .unwrap(),
+        }],
+        admin_sk,
     )
     .unwrap();
+    let roster_kek =
+        zeroize::Zeroizing::new(<[u8; 32]>::try_from(roster_kek_raw.as_slice()).unwrap());
     let roster_epoch_id = roster_req["container"]["keyEpoch"]["id"].as_str().unwrap();
     let mut keks = StringMap::new();
     keks.insert(roster_epoch_id.to_owned(), roster_kek);
@@ -308,6 +298,44 @@ fn assert_containers_and_loro_seed<'a>(
             "Alice".to_owned()
         ))
     );
+    roster_cid
+}
+
+fn assert_containers_and_loro_seed<'a>(
+    body: &'a Value,
+    registered: &crate::auth::register::RegisteredIdentity,
+    admin_sk: &[u8],
+) -> (&'a str, &'a str) {
+    let root_wrap = &body["initialRootContainer"]["wraps"][0];
+    let root_kek_raw = unwrap_dek(
+        [WrappedDekRef {
+            key_fingerprint: root_wrap["recipientKeyFingerprint"].as_str().unwrap(),
+            kem_ciphertext: &decode_canonical_base64(root_wrap["kemCipherText"].as_str().unwrap())
+                .unwrap(),
+            wrapped_key: &decode_canonical_base64(root_wrap["wrappedKey"].as_str().unwrap())
+                .unwrap(),
+        }],
+        admin_sk,
+    )
+    .unwrap();
+    let root_kek: [u8; 32] = root_kek_raw.as_slice().try_into().unwrap();
+
+    let trash_req = &body["initialSystemContainers"][0];
+    assert_principal_policy_ref_versions(body, trash_req);
+    let trash_cid = trash_req["container"]["event"]["objectId"]
+        .as_str()
+        .unwrap();
+    let trash_wrap = &trash_req["container"]["wraps"][0];
+    let trash_kek = unwrap_container_kek_parent_wrap(
+        &registered.root_container_id,
+        &root_kek,
+        trash_wrap["kemCipherText"].as_str().unwrap(),
+        trash_wrap["wrappedKey"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_ne!(*trash_kek, [0_u8; 32]);
+
+    let roster_cid = assert_roster_profile_root_and_seed(body, registered, admin_sk);
     for ev in [
         &body["initialRootContainer"]["event"],
         &trash_req["container"]["event"],

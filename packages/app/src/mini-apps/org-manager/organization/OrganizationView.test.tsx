@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
+  type ContainerNode,
   createEngineRuntimeShell,
   type OrganizationDirectory,
 } from "@tearleads/client-sdk";
@@ -54,8 +55,12 @@ afterEach(() => {
   closeSdkHost();
 });
 
+const metadataContainerStub = {
+  id: "metadata-container-1",
+} as unknown as ContainerNode;
+
 const orgManagerActionsStub = {
-  ensureOrganizationMetadataContainer: async () => null,
+  ensureOrganizationMetadataContainer: async () => metadataContainerStub,
   ensureOrganizationProfileDocument: async () => null,
 } as unknown as NonNullable<ContextType<typeof OrgManagerContext>>;
 
@@ -130,7 +135,7 @@ test("returning to Profile reuses the created organization profile document", as
     ...orgManagerActionsStub,
     ensureOrganizationMetadataContainer: async () => {
       metadataCount += 1;
-      return null;
+      return metadataContainerStub;
     },
     ensureOrganizationProfileDocument: async () => {
       ensureCount += 1;
@@ -145,8 +150,8 @@ test("returning to Profile reuses the created organization profile document", as
     name: ORG_MANAGER_LABELS.organizationDetailTabsLabel,
   });
 
-  await waitFor(() => expect(metadataCount).toBe(1));
-  expect(ensureCount).toBe(1);
+  await waitFor(() => expect(ensureCount).toBe(1));
+  expect(metadataCount).toBe(1);
   fireEvent.click(
     within(tabs).getByRole("tab", { name: ORG_MANAGER_LABELS.policyHistory }),
   );
@@ -184,7 +189,7 @@ test("a quick tab switch does not restart profile document creation", async () =
   fireEvent.click(
     within(tabs).getByRole("tab", { name: ORG_MANAGER_LABELS.profile }),
   );
-  expect(ensureCount).toBe(1);
+  await waitFor(() => expect(ensureCount).toBe(1));
 
   await act(async () => resolveEnsure("profile-document-1"));
   expect(ensureCount).toBe(1);

@@ -335,8 +335,8 @@ impl SyncEngine {
             Ok(out) => out,
             Err(err) => {
                 // Earlier pages in a multi-page crawl may have already committed
-                // access changes or Roster Profiles revalidations before a later
-                // page failed; evict citations defensively and enqueue owed lanes.
+                // access changes before a later page failed; evict citations
+                // defensively and enqueue owed lanes.
                 let citations = self.held_citations_mut();
                 citations.bundles.clear();
                 citations.kek_levels.clear();

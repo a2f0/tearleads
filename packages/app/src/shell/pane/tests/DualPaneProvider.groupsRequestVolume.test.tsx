@@ -71,9 +71,11 @@ const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
   // targets its user key epoch (#3580). Keep six calls of dual-pane
   // scheduling headroom over the 24 and response headroom for a real 409
   // stale-target refresh, spaced recitation, or uncoalesced projection.
-  // Includes ML-KEM-1024 wraps and ML-DSA-87 signed content-key bundles (#3588).
+  // Includes ML-KEM-1024 wraps and ML-DSA-87 signed content-key bundles (#3588)
+  // across all three independent roots (org root, Organization Metadata, and
+  // member-readable Roster Profiles).
   total: 30,
-  bodyBytes: { request: 145_000, response: 585_000 },
+  bodyBytes: { request: 185_000, response: 630_000 },
   byRequest: {
     "GET /principals/history": 0,
     "GET /containers": 0,

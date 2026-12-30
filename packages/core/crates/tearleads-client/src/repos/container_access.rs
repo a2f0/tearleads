@@ -1,7 +1,6 @@
 //! Local container and document `effective_access_level` derivation and
 //! propagation across SQLite (`containers`, `documents`,
-//! `document_container_projection`, `container_sync_watermarks`, and
-//! `document_lane_revalidations`).
+//! `document_container_projection`).
 //!
 //! Tearleads' container access model is monotonically non-decreasing down every
 //! parent -> child edge (`effective(C) = max(directGrant(C), effective(parent))`),
@@ -11,12 +10,6 @@
 //! `effective_access_level` and `root_lane_member` of every synced container
 //! and linked document locally in one SQLite savepoint without re-crawling
 //! unchanged subtrees or document lanes.
-//!
-//! Exception: an organization's `Roster Profiles` system container withholds
-//! bound roster profiles from non-`admin` callers on the server. Whenever a
-//! `Roster Profiles` container transitions from non-`"admin"` to `"admin"`, its
-//! document-lane watermark is cleared and an owed `document_lane_revalidations`
-//! row is recorded inside the same savepoint.
 
 use tearleads_core::canonical::{StringMap, StringSet};
 
@@ -30,7 +23,6 @@ pub use super::container_access_docs::{
 use super::container_access_docs::{
     apply_propagated_access_updates, build_index, child_propagated_level,
     finalize_access_change_side_effects, find_index, level_from_rank,
-    record_roster_admin_promotion,
 };
 use super::containers::{
     ContainerRecord, list_all_containers, list_unsynced_container_move_sources,
@@ -51,19 +43,15 @@ pub struct RootAccessReconcileOutcome {
     pub root_member_changed_ids: Vec<String>,
     /// Total `documents` rows (`container-metadata` + ordinary synced docs) updated.
     pub updated_document_count: usize,
-    /// `Roster Profiles` system container IDs promoted from non-`"admin"` to `"admin"`
-    /// whose document-lane watermark was deleted and revalidation was recorded.
-    pub roster_profile_admin_promoted_ids: Vec<String>,
 }
 
 impl RootAccessReconcileOutcome {
-    /// Returns `true` when any container, document, or roster promotion state changed.
+    /// Returns `true` when any container or document access state changed.
     #[must_use]
     pub fn any_changed(&self) -> bool {
         !self.updated_container_ids.is_empty()
             || !self.root_member_changed_ids.is_empty()
             || self.updated_document_count > 0
-            || !self.roster_profile_admin_promoted_ids.is_empty()
     }
 }
 
@@ -157,9 +145,9 @@ fn resolve_derived_level(
 }
 
 /// Reconciles `containers.effective_access_level`, `containers.root_lane_member`,
-/// `container-metadata` rows, ordinary linked `documents.effective_access_level`,
-/// and `Roster Profiles` admin promotions from a complete unwatermarked
-/// root-lane membership sweep (`observed_access_by_id: container_id -> level`).
+/// `container-metadata` rows, and ordinary linked `documents.effective_access_level`
+/// from a complete unwatermarked root-lane membership sweep
+/// (`observed_access_by_id: container_id -> level`).
 ///
 /// Performs zero SQLite writes when no synced non-paused container changed.
 ///
@@ -169,7 +157,6 @@ pub fn reconcile_root_membership_and_effective_access<S: StoragePort + ?Sized>(
     storage: &mut S,
     observed_access_by_id: &StringMap<String>,
     paused_org_ids: &StringSet,
-    revalidation_revision: &str,
     now_iso: &str,
 ) -> Result<RootAccessReconcileOutcome, RepoError> {
     run_in_savepoint(storage, "reconcile_root_access", |tx| {
@@ -200,7 +187,6 @@ pub fn reconcile_root_membership_and_effective_access<S: StoragePort + ?Sized>(
                 continue;
             }
             let derived_level = resolve_derived_level(idx, &ctx, &mut memo, &mut visiting, 0);
-            let old_level = normalize_effective_access_level(&ctr.effective_access_level);
             let is_observed = observed_access_by_id.contains_key(ctr.id.as_str());
             let new_root_member = if ctr.parent_id.is_none() {
                 ctr.root_lane_member || is_observed
@@ -222,12 +208,6 @@ pub fn reconcile_root_membership_and_effective_access<S: StoragePort + ?Sized>(
             if level_changed {
                 outcome.updated_container_ids.push(ctr.id.clone());
                 updated_levels.push((ctr.id.as_str(), derived_level));
-                record_roster_admin_promotion(
-                    ctr,
-                    old_level,
-                    derived_level,
-                    &mut outcome.roster_profile_admin_promoted_ids,
-                );
             }
             if root_member_changed {
                 outcome.root_member_changed_ids.push(ctr.id.clone());
@@ -246,9 +226,6 @@ pub fn reconcile_root_membership_and_effective_access<S: StoragePort + ?Sized>(
         finalize_access_change_side_effects(
             tx,
             &updated_levels,
-            &outcome.roster_profile_admin_promoted_ids,
-            revalidation_revision,
-            now_iso,
             &mut outcome.updated_document_count,
         )?;
         Ok(outcome)
@@ -295,10 +272,9 @@ fn seed_propagation_roots(
     paused_org_ids: &StringSet,
     changed_level_by_idx: &mut [Option<&'static str>],
     visited: &mut [bool],
-    outcome: &mut RootAccessReconcileOutcome,
 ) -> Vec<(usize, &'static str, usize)> {
     let mut stack = Vec::new();
-    for &(cid, prev_level) in changed_containers {
+    for &(cid, _prev_level) in changed_containers {
         let Some(idx) = find_index(index, cid) else {
             continue;
         };
@@ -312,12 +288,6 @@ fn seed_propagation_roots(
         if let Some(slot) = changed_level_by_idx.get_mut(idx) {
             *slot = Some(new_level);
         }
-        record_roster_admin_promotion(
-            ctr,
-            prev_level,
-            new_level,
-            &mut outcome.roster_profile_admin_promoted_ids,
-        );
         if let Some(slot) = visited.get_mut(idx) {
             *slot = true;
         }
@@ -346,7 +316,6 @@ fn collect_descendant_access_updates<'a>(
         ctx.paused_org_ids,
         &mut changed_level_by_idx,
         &mut visited,
-        &mut outcome,
     );
 
     while let Some((parent_idx, parent_level, depth)) = stack.pop() {
@@ -407,12 +376,6 @@ fn collect_descendant_access_updates<'a>(
                 if let Some(slot) = changed_level_by_idx.get_mut(child_idx) {
                     *slot = Some(child_new);
                 }
-                record_roster_admin_promotion(
-                    child,
-                    old_level,
-                    child_new,
-                    &mut outcome.roster_profile_admin_promoted_ids,
-                );
             }
             if container_changed || signed_changed {
                 stack.push((child_idx, child_new, depth + 1));
@@ -438,7 +401,6 @@ pub(super) fn propagate_access_change_in_tx<S: StoragePort + ?Sized>(
     changed_containers: &[(&str, &str)],
     paused_org_ids: &StringSet,
     verified_ancestors: bool,
-    revalidation_revision: &str,
     now_iso: &str,
 ) -> Result<RootAccessReconcileOutcome, RepoError> {
     if changed_containers.is_empty() {
@@ -462,18 +424,14 @@ pub(super) fn propagate_access_change_in_tx<S: StoragePort + ?Sized>(
     finalize_access_change_side_effects(
         tx,
         &work.updated_levels,
-        &work.outcome.roster_profile_admin_promoted_ids,
-        revalidation_revision,
-        now_iso,
         &mut work.outcome.updated_document_count,
     )?;
     Ok(work.outcome)
 }
 
 /// Incrementally propagates container effective-access (or parent-link) changes
-/// observed during full-page parent-lane hydration down local subtrees, updates
-/// affected `container-metadata` and ordinary linked `documents` rows, and
-/// resets `Roster Profiles` document lanes when promoted to `"admin"`.
+/// observed during full-page parent-lane hydration down local subtrees and
+/// updates affected `container-metadata` and ordinary linked `documents` rows.
 ///
 /// # Errors
 /// Returns [`RepoError`] on SQLite storage or row-decoding failure.
@@ -481,20 +439,12 @@ pub fn propagate_container_effective_access_change<S: StoragePort + ?Sized>(
     storage: &mut S,
     changed_containers: &[(&str, &str)],
     paused_org_ids: &StringSet,
-    revalidation_revision: &str,
     now_iso: &str,
 ) -> Result<RootAccessReconcileOutcome, RepoError> {
     if changed_containers.is_empty() {
         return Ok(RootAccessReconcileOutcome::default());
     }
     run_in_savepoint(storage, "propagate_container_access", |tx| {
-        propagate_access_change_in_tx(
-            tx,
-            changed_containers,
-            paused_org_ids,
-            false,
-            revalidation_revision,
-            now_iso,
-        )
+        propagate_access_change_in_tx(tx, changed_containers, paused_org_ids, false, now_iso)
     })
 }

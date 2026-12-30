@@ -129,8 +129,9 @@ export function StructuredDocument(params: StructuredDocumentProps) {
       buildStructuredDocumentBlameContext(
         inlineBlame.state,
         inlineBlame.currentAuthorId,
+        inlineBlame.displayNames,
       ),
-    [inlineBlame.currentAuthorId, inlineBlame.state],
+    [inlineBlame.currentAuthorId, inlineBlame.displayNames, inlineBlame.state],
   );
 
   return (
@@ -140,6 +141,7 @@ export function StructuredDocument(params: StructuredDocumentProps) {
         {inlineBlame.isOpen ? (
           <StructuredDocumentBlameBanner
             currentAuthorId={inlineBlame.currentAuthorId}
+            displayNames={inlineBlame.displayNames}
             onClose={inlineBlame.close}
             state={inlineBlame.state}
           />

@@ -7,8 +7,7 @@ use tearleads_client::repos::container_access::{
 };
 use tearleads_client::repos::listed_places::SignedDirectAccess;
 use tearleads_client::repos::org_ops::read_org_sync_pause_state;
-use tearleads_client::repos::watermarks::get_document_lane_revalidation;
-use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::container::grants::{ContainerPath, container_path_access};
 use tearleads_core::keying::enums::ContainerAccessLevel;
@@ -269,42 +268,6 @@ pub(in crate::sync) fn container_path_effective_levels(
     Ok(resolved)
 }
 
-pub(in crate::sync) fn resolve_signed_access_revision<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    path: &[Value],
-    container_ids: &[&str],
-    explicit: Option<&str>,
-    now_iso: &str,
-) -> Result<String, RepoError> {
-    if let Some(rev) = explicit.filter(|s| !s.is_empty()) {
-        return Ok(rev.to_owned());
-    }
-    let leaf_tag = path
-        .last()
-        .and_then(|b| b.get("manifestHash"))
-        .and_then(Value::as_str)
-        .and_then(|h| h.get(..16))
-        .unwrap_or("path");
-    let base = format!("signed-access:{leaf_tag}:{now_iso}");
-    let mut candidate = base.clone();
-    let mut seq = 1_u32;
-    loop {
-        let mut collides = false;
-        for cid in container_ids {
-            if get_document_lane_revalidation(tx, cid)?.is_some_and(|row| row.revision == candidate)
-            {
-                collides = true;
-                break;
-            }
-        }
-        if !collides {
-            return Ok(candidate);
-        }
-        seq = seq.saturating_add(1);
-        candidate = format!("{base}#{seq}");
-    }
-}
-
 /// Computes and persists the caller's verified `effective_access_level` along
 /// every accessible node of a verified signed container `path`, waking any
 /// parked refused folder moves whose verified access was restored.
@@ -313,7 +276,6 @@ pub(in crate::sync) fn confirm_signed_container_path_access<S: StoragePort + ?Si
     path: &[Value],
     caller_user_id: &str,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
-    revalidation_revision: Option<&str>,
     now_iso: &str,
 ) -> Result<SignedAccessSideEffects, SyncError> {
     let levels = container_path_effective_levels(path, caller_user_id, group_policies)?;
@@ -324,21 +286,15 @@ pub(in crate::sync) fn confirm_signed_container_path_access<S: StoragePort + ?Si
         .iter()
         .map(|entry| (entry.container_id.as_str(), entry.effective, entry.direct))
         .collect();
-    let cids: Vec<&str> = levels
-        .iter()
-        .map(|entry| entry.container_id.as_str())
-        .collect();
     let effects = run_in_savepoint(storage, "confirm_signed_path_access", |tx| {
-        let rev = resolve_signed_access_revision(tx, path, &cids, revalidation_revision, now_iso)?;
         let paused_org_ids = read_org_sync_pause_state(tx)?.paused;
         let waiting = refused_moves::list_moves_without_access(tx, &paused_org_ids)?;
-        let access = confirm_container_signed_access(tx, &refs, &paused_org_ids, &rev, now_iso)?;
+        let access = confirm_container_signed_access(tx, &refs, &paused_org_ids, now_iso)?;
         let woken_folder_moves = !access.updated_container_ids.is_empty()
             && refused_moves::wake_for_restored_access(tx, &waiting, &paused_org_ids, now_iso)?;
         Ok(SignedAccessSideEffects {
             access_changed: access.any_changed(),
             woken_folder_moves,
-            roster_profile_admin_promoted_ids: access.roster_profile_admin_promoted_ids,
         })
     })?;
     Ok(effects)
@@ -346,14 +302,12 @@ pub(in crate::sync) fn confirm_signed_container_path_access<S: StoragePort + ?Si
 
 /// Persists verified caller access levels for all readable signed container
 /// paths in a verified container or document writer projection.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
     caller_user_id: &str,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     only_folders: Option<&crate::sync::mutations::projection_signers::Signatures>,
-    revalidation_revision: Option<&str>,
     now_iso: &str,
 ) -> Result<SignedAccessSideEffects, SyncError> {
     let mut effects = SignedAccessSideEffects::default();
@@ -374,7 +328,6 @@ pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>
                         path,
                         caller_user_id,
                         group_policies,
-                        revalidation_revision,
                         now_iso,
                     )?);
                 }
@@ -388,7 +341,6 @@ pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>
             path,
             caller_user_id,
             group_policies,
-            revalidation_revision,
             now_iso,
         )?);
     }

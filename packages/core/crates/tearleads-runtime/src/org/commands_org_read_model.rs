@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::list_all_containers;
+use tearleads_client::repos::display_identities::load_org_directory_display_names;
 use tearleads_client::repos::group_names::{StoredGroupName, list_group_names};
 use tearleads_client::repos::org_ops::{
     OrganizationDataUsageSnapshot, load_org_data_usage_snapshot, read_org_sync_pause_state,
@@ -29,6 +30,8 @@ pub(crate) struct OrgReadModelCore {
     pub(crate) applied_cursor: Option<String>,
     pub(crate) state: Option<OrgReadModelStateRow>,
     pub(crate) directory_users: Vec<OrgDirectoryUserRow>,
+    /// Resolved display names for directory users from local roster profiles, by user ID.
+    pub(crate) directory_display_names: StringMap<String>,
     pub(crate) groups: Vec<OrgGroupRow>,
     /// What this device has read of the names of custom groups, by group ID.
     pub(crate) group_names: StringMap<StoredGroupName>,
@@ -114,6 +117,8 @@ pub(crate) fn get_org_read_model_core<H: EngineHostCallbacks>(
     };
     let directory_users =
         load_org_directory_users(&mut storage, org_id).map_err(crate::cmd_errors::repo_err)?;
+    let directory_display_names = load_org_directory_display_names(&mut storage, org_id)
+        .map_err(crate::cmd_errors::repo_err)?;
     let groups = load_org_groups(&mut storage, org_id).map_err(crate::cmd_errors::repo_err)?;
     let group_names = list_group_names(&mut storage, org_id)
         .map_err(crate::cmd_errors::repo_err)?
@@ -141,6 +146,7 @@ pub(crate) fn get_org_read_model_core<H: EngineHostCallbacks>(
         applied_cursor,
         state,
         directory_users,
+        directory_display_names,
         groups,
         group_names: StringMap::from_iter(group_names),
         group_members,

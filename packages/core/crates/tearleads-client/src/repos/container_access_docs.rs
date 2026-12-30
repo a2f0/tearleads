@@ -1,8 +1,7 @@
-//! Document effective-access recomputation, container-metadata access sync,
-//! and `Roster Profiles` admin-promotion helpers for [`super::container_access`].
+//! Document effective-access recomputation and container-metadata access sync
+//! helpers for [`super::container_access`].
 
 use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot;
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -11,10 +10,6 @@ use super::containers::{ContainerRecord, get_container};
 use super::intents::PLACEMENT_RECONCILED_HOLD_KIND;
 use super::listed_places::{
     SignedAccessInfo, SignedDirectAccess, find_signed_access, record_signed_access_level,
-};
-use super::watermarks::{
-    ContainerSyncLane, DocumentLaneRevalidation, delete_container_sync_watermark,
-    request_document_lane_revalidations,
 };
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint,
@@ -53,37 +48,6 @@ pub(super) const fn level_from_rank(rank: u8) -> &'static str {
         3 => "admin",
         2 => "write",
         _ => "read",
-    }
-}
-
-pub(super) fn is_roster_profiles_container(
-    organization_id: &str,
-    system_slot: Option<&str>,
-) -> bool {
-    let Some(slot) = system_slot else {
-        return false;
-    };
-    if organization_id.is_empty() {
-        return false;
-    }
-    derive_organization_roster_profile_container_system_slot(organization_id)
-        .ok()
-        .as_deref()
-        == Some(slot)
-}
-
-pub(super) fn record_roster_admin_promotion(
-    ctr: &ContainerRecord,
-    prev_level: &str,
-    new_level: &str,
-    promoted: &mut Vec<String>,
-) {
-    if normalize_effective_access_level(prev_level) != "admin"
-        && new_level == "admin"
-        && is_roster_profiles_container(&ctr.organization_id, ctr.system_slot.as_deref())
-        && !promoted.contains(&ctr.id)
-    {
-        promoted.push(ctr.id.clone());
     }
 }
 
@@ -371,9 +335,6 @@ pub fn recompute_documents_effective_access_for_server_ids<S: StoragePort + ?Siz
 pub(super) fn finalize_access_change_side_effects<S: StoragePort + ?Sized>(
     tx: &mut S,
     updated_levels: &[(&str, &'static str)],
-    roster_profile_admin_promoted_ids: &[String],
-    revalidation_revision: &str,
-    now_iso: &str,
     updated_document_count: &mut usize,
 ) -> Result<(), RepoError> {
     if !updated_levels.is_empty() {
@@ -404,27 +365,13 @@ pub(super) fn finalize_access_change_side_effects<S: StoragePort + ?Sized>(
         let docs_affected = recompute_documents_effective_access_for_server_ids(tx, &doc_refs)?;
         *updated_document_count = updated_document_count.saturating_add(docs_affected);
     }
-
-    if !roster_profile_admin_promoted_ids.is_empty() {
-        let mut owed = Vec::with_capacity(roster_profile_admin_promoted_ids.len());
-        for cid in roster_profile_admin_promoted_ids {
-            let _ =
-                delete_container_sync_watermark(tx, &ContainerSyncLane::Documents(cid.clone()))?;
-            owed.push(DocumentLaneRevalidation {
-                container_id: cid.clone(),
-                revision: revalidation_revision.to_owned(),
-                requested_at: now_iso.to_owned(),
-            });
-        }
-        request_document_lane_revalidations(tx, &owed)?;
-    }
     Ok(())
 }
 
 /// Persists verified signed `effective_access_level` and direct-grant entries
 /// from a signed container path, corrects any disagreeing synced `containers`
 /// rows, and propagates verified access changes down unverified or eligible
-/// signed descendants, linked documents, and `Roster Profiles` admin promotions.
+/// signed descendants and linked documents.
 ///
 /// # Errors
 /// Returns [`RepoError`] on SQLite storage or row-decoding failure.
@@ -432,7 +379,6 @@ pub fn confirm_container_signed_access<S: StoragePort + ?Sized>(
     storage: &mut S,
     entries: &[(&str, &str, SignedDirectAccess)],
     paused_org_ids: &StringSet,
-    revalidation_revision: &str,
     now_iso: &str,
 ) -> Result<RootAccessReconcileOutcome, RepoError> {
     if entries.is_empty() {
@@ -475,14 +421,7 @@ pub fn confirm_container_signed_access<S: StoragePort + ?Sized>(
         if seeds.is_empty() {
             return Ok(RootAccessReconcileOutcome::default());
         }
-        let mut outcome = propagate_access_change_in_tx(
-            tx,
-            &seeds,
-            paused_org_ids,
-            true,
-            revalidation_revision,
-            now_iso,
-        )?;
+        let mut outcome = propagate_access_change_in_tx(tx, &seeds, paused_org_ids, true, now_iso)?;
         for cid in updated_roots {
             if !outcome.updated_container_ids.contains(&cid) {
                 outcome.updated_container_ids.push(cid);

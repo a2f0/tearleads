@@ -128,7 +128,14 @@ pub(super) fn founding_org(
         user_epoch_secret: &epoch1,
         signed_at: "2026-04-01T00:00:00.000Z",
     };
-    build_founding_principal_policies(&mut rng, &ctx, admins_id, members_id).unwrap()
+    build_founding_principal_policies(
+        &mut rng,
+        &ctx,
+        admins_id,
+        members_id,
+        "55555555-5555-4555-8555-555555555555",
+    )
+    .unwrap()
 }
 
 pub(super) fn page_json_from_request(kind: &str, id: &str, state_hash: &str, req: &Value) -> Value {

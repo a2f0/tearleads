@@ -218,6 +218,11 @@ async function dispatchOrgSliceExtra(
           command.requesterUserId,
         ),
       };
+    case "resolveDisplayIdentities":
+      return {
+        identities: await engine.resolveDisplayIdentities(command.input),
+        kind: "displayIdentities",
+      };
     case "getLocalPolicyHistoryPage":
       return {
         kind: "localPolicyHistoryPage",
@@ -352,6 +357,7 @@ function dispatchExtraCommand(
     case "takeRemoteWorkflowResult":
       return dispatchAsyncWorkflowCommand(engine, command, sync);
     case "getOrgReadModel":
+    case "resolveDisplayIdentities":
     case "getLocalPolicyHistoryPage":
     case "listOrgSyncPauses":
     case "setOrgSyncPause":

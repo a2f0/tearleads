@@ -12,11 +12,7 @@ import type { SyncWatermark } from "@tearleads/validators/response";
  * from the start, with the ordinary page bound. */
 export function discoveryCursor(
   secret: string,
-  scope: readonly [
-    string,
-    "containers" | "documents" | "documents:roster-admin",
-    string | null,
-  ],
+  scope: readonly [string, "containers" | "documents", string | null],
   requested: SyncWatermark | null,
 ) {
   const key = createHmac("sha256", secret)

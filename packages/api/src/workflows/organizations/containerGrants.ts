@@ -6,7 +6,10 @@ import {
   containers,
   organizations,
 } from "@tearleads/api-shared/schema";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
+import {
+  deriveOrganizationMetadataContainerSystemSlot,
+  organizationRosterProfileContainerSystemSlot,
+} from "@tearleads/crypto";
 import {
   isOrganizationGroupContainerAccessLevel,
   type OrganizationGroupContainerResponse,
@@ -53,7 +56,7 @@ export function toOrganizationGroupContainerResponse(
 /**
  * Lists the organization's current container grants. `isBuiltin` is derived
  * from the organization row: the Admins group on the root container, and the
- * Admins and Members groups on the derived metadata slot.
+ * Admins and Members groups on the derived metadata and roster-profiles slots.
  */
 export async function listOrganizationContainerGrantRows(input: {
   executor: DatabaseSession;
@@ -62,6 +65,9 @@ export async function listOrganizationContainerGrantRows(input: {
   const metadataSlot = await deriveOrganizationMetadataContainerSystemSlot({
     organizationId: input.organizationId,
   });
+  const rosterSlot = organizationRosterProfileContainerSystemSlot(
+    input.organizationId,
+  );
   const subjectId = accessManifestContainerGrantProjection.subjectId;
   return input.executor
     .select({
@@ -79,7 +85,10 @@ export async function listOrganizationContainerGrantRows(input: {
               eq(subjectId, organizations.adminGroupId),
             ),
             and(
-              eq(containers.systemSlot, metadataSlot),
+              or(
+                eq(containers.systemSlot, metadataSlot),
+                eq(containers.systemSlot, rosterSlot),
+              ),
               or(
                 eq(subjectId, organizations.adminGroupId),
                 eq(subjectId, organizations.memberGroupId),

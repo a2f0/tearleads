@@ -139,7 +139,7 @@ test("disabled contributors are retained and prioritized within the bound", () =
   ]);
 });
 
-test("profile hydration is unavailable to non-admin viewers", () => {
+test("profile hydration is available to non-admin members", () => {
   const user = rosterUser({
     profileDocumentId: "profile-id",
     userId: "user-id",
@@ -153,7 +153,13 @@ test("profile hydration is unavailable to non-admin viewers", () => {
         users: [user],
       }),
     }),
-  ).toEqual([]);
+  ).toEqual([
+    {
+      bindingKey: "user-id\0profile-id",
+      profileDocumentId: "profile-id",
+      userId: "user-id",
+    },
+  ]);
 });
 
 function createDisabledRosterUsers(count: number) {

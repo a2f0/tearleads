@@ -12,7 +12,10 @@ use crate::keying::container::access::{
     Cited, ExpectedAccessObject, ReferencedPrincipalHead, ReferencedPrincipalKey,
     hash_access_manifest, normalize_referenced_principal_head, verify_access_manifest,
 };
-use crate::keying::container::derive_organization_metadata_container_system_slot;
+use crate::keying::container::{
+    derive_organization_metadata_container_system_slot,
+    derive_organization_roster_profile_container_system_slot,
+};
 use crate::keying::device::head::ReferencedUserDeviceHead;
 use crate::keying::enums::AccessObjectKind;
 use crate::keying::principal::policy::PrincipalPolicyDirectory;
@@ -61,8 +64,9 @@ pub struct VerifiedContainerAccessManifest<'t> {
     pub manifest_hash: [u8; 32],
 }
 
-/// `assertContainerSystemTopology`: only an organization's metadata container
-/// is a root with a system slot; every other slot is a child's.
+/// `assertContainerSystemTopology`: only an organization's metadata and roster
+/// profiles containers are independent roots with a system slot; every other
+/// slot is a child's.
 fn assert_system_topology(
     body: &ContainerAccessEventBody<'_>,
     event: JsValue<'_>,
@@ -85,14 +89,20 @@ fn assert_system_topology(
         );
     };
     let metadata_slot = derive_organization_metadata_container_system_slot(organization_id)?;
+    let roster_slot = derive_organization_roster_profile_container_system_slot(organization_id)?;
+    let is_independent_root_slot = slot == metadata_slot || slot == roster_slot;
     let is_root = body.parent_container_id.is_none();
-    if slot == metadata_slot && !is_root {
+    if is_independent_root_slot && !is_root {
         return refuse(
             KeyingVerificationCode::InvalidShape,
-            "organization metadata must be an independent root",
+            if slot == metadata_slot {
+                "organization metadata must be an independent root"
+            } else {
+                "organization roster profiles must be an independent root"
+            },
         );
     }
-    if slot != metadata_slot && is_root {
+    if !is_independent_root_slot && is_root {
         return refuse(
             KeyingVerificationCode::InvalidShape,
             "root containers cannot have a system slot",

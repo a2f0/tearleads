@@ -324,35 +324,17 @@ test("a profile refused as busy is pulled again in the same load, then the rest"
   }
 });
 
-test("a member who is not an admin pulls no roster profiles", async () => {
+test("a non-admin member also pulls missing roster profiles", async () => {
   const harness = createTearleadsHarness();
-  const { containers, findRosterProfileContainer } = renderDisplayNames({
+  renderDisplayNames({
     activeDirectory: directory(rosterUsers(3), ORGANIZATION_ID, false),
     harness,
   });
 
-  await waitFor(() => expect(harness.list).toHaveBeenCalledTimes(1));
-  await act(async () => Promise.resolve());
-  expect(findRosterProfileContainer).toHaveBeenCalledTimes(0);
-  expect(containers.subscribe).toHaveBeenCalledTimes(0);
-  expect(harness.open).toHaveBeenCalledTimes(0);
-});
-
-test("a member promoted to admin pulls without a roster change", async () => {
-  const harness = createTearleadsHarness();
-  const users = rosterUsers(2);
-  const { view } = renderDisplayNames({
-    activeDirectory: directory(users, ORGANIZATION_ID, false),
-    harness,
-  });
-  await waitFor(() => expect(harness.list).toHaveBeenCalledTimes(1));
-  await act(async () => Promise.resolve());
-  expect(harness.open).toHaveBeenCalledTimes(0);
-
-  view.rerender(directory(users, ORGANIZATION_ID, true));
   await waitFor(() =>
-    expect(harness.requestRemoteSyncAndWait).toHaveBeenCalledTimes(2),
+    expect(harness.requestRemoteSyncAndWait).toHaveBeenCalledTimes(3),
   );
+  expect(harness.open).toHaveBeenCalledTimes(3);
 });
 
 test("unmounting cancels the pass between pulls", async () => {

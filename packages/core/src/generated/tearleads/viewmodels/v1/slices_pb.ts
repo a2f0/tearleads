@@ -1632,7 +1632,7 @@ export const SliceViewModelService: GenService<{
     output: typeof TransitionOrganizationRosterNamesResponseSchema;
   },
   /**
-   * Transitions admin roster profile hydration loop (`rosterProfileHydrationMachine.ts`).
+   * Transitions roster profile hydration loop (`rosterProfileHydrationMachine.ts`).
    *
    * @generated from rpc tearleads.viewmodels.v1.SliceViewModelService.TransitionRosterProfileHydration
    */
