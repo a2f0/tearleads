@@ -91,7 +91,7 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
     assert!(is_content_key_bundle_stale(&stale_doc_proj).unwrap());
 
     // Heal stale DEK bundle (epoch 1 -> 2) with empty known_keks through the
-    // production push path: unwraps root_v2 via Alice's ML-KEM secret key and
+    // blocking push path: unwraps root_v2 via Alice's ML-KEM secret key and
     // opens root_v2's keyring for root_v1!
     let healed2 =
         push_stale_heal_bundle(&mut rng, &clock, &stale_doc_proj, &ctx, &known_keks, None).unwrap();
