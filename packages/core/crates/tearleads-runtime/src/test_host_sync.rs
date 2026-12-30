@@ -4,29 +4,14 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use tearleads_proto::engine::v1 as pb;
-use tearleads_proto::v1::{ErrorResponse, IdentityKeyPairs, rpc_response};
+use tearleads_proto::v1::{ErrorResponse, IdentityKeyPairs};
 
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 use crate::test_host_proto::{
-    call_proto_ok, call_proto_raw, deliver_http_json_proto, find_send_http_effect, sync_step_proto,
+    call_proto_ok, call_proto_result, deliver_http_json_proto, find_send_http_effect,
+    sync_step_proto,
 };
-
-fn call_proto_result<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
-    method: &str,
-    req: &Req,
-) -> Result<Resp, ErrorResponse> {
-    let raw = call_proto_raw(host, state, method, req).expect("decode RPC response");
-    match &raw.result {
-        Some(rpc_response::Result::Payload(bytes)) => {
-            Ok(Resp::decode(bytes.as_slice()).expect("decode RPC payload"))
-        }
-        Some(rpc_response::Result::Error(err)) => Err(err.clone()),
-        None => panic!("empty RPC response for {method}"),
-    }
-}
 
 const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
 const REMOTE_SVC: &str = "tearleads.engine.v1.EngineRemoteWorkflowService";

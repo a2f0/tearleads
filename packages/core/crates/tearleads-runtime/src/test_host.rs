@@ -28,25 +28,27 @@ pub(crate) use crate::test_host_proto::{
     upsert_child_container_proto, upsert_container_proto, upsert_container_req_proto,
     write_blob_proto,
 };
-// Grouped into short domain re-exports (non-sync helpers, then sync/workflow helpers)
-// to stay readable and avoid multi-line import-list clone matches.
+// Grouped into short domain re-exports (container/doc/org helpers, sync
+// transport/effect helpers, then sync/workflow RPCs) to stay readable and avoid
+// multi-line import-list clone matches.
 pub(crate) use crate::test_host_sync::{
-    acknowledge_ws_proto, bootstrap_local_root_proto, clear_download_history_proto,
-    clear_session_proto, deliver_http_raw_proto, discard_blocked_container_create_proto,
-    find_scheduled_timer_effect, find_send_http_by_url, find_send_ws_text_effect,
+    acknowledge_ws_proto, deliver_http_raw_proto, find_scheduled_timer_effect,
+    find_send_http_by_url, find_send_ws_text_effect, require_send_http_effect,
+    send_known_containers_ack_proto,
 };
 pub(crate) use crate::test_host_sync::{
-    list_download_history_proto, list_security_incidents_proto, open_identity_proto,
-    parse_workflow_data_json, record_security_incident_proto, restore_document_content_proto,
-    set_container_icon_proto, set_identity_account_binding_proto,
+    bootstrap_local_root_proto, clear_download_history_proto, clear_session_proto,
+    discard_blocked_container_create_proto, list_download_history_proto,
+    list_security_incidents_proto, open_identity_proto, parse_workflow_data_json,
+    record_security_incident_proto, restore_document_content_proto, set_container_icon_proto,
+    set_identity_account_binding_proto,
 };
 pub(crate) use crate::test_host_sync::{
-    remote_auth_proto, remote_container_mutation_proto, remote_org_proto, require_send_http_effect,
-    send_known_containers_ack_proto, sync_deliver_http_error_proto, sync_init_origin_proto,
-    sync_install_basic_author_proto, sync_logout_proto, sync_logout_with_revoke_proto,
-    sync_on_timer_proto, sync_on_ws_close_proto, sync_on_ws_frame_proto, sync_on_ws_open_proto,
-    sync_request_crawl_proto, sync_set_online_proto, sync_set_session_proto, sync_status_proto,
-    take_remote_result_proto,
+    remote_auth_proto, remote_container_mutation_proto, remote_org_proto,
+    sync_deliver_http_error_proto, sync_init_origin_proto, sync_install_basic_author_proto,
+    sync_logout_proto, sync_logout_with_revoke_proto, sync_on_timer_proto, sync_on_ws_close_proto,
+    sync_on_ws_frame_proto, sync_on_ws_open_proto, sync_request_crawl_proto, sync_set_online_proto,
+    sync_set_session_proto, sync_status_proto, take_remote_result_proto,
 };
 
 pub(crate) struct NativeCallbackHost {

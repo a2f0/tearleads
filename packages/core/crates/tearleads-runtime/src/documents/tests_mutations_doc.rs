@@ -302,6 +302,13 @@ fn restore_rejects_invalid_source_and_local_relink_rejects_multi_container() {
         bad_restore.code,
         tearleads_proto::v1::ErrorCode::InvalidArgument as i32
     );
+    assert!(
+        bad_restore
+            .message
+            .contains("exactly one of 'stopIndex' or 'content'"),
+        "unexpected message: {}",
+        bad_restore.message
+    );
     let mut empty_row_payload = pb::RestoreDocumentPayload::default();
     empty_row_payload.text = "ok".to_owned();
     empty_row_payload.rows = vec![pb::RestoreDocumentRowInput {
@@ -319,6 +326,11 @@ fn restore_rejects_invalid_source_and_local_relink_rejects_multi_container() {
     assert_eq!(
         bad_row_id.code,
         tearleads_proto::v1::ErrorCode::InvalidArgument as i32
+    );
+    assert!(
+        bad_row_id.message.contains("field 'id'"),
+        "unexpected message: {}",
+        bad_row_id.message
     );
     assert_eq!(
         call_cmd(

@@ -17,7 +17,6 @@ use tearleads_engine::materializer::delete_document_projections;
 use tearleads_engine::sync::attachments::purge_blob_thumbnails;
 use tearleads_proto::engine::v1::LocalCopyCondition;
 
-use crate::backup::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
@@ -105,16 +104,27 @@ fn delete_document_records_in_savepoint<H: EngineHostCallbacks>(
     .map_err(crate::cmd_errors::repo_err)
 }
 
+/// With `only_if` a copy that has changed since the caller read it stays, and
+/// counts as not deleted.
 #[allow(clippy::too_many_arguments)]
-fn delete_document_with_store<H: EngineHostCallbacks>(
+pub(crate) fn delete_document_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     local_id: &str,
     purge_blobs: bool,
     force: bool,
     only_if: LocalCopyCondition,
-    mut blob_store: Option<HostEncryptedBlobStore<'_, H>>,
+    encryption: Option<(&[u8], &str)>,
 ) -> Result<DeleteDocumentCoreOutput, (&'static str, String)> {
+    let mut blob_store = if purge_blobs {
+        Some(
+            state
+                .resolve_blob_encryption_raw(encryption)?
+                .open_store(host)?,
+        )
+    } else {
+        None
+    };
     let outcome =
         delete_document_records_in_savepoint(host, local_id, purge_blobs, force, only_if)?;
 
@@ -178,38 +188,6 @@ fn delete_document_with_store<H: EngineHostCallbacks>(
         purged_blob_count,
         failed_blob_keys,
     })
-}
-
-/// With `only_if` a copy that has changed since the caller read it stays, and
-/// counts as not deleted.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn delete_document_core<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    local_id: &str,
-    purge_blobs: bool,
-    force: bool,
-    only_if: LocalCopyCondition,
-    encryption: Option<(&[u8], &str)>,
-) -> Result<DeleteDocumentCoreOutput, (&'static str, String)> {
-    let blob_store = if purge_blobs {
-        Some(
-            state
-                .resolve_blob_encryption_raw(encryption)?
-                .open_store(host)?,
-        )
-    } else {
-        None
-    };
-    delete_document_with_store(
-        host,
-        state,
-        local_id,
-        purge_blobs,
-        force,
-        only_if,
-        blob_store,
-    )
 }
 
 pub(crate) fn history_update_state_parts(

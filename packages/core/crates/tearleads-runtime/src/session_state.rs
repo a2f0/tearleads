@@ -369,9 +369,8 @@ impl WasmEngineState {
             .map(|s| crate::sync::proto_sync_status::encode_sync_status_proto(s, &[], None))
     }
 
-    /// Opens an [`EncryptedBlobStore`] wrapping [`HostBlobStore`] using the
-    /// installed blob key when present, or explicit `blobKeyBase64` /
-    /// `blobNamespace` params for stateless command calls.
+    /// Resolves the installed blob encryption key and namespace, or decodes
+    /// explicit `blobKeyBase64` / `blobNamespace` params for legacy test calls.
     ///
     /// # Errors
     /// Returns `("invalid_params" | "blob_error", message)` if no valid 32-byte

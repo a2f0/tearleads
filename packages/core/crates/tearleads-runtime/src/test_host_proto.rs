@@ -26,6 +26,27 @@ pub(crate) fn call_proto_raw<Req: tearleads_proto::Message>(
     Ok(RpcResponse::decode(bytes.as_slice())?)
 }
 
+/// Calls the engine through binary Protobuf RPC, returning the decoded payload
+/// or the structured [`ErrorResponse`].
+pub(crate) fn call_proto_result<
+    Req: tearleads_proto::Message,
+    Resp: tearleads_proto::Message + Default,
+>(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    method: &str,
+    request: &Req,
+) -> Result<Resp, ErrorResponse> {
+    let resp = call_proto_raw(host, state, method, request).expect("decode RPC response");
+    match &resp.result {
+        Some(rpc_response::Result::Payload(bytes)) => {
+            Ok(Resp::decode(bytes.as_slice()).expect("decode RPC payload"))
+        }
+        Some(rpc_response::Result::Error(err)) => Err(err.clone()),
+        None => panic!("empty RPC response for {method}"),
+    }
+}
+
 /// Calls the engine through binary Protobuf RPC, as production hosts do.
 pub(crate) fn call_proto<
     Req: tearleads_proto::Message,
@@ -67,10 +88,9 @@ pub(crate) fn call_proto_err<Req: tearleads_proto::Message>(
     method: &str,
     request: &Req,
 ) -> ErrorResponse {
-    let resp = call_proto_raw(host, state, method, request).expect("decode RPC response");
-    match &resp.result {
-        Some(rpc_response::Result::Error(err)) => err.clone(),
-        other => panic!("expected RPC error for {method}, got {other:?}"),
+    match call_proto_result::<Req, ()>(host, state, method, request) {
+        Err(err) => err,
+        Ok(()) => panic!("expected RPC error for {method}, got payload"),
     }
 }
 
