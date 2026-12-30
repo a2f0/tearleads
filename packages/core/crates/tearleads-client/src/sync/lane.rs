@@ -242,21 +242,19 @@ fn can_start_requested_lane(lane: &CoordinatorLaneInput, now_ms: f64) -> bool {
         && is_request_due(lane.request, now_ms)
 }
 
-fn finite_priority(priority: f64) -> f64 {
-    if priority.is_finite() {
-        // Normalize -0.0 to +0.0 so total_cmp treats both zeros as equal, matching JS.
-        if priority == 0.0 { 0.0 } else { priority }
-    } else {
-        0.0
-    }
-}
-
-fn compare_requested_lanes(left: &CoordinatorLaneInput, right: &CoordinatorLaneInput) -> Ordering {
-    left.phase
-        .cmp(&right.phase)
-        .then_with(|| finite_priority(left.priority).total_cmp(&finite_priority(right.priority)))
-        .then_with(|| left.last_run_order.cmp(&right.last_run_order))
-        .then_with(|| left.registration_index.cmp(&right.registration_index))
+/// Shared scheduling comparator for lane admission and read-only prefetch
+/// peeking: orders by `(phase, finite_priority, last_run_order, registration_index)`.
+#[must_use]
+pub fn compare_lane_order(
+    left: (SyncLanePhase, f64, u64, u64),
+    right: (SyncLanePhase, f64, u64, u64),
+) -> Ordering {
+    let norm = |p: f64| if p.is_finite() && p != 0.0 { p } else { 0.0 };
+    left.0
+        .cmp(&right.0)
+        .then_with(|| norm(left.1).total_cmp(&norm(right.1)))
+        .then_with(|| left.2.cmp(&right.2))
+        .then_with(|| left.3.cmp(&right.3))
 }
 
 /// Selects and admits the next lane to start under `SyncLaneConcurrency.tla`:
@@ -298,9 +296,12 @@ pub fn select_coordinator_lane(
         if !can_start_requested_lane(lane, now_ms) {
             continue;
         }
+        let key = |l: &CoordinatorLaneInput| {
+            (l.phase, l.priority, l.last_run_order, l.registration_index)
+        };
         let better = match selected {
             None => true,
-            Some(current) => compare_requested_lanes(lane, current) == Ordering::Less,
+            Some(current) => compare_lane_order(key(lane), key(current)) == Ordering::Less,
         };
         if better {
             selected = Some(lane);

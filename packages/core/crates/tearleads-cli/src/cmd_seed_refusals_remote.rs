@@ -29,10 +29,10 @@ use crate::cmd_seed_roster::{
 };
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
+use crate::online_sync_policy::retry_on_stale_user;
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
 use crate::sync_transfer::{
-    MAX_STALE_USER_RETRIES, PersonalAccountContext, refresh_own_user_chain,
-    resolve_personal_account, stale_recipient_user_id,
+    PersonalAccountContext, refresh_stale_seed_user, resolve_personal_account,
 };
 use crate::trace::Tracer;
 use crate::trace_http::TracingHttpPort;
@@ -106,12 +106,17 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
             CliError::Runtime("Missing verified Trash container projection.".to_owned())
         })?;
     let crypto = PureRustBulkCrypto;
-    let owner_user_id = account.author.signer_user_id.clone();
-    let owner_res = {
-        let mut attempts = 0_usize;
-        loop {
+    let mut owner_state = (store, client, account);
+    let owner_res = retry_on_stale_user(
+        &mut owner_state,
+        |(store, client, account)| {
             let known_keks = account.sync.executor.known_container_keks().clone();
-            let res = tracer.span("seed remote sync refusals", || {
+            let current_root_proj = account
+                .container_projections
+                .get(&root_id)
+                .cloned()
+                .unwrap_or_else(|| root_projection.clone());
+            tracer.span("seed remote sync refusals", || {
                 let mut held_citations = std::mem::take(&mut account.sync.held_citations);
                 let trust_scope = account.sync.executor.trust_scope_for_org(Some(&org_id));
                 let res = seed_sync_refusals_owner_remote(
@@ -123,7 +128,7 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
                     SeedSyncRefusalsRemoteInput {
                         organization_id: &org_id,
                         root_id: &root_id,
-                        root_projection: root_projection.clone(),
+                        root_projection: current_root_proj,
                         trash_projection: trash_projection.clone(),
                         signing_private_key: &derived.keys.signing_secret_key,
                         guide_text: None,
@@ -139,28 +144,13 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
                 drop(trust_scope);
                 account.sync.held_citations = held_citations;
                 res
-            });
-            match res {
-                Ok(out) => break out,
-                Err(err)
-                    if attempts < MAX_STALE_USER_RETRIES
-                        && stale_recipient_user_id(&err).as_deref() == Some(&owner_user_id) =>
-                {
-                    attempts += 1;
-                    refresh_own_user_chain(
-                        &mut account.sync,
-                        store.db_mut(),
-                        client,
-                        &crypto,
-                        derived,
-                        &owner_user_id,
-                        now_iso,
-                    )?;
-                }
-                Err(err) => return Err(err),
-            }
-        }
-    };
+            })
+        },
+        |(store, client, account), stale_uid, _| {
+            refresh_stale_seed_user(store, client, account, derived, stale_uid, false, now_iso)
+        },
+    )?;
+    let (_, _, account) = owner_state;
 
     let owner = ExternalShareOwnerRef {
         user_id: &account.author.signer_user_id,
@@ -281,59 +271,64 @@ where
         &collab_auth.session,
         tracer,
         |admin_client| {
-            let mut attempts = 0_usize;
-            loop {
-                let prepared_roster = prepare_roster_state(
-                    collab_store,
-                    collab_client,
-                    admin_client,
-                    &mut collab_account,
-                    collab_derived,
-                    api_origin,
-                    now_iso,
-                    tracer,
-                )?;
-                let (owner_member, owner_target) = resolve_live_owner_for_external_share(
-                    collab_store.db_mut(),
-                    collab_client,
-                    &mut collab_account.sync,
-                    &collab_org_id,
-                    owner,
-                    now_iso,
-                )?;
-                let attempt_ctx = CollaboratorRefusalAttempt {
-                    prepared_roster: &prepared_roster,
-                    collab_org_id: &collab_org_id,
-                    api_origin,
-                    owner,
-                    owner_member: &owner_member,
-                    owner_target: &owner_target,
-                    collab_derived,
-                    collab_member,
-                    now_iso,
-                    tracer,
-                };
-                match admit_and_seed_collaborator_once(
-                    collab_store,
-                    collab_client,
-                    admin_client,
-                    rng,
-                    &mut collab_account,
-                    &attempt_ctx,
-                ) {
-                    Ok(()) => return Ok(()),
-                    Err(err)
-                        if attempts < MAX_STALE_USER_RETRIES
-                            && stale_recipient_user_id(&err).as_deref() == Some(owner.user_id) =>
-                    {
-                        attempts += 1;
-                        tracer.event(&format!(
-                            "refreshing stale owner device chain during refusal share (attempt {attempts})"
-                        ));
-                    }
-                    Err(err) => return Err(err),
-                }
-            }
+            let mut state = (collab_store, collab_client, &mut collab_account);
+            retry_on_stale_user(
+                &mut state,
+                |(collab_store, collab_client, collab_account)| {
+                    let prepared_roster = prepare_roster_state(
+                        collab_store,
+                        collab_client,
+                        admin_client,
+                        collab_account,
+                        collab_derived,
+                        api_origin,
+                        now_iso,
+                        tracer,
+                    )?;
+                    let (owner_member, owner_target) = resolve_live_owner_for_external_share(
+                        collab_store.db_mut(),
+                        collab_client,
+                        &mut collab_account.sync,
+                        &collab_org_id,
+                        owner,
+                        now_iso,
+                    )?;
+                    let attempt_ctx = CollaboratorRefusalAttempt {
+                        prepared_roster: &prepared_roster,
+                        collab_org_id: &collab_org_id,
+                        api_origin,
+                        owner,
+                        owner_member: &owner_member,
+                        owner_target: &owner_target,
+                        collab_derived,
+                        collab_member,
+                        now_iso,
+                        tracer,
+                    };
+                    admit_and_seed_collaborator_once(
+                        collab_store,
+                        collab_client,
+                        admin_client,
+                        rng,
+                        collab_account,
+                        &attempt_ctx,
+                    )
+                },
+                |(collab_store, collab_client, collab_account), stale_uid, attempt| {
+                    tracer.event(&format!(
+                        "refreshing stale device state for user {stale_uid} during refusal share (attempt {attempt})"
+                    ));
+                    refresh_stale_seed_user(
+                        collab_store,
+                        collab_client,
+                        collab_account,
+                        collab_derived,
+                        stale_uid,
+                        true,
+                        now_iso,
+                    )
+                },
+            )
         },
     )
 }

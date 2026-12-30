@@ -411,3 +411,24 @@ pub(crate) fn new_seed_admin_client_with_manifest<
     admin_client.set_session(auth_session.clone())?;
     Ok(admin_client)
 }
+
+/// Retries `step` up to [`crate::sync_transfer::MAX_STALE_USER_RETRIES`] times
+/// when it fails with `RecipientBehind(User(uid))`, invoking `on_stale` to
+/// refresh the stale user's verified device chain before the next attempt.
+pub(crate) fn retry_on_stale_user<Ctx, T>(
+    ctx: &mut Ctx,
+    mut step: impl FnMut(&mut Ctx) -> Result<T, CliError>,
+    mut on_stale: impl FnMut(&mut Ctx, &str, usize) -> Result<(), CliError>,
+) -> Result<T, CliError> {
+    for attempt in 0..=crate::sync_transfer::MAX_STALE_USER_RETRIES {
+        match step(ctx) {
+            Ok(out) => return Ok(out),
+            Err(err) if attempt < crate::sync_transfer::MAX_STALE_USER_RETRIES => {
+                let stale_uid = crate::sync_transfer::stale_recipient_user_id(&err).ok_or(err)?;
+                on_stale(ctx, &stale_uid, attempt + 1)?;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    unreachable!("loop always returns on the final attempt")
+}

@@ -335,7 +335,8 @@ impl WasmSyncRuntime {
     }
 
     /// Enqueues unread folder names and folders with unsettled role, place, or
-    /// access claims first, even after a prior read failure.
+    /// access claims (root containers first, then claimed folders), even after
+    /// a prior read failure.
     fn enqueue_unhydrated_container_metadata<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
         let Ok(meta_res) = storage.exec(&SqlQuery {
             sql: r#"WITH claimed(id) AS (

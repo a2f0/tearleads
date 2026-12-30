@@ -24,12 +24,11 @@ use crate::cmd_seed_v9::{SeedV9Params, SeedV9Report, rename_organization_profile
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
 use crate::online_sync_keys::CliSyncSession;
-use crate::online_sync_policy::pin_self_identity;
+use crate::online_sync_policy::{pin_self_identity, retry_on_stale_user};
 use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
 use crate::sync_transfer::{
-    MAX_STALE_USER_RETRIES, PersonalAccountContext, refresh_stale_seed_user,
-    resolve_personal_account, stale_recipient_user_id,
+    PersonalAccountContext, refresh_stale_seed_user, resolve_personal_account,
 };
 use crate::trace::{Tracer, TracingHttpPort};
 
@@ -245,61 +244,60 @@ fn run_peer_external_share_session<F: HttpPortFactory>(
         &peer_auth.session,
         tracer,
         |admin_client| {
-            for attempt in 0..=MAX_STALE_USER_RETRIES {
-                let prepared_roster = prepare_roster_state(
-                    peer_store,
-                    peer_client,
-                    admin_client,
-                    &mut peer_account,
-                    peer_derived,
-                    params.api_origin,
-                    params.now_iso,
-                    tracer,
-                )?;
-                let (owner_member, owner_target) = resolve_live_owner_for_external_share(
-                    peer_store.db_mut(),
-                    peer_client,
-                    &mut peer_account.sync,
-                    &peer_org_id,
-                    owner,
-                    params.now_iso,
-                )?;
-                match admit_owner_and_seed_peer_folders::<F>(
-                    peer_store,
-                    peer_client,
-                    admin_client,
-                    peer_rng,
-                    &mut peer_account,
-                    peer_derived,
-                    &prepared_roster,
-                    &peer_org_id,
-                    params,
-                    asset_source,
-                    share,
-                    share_index,
-                    &owner_member,
-                    &owner_target,
-                ) {
-                    Ok(counts) => return Ok(counts),
-                    Err(err) if attempt < MAX_STALE_USER_RETRIES => {
-                        let stale_uid = stale_recipient_user_id(&err).ok_or(err)?;
-                        tracer.event(&format!(
-                            "refreshing stale device state for user {stale_uid} during external share"
-                        ));
-                        refresh_stale_seed_user(
-                            peer_store,
-                            peer_client,
-                            &mut peer_account,
-                            peer_derived,
-                            &stale_uid,
-                            true,
-                            params.now_iso,
-                        )?;
-                    }
-                    Err(err) => return Err(err),
-                }
-            }
-            unreachable!("loop always returns on the final attempt")
+            let mut state = (peer_store, peer_client, &mut peer_account);
+            retry_on_stale_user(
+                &mut state,
+                |(peer_store, peer_client, peer_account)| {
+                    let prepared_roster = prepare_roster_state(
+                        peer_store,
+                        peer_client,
+                        admin_client,
+                        peer_account,
+                        peer_derived,
+                        params.api_origin,
+                        params.now_iso,
+                        tracer,
+                    )?;
+                    let (owner_member, owner_target) = resolve_live_owner_for_external_share(
+                        peer_store.db_mut(),
+                        peer_client,
+                        &mut peer_account.sync,
+                        &peer_org_id,
+                        owner,
+                        params.now_iso,
+                    )?;
+                    admit_owner_and_seed_peer_folders::<F>(
+                        peer_store,
+                        peer_client,
+                        admin_client,
+                        peer_rng,
+                        peer_account,
+                        peer_derived,
+                        &prepared_roster,
+                        &peer_org_id,
+                        params,
+                        asset_source,
+                        share,
+                        share_index,
+                        &owner_member,
+                        &owner_target,
+                    )
+                },
+                |(peer_store, peer_client, peer_account), stale_uid, _| {
+                    tracer.event(&format!(
+                        "refreshing stale device state for user {stale_uid} during external share"
+                    ));
+                    refresh_stale_seed_user(
+                        peer_store,
+                        peer_client,
+                        peer_account,
+                        peer_derived,
+                        stale_uid,
+                        true,
+                        params.now_iso,
+                    )
+                },
+            )
         },
     )
 }

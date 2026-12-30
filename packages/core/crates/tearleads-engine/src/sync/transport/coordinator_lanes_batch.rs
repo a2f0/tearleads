@@ -4,7 +4,7 @@
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::sync::lane::{
-    SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent,
+    SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent, compare_lane_order,
     transition_sync_lane_request, transition_sync_lane_run,
 };
 use tearleads_core::canonical::StringSet;
@@ -59,14 +59,6 @@ pub fn metadata_sync_priority<S: StoragePort + ?Sized>(storage: &mut S, containe
         PRIORITY_TOP_LEVEL_METADATA
     } else {
         PRIORITY_NESTED_METADATA
-    }
-}
-
-fn finite_priority(priority: f64) -> f64 {
-    if priority.is_finite() {
-        if priority == 0.0 { 0.0 } else { priority }
-    } else {
-        0.0
     }
 }
 
@@ -245,14 +237,20 @@ impl SyncLaneScheduler {
             }
         }
         candidates.sort_by(|(left, ..), (right, ..)| {
-            left.kind
-                .phase()
-                .cmp(&right.kind.phase())
-                .then_with(|| {
-                    finite_priority(left.priority).total_cmp(&finite_priority(right.priority))
-                })
-                .then_with(|| left.last_run_order.cmp(&right.last_run_order))
-                .then_with(|| left.registration_index.cmp(&right.registration_index))
+            compare_lane_order(
+                (
+                    left.kind.phase(),
+                    left.priority,
+                    left.last_run_order,
+                    left.registration_index,
+                ),
+                (
+                    right.kind.phase(),
+                    right.priority,
+                    right.last_run_order,
+                    right.registration_index,
+                ),
+            )
         });
         let mut seen = StringSet::new();
         seen.insert(exclude_doc_id.to_owned());
