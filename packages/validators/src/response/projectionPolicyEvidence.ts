@@ -1,5 +1,9 @@
 import type { z } from "zod";
-import { arraySchema, loosePlainObject } from "../schema";
+import {
+  arraySchema,
+  loosePlainObject,
+  sha256HexStringSchema,
+} from "../schema";
 import { PrincipalPolicyHistorySourceResponseSchema } from "./principalPolicySnapshotPage";
 import { ReferencedPrincipalStateResponseSchema } from "./principalReference";
 import { PrincipalStatePayloadResponseSchema } from "./principalSnapshot";
@@ -11,6 +15,7 @@ export const ProjectionPolicyEvidenceResponseSchema = loosePlainObject({
     loosePlainObject({
       reference: ReferencedPrincipalStateResponseSchema,
       payload: PrincipalStatePayloadResponseSchema,
+      previousStateHash: sha256HexStringSchema.nullable().optional(),
     }),
   ),
   groups: arraySchema(PrincipalPolicyHistorySourceResponseSchema),
@@ -31,6 +36,7 @@ export const ProjectionPolicyEvidenceWireResponseSchema = loosePlainObject({
     loosePlainObject({
       reference: ReferencedPrincipalStateResponseSchema,
       payload: PrincipalStatePayloadResponseSchema.nullable(),
+      previousStateHash: sha256HexStringSchema.nullable().optional(),
     }),
   ),
   groups: arraySchema(PrincipalPolicyHistorySourceResponseSchema),

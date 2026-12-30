@@ -90,6 +90,7 @@ where
     }
     let keys = decode_enrollment_keys(existing)?;
     let recovered = fetch_and_open_user_device_keys(
+        storage,
         client,
         crypto,
         &snap.chain,
@@ -246,6 +247,7 @@ where
     };
     if entry.active {
         let recovered = fetch_and_open_user_device_keys(
+            storage,
             client,
             crypto,
             &snap.chain,
@@ -277,7 +279,8 @@ where
     }))
 }
 
-pub(super) fn resolve_enrollment_secrets<H, K, C>(
+pub(super) fn resolve_enrollment_secrets<S, H, K, C>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     root_keys: &RootKeyMaterial,
@@ -285,11 +288,13 @@ pub(super) fn resolve_enrollment_secrets<H, K, C>(
     attempt: usize,
 ) -> Result<Option<Vec<Zeroizing<[u8; 32]>>>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
     match fetch_and_open_user_device_keys(
+        storage,
         client,
         crypto,
         &snap.chain,

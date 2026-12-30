@@ -56,7 +56,15 @@ where
     R: RngPort + ?Sized,
 {
     let Some(mut snapshot) = ctx.existing_custom_groups.get(group_name).cloned() else {
-        return create_new_custom_group(client, crypto, rng, group_name, members, ctx, report);
+        return create_new_custom_group(
+            remat_opt.as_deref_mut().map(|r| &mut *r.storage),
+            client,
+            crypto,
+            rng,
+            (group_name, members),
+            ctx,
+            report,
+        );
     };
 
     for m in members {
@@ -86,16 +94,17 @@ where
     Ok(snapshot_to_policy_ref(&snapshot))
 }
 
-fn create_new_custom_group<H, K, C, R>(
+fn create_new_custom_group<S, H, K, C, R>(
+    storage: Option<&mut S>,
     client: &mut AdminHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    group_name: &str,
-    members: &[RegisteredSeedMember],
+    (group_name, members): (&str, &[RegisteredSeedMember]),
     ctx: &mut RosterProvisioningContext<'_>,
     report: &mut RosterSeedReport,
 ) -> Result<GroupPrincipalPolicyRef, SeedError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -166,7 +175,10 @@ where
         "initialGroupPolicy": signed_group.request_json,
         "organizationPolicy": signed_org.request_json,
     });
-    let _ = client.post_json(&create_path, Some(&body), true)?;
+    let _ = match storage {
+        Some(storage) => client.post_json_verified(storage, &create_path, Some(&body), true)?,
+        None => client.post_json(&create_path, Some(&body), true)?,
+    };
     ctx.organization_policy.head = signed_org.head;
     ctx.organization_policy.payload_ciphertext = next_org_payload_ct;
     ctx.organization_policy.encapsulation_public_key =

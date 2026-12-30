@@ -14,6 +14,7 @@ mod org;
 mod queries;
 mod remote;
 mod sync;
+mod transparency;
 
 mod cmd_errors;
 /// Coarse domain command dispatcher (`#[cfg(test)]` legacy JSON harness + shared schema helper).

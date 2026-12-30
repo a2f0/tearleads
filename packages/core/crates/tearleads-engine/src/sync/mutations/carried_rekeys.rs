@@ -127,16 +127,18 @@ pub fn outdated_folder_above(projection: &Value) -> Option<Value> {
         .flatten()
 }
 
-pub(super) fn fetch_served_descendant_projections<H, K>(
+pub(super) fn fetch_served_descendant_projections<S, H, K>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     unique_ids: &[String],
     held: &mut HeldProjectionCitations,
 ) -> Result<BTreeMap<String, Value>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let batch = query_container_writer_projections(client, unique_ids, held)?;
+    let batch = query_container_writer_projections(storage, client, unique_ids, held)?;
     let mut served_by_id: BTreeMap<String, Value> = BTreeMap::new();
     for item in batch.results {
         match item {
@@ -192,7 +194,7 @@ where
     if unique_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let served_by_id = fetch_served_descendant_projections(client, &unique_ids, held)?;
+    let served_by_id = fetch_served_descendant_projections(storage, client, &unique_ids, held)?;
     plan_served_descendant_rekeys(
         storage,
         crypto,
@@ -432,7 +434,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    match client.post_json(endpoint_path, Some(&primary_plan.request), true) {
+    match client.post_json_verified(storage, endpoint_path, Some(&primary_plan.request), true) {
         Ok(resp) => {
             let ack = parse_and_verify_container_rotation_ack(&primary_plan.head, &[], &resp)?;
             Ok(SubmittedContainerRotation {
@@ -448,7 +450,8 @@ where
                 return Err(classify_container_mutation_http_error(err));
             }
             let unique_ids = validate_descendant_ids(&required_ids)?;
-            let served_by_id = fetch_served_descendant_projections(client, &unique_ids, held)?;
+            let served_by_id =
+                fetch_served_descendant_projections(storage, client, &unique_ids, held)?;
             let carried_plans = plan_served_descendant_rekeys(
                 storage,
                 crypto,
@@ -482,7 +485,7 @@ where
                 obj.insert("containerRekeys".to_owned(), Value::Array(carried_reqs));
             }
             let resp = client
-                .post_json(endpoint_path, Some(&body), true)
+                .post_json_verified(storage, endpoint_path, Some(&body), true)
                 .map_err(classify_container_mutation_http_error)?;
             let carried_heads: Vec<ContainerMutationPlanHead> =
                 carried_plans.iter().map(|p| p.head.clone()).collect();

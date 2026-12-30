@@ -14,6 +14,7 @@ export interface EngineWasmSyncConfig {
   readonly appKind?: string;
   readonly userId: string;
   readonly deviceId: string;
+  readonly transparencyTrustManifestJson?: string;
 }
 
 export interface EngineWasmSyncLoginWsTicket {

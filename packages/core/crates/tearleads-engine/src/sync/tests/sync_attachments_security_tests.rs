@@ -444,7 +444,9 @@ fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
     )]);
     let mut wrong_org_access = fx.access(&"2".repeat(64), &"c".repeat(64));
     wrong_org_access.organization_id = "org-hijacked".to_owned();
+    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let err_org = reconcile_removed_attachment_slots(
+        &mut db,
         &mut client_org,
         &mut rng,
         "doc-det-org",
@@ -478,6 +480,7 @@ fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
     )]);
     let next_acc = fx.access(&"3".repeat(64), &"d".repeat(64));
     let err_ex = reconcile_removed_attachment_slots(
+        &mut db,
         &mut client_ex,
         &mut rng,
         "doc-det-ex",

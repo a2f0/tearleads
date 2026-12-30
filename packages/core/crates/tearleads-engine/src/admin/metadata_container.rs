@@ -94,7 +94,7 @@ where
         if !directory.admins_containers.contains(&id) {
             continue;
         }
-        let found = query_single_container_projection(client, held, &id);
+        let found = query_single_container_projection(storage, client, held, &id);
         let refused = match &found {
             Ok(found) => metadata_container_state(found, directory).err(),
             // The run goes on once the server has answered.
@@ -226,7 +226,8 @@ where
     {
         let state = metadata_container_state(&container, directory)?;
         let id = state.get("containerId").and_then(Value::as_str);
-        let fresh = query_single_container_projection(client, held, id.unwrap_or_default())?;
+        let fresh =
+            query_single_container_projection(storage, client, held, id.unwrap_or_default())?;
         container = Cow::Owned(fresh);
         if !has_current_group_keys(&container, directory)? {
             return Err(SyncError::Keying(KeyingRefusal::verification(

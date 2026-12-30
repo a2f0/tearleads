@@ -378,9 +378,11 @@ fn assert_org_policy_history_and_diffs(
             "groups": [{ "head": g1.head.to_json(), "grant": "grant-grp" }],
         },
     });
+    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let mut http2 = ScriptedHttp::new(vec![json_resp(200, &org_hist_resp)]);
     let mut client2 = admin_client(&mut http2, clock);
     let page = fetch_organization_policy_history_page(
+        &mut db,
         &mut client2,
         ORG_ID,
         &org1.head.state_hash,

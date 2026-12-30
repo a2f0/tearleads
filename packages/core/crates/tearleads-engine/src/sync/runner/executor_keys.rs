@@ -62,6 +62,7 @@ where
     )?;
     let caller = exec.caller_keys().clone();
     let leaf_kek = unwrap_and_cache_container_keks(
+        storage,
         client,
         crypto,
         &projection,
@@ -92,7 +93,8 @@ where
 
 /// Unwraps container KEKs along a verified `ContainerWriterProjection` and
 /// optionally recovers older epochs via `/containers/{id}/kek-log`.
-pub(in crate::sync) fn unwrap_and_cache_container_keks<H, K, C>(
+pub(in crate::sync) fn unwrap_and_cache_container_keks<S, H, K, C>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     projection: &Value,
@@ -101,6 +103,7 @@ pub(in crate::sync) fn unwrap_and_cache_container_keks<H, K, C>(
     recover_history_from_log: bool,
 ) -> Result<Zeroizing<[u8; 32]>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -144,7 +147,7 @@ where
                     parent_keks.insert(anc_ep_id.to_owned(), (anc_cid.to_owned(), anc_kek.clone()));
             }
         }
-        let log_epochs = fetch_container_kek_log(client, cid, None, Some(leaf_ep))?;
+        let log_epochs = fetch_container_kek_log(storage, client, cid, None, Some(leaf_ep))?;
         let recovered = recover_container_kek_epochs(
             crypto,
             cid,

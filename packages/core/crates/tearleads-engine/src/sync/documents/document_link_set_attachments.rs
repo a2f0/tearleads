@@ -77,7 +77,7 @@ impl LinkedAttachments {
         if !ask_again && is_known_to_have_none(ports.storage, document_id)? {
             return Ok(());
         }
-        let listed = list_document_attachments(ports.client, document_id)?;
+        let listed = list_document_attachments(ports.storage, ports.client, document_id)?;
         if !listed.is_empty() {
             self.bound = check_bindings(
                 ports,

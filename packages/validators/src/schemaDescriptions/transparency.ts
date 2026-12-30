@@ -204,6 +204,8 @@ describeSchema(
   {
     auditPath:
       "Ordered 64-character lowercase hex RFC 6962 sibling hashes from leaf to root.",
+    canonicalLeafJson:
+      'Optional canonical UTF-8 JSON preimage of the logged `v1` transparency leaf payload; clients hash `{"domain":"tearleads.keying.transparency-leaf","payload":<canonicalLeafJson>}` under RFC 6962 (`0x00 || frame`) and verify equality with `leafHash` before reading any field.',
     leafHash: "64-character lowercase hex RFC 6962 leaf digest.",
     leafIndex: "Zero-based dense leaf index in the transparency log.",
   },

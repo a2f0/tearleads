@@ -160,6 +160,7 @@ impl WasmSyncRuntime {
             Ok(SyncStepProgress::NeedHttp(request)) => {
                 let mut effects = Vec::new();
                 self.schedule_remote_http(
+                    host,
                     RemoteWorkflowOpState::RecoverDetachedAttachments(Box::new(st)),
                     request,
                     &mut effects,
@@ -241,6 +242,7 @@ impl WasmSyncRuntime {
             Ok(SyncStepProgress::NeedHttp(next_request)) => {
                 st.request_id = self.driver.alloc_request_id();
                 self.schedule_remote_http(
+                    host,
                     RemoteWorkflowOpState::RecoverDetachedAttachments(Box::new(st)),
                     next_request,
                     effects,

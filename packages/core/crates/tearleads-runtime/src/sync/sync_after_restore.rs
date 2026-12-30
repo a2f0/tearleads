@@ -23,6 +23,29 @@ impl WasmSyncRuntime {
         self.first_request_since_restore = self.driver.next_request_id();
         self.lost_ops_reconcile_cursor = None;
         self.attempted_root_proof_backfills.get_mut().clear();
+        // Retain the in-flight transparency context for an active session_renewal
+        // workflow because `finish_http_op` deliberately lets session_renewal
+        // survive a database restore instead of cancelling it.
+        let renewal_req_ids: Vec<u64> = self
+            .session_renewal
+            .in_flight_workflow_id()
+            .map(|wf_id| {
+                self.driver
+                    .ops()
+                    .filter(|op| {
+                        matches!(
+                            op.inner(),
+                            PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == wf_id
+                        )
+                    })
+                    .map(PendingHttpOp::request_id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.transparency_in_flight
+            .retain(|req_id, _| renewal_req_ids.contains(req_id));
+        self.verified_transparency_coords =
+            tearleads_engine::transparency::VerifiedTransparencyCoordsCache::default();
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.engine.forget_organization_pauses();
         self.memberships.refresh_pending = true;
@@ -122,8 +145,8 @@ impl WasmSyncRuntime {
     /// of the restored ones that they are up to date. A sign-out ends the session whatever
     /// the rows are.
     pub(crate) fn is_outdated_by_restore(&self, op: &PendingHttpOp) -> bool {
-        op.request_id() < self.first_request_since_restore
-            && !matches!(op, PendingHttpOp::MintWsTicket { .. })
+        op.inner().request_id() < self.first_request_since_restore
+            && !matches!(op.inner(), PendingHttpOp::MintWsTicket { .. })
             && op.slot_use().class != HttpSlotClass::Logout
     }
 }

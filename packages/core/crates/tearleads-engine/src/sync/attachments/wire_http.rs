@@ -1,7 +1,7 @@
 //! HTTP transport helpers for attachment staging, bind/detach, listing, and download.
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpHeader, HttpPort};
+use tearleads_client::ports::{ClockPort, HttpHeader, HttpPort, StoragePort};
 use tearleads_core::hash::sha256_bytes;
 
 use super::super::error::find_header;
@@ -167,13 +167,19 @@ pub fn upload_multipart_part_to_signed_url<H: HttpPort + ?Sized, K: ClockPort + 
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP error or malformed ack.
-pub fn post_blob_attachment_bind<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub fn post_blob_attachment_bind<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     blob_id: &str,
     request_body: &Value,
 ) -> Result<BlobAttachmentBindAck, SyncError> {
     validate_path_segment(blob_id, "blobId")?;
-    let resp = client.post_json(
+    let resp = client.post_json_verified(
+        storage,
         &format!("/blobs/{blob_id}/attachment-bindings"),
         Some(request_body),
         true,
@@ -216,7 +222,12 @@ pub(crate) fn parse_blob_attachment_bind_ack(
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure or echoed-field mismatch.
-pub fn post_blob_attachment_detach<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub fn post_blob_attachment_detach<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     blob_id: &str,
     binding_id: &str,
@@ -227,7 +238,7 @@ pub fn post_blob_attachment_detach<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     validate_path_segment(blob_id, "blobId")?;
     validate_path_segment(binding_id, "bindingId")?;
     let path = format!("/blobs/{blob_id}/attachment-bindings/{binding_id}/detach");
-    let resp = client.post_json(&path, Some(request_body), true)?;
+    let resp = client.post_json_verified(storage, &path, Some(request_body), true)?;
     verify_blob_attachment_detach_ack(
         &resp,
         blob_id,
@@ -271,12 +282,21 @@ pub(crate) fn verify_blob_attachment_detach_ack(
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure or malformed summary entry.
-pub fn list_document_attachments<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub fn list_document_attachments<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     document_id: &str,
 ) -> Result<Vec<BlobAttachmentSummaryWire>, SyncError> {
     validate_path_segment(document_id, "documentId")?;
-    let resp = client.get_json(&format!("/documents/{document_id}/attachments"), true)?;
+    let resp = client.get_json_verified(
+        storage,
+        &format!("/documents/{document_id}/attachments"),
+        true,
+    )?;
     parse_document_attachments_list(&resp)
 }
 

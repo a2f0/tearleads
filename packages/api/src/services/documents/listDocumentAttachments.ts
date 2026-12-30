@@ -10,12 +10,14 @@ import {
   runListDocumentAttachmentsWorkflow,
 } from "../../workflows/documents/listDocumentAttachments";
 import {
+  resolveRecoverablePageLimit,
   runListRecoverableDocumentAttachmentsPage,
   runListRecoverableDocumentAttachmentsWorkflow,
 } from "../../workflows/documents/listRecoverableDocumentAttachments";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
+import type { TransparencyDrainGuard } from "../../workflows/transparency/proofEnvelope";
 import type { ApiServiceRuntime } from "../runtime";
-import { resolveAttachmentListTransparencyProof } from "../transparency/attachmentProofAttachment";
+import { resolveAttachmentListWithTransparencyProof } from "../transparency/attachmentProofAttachment";
 import {
   resolveRuntimeActiveTransparencyLogId,
   TransparencyProofServiceError,
@@ -36,6 +38,7 @@ interface ListRecoverableDocumentAttachmentsInput
   readonly afterBindingId?: string | undefined;
   readonly beforeDetachedAt?: string | undefined;
   readonly limit?: number | undefined;
+  readonly maxIsolationScans?: number | undefined;
   readonly slotId?: string | undefined;
 }
 
@@ -52,14 +55,15 @@ export async function listDocumentAttachments(
     runtime.db,
     workflowInput,
   );
-  const transparencyProof = await resolveAttachmentListTransparencyProof(
-    runtime,
-    { attachments: response.attachments, documentId: input.documentId },
-    { knownCheckpoints },
-  );
+  const { attachments, transparencyProof } =
+    await resolveAttachmentListWithTransparencyProof(
+      runtime,
+      { attachments: response.attachments, documentId: input.documentId },
+      { knownCheckpoints },
+    );
   return transparencyProof === undefined
-    ? response
-    : { ...response, transparencyProof };
+    ? { ...response, attachments: [...attachments] }
+    : { ...response, attachments: [...attachments], transparencyProof };
 }
 
 function mergeMapEntries<K, V>(target: Map<K, V>, source: ReadonlyMap<K, V>) {
@@ -82,7 +86,7 @@ export async function listRecoverableDocumentAttachments(
   runtime: ApiServiceRuntime,
   input: ListRecoverableDocumentAttachmentsInput,
 ): Promise<ListRecoverableDocumentAttachmentsResponse> {
-  const { knownCheckpoints, ...workflowInput } = input;
+  const { knownCheckpoints, maxIsolationScans, ...workflowInput } = input;
   if (resolveRuntimeActiveTransparencyLogId(runtime) === null) {
     return runListRecoverableDocumentAttachmentsWorkflow(
       runtime.db,
@@ -90,23 +94,20 @@ export async function listRecoverableDocumentAttachments(
     );
   }
 
-  const requestedLimit = Math.min(
-    MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
-    Math.max(
-      1,
-      Math.trunc(
-        workflowInput.limit ?? MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE,
-      ),
-    ),
+  const requestedLimit = resolveRecoverablePageLimit(workflowInput.limit);
+  const scanCap = Math.max(
+    1,
+    Math.trunc(maxIsolationScans ?? MAX_RECOVERABLE_ISOLATION_SCANS),
   );
   const collected: RecoverableBlobAttachmentSummary[] = [];
   const bindingLeavesByKey = new Map<string, CanonicalTransparencyLeaf>();
   const manifestLeavesByHash = new Map<string, CanonicalTransparencyLeaf>();
+  const drainGuard: TransparencyDrainGuard = { drained: false };
   let afterBindingId = workflowInput.afterBindingId;
   let beforeDetachedAt = workflowInput.beforeDetachedAt;
   let exhausted = true;
 
-  for (let scan = 0; scan < MAX_RECOVERABLE_ISOLATION_SCANS; scan += 1) {
+  for (let scan = 0; scan < scanCap; scan += 1) {
     const page = await runListRecoverableDocumentAttachmentsPage(runtime.db, {
       ...workflowInput,
       afterBindingId,
@@ -117,6 +118,7 @@ export async function listRecoverableDocumentAttachments(
     const filtered = await filterProvableRecoverableAttachments(runtime, {
       attachments: page.attachments,
       documentId: input.documentId,
+      drainGuard,
     });
     mergeMapEntries(bindingLeavesByKey, filtered.bindingLeavesByKey);
     mergeMapEntries(manifestLeavesByHash, filtered.manifestLeavesByHash);

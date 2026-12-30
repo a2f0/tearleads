@@ -44,15 +44,24 @@ export type SigningKeyResolver =
   | TransparencyLogSigningKeyConfig
   | (() => TransparencyLogSigningKeyConfig | undefined);
 
-export interface BuildTransparencyProofEnvelopeInput {
+export interface TransparencyDrainGuard {
+  drained: boolean;
+}
+
+export interface TransparencyDrainInput {
   readonly db: ApiDatabase;
-  readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
-  readonly logId: string;
+  readonly drainGuard?: TransparencyDrainGuard | undefined;
   readonly now?: Date | undefined;
   readonly reportFailure?: SequenceFailureReporter | undefined;
-  readonly requiredLeafHashes: readonly string[];
   readonly signCheckpoint?: SignCheckpointFn | undefined;
   readonly signingKey?: SigningKeyResolver | undefined;
+}
+
+export interface BuildTransparencyProofEnvelopeInput
+  extends TransparencyDrainInput {
+  readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
+  readonly logId: string;
+  readonly requiredLeafHashes: readonly string[];
 }
 
 function toCheckpointWire(
@@ -95,6 +104,7 @@ async function loadLogAndEntries(
       ? []
       : await db
           .select({
+            canonicalLeafJson: transparencyLogEntries.canonicalLeafJson,
             leafHash: transparencyLogEntries.leafHash,
             leafIndex: transparencyLogEntries.leafIndex,
           })
@@ -162,6 +172,7 @@ export function resolveTransparencySigningKey(
 }
 
 interface ResolvedLeafEntry {
+  readonly canonicalLeafJson: string;
   readonly leafHash: string;
   readonly leafIndex: number;
 }
@@ -184,15 +195,15 @@ function needsTransparencyDrain(
   );
 }
 
-async function drainTransparencyLogForEnvelope(
-  input: BuildTransparencyProofEnvelopeInput,
+export async function drainTransparencyLogForEnvelope(
+  input: TransparencyDrainInput,
   logId: string,
 ): Promise<boolean> {
+  if (input.drainGuard?.drained) return false;
   try {
     const signingKey = resolveInputSigningKey(input.signingKey);
-    if (signingKey === undefined) {
-      return false;
-    }
+    if (input.drainGuard) input.drainGuard.drained = true;
+    if (signingKey === undefined) return false;
     await sequenceAndSignTransparencyLog(input.db, {
       logId,
       ...(input.now === undefined ? {} : { now: input.now }),
@@ -207,9 +218,7 @@ async function drainTransparencyLogForEnvelope(
     });
     return true;
   } catch (error) {
-    if (isTransientDatabaseFailure(error)) {
-      throw error;
-    }
+    if (isTransientDatabaseFailure(error)) throw error;
     throw new TransparencyLogError(
       "Transparency log sequencing or checkpoint signing failed",
       503,
@@ -244,16 +253,11 @@ async function loadAndDrainLogEntries(
       uniqueHashes,
     ));
   }
-
-  if (log.signedCheckpoint === null) {
+  if (log.signedCheckpoint === null || log.witnessedCheckpoint === null) {
     throw new TransparencyLogError(
-      "Transparency log has no signed checkpoint yet",
-      503,
-    );
-  }
-  if (log.witnessedCheckpoint === null) {
-    throw new TransparencyLogError(
-      "Transparency log has no witnessed checkpoint yet",
+      log.witnessedCheckpoint === null
+        ? "Transparency log has no witnessed checkpoint yet"
+        : "Transparency log has no signed checkpoint yet",
       503,
     );
   }
@@ -308,21 +312,19 @@ async function resolveCommittedEntries(
   signedTreeSize: number,
   allowMissing409 = false,
 ): Promise<ResolvedLeafEntry[]> {
-  const entryByHash = new Map(
-    entries.map((entry) => [entry.leafHash, entry.leafIndex]),
-  );
+  const entryByHash = new Map(entries.map((entry) => [entry.leafHash, entry]));
   const resolvedEntries: ResolvedLeafEntry[] = [];
   const missingHashes: string[] = [];
   let hasUnsignedSequencedLeaf = false;
 
   for (const leafHash of uniqueHashes) {
-    const leafIndex = entryByHash.get(leafHash);
-    if (leafIndex === undefined) {
+    const entry = entryByHash.get(leafHash);
+    if (entry === undefined) {
       missingHashes.push(leafHash);
-    } else if (leafIndex >= signedTreeSize) {
+    } else if (entry.leafIndex >= signedTreeSize) {
       hasUnsignedSequencedLeaf = true;
     } else {
-      resolvedEntries.push({ leafHash, leafIndex });
+      resolvedEntries.push(entry);
     }
   }
   if (missingHashes.length > 0 || hasUnsignedSequencedLeaf) {
@@ -373,6 +375,7 @@ function assembleProofBundle(input: {
           currentSize,
           tiles,
         ),
+        canonicalLeafJson: entry.canonicalLeafJson,
         leafHash: entry.leafHash,
         leafIndex: entry.leafIndex,
       }));
@@ -471,6 +474,7 @@ export async function resolveCommittedTransparencyLeafHashes(
   input: Pick<
     BuildTransparencyProofEnvelopeInput,
     | "db"
+    | "drainGuard"
     | "logId"
     | "now"
     | "reportFailure"

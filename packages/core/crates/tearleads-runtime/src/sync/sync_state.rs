@@ -13,7 +13,8 @@ use tearleads_client::sync::workflow_policy::{WorkflowExecutionPolicy, admit_wor
 pub(crate) use crate::sync::recovery::sync_root_refresh::{
     RootListingRefreshEvent, RootListingRefreshState, transition_root_listing_refresh,
 };
-use crate::sync::sync_effects::{CancelledLiveSync, PendingHttpOp};
+pub(crate) use crate::sync::sync_effects::TakenHttpOp;
+use crate::sync::sync_effects::{CancelledLiveSync, InFlightHttp, PendingHttpOp};
 
 #[path = "sync_state_timer.rs"]
 mod timer;
@@ -38,14 +39,6 @@ pub(crate) enum IntentReplayWaitState {
     Idle,
     WaitingCredentials,
     WaitingParentListing,
-}
-
-/// Closed state of one in-flight HTTP operation.
-#[derive(Debug)]
-struct InFlightHttp {
-    op: PendingHttpOp,
-    /// Held while an intent replay is open so committed rows cannot alter replay.
-    held_response: Option<Result<HttpResponse, PortError>>,
 }
 
 /// Explicit driver state for `WasmSyncRuntime` I/O effects.
@@ -200,16 +193,17 @@ impl WasmSyncDriverState {
     /// Takes the next held response once no local-intent replay is open.
     pub(crate) fn take_released_response(
         &mut self,
-    ) -> Option<(PendingHttpOp, Result<HttpResponse, PortError>)> {
+    ) -> Option<(TakenHttpOp, Result<HttpResponse, PortError>)> {
         if self.has_intent_replay() {
             return None;
         }
         let idx = self
             .http_ops
             .iter()
-            .position(|flight| flight.held_response.is_some())?;
-        let flight = self.http_ops.remove(idx);
-        Some((flight.op, flight.held_response?))
+            .position(|f| f.held_response.is_some())?;
+        let mut flight = self.http_ops.remove(idx);
+        let resp = flight.held_response.take()?;
+        Some((flight.into_taken(), resp))
     }
 
     /// Takes back the next request of an operation that a refused session cannot answer.
@@ -251,7 +245,7 @@ impl WasmSyncDriverState {
     pub(crate) fn has_discovery_http_in_flight(&self) -> bool {
         self.ops().any(|op| {
             matches!(
-                op,
+                op.inner(),
                 PendingHttpOp::ParentLanePage(_) | PendingHttpOp::DocumentLanePage(_)
             )
         })
@@ -265,7 +259,7 @@ impl WasmSyncDriverState {
     ) -> bool {
         self.ops().any(|op| {
             matches!(
-                op,
+                op.inner(),
                 PendingHttpOp::IntentReplay(state)
                     if matches!(
                         &state.work,
@@ -283,7 +277,7 @@ impl WasmSyncDriverState {
 
     #[must_use]
     pub(crate) fn in_flight_document_sync(&self) -> Option<(&str, &str)> {
-        self.ops().find_map(|op| match op {
+        self.ops().find_map(|op| match op.inner() {
             PendingHttpOp::DocumentSync(doc) if !doc.cancelled => {
                 Some((doc.local_id.as_str(), doc.document_id.as_str()))
             }
@@ -293,7 +287,7 @@ impl WasmSyncDriverState {
 
     #[must_use]
     pub(crate) fn in_flight_attachment_sync(&self) -> Option<(&str, &str)> {
-        self.ops().find_map(|op| match op {
+        self.ops().find_map(|op| match op.inner() {
             PendingHttpOp::AttachmentSync(att) if !att.cancelled => {
                 Some((att.local_id.as_str(), att.document_id.as_str()))
             }
@@ -305,7 +299,7 @@ impl WasmSyncDriverState {
     #[must_use]
     pub(crate) fn in_flight_live_document_ops(&self) -> Vec<(&str, &str, &str)> {
         self.ops()
-            .filter_map(|op| match op {
+            .filter_map(|op| match op.inner() {
                 PendingHttpOp::DocumentSync(doc) if !doc.cancelled => Some((
                     doc.machine.app_kind(),
                     doc.local_id.as_str(),
@@ -346,6 +340,7 @@ impl WasmSyncDriverState {
                 self.http_ops.push(InFlightHttp {
                     op,
                     held_response: None,
+                    transparency_classified: false,
                 });
             }
             DriverEvent::ReconcileTimer {
@@ -373,35 +368,62 @@ impl WasmSyncDriverState {
             .collect()
     }
 
-    /// Drops an in-flight remote workflow so its late response is ignored.
-    pub(crate) fn drop_remote_workflow(&mut self, workflow_id: u64) -> bool {
-        let before = self.http_ops.len();
-        self.http_ops.retain(|flight| {
-            !matches!(&flight.op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
-        });
-        self.http_ops.len() < before
-    }
-
-    /// Drops an in-flight remote workflow and strips any unsent `SendHttp` effects for it.
-    pub(crate) fn drop_remote_workflow_removing_effects(
-        &mut self,
-        workflow_id: u64,
-        effects: &mut Vec<HostEffect>,
-    ) -> bool {
+    /// Drops an in-flight remote workflow so its late response is ignored,
+    /// returning the dropped HTTP request IDs.
+    pub(crate) fn drop_remote_workflow_ids(&mut self, workflow_id: u64) -> Vec<u64> {
         let mut dropped_ids = Vec::new();
         self.http_ops.retain(|flight| {
-            let drop = matches!(&flight.op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id);
+            let drop = matches!(flight.op.inner(), PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id);
             if drop {
                 dropped_ids.push(flight.op.request_id());
             }
             !drop
         });
+        dropped_ids
+    }
+
+    /// Drops an in-flight remote workflow and strips any unsent `SendHttp`
+    /// effects for it, returning the dropped HTTP request IDs.
+    pub(crate) fn drop_remote_workflow_removing_effects_ids(
+        &mut self,
+        workflow_id: u64,
+        effects: &mut Vec<HostEffect>,
+    ) -> Vec<u64> {
+        let dropped_ids = self.drop_remote_workflow_ids(workflow_id);
         if !dropped_ids.is_empty() {
             effects.retain(|e| {
                 !matches!(e, HostEffect::SendHttp { request_id, .. } if dropped_ids.contains(request_id))
             });
         }
-        !dropped_ids.is_empty()
+        dropped_ids
+    }
+
+    /// Marks an in-flight HTTP op as classified for Gate 3 transparency enforcement.
+    pub(crate) fn mark_transparency_classified(&mut self, request_id: u64) {
+        if let Some(f) = self
+            .http_ops
+            .iter_mut()
+            .find(|f| f.op.request_id() == request_id)
+        {
+            f.transparency_classified = true;
+        }
+    }
+
+    fn take_flight_where(
+        &mut self,
+        mut pred: impl FnMut(&PendingHttpOp) -> bool,
+    ) -> Option<InFlightHttp> {
+        let idx = self.http_ops.iter().position(|f| pred(&f.op))?;
+        Some(self.http_ops.remove(idx))
+    }
+
+    /// Consumes the matching in-flight HTTP op with its transparency classification.
+    pub(crate) fn take_matching_http_for_delivery(
+        &mut self,
+        request_id: u64,
+    ) -> Option<TakenHttpOp> {
+        self.take_flight_where(|op| op.request_id() == request_id)
+            .map(InFlightHttp::into_taken)
     }
 
     /// Consumes the matching in-flight HTTP operation.
@@ -412,10 +434,9 @@ impl WasmSyncDriverState {
     /// Consumes the first in-flight HTTP operation matching `pred`.
     pub(crate) fn take_http_where(
         &mut self,
-        mut pred: impl FnMut(&PendingHttpOp) -> bool,
+        pred: impl FnMut(&PendingHttpOp) -> bool,
     ) -> Option<PendingHttpOp> {
-        let idx = self.http_ops.iter().position(|flight| pred(&flight.op))?;
-        Some(self.http_ops.remove(idx).op)
+        self.take_flight_where(pred).map(|f| f.op)
     }
 
     /// Returns `true` when `request_id` is an attachment/detached-recovery op.
@@ -450,7 +471,7 @@ impl WasmSyncDriverState {
                 || server_doc_id.is_some_and(|sid| doc_id == sid)
         };
         for flight in &mut self.http_ops {
-            match &mut flight.op {
+            match flight.op.inner_mut() {
                 PendingHttpOp::DocumentSync(doc_op)
                     if matches(&doc_op.local_id) || matches(&doc_op.document_id) =>
                 {

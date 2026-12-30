@@ -99,8 +99,10 @@ fn query_document_writer_projections_retries_without_citations_and_evicts_cited_
     ]);
     let mut client = authed_client(&mut http, &clock);
 
+    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let batch =
-        query_document_writer_projections(&mut client, &["doc-1".to_owned()], &mut held).unwrap();
+        query_document_writer_projections(&mut db, &mut client, &["doc-1".to_owned()], &mut held)
+            .unwrap();
     assert_eq!(batch.results.len(), 1);
     assert_eq!(http.seen.len(), 2);
     let req1: Value = serde_json::from_slice(&http.seen[0].body).unwrap();
@@ -145,20 +147,21 @@ fn fetch_key_log_pages_refuses_non_increasing_empty_has_more_multi_keyring_and_e
     ]);
     let mut client = authed_client(&mut http, &clock);
 
+    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     assert!(matches!(
-        fetch_container_kek_log(&mut client, "ctr-1", None, None),
+        fetch_container_kek_log(&mut db, &mut client, "ctr-1", None, None),
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(
-        fetch_container_kek_log(&mut client, "ctr-1", None, None),
+        fetch_container_kek_log(&mut db, &mut client, "ctr-1", None, None),
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(
-        fetch_document_dek_log(&mut client, "doc-1", None, None),
+        fetch_document_dek_log(&mut db, &mut client, "doc-1", None, None),
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(
-        fetch_container_kek_log(&mut client, "ctr-1", None, None),
+        fetch_container_kek_log(&mut db, &mut client, "ctr-1", None, None),
         Err(SyncError::Protocol(_))
     ));
 }

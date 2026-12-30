@@ -37,6 +37,7 @@ pub const DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 
 pub(in crate::sync) struct AcceptedRemoteUpdate {
     pub(in crate::sync) id: String,
+    pub(in crate::sync) content_key_epoch: u32,
     pub(in crate::sync) plaintext: Zeroizing<Vec<u8>>,
     pub(in crate::sync) created_at: String,
     pub(in crate::sync) partial_start_vv: String,
@@ -147,6 +148,7 @@ pub(in crate::sync) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Size
                 accepted_bytes_total = accepted_bytes_total.saturating_add(plaintext.len());
                 accepted.push(AcceptedRemoteUpdate {
                     id: update.id.clone(),
+                    content_key_epoch: update.content_key_epoch(),
                     plaintext,
                     created_at: update.created_at.clone(),
                     partial_start_vv: update.partial_start_version_vector.clone(),

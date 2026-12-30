@@ -188,7 +188,16 @@ where
         }
         match next? {
             Some((path, headers)) => {
-                incoming = Some(client.get_json_with_headers(&path, true, &headers));
+                let has_gate_header = headers.iter().any(|h| {
+                    h.name.eq_ignore_ascii_case(
+                        crate::transparency::KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER,
+                    )
+                });
+                incoming = Some(if has_gate_header {
+                    client.get_json_with_headers(&path, true, &headers)
+                } else {
+                    client.get_json_verified(storage, &path, true)
+                });
             }
             None => return Ok(()),
         }

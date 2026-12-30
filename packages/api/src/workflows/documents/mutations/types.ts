@@ -22,6 +22,7 @@ export interface CreateDocumentInput {
 export interface SyncDocumentInput {
   readonly documentId: string;
   readonly fingerprint: string;
+  readonly maxResponseBytes?: number | undefined;
   readonly request: DocumentSyncRequest;
   readonly userId: string;
 }

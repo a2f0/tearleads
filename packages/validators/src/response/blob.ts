@@ -6,6 +6,7 @@ import {
   nonEmptyStringSchema,
   plainObjectSchema,
   positiveIntegerSchema,
+  sha256HexStringSchema,
 } from "../schema";
 import {
   AccessEventBundleWireResponseSchema,
@@ -129,6 +130,7 @@ const blobAttachmentSummaryShape = {
   contentKeyBundle: BlobContentKeyBundleResponseSchema,
   documentManifestHash: z.string(),
   previousBindingId: z.string().nullable(),
+  previousEventHash: sha256HexStringSchema.nullable().optional(),
   slotId: z.string(),
   writeAuthorization: BlobWriteAuthorizationResponseSchema,
   writeHeader: plainObjectSchema,

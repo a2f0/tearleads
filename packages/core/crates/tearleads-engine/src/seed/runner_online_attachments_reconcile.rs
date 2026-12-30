@@ -159,7 +159,7 @@ where
     if !slot_matches_seed_intent(&recon.doc, intent) {
         return Ok(None);
     }
-    if list_document_attachments(sync_client, document_id)?
+    if list_document_attachments(storage, sync_client, document_id)?
         .iter()
         .any(|remote| remote.slot_id == intent.slot_id)
     {

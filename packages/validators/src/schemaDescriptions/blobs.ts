@@ -299,6 +299,8 @@ const sharedAttachmentBindingDescriptions = {
   documentManifestHash:
     "Document link-set manifest head the binding was made under.",
   previousBindingId: "Binding this one replaced, or null.",
+  previousEventHash:
+    "Predecessor slot event hash committed as `prevHash` on the binding's transparency leaf (null on initial bind), attached on >1,024-leaf overflow items so clients can verify inclusion via `/proofs/inclusion`.",
   writeAuthorization:
     "Key targets the blob's write was authorized against. Its `targets` are omitted when its `blobKeyTargetHash` equals `blobKekTargets.blobKeyTargetHash`; the reader refills them from `blobKekTargets.targets` and re-hashes them.",
   writeHeader: "The blob's signed write header.",

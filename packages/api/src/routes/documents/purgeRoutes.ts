@@ -20,7 +20,7 @@ import {
   purgeDocument,
 } from "../../services/documents/documentMutations";
 import type { ApiServiceRuntime } from "../../services/runtime";
-import { resolveDocumentPurgeTransparencyProof } from "../../services/transparency/documentProofAttachment";
+import { resolveDocumentPurgeWithTransparencyProof } from "../../services/transparency/documentProofAttachment";
 import { isCanonicalLowercaseUuid } from "../../utils/postgresSql";
 import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
@@ -76,18 +76,15 @@ async function respondWithDocumentPurge(
       origin: { sessionId: session.id, userId: session.userId },
       publish: input.publish,
     });
-    const transparencyProof = await resolveDocumentPurgeTransparencyProof(
-      input.runtime,
-      response,
-      {
+    const { policyEvidence, transparencyProof } =
+      await resolveDocumentPurgeWithTransparencyProof(input.runtime, response, {
         knownCheckpoints: input.knownCheckpoints,
         postCommit: true,
-      },
-    );
+      });
     return c.json<DocumentPurgeResponse>(
       transparencyProof === undefined
-        ? response
-        : { ...response, transparencyProof },
+        ? { ...response, policyEvidence }
+        : { ...response, policyEvidence, transparencyProof },
     );
   } catch (error) {
     const proofError = respondToTransparencyProofError(c, error);

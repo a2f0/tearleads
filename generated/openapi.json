@@ -511,6 +511,20 @@
             ],
             "description": "Binding this one replaced, or null."
           },
+          "previousEventHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Predecessor slot event hash committed as `prevHash` on the binding's transparency leaf (null on initial bind), attached on >1,024-leaf overflow items so clients can verify inclusion via `/proofs/inclusion`."
+          },
           "slotId": {
             "type": "string"
           },
@@ -2664,6 +2678,19 @@
               },
               "manifestHash": {
                 "type": "string"
+              },
+              "previousManifestHash": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -2860,6 +2887,19 @@
               },
               "manifestHash": {
                 "type": "string"
+              },
+              "previousManifestHash": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -3136,6 +3176,19 @@
               },
               "manifestHash": {
                 "type": "string"
+              },
+              "previousManifestHash": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -3276,6 +3329,19 @@
               },
               "manifestHash": {
                 "type": "string"
+              },
+              "previousManifestHash": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -4330,6 +4396,20 @@
               }
             ],
             "description": "Write-once predecessor DEK bridge for epoch >= 2, or null at epoch 1."
+          },
+          "previousBundleHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional 64-character lowercase hex bundleHash of contentKeyEpoch - 1 (or null at epoch 1) supplied when a batch exceeds the inline transparencyProof inclusion cap so clients can compute overflow DEK leaf hashes for /proofs/inclusion verification."
           },
           "sealedKeyring": {
             "anyOf": [
@@ -11170,6 +11250,20 @@
             "minLength": 1,
             "type": "string",
             "description": "Opaque read grant bound to the caller, an object they can read, and this head; it is not verification evidence."
+          },
+          "previousStateHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional predecessor policy state hash (`prevStateHash`) attached on >1,024-leaf overflow heads so clients can verify inclusion via `/proofs/inclusion`."
           }
         },
         "required": [
@@ -11731,6 +11825,19 @@
                 },
                 "payload": {
                   "$ref": "#/components/schemas/PrincipalStatePayloadResponse"
+                },
+                "previousStateHash": {
+                  "anyOf": [
+                    {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "pattern": "^[0-9a-f]+$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -11780,6 +11887,19 @@
                   "anyOf": [
                     {
                       "$ref": "#/components/schemas/PrincipalStatePayloadResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "previousStateHash": {
+                  "anyOf": [
+                    {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "pattern": "^[0-9a-f]+$",
+                      "type": "string"
                     },
                     {
                       "type": "null"
@@ -12682,6 +12802,20 @@
               }
             ],
             "description": "Binding this one replaced, or null."
+          },
+          "previousEventHash": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Predecessor slot event hash committed as `prevHash` on the binding's transparency leaf (null on initial bind), attached on >1,024-leaf overflow items so clients can verify inclusion via `/proofs/inclusion`."
           },
           "slotId": {
             "type": "string"
@@ -16672,6 +16806,12 @@
             },
             "maxItems": 64,
             "description": "Ordered 64-character lowercase hex RFC 6962 sibling hashes from leaf to root."
+          },
+          "canonicalLeafJson": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string",
+            "description": "Optional canonical UTF-8 JSON preimage of the logged `v1` transparency leaf payload; clients hash `{\"domain\":\"tearleads.keying.transparency-leaf\",\"payload\":<canonicalLeafJson>}` under RFC 6962 (`0x00 || frame`) and verify equality with `leafHash` before reading any field."
           },
           "leafHash": {
             "maxLength": 64,

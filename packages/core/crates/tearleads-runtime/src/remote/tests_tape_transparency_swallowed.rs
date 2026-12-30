@@ -44,7 +44,7 @@ fn run_swallowed_step_then_post(
             *refused = Some(err);
         }
         // Swallowed failure carries on to a mutating follow-up request.
-        client.post_json("/containers/c-1/share", Some(&json!({})), true)
+        client.post_json_verified(tx, "/containers/c-1/share", Some(&json!({})), true)
     })
 }
 

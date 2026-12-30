@@ -4,7 +4,7 @@
 use std::fmt;
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use zeroize::Zeroizing;
 
 use super::document_link_set::DocumentLinkSetOp;
@@ -163,24 +163,34 @@ pub(super) struct LinkSetBundleSpec<'a> {
     pub(super) now_iso: &'a str,
 }
 
-fn rotate_link_set_bundle<H, K, C, R>(
+pub(super) fn build_link_set_content_key_bundle<S, H, K, C, R>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
     spec: LinkSetBundleSpec<'_>,
 ) -> Result<(Value, u32), SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let must_rotate =
+        spec.op == DocumentLinkSetOp::Unlink || is_content_key_bundle_stale(spec.doc_proj)?;
+    if !must_rotate {
+        return carry_link_set_bundle(rng, &spec);
+    }
     let prior_entries = recover_prior_document_deks(
+        storage,
         client,
         crypto,
-        spec.document_id,
-        spec.current_ck_epoch,
-        spec.current_commitment,
+        (
+            spec.document_id,
+            spec.current_ck_epoch,
+            spec.current_commitment,
+        ),
         spec.bundle,
         spec.collected_keks,
     )?;
@@ -307,27 +317,6 @@ fn carry_link_set_bundle<R: RngPort + ?Sized>(
         },
         spec.current_ck_epoch,
     ))
-}
-
-pub(super) fn build_link_set_content_key_bundle<H, K, C, R>(
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    spec: LinkSetBundleSpec<'_>,
-) -> Result<(Value, u32), SyncError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let must_rotate =
-        spec.op == DocumentLinkSetOp::Unlink || is_content_key_bundle_stale(spec.doc_proj)?;
-    if must_rotate {
-        rotate_link_set_bundle(client, crypto, rng, spec)
-    } else {
-        carry_link_set_bundle(rng, &spec)
-    }
 }
 
 fn merge_updated_content_key_bundle(

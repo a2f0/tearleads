@@ -133,7 +133,7 @@ fn grants_profile_roster_two_factor_memberships_and_signed_leave_requests() {
     let mut client = admin_client(&mut http, &clock);
 
     let shared = share_container(
-        Some(&mut db),
+        &mut db,
         &mut client,
         CTR_ID,
         &json!({ "event": {} }),

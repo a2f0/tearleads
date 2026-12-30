@@ -122,10 +122,7 @@ impl WasmSyncRuntime {
             ))),
             effects,
         );
-        effects.push(HostEffect::SendHttp {
-            request_id,
-            request,
-        });
+        self.emit_send_http(host, request_id, request, effects);
         Ok(LaneStartOutcome::PendingHttp)
     }
 
@@ -292,10 +289,7 @@ impl WasmSyncRuntime {
             ))),
             effects,
         );
-        effects.push(HostEffect::SendHttp {
-            request_id,
-            request,
-        });
+        self.emit_send_http(host, request_id, request, effects);
     }
 
     fn enqueue_discovered_document_followups<S: StoragePort + ?Sized>(
@@ -357,7 +351,7 @@ impl WasmSyncRuntime {
         self.fail_live_lane(&lane.admitted_key, lane.admitted_token, now_ms, err);
     }
 
-    fn fail_document_lanes<H: EngineHostCallbacks>(
+    pub(crate) fn fail_document_lanes<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         lanes: &[DocumentLaneAdmittedEntry],

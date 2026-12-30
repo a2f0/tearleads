@@ -328,6 +328,7 @@ fn removed_slot_detach_handles_settled_stale_retry_and_document_changed_refusal(
             &json!({ "code": "attachment_document_changed", "error": "doc advanced" }),
         ),
     ]);
+    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let mut client = authed_client(&mut http, &clock);
     let mut states = tearleads_core::canonical::StringMap::new();
     states.insert("slot-absent".to_owned(), RemovedSlotDetachState::Seen);
@@ -337,6 +338,7 @@ fn removed_slot_detach_handles_settled_stale_retry_and_document_changed_refusal(
     let access_v1 = fx.access(&doc_manifest, &ctr_mh);
     let access_v2 = fx.access(&"2".repeat(64), &"c".repeat(64));
     let report = reconcile_removed_attachment_slots(
+        &mut db,
         &mut client,
         &mut rng,
         "doc-det-1",
@@ -442,7 +444,9 @@ fn removed_slot_detach_skips_already_refused_slot_without_reposting() {
             version_vector: "vv-10".to_owned(),
         },
     );
+    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let report = reconcile_removed_attachment_slots(
+        &mut db,
         &mut client,
         &mut rng,
         "doc-det-skip",

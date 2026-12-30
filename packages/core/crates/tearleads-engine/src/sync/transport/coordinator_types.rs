@@ -1,6 +1,8 @@
 //! Configuration, dependency bundle, lane-executor trait, and report types for
 //! [`crate::sync::transport::coordinator::SyncEngine`].
 
+use std::sync::Arc;
+
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
@@ -12,6 +14,7 @@ use tearleads_client::sync::pauses::{
     transition_org_sync_pause_read,
 };
 use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::transparency::TransparencyTrustManifest;
 
 use crate::blobs::BlobStorePort;
 
@@ -22,6 +25,36 @@ use crate::sync::transport::coordinator_lanes::SyncLaneKind;
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::transport::realtime_interest::InterestContainerNode;
 use crate::sync::transport::signed_reads::{SignedReadOutcome, SignedReadStep};
+
+impl super::coordinator::SyncEngine {
+    /// Attaches an optional Gate 3 [`TransparencyTrustManifest`] to this engine.
+    #[must_use]
+    pub fn with_transparency_manifest(
+        mut self,
+        manifest: Option<TransparencyTrustManifest>,
+    ) -> Self {
+        self.set_transparency_manifest(manifest);
+        self
+    }
+
+    /// Configures the transparency trust manifest propagated to HTTP clients
+    /// and sync lane executors owned by this engine.
+    pub fn set_transparency_manifest(&mut self, manifest: Option<TransparencyTrustManifest>) {
+        self.transparency_manifest = manifest.map(Arc::new);
+    }
+
+    /// Returns the configured transparency trust manifest, if online enforcement is enabled.
+    #[must_use]
+    pub fn transparency_manifest(&self) -> Option<&TransparencyTrustManifest> {
+        self.transparency_manifest.as_deref()
+    }
+
+    /// Shared `Arc` handle to the configured transparency trust manifest.
+    #[must_use]
+    pub fn transparency_manifest_arc(&self) -> Option<Arc<TransparencyTrustManifest>> {
+        self.transparency_manifest.clone()
+    }
+}
 
 /// Closed lifecycle state of one [`crate::sync::transport::coordinator::SyncEngine`] instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,25 +76,6 @@ pub struct SyncEngineConfig {
     pub user_id: String,
     /// Local device ID.
     pub device_id: String,
-}
-
-impl crate::sync::transport::coordinator::SyncEngine {
-    /// Configures the transparency trust manifest propagated to HTTP clients
-    /// and sync lane executors owned by this engine.
-    pub fn set_transparency_manifest(
-        &mut self,
-        manifest: Option<tearleads_core::transparency::TransparencyTrustManifest>,
-    ) {
-        self.transparency_manifest = manifest;
-    }
-
-    /// Returns the configured transparency trust manifest, if online enforcement is enabled.
-    #[must_use]
-    pub const fn transparency_manifest(
-        &self,
-    ) -> Option<&tearleads_core::transparency::TransparencyTrustManifest> {
-        self.transparency_manifest.as_ref()
-    }
 }
 
 /// Borrowed host I/O ports passed into each imperative [`crate::sync::transport::coordinator::SyncEngine`] call.
@@ -425,5 +439,18 @@ impl OrganizationPauseGate {
 
     pub(in crate::sync) fn clear_parked(&mut self) {
         self.parked_lanes.clear();
+    }
+}
+
+impl std::fmt::Debug for super::coordinator::SyncEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncEngine")
+            .field("config", &self.config)
+            .field("lifecycle", &self.lifecycle)
+            .field("session", &self.session)
+            .field("realtime_state", self.realtime().connection_state())
+            .field("pause_read", &self.pause_gate.read_state())
+            .field("tree_ready", &self.tree_ready)
+            .finish_non_exhaustive()
     }
 }

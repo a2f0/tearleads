@@ -460,10 +460,7 @@ impl WasmSyncRuntime {
             ))),
             effects,
         );
-        effects.push(HostEffect::SendHttp {
-            request_id,
-            request,
-        });
+        self.emit_send_http(host, request_id, request, effects);
         Ok(LaneStartOutcome::PendingHttp)
     }
 

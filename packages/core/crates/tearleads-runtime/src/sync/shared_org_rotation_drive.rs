@@ -133,7 +133,7 @@ impl WasmSyncRuntime {
                 .clear_lane_failure(&shared_rotation_lane_key(org_id));
         }
         if let Some(workflow_id) = fx.drop_workflow_id
-            && self.driver.drop_remote_workflow(workflow_id)
+            && self.drop_remote_workflow(workflow_id)
         {
             self.dropped_http_pump = crate::sync::sync_background::DroppedHttpPump::Needed;
         }
@@ -440,6 +440,15 @@ impl WasmSyncRuntime {
         let result = self.deliver_remote_workflow(host, blob_encryption, op, response, effects)?;
         self.finish_shared_org_rotation_result(&result, host.now_ms(), effects);
         Some(result)
+    }
+
+    pub(crate) fn finish_shared_org_rotation_result_pub(
+        &mut self,
+        result: &Value,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        self.finish_shared_org_rotation_result(result, now_ms, effects);
     }
 
     fn finish_shared_org_rotation_result(

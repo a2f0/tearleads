@@ -7,8 +7,10 @@ use serde_json::Value;
 use serde_json::json;
 use tearleads_client::execution::HostEffect;
 #[cfg(test)]
-use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
-use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
+use tearleads_client::ports::{HttpHeader, HttpMethod};
+use tearleads_client::ports::{
+    HttpResponse, PortError, WebSocketFrame, WebSocketPort, WebSocketState,
+};
 use tearleads_core::canonical::StringMap;
 #[cfg(test)]
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -24,6 +26,7 @@ use crate::remote::remote_tape::{RecordedHttpStep, RemoteWorkflowOpState};
 use crate::sync::intents::sync_intent_roots::ReplayWorkItem;
 use crate::sync::recovery::sync_root_membership::ParentLanePageState;
 pub(crate) use crate::sync::step_http_port::{StepHttpPort, TapePhase};
+use crate::transparency::sync_transparency::TransparencyFollowupOpState;
 
 /// One admitted container document lane inside a batched document-lane page request.
 #[derive(Debug)]
@@ -121,9 +124,31 @@ pub(crate) enum PendingHttpOp {
     Logout {
         request_id: u64,
     },
+    TransparencyFollowup(Box<TransparencyFollowupOpState>),
 }
 
 impl PendingHttpOp {
+    pub(crate) fn inner(&self) -> &Self {
+        match self {
+            Self::TransparencyFollowup(f) => f.original_op.inner(),
+            other => other,
+        }
+    }
+
+    pub(crate) fn inner_mut(&mut self) -> &mut Self {
+        match self {
+            Self::TransparencyFollowup(f) => f.original_op.inner_mut(),
+            other => other,
+        }
+    }
+
+    pub(crate) fn into_inner(self) -> Self {
+        match self {
+            Self::TransparencyFollowup(f) => f.original_op.into_inner(),
+            other => other,
+        }
+    }
+
     pub(crate) const fn request_id(&self) -> u64 {
         match self {
             Self::MintWsTicket { request_id }
@@ -136,6 +161,7 @@ impl PendingHttpOp {
             Self::AttachmentSync(a) => a.request_id,
             Self::SignedRead(r) => r.request_id,
             Self::RemoteWorkflow(r) => r.request_id(),
+            Self::TransparencyFollowup(f) => f.request_id,
         }
     }
 }
@@ -378,7 +404,7 @@ pub(crate) enum CancelledLiveSync {
 
 impl PendingHttpOp {
     pub(crate) fn cancel_live_sync(&mut self) -> Option<CancelledLiveSync> {
-        match self {
+        match self.inner_mut() {
             Self::DocumentSync(doc_op) if !doc_op.cancelled => {
                 doc_op.cancelled = true;
                 let is_meta = doc_op.machine.app_kind()
@@ -409,4 +435,29 @@ impl PendingHttpOp {
             _ => None,
         }
     }
+}
+
+/// Closed state of one in-flight HTTP operation.
+#[derive(Debug)]
+pub(super) struct InFlightHttp {
+    pub(super) op: PendingHttpOp,
+    /// Held while an intent replay is open so committed rows cannot alter replay.
+    pub(super) held_response: Option<Result<HttpResponse, PortError>>,
+    /// `true` once `emit_send_http` classified this request as transparency-enforced.
+    pub(super) transparency_classified: bool,
+}
+
+impl InFlightHttp {
+    pub(super) fn into_taken(self) -> TakenHttpOp {
+        TakenHttpOp {
+            op: self.op,
+            transparency_classified: self.transparency_classified,
+        }
+    }
+}
+
+/// An in-flight HTTP op removed for delivery with its transparency classification.
+pub(crate) struct TakenHttpOp {
+    pub(crate) op: PendingHttpOp,
+    pub(crate) transparency_classified: bool,
 }

@@ -14,6 +14,7 @@ use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPa
 use tearleads_engine::sync::coordinator::{SyncEngine, SyncEngineConfig};
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
+use tearleads_engine::transparency::{TransparencyInFlight, VerifiedTransparencyCoordsCache};
 
 use crate::auth::enrollment_retry::EnrollmentRetry;
 use crate::auth::session_renewal::SessionRenewal;
@@ -153,6 +154,10 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) hinted_user_key_epochs: StringMap<u32>,
     /// Active foreground parallel `loadPolicyHistoryPage` workflows keyed by `workflow_id`.
     pub(crate) parallel_policy_reads: BTreeMap<u64, ParallelPolicyReadWorkflow>,
+    /// Outbound HTTP requests on transparency-wired routes awaiting proof verification.
+    pub(crate) transparency_in_flight: BTreeMap<u64, TransparencyInFlight>,
+    /// Verified DEK inclusion coordinates cached across verified sync responses.
+    pub(crate) verified_transparency_coords: VerifiedTransparencyCoordsCache,
 }
 
 impl WasmSyncRuntime {
@@ -204,6 +209,8 @@ impl WasmSyncRuntime {
             lost_ops_reconcile_cursor: None,
             hinted_user_key_epochs: StringMap::new(),
             parallel_policy_reads: BTreeMap::new(),
+            transparency_in_flight: BTreeMap::new(),
+            verified_transparency_coords: VerifiedTransparencyCoordsCache::default(),
         }
     }
 
@@ -261,6 +268,8 @@ impl WasmSyncRuntime {
             let _ = self.clear_adoption_retry_backoff();
             self.org_read_model_syncs.clear();
             self.hinted_user_key_epochs.clear();
+            self.transparency_in_flight.clear();
+            self.verified_transparency_coords = VerifiedTransparencyCoordsCache::default();
             self.checks.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();

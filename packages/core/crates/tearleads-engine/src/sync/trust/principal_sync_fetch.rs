@@ -156,7 +156,7 @@ where
     )
     .map_err(SyncError::from)?;
     let (path, sent_conditional) = build_policy_fetch_path(req, &existing_cp.pin)?;
-    let bundle = client.get_json(&path, true)?;
+    let bundle = client.get_json_verified(storage, &path, true)?;
     if bundle.get("unchanged").and_then(Value::as_bool) == Some(true) {
         verify_unchanged_policy_response(&bundle, &existing_cp.pin, sent_conditional)?;
         if let PrincipalPolicyPin::Pinned {

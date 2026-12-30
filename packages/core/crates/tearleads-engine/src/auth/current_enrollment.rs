@@ -173,7 +173,7 @@ where
     let updated = if holds_head_key(&enrollment, &synced)? {
         at_head(&enrollment, &synced, now_iso)
     } else {
-        let keys = fetch_key_epochs(client, crypto, &enrollment, &synced)?;
+        let keys = fetch_key_epochs(storage, client, crypto, &enrollment, &synced)?;
         enrollment_with_epochs(&enrollment, &synced, &keys, now_iso)?.0
     };
     Ok(save_user_device_enrollment(storage, &updated, false)?)
@@ -194,19 +194,21 @@ fn holds_head_key(
     }
 }
 
-fn fetch_key_epochs<H, K, C>(
+fn fetch_key_epochs<S, H, K, C>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     enrollment: &UserDeviceEnrollment,
     synced: &SyncedUserDeviceChain,
 ) -> Result<RecoveredUserKeyEpochs, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
     let behind = || SyncError::RecipientBehind(Recipient::User(enrollment.user_id.clone()));
-    let answer = match client.get_json("/auth/device-state/keys", true) {
+    let answer = match client.get_json_verified(storage, "/auth/device-state/keys", true) {
         Err(SyncError::HttpStatus(http)) if matches!(http.status, 403 | 404) => {
             return Err(behind());
         }

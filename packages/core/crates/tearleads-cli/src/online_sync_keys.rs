@@ -170,6 +170,7 @@ impl CliSyncSession {
         let mut own_latest_target: Option<UserEncryptionTarget> = None;
         if let Some(head_state) = synced.advance.head.as_ref() {
             let epochs = fetch_and_open_user_device_keys(
+                storage,
                 client,
                 crypto,
                 &synced.chain,

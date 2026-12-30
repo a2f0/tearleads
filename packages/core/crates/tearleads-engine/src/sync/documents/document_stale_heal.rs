@@ -60,17 +60,11 @@ pub(crate) fn is_content_key_bundle_stale(doc_projection: &Value) -> Result<bool
 /// Resolved stale-heal content-key rotation payload ready for
 /// [`DocumentPushRequest::content_key_bundle`].
 pub(crate) struct ResolvedStaleHealMaterial {
-    /// Document identifier.
     pub document_id: String,
-    /// Freshly minted 32-byte successor document DEK (zeroized on drop).
     pub new_dek: Zeroizing<[u8; 32]>,
-    /// Next content-key epoch (`stale_epoch + 1`).
     pub content_key_epoch: u32,
-    /// Verified 64-hex `contentKeyCommitment` for `new_dek`.
     pub content_key_commitment: String,
-    /// `DocumentContentKeyBundleRequest` JSON suitable for `POST /documents/{id}/sync`.
     pub request_bundle: Value,
-    /// Full `DocumentContentKeyBundleResponse`-shaped JSON (includes `documentId`).
     pub response_bundle: Value,
 }
 
@@ -92,11 +86,13 @@ impl fmt::Debug for ResolvedStaleHealMaterial {
 /// returning.
 #[allow(clippy::too_many_arguments)]
 fn plan_stale_document_content_key_heal_verified<
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 >(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
@@ -134,11 +130,10 @@ fn plan_stale_document_content_key_heal_verified<
     let collected_keks =
         collect_document_container_keks(crypto, doc_projection, caller_keys, known_container_keks)?;
     let prior_entries = recover_prior_document_deks(
+        storage,
         client,
         crypto,
-        &document_id,
-        stale_epoch,
-        stale_commitment,
+        (&document_id, stale_epoch, stale_commitment),
         stale_bundle,
         &collected_keks,
     )?;
@@ -293,11 +288,11 @@ where
         let stale = StaleDocumentFolders::of(storage, &doc_projection, ctx.group_policies)?;
         assert_linked_folder_keys_current(&doc_projection, stale)?;
         let active = resolve_active_push_material(
+            storage,
             client,
             crypto,
             rng,
-            document_id,
-            &doc_projection,
+            (document_id, &doc_projection),
             ctx,
             known_keks,
         )?;
@@ -364,16 +359,17 @@ struct ActivePushMaterial {
     healed: Option<ResolvedStaleHealMaterial>,
 }
 
-fn resolve_active_push_material<H, K, C, R>(
+fn resolve_active_push_material<S, H, K, C, R>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    document_id: &str,
-    doc_projection: &Value,
+    (document_id, doc_projection): (&str, &Value),
     ctx: &ContainerMutationContext<'_>,
     known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<ActivePushMaterial, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -383,6 +379,7 @@ where
         // `doc_projection` was already verified by `push_queued_document_updates_with_heal`
         // (and on every refetch via `fetch_single_document_projection`); skip redundant replay.
         let healed = plan_stale_document_content_key_heal_verified(
+            storage,
             client,
             crypto,
             rng,

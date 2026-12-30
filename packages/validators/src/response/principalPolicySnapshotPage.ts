@@ -4,6 +4,7 @@ import {
   boundedNonEmptyStringSchema,
   loosePlainObject,
   safeNonNegativeIntegerSchema,
+  sha256HexStringSchema,
 } from "../schema";
 import { PRINCIPAL_POLICY_HISTORY_PAGE_LIMIT } from "../util/principalHistoryWire";
 import { ReferencedPrincipalStateResponseSchema } from "./principalReference";
@@ -20,6 +21,7 @@ import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 export const PrincipalPolicyHistorySourceResponseSchema = loosePlainObject({
   head: ReferencedPrincipalStateResponseSchema,
   grant: boundedNonEmptyStringSchema(4096),
+  previousStateHash: sha256HexStringSchema.nullable().optional(),
 });
 
 export type PrincipalPolicyHistorySourceResponse = z.infer<

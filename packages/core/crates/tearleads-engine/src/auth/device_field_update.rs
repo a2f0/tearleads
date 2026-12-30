@@ -135,7 +135,8 @@ where
             now_iso,
         )?;
         let signer = actor.state_signer(&snap.chain, false, false)?;
-        let Some(secrets) = recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
+        let Some(secrets) =
+            recover_secrets_for_mutation(storage, client, crypto, &snap, actor, attempt)?
         else {
             continue;
         };
@@ -157,7 +158,7 @@ where
                 signed_at: now_iso,
             },
         )?;
-        match commit_device_state_bundle(client, &authored) {
+        match commit_device_state_bundle(storage, client, &authored) {
             Ok(()) => {
                 persist_chain_head_and_enrollment(
                     storage,
