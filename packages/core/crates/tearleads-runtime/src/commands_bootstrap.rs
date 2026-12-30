@@ -38,8 +38,8 @@ use zeroize::Zeroize as _;
 use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 #[cfg(test)]
-use crate::remote_tape::req_b64_bytes;
-use crate::sync_intent_reconcile::listed_group_names_roots;
+use crate::remote::remote_tape::req_b64_bytes;
+use crate::sync::intents::sync_intent_reconcile::listed_group_names_roots;
 
 #[cfg(test)]
 use crate::db_characteristics::collect_database_characteristics;

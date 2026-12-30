@@ -390,7 +390,7 @@ workflow families:
 
 Every remote workflow declares how it may run beside background sync and other
 workflows. The engine keeps the list in
-[`remote_operations.rs`](../../../packages/core/crates/tearleads-runtime/src/remote_operations.rs):
+[`remote_operations.rs`](../../../packages/core/crates/tearleads-runtime/src/remote/remote_operations.rs):
 
 | Policy | Workflows | Waits for |
 | --- | --- | --- |
@@ -455,7 +455,7 @@ engine has accepted it, since the engine can still refuse that one.
    A missing operation does not compile, and a test compares it with the shared
    table.
 4. For a concurrent workflow, add a request to the matrix in
-   [`tests_remote_operations.rs`](../../../packages/core/crates/tearleads-runtime/src/tests_remote_operations.rs),
+   [`tests_remote_operations.rs`](../../../packages/core/crates/tearleads-runtime/src/remote/tests_remote_operations.rs),
    which runs each one while background sync has a request in flight.
 
 Choose concurrent only for a workflow that tolerates local rows changing between

@@ -5,8 +5,8 @@
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_core::canonical::StringSet;
 
-use crate::commands_queries::sql_u64;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::queries::commands_queries::sql_u64;
 
 const FTS5_SHADOW_SUFFIXES: [&str; 5] = ["_data", "_idx", "_content", "_docsize", "_config"];
 

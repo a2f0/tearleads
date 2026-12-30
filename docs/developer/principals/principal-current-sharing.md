@@ -41,6 +41,6 @@ journal](./principal-policy-outcomes.md#durable-principal-requests).
 
 The engine's tests cover the comparison of the name and the choice between an
 existing and a new grant
-([`tests_remote_org_group_share_by_intent.rs`](../../../packages/core/crates/tearleads-runtime/src/tests_remote_org_group_share_by_intent.rs)).
+([`tests_remote_org_group_share_by_intent.rs`](../../../packages/core/crates/tearleads-runtime/src/org/groups/tests_remote_org_group_share_by_intent.rs)).
 The SDK's tests cover what the page asks for and how it reads the answer
 ([`engineContainerShareWorkflow.test.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineContainerShareWorkflow.test.ts)).

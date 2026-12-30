@@ -153,7 +153,7 @@ and attached to attribution spans as `authorDeviceLabel` and
 The Rust runtime serves attribution directly from SQLite via
 `ListDocumentAttribution`, `InspectDocumentBlame`, and the
 `document-session` / `document-history` ViewModel slices
-([runtime attribution](../packages/core/crates/tearleads-runtime/src/proto_documents_attribution.rs)).
+([runtime attribution](../packages/core/crates/tearleads-runtime/src/documents/proto_documents_attribution.rs)).
 There are no HTTP `/attribution` endpoints, no 2,000-segment or 20,000-range
 truncation caps, and attribution remains available offline.
 

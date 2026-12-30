@@ -344,7 +344,7 @@ delivers results back via `EngineSyncService`:
 
 - **Declarative workflow execution policies & HTTP slots**: Every remote
   operation declares its execution policy in
-  [`remote_operations.rs`](../../packages/core/crates/tearleads-runtime/src/remote_operations.rs)
+  [`remote_operations.rs`](../../packages/core/crates/tearleads-runtime/src/remote/remote_operations.rs)
   (mirrored for non-Rust hosts in
   [`workflow-policies.json`](../../packages/core/crates/tearleads-runtime/workflow-policies.json))
   using
@@ -367,7 +367,7 @@ delivers results back via `EngineSyncService`:
     terminal outcomes to every foreground waiter.
 - **Automatic session renewal (`SESSION_STANDING_RENEWING`)**: When the server
   returns `401 session_refresh_required`,
-  [`session_renewal.rs`](../../packages/core/crates/tearleads-runtime/src/session_renewal.rs)
+  [`session_renewal.rs`](../../packages/core/crates/tearleads-runtime/src/auth/session_renewal.rs)
   pauses new authenticated work (`SessionGate::RenewalPending`), reports
   `SessionStanding = SESSION_STANDING_RENEWING` (hosts MUST NOT initiate
   interactive sign-in while renewing), signs in again once in-flight requests

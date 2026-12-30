@@ -103,6 +103,7 @@ pub struct RecordWriterScope<'a> {
 ///
 /// # Errors
 /// Returns [`SyncError`] if there are no random bytes or key derivation fails.
+#[inline(never)]
 pub fn new_record_writer_for_signer(
     rng: &mut dyn RngPort,
     app_kind: &str,
@@ -162,6 +163,7 @@ pub fn resolve_record_writer<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] if the row cannot be read or there are no random bytes.
+#[inline(never)]
 pub fn resolve_record_writer_for_signer<S: StoragePort + ?Sized>(
     storage: &mut S,
     rng: &mut dyn RngPort,

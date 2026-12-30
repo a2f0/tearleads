@@ -169,6 +169,7 @@ pub struct PeerIdDerivationInput<'a> {
 ///
 /// # Errors
 /// Returns [`SyncError`] on HKDF or seed serialization failure.
+#[inline(never)]
 pub fn derive_peer_id_with_optional_key(
     input: &PeerIdDerivationInput<'_>,
 ) -> Result<u64, SyncError> {

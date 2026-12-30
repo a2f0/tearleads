@@ -238,18 +238,15 @@ pub(crate) fn persist_container_metadata_edit<S: StoragePort + ?Sized>(
         spec.writer.peer_salt.as_deref(),
         container.metadata_document_id.as_deref(),
     ) {
-        let mut hedge = zeroize::Zeroizing::new([0_u8; 32]);
-        if rng.fill_bytes(&mut *hedge).is_ok() {
-            let _ = crate::sync::peer_claim::ensure_peer_claim_in_doc_with_hedge(
-                &reconstructed.doc,
-                spec.writer.peer_id,
-                doc_id,
-                salt,
-                signer,
-                now_iso,
-                &hedge,
-            );
-        }
+        let _ = crate::sync::peer_claim::ensure_peer_claim_in_doc(
+            &reconstructed.doc,
+            rng,
+            spec.writer.peer_id,
+            doc_id,
+            salt,
+            signer,
+            now_iso,
+        );
     }
     let updated_meta = export_updated_meta_doc(container, &reconstructed.doc, before_vv)?;
     if !updated_meta.has_delta_ops {

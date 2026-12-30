@@ -139,27 +139,25 @@ pub(crate) fn collect_peer_ids_from_vv_ranges(
     peers.into_iter().collect()
 }
 
-/// Returns deduplicated `authorUserId`s named by `PeerClaim`s in `doc` for
-/// `document_id` whose verifying key is not yet in `writer_public_keys`.
-///
-/// Falls back to scanning a peer's own oplog ops whenever the LWW metadata
-/// entry is missing, unparseable, fails verification, or names an uncached key
-/// (so a forged LWW overwrite cannot hide the peer's authentic author).
 #[inline(never)]
-pub(crate) fn collect_missing_peer_claim_authors(
+fn scan_peer_claims_in_doc(
     doc: &LoroDoc,
     document_id: &str,
     peer_ids: &[&str],
     writer_public_keys: &WriterKeyMap,
-) -> Vec<String> {
+) -> (StringMap<SignedDocumentPeerClaim>, Vec<String>) {
     if document_id.is_empty() || peer_ids.is_empty() {
-        return Vec::new();
+        return (StringMap::new(), Vec::new());
     }
     let meta = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
+    let mut verified = StringMap::new();
     let mut missing = StringSet::new();
     let mut fallback_peers = StringMap::new();
     for &peer_str in peer_ids {
-        if peer_str.is_empty() || fallback_peers.contains_key(peer_str) {
+        if peer_str.is_empty()
+            || verified.contains_key(peer_str)
+            || fallback_peers.contains_key(peer_str)
+        {
             continue;
         }
         let key = claim_key(peer_str);
@@ -167,6 +165,7 @@ pub(crate) fn collect_missing_peer_claim_authors(
             && parsed.payload.document_id == document_id
         {
             if verify_claim_with_keys(&parsed, document_id, peer_str, writer_public_keys) {
+                let _ = verified.insert(peer_str.to_owned(), parsed);
                 continue;
             }
             if lookup_signer_key(
@@ -183,13 +182,12 @@ pub(crate) fn collect_missing_peer_claim_authors(
         let _ = fallback_peers.insert(peer_str.to_owned(), key);
     }
     if !fallback_peers.is_empty() {
-        let mut verified_peers = StringSet::new();
         for_each_peer_claim_op_in_oplog(doc, &fallback_peers, &mut |peer_str, parsed| {
-            if verified_peers.contains(peer_str) || parsed.payload.document_id != document_id {
+            if verified.contains_key(peer_str) || parsed.payload.document_id != document_id {
                 return;
             }
             if verify_claim_with_keys(&parsed, document_id, peer_str, writer_public_keys) {
-                verified_peers.insert(peer_str.to_owned());
+                let _ = verified.insert(peer_str.to_owned(), parsed);
                 return;
             }
             if lookup_signer_key(
@@ -204,52 +202,31 @@ pub(crate) fn collect_missing_peer_claim_authors(
             }
         });
     }
-    missing.into_iter().collect()
+    (verified, missing.into_iter().collect())
+}
+
+/// Returns deduplicated `authorUserId`s named by `PeerClaim`s in `doc` for
+/// `document_id` whose verifying key is not yet in `writer_public_keys`.
+pub(crate) fn collect_missing_peer_claim_authors(
+    doc: &LoroDoc,
+    document_id: &str,
+    peer_ids: &[&str],
+    writer_public_keys: &WriterKeyMap,
+) -> Vec<String> {
+    scan_peer_claims_in_doc(doc, document_id, peer_ids, writer_public_keys).1
 }
 
 /// Cryptographically verifies all `PeerClaim`s in `doc` for `peer_ids` against
 /// `document_id` and `writer_public_keys` (enforcing historical
 /// `UserDeviceState` revocation windows). Falls back to each peer's own oplog
 /// ops whenever the current LWW entry is missing or fails verification.
-#[inline(never)]
 pub(crate) fn resolve_verified_peer_claims_in_doc(
     doc: &LoroDoc,
     document_id: &str,
     peer_ids: &[&str],
     writer_public_keys: &WriterKeyMap,
 ) -> StringMap<SignedDocumentPeerClaim> {
-    if document_id.is_empty() || peer_ids.is_empty() {
-        return StringMap::new();
-    }
-    let meta = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
-    let mut verified = StringMap::new();
-    let mut fallback_peers = StringMap::new();
-    for &peer_str in peer_ids {
-        if peer_str.is_empty()
-            || verified.contains_key(peer_str)
-            || fallback_peers.contains_key(peer_str)
-        {
-            continue;
-        }
-        let key = claim_key(peer_str);
-        if let Some(parsed) = read_lww_peer_claim(&meta, &key, peer_str)
-            && verify_claim_with_keys(&parsed, document_id, peer_str, writer_public_keys)
-        {
-            let _ = verified.insert(peer_str.to_owned(), parsed);
-        } else {
-            let _ = fallback_peers.insert(peer_str.to_owned(), key);
-        }
-    }
-    if !fallback_peers.is_empty() {
-        for_each_peer_claim_op_in_oplog(doc, &fallback_peers, &mut |peer_str, parsed| {
-            if !verified.contains_key(peer_str)
-                && verify_claim_with_keys(&parsed, document_id, peer_str, writer_public_keys)
-            {
-                let _ = verified.insert(peer_str.to_owned(), parsed);
-            }
-        });
-    }
-    verified
+    scan_peer_claims_in_doc(doc, document_id, peer_ids, writer_public_keys).0
 }
 
 /// Resolves verified `PeerClaim`s for peers touched by `ranges`.

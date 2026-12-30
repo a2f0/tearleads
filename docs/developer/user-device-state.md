@@ -294,7 +294,7 @@ signing fingerprint and may submit the same: see [signers](#device-signers).
 For sign-in and registration, a root-key install opens its root identity once
 via `EngineIdentityService/OpenIdentity` and names `rootSigningKeyFingerprint`;
 the engine picks the key by the stored device
-([`commands_remote_auth_key.rs`](../../packages/core/crates/tearleads-runtime/src/commands_remote_auth_key.rs)):
+([`commands_remote_auth_key.rs`](../../packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth_key.rs)):
 the device key once `enrolled`. The root key serves only a registration
 challenge, an unfinished `pending` enrollment, a `signInOnly` session, or when
 [asked](user-device-pairing.md#changing-the-users-devices) (`addDevice`), never

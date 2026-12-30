@@ -23,7 +23,7 @@ The Rust engine sends several requests at once
 ([HTTP slots](../document-sync/SyncHttpSlotConcurrency.md)), and binds each to
 the actor and session that sent it. Every foreground operation records its
 `session_user_id`, and its answer is refused if another user is signed in when it
-arrives. [`SessionRenewal`](../../../packages/core/crates/tearleads-runtime/src/session_renewal.rs)
+arrives. [`SessionRenewal`](../../../packages/core/crates/tearleads-runtime/src/auth/session_renewal.rs)
 keeps `first_request_id`, so a late 401 for a request from an earlier session
 starts no renewal, and several 401s for one session start a single one.
 

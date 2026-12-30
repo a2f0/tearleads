@@ -103,9 +103,9 @@ pub fn validate_single_name(raw: &str, label: &str) -> Result<String, VfsError> 
 /// Returns [`VfsError`] if the note does not exist, lacks a server
 /// `document_id`, is not a `note`, is read-only (at either container or
 /// document level), was terminally purged, or if `peer_id == 0`.
-pub fn vfs_update_note<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub fn vfs_update_note<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     folder_path: &str,
     file_name: &str,
     content_utf8: &str,
@@ -154,15 +154,14 @@ pub struct VfsNoteWriteInput<'a> {
 /// # Errors
 /// Returns [`VfsError`] on path/permission/target failure, resolver refusal,
 /// zero `peer_id`, or persistence/CRDT failure.
-pub fn vfs_update_note_with_peer_resolver<S, R, F>(
+pub fn vfs_update_note_with_peer_resolver<S, F>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &VfsNoteWriteInput<'_>,
     resolve_peer: F,
 ) -> Result<VfsWriteOutcome, VfsError>
 where
     S: StoragePort + ?Sized,
-    R: RngPort + ?Sized,
     F: FnOnce(&DocumentRecord) -> Result<u64, VfsError>,
 {
     let (folder_path, file_name, content_utf8, now_iso) = (
@@ -219,22 +218,18 @@ where
             .peer_salt
             .as_deref()
             .filter(|s| !s.is_empty()),
-    ) {
-        let mut hedge = Zeroizing::new([0_u8; 32]);
-        if rng.fill_bytes(&mut *hedge).is_ok()
-            && crate::sync::peer_claim::ensure_peer_claim_in_doc_with_hedge(
-                &doc,
-                peer_id,
-                &resolved.server_doc_id,
-                salt,
-                signer,
-                now_iso,
-                &hedge,
-            )
-            .unwrap_or(false)
-        {
-            doc.commit();
-        }
+    ) && crate::sync::peer_claim::ensure_peer_claim_in_doc(
+        &doc,
+        rng,
+        peer_id,
+        &resolved.server_doc_id,
+        salt,
+        signer,
+        now_iso,
+    )
+    .unwrap_or(false)
+    {
+        doc.commit();
     }
     let current_vv = encode_version_vector(&doc);
 
@@ -252,9 +247,9 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn persist_vfs_note_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+fn persist_vfs_note_delta<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     container: &ContainerRecord,
     resolved: ResolvedServerNote,
     doc: &loro::LoroDoc,
