@@ -133,6 +133,16 @@ final class BackgroundSyncStoreTests: XCTestCase {
         let reqObj = try XCTUnwrap(JSONSerialization.jsonObject(with: reqData) as? [String: Any])
         XCTAssertEqual(reqObj["transparencyTrustManifestJson"] as? String, withManifest.transparencyTrustManifestJson)
 
+        // Pre-manifest v1 sealed envelopes are rejected on upgrade; re-saving recovers cleanly.
+        let envelopeUrl = bgDir.appendingPathComponent("profile.sealed")
+        let v2Json = try String(contentsOf: envelopeUrl, encoding: .utf8)
+        let v1Json = v2Json.replacingOccurrences(of: "\"version\":2", with: "\"version\":1")
+        XCTAssertNotEqual(v1Json, v2Json)
+        try Data(v1Json.utf8).write(to: envelopeUrl)
+        XCTAssertThrowsError(try store.load())
+        try store.save(withManifest)
+        XCTAssertEqual(try store.load(), withManifest)
+
         // Seed a wrapping key, then replace profile.sealed with a symlink:
         // clear() must refuse to delete the symlink target AND still delete the Keychain key.
         try store.save(makeTestBackgroundSyncProfile())

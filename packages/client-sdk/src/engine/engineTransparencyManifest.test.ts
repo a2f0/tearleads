@@ -22,7 +22,7 @@ import {
 import { createWorkerEngineTransport } from "./workerEngineTransport";
 
 const MANIFEST_V1 = '{"version":1,"tier":"staging"}';
-const MANIFEST_V2 = '{"version":1,"tier":"production"}';
+const MANIFEST_V2 = '{"version":1,"tier":"prod"}';
 
 const ACTIVE_STATUS: EngineWasmSyncStatus = {
   authenticated: true,

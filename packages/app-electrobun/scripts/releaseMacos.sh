@@ -57,6 +57,7 @@ configure_macos_signing "$TF_TIER"
 if [[ "$ACTION" == upload ]]; then validate_tf_state_env; fi
 
 export ELECTROBUN_RELEASE_TIER="$TIER"
+bun --no-env-file --config=/dev/null "$REPO_ROOT/scripts/lib/validateTransparencyManifestEnv.ts" "$TIER"
 if [[ "$TIER" == staging ]]; then
   CHANNEL=canary
   BUCKET=tearleads-downloads-staging

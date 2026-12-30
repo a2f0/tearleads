@@ -63,6 +63,17 @@ export async function deployFixture(
     await copyFile(join(import.meta.dir, name), join(scripts, name));
     await chmod(join(scripts, name), 0o755);
   }
+  const manifestForTier =
+    tier === "staging"
+      ? '{"version":1,"tier":"staging","globalLog":{"logId":"transparency.tearleads.com/v1/staging"}}'
+      : '{"version":1,"tier":"prod","globalLog":{"logId":"transparency.tearleads.com/v1/prod"}}';
+  await copyFile(
+    join(
+      import.meta.dir,
+      "../../../scripts/lib/validateTransparencyManifestEnv.ts",
+    ),
+    join(root, "scripts/lib/validateTransparencyManifestEnv.ts"),
+  );
   await writeFixtureFile(
     join(root, "terraform/scripts/common.sh"),
     `load_secrets_env() {
@@ -73,6 +84,7 @@ export async function deployFixture(
   SENTRY_PRODUCTION_PROJECT=web-production
   SENTRY_ORG=fixture
   export SENTRY_AUTH_TOKEN=private-upload-token
+  export BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON='${manifestForTier}'
   case "$WEB_DEPLOY_FAILURE" in
     missing-team-id) ;;
     lowercase-team-id) TEAM_ID=abcde12345 ;;
@@ -126,6 +138,7 @@ case "$1 $2" in
   'run build')
     printf 'build|%s|%s\\n' "$BUN_PUBLIC_APP_VARIANT" "$APP_WEB_TIER" >> "$WEB_DEPLOY_LOG"
     printf 'warning|%s|%s|%s\\n' "$BUN_PUBLIC_APP_VARIANT" "$APP_WEB_TIER" "\${BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING:-unset}" >> "$WEB_DEPLOY_LOG"
+    printf 'manifest|%s|%s|%s\\n' "$BUN_PUBLIC_APP_VARIANT" "$APP_WEB_TIER" "\${BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON:-unset}" >> "$WEB_DEPLOY_LOG"
     sh "$WEB_DEPLOY_ROOT/scripts/lib/withBuildInfoEnv.sh" sh -c 'test "$BUN_PUBLIC_GIT_SHA" = "$WEB_DEPLOY_EXPECTED_SHA"'
     test -z "\${SENTRY_AUTH_TOKEN:-}"
     test "$BUN_PUBLIC_API_BASE_URL" = "https://$WEB_DEPLOY_API_HOSTNAME"

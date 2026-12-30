@@ -29,7 +29,8 @@
         "$TURBO_ROOT$/docs/marketing/video-scripts.md",
         "$TURBO_ROOT$/packages/app/package.json",
         "$TURBO_ROOT$/scripts/lib/withBuildInfoEnv.sh",
-        "$TURBO_ROOT$/scripts/lib/packageVersions.ts"
+        "$TURBO_ROOT$/scripts/lib/packageVersions.ts",
+        "$TURBO_ROOT$/scripts/lib/validateTransparencyManifestEnv.ts"
       ]
     },
     "build": {

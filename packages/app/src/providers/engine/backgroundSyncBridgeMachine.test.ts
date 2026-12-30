@@ -231,7 +231,7 @@ describe("transitionBackgroundSyncBridgeState", () => {
     });
     const withV2 = assembleReadyProfileInputs({
       ...base,
-      transparencyTrustManifestJson: '{"version":1,"tier":"production"}',
+      transparencyTrustManifestJson: '{"version":1,"tier":"prod"}',
     });
     expect(withoutManifest?.transparencyTrustManifestJson).toBeUndefined();
     expect(withV1?.transparencyTrustManifestJson).toBe(

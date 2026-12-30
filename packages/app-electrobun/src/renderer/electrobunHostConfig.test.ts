@@ -148,7 +148,7 @@ describe("createElectrobunHostConfig", () => {
         config: {
           apiOrigin: "https://api-staging.tearleads.com",
           deviceId: "dev-1",
-          transparencyTrustManifestJson: '{"version":1,"tier":"production"}',
+          transparencyTrustManifestJson: '{"version":1,"tier":"prod"}',
           userId: "user-1",
         },
         method: "syncStart",

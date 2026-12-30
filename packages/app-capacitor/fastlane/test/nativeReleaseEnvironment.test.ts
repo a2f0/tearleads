@@ -82,10 +82,12 @@ describe("native release environments", () => {
   });
 
   test("imports tier-scoped VITE_TRANSPARENCY_TRUST_MANIFEST_JSON without leaking production into staging", async () => {
-    const prodManifest = '{"tier":"production"}';
-    const stagingManifest = '{"tier":"staging"}';
-    const prodShared = `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON=${prodManifest}\n`;
-    const stagingApp = `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON=${stagingManifest}\n`;
+    const prodManifest =
+      '{"version":1,"tier":"prod","globalLog":{"logId":"transparency.tearleads.com/v1/prod"}}';
+    const stagingManifest =
+      '{"version":1,"tier":"staging","globalLog":{"logId":"transparency.tearleads.com/v1/staging"}}';
+    const prodShared = `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='${prodManifest}'\n`;
+    const stagingApp = `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='${stagingManifest}'\n`;
 
     const stagingSnap = await readNativeReleaseEnvironment(
       prodShared,
@@ -121,6 +123,22 @@ describe("native release environments", () => {
         "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON",
       ),
     ).toBe(prodManifest);
+
+    // Cross-tier and unquoted/malformed manifests fail closed before build.
+    await expect(
+      readNativeReleaseEnvironment(
+        `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='${stagingManifest}'\n`,
+        "",
+        {},
+        null,
+      ),
+    ).rejects.toThrow('tier must be "prod"');
+    await expect(
+      readNativeReleaseEnvironment(
+        "",
+        "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON={tier:staging}\n",
+      ),
+    ).rejects.toThrow("must be valid JSON");
   });
 
   test("warns when staging's app.env contains ignored Vite settings", async () => {

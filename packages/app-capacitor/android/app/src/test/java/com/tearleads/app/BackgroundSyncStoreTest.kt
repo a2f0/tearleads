@@ -101,6 +101,16 @@ class BackgroundSyncStoreTest {
         )
         store.save(withManifest)
         assertEquals(withManifest, store.load())
+
+        // Pre-manifest v1 sealed envelopes are rejected on upgrade; re-saving recovers cleanly.
+        val envelopeFile = File(bgDir, "profile.sealed")
+        envelopeFile.writeText(
+            envelopeFile.readText(Charsets.UTF_8).replace("\"version\":2", "\"version\":1"),
+            Charsets.UTF_8,
+        )
+        assertThrows(TearleadsEngineStorageException::class.java) { store.load() }
+        store.save(withManifest)
+        assertEquals(withManifest, store.load())
         val oversizedCreds = Base64.getEncoder().encodeToString(ByteArray(BackgroundSyncStore.MAX_PLAINTEXT_BYTES))
         assertThrows(TearleadsEngineStorageException::class.java) {
             store.save(makeTestBackgroundSyncProfile().copy(credentialsProtoBase64 = oversizedCreds))

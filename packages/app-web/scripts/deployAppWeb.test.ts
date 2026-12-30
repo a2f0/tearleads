@@ -88,6 +88,16 @@ test.each(["staging", "production"] as const)(
         ).rejects.toThrow();
       }
       const calls = await readFile(fixture.log, "utf8");
+      const expectedManifest =
+        tier === "staging"
+          ? '{"version":1,"tier":"staging","globalLog":{"logId":"transparency.tearleads.com/v1/staging"}}'
+          : '{"version":1,"tier":"prod","globalLog":{"logId":"transparency.tearleads.com/v1/prod"}}';
+      expect(calls).toContain(
+        `manifest|app|${wranglerTier}|${expectedManifest}`,
+      );
+      expect(calls).toContain(
+        `manifest|demo|${wranglerTier}|${expectedManifest}`,
+      );
       const callLines = calls.trim().split("\n");
       expect(callLines).toContain(
         `warning|app|${wranglerTier}|${tier === "staging" ? "true" : "false"}`,

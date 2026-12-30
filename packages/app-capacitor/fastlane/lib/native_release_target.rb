@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'dotenv'
+require 'json'
 require 'uri'
 
 NATIVE_RELEASE_TARGETS = {
@@ -216,15 +217,49 @@ rescue URI::InvalidURIError
   'must be an absolute URL with a host'
 end
 
+def native_release_manifest_log_id_problem(parsed)
+  log_id = parsed['globalLog'].is_a?(Hash) ? parsed['globalLog']['logId'] : nil
+  return nil if log_id.is_a?(String) && !log_id.strip.empty?
+
+  'must declare a non-empty globalLog.logId'
+end
+
+def native_release_parsed_manifest_problem(parsed)
+  return 'must be a JSON object' unless parsed.is_a?(Hash)
+  return 'must have version 1' unless parsed['version'] == 1
+
+  expected = NATIVE_RELEASE_TIER == 'staging' ? 'staging' : 'prod'
+  return "tier must be \"#{expected}\" (got #{parsed['tier'].inspect})" unless parsed['tier'] == expected
+
+  native_release_manifest_log_id_problem(parsed)
+end
+
+def native_release_transparency_manifest_problem(value)
+  raw = value.to_s.strip
+  return nil if raw.empty?
+
+  native_release_parsed_manifest_problem(JSON.parse(raw))
+rescue JSON::ParserError
+  'must be valid JSON (check single quotes in dotenv files)'
+end
+
+def raise_native_release_env_error!(message)
+  # Fastlane defines no top-level UI; tests load this file without fastlane.
+  defined?(FastlaneCore::UI) ? FastlaneCore::UI.user_error!(message) : raise(message)
+end
+
 def ensure_native_release_service_urls!
   %w[VITE_API_BASE_URL VITE_WS_URL].each do |env_name|
     problem = native_release_service_url_problem(env_name, ENV.fetch(env_name, nil))
-    next if problem.nil?
-
-    message = "#{env_name} #{problem}."
-    # Fastlane defines no top-level UI; tests load this file without fastlane.
-    defined?(FastlaneCore::UI) ? FastlaneCore::UI.user_error!(message) : raise(message)
+    raise_native_release_env_error!("#{env_name} #{problem}.") unless problem.nil?
   end
+
+  manifest_problem = native_release_transparency_manifest_problem(
+    ENV.fetch('VITE_TRANSPARENCY_TRUST_MANIFEST_JSON', nil)
+  )
+  return if manifest_problem.nil?
+
+  raise_native_release_env_error!("VITE_TRANSPARENCY_TRUST_MANIFEST_JSON #{manifest_problem}.")
 end
 
 # Production must resolve to an independent source value so exported candidates
