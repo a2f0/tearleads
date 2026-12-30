@@ -23,23 +23,26 @@ mod trust;
 
 #[cfg(test)]
 pub(crate) use self::crawl::refuted_roles_tests;
-pub use self::crawl::{
-    cited_paths, container_restorations, containers, containers_wire, local_root_reconcile,
-    refused_moves,
-};
+pub(crate) use self::crawl::{cited_paths, containers_wire};
+pub use self::crawl::{container_restorations, containers, local_root_reconcile, refused_moves};
 pub use self::deletions::{purge, purge_placement, purge_run, purge_selection};
+pub(crate) use self::documents::document_stale_heal;
 pub use self::documents::{
     adopt_decisions, current_folder, document_attribution, document_link_set,
-    document_loro_isolation, document_pull, document_push, document_stale_heal, document_sync_wire,
-    document_write, peer_claim, peer_rebase, tail_settlement,
+    document_loro_isolation, document_pull, document_push, document_sync_wire, document_write,
+    peer_claim, peer_rebase, tail_settlement,
 };
-pub use self::folders::{folder_group_keys, folder_key_currency};
+pub(crate) use self::folders::folder_group_keys;
+pub use self::folders::folder_key_currency;
+#[cfg(test)]
+pub(crate) use self::keys::crypto_dek_seal;
+pub(crate) use self::keys::crypto_kek_seal;
 pub use self::keys::{
-    crypto, crypto_blobs, crypto_dek, crypto_dek_seal, crypto_dek_wrap, crypto_kek,
-    crypto_kek_seal, crypto_kek_wrap, crypto_records,
+    crypto, crypto_blobs, crypto_dek, crypto_dek_wrap, crypto_kek, crypto_kek_wrap, crypto_records,
 };
 pub use self::placements::held_placements;
-pub use self::proj::{projections_logs, projections_verify, projections_wire};
+pub(crate) use self::proj::projections_verify;
+pub use self::proj::{projections_logs, projections_wire};
 pub use self::runner::executor;
 pub(crate) use self::runner::{executor_peer_warmup, executor_trust};
 pub use self::steps::attach::{step_attach, step_attach_recover};
@@ -71,35 +74,34 @@ pub(crate) use self::crawl::refused_folder::explain_refused_folder;
 pub(crate) use self::deletions::purge_claim::fetch_and_commit_claim;
 pub(crate) use self::deletions::purge_types::FetchPurgeClaimContext;
 pub use self::documents::record_writer::{
-    RecordWriter, RecordWriterScope, derive_record_peer_id, draw_new_row_salt, new_record_writer,
-    new_record_writer_for_signer, resolve_record_writer, resolve_record_writer_for_signer,
+    RecordWriter, RecordWriterScope, derive_record_peer_id, resolve_record_writer_for_signer,
 };
-pub use self::runner::executor_authz::build_document_write_authorizations_for_updates;
-pub use self::runner::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
+pub(crate) use self::documents::record_writer::{
+    draw_new_row_salt, new_record_writer, resolve_record_writer,
+};
+pub(crate) use self::runner::executor_authz::build_document_write_authorizations_for_updates;
+pub use self::runner::executor_chains::TrustedUserChainHistory;
+pub(crate) use self::runner::executor_chains::register_synced_chain_signers;
 #[cfg(test)]
 pub(crate) use self::runner::executor_keys::persist_verified_container_path_checkpoints;
 pub(crate) use self::runner::executor_peer_collect::collect_missing_projection_signer_users;
-pub use self::runner::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::runner::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::steps::doc::step_doc_finalize::carry_or_merge_doc_edits;
 pub use self::steps::repair::step_recipient_refresh::{MutationPorts, RecipientReads};
 pub use self::transport::error::{OwnDeviceFault, STEP_HTTP_YIELD_MARKER, SyncError};
-pub(crate) use self::transport::hex_digest::hex_nibble;
-pub use self::transport::hex_digest::{decode_sha256_hex, hex_lower, is_sha256_hex};
-pub(crate) use self::transport::primitives::artifact_undefined;
-pub use self::transport::primitives::{
-    MAX_SAFE_JS_INTEGER, artifact_from_json, f64_to_u64, validate_path_segment, verify_obligations,
+pub(crate) use self::transport::hex_digest::{decode_sha256_hex, hex_nibble};
+pub use self::transport::hex_digest::{hex_lower, is_sha256_hex};
+pub(crate) use self::transport::primitives::{
+    MAX_SAFE_JS_INTEGER, artifact_undefined, validate_path_segment,
 };
-pub use self::transport::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
-pub use self::trust::device_chain_warmup::{
-    WarmedScopedChain, warm_missing_projection_device_signers,
-    warm_missing_projection_device_signers_for_org,
-};
+pub use self::transport::primitives::{artifact_from_json, f64_to_u64, verify_obligations};
+pub use self::transport::writer_key_map::WriterKeyMap;
+pub(crate) use self::trust::device_chain_warmup::warm_missing_projection_device_signers;
+pub use self::trust::device_chain_warmup::warm_missing_projection_device_signers_for_org;
 pub use self::trust::organization_admins::OrganizationAdmins;
 pub use self::trust::people_with_newer_keys::MAX_WORKFLOW_HTTP_STEPS;
 pub use self::trust::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_authority_and_resolver,
-    sync_principal_policy_with_resolver,
 };
 pub use self::trust::served_organization::check_known_organization;
 

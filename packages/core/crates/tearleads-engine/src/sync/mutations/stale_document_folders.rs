@@ -38,6 +38,7 @@ impl StaleDocumentFolders {
 
     /// [`Self::of`] with `groups` that were just compared with what this device has
     /// verified.
+    #[cfg(test)]
     pub(crate) fn compared_with(
         doc_projection: &Value,
         groups: &StringMap<GroupPrincipalPolicyRef>,

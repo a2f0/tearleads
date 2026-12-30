@@ -33,7 +33,7 @@ use crate::sync::{SyncError, WriterKeyMap};
 /// those whom the server does not know (`404`) if this device has verified no chain
 /// of theirs, so that projection verification fails closed.
 #[inline]
-pub fn warm_missing_projection_device_signers<S, H, K>(
+pub(crate) fn warm_missing_projection_device_signers<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     projections: &[&Value],
@@ -61,7 +61,7 @@ where
 
 /// One warmed peer device chain alongside its optional organization pin scope
 /// (`None` for a global pin, `Some(organization_id)` for an org-observed pin).
-pub type WarmedScopedChain = (Option<String>, Vec<u8>, SyncedUserDeviceChain);
+pub(crate) type WarmedScopedChain = (Option<String>, Vec<u8>, SyncedUserDeviceChain);
 
 /// Like [`warm_missing_projection_device_signers`], honoring organization-scoped
 /// observed pins for `organization_id` and recording each warmed chain's scope

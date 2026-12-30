@@ -165,7 +165,7 @@ pub(in crate::sync) fn register_local_self_enrolled_device_chain(
 /// Returns [`SyncError::Crypto`] or [`SyncError::Protocol`] if any public key
 /// disagrees with its signed chain fingerprint or the chain rolls back,
 /// equivocates, or disagrees with its advance metadata.
-pub fn register_synced_chain_signers(
+pub(crate) fn register_synced_chain_signers(
     histories: &mut StringMap<TrustedUserChainHistory>,
     signers: &mut crate::sync::WriterKeyMap,
     root_signing_public_key: &[u8],

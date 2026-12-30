@@ -7,7 +7,7 @@
 /// Manifest v1 and wrapped-local-secret v1 validation and JSON codecs.
 pub mod codec;
 /// PBKDF2-SHA256 + AES-256-GCM PIN-code double-wrapping [`tearleads_client::ports::WrappingKeyPort`].
-pub mod pin_code;
+mod pin_code;
 /// [`LocalKeyring`], [`LocalKeyringSession`], and in-memory test ports.
 pub mod service;
 

@@ -64,7 +64,7 @@ pub struct RecordWriter {
 ///
 /// # Errors
 /// Returns [`SyncError`] if there are no random bytes.
-pub fn new_record_writer(
+pub(crate) fn new_record_writer(
     rng: &mut dyn RngPort,
     local_id: &str,
     runtime_seed: &str,
@@ -104,7 +104,7 @@ pub struct RecordWriterScope<'a> {
 /// # Errors
 /// Returns [`SyncError`] if there are no random bytes or key derivation fails.
 #[inline(never)]
-pub fn new_record_writer_for_signer(
+pub(crate) fn new_record_writer_for_signer(
     rng: &mut dyn RngPort,
     app_kind: &str,
     local_id: &str,
@@ -136,7 +136,7 @@ pub fn new_record_writer_for_signer(
 ///
 /// # Errors
 /// Returns [`SyncError`] if the row cannot be read or there are no random bytes.
-pub fn resolve_record_writer<S: StoragePort + ?Sized>(
+pub(crate) fn resolve_record_writer<S: StoragePort + ?Sized>(
     storage: &mut S,
     rng: &mut dyn RngPort,
     app_kind: &str,
@@ -204,7 +204,7 @@ pub fn resolve_record_writer_for_signer<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] if the row cannot be read or there are no random bytes.
-pub fn draw_new_row_salt<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub(crate) fn draw_new_row_salt<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
     rng: &mut R,
     app_kind: &str,

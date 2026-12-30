@@ -157,7 +157,7 @@ pub(in crate::sync) fn build_attachment_document_authorization(
 ///
 /// # Errors
 /// Returns [`SyncError`] on malformed projection or unverified manifest/target hash.
-pub fn build_document_write_authorizations_for_updates(
+pub(crate) fn build_document_write_authorizations_for_updates(
     doc_projection: &Value,
     historical_bundles: &[Value],
     updates: &[DocumentSyncUpdateWire],

@@ -104,7 +104,7 @@ fn is_sync_delta_method(method: &str) -> bool {
 /// Rust unit tests; all production hosts use `dispatch_engine_proto_with_state`).
 #[cfg(test)]
 #[must_use]
-pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
+pub(crate) fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     req_bytes: &[u8],

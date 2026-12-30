@@ -14,7 +14,7 @@ use tearleads_core::transparency::{
 use thiserror::Error;
 
 use crate::sync::SyncError;
-pub use crate::sync::error::TransparencyIncidentReport;
+pub(crate) use crate::sync::error::TransparencyIncidentReport;
 use crate::sync::error::TransparencySecurityViolationError;
 
 /// Scope whose authoritative `logId` pin should be captured before an online
@@ -120,7 +120,7 @@ impl CapturedTransparencyPins {
 
 /// Inputs for atomic transparency enforcement and dual-pin CAS commit.
 #[derive(Debug, Clone)]
-pub struct TransparencyEnforcementContext<'a> {
+pub(crate) struct TransparencyEnforcementContext<'a> {
     /// Embedded / configured trust manifest pinning trusted logs & witnesses.
     pub manifest: &'a TransparencyTrustManifest,
     /// Pin snapshot captured before the server round trip.
@@ -183,7 +183,7 @@ pub enum TransparencyEnforcementOutcome<T> {
 
 /// Structured fail-closed error returned by engine transparency enforcement.
 #[derive(Debug, Error)]
-pub enum TransparencyEnforcementError {
+pub(crate) enum TransparencyEnforcementError {
     /// Proven rollback, equal-`treeSize` `(logRoot, mapRoot)` equivocation, or
     /// failed RFC 9162 consistency proof; a durable `security_incidents` row
     /// was recorded outside the rolled-back savepoint.
@@ -245,7 +245,7 @@ impl TransparencyEnforcementError {
     ///   (transient availability outage, never a security incident);
     /// - `Refused` maps to `TransparencyProofRefused` (non-violation refusal).
     #[must_use]
-    pub fn into_sync_error(self) -> SyncError {
+    pub(crate) fn into_sync_error(self) -> SyncError {
         match self {
             Self::SecurityViolation { refusal, incident } => {
                 SyncError::TransparencySecurityViolation(Box::new(
