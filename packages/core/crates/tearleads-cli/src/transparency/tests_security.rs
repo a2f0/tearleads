@@ -402,6 +402,11 @@ fn forensic_evasion_rollback_and_genesis_rollback_still_persist_incidents() {
             slot_fault: CheckpointSlotFault::NullSigned,
             ..Faults::default()
         },
+        Faults {
+            override_checkpoint_size: Some(1),
+            slot_fault: CheckpointSlotFault::MismatchedTopLevelLogId,
+            ..Faults::default()
+        },
     ] {
         let state = state_with_device_chain(now_secs, 2);
         let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));

@@ -61,6 +61,7 @@ enum CheckpointSlotFault {
     DropWitnessed,
     MalformedWitnessed,
     NullSigned,
+    MismatchedTopLevelLogId,
 }
 
 #[derive(Clone, Default)]
@@ -319,16 +320,20 @@ impl MockServerState {
                 .as_ref()
                 .map_or(Value::Null, |src| {
                     json!({
-                        "logId": src.log_id,
-                        "treeSize": src.tree_size,
-                        "logRoot": src.log_root,
+                        "sourceLogId": src.log_id,
+                        "sourceTreeSize": src.tree_size,
+                        "sourceLogRoot": src.log_root,
                         "breakGlassDr": src.break_glass_dr,
                     })
                 });
+        let top_level_log_id = match self.faults.slot_fault {
+            CheckpointSlotFault::MismatchedTopLevelLogId => "transparency.tearleads.com/v1/other",
+            _ => self.log_id.as_str(),
+        };
         (
             200,
             json!({
-                "logId": self.log_id,
+                "logId": top_level_log_id,
                 "status": "active",
                 "logKeyFingerprint": fp,
                 "c2spLogVkey": null,

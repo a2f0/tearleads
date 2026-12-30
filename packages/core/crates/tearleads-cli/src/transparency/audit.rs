@@ -253,7 +253,7 @@ fn audit_single_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized, S: StoragePort 
 
     probe_present_checkpoints(ctx.store, &raw_cp, trusted_log, &probe_ctx)?;
 
-    let cp_resp = parse_checkpoint_response(&raw_cp)?;
+    let cp_resp = parse_checkpoint_response(&raw_cp, log_id)?;
     let (signed_cp, witnessed_cp, verified_quorum) =
         verify_parsed_checkpoint_pair(&cp_resp, trusted_log, now_unix_seconds)?;
 

@@ -91,11 +91,18 @@ fn fetch_log_json<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     Ok(val)
 }
 
+/// Fetches the raw JSON checkpoint response WITHOUT validating top-level fields
+/// (such as `logId`) so forensic probing of any signed checkpoints runs before
+/// strict response parsing can short-circuit on malformed or mismatched fields.
 pub(super) fn fetch_checkpoint_raw<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     log_id: &str,
 ) -> Result<Value, CliError> {
-    fetch_log_json(client, log_id, "/checkpoint", false, "checkpoint response")
+    let path = format!(
+        "/transparency/logs/{}/checkpoint",
+        encode_log_id_segment(log_id)
+    );
+    client.get_json(&path, false).map_err(CliError::from)
 }
 
 /// Best-effort extraction of one checkpoint JSON object from a raw checkpoint
@@ -167,7 +174,16 @@ pub(super) fn fetch_entries_page<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     })
 }
 
-pub(super) fn parse_checkpoint_response(val: &Value) -> Result<CheckpointApiResponse, CliError> {
+pub(super) fn parse_checkpoint_response(
+    val: &Value,
+    expected_log_id: &str,
+) -> Result<CheckpointApiResponse, CliError> {
+    let resp_log_id = req_str(val, "logId", "checkpoint response")?;
+    if resp_log_id != expected_log_id {
+        return Err(CliError::Runtime(format!(
+            "checkpoint response logId '{resp_log_id}' does not match '{expected_log_id}'"
+        )));
+    }
     let status = req_str(val, "status", "checkpoint response")?.to_owned();
     let log_key_fingerprint = req_str(val, "logKeyFingerprint", "checkpoint response")?.to_owned();
     let genesis_tree_size = req_u64(val, "genesisTreeSize", "checkpoint response")?;
@@ -199,9 +215,9 @@ fn parse_optional_source_checkpoint(
     match raw {
         None | Some(Value::Null) => Ok(None),
         Some(obj) => Ok(Some(SourceCheckpointAnchor {
-            log_id: req_str(obj, "logId", "sourceCheckpoint")?.to_owned(),
-            tree_size: req_u64(obj, "treeSize", "sourceCheckpoint")?,
-            log_root: req_str(obj, "logRoot", "sourceCheckpoint")?.to_owned(),
+            log_id: req_str(obj, "sourceLogId", "sourceCheckpoint")?.to_owned(),
+            tree_size: req_u64(obj, "sourceTreeSize", "sourceCheckpoint")?,
+            log_root: req_str(obj, "sourceLogRoot", "sourceCheckpoint")?.to_owned(),
             break_glass_dr: req_bool(obj, "breakGlassDr", "sourceCheckpoint")?,
         })),
     }
