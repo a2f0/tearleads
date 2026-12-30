@@ -8,6 +8,25 @@ use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 use crate::test_host_proto::{call_proto_ok, find_send_http_effect};
 
+const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
+const REMOTE_SVC: &str = "tearleads.engine.v1.EngineRemoteWorkflowService";
+
+fn status_rpc<Req, Resp>(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    svc: &str,
+    rpc: &str,
+    req: &Req,
+    extract: fn(Resp) -> Option<pb::SyncStatus>,
+) -> pb::SyncStatus
+where
+    Req: tearleads_proto::Message,
+    Resp: tearleads_proto::Message + Default,
+{
+    let method = format!("{svc}/{rpc}");
+    extract(call_proto_ok(host, state, &method, req)).expect("sync status")
+}
+
 pub(crate) fn open_identity_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
@@ -16,17 +35,18 @@ pub(crate) fn open_identity_proto(
     encapsulation_public_key: &[u8],
     encapsulation_secret_key: &[u8],
 ) -> pb::OpenIdentityResponse {
-    let mut keys = IdentityKeyPairs::default();
-    keys.signing_public_key = signing_public_key.to_vec();
-    keys.signing_secret_key = signing_secret_key.to_vec();
-    keys.encapsulation_public_key = encapsulation_public_key.to_vec();
-    keys.encapsulation_secret_key = encapsulation_secret_key.to_vec();
+    let key_pairs = IdentityKeyPairs {
+        signing_public_key: signing_public_key.to_vec(),
+        signing_secret_key: signing_secret_key.to_vec(),
+        encapsulation_public_key: encapsulation_public_key.to_vec(),
+        encapsulation_secret_key: encapsulation_secret_key.to_vec(),
+    };
     call_proto_ok(
         host,
         state,
         "tearleads.engine.v1.EngineIdentityService/OpenIdentity",
         &pb::OpenIdentityRequest {
-            key_pairs: Some(keys),
+            key_pairs: Some(key_pairs),
         },
     )
 }
@@ -36,14 +56,14 @@ pub(crate) fn remote_auth_proto(
     state: &mut WasmEngineState,
     req: &pb::RemoteAuthWorkflowRequest,
 ) -> pb::SyncStatus {
-    call_proto_ok::<_, pb::RemoteAuthWorkflowResponse>(
+    status_rpc(
         host,
         state,
-        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
+        REMOTE_SVC,
+        "RemoteAuthWorkflow",
         req,
+        |r: pb::RemoteAuthWorkflowResponse| r.status,
     )
-    .status
-    .expect("sync status")
 }
 
 pub(crate) fn remote_org_proto(
@@ -51,14 +71,14 @@ pub(crate) fn remote_org_proto(
     state: &mut WasmEngineState,
     req: &pb::RemoteOrgWorkflowRequest,
 ) -> pb::SyncStatus {
-    call_proto_ok::<_, pb::RemoteOrgWorkflowResponse>(
+    status_rpc(
         host,
         state,
-        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
+        REMOTE_SVC,
+        "RemoteOrgWorkflow",
         req,
+        |r: pb::RemoteOrgWorkflowResponse| r.status,
     )
-    .status
-    .expect("sync status")
 }
 
 pub(crate) fn take_remote_result_proto(
@@ -86,21 +106,22 @@ pub(crate) fn sync_init_origin_proto(
     user_id: &str,
     device_id: &str,
 ) -> pb::SyncStatus {
-    call_proto_ok::<_, pb::SyncInitResponse>(
+    let req = pb::SyncInitRequest {
+        api_origin: api_origin.to_owned(),
+        app_kind: app_kind.map(str::to_owned),
+        user_id: user_id.to_owned(),
+        device_id: device_id.to_owned(),
+        transparency_trust_manifest_json: None,
+        loro_lifetime: None,
+    };
+    status_rpc(
         host,
         state,
-        "tearleads.engine.v1.EngineSyncService/SyncInit",
-        &pb::SyncInitRequest {
-            api_origin: api_origin.to_owned(),
-            app_kind: app_kind.map(str::to_owned),
-            user_id: user_id.to_owned(),
-            device_id: device_id.to_owned(),
-            transparency_trust_manifest_json: None,
-            loro_lifetime: None,
-        },
+        SYNC_SVC,
+        "SyncInit",
+        &req,
+        |r: pb::SyncInitResponse| r.status,
     )
-    .status
-    .expect("sync status")
 }
 
 pub(crate) fn sync_set_session_proto(
@@ -131,30 +152,30 @@ pub(crate) fn sync_status_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
 ) -> pb::SyncStatus {
-    call_proto_ok::<_, pb::GetSyncStatusResponse>(
+    status_rpc(
         host,
         state,
-        "tearleads.engine.v1.EngineSyncService/GetSyncStatus",
+        SYNC_SVC,
+        "GetSyncStatus",
         &pb::GetSyncStatusRequest {},
+        |r: pb::GetSyncStatusResponse| r.status,
     )
-    .status
-    .expect("sync status")
 }
 
 pub(crate) fn sync_logout_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
 ) -> pb::SyncStatus {
-    call_proto_ok::<_, pb::SyncLogoutResponse>(
+    status_rpc(
         host,
         state,
-        "tearleads.engine.v1.EngineSyncService/SyncLogout",
+        SYNC_SVC,
+        "SyncLogout",
         &pb::SyncLogoutRequest {
             revoke_session: None,
         },
+        |r: pb::SyncLogoutResponse| r.status,
     )
-    .status
-    .expect("sync status")
 }
 
 pub(crate) fn sync_request_crawl_proto(
@@ -163,32 +184,33 @@ pub(crate) fn sync_request_crawl_proto(
     parent_id: Option<&str>,
     container_id: Option<&str>,
 ) -> pb::SyncStatus {
-    call_proto_ok::<_, pb::SyncRequestCrawlResponse>(
+    let req = pb::SyncRequestCrawlRequest {
+        parent_id: parent_id.map(str::to_owned),
+        container_id: container_id.map(str::to_owned),
+        ..Default::default()
+    };
+    status_rpc(
         host,
         state,
-        "tearleads.engine.v1.EngineSyncService/SyncRequestCrawl",
-        &pb::SyncRequestCrawlRequest {
-            parent_id: parent_id.map(str::to_owned),
-            container_id: container_id.map(str::to_owned),
-            ..Default::default()
-        },
+        SYNC_SVC,
+        "SyncRequestCrawl",
+        &req,
+        |r: pb::SyncRequestCrawlResponse| r.status,
     )
-    .status
-    .expect("sync status")
 }
 
 pub(crate) fn sync_on_ws_open_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
 ) -> pb::SyncStatus {
-    call_proto_ok::<_, pb::SyncOnWsOpenResponse>(
+    status_rpc(
         host,
         state,
-        "tearleads.engine.v1.EngineSyncService/SyncOnWsOpen",
+        SYNC_SVC,
+        "SyncOnWsOpen",
         &pb::SyncOnWsOpenRequest {},
+        |r: pb::SyncOnWsOpenResponse| r.status,
     )
-    .status
-    .expect("sync status")
 }
 
 pub(crate) fn sync_on_ws_frame_proto(
@@ -196,16 +218,17 @@ pub(crate) fn sync_on_ws_frame_proto(
     state: &mut WasmEngineState,
     text: &str,
 ) -> pb::SyncStatus {
-    call_proto_ok::<_, pb::SyncOnWsFrameResponse>(
+    let req = pb::SyncOnWsFrameRequest {
+        text: text.to_owned(),
+    };
+    status_rpc(
         host,
         state,
-        "tearleads.engine.v1.EngineSyncService/SyncOnWsFrame",
-        &pb::SyncOnWsFrameRequest {
-            text: text.to_owned(),
-        },
+        SYNC_SVC,
+        "SyncOnWsFrame",
+        &req,
+        |r: pb::SyncOnWsFrameResponse| r.status,
     )
-    .status
-    .expect("sync status")
 }
 
 pub(crate) fn sync_on_ws_close_proto(
@@ -213,14 +236,15 @@ pub(crate) fn sync_on_ws_close_proto(
     state: &mut WasmEngineState,
     code: Option<u32>,
 ) -> pb::SyncStatus {
-    call_proto_ok::<_, pb::SyncOnWsCloseResponse>(
+    let req = pb::SyncOnWsCloseRequest { code };
+    status_rpc(
         host,
         state,
-        "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
-        &pb::SyncOnWsCloseRequest { code },
+        SYNC_SVC,
+        "SyncOnWsClose",
+        &req,
+        |r: pb::SyncOnWsCloseResponse| r.status,
     )
-    .status
-    .expect("sync status")
 }
 
 pub(crate) fn sync_on_timer_proto(
@@ -228,14 +252,15 @@ pub(crate) fn sync_on_timer_proto(
     state: &mut WasmEngineState,
     timer_id: u64,
 ) -> pb::SyncStatus {
-    call_proto_ok::<_, pb::SyncOnTimerResponse>(
+    let req = pb::SyncOnTimerRequest { timer_id };
+    status_rpc(
         host,
         state,
-        "tearleads.engine.v1.EngineSyncService/SyncOnTimer",
-        &pb::SyncOnTimerRequest { timer_id },
+        SYNC_SVC,
+        "SyncOnTimer",
+        &req,
+        |r: pb::SyncOnTimerResponse| r.status,
     )
-    .status
-    .expect("sync status")
 }
 
 pub(crate) fn deliver_http_raw_proto(
@@ -245,19 +270,20 @@ pub(crate) fn deliver_http_raw_proto(
     status: u32,
     body: Vec<u8>,
 ) -> pb::SyncStatus {
-    call_proto_ok::<_, pb::SyncDeliverHttpResponseResponse>(
+    let req = pb::SyncDeliverHttpResponseRequest {
+        request_id,
+        status,
+        headers: Vec::new(),
+        body,
+    };
+    status_rpc(
         host,
         state,
-        "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
-        &pb::SyncDeliverHttpResponseRequest {
-            request_id,
-            status,
-            headers: Vec::new(),
-            body,
-        },
+        SYNC_SVC,
+        "SyncDeliverHttpResponse",
+        &req,
+        |r: pb::SyncDeliverHttpResponseResponse| r.status,
     )
-    .status
-    .expect("sync status")
 }
 
 pub(crate) fn require_send_http_effect(status: &pb::SyncStatus) -> &pb::SendHttpEffect {
