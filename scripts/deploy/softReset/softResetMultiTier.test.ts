@@ -133,31 +133,57 @@ test("both mode enforces prod lock, prod credentials, pinned SHA across tiers, a
     rmSync(missingProd.root, { recursive: true, force: true });
   }
 
+  const runBothFault = (
+    faultFile: string,
+    failedLabel: string,
+    verify: (
+      f: ReturnType<typeof fixture>,
+      steps: readonly { readonly label: string; readonly status: string }[],
+    ) => void,
+  ) => {
+    const f = fixture();
+    try {
+      writeFileSync(join(f.root, "multi-tier"), "");
+      writeFileSync(join(f.root, faultFile), "");
+      expect(runBoth(f).exitCode).toBe(1);
+      const { record } = f.records();
+      expect(
+        record.steps.find((s: { status: string }) => s.status === "failed"),
+      ).toMatchObject({ label: failedLabel, status: "failed" });
+      verify(f, record.steps);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  };
+
   // 2b. Missing prod transparency signing fails staging's transparency-config
   // step (releasing lock) before any staging cloud phase.
-  const missingProdTransparency = fixture();
-  try {
-    writeFileSync(join(missingProdTransparency.root, "multi-tier"), "");
-    writeFileSync(
-      join(missingProdTransparency.root, "missing-prod-transparency-signing"),
-      "",
-    );
-    const result = runBoth(missingProdTransparency);
-    expect(result.exitCode).toBe(1);
-    const { record } = missingProdTransparency.records();
+  runBothFault(
+    "missing-prod-transparency-signing",
+    "transparency-config",
+    (f, steps) => {
+      expect(steps.at(-1)).toMatchObject({
+        label: "release-lock",
+        status: "succeeded",
+      });
+      expect(f.calls().every((call) => call[0] === "bun")).toBe(true);
+    },
+  );
+
+  // 2c. Sibling prod held Worker secret blocks both during staging's
+  // api-readiness step before any staging teardown or prod Terraform call.
+  runBothFault("prod-held-transparency-active-log", "api-readiness", (f) => {
     expect(
-      record.steps.find((step: { status: string }) => step.status === "failed"),
-    ).toMatchObject({ label: "transparency-config", status: "failed" });
-    expect(record.steps.at(-1)).toMatchObject({
-      label: "release-lock",
-      status: "succeeded",
-    });
-    expect(
-      missingProdTransparency.calls().every((call) => call[0] === "bun"),
-    ).toBe(true);
-  } finally {
-    rmSync(missingProdTransparency.root, { recursive: true, force: true });
-  }
+      f
+        .calls()
+        .some(
+          (call) =>
+            call[0] === "deployApiMaintenance.sh" ||
+            call[0] === "drop-postgres-owned.sh" ||
+            (call[0]?.startsWith("run-") && call[1] === "prod"),
+        ),
+    ).toBe(false);
+  });
 
   // 3. Moving HEAD after staging completes causes prod to refuse in credentials and advise rerunning prod only.
   const movedHead = fixture();
