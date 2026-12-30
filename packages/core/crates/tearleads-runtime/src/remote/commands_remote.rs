@@ -405,6 +405,21 @@ impl WasmSyncRuntime {
         None
     }
 
+    pub(crate) fn try_schedule_remote_http<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        op: RemoteWorkflowOpState,
+        request: HttpRequest,
+        effects: &mut Vec<HostEffect>,
+    ) -> Result<(), SyncError> {
+        let request_id = op.request_id();
+        self.driver.transition(
+            DriverEvent::StartHttp(PendingHttpOp::RemoteWorkflow(Box::new(op))),
+            effects,
+        );
+        self.try_emit_send_http(host, request_id, request, effects)
+    }
+
     pub(crate) fn schedule_remote_http<H: EngineHostCallbacks>(
         &mut self,
         host: &H,

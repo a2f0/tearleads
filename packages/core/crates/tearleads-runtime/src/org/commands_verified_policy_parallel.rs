@@ -173,12 +173,16 @@ impl WasmSyncRuntime {
             return match self.capture_verified_read_get(now_ms, &st.path, &st.headers) {
                 Ok(request) => {
                     st.request_id = self.driver.alloc_request_id();
-                    self.schedule_remote_http(
+                    let wf_id = st.workflow_id;
+                    if let Err(err) = self.try_schedule_remote_http(
                         host,
                         RemoteWorkflowOpState::PolicyHistorySlot(Box::new(st)),
                         request,
                         effects,
-                    );
+                    ) {
+                        let _ = self.cancel_parallel_policy_read(wf_id, effects);
+                        return Some(names.finished(Some(wf_id), Err(err), effects));
+                    }
                     None
                 }
                 Err(err) => {
@@ -264,7 +268,7 @@ impl WasmSyncRuntime {
                     match self.capture_verified_read_get(now_ms, &path, &headers) {
                         Ok(request) => {
                             let request_id = self.driver.alloc_request_id();
-                            self.schedule_remote_http(
+                            if let Err(err) = self.try_schedule_remote_http(
                                 host,
                                 RemoteWorkflowOpState::PolicyHistorySlot(Box::new(
                                     PolicyHistorySlotOpState {
@@ -278,7 +282,15 @@ impl WasmSyncRuntime {
                                 )),
                                 request,
                                 effects,
-                            );
+                            ) {
+                                let _ = self
+                                    .drop_remote_workflow_removing_effects(workflow_id, effects);
+                                return Some(wf.names.finished(
+                                    Some(workflow_id),
+                                    Err(err),
+                                    effects,
+                                ));
+                            }
                         }
                         Err(err) => {
                             let _ =

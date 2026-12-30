@@ -118,7 +118,8 @@ impl TransparencyFollowupMachine {
                 classify_http_error(response),
             )));
         }
-        let body = parse_json_response_body(response)?;
+        let body = parse_json_response_body(response)
+            .map_err(|err| SyncError::TransparencyFollowupFailed(Box::new(err)))?;
         match self.phase {
             FollowupPhase::Overflow {
                 mut remaining,

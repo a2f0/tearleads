@@ -1,10 +1,6 @@
-//! Gate 3 transparency enforcement at the [`WasmSyncRuntime`] HTTP boundary.
-//!
-//! Attaches `X-Tearleads-Known-Checkpoints` onto outbound `HostEffect::SendHttp`
-//! effects (after tape request digests are recorded) and verifies inbound
-//! `transparencyProof` envelopes—including multi-step `/proofs/inclusion`
-//! overflow and `/proofs/consistency` concurrent-pin bridge follow-ups—before
-//! any response body reaches step machines or replay tapes.
+//! Gate 3 transparency enforcement at the [`WasmSyncRuntime`] HTTP boundary:
+//! attaches `X-Tearleads-Known-Checkpoints` onto outbound `SendHttp` effects
+//! and verifies inbound `transparencyProof` envelopes and follow-ups.
 
 use std::collections::BTreeMap;
 
@@ -14,8 +10,9 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::document_attribution::TransparencyProofCoords;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::transparency::{
-    ExtractedObligation, VerifiedTransparencyEnforcement, WireVerifyMeta, WireVerifyStep,
-    prepare_transparency_request_dyn, start_transparency_response_verify_dyn,
+    ExtractedObligation, KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER, VerifiedTransparencyEnforcement,
+    WireVerifyMeta, WireVerifyStep, prepare_transparency_request_dyn,
+    start_transparency_response_verify_dyn,
 };
 
 pub(crate) use super::{
@@ -37,8 +34,7 @@ use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_state::{DriverEvent, TakenHttpOp};
 
 impl WasmSyncRuntime {
-    /// Records newly verified DEK inclusion coordinates in both the runtime
-    /// cache and any active [`DefaultSyncLaneExecutor`].
+    /// Records newly verified DEK inclusion coordinates in runtime & executor.
     pub(crate) fn record_verified_transparency_coords(
         &mut self,
         obligation: &ExtractedObligation,
@@ -55,18 +51,21 @@ impl WasmSyncRuntime {
         }
     }
 
-    /// Drops an in-flight remote workflow and evicts its captured
-    /// `transparency_in_flight` entries so parsed request bodies do not leak.
-    pub(crate) fn drop_remote_workflow(&mut self, workflow_id: u64) -> bool {
-        let dropped = self.driver.drop_remote_workflow_ids(workflow_id);
-        for req_id in &dropped {
+    fn evict_transparency_flights(&mut self, dropped: &[u64]) -> bool {
+        for req_id in dropped {
             let _ = self.transparency_in_flight.remove(req_id);
         }
         !dropped.is_empty()
     }
 
+    /// Drops an in-flight remote workflow and evicts its transparency flights.
+    pub(crate) fn drop_remote_workflow(&mut self, workflow_id: u64) -> bool {
+        let dropped = self.driver.drop_remote_workflow_ids(workflow_id);
+        self.evict_transparency_flights(&dropped)
+    }
+
     /// Drops an in-flight remote workflow, strips unsent `SendHttp` effects,
-    /// and evicts its captured `transparency_in_flight` entries.
+    /// and evicts its transparency flights.
     pub(crate) fn drop_remote_workflow_removing_effects(
         &mut self,
         workflow_id: u64,
@@ -75,25 +74,19 @@ impl WasmSyncRuntime {
         let dropped = self
             .driver
             .drop_remote_workflow_removing_effects_ids(workflow_id, effects);
-        for req_id in &dropped {
-            let _ = self.transparency_in_flight.remove(req_id);
-        }
-        !dropped.is_empty()
+        self.evict_transparency_flights(&dropped)
     }
 
-    /// Attaches `X-Tearleads-Known-Checkpoints` onto transparency-wired
-    /// outbound requests before emitting [`HostEffect::SendHttp`].
-    pub(crate) fn emit_send_http<H: EngineHostCallbacks>(
+    fn emit_send_http_inner<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         request_id: u64,
         mut request: HttpRequest,
         effects: &mut Vec<HostEffect>,
-    ) {
+    ) -> Result<(), (Option<PendingHttpOp>, SyncError)> {
         let has_gate_header = request.headers.iter().any(|h| {
-            h.name.eq_ignore_ascii_case(
-                tearleads_engine::transparency::KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER,
-            )
+            h.name
+                .eq_ignore_ascii_case(KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER)
         });
         let Some(manifest) = (!has_gate_header)
             .then(|| self.engine.transparency_manifest_arc())
@@ -103,7 +96,7 @@ impl WasmSyncRuntime {
                 request_id,
                 request,
             });
-            return;
+            return Ok(());
         };
         let path_and_query = path_and_query_from_url(&request.url).to_owned();
         let mut storage = HostStoragePort::new(host);
@@ -123,20 +116,40 @@ impl WasmSyncRuntime {
                     request_id,
                     request,
                 });
+                Ok(())
             }
-            Err(err) => {
-                if let Some(op) = self.driver.take_matching_http(request_id)
-                    && let Some(wf) =
-                        self.fail_http_op_with_transparency_error(host, op, err, effects)
-                {
-                    self.cancelled_workflow_results.push(wf);
-                }
-            }
+            Err(err) => Err((self.driver.take_matching_http(request_id), err)),
         }
     }
 
-    /// Enforces inbound `transparencyProof` envelopes and follow-up proof
-    /// fetches before `finish_http_op` exposes any response bytes to callers.
+    /// Prepares outbound transparency headers, returning any pin error directly.
+    pub(crate) fn try_emit_send_http<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        request_id: u64,
+        request: HttpRequest,
+        effects: &mut Vec<HostEffect>,
+    ) -> Result<(), SyncError> {
+        self.emit_send_http_inner(host, request_id, request, effects)
+            .map_err(|(_, err)| err)
+    }
+
+    /// Attaches `X-Tearleads-Known-Checkpoints` before emitting `SendHttp`.
+    pub(crate) fn emit_send_http<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        request_id: u64,
+        request: HttpRequest,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        if let Err((Some(op), err)) = self.emit_send_http_inner(host, request_id, request, effects)
+            && let Some(wf) = self.fail_http_op_with_transparency_error(host, op, err, effects)
+        {
+            self.cancelled_workflow_results.push(wf);
+        }
+    }
+
+    /// Enforces inbound `transparencyProof` envelopes and follow-ups.
     pub(crate) fn enforce_inbound_transparency<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -211,12 +224,9 @@ impl WasmSyncRuntime {
         self.apply_verify_step(host, op, resp, step, effects)
     }
 
-    /// Handles `401 session_refresh_required` returned by a proof follow-up
-    /// (`GET /transparency/logs/.../proofs/...`) without delivering the 401 as
-    /// the original request's HTTP response (which would erase
-    /// `serverMayHaveCommitted` on an already-2xx mutation). Background ops
-    /// requeue cleanly; waiting foreground workflows fail through
-    /// `fail_http_op_with_transparency_error` with their commit flag preserved.
+    /// Handles `401 session_refresh_required` on a proof follow-up without
+    /// delivering the 401 as the original request's response (preserving
+    /// `serverMayHaveCommitted` on already-2xx mutations).
     pub(crate) fn handle_session_refused_transparency_followup<H: EngineHostCallbacks>(
         &mut self,
         host: &H,

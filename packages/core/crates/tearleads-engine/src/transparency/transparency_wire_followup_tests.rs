@@ -752,3 +752,47 @@ fn empty_2xx_and_unverified_helper_on_wired_routes_fail_closed() {
     assert!(matches!(err_unverified, SyncError::Protocol(_)));
     assert_eq!(http2.recorded.len(), 0);
 }
+
+#[test]
+fn truncated_2xx_followup_body_is_wrapped_as_transient_followup_failure() {
+    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0xd1; 32], "wit-1", [0xd2; 32]);
+    let manifest = Arc::new(make_manifest(&fx, None));
+    let (_, l1) = build_user_identity_payload("u-t1", [0xd3; 32]);
+    let (_, l2) = build_user_identity_payload("u-t2", [0xd4; 32]);
+    let (mut resp, l3) = build_user_identity_payload("u-t3", [0xd5; 32]);
+    let (i1, i2, i3) = (fx.append(&l1), fx.append(&l2), fx.append(&l3));
+    let mut db = open_db();
+    seed_pin(&mut db, &fx, &manifest, 1, 0, &l1, i1);
+    let mut req = HttpRequest {
+        method: HttpMethod::Get,
+        url: format!("{API_ORIGIN}/auth/user-identity/u-t3"),
+        headers: Vec::new(),
+        body: Vec::new(),
+    };
+    let path = "/auth/user-identity/u-t3";
+    let flight = prepare_transparency_request_dyn(&mut db, &manifest, &mut req, path, None)
+        .unwrap()
+        .unwrap();
+    seed_pin(&mut db, &fx, &manifest, 2, 1, &l2, i2);
+    resp["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
+        logs: vec![fx.bundle((3, 3), (1, 1), NOW_UNIX - 5, &[i3], 3)],
+    });
+    let WireVerifyStep::NeedFollowup { machine, .. } =
+        start_transparency_response_verify_dyn(&mut db, manifest, flight, &resp, test_meta())
+            .unwrap()
+    else {
+        panic!("expected consistency follow-up");
+    };
+    let truncated = HttpResponse {
+        status: 200,
+        headers: vec![],
+        body: b"{\"nodeHashes\":[\"abc".to_vec(),
+    };
+    let err = machine.advance(&mut db, &truncated).unwrap_err();
+    assert!(
+        matches!(err, SyncError::TransparencyFollowupFailed(_)),
+        "{err:?}"
+    );
+    assert!(err.is_transient_failure());
+    assert!(crate::sync::coordinator::classify_sync_error(&err).is_none());
+}

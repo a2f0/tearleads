@@ -236,13 +236,15 @@ impl WasmSyncRuntime {
             Err(err) => return Ok(Err(err)),
         };
         let workflow_id = self.driver.alloc_request_id();
-        self.start_foreground_http(
+        if let Err(err) = self.try_start_foreground_http(
             host,
             PendingHttpOp::RemoteWorkflow(Box::new(build_op(workflow_id))),
             request,
             now_ms,
             effects,
-        )?;
+        )? {
+            return Ok(Err(err));
+        }
         Ok(Ok(workflow_id))
     }
 
