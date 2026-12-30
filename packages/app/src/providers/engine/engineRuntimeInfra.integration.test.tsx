@@ -321,13 +321,14 @@ const TWO_FACTOR_REQUIRED = {
   ok: true,
 };
 
-/** Shows the notice of a signed-in user whose engine is open. */
-async function openTwoFactorNotice({ client }: WorkflowTransportHarness) {
+/** Shows the notice of a signed-in user, with an open engine when `harness` is provided. */
+async function openTwoFactorNotice(harness: WorkflowTransportHarness | null) {
   const tearleads = await createTestTearleads({
     authenticated: true,
     organizationId: "org-1",
     userId: "user-1",
   });
+  const legacyStatusSpy = spyOn(tearleads.twoFactor, "status");
   const sdkSpy = spyOn(Runtime, "useTearleads").mockReturnValue(
     tearleads as unknown as Tearleads,
   );
@@ -336,6 +337,7 @@ async function openTwoFactorNotice({ client }: WorkflowTransportHarness) {
     sendMiniAppMessage: () => undefined,
   });
   restorers.push(
+    () => legacyStatusSpy.mockRestore(),
     () => busSpy.mockRestore(),
     () => sdkSpy.mockRestore(),
     () => tearleads.dispose(),
@@ -352,7 +354,7 @@ async function openTwoFactorNotice({ client }: WorkflowTransportHarness) {
   }
   const hostConfig = createHostConfigForTest({
     apiBaseUrl: "https://api.example.test",
-    createEngineClient: async () => client,
+    ...(harness ? { createEngineClient: async () => harness.client } : {}),
     wsUrl: "wss://api.example.test/events",
   });
   const surface = (show: boolean) => (
@@ -366,16 +368,18 @@ async function openTwoFactorNotice({ client }: WorkflowTransportHarness) {
   );
   const view = render(surface(false));
 
-  await act(async () => {
-    await host?.open({
-      dbName: "two-factor-notice-test",
-      key: "k",
-      persistence: "memory",
-      scopeKey: "scope-notice",
+  if (harness) {
+    await act(async () => {
+      await host?.open({
+        dbName: "two-factor-notice-test",
+        key: "k",
+        persistence: "memory",
+        scopeKey: "scope-notice",
+      });
     });
-  });
+  }
   view.rerender(surface(true));
-  return { logs: () => logs, tearleads, view };
+  return { legacyStatusSpy, logs: () => logs, tearleads, view };
 }
 
 test("OrganizationTwoFactorNotice resets on authToken switch and clears stale state on fetch failure", async () => {
@@ -410,12 +414,12 @@ test("OrganizationTwoFactorNotice keeps a newer answer when the overtaken read f
     onCommand: () => signIn.promise,
     onWorkflow: () => TWO_FACTOR_REQUIRED,
   });
-  const { logs, view } = await openTwoFactorNotice(harness);
+  const { logs, tearleads, view } = await openTwoFactorNotice(harness);
   expect(view.queryByRole("alert")).toBeNull();
 
   // The first read still waits for the engine to sign in.
   await act(async () => {
-    await disableEngineTwoFactor(harness.client, {
+    await disableEngineTwoFactor(harness.client, tearleads, {
       code: "123456",
       method: "totp",
     });
@@ -427,5 +431,17 @@ test("OrganizationTwoFactorNotice keeps a newer answer when the overtaken read f
     expect(logs().join()).toContain("Failed to load two-factor status");
   });
   expect(view.queryByRole("alert")).not.toBeNull();
+  view.unmount();
+});
+
+test("OrganizationTwoFactorNotice stays hidden and never calls legacy tearleads.twoFactor when engine is closed", async () => {
+  const { legacyStatusSpy, logs, view } = await openTwoFactorNotice(null);
+
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(view.queryByRole("alert")).toBeNull();
+  expect(legacyStatusSpy).not.toHaveBeenCalled();
+  expect(logs()).toEqual([]);
   view.unmount();
 });

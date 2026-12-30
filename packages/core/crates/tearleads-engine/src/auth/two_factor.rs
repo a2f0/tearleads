@@ -1,6 +1,5 @@
 //! Two-factor authentication management endpoints matching
-//! `packages/api/src/routes/auth/twoFactor.ts` and
-//! `packages/client-sdk/src/client/twoFactor/index.ts`:
+//! `packages/api/src/routes/auth/twoFactor.ts`:
 //! - `GET /auth/two-factor`
 //! - `POST /auth/two-factor/setup` (root-key signed + single-use challenge retry)
 //! - `POST /auth/two-factor/enable` (root-key signed)
@@ -141,7 +140,7 @@ where
 ///
 /// Because `POST /auth/challenge` issues a single-use challenge per fingerprint,
 /// a concurrent challenge consumption can produce `403 two_factor_root_key_required`;
-/// matching `client-sdk`, this retries ONCE with a fresh challenge.
+/// this retries ONCE with a fresh challenge.
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid root key, RNG/signing error, HTTP failure,

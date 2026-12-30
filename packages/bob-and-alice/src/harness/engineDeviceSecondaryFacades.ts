@@ -40,7 +40,7 @@ export function createEngineTwoFactorFacade(
     },
     async disable(answer) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
-      const next = await disableEngineTwoFactor(engine, answer);
+      const next = await disableEngineTwoFactor(engine, shell, answer);
       cachedStatus = next;
       emit();
     },

@@ -17,6 +17,7 @@ import type { UserIdentities } from "../identity/userIdentities";
 import type { OrganizationMemberships, Organizations } from "../organizations";
 import type { UserDevices } from "../session/installDevice";
 import type { Session } from "../session/sessionTypes";
+import type { TwoFactor } from "../twoFactor/twoFactorTypes";
 import {
   createIdleContainerDocumentLinks,
   createIdleContainerDocumentQueries,
@@ -75,6 +76,20 @@ export function createRetiredDevicesFacade(): UserDevices {
     rename: m("rename"),
     startPairing: m("startPairing"),
     updateDescriptor: m("updateDescriptor"),
+  };
+}
+
+/** Plain-object `TwoFactor` facade whose own methods fail closed cleanly. */
+export function createRetiredTwoFactorFacade(): TwoFactor {
+  const m = (name: string) => retiredLegacyAsyncMethod("twoFactor", name);
+  return {
+    beginSetup: m("beginSetup"),
+    disable: m("disable"),
+    enable: m("enable"),
+    regenerateRecoveryCodes: m("regenerateRecoveryCodes"),
+    snapshot: null,
+    status: m("status"),
+    subscribe: NOOP_UNSUBSCRIBE,
   };
 }
 
