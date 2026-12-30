@@ -291,6 +291,8 @@ pub struct SimServer {
     pub org_read_models: BTreeMap<String, SimOrgReadModel>,
     /// Signed writer projections served to devices that verify them.
     pub projections: SimProjections,
+    /// Optional witnessed Gate 3 RFC 9162 transparency log and fault schedule.
+    pub transparency: Option<crate::transparency::SimTransparencyState>,
 }
 
 impl SimServer {
