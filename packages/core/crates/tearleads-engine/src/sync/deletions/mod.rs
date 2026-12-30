@@ -1,0 +1,19 @@
+/// Verified document purge proof fetching, cryptographic verification, and terminal teardown.
+pub mod purge;
+pub(in crate::sync) mod purge_claim;
+pub(in crate::sync) mod purge_path;
+/// Checks that a document is still where the user chose to delete it.
+pub mod purge_placement;
+#[cfg(test)]
+pub(in crate::sync) mod purge_placement_tests;
+/// One run of a confirmed permanent deletion.
+pub mod purge_run;
+/// What a confirmed permanent deletion covers, across all of its runs.
+pub mod purge_selection;
+pub(in crate::sync) mod purge_settle;
+pub(in crate::sync) mod purge_signers;
+pub(in crate::sync) mod purge_standing;
+#[cfg(test)]
+pub(in crate::sync) mod purge_world;
+#[cfg(test)]
+pub(in crate::sync) mod purge_world_people;

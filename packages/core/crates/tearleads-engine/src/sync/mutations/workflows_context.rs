@@ -11,12 +11,10 @@ use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
-use super::super::executor_types::SignedAccessSideEffects;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 use super::super::recipient_checkpoints::RecipientCheckpoints;
-use super::super::refused_folder::explain_refused_folder;
 use super::super::root_founders::Founders;
 use super::super::step_projection_checkpoints::{
     accept_container_projection, container_projection_is_current,
@@ -26,6 +24,8 @@ use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryp
 use super::plan_helpers::read_projection_leaf;
 use super::plan_rekey::ContainerRotationPlanInput;
 use super::wraps::CallerUnwrapKeys;
+use crate::sync::crawl::refused_folder::explain_refused_folder;
+use crate::sync::runner::executor_types::SignedAccessSideEffects;
 
 /// Shared author identity, unwrap keys, verified recipient directories, and
 /// timestamp passed into container mutation workflows.

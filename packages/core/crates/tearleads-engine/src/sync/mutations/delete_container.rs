@@ -9,11 +9,8 @@ use tearleads_core::canonical::StringMap;
 
 use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
-use super::super::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
-use super::super::executor_doc_purge::{submit_and_commit_document_purge, sync_document_links};
 use super::super::executor_trust::fetch_and_verify_document_projection;
 use super::super::http::SyncHttpClient;
-use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::{
     DocumentPurgeOutcome, ExpectedPurgePlacement, PlacementLinks, settle_document_reported_gone,
 };
@@ -29,6 +26,11 @@ use super::delete_container_unlink::{next_unlink, show_where_still_linked, take_
 use super::purge_limits::has_room;
 use super::wire_types::{
     is_already_purged_or_missing_doc_error, is_impossible_unlink_error, keeps_one_item,
+};
+use crate::sync::proj::projections_citations::HeldProjectionCitations;
+use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
+use crate::sync::runner::executor_doc_purge::{
+    submit_and_commit_document_purge, sync_document_links,
 };
 
 enum DocPurgeDisposition {

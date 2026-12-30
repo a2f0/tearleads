@@ -20,7 +20,7 @@ registered document store's `documents:${localId}` lane plus the shared
 Queued structural work drains before queued document work, and a structural
 follow-up requested during a structural pass runs before any queued document
 pass. Lane admission in
-[`coordinator.rs`](../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)
+[`coordinator.rs`](../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs)
 delegates to the Rust core's `select_coordinator_lane`
 ([`lane.rs`](../../packages/core/crates/tearleads-client/src/sync/lane.rs)).
 
@@ -34,7 +34,7 @@ owners, never the observational rows themselves.
 
 > **Rust `SyncEngine` contrast:** The newer pure-Rust sync engine in
 > `tearleads-engine`
-> ([`coordinator_lanes.rs`](../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs))
+> ([`coordinator_lanes.rs`](../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator_lanes.rs))
 > promotes attachment transfers (`blob:{document_id}`) to a third pump-driven
 > `Blob` phase (`Structural < Document < Blob`), schedules container document
 > crawls (`struct:docs:{container_id}`) in `Structural`, and uses exponential

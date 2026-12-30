@@ -59,7 +59,7 @@ Read its links from the result's `writerProjection`; container discovery
 places the local record. Verification failures and
 unexpected errors can also reject the promise; handle rejection as well as
 `null`. The normal document store supplies the failure recording, retry, and
-generation checks. See the [create workflow](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_promote.rs)
+generation checks. See the [create workflow](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_promote.rs)
 for the control flow and adoption rules.
 
 `buildMaterializedDocumentCreatePlan` builds the signed/encrypted creation

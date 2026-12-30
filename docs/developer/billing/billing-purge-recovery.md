@@ -6,7 +6,7 @@ retention window expires, the server moves billing to `deleting`, rejects sync,
 and purges organization-owned remote data. Sync remains blocked after the state
 reaches `purged`; a replacement organization is required before it can resume.
 
-[`clear_remote_sync_state`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset.rs)
+[`clear_remote_sync_state`](../../../packages/core/crates/tearleads-engine/src/sync/transport/remote_reset.rs)
 works while sync is blocked. It clears only that organization's server-derived
 rows, cursors, remote identifiers, and queued remote work; durable local Loro
 history and attachment sources stay available for republishing. A replacement
@@ -139,10 +139,10 @@ convergence applies; divergent operations that reuse the same peer/counter are
 quarantined before live import.
 
 `tearleads-engine` defines
-[`RemoteResetInput`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_scope.rs),
-[`RemoteResetReplacement`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_scope.rs),
+[`RemoteResetInput`](../../../packages/core/crates/tearleads-engine/src/sync/transport/remote_reset_scope.rs),
+[`RemoteResetReplacement`](../../../packages/core/crates/tearleads-engine/src/sync/transport/remote_reset_scope.rs),
 and
-[`ClearRemoteSyncStateResult`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_scope.rs),
+[`ClearRemoteSyncStateResult`](../../../packages/core/crates/tearleads-engine/src/sync/transport/remote_reset_scope.rs),
 while `@tearleads/client-sdk` exports
 `PurgedOrganizationRecoveryBillingRequiredError` and orchestrates session
 recovery through
@@ -243,7 +243,7 @@ Because no other user can create a freed id, and outsiders cannot predict the
 owner's HKDF-derived replacement ids, a foreign copy under either an old
 reserved id or a derived replacement id can come only from a dishonest server.
 The client's adoption checks
-([`adopt_conflicted_document_manifest`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs),
+([`adopt_conflicted_document_manifest`](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt.rs),
 [`replay_container_create_intent`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/create_adoption.rs))
 still refuse such a copy, and the folder lane parks it ([container create
 adoption](../../../formal/tla/local-trust/ContainerCreateAdoption.md)).

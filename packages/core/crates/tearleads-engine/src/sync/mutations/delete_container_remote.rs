@@ -9,7 +9,6 @@ use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::fetch_and_verify_container_projections_batch;
 use super::super::http::SyncHttpClient;
-use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::ExpectedPurgePlacement;
 use super::super::purge_run::PurgeRun;
 use super::super::purge_selection::PurgeSelection;
@@ -20,6 +19,7 @@ use super::delete_container_local::{
 use super::purge_limits::{folders_to_read, has_room};
 use super::wire_types::{is_already_deleted_container_error, is_forbidden_error, keeps_one_item};
 use super::workflows_delete::delete_container_signed;
+use crate::sync::proj::projections_citations::HeldProjectionCitations;
 
 /// Deletes a container on the server with a signed event and tears down local
 /// projections + records `TombstoneReason::Deleted`.

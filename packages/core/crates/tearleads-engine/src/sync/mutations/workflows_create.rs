@@ -14,10 +14,8 @@ use super::super::document_push::{
     InitialSeedUpdateInput, build_initial_seed_update_for_local_doc,
     settle_committed_initial_seed_update,
 };
-use super::super::document_push_seed::PreparedInitialSeedUpdate;
 use super::super::document_write::DocumentCreatePlanExpectation;
 use super::super::http::SyncHttpClient;
-use super::super::projections_citations::to_served_access_manifest_bundle;
 use super::super::projections_wire::HeldProjectionCitations;
 use super::ack_persist::{
     persist_acknowledged_container_create_atomically, served_bundle_from_plan_head,
@@ -32,6 +30,8 @@ use super::plan_helpers::{read_projection_leaf, unique_sorted_path_hashes};
 use super::plan_metadata_doc::{MetadataDocumentCreatePlan, build_metadata_document_create_plan};
 use super::wire_types::{ContainerCreateWithMetadataAck, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
+use crate::sync::documents::document_push_seed::PreparedInitialSeedUpdate;
+use crate::sync::proj::projections_citations::to_served_access_manifest_bundle;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Output of [`create_container`].

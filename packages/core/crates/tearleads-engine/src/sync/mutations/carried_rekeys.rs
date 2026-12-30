@@ -13,7 +13,6 @@ use super::super::folder_key_currency::outdated_levels;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
-use super::super::served_organization::hold_to_known_organization;
 use super::ack_verify::parse_and_verify_container_rotation_ack;
 use super::author::UserEncryptionTarget;
 use super::carried_rekey_stages::should_stage_carried_rekeys;
@@ -28,6 +27,7 @@ use super::wire_types::{
 };
 use super::workflows::ContainerMutationContext;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::trust::served_organization::hold_to_known_organization;
 
 /// Re-roots `descendant` on an unaccepted speculative `rotated` ancestor
 /// projection (`rebaseContainerWriterProjection` in `rekeyProjection.ts`).

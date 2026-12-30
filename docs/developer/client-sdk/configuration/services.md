@@ -194,7 +194,7 @@ Attachment upload, hydration, and detach run inside the Rust engine
 [`hydrate.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs),
 [`detach.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/attachments/detach.rs),
 and
-[`step_attach_upload.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_attach_upload.rs)),
+[`step_attach_upload.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_upload.rs)),
 driven by `SyncEngine` over the host's HTTP, SQLite, and blob-store ports.
 
 Before each bind, the uploader reads the verified document version and sends it
@@ -234,7 +234,7 @@ now, and for a share the user's devices, signs, and starts over at most three
 times if somebody else changed the folder in the meantime. If the user has this
 access already, or none by name any more, nothing is sent and `revokeGrant`
 resolves to `null`
-([`current_folder.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/current_folder.rs)).
+([`current_folder.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/documents/current_folder.rs)).
 The same goes for taking a folder away from a group. That changes the group's
 signed policy and gives the group a new key, so the engine first reads the
 organization's policies and whoever in the group it does not know
@@ -251,19 +251,19 @@ checkpoints, so callers never create the metadata document a second time.
 ### Remote document service
 
 Remote document creation, sync pull/push, and purge run inside `tearleads-engine`
-([`executor_doc.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/executor_doc.rs),
-[`step_doc.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_doc.rs),
-[`step_doc_pull.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_doc_pull.rs),
-[`step_doc_push.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_doc_push.rs)),
+([`executor_doc.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc.rs),
+[`step_doc.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc.rs),
+[`step_doc_pull.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_pull.rs),
+[`step_doc_push.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_push.rs)),
 respecting organization billing blocks, per-operation lifetimes, and verified
 writer projections.
 
 ### Sync and container recitation
 
 Document sync loops paginated pulls
-([`step_doc_pull.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_doc_pull.rs))
+([`step_doc_pull.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_pull.rs))
 and validates every served update sequentially on a scratch document
-([`document_pull_judge.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs),
+([`document_pull_judge.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/documents/document_pull_judge.rs),
 [`verdicts.rs`](../../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs)).
 The pass skips each
 [void update](../../../glossary/content.md#void-update), records it in
@@ -280,7 +280,7 @@ missing historical content-key epochs during
 
 When the API refuses a push with `document_sync_peer_owned` or
 `document_sync_dependency_uncommitted` and names `peerFrontiers`,
-[`peer_rebase.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs)
+[`peer_rebase.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/documents/peer_rebase.rs)
 plans recovery
 ([peer ownership](../../../sync/peer-ownership.md#rebasing-onto-a-fresh-peer))
 — rebasing unsent operations onto a fresh peer, relaying missing operations when

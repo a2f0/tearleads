@@ -41,7 +41,7 @@ transparency log.
   state is signed too. It still lists members who were removed and names a key
   they hold, so a key wrapped from it would reach them. Before the client opens,
   wraps, or rotates a key of a served container,
-  [`accept_container_projection`](../../packages/core/crates/tearleads-engine/src/sync/step_projection_checkpoints.rs)
+  [`accept_container_projection`](../../packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs)
   compares every container on its path with the checkpoints. The sync lane does
   the same for everything it caches, and drops a cached container or document
   once a container it names has moved on. A copy that the client itself held for
@@ -51,12 +51,12 @@ transparency log.
   asked for by itself. Co-linked folders that this user cannot open
   (`linkedContainerPublicPaths`) are compared the same way before a document's
   content key is wrapped (see [content keys](../keying-design/content-keys.md)
-  and [`linked_folder_state_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync/linked_folder_state_tests.rs)).
+  and [`linked_folder_state_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync/steps/policy/linked_folder_state_tests.rs)).
 - **Recipients are compared before a key is wrapped for them:** A user who
   removed a device and a group that lost a member have a new key, while whoever
   was removed keeps the old one. The functions that wrap a key for a user or a
   group compare that state with
-  [`RecipientCheckpoints`](../../packages/core/crates/tearleads-engine/src/sync/recipient_checkpoints.rs),
+  [`RecipientCheckpoints`](../../packages/core/crates/tearleads-engine/src/sync/trust/recipient_checkpoints.rs),
   and a policy is signed only on top of the newest state that this device has
   verified. Adding a member to a group keeps the group's key only if every
   member still has the key that it was wrapped for; otherwise the group gets a

@@ -14,16 +14,16 @@ use tearleads_core::keying::KeyingVerificationCode;
 
 use super::deletion::{DeletedFolder, GroupsNow, refusal};
 use crate::sync::SyncError;
-use crate::sync::container_path_access::container_path_allows_admin;
+use crate::sync::crawl::container_path_access::container_path_allows_admin;
+use crate::sync::deletions::purge_path::{compare_path, path_of};
+use crate::sync::deletions::purge_standing::identity_of;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::is_forbidden_error;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::purge_path::{compare_path, path_of};
-use crate::sync::purge_standing::identity_of;
 use crate::sync::step_http::run_step_machine_blocking;
-use crate::sync::step_projection::{FetchVerifiedProjectionStep, ProjectionTarget};
-use crate::sync::step_projection_signers::record_projection_incident;
+use crate::sync::steps::policy::step_projection::{FetchVerifiedProjectionStep, ProjectionTarget};
+use crate::sync::steps::policy::step_projection_signers::record_projection_incident;
 
 /// Whether the signer of the verified `proof` is an admin through its path as it is now.
 ///

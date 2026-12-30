@@ -127,7 +127,7 @@ hashes (`manifests`) and KEK-level digests (`kekLevels`)
 plus up to 64 organization directory state hashes (`directories`,
 `MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`). The Rust engine cites from an
 in-memory cache
-([`HeldProjectionCitations`](../../packages/core/crates/tearleads-engine/src/sync/projections_citations.rs))
+([`HeldProjectionCitations`](../../packages/core/crates/tearleads-engine/src/sync/proj/projections_citations.rs))
 of the bundles, KEK levels and directory payloads of projections it verified or
 built itself for a new account, and of the bundles it authored once the server
 acknowledged them. The cache takes no more of a kind once that kind's limit is

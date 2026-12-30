@@ -13,13 +13,13 @@ use super::super::document_link_set::{
     DocumentLinkSetOp, DocumentLinkSetOutcome, mutate_document_link_set,
 };
 use super::super::executor::DefaultSyncLaneExecutor;
-use super::super::executor_doc_adopt_move::has_replayable_placement_intent;
-use super::super::executor_doc_purge::show_where_head_names;
 use super::super::http::SyncHttpClient;
-use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::PlacementLinks;
 use super::super::purge_run::{PurgeRun, ShownDocument};
 use crate::editing::DOCUMENTS_APP_KIND;
+use crate::sync::proj::projections_citations::HeldProjectionCitations;
+use crate::sync::runner::executor_doc_adopt_move::has_replayable_placement_intent;
+use crate::sync::runner::executor_doc_purge::show_where_head_names;
 
 /// The folder that `head` allows a document to be taken out of next, if any.
 /// Its last folder is left for a purge. None is taken if this device showed the

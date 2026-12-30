@@ -16,20 +16,20 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::deletion_standing::signer_is_still_admin;
 use crate::sync::SyncError;
+use crate::sync::deletions::purge_standing::identity_of;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
-use crate::sync::projections_citations::{DecodedContainerProjectionItem, UsedHeldCitations};
+use crate::sync::proj::projections_citations::{DecodedContainerProjectionItem, UsedHeldCitations};
 use crate::sync::projections_wire::{
     HeldProjectionCitations, decode_policy_evidence, resolve_bundle_array,
 };
-use crate::sync::purge_standing::identity_of;
 use crate::sync::step_http::run_step_machine_blocking;
-use crate::sync::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::step_projection_checkpoints::{
     collect_container_projection_links, lineage::manifest_descends_from_checkpoint,
     map_checkpoint_err,
 };
+use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 
 /// A folder that the server says was deleted.
 #[derive(Debug, Clone)]
