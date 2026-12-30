@@ -14,7 +14,6 @@ use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
-use super::super::projections_citations::complete_served_access_manifest_bundle;
 use super::super::step_projection_checkpoints::record_keying_security_incident;
 use super::wire_types::{
     ContainerRotationAck, MAX_CONTAINER_PATH_LENGTH, MAX_RECITES_PER_PASS,
@@ -24,6 +23,7 @@ use super::workflows::ContainerMutationContext;
 use super::workflows_move_recite::{
     commit_best_effort_recite_ack, is_ignorable_recite_http_error, plan_best_effort_recite,
 };
+use crate::sync::proj::projections_citations::complete_served_access_manifest_bundle;
 
 /// Deduplicated container IDs mutated by `ack` (primary + carried rekeys) in commit order.
 #[must_use]
@@ -427,7 +427,7 @@ mod tests {
     use crate::sync::document_sync_wire::WriterKeyMap;
     use crate::sync::mutations::author::ContainerMutationAuthor;
     use crate::sync::mutations::wraps::CallerUnwrapKeys;
-    use crate::sync_transport_tests::ScriptedHttp;
+    use crate::sync::tests::sync_transport_tests::ScriptedHttp;
     use crate::test_support::{AutoAbortOnFullStorage, FixedClock, TestRng};
 
     #[test]

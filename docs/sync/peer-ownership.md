@@ -17,7 +17,7 @@ document's deterministic `documentId`, and a CSPRNG per-document `peer_salt`
 and embeds an ML-DSA-87 signed `PeerClaim` at `metadata["peerClaim:<peerId>"]`
 inside the encrypted Loro document before committing edits (including on fresh
 peer rebases via
-[`plan_peer_refusal_recovery_with_claim`](../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs)).
+[`plan_peer_refusal_recovery_with_claim`](../../packages/core/crates/tearleads-engine/src/sync/documents/peer_rebase.rs)).
 Readers verify the HKDF binding and ML-DSA-87 signature against the author's
 `UserDeviceState` chain history (falling back to oplog scanning if a
 collaborator overwrites or deletes the LWW metadata key), preventing a
@@ -121,7 +121,7 @@ The rebase never cuts what the device knows is committed (on a refused peer,
 below the named frontier; on any other peer, what it has seen committed):
 writing it again under the fresh peer would duplicate it for every reader. If
 the cut would reach such an operation the rebase refuses
-([`plan_peer_refusal_recovery`](../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs)),
+([`plan_peer_refusal_recovery`](../../packages/core/crates/tearleads-engine/src/sync/documents/peer_rebase.rs)),
 and the pass records the refusal as a terminal failure. The server refuses an
 update that depends on an uncommitted operation, and pull settlement closes
 committed versions over accepted dependencies, so only a forged committed

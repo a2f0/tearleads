@@ -9,7 +9,6 @@ use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::fetch_and_verify_container_projections_batch;
 use super::super::http::SyncHttpClient;
-use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::ExpectedPurgePlacement;
 use super::super::purge_run::PurgeRun;
 use super::super::purge_selection::PurgeSelection;
@@ -20,6 +19,7 @@ use super::delete_container_local::{
 use super::purge_limits::{folders_to_read, has_room};
 use super::wire_types::{is_already_deleted_container_error, is_forbidden_error, keeps_one_item};
 use super::workflows_delete::delete_container_signed;
+use crate::sync::proj::projections_citations::HeldProjectionCitations;
 
 /// Deletes a container on the server with a signed event and tears down local
 /// projections + records `TombstoneReason::Deleted`.
@@ -276,7 +276,7 @@ mod tests {
     use super::super::workflows_delete_tests::{SIGNED_AT, World, read, sent};
     use super::delete_container_on_server;
     use crate::sync::projections_wire::HeldProjectionCitations;
-    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+    use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
     use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
     /// A single deletion refuses and preserves the local folder when it left its required ancestor.

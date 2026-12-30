@@ -118,7 +118,7 @@ listing ([row 24](../../../sync/edge-cases.md)).
   documents land there via the documents store, so the cache is authoritative.
 - Layer B's reconciler primes remote container and document sync lanes in the
   background through the Rust engine coordinator
-  ([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs))
+  ([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs))
   when sync-ready and unpaused.
 
 ## Offline contract and coverage
@@ -137,12 +137,12 @@ still an operation failure.
 
 | Seam | Invariant | Enforced by |
 | --- | --- | --- |
-| Local document projection | Persisted creations and edits reload affected local views from SQLite without remote reconciliation; reopening a folder refreshes its cache. | [`editing_local_projection_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/editing_local_projection_tests.rs) |
-| Local read completion | Reads superseded by deletion or reconciliation are discarded; ordinary reads publish before a coalesced trailing refresh, so autosaves cannot starve the view. | [`editing_local_projection_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/editing_local_projection_tests.rs) |
+| Local document projection | Persisted creations and edits reload affected local views from SQLite without remote reconciliation; reopening a folder refreshes its cache. | [`editing_local_projection_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/tests/editing_local_projection_tests.rs) |
+| Local read completion | Reads superseded by deletion or reconciliation are discarded; ordinary reads publish before a coalesced trailing refresh, so autosaves cannot starve the view. | [`editing_local_projection_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/tests/editing_local_projection_tests.rs) |
 | Database replacement | Replacing the adapter or domain resets summary caches and pending reads; an old read cannot publish into the replacement. | [`engineClient.test.ts`](../../../../packages/client-sdk/src/engine/engineClient.test.ts) |
-| Projection notification | Change detection covers links and every summary field. | [`editing_projection_edge_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/editing_projection_edge_tests.rs) |
+| Projection notification | Change detection covers links and every summary field. | [`editing_projection_edge_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/tests/editing_projection_edge_tests.rs) |
 | Self-contact bootstrap | Self-key resolution stays local; bootstrap and self-import use canonical Me without adopting or deleting distinct documents. A deferred retry acknowledges dirty identity only after persistence. | [`ContactsProvider.rustEngine.integration.test.tsx`](../../../../packages/app/src/stores/contacts/ContactsProvider.rustEngine.integration.test.tsx), [`DualPaneProvider.selfContactAddresses.test.tsx`](../../../../packages/app/src/shell/pane/tests/DualPaneProvider.selfContactAddresses.test.tsx) |
-| Container mutation queue | Explicit online work is serialized apart from ordinary folder writes; never-synced folder deletion stays local; system-folder probes watch only their slot. | [`sync_containers_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync_containers_tests.rs), [`tests_contacts_slot.rs`](../../../../packages/core/crates/tearleads-engine/src/seed/tests_contacts_slot.rs) |
+| Container mutation queue | Explicit online work is serialized apart from ordinary folder writes; never-synced folder deletion stays local; system-folder probes watch only their slot. | [`sync_containers_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_containers_tests.rs), [`tests_contacts_slot.rs`](../../../../packages/core/crates/tearleads-engine/src/seed/tests_contacts_slot.rs) |
 | System bootstrap | System-folder creation and icon correction go through the local queue. | [`SystemBootstrapProvider.rustEngine.integration.test.tsx`](../../../../packages/app/src/providers/system-bootstrap/SystemBootstrapProvider.rustEngine.integration.test.tsx), [`systemContainerBootstrap.test.ts`](../../../../packages/app/src/providers/system-bootstrap/systemContainerBootstrap.test.ts) |
 | System folder made before the account's was known | `ensureSystemContainer` with `localCopyId` takes along a system folder this device has never uploaded: it gets the slot, keeping its id and documents, when no folder has it, and folds into the account's folder once that one's role is proven; one with a remote identity or a queued create stays as it is. | [`local_copies.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/local_copies.rs), [`systemSlotRace.test.ts`](../../../../packages/bob-and-alice/src/scenarios/systemSlotRace.test.ts) |
 | Share racing a rename | A folder that one device shares while another one renames it keeps both the name and the grant. | [`folderChangedMeanwhile.test.ts`](../../../../packages/bob-and-alice/src/scenarios/folderChangedMeanwhile.test.ts) |

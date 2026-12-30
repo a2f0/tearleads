@@ -16,14 +16,14 @@ use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::mutations::derive_document_link_set_manifest_from_state;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::{SyncError, hex_lower};
-use crate::sync_container_query_helpers::{
+use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
-use crate::sync_container_test_helpers::{
+use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
     make_root_plan, signer_keys_for, status_resp,
 };
+use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::SeedError;

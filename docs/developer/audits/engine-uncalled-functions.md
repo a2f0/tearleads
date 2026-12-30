@@ -32,28 +32,28 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Job | Functions | Where |
 | --- | --- | --- |
 | Holding back a removal the server cannot prove | `save_tombstone_hold`, `list_tombstone_holds_of_document`, `prune_unlinked_tombstone_holds` and the others of [`tombstone_holds.rs`](../../../packages/core/crates/tearleads-client/src/repos/tombstone_holds.rs) | Entry 1. **In use** since B12, which replaced the ported ones |
-| Knowing the head of a document that this device linked or unlinked, so that the next listing costs no read | `store_own_link_set` | Entry 1. New with B12. **In use** in [`document_link_set.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set.rs), keep it |
+| Knowing the head of a document that this device linked or unlinked, so that the next listing costs no read | `store_own_link_set` | Entry 1. New with B12. **In use** in [`document_link_set.rs`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_link_set.rs), keep it |
 | Remembering that a listed document must be read | `request_document_listing_revalidations`, `list_owed_document_listing_revalidations`, `settle_document_listing_revalidation`, `forget_unheld_document_listing_revalidations` | Entry 4. **In use** since #4129, keep them |
 | Remembering that a folder's name must be read | `request_container_metadata_revalidation`, `list_container_metadata_revalidations`, `settle_container_metadata_revalidation` | Entry 4. **In use** since #4129, keep them |
 | Leaving rejected updates out of attribution | `list_final_void_update_ids` | Entry 11, B13. **In use** via `ListDocumentFinalVoidUpdateIds`, keep it |
 | Deleting attachment bytes nothing names | `queue_orphan_blob_reclaims`, `list_orphan_blob_reclaims`, `acknowledge_orphan_blob_reclaim` | Entry 12, B14. **In use**, keep them. `is_blob_storage_key_referenced` is gone: `is_storage_key_referenced_by_any_attachment` does the same |
 | Checking a leave request | `verify_organization_leave_request` | Entry 16, B18 |
 | Refusing a folder in an organization it left | `is_container_binding_superseded` | Entry 17, described below. **In use** since, keep it |
-| Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, **In use** via [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs) and [`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs), keep them |
+| Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, **In use** via [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_loro_isolation.rs) and [`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/transport/remote_reset_clear.rs), keep them |
 | Keeping group names for the next start | `save_org_group_display_names` | Entry 13. Gone: sync reads the names itself and stores them in [`group_names.rs`](../../../packages/core/crates/tearleads-client/src/repos/group_names.rs), once the app asks for them with `SyncWantGroupNames` |
-| Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, test-only. Production calls [`recite_held_pinned_descendants`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs), `recite_pinned_descendants_best_effort`, and [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_recite.rs) across share, move, revoke, rekey, and group/org rotation |
+| Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, test-only. Production calls [`recite_held_pinned_descendants`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs), `recite_pinned_descendants_best_effort`, and [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_recite.rs) across share, move, revoke, rekey, and group/org rotation |
 
 ### An organization that a folder left can list it again
 
 When a purged organization is recovered, its folders move to a new one. The
 device records that each folder left the old organization
-([`remote_reset.rs:319`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset.rs)).
+([`remote_reset.rs:319`](../../../packages/core/crates/tearleads-engine/src/sync/transport/remote_reset.rs)).
 Before, a listing that put such a folder back there was refused, whatever its
 signature said. At `5eb6eb47f` nothing read the record, so a dishonest server
 could replay the old placement.
 
 **Fixed** since: a row of the old organization that names such a folder is dropped
-([`drop_left_folders`](../../../packages/core/crates/tearleads-engine/src/sync/containers_fence.rs)),
+([`drop_left_folders`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_fence.rs)),
 as [the recovery rules](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences)
 describe. The record holds the folders that the device had when it recovered the
 organization. A folder that it had already lost by then is not in it.
@@ -66,19 +66,19 @@ update aside. The tables and the decisions were ported
 ([`document_loro.rs:119`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs)),
 and at `5eb6eb47f` nothing wrote them.
 
-**Partially fixed:** [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs)
-and [`document_loro_lifetime.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_lifetime.rs)
+**Partially fixed:** [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_loro_isolation.rs)
+and [`document_loro_lifetime.rs`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_loro_lifetime.rs)
 claim ended-lifetime windows before pulls (passing ended-hidden and ended-failed
 markers through `ClaimOrphanContext`), default hosts without hidden-exit
 attribution to `LoroWindowPolicy::IsolateOnly` (and CLI runs to
 `LoroWindowPolicy::Disabled`), set `maxPageUpdates: 1` (with a 4,096-page
 isolating pull ceiling) while isolating suspect updates, wrap
-[`judge_and_apply_pulled_document_page_in_window`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs)
+[`judge_and_apply_pulled_document_page_in_window`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_pull.rs)
 in durable `Read` windows that close atomically with each page commit, wrap
-[`VerifyDocumentHistoryStepMachine`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)
+[`VerifyDocumentHistoryStepMachine`](../../../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs)
 pages in non-counting `History` windows (claiming orphans, skipping isolating
 scopes and final `loro_runtime` voids, and closing on error), and clear Loro
-crash state on remote reset in [`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs).
+crash state on remote reset in [`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/transport/remote_reset_clear.rs).
 Remaining work: browser and native shells still run under `IsolateOnly` and do
 not yet supply clean-exit / hidden-lifetime or failed-lifetime markers to enable
 `LoroWindowPolicy::CountVisibleDeaths`, so a crashing update isolates to single-
@@ -99,7 +99,7 @@ share, a move, a revoke and a rekey (`child/mutationSubmit.ts:208` in
 | Key change of a personal organization | Yes | [`personal_org_rotation_acks.rs`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_acks.rs) |
 | Move | Yes. Sync recites locally pinned descendants after the server acknowledges the move | [`replay_container_move_intent`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs) |
 | Revoke | Yes. Recites locally pinned descendants after a direct grant revoke | [`execute_revoke`](../../../packages/core/crates/tearleads-runtime/src/containers/commands_remote_containers_rotate.rs) |
-| Rekey | Yes. Recites locally pinned descendants after synchronous and resumable ancestor KEK repairs | [`ancestor_repair.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs), [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_recite.rs) |
+| Rekey | Yes. Recites locally pinned descendants after synchronous and resumable ancestor KEK repairs | [`ancestor_repair.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs), [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_recite.rs) |
 
 `commands_remote_containers_rotate.rs` also had a direct move and a direct
 rekey, which the app did not use. They are gone, and with the move the only
@@ -118,7 +118,7 @@ of the engine. All of this is read, not run.
 | --- | --- | --- |
 | The list of finished downloads. The engine records them ([`sync_download_history.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_download_history.rs)), while the panel used to read the SDK's own list | Explorer's Downloads panel never showed a finished download | **Fixed.** [`domainDownloadHistory.ts`](../../../packages/app/src/providers/sdk/domainDownloadHistory.ts) reads and clears the engine's list via `listDownloadHistory` / `clearDownloadHistory`, and the dead in-memory SDK store in [`downloadHistory.ts`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts) was removed |
 | The security incident for a group whose signed name differs from the shown one. Previously [`engineContainerContentsOps.ts:350`](../../../packages/client-sdk/src/engine-workflows/containers/engineContainerContentsOps.ts) only logged it and returned `false` | The share failed without a reason, and System Monitor listed no incident | **Fixed.** The engine verifies `chosenGroupName` and records an `object_mismatch` incident on mismatch ([`tests_remote_org_group_share_by_intent.rs`](../../../packages/core/crates/tearleads-runtime/src/org/groups/tests_remote_org_group_share_by_intent.rs)) |
-| Text in an open note that could not be saved, when another device purges the note. Previously the engine kept a purged note only if something in the database was unsent ([`purge.rs:236`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs)), without asking the open note | The note closed and unsaved text was lost after a failed save just before a remote purge | **Fixed.** Purge settlement flushes dirty open sessions into Recovery before teardown (`flushed_dirty_session` in [`purge.rs`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs), covered by [`tests_open_note_unsaved_purge.rs`](../../../packages/core/crates/tearleads-runtime/src/containers/tests_open_note_unsaved_purge.rs)) |
+| Text in an open note that could not be saved, when another device purges the note. Previously the engine kept a purged note only if something in the database was unsent ([`purge.rs:236`](../../../packages/core/crates/tearleads-engine/src/sync/deletions/purge.rs)), without asking the open note | The note closed and unsaved text was lost after a failed save just before a remote purge | **Fixed.** Purge settlement flushes dirty open sessions into Recovery before teardown (`flushed_dirty_session` in [`purge.rs`](../../../packages/core/crates/tearleads-engine/src/sync/deletions/purge.rs), covered by [`tests_open_note_unsaved_purge.rs`](../../../packages/core/crates/tearleads-runtime/src/containers/tests_open_note_unsaved_purge.rs)) |
 
 One command that was taken out is no loss. `rotateDeviceKeyEpoch` renewed a
 user's key without removing a device. The old client (commit `337225559`) had no
@@ -151,7 +151,7 @@ The heads the old client saved beside the queue
 (`save_document_discovery_head`, `get_document_discovery_head`) were its
 evidence about a listing. That part is entry 1. The recovery of a purged
 organization clears the tables itself
-([`remote_reset_clear.rs:52`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)),
+([`remote_reset_clear.rs:52`](../../../packages/core/crates/tearleads-engine/src/sync/transport/remote_reset_clear.rs)),
 so `clear_discovery_evidence_on_remote_reset` can go.
 
 ### Folders that only left metadata behind
@@ -167,9 +167,9 @@ folder's metadata. When access came back it ran a sweep, with up to five tries
 The engine has no sweep and needs none. It still keeps the metadata
 ([`containers_removal.rs`](../../../packages/core/crates/tearleads-client/src/repos/containers_removal.rs)).
 A membership change lists all root folders again without a saved position
-([`containers_membership.rs:171`](../../../packages/core/crates/tearleads-engine/src/sync/containers_membership.rs)),
+([`containers_membership.rs:171`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_membership.rs)),
 then lists below them, and a listed folder clears its mark
-([`containers_apply.rs:395`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs)).
+([`containers_apply.rs:395`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_apply.rs)).
 A failed listing is tried again by its lane. The Recovery view shows what stays
 behind.
 
@@ -203,7 +203,7 @@ app has its own in `engineDocumentIndexes.ts`.
 | --- | --- |
 | `fetch_and_verify_projection_policy_history`, **gone** since | `PolicyHistoryReadStep` ([`policy_history_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_step.rs)) |
 | `fetch_organization_policy_history_page`, `verify_organization_directory_payload` | The step versions in [`policy_history_page_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs), since [#4125](https://github.com/a2f0/tearleads/pull/4125) |
-| `fetch_principal_member_envelopes` | [`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs) and [`roster_vouching.rs`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs) |
+| `fetch_principal_member_envelopes` | [`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup_verify.rs) and [`roster_vouching.rs`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs) |
 | `reclaim_principal_history_nodes` | `reclaim_nodes_in_tx` ([`principal_history_retention.rs:163`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_retention.rs)), called wherever a saved stage or prefix changes |
 | `delete_principal_policy_caches_by_ids`, `delete_principal_policy_caches_for_principals`, `clear_org_principal_history_and_archive`, `delete_manifest_bundles_for_organization`, **gone** since | The recovery of a purged organization, in `remote_reset_clear.rs`, and Rebuild Sync State in `clear_principal_policy_caches` |
 | `clear_org_presentation_denial` | The read model's own writes, in `org_read_model_apply.rs` |
@@ -213,10 +213,10 @@ app has its own in `engineDocumentIndexes.ts`.
 
 | Functions | Does the job now |
 | --- | --- |
-| `verify_remote_history_against_local`, `verify_update_sequence_in_scratch` | `VerifyDocumentHistoryStepMachine` ([`step_doc_verify.rs:152`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)) |
-| `fetch_and_verify_purge_proof` | `RecoverDocumentPurgeStep` ([`step_doc_purge.rs:70`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_purge.rs)) |
+| `verify_remote_history_against_local`, `verify_update_sequence_in_scratch` | `VerifyDocumentHistoryStepMachine` ([`step_doc_verify.rs:152`](../../../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs)) |
+| `fetch_and_verify_purge_proof` | `RecoverDocumentPurgeStep` ([`step_doc_purge.rs:70`](../../../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_purge.rs)) |
 | `take_purge_hint_document_ids` | [`sync_runtime_events.rs:133`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_runtime_events.rs) |
-| `set_removed_slot_states` | The slot states are saved ([`step_attach_detach.rs:125`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_detach.rs)) |
+| `set_removed_slot_states` | The slot states are saved ([`step_attach_detach.rs:125`](../../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_detach.rs)) |
 | `list_user_devices` | `DeviceListReadStep` ([`commands_verified_device_read.rs:196`](../../../packages/core/crates/tearleads-runtime/src/auth/commands_verified_device_read.rs)) |
 | `load_document_summary` | `load_document_summary_core` ([`commands_queries.rs:286`](../../../packages/core/crates/tearleads-runtime/src/queries/commands_queries.rs)) |
 | `load_local_organization_data_usage`, `load_org_profile_document_ids` | Both come with the read model ([`commands_org_read_model.rs`](../../../packages/core/crates/tearleads-runtime/src/org/commands_org_read_model.rs)) |
@@ -227,7 +227,7 @@ app has its own in `engineDocumentIndexes.ts`.
 
 **Reconnect states.** `reconnect_refresh_state`, `catch_up_state` and
 `tree_catch_up_status`
-([`realtime.rs:83`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs))
+([`realtime.rs:83`](../../../packages/core/crates/tearleads-engine/src/sync/transport/realtime.rs))
 only let tests look at the states. The states themselves are used. The loss
 around them, no catch-up while the connection is down, is entry 5.
 
@@ -301,12 +301,12 @@ the SQLite tables intact for database compatibility and cache clearing via
   `select_key_envelope_candidates_for_fingerprint`,
   `retain_principal_policy_bundle`, and `find_indexed_bundle_heads` (plus
   `PrincipalKeyEnvelopeArchiveRow` and `KeyEnvelopeCandidate`). Sync
-  ([`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs))
+  ([`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup_verify.rs))
   fetches, verifies, and unwraps historical group member envelopes on demand
   from the server when a projection cites an older group state (covered by
-  [`step_container_restore_group_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_container_restore_group_tests.rs)
+  [`step_container_restore_group_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/step_container_restore_group_tests.rs)
   and
-  [`step_machine_detach_policy_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_machine_detach_policy_security_tests.rs));
+  [`step_machine_detach_policy_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/steps/step_machine_detach_policy_security_tests.rs));
   [`roster_vouching.rs`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs)
   fetches and verifies historical `Members` envelopes separately for admission
   proof without unwrapping keys, while
@@ -319,9 +319,9 @@ the SQLite tables intact for database compatibility and cache clearing via
   `discard_principal_history_prefix` and `discard_principal_history_stage`. The
   engine [reads a damaged policy
   again](../principals/principal-history-recovery.md#what-protects-it)
-  ([`admin_damaged_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_damaged_policy_tests.rs))
+  ([`admin_damaged_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_damaged_policy_tests.rs))
   and overwrites a rejected prefix via `save_principal_history_prefix`
-  ([`admin_policy_history_resume_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_resume_tests.rs)).
+  ([`admin_policy_history_resume_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_history_resume_tests.rs)).
   Damage in the earlier states of a saved multi-page policy is not repaired
   automatically during normal sync; **Rebuild Sync State** clears all derived
   policy and history cache tables via `clear_principal_policy_caches` so they
@@ -333,7 +333,7 @@ the SQLite tables intact for database compatibility and cache clearing via
   `verified_manifests_queries.rs`). The engine already reuses persisted
   `verified_access_manifest_bundles` on demand per object through
   `list_object_manifest_bundles`
-  ([`session_root_proof.rs`](../../../packages/core/crates/tearleads-engine/src/sync/session_root_proof.rs),
+  ([`session_root_proof.rs`](../../../packages/core/crates/tearleads-engine/src/sync/trust/session_root_proof.rs),
   [`workflows_recite_pinned.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs),
   covered by
   [`tests_restored_backup_proofs.rs`](../../../packages/core/crates/tearleads-runtime/src/backup/tests_restored_backup_proofs.rs)).

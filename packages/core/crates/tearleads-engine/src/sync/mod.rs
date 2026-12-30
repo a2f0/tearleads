@@ -2,498 +2,105 @@
 //! I/O ports (`StoragePort`, `HttpPort`, `WebSocketPort`, `ClockPort`,
 //! `RngPort`, `BulkCryptoPort`) and `tearleads-core` keying/PQC verifiers.
 
-/// Pure decision functions for create adoption, link deltas, and system-slot folding.
-pub mod adopt_decisions;
 /// Attachment blob v2 encryption, multipart staging, binding/detach, and hydration.
 pub mod attachments;
-/// Challenge-response authentication and immutable user-identity pinning.
-pub mod auth;
-mod cancelled_moves;
-#[cfg(test)]
-mod circular_moves_tests;
-/// Cited container-path reconstruction from signed `dependencyManifestHashes`.
-pub mod cited_paths;
-mod cited_paths_floors;
-#[cfg(test)]
-mod cited_paths_rollback_tests;
-#[cfg(test)]
-mod cited_paths_tests;
-mod container_path_access;
-pub mod container_restorations;
-/// Container parent-lane and document-lane discovery crawlers.
-pub mod containers;
-mod containers_apply;
-mod containers_docs;
-mod containers_membership;
-mod containers_root_crawl;
-mod containers_types;
-/// Wire types and batched HTTP queries for container/document discovery lanes.
-pub mod containers_wire;
-#[cfg(test)]
-mod content_key_authority_tests;
-#[cfg(test)]
-mod content_key_rotation_tests;
-#[cfg(test)]
-mod content_key_signer_device;
-#[cfg(test)]
-mod content_key_signer_fixture;
-#[cfg(test)]
-mod content_key_signer_folder;
-#[cfg(test)]
-mod content_key_signer_tests;
-/// Top-level imperative sync engine coordinator (`SyncEngine`).
-pub mod coordinator;
-mod coordinator_exec;
-/// Deterministic lane scheduler enforcing `SyncLaneConcurrency.tla`.
-pub mod coordinator_lanes;
-mod coordinator_lanes_batch;
-mod coordinator_step;
-mod coordinator_types;
-/// Auth challenge signing and user key-epoch / sealed-user-keyring crypto.
-pub mod crypto;
-/// Attachment blob v2 chunked AEAD framing and RFC 1321 MD5 (`Content-MD5`).
-pub mod crypto_blobs;
-/// Document DEK commitments, sealed DEK keyrings, and DEK predecessor bridges.
-pub mod crypto_dek;
-/// Document DEK keyring and predecessor bridge sealing.
-pub mod crypto_dek_seal;
-/// Document DEK ML-KEM wrapping, writer-signed bundle authoring, and canonical hashing.
-pub mod crypto_dek_wrap;
-/// Container KEK ML-KEM wrapping, sealed KEK keyrings, and predecessor bridges.
-pub mod crypto_kek;
-/// Container KEK keyring & bridge sealing and `keyringEntriesOverride` lineage validation.
-pub mod crypto_kek_seal;
-/// Container KEK recipient wrapping/unwrapping and canonical KEK part hashing.
-pub mod crypto_kek_wrap;
-/// Document Loro update record AEAD encryption and decryption.
-pub mod crypto_records;
-/// User device-chain verification, anti-rollback checkpointing, and key-epoch recovery.
-pub mod device_chain;
-/// In-memory verified device-chain history (`ChainHistory`) and unpinned identity validation.
-pub mod device_chain_history;
-pub(crate) mod device_chain_step;
-mod device_chain_warmup;
-pub use device_chain_warmup::{
-    WarmedScopedChain, warm_missing_projection_device_signers,
-    warm_missing_projection_device_signers_for_org,
-};
-pub mod current_folder;
-#[cfg(test)]
-mod deleted_folder_names_tests;
-pub(crate) mod device_keys;
-/// Local-first verified attribution ledger settlement and offline synthesis.
-pub mod document_attribution;
-/// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
-pub mod document_link_set;
-mod document_link_set_authority;
-#[cfg(test)]
-mod document_link_set_authority_tests;
-mod document_link_set_blobs;
-mod document_link_set_bundle;
-mod document_link_set_helpers;
-mod document_link_set_load;
-/// Durable Loro crash-window tracking and single-update fault isolation.
-pub mod document_loro_isolation;
-#[cfg(test)]
-mod document_loro_isolation_step_tests;
-#[cfg(test)]
-mod document_loro_isolation_tests;
-mod document_loro_lifetime;
-/// Batched & single document pull, committed-DEK decryption, void judgement, and materialization.
-pub mod document_pull;
-mod document_pull_judge;
-mod document_pull_settle;
-/// Outgoing queue push, settlement, and 409 conflict handling.
-pub mod document_push;
-mod document_push_seed;
-mod document_push_settle;
-mod document_queue_merge;
-/// Stale document content-key bundle heal and automatic ancestor KEK repair push coordination.
-pub mod document_stale_heal;
-mod document_stale_heal_seal;
-mod document_stale_heal_support;
-mod document_sync_types;
-/// Wire types and strict validators for document sync requests, responses, and 409 conflicts.
-pub mod document_sync_wire;
-/// `WriteHeader` ML-DSA-87 signing and `POST /documents` creation ack validation.
-pub mod document_write;
-/// Structured sync error taxonomy.
-pub mod error;
-/// Production [`coordinator::SyncLaneExecutor`] (`DefaultSyncLaneExecutor`) over real ports.
-pub mod executor;
-mod executor_attach;
-mod executor_attach_detach;
-mod executor_authz;
-mod executor_cache_eviction;
-mod executor_caches;
-#[cfg(test)]
-mod executor_chain_tests;
-mod executor_chains;
-mod executor_chains_merge;
-mod executor_doc;
-mod executor_doc_adopt;
-mod executor_doc_adopt_cleanup;
-mod executor_doc_adopt_move;
-#[cfg(test)]
-mod executor_doc_adopt_park_tests;
-#[cfg(test)]
-mod executor_doc_adopt_placement_tests;
-#[cfg(test)]
-mod executor_doc_adopt_sync_tests;
-#[cfg(test)]
-mod executor_doc_adopt_tests;
-mod executor_doc_ops;
-mod executor_doc_promote;
-mod executor_doc_pull;
-mod executor_doc_purge;
-#[cfg(test)]
-mod executor_group_warmup_tests;
-mod executor_keys;
-mod executor_lanes;
-mod executor_peer_collect;
-pub(crate) mod executor_peer_warmup;
-#[cfg(test)]
-mod executor_policy_detach_tests;
-mod executor_principal_signers;
-mod executor_principals;
-#[cfg(test)]
-mod executor_recovery_tests;
-#[cfg(test)]
-mod executor_tests;
-pub(crate) mod executor_trust;
-mod executor_types;
-mod executor_workflows;
-/// Looks into deletion records that contradict what this device verified.
-pub mod false_deletions;
-/// Whether a folder has the current key of every group it is shared with.
-pub mod folder_group_keys;
-pub mod folder_key_currency;
-mod group_owners;
-#[cfg(test)]
-mod group_owners_tests;
-#[cfg(test)]
-mod half_read_name_tests;
-mod held_people;
-#[cfg(test)]
-pub(crate) mod held_people_fixtures;
-pub mod held_placements;
-mod hex_digest;
-/// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
-pub mod http;
-/// When a preparation-pending answer is asked for again.
-pub mod http_preparation;
-mod http_session;
-#[cfg(test)]
-mod invented_signer_batch_tests;
-#[cfg(test)]
-mod invented_signer_policy_tests;
-#[cfg(test)]
-mod invented_signer_policy_v2_tests;
-#[cfg(test)]
-mod invented_signer_round2_tests;
-#[cfg(test)]
-mod invented_signer_tests;
-#[cfg(test)]
-mod listed_epoch_tests;
-mod listing_reads;
-/// Cryptographically verified local-only root and system container reconciliation.
-pub mod local_root_reconcile;
-mod local_root_reconcile_fold;
-pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
-pub(crate) mod named_identity;
-mod organization_admins;
-#[cfg(test)]
-mod organization_admins_directory_tests;
-#[cfg(test)]
-mod organization_admins_folder_fixtures;
-#[cfg(test)]
-mod organization_admins_folder_tests;
-#[cfg(test)]
-mod organization_admins_held_tests;
-#[cfg(test)]
-mod organization_admins_other_org_tests;
-#[cfg(test)]
-mod organization_admins_tests;
-mod origin;
-#[cfg(test)]
-mod outdated_folder_replay_tests;
-mod own_device_labels;
-/// Cryptographic peer-key binding (`PeerClaim`) and HKDF peer IDs.
-pub mod peer_claim;
-#[cfg(test)]
-mod peer_claim_tests;
-/// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
-pub mod peer_rebase;
-mod people_with_newer_keys;
-/// Principal policy bundle sync, signature verification, and monotonic checkpointing.
-pub mod principal_sync;
-mod principal_sync_fetch;
-mod principal_sync_resume;
-#[cfg(test)]
-mod projection_cache_stale_tests;
-#[cfg(test)]
-mod projection_verify_doc_chain_tests;
 /// Writer-projection batch queries and KEK/DEK log pagination.
 pub mod projections;
-mod projections_citations;
-/// Wrap-backstop historical KEK/DEK recovery from keyrings, bridges, and retained wraps.
-pub mod projections_logs;
-/// Cryptographic verification of container/document manifest and content-key bundles.
-pub mod projections_verify;
-/// Wire bundle completion, citation digests, held-citation cache, and batch decoders.
-pub mod projections_wire;
-/// Verified document purge proof fetching, cryptographic verification, and terminal teardown.
-pub mod purge;
-mod purge_claim;
-pub(crate) use purge_claim::fetch_and_commit_claim;
-mod refused_folder;
-#[cfg(test)]
-pub(crate) use refused_folder::explain_refused_folder;
-mod purge_path;
-/// Checks that a document is still where the user chose to delete it.
-pub mod purge_placement;
-#[cfg(test)]
-mod purge_placement_tests;
-/// One run of a confirmed permanent deletion.
-pub mod purge_run;
-/// What a confirmed permanent deletion covers, across all of its runs.
-pub mod purge_selection;
-mod purge_settle;
-mod purge_signers;
-mod purge_standing;
-#[cfg(test)]
-mod purge_world;
-#[cfg(test)]
-mod purge_world_people;
-/// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
-pub mod realtime;
-mod realtime_hints;
-mod realtime_interest;
-pub mod recipient_checkpoints;
-#[cfg(test)]
-pub(crate) mod recite_test_fixtures;
-#[cfg(test)]
-mod recite_wiring_tests;
-#[cfg(test)]
-mod refused_extras_tests;
-#[cfg(test)]
-mod refused_moves_tests;
-mod refuted_roles;
-#[cfg(test)]
-mod refuted_roles_edge_tests;
-#[cfg(test)]
-pub(crate) mod refuted_roles_tests;
-/// Atomic local SQLite remote-sync reset and purged personal-org replacement rebind.
-pub mod remote_reset;
-mod remote_reset_clear;
-mod remote_reset_plans;
-mod remote_reset_remap;
-mod remote_reset_scope;
-mod reverted_moves;
-pub(crate) mod root_founders;
-mod served_organization;
-#[cfg(test)]
-mod served_organization_link_tests;
-#[cfg(test)]
-mod served_organization_rule_tests;
-#[cfg(test)]
-mod served_organization_server;
-#[cfg(test)]
-mod served_organization_tests;
-/// The root of an organization, as this install has verified it.
-pub mod session_root;
-mod signed_places;
-pub mod signed_reads;
-/// Resumable step-phase state machine for `AttachmentSync`.
-pub mod step_attach;
-mod step_attach_bind;
-mod step_attach_detach;
-mod step_attach_hydrate;
-mod step_attach_hydrate_download;
-mod step_attach_hydrate_missing;
-#[cfg(test)]
-mod step_attach_local_file_tests;
-/// Resumable step-phase state machine for detached attachment grace-period recovery.
-pub mod step_attach_recover;
-mod step_attach_recover_candidate;
-mod step_attach_recover_support;
-#[cfg(test)]
-mod step_attach_recover_tests;
-mod step_attach_refused;
-#[cfg(test)]
-mod step_attach_refused_tests;
-mod step_attach_repair;
-mod step_attach_stage;
-mod step_attach_upload;
-mod step_attach_upload_retry;
-/// Resumable step-phase state machine for `DocumentSync`.
-pub mod step_doc;
-mod step_doc_damaged_name;
-mod step_doc_finalize;
-pub(crate) use step_doc_finalize::carry_or_merge_doc_edits;
-mod step_doc_key_trust;
-mod step_doc_pull;
-mod step_doc_pull_apply;
-mod step_doc_pull_batch;
-mod step_doc_pull_dek;
-mod step_doc_purge;
-#[cfg(test)]
-mod step_doc_purge_kept_tests;
-#[cfg(test)]
-mod step_doc_purge_security_tests;
-#[cfg(test)]
-mod step_doc_purge_tests;
-mod step_doc_push;
-mod step_doc_refused;
-#[cfg(test)]
-mod step_doc_refused_fixtures;
-#[cfg(test)]
-mod step_doc_refused_group_tests;
-#[cfg(test)]
-mod step_doc_refused_tests;
-mod step_doc_settle;
-/// Resumable read-only raw signed-history verification step machine.
-pub mod step_doc_verify;
-mod step_doc_verify_report;
-/// Target-neutral HTTP builders and progress types for resumable sync step machines.
-pub mod step_http;
-mod step_key_logs;
-#[cfg(test)]
-mod step_left_out_folder_above_tests;
-#[cfg(test)]
-mod step_left_out_folder_attach_tests;
-#[cfg(test)]
-pub(crate) mod step_left_out_folder_fixtures;
-#[cfg(test)]
-mod step_left_out_folder_move_tests;
-#[cfg(test)]
-mod step_left_out_folder_path_tests;
-#[cfg(test)]
-mod step_left_out_folder_restart_tests;
-#[cfg(test)]
-mod step_left_out_folder_tests;
-#[cfg(test)]
-mod step_machine_attach_security_tests;
-#[cfg(test)]
-mod step_machine_detach_policy_security_tests;
-#[cfg(test)]
-mod step_machine_http_tests;
-#[cfg(test)]
-mod step_machine_repair_fixture;
-#[cfg(test)]
-mod step_machine_repair_fixture_levels;
-#[cfg(test)]
-mod step_machine_repair_tests;
-#[cfg(test)]
-mod step_machine_tests;
-mod step_policy_warmup;
-mod step_policy_warmup_authority;
-mod step_policy_warmup_founders;
-mod step_policy_warmup_pages;
-#[cfg(test)]
-mod step_policy_warmup_pages_tests;
-#[cfg(test)]
-mod step_policy_warmup_resume_tests;
-mod step_policy_warmup_verify;
-mod step_projection;
-/// Monotonic projection checkpoint enforcement and security incident recording.
-pub mod step_projection_checkpoints;
-mod step_projection_codec;
-#[cfg(test)]
-mod step_projection_race_tests;
-mod step_projection_signers;
-pub(crate) mod step_recipient_refresh;
-#[cfg(test)]
-pub(crate) mod step_recipient_refresh_fixtures;
-#[cfg(test)]
-mod step_recipient_refresh_identity_tests;
-mod step_recipient_refresh_ports;
-#[cfg(test)]
-mod step_recipient_refresh_replay_tests;
-#[cfg(test)]
-mod step_recipient_refresh_signer_tests;
-#[cfg(test)]
-mod step_recipient_refresh_tests;
-#[cfg(test)]
-mod step_recipient_refresh_user_tests;
-#[cfg(test)]
-mod step_refused_group_removal_tests;
-mod step_repair;
-mod step_repair_carried;
-mod step_repair_inspect;
-#[cfg(test)]
-mod step_repair_overtaken_tests;
-mod step_repair_people;
-mod step_repair_post;
-mod step_repair_recite;
-#[cfg(test)]
-mod step_repair_recite_tests;
-mod step_repair_staged;
-#[cfg(test)]
-mod step_repair_staged_tests;
-#[cfg(test)]
-mod step_repair_stale_tests;
-mod step_repair_targets;
-/// Mid-session self device-chain and key-epoch refresh sub-machine.
-pub mod step_self_keys;
-#[cfg(test)]
-mod step_self_keys_tests;
-/// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
-pub mod tail_settlement;
-#[cfg(test)]
-pub(crate) mod unread_people_tests;
-#[cfg(test)]
-mod unused_files_tests;
-/// Resumable verified fetch and pin of a user's root identity.
-pub mod user_identity_step;
-/// Resumable verified reads shared by blocking and step-driven hosts.
-pub mod verified_read;
-pub(crate) mod vouched_users;
-#[cfg(test)]
-mod wave8b_more_tests;
-#[cfg(test)]
-mod wave8b_policy_tests;
-#[cfg(test)]
-mod wave8b_protocol_tests;
-#[cfg(test)]
-mod wave8b_recite_tests;
-#[cfg(test)]
-mod wave8b_security_tests;
-/// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
-pub mod ws_codec;
-mod ws_codec_parse;
 
-pub use self::error::{OwnDeviceFault, STEP_HTTP_YIELD_MARKER, SyncError};
-pub use self::people_with_newer_keys::MAX_WORKFLOW_HTTP_STEPS;
-mod primitives;
-/// Refused folder moves: what wakes them, and what makes them out of date.
-pub mod refused_moves;
-mod writer_key_map;
-pub use self::executor_authz::build_document_write_authorizations_for_updates;
-pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
-mod record_writer;
+mod crawl;
+mod deletions;
+mod documents;
+mod folders;
+mod keys;
+mod placements;
+mod proj;
+mod runner;
+mod steps;
+mod transport;
+mod trust;
+
 #[cfg(test)]
-pub(crate) use self::executor_keys::persist_verified_container_path_checkpoints;
-pub(crate) use self::executor_peer_collect::collect_missing_projection_signer_users;
-pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
-pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
-pub(crate) use self::hex_digest::hex_nibble;
-pub use self::hex_digest::{decode_sha256_hex, hex_lower, is_sha256_hex};
-pub use self::organization_admins::OrganizationAdmins;
-pub(crate) use self::primitives::artifact_undefined;
-pub use self::primitives::{
-    MAX_SAFE_JS_INTEGER, artifact_from_json, f64_to_u64, validate_path_segment, verify_obligations,
+pub(crate) use self::crawl::refuted_roles_tests;
+pub use self::crawl::{
+    cited_paths, container_restorations, containers, containers_wire, local_root_reconcile,
+    refused_moves,
 };
-pub use self::principal_sync_fetch::{
-    PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_authority_and_resolver,
-    sync_principal_policy_with_resolver,
+pub use self::deletions::{purge, purge_placement, purge_run, purge_selection};
+pub use self::documents::{
+    adopt_decisions, current_folder, document_attribution, document_link_set,
+    document_loro_isolation, document_pull, document_push, document_stale_heal, document_sync_wire,
+    document_write, peer_claim, peer_rebase, tail_settlement,
 };
-pub use self::record_writer::{
+pub use self::folders::{folder_group_keys, folder_key_currency};
+pub use self::keys::{
+    crypto, crypto_blobs, crypto_dek, crypto_dek_seal, crypto_dek_wrap, crypto_kek,
+    crypto_kek_seal, crypto_kek_wrap, crypto_records,
+};
+pub use self::placements::held_placements;
+pub use self::proj::{projections_logs, projections_verify, projections_wire};
+pub use self::runner::executor;
+pub(crate) use self::runner::{executor_peer_warmup, executor_trust};
+pub use self::steps::attach::{step_attach, step_attach_recover};
+pub use self::steps::doc::{step_doc, step_doc_verify};
+pub use self::steps::policy::{step_projection_checkpoints, step_self_keys};
+pub(crate) use self::steps::repair::step_recipient_refresh;
+#[cfg(test)]
+pub(crate) use self::steps::repair::{
+    step_left_out_folder_fixtures, step_recipient_refresh_fixtures,
+};
+pub use self::steps::step_http;
+pub(crate) use self::transport::manifest_epoch;
+pub use self::transport::{
+    coordinator, coordinator_lanes, error, false_deletions, http, http_preparation, realtime,
+    remote_reset, signed_reads, verified_read, ws_codec,
+};
+pub use self::trust::{
+    auth, device_chain, device_chain_history, principal_sync, recipient_checkpoints, session_root,
+    user_identity_step,
+};
+pub(crate) use self::trust::{
+    device_chain_step, device_keys, named_identity, root_founders, vouched_users,
+};
+#[cfg(test)]
+pub(crate) use self::trust::{held_people_fixtures, recite_test_fixtures, unread_people_tests};
+
+#[cfg(test)]
+pub(crate) use self::crawl::refused_folder::explain_refused_folder;
+pub(crate) use self::deletions::purge_claim::fetch_and_commit_claim;
+pub use self::documents::record_writer::{
     RecordWriter, RecordWriterScope, derive_record_peer_id, draw_new_row_salt, new_record_writer,
     new_record_writer_for_signer, resolve_record_writer, resolve_record_writer_for_signer,
 };
-pub use self::served_organization::check_known_organization;
-pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};
-pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
+pub use self::runner::executor_authz::build_document_write_authorizations_for_updates;
+pub use self::runner::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
+#[cfg(test)]
+pub(crate) use self::runner::executor_keys::persist_verified_container_path_checkpoints;
+pub(crate) use self::runner::executor_peer_collect::collect_missing_projection_signer_users;
+pub use self::runner::executor_principal_signers::resolve_policy_signers_for_bundle;
+pub use self::runner::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
+pub(crate) use self::steps::doc::step_doc_finalize::carry_or_merge_doc_edits;
+pub use self::steps::repair::step_recipient_refresh::{MutationPorts, RecipientReads};
+pub use self::transport::error::{OwnDeviceFault, STEP_HTTP_YIELD_MARKER, SyncError};
+pub(crate) use self::transport::hex_digest::hex_nibble;
+pub use self::transport::hex_digest::{decode_sha256_hex, hex_lower, is_sha256_hex};
+pub(crate) use self::transport::primitives::artifact_undefined;
+pub use self::transport::primitives::{
+    MAX_SAFE_JS_INTEGER, artifact_from_json, f64_to_u64, validate_path_segment, verify_obligations,
+};
+pub use self::transport::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
+pub use self::trust::device_chain_warmup::{
+    WarmedScopedChain, warm_missing_projection_device_signers,
+    warm_missing_projection_device_signers_for_org,
+};
+pub use self::trust::organization_admins::OrganizationAdmins;
+pub use self::trust::people_with_newer_keys::MAX_WORKFLOW_HTTP_STEPS;
+pub use self::trust::principal_sync_fetch::{
+    PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_authority_and_resolver,
+    sync_principal_policy_with_resolver,
+};
+pub use self::trust::served_organization::check_known_organization;
+
+#[cfg(test)]
+pub(crate) mod tests;

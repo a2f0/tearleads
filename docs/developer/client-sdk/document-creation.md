@@ -59,7 +59,7 @@ Read its links from the result's `writerProjection`; container discovery
 places the local record. Verification failures and
 unexpected errors can also reject the promise; handle rejection as well as
 `null`. The normal document store supplies the failure recording, retry, and
-generation checks. See the [create workflow](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_promote.rs)
+generation checks. See the [create workflow](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_promote.rs)
 for the control flow and adoption rules.
 
 `buildMaterializedDocumentCreatePlan` builds the signed/encrypted creation
@@ -78,7 +78,7 @@ document store compose them.
 
 New headless document-store behavior tests belong beside the Rust engine editing
 session tests
-([`editing_sessions_tests.rs`](../../../packages/core/crates/tearleads-engine/src/editing_sessions_tests.rs))
+([`editing_sessions_tests.rs`](../../../packages/core/crates/tearleads-engine/src/editing/tests/editing_sessions_tests.rs))
 and the SDK engine-client tests
 ([`packages/client-sdk/src/engine/`](../../../packages/client-sdk/src/engine/)).
 The similarly named app directory contains existing integration tests using

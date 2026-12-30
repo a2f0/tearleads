@@ -405,7 +405,7 @@ pub(crate) fn copy_zeroized_secrets(secrets: &[Zeroizing<[u8; 32]>]) -> Zeroizin
     Zeroizing::new(secrets.iter().map(|s| **s).collect())
 }
 
-/// Returns `true` when `fetch_and_open_user_device_keys` (`sync/device_keys.rs`)
+/// Returns `true` when `fetch_and_open_user_device_keys` (`sync/trust/device_keys.rs`)
 /// reported that the server's `/auth/device-state/keys` head moved concurrently
 /// past the chain head we just fetched.
 ///
@@ -417,3 +417,6 @@ pub(crate) fn is_stale_device_chain_head_key_error(err: &SyncError) -> bool {
         SyncError::Protocol(msg) if msg.contains("does not match verified device chain head")
     )
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -360,7 +360,7 @@ content record, and key epoch. Its IV is the base IV with the chunk index
 XORed into the last four bytes. Its additional data binds those names, the
 chunk's index and length, the chunk size and count, the plaintext length, and
 the header's metadata and nonce-domain hashes
-([`crypto_blobs.rs`](../packages/core/crates/tearleads-engine/src/sync/crypto_blobs.rs)).
+([`crypto_blobs.rs`](../packages/core/crates/tearleads-engine/src/sync/keys/crypto_blobs.rs)).
 The object's length is
 the header's plus the plaintext's plus 16 bytes per chunk; `blobs.byte_length`
 records it, and `blobs.sha256` is the SHA-256 of the whole object.

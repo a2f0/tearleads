@@ -16,16 +16,16 @@ use tearleads_client::repos::verified_manifests::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::super::SyncError;
-use super::super::projections_citations::{
-    compute_access_manifest_bundle_digest, compute_container_kek_level_digest,
-    to_served_access_manifest_bundle,
-};
-use super::super::signed_places::encode_readers_json;
 use super::ack_verify::expected_targets_json;
 use super::plan_helpers::sort_container_wraps_canonically;
 use super::wire_types::{
     ContainerCreateWithMetadataAck, ContainerMutationAck, ContainerMutationPlanHead,
     ContainerReciteAck,
+};
+use crate::sync::crawl::signed_places::encode_readers_json;
+use crate::sync::proj::projections_citations::{
+    compute_access_manifest_bundle_digest, compute_container_kek_level_digest,
+    to_served_access_manifest_bundle,
 };
 
 /// Atomically persists a batch of verified container mutation acknowledgements

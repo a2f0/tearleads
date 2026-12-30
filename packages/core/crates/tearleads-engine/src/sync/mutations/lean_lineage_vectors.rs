@@ -19,16 +19,16 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingRefusalKind;
 
 use super::super::SyncError;
-use super::super::cited_paths_floors::{
+use super::projection_citations::{
+    assert_cited_ancestors_do_not_regress, assert_served_ancestors_descend_from_citations,
+};
+use super::projection_replay::{VerificationMemo, VerifiedContainerNode};
+use crate::sync::crawl::cited_paths_floors::{
     CitedPathFloors,
     assert_cited_ancestors_do_not_regress as assert_json_cited_ancestors_do_not_regress,
     assert_container_heads_descend_from_floors, collect_container_event_dependencies,
     descends_from,
 };
-use super::projection_citations::{
-    assert_cited_ancestors_do_not_regress, assert_served_ancestors_descend_from_citations,
-};
-use super::projection_replay::{VerificationMemo, VerifiedContainerNode};
 
 const FIXTURE: &str = include_str!("../../../../../../../formal/lean/vectors/access.json");
 

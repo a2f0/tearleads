@@ -13,9 +13,6 @@ use super::super::crypto_dek_wrap::{
     sign_document_content_key_bundle, wrap_document_dek_for_container,
 };
 use super::super::document_write::random_uuid_v4;
-use super::super::projections_citations::{
-    compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
-};
 use super::author::{
     AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
     sign_access_event,
@@ -23,6 +20,9 @@ use super::author::{
 use super::plan_create::ContainerCreatePlan;
 use super::plan_helpers::{
     path_refs_from_bundles, read_projection_leaf, unique_sorted_path_hashes,
+};
+use crate::sync::proj::projections_citations::{
+    compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
 };
 
 /// Authored metadata document create plan paired with `POST /containers/with-metadata-document`.

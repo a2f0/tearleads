@@ -154,3 +154,6 @@ pub use session_types::{
     can_write_effective_access_level, normalize_effective_access_level, normalize_icon_id,
     read_stored_document_icon, resolve_export_base_version, write_stored_document_icon,
 };
+
+#[cfg(test)]
+pub(crate) mod tests;

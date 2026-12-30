@@ -236,7 +236,7 @@ pub(super) fn verify_device_chain_links(
         }
     }
     // Always settle ML-DSA-87 signature obligations FIRST (matching
-    // `sync/device_chain.rs` and `settleKeyingOutcome`) before surfacing any
+    // `sync/trust/device_chain.rs` and `settleKeyingOutcome`) before surfacing any
     // structural/transition refusal recorded on a later link.
     verify_obligations(&obligations)?;
     if let Some(err) = advance_err {

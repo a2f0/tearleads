@@ -80,8 +80,8 @@ an outage.
 
 - [`packages/api/src/services/blobs/multipartStageCleanup.pg.test.ts`](../../packages/api/src/services/blobs/multipartStageCleanup.pg.test.ts)
 - [`packages/api-client/src/ApiClient.attachmentRefresh.test.ts`](../../packages/api-client/src/ApiClient.attachmentRefresh.test.ts)
-- [`packages/core/crates/tearleads-engine/src/sync_attachments_upload_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync_attachments_upload_tests.rs)
-- [`packages/core/crates/tearleads-engine/src/sync_attachments_upload_edge_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync_attachments_upload_edge_tests.rs)
-- [`packages/core/crates/tearleads-engine/src/sync/step_machine_attach_security_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_machine_attach_security_tests.rs)
+- [`packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_upload_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_upload_tests.rs)
+- [`packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_upload_edge_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync/tests/sync_attachments_upload_edge_tests.rs)
+- [`packages/core/crates/tearleads-engine/src/sync/steps/step_machine_attach_security_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync/steps/step_machine_attach_security_tests.rs)
 
 The PostgreSQL cleanup tests run in `bun run test:postgres-concurrency`.

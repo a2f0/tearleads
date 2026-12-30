@@ -350,3 +350,6 @@ pub struct RestoreLocalBackupResult {
     /// file does not have their content.
     pub dropped_file_count: usize,
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

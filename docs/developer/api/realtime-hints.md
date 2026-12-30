@@ -94,7 +94,7 @@ outside a shared organization roster.
   offline, logout, and user switch.
 
 The Rust realtime coordinator handles `resync_required` in
-[`realtime_hints.rs`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs)
+[`realtime_hints.rs`](../../../packages/core/crates/tearleads-engine/src/sync/transport/realtime_hints.rs)
 by evicting cached projections for the affected `containerIds` and scheduling a
 forced refresh before subsequent reads. Refreshing HTTP caches alone does not
 invalidate projections held by open document sessions.

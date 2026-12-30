@@ -8,7 +8,7 @@ receipt or a later descendant.
 | --- | --- |
 | `CapturePredecessor` | [`seal_principal_mutation`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal_codec.rs) and [`open_principal_mutation`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal_codec.rs) own sealed predecessor mutation evidence before dispatch; [`assert_authored_principal_operation_receipt`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal_codec.rs) authenticates the receipt |
 | `Reader` | [`fetch_and_verify_principal_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs) and [`finalize_verified_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs) save a newer authenticated prefix and admit its checkpoint before the originating acknowledgement |
-| `PinOnlyReader` | [`advance_principal_policy_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs) (via [`commit_warmed_group_policies`](../../../packages/core/crates/tearleads-engine/src/sync/executor_principals.rs) and [`verify_and_commit_document_purge_proof`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs)) pins a verified head without advancing this scope's prefix |
+| `PinOnlyReader` | [`advance_principal_policy_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs) (via [`commit_warmed_group_policies`](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_principals.rs) and [`verify_and_commit_document_purge_proof`](../../../packages/core/crates/tearleads-engine/src/sync/deletions/purge.rs)) pins a verified head without advancing this scope's prefix |
 | `UncoveredPin` | [`assert_no_checkpoint_rollback`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs) and [`save_current_principal_policy_bundle`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy.rs) guard a receipt older than a newer checkpoint pin without regressing or overwriting newer progress |
 | `UncoveredPinIsNotIncident` | `save_current_principal_policy_bundle` treats an older receipt against a newer durable checkpoint as a non-incident no-op until scoped history covers the pin |
 | `RecoverAndRetry` / `RetryDeferredReceipt` | A later `fetch_and_verify_principal_policy_history` call covers the pin, and [`persist_committed_policy_bundles`](../../../packages/core/crates/tearleads-runtime/src/org/commands_remote_org_policy_persist.rs) or [`recover_journaled_principal_mutation`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal.rs) settles the receipt |
@@ -42,6 +42,6 @@ independently remove predecessor capture, receipt ancestry, monotonic
 publication, CAS retry, uncovered-pin deferral and the deferred receipt's
 recovery/retry.
 
-[`admin_policy_history_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_security_tests.rs)
+[`admin_policy_history_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_history_security_tests.rs)
 exercises principal policy history checkpoints, rollback refusal, and concurrent
 fork detection in the Rust engine.

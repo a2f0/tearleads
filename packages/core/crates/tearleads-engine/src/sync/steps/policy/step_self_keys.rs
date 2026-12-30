@@ -1,0 +1,301 @@
+//! Mid-session own-device chain and key-epoch refresh sub-machine
+//! (`SelfKeyEpochRefreshStep`), allowing a surviving enrolled device to recover
+//! newer user key epochs (`GET /auth/device-states/{self}` +
+//! `GET /auth/device-state/keys`) when another device removed a device and
+//! rotated personal-org or shared-group keys.
+
+use std::fmt;
+
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
+    save_user_device_enrollment,
+};
+use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
+use zeroize::Zeroizing;
+
+use crate::auth::current_enrollment::{
+    enrollment_with_epochs, open_key_epochs, removed_enrollment,
+};
+use crate::auth::device_enrollment::{decode_enrollment_keys, decode_key_epoch_secrets};
+
+use crate::sync::keys::crypto::derive_user_encryption_key_pair;
+use crate::sync::mutations::UserEncryptionTarget;
+use crate::sync::runner::executor::DefaultSyncLaneExecutor;
+use crate::sync::steps::step_http::{
+    StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
+    require_incoming_response,
+};
+use crate::sync::trust::device_chain::SyncedUserDeviceChain;
+use crate::sync::trust::device_chain_step::{
+    ChainSyncProgress, DeviceChainSyncStep, DeviceChainTarget,
+};
+use crate::sync::{SyncError, f64_to_u64, hex_lower};
+
+struct SelfChainFetchState {
+    user_id: String,
+    enrollment: UserDeviceEnrollment,
+    device_enc_sk: Zeroizing<Vec<u8>>,
+    chain: DeviceChainSyncStep,
+}
+
+struct AwaitSelfKeysState {
+    user_id: String,
+    enrollment: UserDeviceEnrollment,
+    device_enc_sk: Zeroizing<Vec<u8>>,
+    synced: SyncedUserDeviceChain,
+}
+
+enum SelfKeyRefreshPhase {
+    Init,
+    SyncChain(Box<SelfChainFetchState>),
+    AwaitKeys(Box<AwaitSelfKeysState>),
+    Done,
+}
+
+/// Resumable step sub-machine refreshing the authenticated user's own device
+/// chain and recovering any newer user key epochs wrapped for this enrolled
+/// device.
+pub(in crate::sync) struct SelfKeyEpochRefreshStep {
+    phase: SelfKeyRefreshPhase,
+}
+
+impl fmt::Debug for SelfKeyEpochRefreshStep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SelfKeyEpochRefreshStep")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Installs recovered `1..=head_epoch` user key epoch secrets into `exec`'s
+/// `caller_keys` and updates `user_targets[user_id]` to the latest epoch.
+/// Returns `true` if at least one new user ML-KEM secret key was added.
+///
+/// # Errors
+/// Returns [`SyncError`] if deriving any ML-KEM-1024 keypair fails.
+pub fn install_user_key_epochs_into_executor(
+    exec: &mut DefaultSyncLaneExecutor,
+    user_id: &str,
+    head_state_hash: &str,
+    ordered_secrets: &[[u8; 32]],
+) -> Result<bool, SyncError> {
+    let mut added_any = false;
+    let mut latest: Option<(u32, Vec<u8>, String)> = None;
+    for (idx, secret) in ordered_secrets.iter().enumerate() {
+        let pair = derive_user_encryption_key_pair(secret)?;
+        let fp = hex_lower(&sha256_bytes(&pair.public_key));
+        if !exec
+            .caller_keys()
+            .user_secret_keys_by_fingerprint
+            .contains_key(&fp)
+        {
+            let _ = exec
+                .caller_keys_mut()
+                .user_secret_keys_by_fingerprint
+                .insert(fp.clone(), pair.secret_key);
+            added_any = true;
+        }
+        if let Ok(epoch) = u32::try_from(idx + 1) {
+            latest = Some((epoch, pair.public_key, fp));
+        }
+    }
+    if let Some((epoch, public_key, key_fingerprint)) = latest
+        && !head_state_hash.is_empty()
+    {
+        exec.register_user_target(UserEncryptionTarget {
+            user_id: user_id.to_owned(),
+            user_device_state_hash: head_state_hash.to_owned(),
+            user_key_epoch: epoch,
+            public_key,
+            key_fingerprint,
+        });
+    }
+    Ok(added_any)
+}
+
+impl SelfKeyEpochRefreshStep {
+    #[must_use]
+    pub(in crate::sync) const fn new() -> Self {
+        Self {
+            phase: SelfKeyRefreshPhase::Init,
+        }
+    }
+
+    #[inline(never)]
+    pub(in crate::sync) fn step<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<bool>, SyncError> {
+        match std::mem::replace(&mut self.phase, SelfKeyRefreshPhase::Done) {
+            SelfKeyRefreshPhase::Init => {
+                let Some(state) = prepare_chain_sync(deps)? else {
+                    return Ok(SyncStepProgress::Done(false));
+                };
+                self.advance_chain_sync(deps, state, None)
+            }
+            SelfKeyRefreshPhase::SyncChain(state) => {
+                self.advance_chain_sync(deps, state, incoming.take())
+            }
+            SelfKeyRefreshPhase::AwaitKeys(state) => {
+                let raw = require_incoming_response(incoming.take(), "self_key_refresh_keys")?;
+                Ok(SyncStepProgress::Done(Self::handle_keys_response(
+                    deps, &state, raw,
+                )?))
+            }
+            SelfKeyRefreshPhase::Done => Ok(SyncStepProgress::Done(false)),
+        }
+    }
+
+    fn advance_chain_sync<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut state: Box<SelfChainFetchState>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<bool>, SyncError> {
+        let request = match state.chain.step_with_deps(deps, incoming)? {
+            ChainSyncProgress::NeedHttp(req) => {
+                self.phase = SelfKeyRefreshPhase::SyncChain(state);
+                Some(req)
+            }
+            ChainSyncProgress::NoChain(_) => None,
+            ChainSyncProgress::Synced(synced) => self.request_newer_keys(deps, *state, *synced)?,
+        };
+        Ok(request.map_or(SyncStepProgress::Done(false), SyncStepProgress::NeedHttp))
+    }
+
+    /// Asks for this device's key envelopes if the chain names an epoch it lacks.
+    fn request_newer_keys<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        state: SelfChainFetchState,
+        synced: SyncedUserDeviceChain,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        if let Some(removed) = removed_enrollment(&state.enrollment, &synced, deps.env.now_iso) {
+            let _ = save_user_device_enrollment(deps.storage, &removed, false)?;
+            return Ok(None);
+        }
+        if synced.advance.head.is_none() {
+            return Ok(None);
+        }
+        let head_epoch = usize::try_from(f64_to_u64(synced.chain.head_key_epoch)?).unwrap_or(0);
+        let stored_secrets =
+            decode_key_epoch_secrets(&state.enrollment.key_epoch_secrets).unwrap_or_default();
+        if let Some(head_state) = synced.advance.head.as_ref() {
+            let secret_refs: Vec<&[u8; 32]> =
+                stored_secrets.iter().map(std::ops::Deref::deref).collect();
+            let _ = crate::sync::documents::peer_claim::cache_own_device_labels_from_entries(
+                deps.storage,
+                deps.crypto,
+                deps.env.api_origin,
+                &state.user_id,
+                &head_state.devices,
+                &secret_refs,
+                deps.env.now_iso,
+            );
+        }
+        let head_fp = &synced.chain.head_user_encryption_key_fingerprint;
+        if stored_secrets.len() >= head_epoch
+            && deps
+                .exec
+                .caller_keys()
+                .user_secret_keys_by_fingerprint
+                .contains_key(head_fp)
+        {
+            return Ok(None);
+        }
+        let req =
+            deps.env
+                .build_json_request(HttpMethod::Get, "/auth/device-state/keys", None, true)?;
+        self.phase = SelfKeyRefreshPhase::AwaitKeys(Box::new(AwaitSelfKeysState {
+            user_id: state.user_id,
+            enrollment: state.enrollment,
+            device_enc_sk: state.device_enc_sk,
+            synced,
+        }));
+        Ok(Some(req))
+    }
+
+    fn handle_keys_response<P: StepPorts>(
+        deps: &mut StepRuntimeDeps<'_, P>,
+        state: &AwaitSelfKeysState,
+        raw: Result<HttpResponse, PortError>,
+    ) -> Result<bool, SyncError> {
+        let resp = match decode_step_json_response(raw) {
+            Ok(val) => val,
+            Err(SyncError::HttpStatus(http)) if matches!(http.status, 403 | 404) => {
+                return Ok(false);
+            }
+            Err(err) => return Err(err),
+        };
+        let recovered = open_key_epochs(&resp, deps.crypto, &state.synced, &state.device_enc_sk)?;
+        let (updated, secrets) = enrollment_with_epochs(
+            &state.enrollment,
+            &state.synced,
+            &recovered,
+            deps.env.now_iso,
+        )?;
+        let _ = save_user_device_enrollment(deps.storage, &updated, false)?;
+        if let Some(head_state) = state.synced.advance.head.as_ref() {
+            let secret_refs: Vec<&[u8; 32]> = secrets.iter().collect();
+            let _ = crate::sync::documents::peer_claim::cache_own_device_labels_from_entries(
+                deps.storage,
+                deps.crypto,
+                deps.env.api_origin,
+                &state.user_id,
+                &head_state.devices,
+                &secret_refs,
+                deps.env.now_iso,
+            );
+        }
+        install_user_key_epochs_into_executor(
+            deps.exec,
+            &state.user_id,
+            &updated.chain_state_hash,
+            &secrets,
+        )
+    }
+}
+
+fn prepare_chain_sync<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+) -> Result<Option<Box<SelfChainFetchState>>, SyncError> {
+    let user_id = deps.exec.author().signer_user_id.clone();
+    let Some(enrollment) = get_user_device_enrollment(deps.storage, deps.env.api_origin, &user_id)?
+    else {
+        return Ok(None);
+    };
+    if enrollment.status != DeviceEnrollmentStatus::Enrolled {
+        return Ok(None);
+    }
+    let Some(pin) = get_trusted_user_identity_pin(deps.storage, deps.env.api_origin, &user_id)?
+    else {
+        return Ok(None);
+    };
+    let (Some(root_sig), Some(root_rec)) = (
+        decode_canonical_base64(&pin.signing_public_key),
+        decode_canonical_base64(&pin.encapsulation_public_key),
+    ) else {
+        return Ok(None);
+    };
+    if root_sig.len() != ML_DSA87_PUBLIC_KEY_BYTES || root_rec.len() != ML_KEM1024_PUBLIC_KEY_BYTES
+    {
+        return Ok(None);
+    }
+    let keys = decode_enrollment_keys(&enrollment)?;
+    Ok(Some(Box::new(SelfChainFetchState {
+        chain: DeviceChainSyncStep::new(DeviceChainTarget {
+            organization_id: None,
+            user_id: user_id.clone(),
+            root_signing_public_key: root_sig,
+            root_recovery_public_key: root_rec,
+            starting_chain: None,
+        }),
+        user_id,
+        enrollment,
+        device_enc_sk: keys.encapsulation_secret_key,
+    })))
+}

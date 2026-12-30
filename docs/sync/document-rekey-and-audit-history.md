@@ -231,7 +231,7 @@ Every accepted document update stores the writer's signed write header in
 The API verifies the header before it accepts an update. Every client verifies
 it again on every synced update: it recomputes the ciphertext hash and the
 metadata hash from the served record and checks the writer's signature
-([`document_write.rs`](../../packages/core/crates/tearleads-engine/src/sync/document_write.rs)).
+([`document_write.rs`](../../packages/core/crates/tearleads-engine/src/sync/documents/document_write.rs)).
 A tampered ciphertext, version vector, or plaintext HMAC therefore
 [fails closed](../glossary/access.md#fail-closed) on the client.
 

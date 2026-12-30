@@ -15,12 +15,8 @@ use tearleads_client::repos::intents::{
 };
 
 use super::super::SyncError;
-use super::super::document_stale_heal_support::req_field;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::http::SyncHttpClient;
-use super::super::projections_citations::HeldProjectionCitations;
-use super::super::refuted_roles::fetch_and_verify_destination;
-use super::super::signed_places::would_wait_for_signed_child_place;
 use super::super::step_projection_checkpoints::container_projection_is_current;
 #[cfg(test)]
 use super::create_adoption_verify::verify_adoptable_self_authored_create;
@@ -30,6 +26,10 @@ use super::wire_types::{
     park_or_propagate_intent_http_error,
 };
 use super::workflows::{CreatedContainerResult, create_container};
+use crate::sync::crawl::refuted_roles::fetch_and_verify_destination;
+use crate::sync::crawl::signed_places::would_wait_for_signed_child_place;
+use crate::sync::documents::document_stale_heal_support::req_field;
+use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_recipient_refresh::MutationPorts;
 
 const CODE_CONTAINER_ALREADY_EXISTS: &str = "container_already_exists";

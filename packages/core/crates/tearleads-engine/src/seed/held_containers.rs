@@ -45,9 +45,9 @@ mod tests {
     use tearleads_core::canonical::StringMap;
 
     use super::*;
-    use crate::sync_container_query_helpers::encode_container_query_response;
-    use crate::sync_container_stale_projection_helpers::World;
-    use crate::sync_container_test_helpers::{
+    use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+    use crate::sync::tests::sync_container_stale_projection_helpers::World;
+    use crate::sync::tests::sync_container_test_helpers::{
         DynamicMockHttp, authed_mock_client, make_ctx, signer_keys_for,
     };
     use crate::test_support::FixedClock;

@@ -8,9 +8,9 @@ adversarial-API simulator (`tearleads-sim`).
 
 ## `tearleads-engine::sync::SyncEngine`
 
-[`coordinator.rs`](../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)
+[`coordinator.rs`](../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs)
 and
-[`coordinator_lanes.rs`](../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs)
+[`coordinator_lanes.rs`](../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator_lanes.rs)
 compose the shared Rust lane admission primitives from
 [`tearleads-client/src/sync/lane.rs`](../../packages/core/crates/tearleads-client/src/sync/lane.rs)
 (`select_coordinator_lane`, `transition_sync_lane_run`,

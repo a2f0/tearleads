@@ -76,10 +76,10 @@ Hydration and key methods:
 Modules:
 [`tearleads-client/src/sync/reconciliation.rs`](../../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs)
 and
-[`tearleads-engine/src/sync/coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)
-([`coordinator_lanes.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs),
-[`coordinator_step.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator_step.rs),
-and [`realtime.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs)).
+[`tearleads-engine/src/sync/transport/coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs)
+([`coordinator_lanes.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator_lanes.rs),
+[`coordinator_step.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator_step.rs),
+and [`realtime.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/transport/realtime.rs)).
 
 The sole owner of remote reconciliation. `SyncEngine` schedules prioritized
 lanes (`Structural < Document < Blob`) with offline tolerance and exponential
@@ -117,10 +117,10 @@ Work items and the functions that perform them:
 
 | Work item | Implementation |
 | --- | --- |
-| container hydration | [`containers.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/containers.rs) / [`containers_root_crawl.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/containers_root_crawl.rs) |
-| document discovery | [`containers_docs.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs) (batched, per-container) |
-| metadata sync | [`executor_doc.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/executor_doc.rs) / [`container_metadata_ops.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/container_metadata_ops.rs) |
-| writer projection | [`projections_verify.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/projections_verify.rs) (on document sync) |
+| container hydration | [`containers.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers.rs) / [`containers_root_crawl.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_root_crawl.rs) |
+| document discovery | [`containers_docs.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_docs.rs) (batched, per-container) |
+| metadata sync | [`executor_doc.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc.rs) / [`container_metadata_ops.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/container_metadata_ops.rs) |
+| writer projection | [`projections_verify.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/proj/projections_verify.rs) (on document sync) |
 
 Scheduling policy (active-first, then idle backfill):
 
@@ -156,7 +156,7 @@ A reload can land anywhere in that, and a start with a cached tree raises no
 hint for a lane the tree already holds, so a lane cut short must say so
 durably. Its `container_documents` row
 in `container_sync_watermarks` does
-([`containers_docs.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs),
+([`containers_docs.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_docs.rs),
 [`watermarks.rs`](../../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs)):
 
 | Durable evidence | Lane state |
@@ -193,7 +193,7 @@ schedules periodic watermarked catch-up sweeps (default 60s) without letting
 flapping reconnect attempts reset the timer, cancelling it as soon as realtime
 connects, prerequisites drop, or the service stops. Quiet settled folders cost
 zero document-lane listings;
-[`sync_coordinator_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync_coordinator_tests.rs)
+[`sync_coordinator_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_coordinator_tests.rs)
 covers cut-short boots and unacknowledged catch-up.
 
 #### Document content pull policy
@@ -213,7 +213,7 @@ Discovery itself does not open documents.
 
 The device-first scope opens them instead, in the background, whatever the host
 is showing. The sync coordinator
-([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)),
+([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs)),
 started and stopped with the scope's reconciler, schedules discovered remote
 documents for background pulls. Opening a store pulls a document the device has
 not pulled yet, and a registered store is what a listing's owed read and later
