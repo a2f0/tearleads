@@ -21,7 +21,7 @@ use super::shared_org_rotation::KeyRenewal;
 use super::shared_org_rotation_current_groups::CurrentGroups;
 use super::shared_org_rotation_members::Progress;
 use super::shared_org_rotation_refusals::may_be_outdated;
-use super::shared_org_rotation_served_folder::{check_organization, named_people, wrapped_people};
+use super::shared_org_rotation_served_folder::{VerifiedFolderProjection, unverified_named_people};
 use crate::sync::mutations::ContainerMutationContext;
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{
@@ -40,17 +40,20 @@ pub(super) enum DirectFolder {
     Refused(super::shared_org_rotation_refusals::KeyRefusal),
 }
 
-/// Verifies `projection` and returns whether its key may be wrapped for a replaced one.
-fn is_outdated<S: StoragePort + ?Sized>(
+/// Verifies `projection` and returns it when its key may be wrapped for a replaced one.
+fn verify_if_outdated<S: StoragePort + ?Sized>(
     storage: &mut S,
     ctx: &ContainerMutationContext<'_>,
     look: &UnfinishedKeyLook,
     trust: &ResolvedRotationTrust,
-    projection: &Value,
-) -> Result<bool, SyncError> {
-    check_organization(projection, &ctx.author.organization_id)?;
-    ctx.accept(storage, projection)?;
-    Ok(may_be_outdated(look, trust, &wrapped_people(projection)?))
+    projection: Value,
+) -> Result<Option<VerifiedFolderProjection>, SyncError> {
+    let verified = VerifiedFolderProjection::verify(storage, ctx, projection)?;
+    if may_be_outdated(look, trust, &verified.wrapped_people()?) {
+        Ok(Some(verified))
+    } else {
+        Ok(None)
+    }
 }
 
 impl<S, H, K, R, C> KeyRenewal<'_, '_, S, H, K, R, C>
@@ -180,7 +183,7 @@ where
         &mut self,
         groups: &CurrentGroups,
         batch: &[String],
-    ) -> Result<Vec<(String, Value)>, SyncError> {
+    ) -> Result<Vec<(String, VerifiedFolderProjection)>, SyncError> {
         let served = query_container_writer_projections(
             self.storage,
             self.client.as_sync_client_mut(),
@@ -196,26 +199,25 @@ where
                     projection,
                     ..
                 } => {
-                    people.extend(named_people(&projection));
+                    people.extend(unverified_named_people(&projection));
+                    let known = &self.trust.writer_signers;
+                    let missing_signers =
+                        collect_missing_projection_signer_users(&projection, known);
                     let sink = std::cell::RefCell::new(
                         crate::sync::executor::SignedAccessSideEffects::default(),
                     );
                     let ctx = groups.context(self.trust, &self.trust.user_targets, self.run, &sink);
                     let outdated_res =
-                        is_outdated(self.storage, &ctx, self.look, self.trust, &projection);
+                        verify_if_outdated(self.storage, &ctx, self.look, self.trust, projection);
                     self.effects.signed_access.merge(sink.into_inner());
                     match outdated_res {
-                        Ok(true) => {
-                            outdated.push((container_id, projection));
+                        Ok(Some(verified)) => {
+                            outdated.push((container_id, verified));
                             continue;
                         }
-                        Ok(false) => (container_id, Ok(())),
+                        Ok(None) => (container_id, Ok(())),
                         Err(err) => {
-                            let known = &self.trust.writer_signers;
-                            people.extend(collect_missing_projection_signer_users(
-                                &projection,
-                                known,
-                            ));
+                            people.extend(missing_signers);
                             (container_id, Err(err))
                         }
                     }

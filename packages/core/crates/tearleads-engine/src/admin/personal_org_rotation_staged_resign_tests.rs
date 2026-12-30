@@ -12,11 +12,15 @@ use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
-use crate::admin::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
+use crate::admin::personal_org_rotation::{
+    OrgRotationContext, PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
+};
+use crate::admin::personal_org_rotation_acks::{SignedPolicyRequest, VerifiedRotationProjection};
 use crate::admin::personal_org_rotation_remat::RekeyPlanState;
 use crate::admin::policy_mutations::{PrincipalHeadRef, compute_authored_policy_head};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SessionContext;
+use crate::sync::ids::{OrganizationId, PrincipalId};
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_STALE, ContainerMutationContext, ContainerRotationPlan,
     ContainerRotationPlanInput, ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS,
@@ -35,8 +39,8 @@ use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 use super::{
-    TEST_GROUP_ID, TEST_ORG_ID, TEST_USER_ID, build_personal_policies, dummy_head,
-    submit_with_carried_rekeys,
+    CarriedRekeySubmitInput, TEST_GROUP_ID, TEST_ORG_ID, TEST_USER_ID, build_personal_policies,
+    dummy_head, submit_with_carried_rekeys,
 };
 
 #[derive(Default)]
@@ -128,12 +132,18 @@ fn build_personal_resign_plan_state(
 
     let mut plan_state = RekeyPlanState {
         projections_by_id: BTreeMap::from([
-            ("ctr-root".to_owned(), root_plan.writer_projection.clone()),
+            (
+                "ctr-root".to_owned(),
+                VerifiedRotationProjection::from_test_value(root_plan.writer_projection.clone()),
+            ),
             (
                 "ctr-parent".to_owned(),
-                parent_plan.writer_projection.clone(),
+                VerifiedRotationProjection::from_test_value(parent_plan.writer_projection.clone()),
             ),
-            ("ctr-child".to_owned(), child_plan.writer_projection.clone()),
+            (
+                "ctr-child".to_owned(),
+                VerifiedRotationProjection::from_test_value(child_plan.writer_projection.clone()),
+            ),
         ]),
         authored_paths: vec![
             root_plan.writer_projection,
@@ -316,18 +326,24 @@ fn run_personal_resign_scenario(
     });
     let mut held = HeldProjectionCitations::default();
     let mut effects = PersonalOrgRotationEffects::default();
+    let mut ports = RotationPorts {
+        storage: &mut db,
+        client: &mut client,
+        crypto: &PureRustBulkCrypto,
+        rng: &mut rng,
+        held: &mut held,
+    };
+    let org_policy_req = SignedPolicyRequest::from_test_value(org_req);
     let res = submit_with_carried_rekeys(
-        &mut db,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
-        &actor,
-        TEST_ORG_ID,
-        TEST_GROUP_ID,
-        grp_req,
-        &org_req,
+        &mut ports,
         &ctx,
+        CarriedRekeySubmitInput {
+            actor: &actor,
+            organization_id: OrganizationId::new(TEST_ORG_ID),
+            group_id: PrincipalId::new(TEST_GROUP_ID),
+            group_policy_req: SignedPolicyRequest::from_test_value(grp_req),
+            org_policy_req: &org_policy_req,
+        },
         &mut fx.plan_state,
         &mut effects,
     )
@@ -442,17 +458,22 @@ fn personal_org_rotation_retries_404_stage_not_found_and_backs_off_on_limit_reac
                    actor: &PersonalOrgRotationActor<'_>| {
         let mut held = HeldProjectionCitations::default();
         let mut client = admin_client(http, &clock);
-        rotate_personal_org_after_device_removal(
-            db,
-            &mut client,
-            &PureRustBulkCrypto,
+        let mut ports = RotationPorts {
+            storage: db,
+            client: &mut client,
+            crypto: &PureRustBulkCrypto,
             rng,
-            &mut held,
-            actor,
-            ORG_ID,
+            held: &mut held,
+        };
+        rotate_personal_org_after_device_removal(
+            &mut ports,
+            &OrgRotationContext {
+                actor,
+                organization_id: OrganizationId::new(ORG_ID),
+                now_ms: NOW_MS,
+                now_iso: NOW_ISO,
+            },
             None,
-            NOW_MS,
-            NOW_ISO,
         )
     };
 

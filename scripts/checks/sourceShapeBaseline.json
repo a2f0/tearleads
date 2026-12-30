@@ -236,24 +236,6 @@
     "packages/core/crates/tearleads-engine/src/admin/metadata_container.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/admin/personal_org_rotation.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_acks.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_rekey.rs": {
-      "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_remat.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_staged.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_trust.rs": {
-      "rustTooManyArguments": 1
-    },
     "packages/core/crates/tearleads-engine/src/admin/policy_history_index_write.rs": {
       "rustTooManyArguments": 2
     },
@@ -271,9 +253,6 @@
     },
     "packages/core/crates/tearleads-engine/src/admin/roster_vouching_history.rs": {
       "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/admin/shared_org_rotation.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/auth/device_chain_read.rs": {
       "rustTooManyArguments": 1

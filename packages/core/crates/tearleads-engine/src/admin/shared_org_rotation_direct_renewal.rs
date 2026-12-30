@@ -1,7 +1,6 @@
 //! How one folder that is shared with a user by name gets its new key, or keeps the one it
 //! has. See [`super::shared_org_rotation_direct`].
 
-use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 
@@ -12,7 +11,7 @@ use super::shared_org_rotation_current_groups::CurrentGroups;
 use super::shared_org_rotation_direct::DirectFolder;
 use super::shared_org_rotation_members::{Progress, admit_recipients};
 use super::shared_org_rotation_refusals::refuse_folder;
-use super::shared_org_rotation_served_folder::{changed_above, folders_above, named_people};
+use super::shared_org_rotation_served_folder::VerifiedFolderProjection;
 use crate::sync::mutations::{
     UserEncryptionTarget, is_missing_projection_signer, missing_projection_signer,
     recite_held_pinned_descendants, rekey_container,
@@ -86,10 +85,10 @@ where
         &mut self,
         groups: &CurrentGroups,
         folder_id: &str,
-        projection: &Value,
+        projection: &VerifiedFolderProjection,
         renewed: &mut Vec<String>,
     ) -> Result<Progress, SyncError> {
-        let mut people = named_people(projection);
+        let mut people = projection.named_people();
         let mut admitted: StringSet = people.iter().cloned().collect();
         loop {
             let progress = admit_recipients(
@@ -141,7 +140,7 @@ where
         &mut self,
         groups: &CurrentGroups,
         folder_id: &str,
-        projection: &Value,
+        projection: &VerifiedFolderProjection,
         renewed: &mut Vec<String>,
     ) -> Result<Vec<String>, SyncError> {
         let targets = self.admitted_targets();
@@ -155,7 +154,7 @@ where
             self.crypto,
             self.rng,
             self.held,
-            projection,
+            projection.as_value(),
             None,
             &groups.context(self.trust, &targets, self.run, &sink),
             &mut self.effects.new_keks,
@@ -164,8 +163,8 @@ where
         // Folders above it may have been outdated and have new keys as well, even if this one
         // was refused then.
         let above = match &rekeyed {
-            Ok(rekeyed) => changed_above(projection, &rekeyed.writer_projection),
-            Err(_) if self.effects.new_keks.len() > keys_before => folders_above(projection),
+            Ok(rekeyed) => projection.changed_above(&rekeyed.writer_projection),
+            Err(_) if self.effects.new_keks.len() > keys_before => projection.folders_above(),
             Err(_) => Vec::new(),
         };
         self.note_new_keys(above, renewed);
