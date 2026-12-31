@@ -5,10 +5,10 @@ import {
   type VerifiedAccessEvent,
 } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
-import { canonicalJsonEquals } from "../../../utils/canonicalJson";
+import { canonicalJsonEquals } from "../../../../utils/canonicalJson";
+import { assertCanonicalStoredUuid } from "../canonicalStoredUuid";
+import { selectOneOrThrow } from "../selectOneOrThrow";
 import { accessEventDependencyHashes } from "./accessManifestJson";
-import { assertCanonicalStoredUuid } from "./canonicalStoredUuid";
-import { selectOneOrThrow } from "./selectOneOrThrow";
 
 /** The stored event row, and whether this statement inserted it. */
 export async function insertAccessEvent(

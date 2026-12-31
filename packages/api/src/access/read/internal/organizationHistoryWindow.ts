@@ -10,7 +10,7 @@ import {
   principalStatePayloadSelect,
   principalStateSelect,
   toStoredPrincipalState,
-} from "../../shared/internal/principalStateRecords";
+} from "../../shared/internal/principals/principalStateRecords";
 
 /** Reads organization directory rows in `[firstVersion, beforeVersion)` up to one bounded page. */
 export async function loadOrganizationHistoryWindow(

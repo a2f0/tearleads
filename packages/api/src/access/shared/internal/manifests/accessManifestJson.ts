@@ -13,8 +13,8 @@ import {
   documentLinkSetStateRecord,
   projectionReferencedPrincipalHeadRecord,
   projectionReferencedUserDeviceHeadRecord,
-} from "../../../keyingProjectionRecords";
-import { projectionPlainRecord } from "../../../keyingProjectionSchemas";
+} from "../../../../keyingProjectionRecords";
+import { projectionPlainRecord } from "../../../../keyingProjectionSchemas";
 
 export function accessEventDependencyHashes(
   event: VerifiedAccessEvent,

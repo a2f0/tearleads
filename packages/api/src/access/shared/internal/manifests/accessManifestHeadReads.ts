@@ -10,7 +10,7 @@ import {
   compareCanonicalStrings,
 } from "@tearleads/crypto";
 import { and, eq, inArray } from "drizzle-orm";
-import { uniqueSortedStrings as unique } from "../../../utils/array";
+import { uniqueSortedStrings as unique } from "../../../../utils/array";
 import {
   type StoredAccessManifestHead,
   toStoredAccessManifestHead,

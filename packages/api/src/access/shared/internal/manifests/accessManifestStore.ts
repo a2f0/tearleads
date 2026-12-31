@@ -14,11 +14,13 @@ import {
   type VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
 import { eq, lt } from "drizzle-orm";
-import { canonicalJsonEquals } from "../../../utils/canonicalJson";
+import { canonicalJsonEquals } from "../../../../utils/canonicalJson";
 import {
   recordTransactionLock,
   transactionHoldsLock,
-} from "../../../utils/transactionLocks";
+} from "../../../../utils/transactionLocks";
+import { isCanonicalStoredUuid } from "../canonicalStoredUuid";
+import { selectOneOrThrow } from "../selectOneOrThrow";
 import { insertAccessEvent } from "./accessEventStore";
 import { rememberInsertedAccessManifestBundle } from "./accessManifestBundleReads";
 import {
@@ -45,8 +47,6 @@ import {
   replaceAccessManifestContainerGrantProjection,
   replaceAccessManifestDocumentLinkProjection,
 } from "./accessManifestProjections";
-import { isCanonicalStoredUuid } from "./canonicalStoredUuid";
-import { selectOneOrThrow } from "./selectOneOrThrow";
 
 interface StoreVerifiedAccessManifestInput {
   readonly verifiedManifest: AnyVerifiedAccessManifest;
