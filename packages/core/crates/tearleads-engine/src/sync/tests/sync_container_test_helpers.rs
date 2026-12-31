@@ -215,6 +215,22 @@ pub(crate) fn make_system_folder_plan(
     system_slot: &str,
     alice: &UserActor,
 ) -> ContainerCreatePlan {
+    make_system_folder_plan_in(
+        rng,
+        &parent.writer_projection,
+        container_id,
+        system_slot,
+        alice,
+    )
+}
+
+pub(crate) fn make_system_folder_plan_in(
+    rng: &mut TestRng,
+    parent_projection: &Value,
+    container_id: &str,
+    system_slot: &str,
+    alice: &UserActor,
+) -> ContainerCreatePlan {
     build_child_container_create_plan(
         &PureRustBulkCrypto,
         rng,
@@ -222,7 +238,7 @@ pub(crate) fn make_system_folder_plan(
             container_id: Some(container_id),
             metadata_document_id: Some(&format!("meta-{container_id}")),
             system_slot: Some(system_slot),
-            parent_projection: &parent.writer_projection,
+            parent_projection,
             initial_group_grants: &[],
             author: &alice.author,
             caller_keys: &alice.caller_keys(),

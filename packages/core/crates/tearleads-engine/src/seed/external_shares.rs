@@ -237,10 +237,13 @@ where
         )?;
         return Ok(Some((false, proj.into_value())));
     }
+    if let Some(latest_root) = input.container_projections.get(input.root_id) {
+        input.root_projection = latest_root.clone();
+    }
     let display_name = unique_child_folder_name(lane.storage, input.root_id, display.display_name)?;
-    let (created, proj) = match create_or_fetch_named_container(
+    let outcome = create_or_fetch_named_container(
         lane,
-        input.root_projection.clone(),
+        &mut input.root_projection,
         &NamedContainerTarget {
             container_id: folder_id,
             system_slot: None,
@@ -251,7 +254,11 @@ where
         },
         &input.mutation_ctx,
         &mut input.known_keks,
-    )? {
+    )?;
+    let _ = input
+        .container_projections
+        .insert(input.root_id.to_owned(), input.root_projection.clone());
+    let (created, proj) = match outcome {
         NamedContainerOutcome::Created(p) => (true, p),
         NamedContainerOutcome::ExistingInPlace(p) => (false, p),
         NamedContainerOutcome::MovedElsewhere(_) => return Ok(None),

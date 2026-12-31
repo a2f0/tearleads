@@ -76,6 +76,9 @@ pub(crate) use self::trust::{
 #[cfg(test)]
 pub(crate) use self::trust::{held_people_fixtures, recite_test_fixtures, unread_people_tests};
 
+pub(crate) use self::crawl::containers::container_roles::{
+    confirm_signed_container, parse_signed_container_state,
+};
 #[cfg(test)]
 pub(crate) use self::crawl::refused_folder::explain_refused_folder;
 pub(crate) use self::deletions::purge_claim::fetch_and_commit_claim;
@@ -91,7 +94,9 @@ pub use self::runner::executor_chains::TrustedUserChainHistory;
 pub(crate) use self::runner::executor_chains::register_synced_chain_signers;
 #[cfg(test)]
 pub(crate) use self::runner::executor_keys::persist_verified_container_path_checkpoints;
-pub(crate) use self::runner::executor_peer_collect::collect_missing_projection_signer_users;
+pub(crate) use self::runner::executor_peer_collect::{
+    collect_missing_projection_signer_users, collect_missing_update_signer_users,
+};
 pub use self::runner::executor_workflows::{
     ContainerUnwrapRequest, CreateDocumentInContainerInput, DocumentSyncPassOutcome,
     DocumentSyncPrefetchOptions, FetchPurgeProofSpec, PromoteLocalDocumentParams,
@@ -109,9 +114,11 @@ pub(crate) use self::transport::primitives::{
 };
 pub use self::transport::primitives::{artifact_from_json, f64_to_u64, verify_obligations};
 pub use self::transport::writer_key_map::WriterKeyMap;
-pub(crate) use self::trust::device_chain_warmup::warm_missing_projection_device_signers;
 pub use self::trust::device_chain_warmup::{
     ProjectionSignerWarmup, ProjectionWireSlice, warm_missing_projection_device_signers_for_org,
+};
+pub(crate) use self::trust::device_chain_warmup::{
+    warm_missing_projection_device_signers, warm_pinned_users_device_signers_for_org,
 };
 pub(crate) use self::trust::organization_admins::VerifiedAdminsAuthorityToken;
 pub use self::trust::organization_admins::{OrganizationAdmins, VerifiedPolicyBundleRef};

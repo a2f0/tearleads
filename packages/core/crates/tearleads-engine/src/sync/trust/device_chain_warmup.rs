@@ -87,6 +87,34 @@ pub fn warm_missing_projection_device_signers_for_org<S, H, K>(
     scope: ProjectionSignerWarmup<'_>,
     projections: ProjectionWireSlice<'_>,
     signers: &mut WriterKeyMap,
+    warmed_chains: Option<&mut Vec<WarmedScopedChain>>,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let missing = projections.collect_missing_device_chain_users(signers);
+    warm_pinned_users_device_signers_for_org(
+        storage,
+        client,
+        scope,
+        missing,
+        signers,
+        warmed_chains,
+    )
+}
+
+/// Fetches and verifies device chains for every user in `missing_users` who
+/// already has a global trusted pin or org-observed pin in `storage` (filtered
+/// by `scope.only` when set) and registers their enrolled device signers in
+/// `signers`.
+pub(crate) fn warm_pinned_users_device_signers_for_org<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    scope: ProjectionSignerWarmup<'_>,
+    mut missing: StringSet,
+    signers: &mut WriterKeyMap,
     mut warmed_chains: Option<&mut Vec<WarmedScopedChain>>,
 ) -> Result<(), SyncError>
 where
@@ -94,7 +122,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut missing = projections.collect_missing_device_chain_users(signers);
     if let Some(trusted) = scope.only {
         missing.retain(|user_id| trusted.contains(user_id));
     }

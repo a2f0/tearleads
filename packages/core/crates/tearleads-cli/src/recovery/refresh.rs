@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::containers::list_all_containers;
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
+    upsert_trusted_user_identity_pin,
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
@@ -156,7 +157,8 @@ where
 {
     let crypto = PureRustBulkCrypto;
     let org_opt = (!ctx.organization_id.is_empty()).then_some(ctx.organization_id);
-    let require_known = matches!(
+    let filter_to_known = !matches!(recovery.user_gate, UserRefreshGate::Any);
+    let require_known_match = matches!(
         recovery.user_gate,
         UserRefreshGate::KnownUserOnly | UserRefreshGate::KnownUserMustAdvance
     );
@@ -168,13 +170,14 @@ where
             || sync
                 .executor
                 .trusted_user_chain_for_org(org_opt, uid)
-                .is_some();
-        if known || !require_known {
+                .is_some()
+            || get_trusted_user_identity_pin(storage, client.api_origin(), uid)?.is_some();
+        if known || !filter_to_known {
             matched_named_user = matched_named_user || known;
             let _ = users_to_refresh.insert(uid.clone());
         }
     }
-    if require_known && !matched_named_user {
+    if require_known_match && !matched_named_user {
         return Ok(false);
     }
     if recovery.refresh_own_chain {
