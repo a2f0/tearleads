@@ -366,12 +366,11 @@ fn record_policy_read_incident<H: EngineHostCallbacks>(
     now_iso: &str,
     err: &SyncError,
 ) {
-    use tearleads_engine::sync::step_projection_checkpoints::{
-        KeyingIncidentSubject, record_keying_security_incident,
-    };
-    record_keying_security_incident(
+    use tearleads_engine::sync::step_projection_checkpoints::record_principal_security_incident;
+    record_principal_security_incident(
         storage,
-        &KeyingIncidentSubject::principal(Some(api_origin), "principal.policy.recover"),
+        Some(api_origin),
+        "principal.policy.recover",
         err,
         now_iso,
     );

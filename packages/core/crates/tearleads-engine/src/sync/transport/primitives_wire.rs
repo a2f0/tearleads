@@ -1,5 +1,5 @@
 //! Explicit wire-JSON canonicalization boundary for keying [`ArtifactJson`]
-//! payloads exported by [`super::primitives`].
+//! payloads exported by [`super`].
 
 use serde_json::Value;
 use tearleads_core::canonical::canonicalize_json;

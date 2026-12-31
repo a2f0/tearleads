@@ -4,8 +4,8 @@
 use serde_json::json;
 
 use super::{
-    ContainerPathSliceWire, attach_authorizing_container_path,
-    parse_container_path_checkpoint_entries, parse_container_path_currency,
+    attach_authorizing_container_path, container_path_bundles, document_linked_container_paths,
+    parse_container_path_checkpoint_entry, parse_container_path_currency_entry,
     parse_document_checkpoint_wire, parse_document_manifest_currency,
 };
 use crate::sync::SyncError;
@@ -67,15 +67,11 @@ fn attach_authorizing_container_path_rejects_mismatched_doc_ids_and_moves_policy
 
 #[test]
 fn checkpoint_and_currency_parsers_refuse_missing_required_state_fields() {
-    let bad_path = vec![json!({
+    let bad_bundle = json!({
         "manifestHash": "h-1",
         "state": { "containerId": "ctr-1", "organizationId": "org-1" }
-    })];
-    let err =
-        parse_container_path_checkpoint_entries(ContainerPathSliceWire::from_wire(&bad_path), None)
-            .next()
-            .unwrap()
-            .unwrap_err();
+    });
+    let err = parse_container_path_checkpoint_entry(&bad_bundle, None).unwrap_err();
     assert!(matches!(err, SyncError::Protocol(ref msg) if msg.contains("integer epoch")));
 
     let missing_doc = json!({});
@@ -87,10 +83,8 @@ fn checkpoint_and_currency_parsers_refuse_missing_required_state_fields() {
     let bad_currency = json!({
         "path": [{ "state": { "organizationId": "org-1" } }]
     });
-    let err = parse_container_path_currency(ServedProjectionRef::from_wire(&bad_currency))
-        .next()
-        .unwrap()
-        .unwrap_err();
+    let bundles = container_path_bundles(ServedProjectionRef::from_wire(&bad_currency));
+    let err = parse_container_path_currency_entry(&bundles[0]).unwrap_err();
     assert!(matches!(err, SyncError::Protocol(_)));
 
     let ok_doc = json!({
@@ -162,5 +156,8 @@ fn parse_document_checkpoint_wire_collects_doc_and_linked_container_lineage() {
     );
     assert_eq!(parsed.ctr_links.get("ctr-h0"), Some(&(None, 1)));
     assert_eq!(parsed.ctr_links.get("ctr-pub-h1"), Some(&(None, 1)));
-    assert_eq!(parsed.linked_paths.len(), 2);
+    assert_eq!(
+        document_linked_container_paths(ServedProjectionRef::from_wire(&doc)).count(),
+        2
+    );
 }

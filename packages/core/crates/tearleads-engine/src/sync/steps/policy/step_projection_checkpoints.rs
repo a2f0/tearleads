@@ -14,6 +14,18 @@ use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
+pub(in crate::sync) use super::parse::step_projection_parse::{
+    ContainerPathSliceWire, collect_container_projection_links, collect_manifest_links,
+    linked_folder_leaf_id, linked_folder_paths,
+};
+use super::parse::step_projection_parse::{
+    ManifestLinkMap, ParsedManifestCurrencyRef, container_path_bundles,
+    document_linked_container_paths, extract_container_checkpoint_parts,
+    parse_container_path_checkpoint_entry, parse_container_path_currency_entry,
+    parse_document_checkpoint_wire, parse_document_linked_containers,
+    parse_document_manifest_currency, projection_has_document_manifest,
+};
+use super::step_projection::ProjectionTarget;
 use crate::backup::IncidentRecordingOutcome;
 use crate::sync::crawl::containers::container_roles as roles;
 pub use crate::sync::documents::document_link_set::submit::record_link_set_rewind_for_document;
@@ -21,17 +33,6 @@ use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use crate::sync::projections::{deletion, deletion_parse};
 use crate::sync::provenance::access_records as provenance;
-pub(in crate::sync) use crate::sync::steps::policy::parse::step_projection_parse::{
-    ContainerPathSliceWire, collect_container_projection_links, collect_manifest_links,
-    linked_folder_leaf_id, linked_folder_paths,
-};
-use crate::sync::steps::policy::parse::step_projection_parse::{
-    ParsedManifestCurrencyRef, extract_container_checkpoint_parts,
-    parse_container_path_checkpoint_entries, parse_container_path_currency,
-    parse_document_checkpoint_wire, parse_document_linked_containers,
-    parse_document_manifest_currency, projection_has_document_manifest,
-};
-use crate::sync::steps::policy::step_projection::ProjectionTarget;
 use crate::sync::steps::repair::step_repair_parse::ContainerProjectionRef;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::root_founders::{Founders, refused_root};
@@ -50,13 +51,15 @@ pub(in crate::sync) mod lineage;
 pub(in crate::sync) fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: ContainerPathSliceWire<'_>,
-    links: &StringMap<(Option<String>, i64)>,
+    links: &ManifestLinkMap,
     only_folders: Option<&Signatures>,
     is_newest: bool,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    for entry in parse_container_path_checkpoint_entries(path, only_folders) {
-        let entry = entry?;
+    for bundle in path.as_slice() {
+        let Some(entry) = parse_container_path_checkpoint_entry(bundle, only_folders)? else {
+            continue;
+        };
         advance_checked_checkpoint(
             storage,
             &AccessManifestCheckpoint {
@@ -101,10 +104,10 @@ pub(in crate::sync) fn advance_document_manifest_checkpoint<S: StoragePort + ?Si
             updated_at: now_iso.to_owned(),
         };
         advance_checked_checkpoint(tx, &checkpoint, &parsed.doc_links, is_newest)?;
-        for path in &parsed.linked_paths {
+        for path in document_linked_container_paths(doc_projection) {
             advance_container_path_checkpoints(
                 tx,
-                *path,
+                path,
                 &parsed.ctr_links,
                 only_folders,
                 is_newest,
@@ -173,8 +176,10 @@ pub(in crate::sync) fn overtaken_level<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: ServedProjectionRef<'_>,
 ) -> Result<Option<String>, SyncError> {
-    for entry in parse_container_path_currency(projection) {
-        let entry = entry?;
+    for bundle in container_path_bundles(projection) {
+        let Some(entry) = parse_container_path_currency_entry(bundle)? else {
+            continue;
+        };
         if !manifest_currency_is_current(storage, entry)? {
             return Ok(Some(entry.object_id.to_owned()));
         }
@@ -372,6 +377,18 @@ impl<'a> KeyingIncidentSubject<'a> {
             organization_id: None,
         }
     }
+}
+
+/// Best-effort durable persistence of a principal/auth `security_incidents` row.
+pub fn record_principal_security_incident<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: Option<&str>,
+    operation: &str,
+    err: &SyncError,
+    now_iso: &str,
+) -> IncidentRecordingOutcome {
+    let subject = KeyingIncidentSubject::principal(trust_domain, operation);
+    record_keying_security_incident(storage, &subject, err, now_iso)
 }
 
 /// Best-effort durable persistence of a `security_incidents` row if `err` has a

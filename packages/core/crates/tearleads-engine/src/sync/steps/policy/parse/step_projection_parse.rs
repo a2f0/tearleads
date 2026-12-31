@@ -76,6 +76,9 @@ impl<'a> ContainerPathSliceWire<'a> {
     }
 }
 
+/// Manifest lineage index mapping `manifestHash -> (previousManifestHash, epoch)`.
+pub(in crate::sync) type ManifestLinkMap = StringMap<(Option<String>, i64)>;
+
 /// Parsed verified manifest bundle fields needed to advance one checkpoint and
 /// record its access provenance.
 #[derive(Debug, Clone, Copy)]
@@ -88,12 +91,11 @@ pub(in crate::sync) struct ParsedManifestCheckpointEntry<'a> {
     pub(in crate::sync) bundle: &'a Value,
 }
 
-/// Parsed document checkpoint head, lineage link tables, and linked container paths.
+/// Parsed document checkpoint head and lineage link tables.
 pub(in crate::sync) struct ParsedDocumentCheckpointWire<'a> {
     pub(in crate::sync) doc_entry: ParsedManifestCheckpointEntry<'a>,
-    pub(in crate::sync) doc_links: StringMap<(Option<String>, i64)>,
-    pub(in crate::sync) ctr_links: StringMap<(Option<String>, i64)>,
-    pub(in crate::sync) linked_paths: Vec<ContainerPathSliceWire<'a>>,
+    pub(in crate::sync) doc_links: ManifestLinkMap,
+    pub(in crate::sync) ctr_links: ManifestLinkMap,
 }
 
 /// Parsed manifest checkpoint currency key `(object_kind, organization_id, object_id, epoch)`.
@@ -106,10 +108,7 @@ pub(in crate::sync) struct ParsedManifestCurrencyRef<'a> {
 }
 
 /// Collects `(previousManifestHash, epoch)` lineage links indexed by `manifestHash`.
-pub(in crate::sync) fn collect_manifest_links(
-    bundles: &[Value],
-    out: &mut StringMap<(Option<String>, i64)>,
-) {
+pub(in crate::sync) fn collect_manifest_links(bundles: &[Value], out: &mut ManifestLinkMap) {
     for bundle in bundles {
         let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str) else {
             continue;
@@ -132,7 +131,7 @@ pub(in crate::sync) fn collect_manifest_links(
 /// Collects all container manifest lineage links from `path` and `containerKeks[*].containerManifestHistory`.
 pub(in crate::sync) fn collect_container_projection_links(
     projection: &Value,
-    out: &mut StringMap<(Option<String>, i64)>,
+    out: &mut ManifestLinkMap,
 ) {
     if let Some(path) = projection.get("path").and_then(Value::as_array) {
         collect_manifest_links(path, out);
@@ -222,46 +221,56 @@ pub(in crate::sync) fn attach_authorizing_container_path(
     Ok(Some(Value::Object(meta_obj)))
 }
 
-/// Lazily parses each container path bundle into a [`ParsedManifestCheckpointEntry`],
-/// skipping entries excluded by `only_folders`.
-pub(in crate::sync) fn parse_container_path_checkpoint_entries<'a>(
-    path: ContainerPathSliceWire<'a>,
-    only_folders: Option<&'a Signatures>,
-) -> impl Iterator<Item = Result<ParsedManifestCheckpointEntry<'a>, SyncError>> + 'a {
-    path.as_slice().iter().filter_map(move |bundle| {
-        let mh = match req_field(bundle, "manifestHash", "container path bundle") {
-            Ok(mh) => mh,
-            Err(err) => return Some(Err(err)),
-        };
-        if only_folders.is_some_and(|sigs| !sigs.contains_folder(mh)) {
-            return None;
-        }
-        Some(parse_bundle_entry(
-            bundle,
-            mh,
-            "containerId",
-            "container path bundle",
-            "container path bundle.state",
-        ))
-    })
+/// Parses one container path bundle into a [`ParsedManifestCheckpointEntry`],
+/// returning `Ok(None)` when excluded by `only_folders`.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if required manifest/state fields are missing.
+pub(in crate::sync) fn parse_container_path_checkpoint_entry<'a>(
+    bundle: &'a Value,
+    only_folders: Option<&Signatures>,
+) -> Result<Option<ParsedManifestCheckpointEntry<'a>>, SyncError> {
+    let mh = req_field(bundle, "manifestHash", "container path bundle")?;
+    if only_folders.is_some_and(|sigs| !sigs.contains_folder(mh)) {
+        return Ok(None);
+    }
+    parse_bundle_entry(bundle, mh, "containerId", CONTAINER_BUNDLE_LABELS).map(Some)
 }
+
+#[derive(Clone, Copy)]
+struct BundleLabels {
+    state_label: &'static str,
+    missing_state: &'static str,
+    missing_epoch: &'static str,
+}
+
+const CONTAINER_BUNDLE_LABELS: BundleLabels = BundleLabels {
+    state_label: "container path bundle.state",
+    missing_state: "container path bundle missing state",
+    missing_epoch: "container path bundle.state missing integer epoch",
+};
+
+const DOCUMENT_BUNDLE_LABELS: BundleLabels = BundleLabels {
+    state_label: "documentManifest.state",
+    missing_state: "documentManifest missing state",
+    missing_epoch: "documentManifest.state missing integer epoch",
+};
 
 fn parse_bundle_entry<'a>(
     bundle: &'a Value,
     manifest_hash: &'a str,
     id_field: &str,
-    label: &str,
-    state_label: &str,
+    labels: BundleLabels,
 ) -> Result<ParsedManifestCheckpointEntry<'a>, SyncError> {
     let state = bundle
         .get("state")
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing state")))?;
-    let object_id = req_field(state, id_field, state_label)?;
-    let organization_id = req_field(state, "organizationId", state_label)?;
+        .ok_or_else(|| SyncError::protocol(labels.missing_state))?;
+    let object_id = req_field(state, id_field, labels.state_label)?;
+    let organization_id = req_field(state, "organizationId", labels.state_label)?;
     let epoch = state
         .get("epoch")
         .and_then(Value::as_i64)
-        .ok_or_else(|| SyncError::Protocol(format!("{state_label} missing integer epoch")))?;
+        .ok_or_else(|| SyncError::protocol(labels.missing_epoch))?;
     Ok(ParsedManifestCheckpointEntry {
         manifest_hash,
         object_id,
@@ -285,13 +294,7 @@ pub(in crate::sync) fn parse_document_checkpoint_wire(
         .get("documentManifest")
         .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
     let mh = req_field(manifest, "manifestHash", "documentManifest")?;
-    let doc_entry = parse_bundle_entry(
-        manifest,
-        mh,
-        "documentId",
-        "documentManifest",
-        "documentManifest.state",
-    )?;
+    let doc_entry = parse_bundle_entry(manifest, mh, "documentId", DOCUMENT_BUNDLE_LABELS)?;
     let mut doc_links = StringMap::new();
     collect_manifest_links(std::slice::from_ref(manifest), &mut doc_links);
     if let Some(hist) = raw.get("documentManifestHistory").and_then(Value::as_array) {
@@ -304,23 +307,27 @@ pub(in crate::sync) fn parse_document_checkpoint_wire(
     {
         collect_manifest_links(hist, &mut ctr_links);
     }
-    let mut linked_paths = Vec::new();
     for folder in linked_folder_paths(raw) {
         collect_container_projection_links(folder, &mut ctr_links);
-        if let Some(path) = folder.get("path").and_then(Value::as_array) {
-            linked_paths.push(ContainerPathSliceWire::from_wire(path));
-        }
     }
     Ok(ParsedDocumentCheckpointWire {
         doc_entry,
         doc_links,
         ctr_links,
-        linked_paths,
     })
 }
 
-/// Manifest lineage index mapping `manifestHash -> (previousManifestHash, epoch)`.
-pub(in crate::sync) type ManifestLinkMap = StringMap<(Option<String>, i64)>;
+/// Yields the `path` slice of each linked container projection on a document.
+pub(in crate::sync) fn document_linked_container_paths(
+    doc_projection: ServedProjectionRef<'_>,
+) -> impl Iterator<Item = ContainerPathSliceWire<'_>> {
+    linked_folder_paths(doc_projection.as_value()).filter_map(|folder| {
+        folder
+            .get("path")
+            .and_then(Value::as_array)
+            .map(|path| ContainerPathSliceWire::from_wire(path))
+    })
+}
 
 /// Extracts `(path, lineage_links)` for a verified container projection when `path` is an array.
 #[must_use]
@@ -353,18 +360,24 @@ fn parse_manifest_currency_ref<'a>(
     }))
 }
 
-/// Lazily yields [`ParsedManifestCurrencyRef`] entries along a container projection's `path`.
-pub(in crate::sync) fn parse_container_path_currency(
-    projection: ServedProjectionRef<'_>,
-) -> impl Iterator<Item = Result<ParsedManifestCurrencyRef<'_>, SyncError>> {
-    let path = projection
+/// Returns the `path` bundle slice on a container projection, or empty if absent.
+#[must_use]
+pub(in crate::sync) fn container_path_bundles(projection: ServedProjectionRef<'_>) -> &[Value] {
+    projection
         .as_value()
         .get("path")
         .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    path.iter().filter_map(|bundle| {
-        parse_manifest_currency_ref("container", "containerId", bundle).transpose()
-    })
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Parses one container path bundle's currency key, if `state` is present.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if `state` lacks `organizationId` or `containerId`.
+pub(in crate::sync) fn parse_container_path_currency_entry(
+    bundle: &Value,
+) -> Result<Option<ParsedManifestCurrencyRef<'_>>, SyncError> {
+    parse_manifest_currency_ref("container", "containerId", bundle)
 }
 
 /// Parses the document manifest currency key from `projection`, if `documentManifest.state` exists.
