@@ -6,7 +6,7 @@ use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
 use crate::sync::crawl::local_root_reconcile::{
-    collect_projection_bundles_by_hash, trace_create_manifest_bundle,
+    parse_container_projection_lineage, parse_lineage_bundle_map, trace_create_manifest_bundle,
 };
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 
@@ -57,13 +57,13 @@ pub(in crate::sync) fn extract_root_birth_from_projection<'a>(
     projection: VerifiedContainerProjectionRef<'a>,
     root_id: &str,
 ) -> Option<CreateEventAndBodyWire<'a>> {
-    let raw = projection.as_value();
-    let [root_bundle] = raw.get("path")?.as_array()?.as_slice() else {
+    let lineage = parse_container_projection_lineage(projection.as_value());
+    let [root_bundle] = lineage.path.as_deref()? else {
         return None;
     };
-    let bundles_by_hash = collect_projection_bundles_by_hash(raw);
-    let birth = trace_create_manifest_bundle(root_bundle, &bundles_by_hash, root_id).ok()?;
-    let event_obj = birth.get("event")?;
+    let birth =
+        trace_create_manifest_bundle(*root_bundle, &lineage.bundles_by_hash, root_id).ok()?;
+    let event_obj = birth.raw().get("event")?;
     Some(CreateEventAndBodyWire {
         event: event_obj.get("event")?,
         body: event_obj.get("body")?,
@@ -78,10 +78,10 @@ pub(in crate::sync) fn extract_root_birth_from_stored_bundles<'a>(
     bundles: &'a StringMap<Value>,
     root_id: &str,
 ) -> Option<CreateEventAndBodyWire<'a>> {
-    let head = bundles.get(head_hash)?;
-    let bundles_ref: StringMap<&Value> = bundles.iter().map(|(k, v)| (k.clone(), v)).collect();
-    let birth = trace_create_manifest_bundle(head, &bundles_ref, root_id).ok()?;
-    let event_obj = birth.get("event")?;
+    let parsed = parse_lineage_bundle_map(bundles);
+    let &head = parsed.get(head_hash)?;
+    let birth = trace_create_manifest_bundle(head, &parsed, root_id).ok()?;
+    let event_obj = birth.raw().get("event")?;
     Some(CreateEventAndBodyWire {
         event: event_obj.get("event")?,
         body: event_obj.get("body")?,

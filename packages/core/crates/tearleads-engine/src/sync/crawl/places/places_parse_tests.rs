@@ -3,11 +3,13 @@
 use serde_json::json;
 
 use super::places_parse::{
-    SignedFolderPath, SignedGrantRef, SignedPlaceLevelSpan, VerifiedParentPathSummary,
-    parse_doc_projection_head_epoch, parse_folder_direct_group_grants, parse_folder_path_for_merge,
+    SignedFolderPath, SignedGrantRef, SignedPlaceLevelSpan, SignedProjectionPlaces,
+    VerifiedParentPathSummary, parse_doc_projection_head_epoch, parse_folder_direct_group_grants,
+    parse_folder_path_for_merge, parse_signed_child_projection_places,
     parse_signed_projection_places, parse_state_direct_grants, parse_verified_parent_path_summary,
 };
 use crate::sync::SyncError;
+use crate::sync::crawl::signed_places::encode_signed_places_json;
 
 #[test]
 fn signed_projection_places_rejects_empty_and_slash_ids() {
@@ -232,4 +234,120 @@ fn parses_direct_group_grants_parent_summary_and_head_epoch() {
         Some(7)
     );
     assert_eq!(parse_doc_projection_head_epoch(&json!({})), None);
+}
+
+#[test]
+fn parses_child_places_and_encodes_single_path() {
+    let parent = json!({
+        "path": [{ "state": { "containerId": "root", "directGrants": [] } }]
+    });
+    let child = parse_signed_child_projection_places(&parent, "child-1").unwrap();
+    assert_eq!(child.child_id().as_str(), "child-1");
+    assert_eq!(child.as_places().child_prefix, Some("child-1"));
+    assert!(parse_signed_child_projection_places(&parent, "bad/id").is_err());
+
+    let single = SignedProjectionPlaces {
+        child_prefix: Some("sub"),
+        path_ends: vec![2],
+        levels: vec![
+            SignedPlaceLevelSpan {
+                container_id: "root",
+                grant_start: 0,
+                grant_end: 1,
+            },
+            SignedPlaceLevelSpan {
+                container_id: "plans",
+                grant_start: 1,
+                grant_end: 2,
+            },
+        ],
+        grants: vec![
+            SignedGrantRef {
+                subject_type: "user",
+                subject_id: "alice",
+                access_level: Some("admin"),
+            },
+            SignedGrantRef {
+                subject_type: "group",
+                subject_id: "team",
+                access_level: Some("write"),
+            },
+        ],
+    };
+    assert_eq!(
+        encode_signed_places_json(&single).unwrap(),
+        r#"[["sub","sub/plans/root//",["group:team","user:alice"]]]"#
+    );
+}
+
+#[test]
+fn encodes_multi_path_spans_and_rejects_out_of_range_spans() {
+    let two_paths = SignedProjectionPlaces {
+        child_prefix: None,
+        path_ends: vec![2, 3],
+        levels: vec![
+            SignedPlaceLevelSpan {
+                container_id: "root",
+                grant_start: 0,
+                grant_end: 1,
+            },
+            SignedPlaceLevelSpan {
+                container_id: "work",
+                grant_start: 1,
+                grant_end: 2,
+            },
+            SignedPlaceLevelSpan {
+                container_id: "shared",
+                grant_start: 2,
+                grant_end: 3,
+            },
+        ],
+        grants: vec![
+            SignedGrantRef {
+                subject_type: "user",
+                subject_id: "alice",
+                access_level: Some("admin"),
+            },
+            SignedGrantRef {
+                subject_type: "group",
+                subject_id: "eng",
+                access_level: Some("write"),
+            },
+            SignedGrantRef {
+                subject_type: "user",
+                subject_id: "bob",
+                access_level: Some("read"),
+            },
+        ],
+    };
+    assert_eq!(
+        encode_signed_places_json(&two_paths).unwrap(),
+        r#"[["work","work/root//",["group:eng","user:alice"]],["shared","shared//",["user:bob"]]]"#
+    );
+
+    let bad_path_span = SignedProjectionPlaces {
+        child_prefix: None,
+        path_ends: vec![5],
+        levels: Vec::new(),
+        grants: Vec::new(),
+    };
+    assert!(matches!(
+        encode_signed_places_json(&bad_path_span),
+        Err(SyncError::Protocol(_))
+    ));
+
+    let bad_grant_span = SignedProjectionPlaces {
+        child_prefix: None,
+        path_ends: vec![1],
+        levels: vec![SignedPlaceLevelSpan {
+            container_id: "root",
+            grant_start: 0,
+            grant_end: 2,
+        }],
+        grants: Vec::new(),
+    };
+    assert!(matches!(
+        encode_signed_places_json(&bad_grant_span),
+        Err(SyncError::Protocol(_))
+    ));
 }

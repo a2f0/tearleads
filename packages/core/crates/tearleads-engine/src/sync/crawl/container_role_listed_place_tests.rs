@@ -13,7 +13,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 use super::super::container_roles_tests::{
     NOW, TRASH, folder, list, list_page, list_under, listed, open_db, read_name, signed_state,
 };
-use super::super::{accept_held_name, confirm_signed_container};
+use super::super::{accept_held_name, confirm_signed_container, parse_signed_container_state};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, move_container};
 use crate::sync::crawl::containers_membership::needs_full_root_fallback_for_ids_item;
 use crate::sync::crawl::containers_types::ContainerParentIdItemWire;
@@ -22,12 +22,16 @@ use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
 pub(super) const NAME: &str = "meta-signed";
 
+fn confirm_state(db: &mut NativeSqliteConnection, state: &serde_json::Value) {
+    confirm_signed_container(db, &parse_signed_container_state(state).unwrap(), NOW).unwrap();
+}
+
 /// A folder that is signed under the root and shown there, with its name read.
 pub(super) fn open_signed_db() -> NativeSqliteConnection {
     let mut db = open_db();
     seed_container(&mut db, "elsewhere", "org-1", Some("root"), false);
     let _ = list(&mut db, None, NAME);
-    confirm_signed_container(&mut db, &signed_state("root", None), NOW).unwrap();
+    confirm_state(&mut db, &signed_state("root", None));
     read_name(&mut db, NAME);
     db
 }
@@ -38,7 +42,7 @@ fn parent(db: &mut NativeSqliteConnection) -> Option<String> {
 
 /// Completes a read of the folder's name whose signed head puts it under `parent_id`.
 fn read_head(db: &mut NativeSqliteConnection, parent_id: &str) {
-    confirm_signed_container(db, &signed_state(parent_id, None), NOW).unwrap();
+    confirm_state(db, &signed_state(parent_id, None));
     settle_listed_document_read(db, CONTAINER_METADATA_APP_KIND, "folder", NAME, None).unwrap();
 }
 
@@ -83,7 +87,7 @@ fn a_listing_moves_a_folder_only_until_its_signed_head_is_read() {
         seed_container(&mut db, "shared", "org-1", Some("root"), true);
         let _ = list(&mut db, slot, NAME);
         if is_head_read {
-            confirm_signed_container(&mut db, &signed_state("root", slot), NOW).unwrap();
+            confirm_state(&mut db, &signed_state("root", slot));
         }
         let _ = list_under(&mut db, "shared", listed(slot, NAME));
         let held = folder(&mut db);
@@ -105,7 +109,7 @@ fn a_folder_whose_name_was_never_read_is_held_to_its_signed_place_too() {
         if held == "unread name" {
             seed_document_stub(&mut db, CONTAINER_METADATA_APP_KIND, "folder", NAME);
         }
-        confirm_signed_container(&mut db, &signed_state("root", None), NOW).unwrap();
+        confirm_state(&mut db, &signed_state("root", None));
         if held == "local system folder" {
             let mut local = folder(&mut db);
             local.system_slot = Some(TRASH.to_owned());
@@ -254,7 +258,7 @@ fn a_signed_head_puts_a_folder_right_that_was_first_listed_elsewhere() {
     seed_container(&mut db, "elsewhere", "org-1", Some("root"), false);
     let _ = list_under(&mut db, "elsewhere", listed(None, NAME));
     assert_eq!(parent(&mut db).as_deref(), Some("elsewhere"));
-    confirm_signed_container(&mut db, &signed_state("root", None), NOW).unwrap();
+    confirm_state(&mut db, &signed_state("root", None));
     assert_eq!(parent(&mut db).as_deref(), Some("root"));
 }
 
@@ -275,13 +279,13 @@ fn a_signed_head_leaves_a_folder_where_the_user_is_moving_it() {
     assert_eq!(doubt, Some(Some("elsewhere".to_owned())));
     assert!(owes_read(&mut db));
 
-    confirm_signed_container(&mut db, &signed_state("elsewhere", None), NOW).unwrap();
+    confirm_state(&mut db, &signed_state("elsewhere", None));
     assert_eq!(parent(&mut db).as_deref(), Some("chosen"));
     assert_eq!(source(&mut db), Some(Some("elsewhere".to_owned())));
     assert_eq!(find_listed_place(&mut db, "folder").unwrap(), None);
 
     let mut of_another_organization = signed_state("root", None);
     of_another_organization["organizationId"] = json!("org-bob");
-    confirm_signed_container(&mut db, &of_another_organization, NOW).unwrap();
+    confirm_state(&mut db, &of_another_organization);
     assert_eq!(source(&mut db), Some(Some("elsewhere".to_owned())));
 }

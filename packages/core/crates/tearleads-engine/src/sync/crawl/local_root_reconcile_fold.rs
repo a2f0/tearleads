@@ -23,8 +23,8 @@ use crate::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 use self::merged_places::place_that_only_the_user_reads;
 use crate::sync::SyncError;
 use crate::sync::crawl::local_root_reconcile::{
-    LocalContainerReconcileInput, LocalReconcileTarget, require_personal_root,
-    verify_root_reconciliation_target, verify_system_reconciliation_target,
+    LocalContainerReconcileInput, LocalReconcileTarget, parse_container_projection_lineage,
+    require_personal_root, verify_root_reconciliation_target, verify_system_reconciliation_target,
 };
 use crate::sync::crawl::places::places_parse::parse_folder_path_for_merge;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
@@ -425,10 +425,11 @@ pub fn reconcile_local_container<
     let proj =
         fetch_and_verify_container_projection(exec, storage, client, held, remote_id, now_iso)?;
     require_personal_root(remote_org_id, remote_root_id)?;
+    let lineage = parse_container_projection_lineage(&proj);
     let verified = match system_slot {
-        None => verify_root_reconciliation_target(&proj, remote_id, remote_org_id, &user_id)?,
+        None => verify_root_reconciliation_target(&lineage, remote_id, remote_org_id, &user_id)?,
         Some(slot) => verify_system_reconciliation_target(
-            &proj,
+            &lineage,
             remote_id,
             remote_root_id,
             remote_org_id,
