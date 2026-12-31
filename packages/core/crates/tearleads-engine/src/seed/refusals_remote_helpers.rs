@@ -65,7 +65,7 @@ pub(super) fn ensure_remote_refusal_folder<S, H, K, C, R>(
     crypto: &C,
     rng: &mut R,
     held_citations: &mut HeldProjectionCitations,
-    parent_projection: &Value,
+    parent_projection: &mut Value,
     folder_id: &str,
     desired_name: &str,
     allow_moved_on_409: bool,
@@ -108,10 +108,9 @@ where
         )?;
         return Ok(proj);
     }
-    let mut parent_proj = parent_projection.clone();
     let proj = match create_or_fetch_named_container(
         &mut lane,
-        &mut parent_proj,
+        parent_projection,
         &NamedContainerTarget {
             container_id: folder_id,
             system_slot: None,

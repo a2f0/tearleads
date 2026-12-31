@@ -237,6 +237,9 @@ where
         )?;
         return Ok(Some((false, proj.into_value())));
     }
+    if let Some(latest_root) = input.container_projections.get(input.root_id) {
+        input.root_projection = latest_root.clone();
+    }
     let display_name = unique_child_folder_name(lane.storage, input.root_id, display.display_name)?;
     let outcome = create_or_fetch_named_container(
         lane,

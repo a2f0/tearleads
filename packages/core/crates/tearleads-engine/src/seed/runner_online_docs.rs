@@ -176,6 +176,9 @@ where
         .input
         .container_projections
         .insert(doc.container_id.to_owned(), container_projection.clone());
+    if doc.container_id == exec.input.root_id {
+        exec.input.root_projection = container_projection.clone();
+    }
     match outcome {
         SeededDocCreateOutcome::Created { ack, .. } => {
             persist_online_seeded_document(

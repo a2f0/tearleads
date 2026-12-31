@@ -38,10 +38,11 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
-use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in};
+use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in, rekeyed};
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, make_system_folder_plan, signer_keys_for, status_resp,
+    make_root_plan, make_system_folder_plan, make_system_folder_plan_in, signer_keys_for,
+    status_resp,
 };
 use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
@@ -62,6 +63,7 @@ struct SlotAdoptionServer {
     fx: DeviceChainFixture,
     dev2: UserActor,
     root_plan: ContainerCreatePlan,
+    advanced_root_proj: Value,
     ep1_sk: Vec<u8>,
     root_dsa_sk: Vec<u8>,
     active_slot: String,
@@ -77,20 +79,26 @@ impl SlotAdoptionServer {
         let fx = build_device_chain_fixture();
         let dev2 = actor_for_enrolled_device(&fx, rng);
         let root_plan = make_root_plan(rng, "org-1", "ctr-root", &dev2);
+        let advanced_root_proj = rekeyed(&root_plan.writer_projection, &dev2);
         let (_, ep1_sk) = ml_kem1024_keygen(&[0x66; 64]).unwrap();
         let (_, root_dsa_sk) = ml_dsa87_keygen(&[0x67; 32]).unwrap();
         let active_slot = derive_contacts_system_slot_v2(&ep1_sk).unwrap();
         let det_id = seed_system_container_id(&root_dsa_sk, "ctr-root", "contacts").unwrap();
         assert_ne!(ADOPTED_CONTACTS_ID, det_id);
 
-        let browser_plan =
-            make_system_folder_plan(rng, &root_plan, ADOPTED_CONTACTS_ID, &active_slot, &dev2);
+        let browser_plan = make_system_folder_plan_in(
+            rng,
+            &advanced_root_proj,
+            ADOPTED_CONTACTS_ID,
+            &active_slot,
+            &dev2,
+        );
         let browser_meta_plan =
             build_metadata_document_create_plan(rng, &browser_plan, &dev2.author, NOW).unwrap();
         let (_, browser_meta_proj) =
             build_meta_doc_projection(&browser_meta_plan.request, &browser_plan.writer_projection);
         let spoofed_plan =
-            make_system_folder_plan(rng, &root_plan, "ctr-spoofed", OTHER_SLOT, &dev2);
+            make_system_folder_plan_in(rng, &advanced_root_proj, "ctr-spoofed", OTHER_SLOT, &dev2);
         let projections = RefCell::new(BTreeMap::from([
             ("ctr-root".to_owned(), root_plan.writer_projection.clone()),
             (
@@ -107,6 +115,7 @@ impl SlotAdoptionServer {
             fx,
             dev2,
             root_plan,
+            advanced_root_proj,
             ep1_sk,
             root_dsa_sk,
             active_slot,
@@ -200,6 +209,9 @@ impl SlotAdoptionServer {
         }
         if *self.fail_create_stale_once.borrow() {
             *self.fail_create_stale_once.borrow_mut() = false;
+            self.projections
+                .borrow_mut()
+                .insert("ctr-root".to_owned(), self.advanced_root_proj.clone());
             return status_resp(
                 409,
                 &json!({ "code": "container_mutation_state_stale", "error": "parent moved" }),
@@ -253,6 +265,10 @@ fn handle_empty_or_ack_doc_sync(req: &HttpRequest) -> HttpResponse {
     handle_document_sync_ack(req)
 }
 
+fn root_manifest_hash(proj: &Value) -> &str {
+    proj["path"][0]["manifestHash"].as_str().unwrap()
+}
+
 #[test]
 fn named_container_retries_stale_409_adopts_verified_system_slot_and_rejects_spoofed_slot() {
     let mut rng = TestRng(61);
@@ -275,6 +291,7 @@ fn named_container_retries_stale_409_adopts_verified_system_slot_and_rejects_spo
 
     // A. `container_mutation_state_stale` retries after refetching & warming Device 2,
     // and propagates the refreshed parent projection back through `&mut parent_proj`.
+    let mut parent_proj = srv.root_plan.writer_projection.clone();
     {
         let mut lane = SyncLanePorts::new(
             &mut db,
@@ -283,25 +300,27 @@ fn named_container_retries_stale_409_adopts_verified_system_slot_and_rejects_spo
             &mut rng,
             &mut held,
         );
-        let mut parent_proj = srv.root_plan.writer_projection.clone();
+        let advanced_root_hash = root_manifest_hash(&srv.advanced_root_proj);
+        assert_ne!(root_manifest_hash(&parent_proj), advanced_root_hash);
+        let target = NamedContainerTarget {
+            container_id: "ctr-projects",
+            system_slot: None,
+            display: ContainerDisplayTarget {
+                display_name: "Projects",
+                icon: None,
+            },
+        };
         let outcome = create_or_fetch_named_container(
             &mut lane,
             &mut parent_proj,
-            &NamedContainerTarget {
-                container_id: "ctr-projects",
-                system_slot: None,
-                display: ContainerDisplayTarget {
-                    display_name: "Projects",
-                    icon: None,
-                },
-            },
+            &target,
             &ctx,
             &mut known_keks,
         )
         .unwrap();
         assert!(matches!(outcome, NamedContainerOutcome::Created(_)));
         assert_eq!(*srv.create_calls.borrow(), 2);
-        assert_eq!(parent_proj["containerId"], "ctr-root");
+        assert_eq!(root_manifest_hash(&parent_proj), advanced_root_hash);
     }
 
     // B. `systemSlotTaken: true` adopts Device-2-created Contacts container and confirms it.
@@ -310,7 +329,7 @@ fn named_container_retries_stale_409_adopts_verified_system_slot_and_rejects_spo
         signing_private_key: &srv.root_dsa_sk,
         epoch1_user_encryption_secret_key: &srv.ep1_sk,
         root_id: "ctr-root",
-        root_projection: srv.root_plan.writer_projection.clone(),
+        root_projection: parent_proj,
         container_projections: BTreeMap::new(),
         mutation_ctx: ctx,
         known_keks,

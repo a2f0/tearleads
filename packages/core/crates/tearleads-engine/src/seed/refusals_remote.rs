@@ -112,7 +112,7 @@ where
         crypto,
         rng,
         held_citations,
-        &input.root_projection,
+        &mut input.root_projection,
         &sync_refusals_folder_id,
         SYNC_REFUSALS_FOLDER_NAME,
         false,
@@ -206,7 +206,7 @@ where
         crypto,
         rng,
         held_citations,
-        &input.root_projection,
+        &mut input.root_projection,
         &trashed_folder_id,
         TRASHED_FOLDER_NAME,
         true,
@@ -349,13 +349,14 @@ where
         SYNC_REFUSALS_NAMESPACE,
         &format!("{collab_root_id}/folder/readonly-shared"),
     )?;
+    let mut collab_root_proj = collab_root_projection.clone();
     let mut folder_proj = ensure_remote_refusal_folder(
         collab_storage,
         collab_sync_client,
         crypto,
         rng,
         collab_held_citations,
-        collab_root_projection,
+        &mut collab_root_proj,
         &folder_id,
         READ_ONLY_SHARED_FOLDER_NAME,
         false,

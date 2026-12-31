@@ -27,7 +27,9 @@ use crate::sync::validate_path_segment;
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
-use super::resilience::{fetch_container_projection_warming, normalize_policy_commit_error};
+use super::resilience::{
+    fetch_container_projection_warming_into, normalize_policy_commit_error, with_warmed_signers,
+};
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
 use super::roster_admins::add_member_to_group_policy;
 use super::roster_rematerialize::{
@@ -382,6 +384,7 @@ where
         ..*mutation_ctx
     };
 
+    let mut warmed_signers = None;
     let mut granted = 0_usize;
     for grant in grants {
         let SeedFolderGrantSubject::Group(ref group_name) = grant.subject else {
@@ -408,18 +411,25 @@ where
             policy: policy_ref,
             access_level: grant.access.as_str(),
         };
+        let share_ctx = with_warmed_signers(&effective_ctx, warmed_signers.as_ref());
         let _ = share_container(
             &mut crate::sync::mutations::SyncLanePorts::new(storage, client, crypto, rng, held),
             folder_id,
             folder_projection.clone(),
             &recipient,
             None,
-            &effective_ctx,
+            &share_ctx,
             known_keks,
         )?;
-        *folder_projection =
-            fetch_container_projection_warming(storage, client, held, folder_id, &effective_ctx)?
-                .into_value();
+        *folder_projection = fetch_container_projection_warming_into(
+            storage,
+            client,
+            held,
+            folder_id,
+            &effective_ctx,
+            &mut warmed_signers,
+        )?
+        .into_value();
         granted += 1;
     }
     Ok(granted)
