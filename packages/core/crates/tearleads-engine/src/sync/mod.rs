@@ -96,6 +96,7 @@ pub use self::runner::executor_workflows::{
     DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, VerifyDocumentHistoryParams,
 };
 pub(crate) use self::runner::parse::HistoricalContentKeyBundlesRef;
+pub use self::runner::parse::PolicyBundleWireRef;
 pub(crate) use self::steps::doc::step_doc_finalize::carry_or_merge_doc_edits;
 pub use self::steps::repair::step_recipient_refresh::{MutationPorts, RecipientReads};
 pub use self::transport::error::{OwnDeviceFault, STEP_HTTP_YIELD_MARKER, SyncError};

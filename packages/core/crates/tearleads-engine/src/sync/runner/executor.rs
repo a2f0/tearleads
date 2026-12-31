@@ -12,11 +12,12 @@ use zeroize::Zeroizing;
 
 #[path = "executor_org_trust.rs"]
 mod org_trust;
+pub(crate) use crate::sync::runner::parse::trust_parse::{
+    container_projection_org_id, projection_org_id,
+};
 pub use org_trust::OrgTrustScope;
 use org_trust::{ScopedUserTrust, insert_synced_chain_into};
-pub(crate) use org_trust::{
-    container_projection_org_id, projection_org_id, scoped_user_id, scoped_user_key,
-};
+pub(crate) use org_trust::{scoped_user_id, scoped_user_key};
 
 use crate::admin::member_key_look::UnfinishedKeyLook;
 use crate::sync::SyncError;
@@ -35,7 +36,9 @@ use crate::sync::runner::executor_doc_pull::resolve_document_peer_id_with_seed;
 pub use crate::sync::runner::executor_types::{
     CreatedDocumentResult, SignedAccessSideEffects, SyncExecutorStats, VerifiedContainerProjection,
 };
-pub use crate::sync::runner::parse::{VerifiedContainerProjectionRef, VerifiedDocumentHeadRef};
+pub use crate::sync::runner::parse::{
+    PolicyBundleWireRef, VerifiedContainerProjectionRef, VerifiedDocumentHeadRef,
+};
 use crate::sync::trust::device_chain::SyncedUserDeviceChain;
 use crate::sync::trust::people_with_newer_keys::{AskedPeople, KeptFolderKeys};
 pub use crate::sync::trust::people_with_newer_keys::{

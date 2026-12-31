@@ -36,7 +36,7 @@ impl<'a> ContainerProjectionRef<'a> {
     /// Resolves the projection's organization ID (`organizationId` or leaf `state.organizationId`).
     #[must_use]
     pub(in crate::sync) fn organization_id(self) -> Option<&'a str> {
-        projection_org_id(self.0)
+        projection_org_id(crate::sync::ServedProjectionRef::from_wire(self.0))
     }
 
     /// Returns the top-level `organizationId` field when present as a string.

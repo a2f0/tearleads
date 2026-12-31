@@ -41,8 +41,11 @@ use crate::sync::runner::executor_doc_adopt_move::{
 };
 use crate::sync::runner::parse::VerifiedContainerProjectionRef;
 use crate::sync::runner::parse::doc_parse::{
-    PurgePlanInputs, parse_access_manifest_meta, parse_bundle_epoch, parse_linked_container_ids,
-    parse_pull_frontier_expectations, parse_purge_plan_inputs,
+    PurgePlanInputs, parse_access_manifest_meta, parse_linked_container_ids,
+    parse_purge_plan_inputs,
+};
+pub(crate) use crate::sync::runner::parse::doc_parse::{
+    pull_frontier_expectations, read_bundle_epoch,
 };
 use crate::sync::transport::http::SyncHttpClient;
 
@@ -67,18 +70,6 @@ pub(in crate::sync) fn record_sync_failure<S: StoragePort + ?Sized>(
         now_iso,
     )?;
     Ok(())
-}
-
-/// Resolves `(expected_link_set_manifest_hash, expected_target_hash)` for a
-/// read-only pull against `doc_projection`: the pair of the latest stored
-/// `contentKeyBundle`. It is the current pair unless a linked container rotated
-/// its KEK after the document's last write, and then the API still permits
-/// read-only pulls bound to it. Whether the key is out of date is a question
-/// for the next write, and only a writer is served what answers it.
-pub(crate) fn pull_frontier_expectations(
-    doc_projection: VerifiedDocumentHeadRef<'_>,
-) -> Result<(String, String), SyncError> {
-    parse_pull_frontier_expectations(doc_projection)
 }
 
 /// Builds the current [`DocumentPullFrontier`] and optional sendable cursor.
@@ -118,13 +109,6 @@ pub(in crate::sync) fn build_current_frontier<S: StoragePort + ?Sized>(
         },
         sent_cursor,
     ))
-}
-
-/// Reads the positive `contentKeyEpoch` from a verified `DocumentWriterProjection`.
-pub(crate) fn read_bundle_epoch(
-    doc_projection: VerifiedDocumentHeadRef<'_>,
-) -> Result<u32, SyncError> {
-    parse_bundle_epoch(doc_projection)
 }
 
 /// Stores the epoch and hash of the verified access manifest, and its container links.

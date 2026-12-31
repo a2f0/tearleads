@@ -215,8 +215,8 @@ impl UploadPendingAttachmentsStep {
                         self.doc_projection = refreshed_proj;
                         return Ok(Some(self.finished(outgoing)));
                     }
-                    active.access =
-                        build_attachment_access_material(&refreshed_proj, &self.document_id)?;
+                    let head = VerifiedDocumentHeadRef::from_verified(&refreshed_proj);
+                    active.access = build_attachment_access_material(head, &self.document_id)?;
                     self.doc_projection = refreshed_proj;
                     self.phase = UploadPhase::StartBind { active };
                     Ok(None)
@@ -268,8 +268,8 @@ impl UploadPendingAttachmentsStep {
                             UploadPendingOutcome::AccessLost(proj),
                         )));
                     }
-                    self.access =
-                        build_attachment_access_material(&self.doc_projection, &self.document_id)?;
+                    let head = VerifiedDocumentHeadRef::from_verified(&self.doc_projection);
+                    self.access = build_attachment_access_material(head, &self.document_id)?;
                     self.phase = UploadPhase::StartRound;
                     Ok(None)
                 }

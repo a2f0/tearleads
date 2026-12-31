@@ -402,10 +402,11 @@ impl RepairDocumentAncestorsStep {
         err: SyncError,
         then: RepairPhase,
     ) -> Result<(), SyncError> {
-        let org = self
-            .result
-            .as_ref()
-            .and_then(crate::sync::runner::executor::projection_org_id);
+        let org = self.result.as_ref().and_then(|p| {
+            crate::sync::runner::executor::projection_org_id(
+                crate::sync::ServedProjectionRef::from_wire(p),
+            )
+        });
         let outdated = OutdatedRecipients::named_by(
             deps.storage,
             org,

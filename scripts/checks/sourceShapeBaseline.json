@@ -127,15 +127,7 @@
       "bytes": 25139
     }
   },
-  "rustNonWireValueParams": {
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_caches.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_keys.rs": 4,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_org_trust.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_peer_collect.rs": 8,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_principal_signers.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_principals.rs": 4,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_trust.rs": 3
-  },
+  "rustNonWireValueParams": {},
   "suppressions": {
     "packages/app/src/mini-apps/explorer/Explorer.tsx": {
       "biomeIgnore": 1
@@ -412,12 +404,6 @@
     },
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_pull.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_keys.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_trust.rs": {
-      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_workflows.rs": {
       "rustTooManyArguments": 8

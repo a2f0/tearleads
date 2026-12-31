@@ -344,7 +344,9 @@ fn injected_document_manifest_on_container_cannot_select_evil_org_signers() {
     );
 
     assert_eq!(
-        crate::sync::executor::container_projection_org_id(&forged),
+        crate::sync::executor::container_projection_org_id(
+            crate::sync::ServedProjectionRef::from_wire(&forged),
+        ),
         Some(ORG),
         "container_projection_org_id must ignore injected documentManifest"
     );

@@ -100,8 +100,13 @@ fn root_update_write_header_and_collector_accept_non_device_writer_device_id() {
     );
 
     let (legacy_wire, _) = make_signed_update(&doc_proj, &alice, "test-device", 301, "legacy root");
+    let empty_bundles = crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(&[]);
     assert_eq!(
-        collect_missing_update_signer_users(std::slice::from_ref(&legacy_wire), &[], &signers),
+        collect_missing_update_signer_users(
+            std::slice::from_ref(&legacy_wire),
+            empty_bundles,
+            &signers,
+        ),
         Vec::<String>::new(),
         "root-key update with non-device writerDeviceId must not be reported missing"
     );
@@ -118,7 +123,11 @@ fn root_update_write_header_and_collector_accept_non_device_writer_device_id() {
         device_signer_name("11111111-1111-4111-8111-111111111111", &"a".repeat(64)).unwrap();
     let (bogus_wire, _) = make_signed_update(&doc_proj, &alice, &bogus_dev, 302, "spoofed device");
     assert_eq!(
-        collect_missing_update_signer_users(std::slice::from_ref(&bogus_wire), &[], &signers),
+        collect_missing_update_signer_users(
+            std::slice::from_ref(&bogus_wire),
+            empty_bundles,
+            &signers,
+        ),
         vec![alice.author.signer_user_id.clone()],
         "device:<uuid>:<hash> signer must not be satisfied by the root key"
     );

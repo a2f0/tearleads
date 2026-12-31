@@ -285,7 +285,10 @@ fn collect_projection_group_refs_reads_served_state_and_manifest_org() {
         }],
     });
     let mut targets = Vec::new();
-    collect_projection_group_refs(&proj, &mut targets);
+    collect_projection_group_refs(
+        crate::sync::ServedProjectionRef::from_wire(&proj),
+        &mut targets,
+    );
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].organization_id, "org-served");
     assert_eq!(targets[0].head.principal_id, "grp-served");
@@ -467,7 +470,8 @@ fn unwrap_current_group_kem_key_handles_wrapped_envelope_object_and_rejects_mism
     let _ = caller
         .user_secret_keys_by_fingerprint
         .insert(user_fp, Zeroizing::new(user_sec));
-    unwrap_current_group_kem_key(&bundle, &policy, "alice", &mut caller).unwrap();
+    let verified_bundle = crate::sync::VerifiedPolicyBundleRef::from_verified_json(&bundle);
+    unwrap_current_group_kem_key(verified_bundle, &policy, "alice", &mut caller).unwrap();
     let epoch_id = derive_principal_recipient_key_epoch_id("group", "grp-1", 1, &state_hash);
     assert_eq!(
         caller
@@ -480,8 +484,8 @@ fn unwrap_current_group_kem_key_handles_wrapped_envelope_object_and_rejects_mism
     let mut wrong_policy = policy;
     wrong_policy.encapsulation_public_key_b64 = encode_canonical_base64(&other_pub);
     let _ = caller.group_secret_keys_by_epoch_id.remove(&epoch_id);
-    let err =
-        unwrap_current_group_kem_key(&bundle, &wrong_policy, "alice", &mut caller).unwrap_err();
+    let err = unwrap_current_group_kem_key(verified_bundle, &wrong_policy, "alice", &mut caller)
+        .unwrap_err();
     assert!(
         err.to_string()
             .contains("does not match signed encapsulationPublicKey")

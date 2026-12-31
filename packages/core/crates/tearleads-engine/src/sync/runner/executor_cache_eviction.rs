@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::runner::parse::doc_parse::collect_doc_projection_path_container_ids;
+use crate::sync::runner::parse::doc_parse::extract_doc_projection_path_container_ids;
 
 const MAX_RECENT_EVICTIONS: usize = 64;
 
@@ -153,10 +153,4 @@ impl ProjectionCacheState {
             }
         }
     }
-}
-
-pub(in crate::sync) fn extract_doc_projection_path_container_ids(
-    projection: VerifiedDocumentHeadRef<'_>,
-) -> StringSet {
-    collect_doc_projection_path_container_ids(projection)
 }

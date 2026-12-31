@@ -179,7 +179,11 @@ impl ReadDocumentAccessStepMachine {
                             operation: "document.sync",
                             object_kind: "document",
                             object_id: Some(&self.document_id),
-                            organization_id: projection_org_id(doc_projection.as_value()),
+                            organization_id: projection_org_id(
+                                crate::sync::ServedProjectionRef::from_wire(
+                                    doc_projection.as_value(),
+                                ),
+                            ),
                         };
                         record_keying_security_incident(
                             deps.storage,
@@ -237,9 +241,11 @@ impl ReadDocumentAccessStepMachine {
             }
             Err(err) => return Err(err),
         };
-        let org_id = projection_org_id(doc_projection.as_value())
-            .ok_or_else(|| SyncError::protocol("verified document projection missing org id"))?
-            .to_owned();
+        let org_id = projection_org_id(crate::sync::ServedProjectionRef::from_wire(
+            doc_projection.as_value(),
+        ))
+        .ok_or_else(|| SyncError::protocol("verified document projection missing org id"))?
+        .to_owned();
         let bindings = match parse_document_attachments_list(&body) {
             Ok(bindings) => bindings,
             Err(err) => {
