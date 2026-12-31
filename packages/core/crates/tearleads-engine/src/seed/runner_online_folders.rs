@@ -7,14 +7,15 @@ use tearleads_client::repos::containers::get_container;
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::container_metadata::{
-    NamedContainerOutcome, create_or_fetch_named_container, ensure_container_metadata_committed,
-    unique_child_folder_name,
+    ContainerDisplayTarget, NamedContainerOutcome, NamedContainerTarget,
+    create_or_fetch_named_container, ensure_container_metadata_committed, unique_child_folder_name,
 };
 use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local_id};
 use super::documents::{ContinuityFolder, resolve_seed_document_for_account};
@@ -412,16 +413,15 @@ where
         } else {
             unique_child_folder_name(storage, parent_id, &folder.name)?
         };
+        let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
         ensure_container_metadata_committed(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
+            &mut lane,
             &folder_id,
             proj.as_value(),
-            &display_name,
-            folder.icon.as_deref(),
+            ContainerDisplayTarget {
+                display_name: &display_name,
+                icon: folder.icon.as_deref(),
+            },
             &effective_ctx,
             &mut input.known_keks,
         )?;
@@ -437,17 +437,18 @@ where
             ))
         })?;
     let display_name = unique_child_folder_name(storage, parent_id, &folder.name)?;
+    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
     let proj = match create_or_fetch_named_container(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
+        &mut lane,
         parent_proj,
-        &folder_id,
-        None,
-        &display_name,
-        folder.icon.as_deref(),
+        &NamedContainerTarget {
+            container_id: &folder_id,
+            system_slot: None,
+            display: ContainerDisplayTarget {
+                display_name: &display_name,
+                icon: folder.icon.as_deref(),
+            },
+        },
         &effective_ctx,
         &mut input.known_keks,
     )? {

@@ -104,17 +104,22 @@ pub(in crate::sync) fn sync_the_file(left_out: &mut LeftOut) -> Result<(), SyncE
     let (id, _) = left_out.document(&left_out.old);
     let mut rng = left_out.rng();
     left_out.run(|team, http| {
-        execute_attachment_sync(
-            &mut team.lane,
+        let mut client = authed_mock_client(http, &CLOCK);
+        let mut held = HeldProjectionCitations::default();
+        let mut ports = crate::sync::transport::coordinator_types::SyncLanePorts::new(
             &mut team.here.storage,
-            &mut authed_mock_client(http, &CLOCK),
-            &mut blobs,
+            &mut client,
             &PureRustBulkCrypto,
             &mut rng,
-            &mut HeldProjectionCitations::default(),
-            "local-1",
-            &id,
-            SIGNED_AT,
+            &mut held,
+        );
+        execute_attachment_sync(
+            &mut team.lane,
+            &mut ports,
+            &mut blobs,
+            crate::sync::transport::coordinator_types::AttachmentSyncTarget::new(
+                "local-1", &id, SIGNED_AT,
+            ),
         )
     })
 }

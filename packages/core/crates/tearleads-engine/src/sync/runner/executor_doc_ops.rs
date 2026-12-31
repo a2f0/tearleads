@@ -55,14 +55,19 @@ pub(in crate::sync) struct SignedDocumentCreatePlan {
     pub(in crate::sync) request: Value,
 }
 
-/// Parameters for [`create_document_in_container`].
-#[derive(Clone, Copy)]
-pub(in crate::sync) struct CreateDocumentInContainerInput<'a> {
-    pub(in crate::sync) app_kind: &'a str,
-    pub(in crate::sync) local_id: &'a str,
-    pub(in crate::sync) container_id: &'a str,
-    pub(in crate::sync) initial_doc: Option<&'a LoroDoc>,
-    pub(in crate::sync) now_iso: &'a str,
+/// Parameters for [`DefaultSyncLaneExecutor::create_document`].
+#[derive(Debug, Clone, Copy)]
+pub struct CreateDocumentInContainerInput<'a> {
+    /// Local document app kind (e.g. `"documents"`).
+    pub app_kind: &'a str,
+    /// Local document identifier.
+    pub local_id: &'a str,
+    /// Target remote container identifier.
+    pub container_id: &'a str,
+    /// Optional initial Loro document state to queue for sync.
+    pub initial_doc: Option<&'a LoroDoc>,
+    /// Current UTC ISO-8601 timestamp.
+    pub now_iso: &'a str,
 }
 
 #[cfg(test)]

@@ -110,11 +110,13 @@ pub fn run_encrypted_attachment_v2_round_trip(provision: &ProvisionData) {
                 &mut client,
                 &mut alice.rng,
                 alice.engine.held_citations_mut(),
-                APP_KIND,
-                &local_id_alice,
-                &folder_id,
-                Some(&doc),
-                &NOW_ISO,
+                tearleads_engine::sync::CreateDocumentInContainerInput {
+                    app_kind: APP_KIND,
+                    local_id: &local_id_alice,
+                    container_id: &folder_id,
+                    initial_doc: Some(&doc),
+                    now_iso: &NOW_ISO,
+                },
             )
             .expect("create document with attachment slot")
     };

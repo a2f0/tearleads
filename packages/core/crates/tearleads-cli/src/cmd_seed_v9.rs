@@ -342,20 +342,25 @@ where
         return Ok(false);
     };
     let crypto = PureRustBulkCrypto;
-    let _ = account.sync.executor.sync_document_with_prefetch(
-        store.db_mut(),
-        client,
-        &crypto,
-        rng,
-        &mut account.sync.held_citations,
+    let target = tearleads_engine::sync::coordinator::DocumentSyncTarget::new(
         CONTAINER_METADATA_APP_KIND,
         folder_id,
         meta_doc_id,
+        now_iso,
+    );
+    let _ = account.sync.executor.sync_document_with_prefetch(
+        &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
+            store.db_mut(),
+            client,
+            &crypto,
+            rng,
+            &mut account.sync.held_citations,
+        ),
+        target,
         DocumentSyncPrefetchOptions {
             pull_only: true,
             ..DocumentSyncPrefetchOptions::default()
         },
-        now_iso,
     )?;
     let peer_id = account.sync.executor.peer_id_for_document(
         store.db_mut(),
@@ -399,16 +404,15 @@ where
         })?;
     }
     let _ = account.sync.executor.sync_document_with_prefetch(
-        store.db_mut(),
-        client,
-        &crypto,
-        rng,
-        &mut account.sync.held_citations,
-        CONTAINER_METADATA_APP_KIND,
-        folder_id,
-        meta_doc_id,
+        &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
+            store.db_mut(),
+            client,
+            &crypto,
+            rng,
+            &mut account.sync.held_citations,
+        ),
+        target,
         DocumentSyncPrefetchOptions::default(),
-        now_iso,
     )?;
     let remaining =
         list_queued_history_updates(store.db_mut(), CONTAINER_METADATA_APP_KIND, folder_id)?;

@@ -329,39 +329,51 @@ where
     Ok(DocumentPurgeOutcome::Purged(Box::new(committed)))
 }
 
-/// Parameters for [`fetch_and_verify_purge_proof_impl`].
-pub(in crate::sync) struct FetchPurgeProofSpec<'a> {
-    pub(in crate::sync) app_kind: &'a str,
-    pub(in crate::sync) document_id: &'a str,
-    pub(in crate::sync) organization_id: &'a str,
-    pub(in crate::sync) verified_container_projection: VerifiedContainerProjectionRef<'a>,
-    pub(in crate::sync) checkpoint_manifest_hash: Option<&'a str>,
-    pub(in crate::sync) now_iso: &'a str,
+/// Parameters for [`DefaultSyncLaneExecutor::fetch_and_verify_purge_proof`].
+#[derive(Debug, Clone, Copy)]
+pub struct FetchPurgeProofSpec<'a> {
+    /// Local document app kind (e.g. `"documents"`).
+    pub app_kind: &'a str,
+    /// Remote server document identifier.
+    pub document_id: &'a str,
+    /// Owning organization identifier.
+    pub organization_id: &'a str,
+    /// Verified projection of an authorizing container for the document.
+    pub verified_container_projection: VerifiedContainerProjectionRef<'a>,
+    /// Optional expected checkpoint manifest hash to validate against.
+    pub checkpoint_manifest_hash: Option<&'a str>,
+    /// Current UTC ISO-8601 timestamp.
+    pub now_iso: &'a str,
 }
 
-/// Fetches `GET /documents/{document_id}/purge`, verifies against trusted signers,
-/// and commits the terminal purge checkpoint locally.
-pub(in crate::sync) fn fetch_and_verify_purge_proof_impl<S, H, K>(
-    exec: &DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    spec: &FetchPurgeProofSpec<'_>,
-) -> Result<CommittedDocumentPurge, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let signers = exec.signers_for_org(Some(spec.organization_id));
-    let claim_ctx = FetchPurgeClaimContext {
-        signers: &signers,
-        groups: exec.group_policies(),
-        document_id: DocumentId::new(spec.document_id),
-        organization_id: OrganizationId::new(spec.organization_id),
-        folder: spec.verified_container_projection.as_value(),
-        verified_head: spec.checkpoint_manifest_hash,
-        app_kind: spec.app_kind,
-        now_iso: spec.now_iso,
-    };
-    fetch_and_commit_claim(storage, client, &claim_ctx)
+impl DefaultSyncLaneExecutor {
+    /// Fetches `GET /documents/{document_id}/purge`, resolves the purge event
+    /// signer from trusted signers, verifies the proof, and commits the checkpoint.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on HTTP failure, untrusted/invalid signature,
+    /// authorization failure, or checkpoint rollback/equivocation.
+    pub fn fetch_and_verify_purge_proof<
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+    >(
+        &self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        spec: &FetchPurgeProofSpec<'_>,
+    ) -> Result<CommittedDocumentPurge, SyncError> {
+        let signers = self.signers_for_org(Some(spec.organization_id));
+        let claim_ctx = FetchPurgeClaimContext {
+            signers: &signers,
+            groups: self.group_policies(),
+            document_id: DocumentId::new(spec.document_id),
+            organization_id: OrganizationId::new(spec.organization_id),
+            folder: spec.verified_container_projection.as_value(),
+            verified_head: spec.checkpoint_manifest_hash,
+            app_kind: spec.app_kind,
+            now_iso: spec.now_iso,
+        };
+        fetch_and_commit_claim(storage, client, &claim_ctx)
+    }
 }

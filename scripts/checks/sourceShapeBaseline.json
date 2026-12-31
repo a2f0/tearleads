@@ -195,28 +195,7 @@
     "packages/core/crates/tearleads-cli/src/sync_transfer_folders.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/seed/container_metadata.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/seed/container_metadata_pull.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/container_metadata_retry.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-engine/src/seed/document_create_plan.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/document_local_helpers.rs": {
-      "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-engine/src/seed/document_online_recovery.rs": {
-      "rustTooManyArguments": 2
-    },
     "packages/core/crates/tearleads-engine/src/seed/external_shares.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/owner_merge.rs": {
       "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/seed/refusals_remote.rs": {
@@ -314,30 +293,6 @@
     },
     "packages/core/crates/tearleads-engine/src/seed/verify_owner.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_attach.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_chain_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_chains.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_promote.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_pull.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_workflows.rs": {
-      "rustTooManyArguments": 8
     },
     "packages/core/crates/tearleads-engine/src/sync/steps/step_http_blocking.rs": {
       "rustTooManyArguments": 5

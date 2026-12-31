@@ -52,19 +52,16 @@ fn make_author(seed_byte: u8) -> ContainerMutationAuthor {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_signed_note_wire_update(
     rng: &mut TestRng,
-    doc_id: &str,
-    org_id: &str,
     update_id: &str,
     dek: &[u8; 32],
     text: &str,
-    writer_user_id: &str,
     writer_device_id: &str,
     writer_pub: &[u8],
     writer_secret: &[u8],
 ) -> DocumentSyncUpdateWire {
+    let (doc_id, org_id, writer_user_id) = ("doc-chain", "org-1", "alice");
     let doc = create_document_with_peer_id(777).unwrap();
     initialize_document_kind(&doc, "note").unwrap();
     set_document_text(&doc, text).unwrap();
@@ -381,12 +378,9 @@ fn document_pull_verifies_earlier_chain_head_after_advance_and_refuses_revoked_o
     let v1_uid = "11111111-1111-4111-8111-111111111101";
     let historical = build_signed_note_wire_update(
         &mut rng,
-        "doc-chain",
-        "org-1",
         v1_uid,
         &dek,
         "Written at v1 before chain advanced",
-        "alice",
         &d1_at_h1,
         &f.first_pub,
         &f.first_secret,
@@ -417,12 +411,9 @@ fn document_pull_verifies_earlier_chain_head_after_advance_and_refuses_revoked_o
     ] {
         let forged = build_signed_note_wire_update(
             &mut rng,
-            "doc-chain",
-            "org-1",
             uid,
             &dek,
             "Forged citation",
-            "alice",
             signer_name,
             pub_k,
             secret_k,

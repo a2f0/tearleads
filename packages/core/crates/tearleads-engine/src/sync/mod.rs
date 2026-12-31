@@ -93,7 +93,9 @@ pub(crate) use self::runner::executor_chains::register_synced_chain_signers;
 pub(crate) use self::runner::executor_keys::persist_verified_container_path_checkpoints;
 pub(crate) use self::runner::executor_peer_collect::collect_missing_projection_signer_users;
 pub use self::runner::executor_workflows::{
-    DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, VerifyDocumentHistoryParams,
+    ContainerUnwrapRequest, CreateDocumentInContainerInput, DocumentSyncPassOutcome,
+    DocumentSyncPrefetchOptions, FetchPurgeProofSpec, PromoteLocalDocumentParams,
+    VerifyDocumentHistoryParams,
 };
 pub(crate) use self::runner::parse::HistoricalContentKeyBundlesRef;
 pub use self::runner::parse::PolicyBundleWireRef;

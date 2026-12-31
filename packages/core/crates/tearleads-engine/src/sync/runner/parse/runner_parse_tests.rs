@@ -307,3 +307,103 @@ fn trust_parse_extracts_org_ids_signers_groups_and_policies() {
         .contains("positive version")
     );
 }
+
+fn bundle_with_signer_and_group(org_id: &str, user_id: &str, group_id: &str) -> serde_json::Value {
+    json!({
+        "state": {
+            "organizationId": org_id,
+            "referencedPrincipalHeads": [{
+                "principalType": "group",
+                "principalId": group_id,
+                "version": 1,
+                "keyEpoch": 1,
+                "keyFingerprint": "fp-g",
+                "stateHash": "sh-g"
+            }]
+        },
+        "event": {
+            "event": {
+                "signerUserId": user_id,
+                "signerDeviceId": "root",
+                "signerKeyFingerprint": "fp-u"
+            }
+        }
+    })
+}
+
+#[test]
+fn visit_projection_bundles_covers_all_branches_and_keeps_signer_only_leaves_out_of_groups() {
+    let nested_auth = json!({
+        "path": [bundle_with_signer_and_group("org-1", "u-nested-auth", "grp-nested-auth")]
+    });
+    let proj = json!({
+        "path": [bundle_with_signer_and_group("org-1", "u-path", "grp-path")],
+        "containerKeks": [{
+            "containerManifestHistory": [
+                bundle_with_signer_and_group("org-1", "u-kek-hist", "grp-kek-hist")
+            ]
+        }],
+        "linkedContainerPublicPaths": [{
+            "path": [bundle_with_signer_and_group("org-1", "u-linked", "grp-linked")]
+        }],
+        "documentManifestContainerPaths": [[
+            bundle_with_signer_and_group("org-1", "u-doc-ctr", "grp-doc-ctr")
+        ]],
+        "authorizingContainerPaths": [{
+            "path": [bundle_with_signer_and_group("org-1", "u-auth", "grp-auth")],
+            "authorizingContainerPaths": [nested_auth]
+        }],
+        "deletion": bundle_with_signer_and_group("org-1", "u-deletion", "grp-deletion-ignored"),
+        "contentKeyBundle": {
+            "signedBundle": {
+                "state": {
+                    "organizationId": "org-1",
+                    "referencedPrincipalHeads": [{
+                        "principalType": "group",
+                        "principalId": "grp-ckb-ignored",
+                        "version": 1,
+                        "keyEpoch": 1,
+                        "keyFingerprint": "fp-g",
+                        "stateHash": "sh-g"
+                    }]
+                },
+                "signerUserId": "u-ckb",
+                "signerDeviceId": "root",
+                "signerKeyFingerprint": "fp-ckb"
+            }
+        }
+    });
+    let served = ServedProjectionRef::from_wire(&proj);
+    let mut signers = Vec::new();
+    for_each_projection_signer(served, &mut |t| signers.push(t.user_id));
+    assert_eq!(
+        signers,
+        vec![
+            "u-path",
+            "u-kek-hist",
+            "u-linked",
+            "u-doc-ctr",
+            "u-deletion",
+            "u-ckb",
+            "u-auth",
+            "u-nested-auth",
+        ]
+    );
+    let mut groups = Vec::new();
+    collect_projection_group_refs(served, &mut groups);
+    let group_ids: Vec<&str> = groups
+        .iter()
+        .map(|g| g.head.principal_id.as_str())
+        .collect();
+    assert_eq!(
+        group_ids,
+        vec![
+            "grp-path",
+            "grp-kek-hist",
+            "grp-linked",
+            "grp-doc-ctr",
+            "grp-auth",
+            "grp-nested-auth",
+        ]
+    );
+}

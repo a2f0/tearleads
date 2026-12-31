@@ -311,18 +311,15 @@ fn peer_relay_recovery_preserves_queued_local_edits_on_reconstruction() {
     let recovered = apply_peer_refusal_recovery(
         &mut storage,
         &mut rng,
-        None,
-        42,
-        "user-1",
-        "note",
-        "loc-relay",
-        PeerRefusalKind::DependencyUncommitted,
-        &[DocumentPeerFrontier {
-            peer_id: "10".to_owned(),
-            committed_end_counter: 0,
-        }],
-        None,
-        "2026-04-07T00:00:02.000Z",
+        &crate::sync::runner::executor_doc_pull::PeerRefusalRecoveryInput::for_test(
+            "loc-relay",
+            PeerRefusalKind::DependencyUncommitted,
+            &[DocumentPeerFrontier {
+                peer_id: "10".to_owned(),
+                committed_end_counter: 0,
+            }],
+            "2026-04-07T00:00:02.000Z",
+        ),
     )
     .unwrap();
     assert!(

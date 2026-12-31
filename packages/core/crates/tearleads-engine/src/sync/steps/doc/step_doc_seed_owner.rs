@@ -20,7 +20,7 @@ use crate::crdt::{
 use crate::editing::{read_stored_document_icon, write_stored_document_icon};
 use crate::seed::deterministic::SeedProvenance;
 use crate::seed::owner_merge::{
-    OWNER_SEEDED_FIELDS_KEY, OWNER_SEEDED_ROWS_KEY, OWNER_SEEDED_SLOTS_KEY,
+    OWNER_SEEDED_FIELDS_KEY, OWNER_SEEDED_ROWS_KEY, OWNER_SEEDED_SLOTS_KEY, OwnerSeedMergeEntries,
     merge_owner_seeded_entries, read_owner_seeded_set,
 };
 
@@ -321,10 +321,12 @@ pub(in crate::sync::steps::doc::step_doc_finalize::seed_reconcile) fn merge_owne
         .collect();
     merge_owner_seeded_entries(
         target,
-        &incoming_atts,
-        &incoming_fields,
-        &incoming_rows,
-        &StringSet::new(),
+        &OwnerSeedMergeEntries {
+            atts: &incoming_atts,
+            fields: &incoming_fields,
+            rows: &incoming_rows,
+            skipped_slots: &StringSet::new(),
+        },
         expected_seed_tag,
         true,
     )

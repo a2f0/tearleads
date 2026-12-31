@@ -470,9 +470,7 @@ pub(crate) fn refresh_stale_seed_user<H: HttpPort + ?Sized, K: ClockPort + ?Size
             client,
             &crypto,
             &mut account.sync.held_citations,
-            &cid,
-            true,
-            now_iso,
+            tearleads_engine::sync::ContainerUnwrapRequest::with_history(&cid, now_iso),
         )?;
         let _ = account
             .container_projections
