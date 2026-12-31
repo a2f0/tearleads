@@ -22,12 +22,12 @@ import {
   runAcquireStripeCheckoutAttemptWorkflow,
   runRequireCheckoutEligibleWorkflow,
   runResolveOrgSubscriptionForAdminWorkflow,
-} from "../../workflows/billing/stripeCheckout";
+} from "../../workflows/billing/stripe/stripeCheckout";
 import {
   runBindOrganizationStripeSeatsWorkflow,
   runRecordStripeSeatRenewalWorkflow,
   type StripeSeatBindingInput,
-} from "../../workflows/billing/stripeSeatState";
+} from "../../workflows/billing/stripe/stripeSeatState";
 import { OrganizationManagerError } from "../../workflows/organizations/errors";
 import type { ApiServiceRuntime } from "../runtime";
 import {

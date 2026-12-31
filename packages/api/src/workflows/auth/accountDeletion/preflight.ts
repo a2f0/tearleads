@@ -17,7 +17,7 @@ import { eq } from "drizzle-orm";
 import { organizationCanSync } from "../../../billing/organizationBilling";
 import type { StripeApiDeps } from "../../../billing/stripeApi";
 import { resolveOrganizationSubscriptionOwnershipInTransaction } from "../../billing/organizationSubscriptionSource";
-import { hasStripeBindingIdentity } from "../../billing/stripeBindingPolicy";
+import { hasStripeBindingIdentity } from "../../billing/stripe/stripeBindingPolicy";
 import { listUsersReachableFromCurrentGroup } from "../../organizations/principalReachability";
 import { holdsRootSql } from "../../root/operatorOrganization";
 import {

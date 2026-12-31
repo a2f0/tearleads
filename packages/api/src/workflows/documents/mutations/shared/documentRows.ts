@@ -14,7 +14,7 @@ import {
 } from "../../../../access/read/accessManifestStore";
 import { uniqueSortedStrings } from "../../../../utils/array";
 import { isUniqueViolation } from "../../../../utils/databaseErrors";
-import { PURGED_DOCUMENT_ID_RESERVED } from "../../../billing/purgedObjectReservations";
+import { PURGED_DOCUMENT_ID_RESERVED } from "../../../billing/purge/purgedObjectReservations";
 
 import {
   DocumentMutationError,

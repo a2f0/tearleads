@@ -6,8 +6,8 @@ import {
 import type { SyncBillingTier } from "@tearleads/validators/billing";
 import { eq } from "drizzle-orm";
 import { runClaimNativeSubscriptionWorkflow } from "../../../src/workflows/billing/nativeSubscriptionClaim";
-import { runAcquireStripeCheckoutAttemptWorkflow } from "../../../src/workflows/billing/stripeCheckout";
-import type { StripeSeatBindingInput } from "../../../src/workflows/billing/stripeSeatState";
+import { runAcquireStripeCheckoutAttemptWorkflow } from "../../../src/workflows/billing/stripe/stripeCheckout";
+import type { StripeSeatBindingInput } from "../../../src/workflows/billing/stripe/stripeSeatState";
 
 export function buildStripeSeatBinding(input: {
   readonly endsAt: Date;

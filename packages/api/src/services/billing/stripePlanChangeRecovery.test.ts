@@ -11,16 +11,16 @@ import {
   subscribedOrganization,
 } from "../../../test/helpers/stripePlanChangeFixtures";
 import { STRIPE_WEBHOOK_ENV as STRIPE_ENV } from "../../../test/helpers/stripeWebhook";
-import { runBeginStripePlanChangeWorkflow } from "../../workflows/billing/stripePlanChange";
-import { runFinishStripePlanUpgradeWorkflow } from "../../workflows/billing/stripePlanUpgradeSettlement";
+import { runBeginStripePlanChangeWorkflow } from "../../workflows/billing/stripe/stripePlanChange";
+import { runFinishStripePlanUpgradeWorkflow } from "../../workflows/billing/stripe/stripePlanUpgradeSettlement";
 import {
   requestOrganizationStripeSeatSync,
   runBindOrganizationStripeSeatsWorkflow,
-} from "../../workflows/billing/stripeSeatState";
+} from "../../workflows/billing/stripe/stripeSeatState";
 import {
   claimOrganizationStripeSeatSync,
   runCompleteOrganizationStripeSeatSyncWorkflow,
-} from "../../workflows/billing/stripeSeatSyncClaim";
+} from "../../workflows/billing/stripe/stripeSeatSyncClaim";
 import { getDefaultApiServiceRuntime } from "../runtime";
 import { runStripeSeatSynchronization } from "./stripeSeatSync";
 

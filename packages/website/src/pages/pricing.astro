@@ -11,7 +11,7 @@ import "../styles/pricing.css";
 
 const pricingTiers = createPricingTiers();
 // Trials and web checkout both top out at the largest plan's capacity
-// (packages/api organizationSeatCapacity.ts, workflows/billing/stripeCheckout.ts).
+// (packages/api organizationSeatCapacity.ts, workflows/billing/stripe/stripeCheckout.ts).
 // The personal organization starts its trial at registration
 // (workflows/auth/registration.ts); other organizations start local, and the
 // Billing view offers the trial only then.

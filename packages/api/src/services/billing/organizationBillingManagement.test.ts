@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { workersFetch } from "../../../test/helpers/workersFetch";
-import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecatWebhook";
+import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecat/revenuecatWebhook";
 import { getDefaultApiServiceRuntime } from "../runtime";
 import {
   claimNativeOrganizationSubscription,

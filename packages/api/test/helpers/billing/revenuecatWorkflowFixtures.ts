@@ -11,7 +11,7 @@ import { eq } from "drizzle-orm";
 import {
   type RevenueCatWebhookOutcome,
   runRevenueCatWebhookWorkflow,
-} from "../../../src/workflows/billing/revenuecatWebhook";
+} from "../../../src/workflows/billing/revenuecat/revenuecatWebhook";
 import { runCreateOrganizationWorkflow } from "../../../src/workflows/organizations/createOrganization";
 import { createOrganizationRequestBody } from "../api";
 import {

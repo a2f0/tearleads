@@ -20,12 +20,12 @@ import {
   resolvePersistedNativeSubscriptionStore,
   revenueCatStoreForNativeStore,
 } from "./nativeSubscriptionIdentity";
-import { isOrganizationPurgeDue } from "./organizationPurgeCandidates";
 import { isBuyerPersonalOrPurgedReplacementOrganization } from "./personalOrganizationTarget";
+import { isOrganizationPurgeDue } from "./purge/organizationPurgeCandidates";
 import {
   hasAppliedStripeExpiration,
   hasStripeBindingIdentity,
-} from "./stripeBindingPolicy";
+} from "./stripe/stripeBindingPolicy";
 
 interface NativePurchasePolicyInput {
   readonly billing: {

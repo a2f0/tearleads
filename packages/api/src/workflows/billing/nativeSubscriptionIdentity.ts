@@ -10,8 +10,8 @@ import { normalizeRevenueCatOptionalString } from "../../billing/revenuecatWebho
 import {
   matchesVerifiedPlayReplacement,
   type VerifiedPlayReplacement,
-} from "./revenuecatPlayReplacement";
-import type { LockedBillingIdentity } from "./revenuecatStripeResolution";
+} from "./revenuecat/revenuecatPlayReplacement";
+import type { LockedBillingIdentity } from "./revenuecat/revenuecatStripeResolution";
 
 type NativeBindingIdentity = Pick<
   LockedBillingIdentity,

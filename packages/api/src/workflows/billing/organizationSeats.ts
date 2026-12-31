@@ -22,7 +22,7 @@ import {
 } from "./organizationSeatCapacity";
 import { prioritizeSeatUserIds } from "./organizationSeatPriority";
 import { reconcileOrganizationStripeSeatState } from "./organizationStripeSeatReconciliation";
-import { hasActiveStripeBinding } from "./stripeBindingPolicy";
+import { hasActiveStripeBinding } from "./stripe/stripeBindingPolicy";
 
 type SeatAssignmentInsert =
   typeof organizationBillingSeatAssignments.$inferInsert;
