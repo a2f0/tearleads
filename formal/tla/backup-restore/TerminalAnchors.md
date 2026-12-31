@@ -22,7 +22,7 @@ contradicts it.
 | --- | --- |
 | `ObservePurge` | [`record_document_purge_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/checkpoints.rs) |
 | `ObserveIncident` | [`append_security_incident`](../../../packages/core/crates/tearleads-client/src/repos/incidents.rs) |
-| `Verify` | [`advance_access_manifest_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/checkpoints.rs) and [`advance_principal_policy_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs) |
+| `Verify` | [`advance_access_manifest_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/checkpoints.rs) and [`advance_principal_policy_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/principals/principal_policy_checkpoints.rs) |
 | `Preflight` | [`preflight_security_anchors`](../../../packages/core/crates/tearleads-engine/src/backup/anchors_reconcile.rs) |
 | `Restore` | [`restore_backup_database`](../../../packages/core/crates/tearleads-engine/src/backup/database.rs) repeats the merge in its write transaction |
 | `Compatible` / `MergePins` | [`merge_document_purge_checkpoints`](../../../packages/core/crates/tearleads-client/src/backup/anchors_terminal.rs), and the owner column in [`merge_principal_policy_checkpoints`](../../../packages/core/crates/tearleads-client/src/backup/anchors.rs) |

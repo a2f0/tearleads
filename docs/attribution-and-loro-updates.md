@@ -106,7 +106,7 @@ server attribution endpoint would let a dishonest API forge credit.
 Instead, every client computes and persists earliest-accepted attribution
 locally in SQLite (`document_verified_attribution`) during pull settlement and
 push acknowledgement
-([earliest-span reducer](../packages/core/crates/tearleads-client/src/repos/document_attribution_reducer.rs),
+([earliest-span reducer](../packages/core/crates/tearleads-client/src/repos/provenance/document_attribution_reducer.rs),
 [pull judge](../packages/core/crates/tearleads-engine/src/sync/documents/document_pull_judge.rs),
 [push settlement](../packages/core/crates/tearleads-engine/src/sync/documents/document_push.rs)).
 Only updates whose signed write header, key commitment, decryption, and decoded
@@ -268,7 +268,7 @@ Create and sync responses return additive `contentHead` coordinates alongside
 proof envelope, and `tearleads-client` atomically backfills
 `(transparency_log_id, transparency_tree_size, transparency_leaf_index)` onto
 existing `document_verified_attribution` rows
-([attribution repository](../packages/core/crates/tearleads-client/src/repos/document_attribution.rs)).
+([attribution repository](../packages/core/crates/tearleads-client/src/repos/provenance/document_attribution.rs)).
 
 For portable third-party audit, authorized readers can export a
 self-contained, strict-witnessed `.tlproof` v1 provenance bundle via the app's

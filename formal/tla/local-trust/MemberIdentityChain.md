@@ -19,7 +19,7 @@ signed bundle and continuing-member immutability checked by
 | Model action or predicate | Production seam |
 | --- | --- |
 | `Check` / `PinMatches` / `CheckPins` | [`verify_roster_vouched_recipient`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs) requires a current projection member and [`assert_identity_commitment`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs) checks the complete `identityBundleFingerprint`, not only the KEM key |
-| `Input` / `Rooted` | [`StagedAdmissionCache.load_pin`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching_cache.rs) supplies the pinned bundle and [`IdentityPinProvenance`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs); only `Link` or `SelfPin` provenance is an independent root |
+| `Input` / `Rooted` | [`StagedAdmissionCache.load_pin`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching_cache.rs) supplies the pinned bundle and [`IdentityPinProvenance`](../../../packages/core/crates/tearleads-client/src/repos/identities/identity_pins.rs); only `Link` or `SelfPin` provenance is an independent root |
 | `Scan` / `IntervalStart` / `CheckInterval` | [`load_verified_members_history`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching_history.rs) and [`membership_start`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching_history.rs) locate the current recipient interval, or the latest historical signer interval at or before the event cutoff |
 | `Follow` / `CheckHistoricalTime` | `authenticate` recurses with the admitting state's version minus one; `membership_start` skips newer entries without using them as authority |
 | `Follow` / `CheckAuthority` | [`verifyPrincipalHistoryPage`](../../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts) and [`verifyPrincipalPolicyBundle`](../../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) check signer and external authority in the Rust core at the signed event, before recovered history reaches admission |
@@ -33,7 +33,7 @@ Sources:
 [admission](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs),
 [shared history reader](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching_history.rs),
 [staged pin cache](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching_cache.rs),
-[pin repository](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs),
+[pin repository](../../../packages/core/crates/tearleads-client/src/repos/identities/identity_pins.rs),
 [principal policy verification](../../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts),
 and [principal history page verification](../../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts).
 The authority guard belongs to verified-history recovery, not a second ad hoc

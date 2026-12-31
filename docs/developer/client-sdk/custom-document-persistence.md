@@ -2,7 +2,7 @@
 
 Document persistence runs inside the Rust engine repositories
 ([`documents.rs`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs),
-[`history.rs`](../../../packages/core/crates/tearleads-client/src/repos/history.rs))
+[`history.rs`](../../../packages/core/crates/tearleads-client/src/repos/history/history.rs))
 over [`StoragePort`](../../../packages/core/crates/tearleads-client/src/ports.rs).
 Every storage implementation must uphold the atomic invariants below; there is
 no fallback for split create, split commit, void enqueue, or optional

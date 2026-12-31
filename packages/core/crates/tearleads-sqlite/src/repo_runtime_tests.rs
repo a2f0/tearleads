@@ -226,7 +226,7 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "document_calendar_items",
     "document_calendar_items_fts_trigram",
     "document_calendar_items_fts_word",
-    // repos/document_attribution.rs (1)
+    // repos/provenance/document_attribution.rs (1)
     "document_verified_attribution",
     // repos/document_avatar_projection.rs (1)
     "document_avatar_projection",
@@ -248,12 +248,12 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "refuted_container_roles",
     // repos/tombstone_holds.rs (1)
     "container_document_tombstone_holds",
-    // repos/transparency_pins.rs (1)
+    // repos/transparency/transparency_pins.rs (1)
     "transparency_log_pins",
     // repos/container_reconcile.rs + dormant_metadata.rs (2)
     "container_metadata_revalidations",
     "dormant_container_metadata",
-    // repos/device_enrollments.rs + devices/own_device_labels.rs (3)
+    // repos/devices/device_enrollments.rs + devices/own_device_labels.rs (3)
     "own_device_labels",
     "pending_personal_org_rotations",
     "user_device_enrollments",
@@ -273,16 +273,16 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "document_projection",
     "document_projection_text",
     "documents",
-    // repos/history.rs (2)
+    // repos/history/history.rs (2)
     "document_history_checkpoints",
     "document_history_updates",
-    // repos/identity_pins.rs + org_identity_pins.rs (3)
+    // repos/identities/identity_pins.rs + org_identity_pins.rs (3)
     "organization_observed_identity_pins",
     "trusted_user_identity_pins",
     "user_device_chain_checkpoints",
     // repos/incidents.rs (1)
     "security_incidents",
-    // repos/intents.rs (1)
+    // repos/intents/intents.rs (1)
     "local_intents",
     // repos/listed_places.rs (1)
     "container_listed_places",
@@ -297,10 +297,10 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "organization_leave_request_checks",
     // repos/restored_checkpoints.rs (1)
     "restored_checkpoints",
-    // repos/org_anchors.rs (2)
+    // repos/org/org_anchors.rs (2)
     "organization_founders",
     "principal_grant_retirements",
-    // repos/org_ops.rs + org_data_usage.rs (4)
+    // repos/org/org_ops.rs + org_data_usage.rs (4)
     "organization_data_usage_snapshots",
     "organization_provisioning_attempts",
     "organization_sync_pauses",

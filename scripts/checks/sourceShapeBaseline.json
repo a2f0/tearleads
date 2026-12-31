@@ -60,7 +60,6 @@
     "packages/bob-and-alice/src/scenarios": 118,
     "packages/client-sdk/src/sqlite/engine-worker": 106,
     "packages/core/crates/tearleads-cli/src": 89,
-    "packages/core/crates/tearleads-client/src/repos": 94,
     "packages/core/crates/tearleads-engine/src/admin": 92,
     "packages/core/crates/tearleads-engine/src/seed": 86,
     "packages/core/crates/tearleads-sim/src": 72,
@@ -81,7 +80,7 @@
     },
     "docs/limits-hard.md": {
       "lines": 308,
-      "bytes": 51559
+      "bytes": 51532
     },
     "docs/subsystems.md": {
       "lines": 154,

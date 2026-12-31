@@ -396,10 +396,10 @@ and
   classification in
   [`device_tables.rs`](../../packages/core/crates/tearleads-client/src/backup/device_tables.rs),
   `unix_days_to_ymd`, `check_normalized_access_manifest_local_checkpoint`, the
-  shared pure checkpoint and identity-pin transition helpers in
+  pure checkpoint and identity-pin transition helpers in
   [`checkpoint_decisions.rs`](../../packages/core/crates/tearleads-client/src/repos/checkpoint_decisions.rs)
   and
-  [`identity_pin_decisions.rs`](../../packages/core/crates/tearleads-client/src/repos/identity_pin_decisions.rs),
+  [`identity_pin_decisions.rs`](../../packages/core/crates/tearleads-client/src/repos/identities/identity_pin_decisions.rs),
   and the sync, held-placement, and purge-placement state machines in
   `tearleads-client::sync`). The `tearleads-fuzz`
   library target depends only on the pure Sans-I/O crates (`tearleads-core`,

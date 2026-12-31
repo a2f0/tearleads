@@ -57,7 +57,7 @@ its own](./SignedContainerDeletion.md).
 
 The table `principal_grant_retirements` records the grants that a group gave up
 explicitly
-([`record_principal_grant_retirement`](../../../packages/core/crates/tearleads-client/src/repos/org_anchors.rs)),
+([`record_principal_grant_retirement`](../../../packages/core/crates/tearleads-client/src/repos/org/org_anchors.rs)),
 and a backup restore unions its rows
 ([`tests_anchors.rs`](../../../packages/core/crates/tearleads-client/src/backup/tests_anchors.rs)).
 Nothing in the client reads them to refuse a served folder.
