@@ -10,151 +10,134 @@ import {
   sharedRotationPhase,
   sharedSettledReload,
 } from "./descriptorPickers";
-import { type MetricDescriptor, pairedRowDescriptor } from "./metricDescriptor";
+import {
+  type MetricDescriptor,
+  type MetricDescriptorMeta,
+  pairedRowDescriptor,
+} from "./metricDescriptor";
 import type {
   EpochHydrationRow,
   EpochRealtimeRow,
   EpochReloadRow,
 } from "./schema";
 
-type RowFieldSpec<TRow> = readonly [
-  key: string,
-  label: string,
-  unit: string,
-  noiseThresholdPct: number,
-  pickField: (row: TRow) => number | undefined,
-];
+function reloadMetric(
+  meta: Omit<MetricDescriptorMeta, "dimension">,
+  pickField: (row: EpochReloadRow) => number | undefined,
+): MetricDescriptor {
+  return pairedRowDescriptor(
+    { ...meta, dimension: "Reload" },
+    settledReloadRow,
+    sharedSettledReload,
+    pickField,
+  );
+}
 
-const reloadSpecs: readonly RowFieldSpec<EpochReloadRow>[] = [
-  [
-    "reload.settled.requests",
-    "Settled reload requests (shared max tier)",
-    "reqs",
-    0,
-    (r) => r.medianRequests,
-  ],
-  [
-    "reload.settled.responseBytes",
-    "Settled reload response bytes",
-    "B",
-    0.5,
-    (r) => r.medianResponseBytes,
-  ],
-  // A repeat of one revision moved this by two bytes in 587,356.
-  [
-    "reload.settled.pgBytesReturned",
-    "Settled reload PG bytes returned",
-    "B",
-    0.1,
-    (r) => r.medianPgBytesReturned,
-  ],
-  [
-    "reload.settled.apiStatements",
-    "Settled reload API statements",
-    "stmts",
-    0,
-    (r) => r.medianApiStatements,
-  ],
-  [
-    "reload.settled.clientStatements",
-    "Settled reload client SQLite",
-    "stmts",
-    0,
-    (r) => r.medianClientStatements,
-  ],
-];
+function realtimeMetric(
+  meta: Omit<MetricDescriptorMeta, "dimension">,
+  pickField: (row: EpochRealtimeRow) => number | undefined,
+): MetricDescriptor {
+  return pairedRowDescriptor(
+    { ...meta, dimension: "Realtime" },
+    largestRealtimeDeclaration,
+    sharedRealtimeDeclaration,
+    pickField,
+  );
+}
 
-const realtimeSpecs: readonly RowFieldSpec<EpochRealtimeRow>[] = [
-  [
-    "realtime.declaration.statements",
-    "Realtime hub auth statements",
-    "stmts",
-    0,
-    (r) => r.statements,
-  ],
-  [
-    "realtime.declaration.bytesReturned",
-    "Realtime hub auth PG bytes",
-    "B",
-    0.5,
-    (r) => r.bytesReturned,
-  ],
-];
-
-const hydrationSpecs: readonly RowFieldSpec<EpochHydrationRow>[] = [
-  [
-    "hydration.coldPull.requests",
-    "Cold folder pull requests",
-    "reqs",
-    1,
-    (r) => r.medianRequests,
-  ],
-  [
-    "hydration.coldPull.serialRequests",
-    "Cold folder pull serial requests",
-    "reqs",
-    2,
-    (r) => r.medianSerialRequests,
-  ],
-  [
-    "hydration.coldPull.totalMs",
-    "Cold folder pull wall time",
-    "ms",
-    10,
-    (r) => r.medianTotalMs,
-  ],
-  [
-    "hydration.coldPull.responseBytes",
-    "Cold folder pull HTTP response bytes",
-    "B",
-    0.5,
-    (r) => r.medianResponseBytes,
-  ],
-  [
-    "hydration.coldPull.pgStatements",
-    "Cold folder pull PG statements",
-    "stmts",
-    0.5,
-    (r) => r.medianPgStatements,
-  ],
-  [
-    "hydration.coldPull.pgBytesReturned",
-    "Cold folder pull PG bytes returned",
-    "B",
-    0.5,
-    (r) => r.medianPgBytesReturned,
-  ],
-  [
-    "hydration.coldPull.localStatements",
-    "Cold folder pull client SQLite",
-    "stmts",
-    0.5,
-    (r) => r.medianLocalStatements,
-  ],
-];
+function hydrationMetric(
+  meta: Omit<MetricDescriptorMeta, "dimension">,
+  pickField: (row: EpochHydrationRow) => number | undefined,
+): MetricDescriptor {
+  return pairedRowDescriptor(
+    { ...meta, dimension: "Hydration" },
+    largestHydrationRow,
+    sharedHydrationRow,
+    pickField,
+  );
+}
 
 /**
  * The scaled probes' rows of the scorecard: one actor, so exact counts. The
  * bytes PostgreSQL returned are here because a read that selects a wider row
  * moves them and no statement count: epoch 3 caught a signer read that had
  * grown an unread public key only through the hub's bytes.
+ *
+ * Keep explicit `key`, `direction`, and `noiseThresholdPct` literal properties
+ * on each entry: `packages/metrics/src/epochs/epochs.test.ts` parses them from
+ * source to verify lockstep parity without cross-package TypeScript imports.
  */
 export const probeMetricDescriptors: readonly MetricDescriptor[] = [
-  ...reloadSpecs.map(([key, label, unit, noiseThresholdPct, pickField]) =>
-    pairedRowDescriptor(
-      { key, dimension: "Reload", label, unit, noiseThresholdPct },
-      settledReloadRow,
-      sharedSettledReload,
-      pickField,
-    ),
+  reloadMetric(
+    {
+      key: "reload.settled.requests",
+      label: "Settled reload requests (shared max tier)",
+      unit: "reqs",
+      direction: "lower-is-better",
+      noiseThresholdPct: 0,
+    },
+    (r) => r.medianRequests,
   ),
-  ...realtimeSpecs.map(([key, label, unit, noiseThresholdPct, pickField]) =>
-    pairedRowDescriptor(
-      { key, dimension: "Realtime", label, unit, noiseThresholdPct },
-      largestRealtimeDeclaration,
-      sharedRealtimeDeclaration,
-      pickField,
-    ),
+  reloadMetric(
+    {
+      key: "reload.settled.responseBytes",
+      label: "Settled reload response bytes",
+      unit: "B",
+      direction: "lower-is-better",
+      noiseThresholdPct: 0.5,
+    },
+    (r) => r.medianResponseBytes,
+  ),
+  reloadMetric(
+    {
+      key: "reload.settled.pgBytesReturned",
+      label: "Settled reload PG bytes returned",
+      unit: "B",
+      direction: "lower-is-better",
+      // A repeat of one revision moved this by two bytes in 587,356.
+      noiseThresholdPct: 0.1,
+    },
+    (r) => r.medianPgBytesReturned,
+  ),
+  reloadMetric(
+    {
+      key: "reload.settled.apiStatements",
+      label: "Settled reload API statements",
+      unit: "stmts",
+      direction: "lower-is-better",
+      noiseThresholdPct: 0,
+    },
+    (r) => r.medianApiStatements,
+  ),
+  reloadMetric(
+    {
+      key: "reload.settled.clientStatements",
+      label: "Settled reload client SQLite",
+      unit: "stmts",
+      direction: "lower-is-better",
+      noiseThresholdPct: 0,
+    },
+    (r) => r.medianClientStatements,
+  ),
+  realtimeMetric(
+    {
+      key: "realtime.declaration.statements",
+      label: "Realtime hub auth statements",
+      unit: "stmts",
+      direction: "lower-is-better",
+      noiseThresholdPct: 0,
+    },
+    (r) => r.statements,
+  ),
+  realtimeMetric(
+    {
+      key: "realtime.declaration.bytesReturned",
+      label: "Realtime hub auth PG bytes",
+      unit: "B",
+      direction: "lower-is-better",
+      noiseThresholdPct: 0.5,
+    },
+    (r) => r.bytesReturned,
   ),
   pairedRowDescriptor(
     {
@@ -162,6 +145,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       dimension: "Rotations",
       label: "Rotation group-shrink PG statements",
       unit: "stmts",
+      direction: "lower-is-better",
       noiseThresholdPct: 0.5,
     },
     (s) => largestRotationPhase(s, "group-shrink"),
@@ -174,6 +158,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       dimension: "Rotations",
       label: "Rotation fresh-reader requests",
       unit: "reqs",
+      direction: "lower-is-better",
       // The hydration takes one of two orderings from run to run: in two of
       // four runs of one revision it read the organization policy once more
       // (58 requests, not 57). One request is that ordering; two are a change.
@@ -191,6 +176,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       dimension: "Rotations",
       label: "Rotation fresh-reader PG bytes returned",
       unit: "B",
+      direction: "lower-is-better",
       // The largest read path a probe drives: a repeat of one ordering moved
       // it 0.003%. The extra policy read of the other ordering returns 45 KB
       // (0.32%), so two snapshots one request apart are two orderings and are
@@ -210,18 +196,81 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       dimension: "Baselines",
       label: "Baseline first-unlink PG statements",
       unit: "stmts",
+      direction: "lower-is-better",
       noiseThresholdPct: 1.5,
     },
     (s) => largestBaselinePhase(s, "first-unlink-rotate"),
     (b, a) => sharedBaselinePhase(b, a, "first-unlink-rotate"),
     (r) => r.medianPgStatements,
   ),
-  ...hydrationSpecs.map(([key, label, unit, noiseThresholdPct, pickField]) =>
-    pairedRowDescriptor(
-      { key, dimension: "Hydration", label, unit, noiseThresholdPct },
-      largestHydrationRow,
-      sharedHydrationRow,
-      pickField,
-    ),
+  hydrationMetric(
+    {
+      key: "hydration.coldPull.requests",
+      label: "Cold folder pull requests",
+      unit: "reqs",
+      direction: "lower-is-better",
+      noiseThresholdPct: 1,
+    },
+    (r) => r.medianRequests,
+  ),
+  hydrationMetric(
+    {
+      key: "hydration.coldPull.serialRequests",
+      label: "Cold folder pull serial requests",
+      unit: "reqs",
+      direction: "lower-is-better",
+      noiseThresholdPct: 2,
+    },
+    (r) => r.medianSerialRequests,
+  ),
+  hydrationMetric(
+    {
+      key: "hydration.coldPull.totalMs",
+      label: "Cold folder pull wall time",
+      unit: "ms",
+      direction: "lower-is-better",
+      noiseThresholdPct: 10,
+    },
+    (r) => r.medianTotalMs,
+  ),
+  hydrationMetric(
+    {
+      key: "hydration.coldPull.responseBytes",
+      label: "Cold folder pull HTTP response bytes",
+      unit: "B",
+      direction: "lower-is-better",
+      noiseThresholdPct: 0.5,
+    },
+    (r) => r.medianResponseBytes,
+  ),
+  hydrationMetric(
+    {
+      key: "hydration.coldPull.pgStatements",
+      label: "Cold folder pull PG statements",
+      unit: "stmts",
+      direction: "lower-is-better",
+      noiseThresholdPct: 0.5,
+    },
+    (r) => r.medianPgStatements,
+  ),
+  hydrationMetric(
+    {
+      key: "hydration.coldPull.pgBytesReturned",
+      label: "Cold folder pull PG bytes returned",
+      unit: "B",
+      direction: "lower-is-better",
+      noiseThresholdPct: 0.5,
+    },
+    (r) => r.medianPgBytesReturned,
+  ),
+  hydrationMetric(
+    {
+      key: "hydration.coldPull.localStatements",
+      label: "Cold folder pull client SQLite",
+      unit: "stmts",
+      direction: "lower-is-better",
+      noiseThresholdPct: 0.5,
+    },
+    (r) => r.medianLocalStatements,
   ),
 ];
