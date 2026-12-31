@@ -144,7 +144,11 @@ error class, code, and message, checked in the same order. Its adapter in
 A schema that outgrows one file keeps its service where it is and moves a
 family of messages into a file beside it, which the service's file imports:
 [`keying_container_kek.proto`](proto/tearleads/core/v1/keying_container_kek.proto)
-holds the container KEK messages of `ContainerKeyingService`.
+holds the container KEK messages of `ContainerKeyingService`,
+[`keying_container_delete.proto`](proto/tearleads/core/v1/keying_container_delete.proto)
+holds its container-deletion messages, and
+[`keying_container_events.proto`](proto/tearleads/core/v1/keying_container_events.proto)
+holds its access-event, referenced-principal-head, and identity-state messages.
 
 A port adds RPCs and messages to its service's schema, functions and files to
 its service's module, methods to its handler, and vector files under its

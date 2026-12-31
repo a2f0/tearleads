@@ -4,6 +4,7 @@ package tearleads.core.v1;
 
 import "tearleads/core/v1/keying.proto";
 import "tearleads/core/v1/keying_container.proto";
+import "tearleads/core/v1/keying_container_events.proto";
 
 // The messages of `DocumentKeyingService` for document access: the link set
 // that says which containers a document is in, the events that change it,
