@@ -168,12 +168,11 @@ pub(crate) use self::workflows_context::{
 pub use crate::sync::transport::lane_ports::SyncLanePorts;
 // Checks signatures only. Callers outside `sync` get
 // `step_projection_checkpoints::accept_container_projection` instead.
-pub(crate) use self::projection_verify::missing_projection_signer;
 #[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
 pub use self::projection_verify::{
     ContainerProjectionWire, DocumentProjectionWire, is_missing_projection_signer,
-    verify_document_writer_projection,
+    missing_projection_signer, verify_document_writer_projection,
 };
 pub(crate) use self::wire_types::is_forbidden_error;
 pub use self::wire_types::{
