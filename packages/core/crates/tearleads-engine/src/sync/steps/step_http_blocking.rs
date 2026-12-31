@@ -1,4 +1,5 @@
-//! Blocking runners for resumable sync step machines over [`SyncHttpClient`].
+//! Blocking runners for resumable sync step machines over
+//! [`crate::sync::transport::http::SyncHttpClient`].
 
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, HttpRequest, HttpResponse, PortError,

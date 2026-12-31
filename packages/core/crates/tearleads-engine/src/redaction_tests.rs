@@ -537,5 +537,32 @@ fn auth_device_input_types_redact_debug_output() {
     .join("\n");
     let secrets = ["122, 122", "139, 139", "156, 156", "173, 173", "190, 190"];
     assert_debug_redacts(&out, &secrets, "ListUserDevicesInput {\n");
-    assert_debug_redacts(&out, &["SECRET_PAIRING_NONCE_999"], "..");
+    assert_debug_redacts(
+        &out,
+        &["SECRET_PAIRING_NONCE_999"],
+        "ApproveDevicePairingInput {\n",
+    );
+}
+
+#[test]
+fn built_principal_policy_redacts_debug_output() {
+    use crate::auth::register_policies::BuiltPrincipalPolicy;
+    use zeroize::Zeroizing;
+
+    let policy = BuiltPrincipalPolicy {
+        principal_type: "group".to_owned(),
+        principal_id: "grp-1".to_owned(),
+        state_hash: "a".repeat(64),
+        key_fingerprint: "b".repeat(64),
+        encapsulation_public_key_b64: "AAAA".to_owned(),
+        secret_key: Zeroizing::new(vec![0xcf_u8; 16]),
+        state_json: serde_json::json!({}),
+        payload_json: serde_json::json!({}),
+        projection_json: serde_json::json!([]),
+        grants_json: serde_json::json!([]),
+        member_envelopes_json: serde_json::json!([]),
+        request_json: serde_json::json!({}),
+    };
+    let out = format!("{policy:?}\n{policy:#?}");
+    assert_debug_redacts(&out, &["207, 207"], "BuiltPrincipalPolicy {\n");
 }

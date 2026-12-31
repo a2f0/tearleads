@@ -21,7 +21,7 @@ mod device_field_update;
 pub mod device_keys;
 mod device_list_read;
 pub use device_list_read::{DeviceListRead, DeviceListReadStep};
-/// Device listing, label and descriptor updates, removal, and key-epoch rotation.
+/// Device listing, label and descriptor updates, and removal (with key-epoch rotation).
 pub mod device_management;
 mod device_management_ops;
 /// Multi-device pairing initiator and approver workflows.
