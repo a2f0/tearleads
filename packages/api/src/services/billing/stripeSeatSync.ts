@@ -13,14 +13,14 @@ import {
   type StripeSubscriptionBinding,
 } from "../../billing/stripeSubscriptionBinding";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
-import { runBindOrganizationStripeSeatsWorkflow } from "../../workflows/billing/stripeSeatState";
+import { runBindOrganizationStripeSeatsWorkflow } from "../../workflows/billing/stripe/stripeSeatState";
 import {
   claimOrganizationStripeSeatSync,
   failOrganizationStripeSeatSync,
   releaseOrganizationStripeSeatSyncClaim,
   runCompleteOrganizationStripeSeatSyncWorkflow,
   type StripeSeatSyncClaim,
-} from "../../workflows/billing/stripeSeatSyncClaim";
+} from "../../workflows/billing/stripe/stripeSeatSyncClaim";
 import type { ApiServiceRuntime } from "../runtime";
 
 const DEFAULT_LIMIT = 100;

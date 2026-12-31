@@ -16,9 +16,9 @@ import {
 } from "@tearleads/validators/response";
 import { and, asc, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { ORGANIZATION_PURGE_CLAIM_LEASE_MS } from "../billing/organizationPurgeCandidates";
 import { TRIAL_EXPIRY_ATTENTION_ATTEMPTS } from "../billing/organizationTrialLifecycle";
-import { STRIPE_SEAT_SYNC_MAX_RETRY_MS } from "../billing/stripeSeatSyncClaim";
+import { ORGANIZATION_PURGE_CLAIM_LEASE_MS } from "../billing/purge/organizationPurgeCandidates";
+import { STRIPE_SEAT_SYNC_MAX_RETRY_MS } from "../billing/stripe/stripeSeatSyncClaim";
 
 type Report = RootOpsHealthReportResponse;
 type SeatSyncCondition =

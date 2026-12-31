@@ -9,7 +9,7 @@ import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billin
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import type { OrganizationBillingHistoryEvent } from "../../billing/organizationBilling";
 import { isRevenueCatGrantEventType } from "../../billing/revenuecatWebhook";
-import { isRecognizedNativeRevenueCatStore } from "./revenuecatBuyerPolicy";
+import { isRecognizedNativeRevenueCatStore } from "./revenuecat/revenuecatBuyerPolicy";
 
 /** Newest merged events returned to a client; older audit rows stay durable. */
 const BILLING_HISTORY_EVENT_LIMIT = 50;

@@ -8,8 +8,8 @@ import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { and, eq } from "drizzle-orm";
 import { testOperatorOrganization } from "../../../test/helpers/rootOperator";
 import { OPERATOR_ORGANIZATION_BILLING_REASON } from "./operatorOrganizationBilling";
-import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
-import { runBindOrganizationStripeSeatsWorkflow } from "./stripeSeatState";
+import { runRevenueCatWebhookWorkflow } from "./revenuecat/revenuecatWebhook";
+import { runBindOrganizationStripeSeatsWorkflow } from "./stripe/stripeSeatState";
 
 const PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
 

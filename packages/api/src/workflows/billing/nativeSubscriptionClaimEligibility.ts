@@ -14,11 +14,11 @@ import {
   hasAcceptedPlayReplacement,
   resolvePersistedNativeSubscriptionStore,
 } from "./nativeSubscriptionIdentity";
-import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
+import type { VerifiedPlayReplacement } from "./revenuecat/revenuecatPlayReplacement";
 import {
   hasAppliedStripeExpiration,
   hasStripeBindingIdentity,
-} from "./stripeBindingPolicy";
+} from "./stripe/stripeBindingPolicy";
 
 type NativeClaimBilling = Parameters<
   typeof resolveNativePurchaseEligibility

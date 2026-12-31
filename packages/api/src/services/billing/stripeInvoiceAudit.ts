@@ -17,7 +17,7 @@ import type {
 import {
   runRecordStripeInvoiceAuditWorkflow,
   type StripeInvoiceAuditInput,
-} from "../../workflows/billing/stripeInvoiceAudit";
+} from "../../workflows/billing/stripe/stripeInvoiceAudit";
 
 const INVOICE_AUDIT_DETAIL_FIELDS = [
   "interval",

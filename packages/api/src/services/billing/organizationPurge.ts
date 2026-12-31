@@ -5,15 +5,15 @@ import {
   finalizeOrganizationPurge,
   type OrganizationPurgeInput,
   purgeClaimedOrganizationRemoteData,
-} from "../../workflows/billing/organizationPurge";
-import { organizationPurgeBatches } from "../../workflows/billing/organizationPurgeBatches";
+} from "../../workflows/billing/purge/organizationPurge";
+import { organizationPurgeBatches } from "../../workflows/billing/purge/organizationPurgeBatches";
 import {
   claimOrganizationForPurge,
   listOrganizationPurgeCandidates,
   normalizeOrganizationPurgeLimit,
   type OrganizationPurgeClaim,
   renewOrganizationPurgeClaim,
-} from "../../workflows/billing/organizationPurgeCandidates";
+} from "../../workflows/billing/purge/organizationPurgeCandidates";
 import { reclaimDereferencedBlobs } from "../blobs/blobMaintenance";
 import { cleanupExpiredBlobStages } from "../blobs/multipartStage";
 import type { ApiServiceRuntime } from "../runtime";

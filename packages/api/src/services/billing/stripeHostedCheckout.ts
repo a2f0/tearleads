@@ -7,7 +7,7 @@ import { findOrCreateCustomer } from "../../billing/stripeCustomer";
 import {
   runAcquireStripeCheckoutAttemptWorkflow,
   runRequireCheckoutEligibleWorkflow,
-} from "../../workflows/billing/stripeCheckout";
+} from "../../workflows/billing/stripe/stripeCheckout";
 import { OrganizationManagerError } from "../../workflows/organizations/errors";
 import type { ApiServiceRuntime } from "../runtime";
 import {

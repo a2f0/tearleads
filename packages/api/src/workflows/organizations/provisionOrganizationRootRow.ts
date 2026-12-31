@@ -1,6 +1,6 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { containers } from "@tearleads/api-shared/schema";
-import { claimPurgedObjectReservation } from "../billing/purgedObjectReservations";
+import { claimPurgedObjectReservation } from "../billing/purge/purgedObjectReservations";
 import { OrganizationProvisioningError } from "./provisionOrganizationError";
 
 /**

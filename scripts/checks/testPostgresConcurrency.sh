@@ -100,9 +100,9 @@ exec bun test \
   src/services/blobs/stageOrganizationLock.pg.test.ts \
   src/services/blobs/stageOrganizationFailure.pg.test.ts \
   src/services/billing/organizationPurgeStages.test.ts \
-  src/workflows/billing/organizationPurgePrincipalLock.pg.test.ts \
-  src/workflows/billing/organizationPurgeProgressLockOrder.pg.test.ts \
-  src/workflows/billing/purgedRootReservationRace.pg.test.ts \
+  src/workflows/billing/purge/organizationPurgePrincipalLock.pg.test.ts \
+  src/workflows/billing/purge/organizationPurgeProgressLockOrder.pg.test.ts \
+  src/workflows/billing/purge/purgedRootReservationRace.pg.test.ts \
   src/workflows/blobs/gc/reclaimBlobChunk.test.ts \
   src/workflows/blobs/gc/reclaimDereferencedBlobs.test.ts \
   src/workflows/blobs/gc/reclaimDereferencedBlobs.pg.test.ts \

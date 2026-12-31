@@ -24,7 +24,7 @@ import { routeApp } from "../../routeApp";
 import {
   claimOrganizationForPurge,
   listOrganizationPurgeCandidates,
-} from "../../workflows/billing/organizationPurgeCandidates";
+} from "../../workflows/billing/purge/organizationPurgeCandidates";
 
 function rootRequest(user: TestUser): Promise<Response> {
   return Promise.resolve(

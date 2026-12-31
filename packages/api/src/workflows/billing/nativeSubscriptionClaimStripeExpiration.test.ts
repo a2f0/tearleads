@@ -10,7 +10,7 @@ import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { runClaimNativeSubscriptionWorkflow } from "./nativeSubscriptionClaim";
-import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
+import { runRevenueCatWebhookWorkflow } from "./revenuecat/revenuecatWebhook";
 
 test("claims native billing after an applied Stripe expiration", async () => {
   const user = createTestUser();

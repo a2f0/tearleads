@@ -28,7 +28,7 @@ import {
 } from "../../workflows/billing/organizationBilling";
 import { runGetOrganizationBillingHistoryWorkflow } from "../../workflows/billing/organizationBillingHistoryAccess";
 import { resolveOrganizationSubscriptionOwnership } from "../../workflows/billing/organizationSubscriptionSource";
-import { resolveVerifiedPlayReplacement } from "../../workflows/billing/revenuecatPlayReplacement";
+import { resolveVerifiedPlayReplacement } from "../../workflows/billing/revenuecat/revenuecatPlayReplacement";
 import { OrganizationManagerError } from "../../workflows/organizations/errors";
 import type { ApiServiceRuntime } from "../runtime";
 import { mapNativeSubscriptionClaimError } from "./nativeSubscriptionClaimError";
