@@ -45,8 +45,7 @@
     "packages/api/src/routes/organizations": 69,
     "packages/api/src/workflows/organizations": 71,
     "packages/api/test/helpers": 174,
-    "packages/app-web/e2e": 121,
-    "packages/core/crates/tearleads-engine/src/seed": 86
+    "packages/app-web/e2e": 121
   },
   "fileSizes": {
     "agent-tool.json": {

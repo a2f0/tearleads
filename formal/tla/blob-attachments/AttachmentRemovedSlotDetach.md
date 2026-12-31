@@ -152,6 +152,6 @@ document-changed refusal while continuing with other slots, drop a remembered
 removal once the slot is recorded again, keep recorded slot
 keys visible via `list_recorded_attachment_slot_ids`, and auto-enqueue detach
 reconciliation after session removals. The Rust online seed regression in
-[`tests_online_races.rs`](../../../packages/core/crates/tearleads-engine/src/seed/tests_online_races.rs)
+[`tests_online_races.rs`](../../../packages/core/crates/tearleads-engine/src/seed/tests/tests_online_races.rs)
 verifies that an offline or in-flight slot removal leaves zero bindings and
 cleans up any pending upload stage.
