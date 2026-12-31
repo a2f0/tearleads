@@ -3,7 +3,10 @@ import { cp, mkdir, mkdtemp, readlink, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const sourceScripts = resolve(import.meta.dirname, "../../../scripts/release");
+const sourceScripts = resolve(
+  import.meta.dirname,
+  "../../../../scripts/release",
+);
 let root: string;
 
 beforeAll(async () => {
@@ -42,7 +45,7 @@ beforeAll(async () => {
     }
   }
   const { scripts } = await Bun.file(
-    resolve(import.meta.dirname, "../package.json"),
+    resolve(import.meta.dirname, "../../package.json"),
   ).json();
   await Bun.write(
     join(root, "packages/app-electrobun/package.json"),

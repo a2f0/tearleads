@@ -23,12 +23,12 @@ import {
 import {
   electrobunSentryDist,
   rendererScriptPattern,
-} from "../src/diagnostics/sentryConfig";
+} from "../../src/diagnostics/sentryConfig";
 import {
   type ElectrobunSentryTarget,
   electrobunSentryTargets,
   hutchBuildTarget,
-} from "../src/diagnostics/sentryTarget";
+} from "../../src/diagnostics/sentryTarget";
 import { assertSelfContainedPair } from "./sentrySourceMapContents";
 
 export function isInside(root: string, path: string): boolean {

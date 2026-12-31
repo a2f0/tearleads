@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runDesktopSentryRelease } from "../withSentryReleaseEnv";
 import { hostedSentryEndpoint } from "./sentryCliUpload";
 import {
   fixtureDsn,
@@ -15,7 +16,6 @@ import {
   hostileMapVectors,
   sha256,
 } from "./sentryStagedMaps.testUtils";
-import { runDesktopSentryRelease } from "./withSentryReleaseEnv";
 
 async function withServers(
   failing: boolean,

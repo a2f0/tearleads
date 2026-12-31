@@ -11,7 +11,7 @@ import {
 } from "./sentrySourceMapUpload.testUtils";
 import { linuxUploadHarness } from "./uploadLinuxSourceMaps.testUtils";
 
-const packageRoot = resolve(import.meta.dirname, "..");
+const packageRoot = resolve(import.meta.dirname, "../..");
 const origin = "http://127.0.0.1:3002";
 const chunk = "chunk-a1b2c3.js";
 const modulePath = (path: string) => JSON.stringify(join(packageRoot, path));
@@ -25,8 +25,8 @@ const modulePath = (path: string) => JSON.stringify(join(packageRoot, path));
 const hutchScript = `import { copyFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createMainProcessSentryDefine, createRendererBuildConfig } from ${modulePath("src/rendererEnvironment.ts")};
-import { hutchSourceMapIdentity } from ${modulePath("scripts/sentrySourceMaps.ts")};
-import { repositoryRelativeSources } from ${modulePath("scripts/sentryStagedMaps.testUtils.ts")};
+import { hutchSourceMapIdentity } from ${modulePath("scripts/sentry/sentrySourceMaps.ts")};
+import { repositoryRelativeSources } from ${modulePath("scripts/sentry/sentryStagedMaps.testUtils.ts")};
 const [os, arch, app] = process.argv.slice(2);
 const env = { ...process.env, ELECTROBUN_OS: os, ELECTROBUN_ARCH: arch };
 const staging = join(env.TEARLEADS_ELECTROBUN_SOURCEMAP_DIR, hutchSourceMapIdentity(env).dist);
@@ -170,7 +170,7 @@ export async function runPlatformReleases(
       "renderer.ts": rendererProbe,
       "release.ts": releaseHarness,
       "linux.ts": linuxUploadHarness(
-        join(import.meta.dirname, "uploadDeferredSourceMaps.ts"),
+        resolve(import.meta.dirname, "..", "uploadDeferredSourceMaps.ts"),
       ),
     }))
       await Bun.write(at(name), source);

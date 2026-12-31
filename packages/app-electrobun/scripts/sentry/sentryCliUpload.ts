@@ -19,7 +19,7 @@ import { isInside } from "./sentrySourceMaps";
 // directly, from a fresh empty directory that is its HOME and working directory,
 // with nothing inherited and its URL pinned.
 
-const packageRoot = realpathSync(resolve(import.meta.dirname, ".."));
+const packageRoot = realpathSync(resolve(import.meta.dirname, "../.."));
 const dependencyRoot = realpathSync(resolve(packageRoot, "../../node_modules"));
 
 export interface SentryUploadEndpoint {

@@ -4,9 +4,9 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runDesktopSentryRelease } from "../withSentryReleaseEnv";
 import { hostedSentryEndpoint } from "./sentryCliUpload";
 import { minimalSourceMap } from "./sentryStagedMaps.testUtils";
-import { runDesktopSentryRelease } from "./withSentryReleaseEnv";
 
 const { PATH: inheritedPath } = process.env;
 const commit = "b".repeat(40);

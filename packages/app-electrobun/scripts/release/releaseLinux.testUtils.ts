@@ -158,7 +158,7 @@ export async function runLinuxRelease(
       "publishDesktopRelease.ts",
       "desktopReleaseStorage.ts",
     ])
-      await cp(join(import.meta.dirname, name), join(scripts, name));
+      await cp(join(import.meta.dirname, "..", name), join(scripts, name));
     await write(
       "packages/app-electrobun/scripts/uploadDeferredSourceMaps.ts",
       sourceMapUploadStub,
@@ -286,7 +286,7 @@ export async function runLinuxNativeBuild(tier: string) {
     const scripts = join(root, "packages/app-electrobun/scripts");
     await mkdir(scripts, { recursive: true });
     await cp(
-      join(import.meta.dirname, "buildLinuxNative.sh"),
+      join(import.meta.dirname, "..", "buildLinuxNative.sh"),
       join(scripts, "buildLinuxNative.sh"),
     );
     await write("bin/uname", '#!/bin/sh\necho "Linux x86_64"');

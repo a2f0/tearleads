@@ -47,7 +47,6 @@
     "packages/api/src/workflows/organizations": 71,
     "packages/api/src/workflows/principals": 101,
     "packages/api/test/helpers": 174,
-    "packages/app-electrobun/scripts": 89,
     "packages/app-web/e2e": 121,
     "packages/app/src/document-types/shared": 122,
     "packages/app/test/helpers": 108,

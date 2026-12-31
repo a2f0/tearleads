@@ -437,7 +437,7 @@ folders of [`packages/app-capacitor/src`](../../../packages/app-capacitor/src/),
 [`packages/api/src`](../../../packages/api/src/), and
 [`packages/app-electrobun/src`](../../../packages/app-electrobun/src/),
 `sentry*.test.ts` in
-[`packages/app-electrobun/scripts/`](../../../packages/app-electrobun/scripts/),
+[`packages/app-electrobun/scripts/sentry/`](../../../packages/app-electrobun/scripts/sentry/),
 the `sentry*.test.ts` privacy tests in
 [`packages/app-web/scripts/sentry/`](../../../packages/app-web/scripts/sentry/)
 (plus [`sentryEnv.test.ts`](../../../packages/app-web/scripts/sentryEnv.test.ts)),

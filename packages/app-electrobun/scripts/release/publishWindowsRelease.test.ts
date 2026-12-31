@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import { chmod, cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { r2ReleaseStorageStub } from "./r2Release.testUtils";
 import {
   windowsArtifactDigest,
   windowsReleaseNames,
-} from "./windowsReleaseArtifacts";
+} from "../windowsReleaseArtifacts";
+import { r2ReleaseStorageStub } from "./r2Release.testUtils";
 
 for (const [tier, failure] of [
   ["staging", ""],
@@ -71,7 +71,7 @@ for (const [tier, failure] of [
         "desktopReleaseStorage.ts",
         "windowsReleaseArtifacts.ts",
       ]) {
-        await cp(join(import.meta.dirname, name), join(scripts, name));
+        await cp(join(import.meta.dirname, "..", name), join(scripts, name));
       }
       await Bun.write(
         join(root, "terraform/scripts/run-downloads-stack.sh"),
