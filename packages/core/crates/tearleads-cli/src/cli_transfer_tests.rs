@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::args::GlobalOptions;
 use crate::cli_transfer_mock_server::TransferMockServer;
-use crate::cmd_keepass_export::run_export_keepass_with_kdf;
+use crate::cmd_keepass_export::{KeepassCommandArgs, run_export_keepass_with_kdf};
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
 use crate::keepass::{
@@ -387,9 +387,11 @@ fn restore_and_export_keepass_roundtrip_and_guards_end_to_end() -> Result<(), Cl
     run_export_keepass_with_kdf(
         &mut env,
         &global,
-        &out_kdbx,
-        Some("Team Vault"),
-        Some(&kf_path),
+        &KeepassCommandArgs {
+            file: &out_kdbx,
+            folder_name_override: Some("Team Vault"),
+            key_file_path: Some(&kf_path),
+        },
         FAST_TEST_KDF,
         &Tracer::disabled(),
         &mut export_io,

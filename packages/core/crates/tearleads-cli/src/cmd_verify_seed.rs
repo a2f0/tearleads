@@ -26,7 +26,9 @@ use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::keychain::KeychainBackend;
 
 use crate::args::GlobalOptions;
-use crate::cmd_verify_seed_content::{check_projection_placement, verify_pulled_fixture_content};
+use crate::cmd_verify_seed_content::{
+    PulledFixtureVerification, check_projection_placement, verify_pulled_fixture_content,
+};
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, derive_identity_from_phrase, printable, resolve_api_origin,
@@ -465,11 +467,13 @@ fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: Rng
     verify_pulled_fixture_content(
         run,
         client,
-        document_id,
-        &stored_local_id,
-        &placement_head,
-        &projection,
-        &doc_auth,
-        fixture,
+        &PulledFixtureVerification {
+            document_id,
+            stored_local_id: &stored_local_id,
+            placement_head: &placement_head,
+            projection: &projection,
+            doc_auth: &doc_auth,
+            fixture,
+        },
     )
 }
