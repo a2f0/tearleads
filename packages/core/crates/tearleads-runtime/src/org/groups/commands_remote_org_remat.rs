@@ -80,7 +80,11 @@ fn verify_ack_slice(
                 heads.len()
             ))
         })?;
-    match_acknowledged_mutations_by_container_id(heads, items, pointer)
+    match_acknowledged_mutations_by_container_id(
+        heads,
+        tearleads_engine::sync::mutations::ContainerMutationAckSliceWire::from_wire(items),
+        pointer,
+    )
 }
 
 /// Puts a batch beside the policy it belongs to.

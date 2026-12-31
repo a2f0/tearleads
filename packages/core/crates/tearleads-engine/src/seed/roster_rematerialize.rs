@@ -323,20 +323,25 @@ where
     for (_, cid, access_level, served_proj) in targets {
         let proj = served_proj.rebased_on(&authored_paths);
         if next_policy_ref.key_epoch == prev_key_epoch {
+            let recipient = ContainerShareRecipient::Group {
+                policy: next_policy_ref,
+                access_level: &access_level,
+            };
             let plan = build_container_share_plan(
                 crypto,
                 rng,
-                proj.as_value(),
-                &ContainerShareRecipient::Group {
-                    policy: next_policy_ref,
-                    access_level: &access_level,
+                &crate::sync::mutations::ContainerSharePlanInput {
+                    projection: crate::sync::mutations::ContainerProjectionWire::from_wire(
+                        proj.as_value(),
+                    ),
+                    recipient: &recipient,
+                    author: remat.mutation_ctx.author,
+                    caller_keys: remat.mutation_ctx.caller_keys,
+                    group_policies: merged_policies,
+                    checkpoints: &checkpoints,
+                    known_keks: &temp_keks,
+                    signed_at: remat.mutation_ctx.now_iso,
                 },
-                remat.mutation_ctx.author,
-                remat.mutation_ctx.caller_keys,
-                merged_policies,
-                &checkpoints,
-                &temp_keks,
-                remat.mutation_ctx.now_iso,
             )?;
             let spec_proj = proj.with_share_applied(&plan.head)?;
             authored_paths.push(spec_proj);
@@ -415,7 +420,8 @@ where
     let mut acks: Vec<ContainerMutationAck> = Vec::with_capacity(planned.len());
     for (item, ack_json) in planned.iter().zip(ack_items.iter()) {
         acks.push(parse_and_verify_container_mutation_ack(
-            &item.head, ack_json,
+            &item.head,
+            crate::sync::mutations::ContainerMutationAckWire::from_wire(ack_json),
         )?);
     }
     let pairs: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> = planned

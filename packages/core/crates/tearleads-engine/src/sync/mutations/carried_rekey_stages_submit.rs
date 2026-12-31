@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
-use super::ack_verify::parse_and_verify_container_rotation_ack;
+use super::ack_verify::{ContainerMutationAckWire, parse_and_verify_container_rotation_ack};
 use super::carried_rekey_stages::{
     CarriedRekeyStageConflict, CarriedRekeyStageTarget, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
     abandon_carried_rekey_stage_best_effort, open_carried_rekey_stage,
@@ -320,7 +320,7 @@ where
                     let ack = parse_and_verify_container_rotation_ack(
                         &staged.primary_plan.head,
                         &carried_heads,
-                        &resp,
+                        ContainerMutationAckWire::from_wire(&resp),
                     )?;
                     return Ok(SubmittedContainerRotation {
                         ack,

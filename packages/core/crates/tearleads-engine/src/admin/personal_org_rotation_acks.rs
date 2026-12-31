@@ -294,7 +294,7 @@ where
     let ack_items = committed.response.container_mutation_acks()?;
     let acks: Vec<ContainerMutationAck> = match_acknowledged_mutations_by_container_id(
         committed.heads,
-        ack_items,
+        crate::sync::mutations::ContainerMutationAckSliceWire::from_wire(ack_items),
         "personal org rotation commit",
     )?;
     let pairs: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =

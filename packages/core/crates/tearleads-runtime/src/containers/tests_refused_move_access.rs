@@ -218,14 +218,18 @@ impl ManagedWorld {
         let plan = build_container_share_plan(
             &PureRustBulkCrypto,
             &mut HostRng::new(self.world.host()),
-            &proj,
-            &recipient,
-            &self.owner.author,
-            &caller_keys,
-            &StringMap::new(),
-            &checkpoints,
-            &StringMap::new(),
-            &signed_at,
+            &tearleads_engine::sync::mutations::ContainerSharePlanInput {
+                projection: tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(
+                    &proj,
+                ),
+                recipient: &recipient,
+                author: &self.owner.author,
+                caller_keys: &caller_keys,
+                group_policies: &StringMap::new(),
+                checkpoints: &checkpoints,
+                known_keks: &StringMap::new(),
+                signed_at: &signed_at,
+            },
         )
         .unwrap();
         let idx = proj["path"].as_array().unwrap().len() - 1;

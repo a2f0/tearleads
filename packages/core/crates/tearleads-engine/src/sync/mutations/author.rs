@@ -10,15 +10,17 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::container::access::{
     AccessEvent, UnsignedAccessEvent, access_event_body_hash, access_event_hash,
-    access_event_signing_bytes, hash_access_manifest,
+    access_event_signing_bytes,
 };
-use tearleads_core::keying::container::grants::ContainerAccessManifestState;
-use tearleads_core::keying::document::access::DocumentLinkSetManifestState;
 use tearleads_core::keying::{KeyingRefusal, read_artifact};
 use tearleads_core::pqc::ml_dsa87_sign;
 use zeroize::Zeroizing;
 
 use super::super::{SyncError, artifact_from_json, hex_lower};
+use super::codec::author_wire::ReferencedPrincipalHeadRef;
+pub use super::codec::author_wire::{
+    derive_container_manifest_from_state, derive_document_link_set_manifest_from_state,
+};
 
 /// Signer identity and ML-DSA-87 signing keypair for container & document mutations.
 #[derive(Clone)]
@@ -221,40 +223,45 @@ impl GroupPrincipalPolicyRef {
     /// Returns `true` iff `head` matches `self` (current or a verified historical
     /// head) on `(principalType, principalId, version, keyEpoch, stateHash, keyFingerprint)`
     /// AND `user_id` was a member at that exact referenced version.
-    pub(super) fn is_user_member_at_referenced_head(&self, head: &Value, user_id: &str) -> bool {
+    pub(super) fn is_user_member_at_referenced_head(
+        &self,
+        head: ReferencedPrincipalHeadRef<'_>,
+        user_id: &str,
+    ) -> bool {
         let state = self.state_at_referenced_head(head);
         state.is_some_and(|(members, _)| members.iter().any(|id| id == user_id))
     }
 
     /// The fingerprint that the state in `head` names as the identity of `user_id`.
-    pub(super) fn identity_at_referenced_head(&self, head: &Value, user_id: &str) -> Option<&str> {
+    pub(super) fn identity_at_referenced_head(
+        &self,
+        head: ReferencedPrincipalHeadRef<'_>,
+        user_id: &str,
+    ) -> Option<&str> {
         let (_, identities) = self.state_at_referenced_head(head)?;
         identities.get(user_id).map(String::as_str)
     }
 
     /// The members and their identities in the state that `head` refers to.
-    fn state_at_referenced_head(&self, head: &Value) -> Option<(&[String], &StringMap<String>)> {
-        if head.get("principalType").and_then(Value::as_str) != Some("group")
-            || head.get("principalId").and_then(Value::as_str) != Some(self.principal_id.as_str())
-        {
+    fn state_at_referenced_head(
+        &self,
+        head: ReferencedPrincipalHeadRef<'_>,
+    ) -> Option<(&[String], &StringMap<String>)> {
+        if head.principal_type != "group" || head.principal_id != self.principal_id.as_str() {
             return None;
         }
-        let ver = head.get("version").and_then(Value::as_u64);
-        let ke = head.get("keyEpoch").and_then(Value::as_u64);
-        let sh = head.get("stateHash").and_then(Value::as_str);
-        let fp = head.get("keyFingerprint").and_then(Value::as_str);
-        if ver == Some(self.version)
-            && ke == Some(self.key_epoch)
-            && sh == Some(self.state_hash.as_str())
-            && fp == Some(self.key_fingerprint.as_str())
+        if head.version == self.version
+            && head.key_epoch == self.key_epoch
+            && head.state_hash == self.state_hash.as_str()
+            && head.key_fingerprint == self.key_fingerprint.as_str()
         {
             return Some((&self.member_user_ids, &self.member_identities));
         }
         let earlier = self.historical_heads.iter().find(|h| {
-            ver == Some(h.version)
-                && ke == Some(h.key_epoch)
-                && sh == Some(h.state_hash.as_str())
-                && fp == Some(h.key_fingerprint.as_str())
+            head.version == h.version
+                && head.key_epoch == h.key_epoch
+                && head.state_hash == h.state_hash.as_str()
+                && head.key_fingerprint == h.key_fingerprint.as_str()
         })?;
         Some((&earlier.member_user_ids, &earlier.member_identities))
     }
@@ -408,70 +415,6 @@ pub fn sign_access_event<R: RngPort + ?Sized>(
         Ok::<_, KeyingRefusal>(hex_lower(&access_event_hash(&ev)?))
     })??;
     Ok(SignedAccessEventResult { event, event_hash })
-}
-
-/// Normalizes a `ContainerAccessManifestState` JSON and derives its canonical
-/// `AccessManifest` and 64-hex `manifestHash` via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError`] if the state fails normalization or hashing.
-pub fn derive_container_manifest_from_state(
-    state_json: &Value,
-) -> Result<DerivedAccessManifestResult, SyncError> {
-    let art = artifact_from_json(state_json)?;
-    let (norm_state_str, manifest_str, manifest_hash) =
-        read_artifact(Some(&art), "containerAccessManifestState", |v| {
-            let derived = ContainerAccessManifestState::normalize(v)?.derive()?;
-            let hashed = hash_access_manifest(derived.manifest(), None)?;
-            let state_str = derived.state.draft().guard("state")?.to_canonical_string();
-            let man_str = hashed
-                .manifest
-                .draft()
-                .guard("manifest")?
-                .to_canonical_string();
-            Ok::<_, KeyingRefusal>((state_str, man_str, hex_lower(&hashed.manifest_hash)))
-        })??;
-    let state = serde_json::from_str(&norm_state_str)
-        .map_err(|err| SyncError::Protocol(format!("failed to parse normalized state: {err}")))?;
-    let manifest = serde_json::from_str(&manifest_str)
-        .map_err(|err| SyncError::Protocol(format!("failed to parse derived manifest: {err}")))?;
-    Ok(DerivedAccessManifestResult {
-        state,
-        manifest,
-        manifest_hash,
-    })
-}
-
-/// Normalizes a `DocumentLinkSetManifestState` JSON and derives its canonical
-/// `AccessManifest` and 64-hex `manifestHash` via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError`] if the state fails normalization or hashing.
-pub fn derive_document_link_set_manifest_from_state(
-    state_json: &Value,
-) -> Result<DerivedAccessManifestResult, SyncError> {
-    let art = artifact_from_json(state_json)?;
-    let (norm_state_str, manifest_str, manifest_hash) =
-        read_artifact(Some(&art), "documentLinkSetManifestState", |v| {
-            let derived = DocumentLinkSetManifestState::normalize(v)?.derive()?;
-            let hashed = hash_access_manifest(derived.manifest(), None)?;
-            let state_str = derived.state.draft().guard("state")?.to_canonical_string();
-            let man_str = hashed
-                .manifest
-                .draft()
-                .guard("manifest")?
-                .to_canonical_string();
-            Ok::<_, KeyingRefusal>((state_str, man_str, hex_lower(&hashed.manifest_hash)))
-        })??;
-    let state = serde_json::from_str(&norm_state_str)
-        .map_err(|err| SyncError::Protocol(format!("failed to parse document state: {err}")))?;
-    let manifest = serde_json::from_str(&manifest_str)
-        .map_err(|err| SyncError::Protocol(format!("failed to parse document manifest: {err}")))?;
-    Ok(DerivedAccessManifestResult {
-        state,
-        manifest,
-        manifest_hash,
-    })
 }
 
 /// Builds a `ContainerKeyEpoch` JSON record.

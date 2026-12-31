@@ -15,6 +15,7 @@ use super::carried_rekey_parse::{
     path_container_ids, read_leaf_kek_epoch, rebase_container_writer_projection,
 };
 use super::plan_rekey::{ContainerRotationPlan, speculative_projection_from_rotation_plan};
+use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::ContainerMutationPlanHead;
 use super::workflows::ContainerMutationContext;
 
@@ -73,7 +74,7 @@ impl VerifiedWriterProjection {
     pub fn with_share_applied(&self, head: &ContainerMutationPlanHead) -> Result<Self, SyncError> {
         let (key_epoch, key_epoch_id) = read_leaf_kek_epoch(&self.0)?;
         let mut spec = speculative_projection_from_rotation_plan(
-            &self.0,
+            ContainerProjectionWire::from_wire(&self.0),
             head,
             key_epoch,
             key_epoch_id,

@@ -12,7 +12,7 @@ use super::super::SyncError;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
-use super::ack_verify::parse_and_verify_container_rotation_ack;
+use super::ack_verify::{ContainerMutationAckWire, parse_and_verify_container_rotation_ack};
 use super::author::UserEncryptionTarget;
 pub use super::carried_rekey_parse::{
     ancestor_projection, check_served_descendant_placement, outdated_folder_above,
@@ -22,6 +22,7 @@ use super::carried_rekey_stages::should_stage_carried_rekeys;
 use super::carried_rekey_stages_submit::{
     StagedRotationContext, StagedRotationState, submit_staged_rotation_carrying_descendants,
 };
+use super::codec::plan_wire::DirectGrantsWire;
 use super::plan_helpers::read_projection_leaf;
 use super::plan_kek_rotate::refresh_user_device_heads;
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
@@ -229,11 +230,11 @@ fn check_unread_people_of_folder_slice(
 ) -> Result<(), SyncError> {
     let mut unread: StringMap<Vec<String>> = StringMap::new();
     for projection in projections {
-        let state = read_projection_leaf(projection.as_value())?.state;
-        let grants = state.get("directGrants").and_then(Value::as_array);
+        let leaf = read_projection_leaf(projection.as_value())?;
+        let grants = leaf.direct_grants_json();
         match refresh_user_device_heads(
-            state,
-            grants.map_or(&[], Vec::as_slice),
+            &leaf,
+            DirectGrantsWire::from_slice(&grants),
             author_user_id,
             user_targets,
             checkpoints,
@@ -409,7 +410,11 @@ where
         true,
     ) {
         Ok(resp) => {
-            let ack = parse_and_verify_container_rotation_ack(&primary_plan.head, &[], &resp)?;
+            let ack = parse_and_verify_container_rotation_ack(
+                &primary_plan.head,
+                &[],
+                ContainerMutationAckWire::from_wire(&resp),
+            )?;
             Ok(SubmittedContainerRotation {
                 ack,
                 carried_plans: Vec::new(),
@@ -469,8 +474,11 @@ where
                 .map_err(classify_container_mutation_http_error)?;
             let carried_heads: Vec<ContainerMutationPlanHead> =
                 carried_plans.iter().map(|p| p.head.clone()).collect();
-            let ack =
-                parse_and_verify_container_rotation_ack(&primary_plan.head, &carried_heads, &resp)?;
+            let ack = parse_and_verify_container_rotation_ack(
+                &primary_plan.head,
+                &carried_heads,
+                ContainerMutationAckWire::from_wire(&resp),
+            )?;
             Ok(SubmittedContainerRotation { ack, carried_plans })
         }
     }

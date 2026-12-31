@@ -138,21 +138,11 @@
     "packages/core/crates/tearleads-engine/src/sync/crawl/local_root_reconcile.rs": 10,
     "packages/core/crates/tearleads-engine/src/sync/crawl/refused_folder.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/documents/document_stale_heal_support.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/ack_persist.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/ack_verify.rs": 9,
     "packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/author.rs": 5,
     "packages/core/crates/tearleads-engine/src/sync/mutations/create_adoption.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/mutations/create_adoption_verify.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/mutations/delete_container.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/mutations/delete_container_unlink.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_delete.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_helpers.rs": 12,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_kek_rotate.rs": 9,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_metadata_doc.rs": 7,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_move_recite.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_rekey.rs": 4,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_share.rs": 6,
     "packages/core/crates/tearleads-engine/src/sync/mutations/stale_document_folders.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/mutations/stale_levels.rs": 8,
     "packages/core/crates/tearleads-engine/src/sync/mutations/workflows.rs": 3,
@@ -496,24 +486,6 @@
     },
     "packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_create.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_helpers.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_kek_rotate.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_metadata_doc.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_rekey.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/plan_share.rs": {
-      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/sync/mutations/workflows.rs": {
       "rustTooManyArguments": 4

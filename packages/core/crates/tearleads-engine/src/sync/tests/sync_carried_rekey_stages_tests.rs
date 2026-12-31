@@ -211,7 +211,11 @@ fn interleaved_ack_matching_verifies_and_rejects_duplicates() {
 
     let matched = match_acknowledged_mutations_by_container_id(
         &heads,
-        &[top_ack.clone(), mid_ack, gc_ack.clone()],
+        crate::sync::mutations::ContainerMutationAckSliceWire::from_wire(&[
+            top_ack.clone(),
+            mid_ack,
+            gc_ack.clone(),
+        ]),
         "interleaved test",
     )
     .unwrap();
@@ -221,7 +225,11 @@ fn interleaved_ack_matching_verifies_and_rejects_duplicates() {
 
     let dup_err = match_acknowledged_mutations_by_container_id(
         &heads,
-        &[top_ack.clone(), top_ack, gc_ack],
+        crate::sync::mutations::ContainerMutationAckSliceWire::from_wire(&[
+            top_ack.clone(),
+            top_ack,
+            gc_ack,
+        ]),
         "dup test",
     )
     .unwrap_err();

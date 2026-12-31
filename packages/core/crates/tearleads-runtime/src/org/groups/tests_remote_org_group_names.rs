@@ -12,7 +12,7 @@ use tearleads_engine::admin::policy_snapshot::{group_policy_ref, load_cached_gro
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    UserEncryptionTarget, build_container_rekey_plan, build_container_share_plan,
+    UserEncryptionTarget, build_container_rekey_plan,
 };
 
 use super::*;
@@ -64,20 +64,14 @@ impl Groups {
         recipient: &ContainerShareRecipient<'_>,
         actor: &LiveActor,
     ) -> Value {
-        let plan = build_container_share_plan(
-            &PureRustBulkCrypto,
-            &mut HostRng::new(&self.host),
+        share_container_fixture(
+            &self.host,
             projection,
             recipient,
-            &actor.author,
+            actor,
             &keys_of(actor),
             &StringMap::new(),
-            &RecipientCheckpoints::load(&mut HostStoragePort::new(&self.host)).unwrap(),
-            &StringMap::new(),
-            NOW_ISO,
         )
-        .unwrap();
-        apply_share_to_fixture(projection, &plan.head)
     }
 
     /// The container of `projection` with a new key, given to `group` as it is now.

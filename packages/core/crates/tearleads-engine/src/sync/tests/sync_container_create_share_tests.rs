@@ -412,7 +412,7 @@ fn verify_group_share_and_bob_revoke(
     rng: &mut TestRng,
     held: &mut HeldProjectionCitations,
     clock: &FixedClock,
-    alice: &UserActor,
+    _alice: &UserActor,
     root: &crate::sync::mutations::ContainerCreatePlan,
     grp_pol: &crate::sync::mutations::GroupPrincipalPolicyRef,
     grp_sk: &[u8],
@@ -423,20 +423,21 @@ fn verify_group_share_and_bob_revoke(
     known_keks: &mut StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
     let crypto = &PureRustBulkCrypto;
+    let grp_recipient = ContainerShareRecipient::Group {
+        policy: grp_pol,
+        access_level: "read",
+    };
+    let checkpoints = RecipientCheckpoints::none();
     let grp_plan = build_container_share_plan(
         crypto,
         rng,
-        &root.writer_projection,
-        &ContainerShareRecipient::Group {
-            policy: grp_pol,
-            access_level: "read",
-        },
-        &alice.author,
-        ctx.caller_keys,
-        ctx.group_policies,
-        &RecipientCheckpoints::none(),
-        known_keks,
-        ctx.now_iso,
+        &crate::sync::mutations::ContainerSharePlanInput::from_context(
+            crate::sync::mutations::ContainerProjectionWire::from_wire(&root.writer_projection),
+            &grp_recipient,
+            ctx,
+            &checkpoints,
+            known_keks,
+        ),
     )
     .unwrap();
     let grp_wrap = grp_plan

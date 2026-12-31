@@ -478,7 +478,7 @@ pub(super) fn apply_share_to_fixture(
     let key_epoch = u32::try_from(leaf_kek["containerKeyEpoch"].as_u64().unwrap()).unwrap();
     let key_epoch_id = leaf_kek["containerKeyEpochId"].as_str().unwrap();
     let mut spec = speculative_projection_from_rotation_plan(
-        previous_projection,
+        tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(previous_projection),
         head,
         key_epoch,
         key_epoch_id,
@@ -496,4 +496,35 @@ pub(super) fn apply_share_to_fixture(
             .insert("keyring".to_owned(), prev_kr.clone());
     }
     spec
+}
+
+pub(super) fn share_container_fixture(
+    host: &NativeCallbackHost,
+    projection: &Value,
+    recipient: &tearleads_engine::sync::mutations::ContainerShareRecipient<'_>,
+    actor: &LiveActor,
+    caller_keys: &tearleads_engine::sync::mutations::CallerUnwrapKeys,
+    groups: &tearleads_core::canonical::StringMap<
+        tearleads_engine::sync::mutations::GroupPrincipalPolicyRef,
+    >,
+) -> Value {
+    let checkpoints = RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap();
+    let plan = tearleads_engine::sync::mutations::build_container_share_plan(
+        &tearleads_engine::blobs::PureRustBulkCrypto,
+        &mut HostRng::new(host),
+        &tearleads_engine::sync::mutations::ContainerSharePlanInput {
+            projection: tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(
+                projection,
+            ),
+            recipient,
+            author: &actor.author,
+            caller_keys,
+            group_policies: groups,
+            checkpoints: &checkpoints,
+            known_keks: &tearleads_core::canonical::StringMap::new(),
+            signed_at: NOW_ISO,
+        },
+    )
+    .unwrap();
+    apply_share_to_fixture(projection, &plan.head)
 }

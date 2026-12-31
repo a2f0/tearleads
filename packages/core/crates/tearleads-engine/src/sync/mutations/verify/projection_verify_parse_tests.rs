@@ -6,10 +6,19 @@ use super::doc_parse::{
 };
 use super::{
     BundleMapWire, ContainerProjectionWire, DeletionProjectionWire, DocumentProjectionWire,
-    KekLevelWire, ManifestBundleSliceWire, ManifestBundleWire, SignedArtifactWire,
+    KekLevelWire, ManifestBundleSliceWire, ManifestBundleWire, ProjectionVerifyTrust,
+    SignedArtifactWire,
 };
-use crate::sync::SyncError;
+use crate::sync::crypto_kek_wrap::compute_container_key_epoch_hash;
+use crate::sync::mutations::projection_replay::{VerificationMemo, VerifiedContainerNode};
+use crate::sync::mutations::projection_verify::{
+    is_missing_projection_signer, verify_kek_level_against_bundle,
+    verify_signed_access_bundle_event,
+};
+use crate::sync::mutations::projection_verify_doc::verify_linked_container_public_path;
 use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
+use crate::sync::{SyncError, WriterKeyMap};
+use tearleads_core::canonical::{StringMap, StringSet};
 
 #[test]
 fn container_projection_wire_validates_path_and_indexes_keks() {
@@ -62,7 +71,7 @@ fn manifest_bundle_wire_extracts_dependencies_and_signed_parts() {
     );
     let parts = wire.parse_signed_access_parts("container").unwrap();
     assert_eq!(parts.claimed_hash, "mh-2");
-    assert_eq!(parts.claimed_event_hash, "ev-hash");
+    assert_eq!(parts.claimed_event_hash, Some("ev-hash"));
     assert!(parts.org_and_prev_match_event);
 }
 
@@ -158,15 +167,15 @@ fn document_and_public_path_wire_parsers_reject_missing_fields() {
         "containerKeyEpoch": 0,
         "path": [{ "manifestHash": "mh-1" }]
     });
-    assert!(PublicPathEntryWire::from_wire(&zero_epoch).parse().is_err());
+    assert!(
+        PublicPathEntryWire::from_wire(&zero_epoch)
+            .parse_path_and_epoch()
+            .is_err()
+    );
 
     let bad_kek = json!({ "containerId": "ctr-1" });
     assert!(KekLevelWire::from_wire(&bad_kek).parse_identity().is_err());
-    assert!(
-        KekLevelWire::from_wire(&bad_kek)
-            .parse_wraps("ctr-1")
-            .is_err()
-    );
+    assert!(KekLevelWire::from_wire(&bad_kek).wraps("ctr-1").is_err());
 }
 
 #[test]
@@ -187,4 +196,119 @@ fn purge_history_wire_and_slice_index_helpers() {
     let empty = ManifestBundleSliceWire::empty();
     assert!(empty.is_empty());
     assert!(empty.last().is_none());
+}
+
+#[test]
+fn missing_signer_precedes_missing_event_hash() {
+    let bundle = json!({
+        "manifestHash": "mh-1",
+        "manifest": { "version": 1 },
+        "state": { "organizationId": "org-1", "previousManifestHash": null },
+        "event": {
+            "event": {
+                "signerUserId": "user-missing",
+                "signerDeviceId": "dev-1",
+                "signerKeyFingerprint": "aa",
+                "organizationId": "org-1",
+                "previousManifestHash": null
+            },
+            "body": {}
+        }
+    });
+    let err = verify_signed_access_bundle_event(
+        ManifestBundleWire::from_wire(&bundle),
+        "container",
+        &WriterKeyMap::new(),
+    )
+    .err()
+    .expect("must refuse bundle");
+    assert!(
+        is_missing_projection_signer(&err),
+        "expected missing signer Crypto error before missing eventHash Protocol error, got {err:?}"
+    );
+}
+
+#[test]
+fn kek_wrap_crypto_refusal_precedes_later_malformed_wrap_and_missing_target_hash() {
+    let mh = "a".repeat(64);
+    let ev = "b".repeat(64);
+    let key_epoch = json!({
+        "id": "ke-1",
+        "containerId": "ctr-1",
+        "keyEpoch": 1,
+        "accessManifestHash": mh,
+        "parentContainerKeyEpochId": null,
+        "createdByEventHash": ev,
+        "createdByManifestHash": mh
+    });
+    let ke_hash = compute_container_key_epoch_hash(&key_epoch).unwrap();
+    let level = json!({
+        "containerId": "ctr-1",
+        "containerKeyEpochId": "ke-1",
+        "containerKeyEpoch": 1,
+        "keyEpoch": key_epoch,
+        "keyEpochHash": ke_hash,
+        "parentContainerKeyEpochId": null,
+        "wraps": [
+            {
+                "containerKeyEpochId": "ke-wrong",
+                "recipientKind": "user",
+                "recipientId": "u-1"
+            },
+            {}
+        ]
+    });
+    let node = VerifiedContainerNode {
+        signer_user_id: "u-1".to_owned(),
+        container_id: "ctr-1".to_owned(),
+        organization_id: "org-1".to_owned(),
+        parent_id: None,
+        parent_manifest_hash: None,
+        previous_manifest_hash: None,
+        dependency_manifest_hashes: Vec::new(),
+        epoch: 1,
+        manifest_hash: "mh-1".to_owned(),
+        state: json!({ "containerKeyEpochId": "ke-1", "directGrants": [] }),
+        key_epoch: 1,
+        bundle_canonical: String::new(),
+    };
+    let err = verify_kek_level_against_bundle(&node, KekLevelWire::from_wire(&level)).unwrap_err();
+    assert!(
+        matches!(&err, SyncError::Crypto(msg) if msg.contains("wrong containerKeyEpochId")),
+        "expected Crypto wrong containerKeyEpochId before malformed wrap 1 / missing keyTargetHash, got {err:?}"
+    );
+}
+
+#[test]
+fn duplicate_public_path_container_id_precedes_malformed_epoch_or_path() {
+    let dup = json!({
+        "containerId": "ctr-dup",
+        "containerKeyEpoch": 0,
+        "path": []
+    });
+    let mut seen = StringSet::new();
+    let _ = seen.insert("ctr-dup".to_owned());
+    let mut cited = StringMap::new();
+    let bundles = BundleMapWire::new();
+    let keys = WriterKeyMap::new();
+    let groups = StringMap::new();
+    let trust = ProjectionVerifyTrust {
+        signer_public_keys: &keys,
+        group_policies: &groups,
+    };
+    let mut memo = VerificationMemo::new();
+    let err = verify_linked_container_public_path(
+        PublicPathEntryWire::from_wire(&dup),
+        "org-1",
+        &mut seen,
+        &mut cited,
+        &bundles,
+        trust,
+        &mut memo,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, SyncError::Crypto(msg) if msg.contains("duplicates container ctr-dup")),
+        "expected Crypto duplicate containerId before malformed epoch/path Protocol error, got {err:?}"
+    );
 }

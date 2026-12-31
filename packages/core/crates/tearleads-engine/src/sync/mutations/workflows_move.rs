@@ -14,6 +14,7 @@ use super::plan_helpers::read_projection_leaf;
 use super::plan_move_recite::{
     AppliedContainerMove, MovePlanOutcome, assert_move_is_possible, build_container_move_plan,
 };
+use super::projection_verify::ContainerProjectionWire;
 use super::stale_levels::StaleLevels;
 use super::workflows::{
     ContainerMutationContext, RotatedContainerResult, finish_rotation_workflow,
@@ -210,7 +211,7 @@ where
         crypto,
         rng,
         &ctx.rotation_input(source_projection, None, &checkpoints, known_keks),
-        dest_projection,
+        ContainerProjectionWire::from_wire(dest_projection),
         adopt_applied_move,
     )?;
     match outcome {

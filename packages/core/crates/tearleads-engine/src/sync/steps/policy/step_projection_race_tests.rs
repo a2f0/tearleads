@@ -251,7 +251,12 @@ fn an_acknowledged_ancestor_rekey_counts_as_a_trust_commit() {
     .unwrap();
     let previous = &root.writer_projection["path"][0]["state"];
     let answer = ack_from_mutation_request(&plan.request, Some(previous), None, None, None);
-    let ack = parse_and_verify_container_rotation_ack(&plan.head, &[], &answer).unwrap();
+    let ack = parse_and_verify_container_rotation_ack(
+        &plan.head,
+        &[],
+        crate::sync::mutations::ContainerMutationAckWire::from_wire(&answer),
+    )
+    .unwrap();
 
     let before = fetch.exec.trust_commit_epoch();
     fetch

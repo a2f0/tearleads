@@ -249,20 +249,22 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
             state.authored_paths.push(verified_proj);
             mutations.push(PlannedContainerMutation::new(plan.head, plan.request));
         } else if let GrantTargetOp::Grant(access_level) = op {
+            let recipient = ContainerShareRecipient::Group {
+                policy: policy_ref,
+                access_level,
+            };
             let plan = build_container_share_plan(
                 crypto,
                 rng,
-                proj.as_value(),
-                &ContainerShareRecipient::Group {
-                    policy: policy_ref,
-                    access_level,
-                },
-                ctx.author,
-                ctx.caller_keys,
-                ctx.group_policies,
-                checkpoints,
-                &state.temp_keks,
-                ctx.now_iso,
+                &tearleads_engine::sync::mutations::ContainerSharePlanInput::from_context(
+                    tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(
+                        proj.as_value(),
+                    ),
+                    &recipient,
+                    ctx,
+                    checkpoints,
+                    &state.temp_keks,
+                ),
             )?;
             let spec_proj = proj.with_share_applied(&plan.head)?;
             let _ = state.projections_by_id.insert(cid, spec_proj.clone());

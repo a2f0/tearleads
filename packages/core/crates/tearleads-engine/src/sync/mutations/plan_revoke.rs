@@ -5,14 +5,15 @@ use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 
 use super::super::SyncError;
-use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
-use super::plan_helpers::{read_projection_leaf, sort_grants_and_heads};
+use super::codec::plan_wire::DirectGrantsWire;
+use super::plan_helpers::{read_projection_leaf_wire, sort_grants_and_heads};
 use super::plan_kek_rotate::{mint_and_seal_rotated_kek, refresh_user_device_heads_for_input};
 use super::plan_rekey::{
     ContainerRotationPlan, ContainerRotationPlanInput, RotationFinalizeInput,
     finalize_rotation_plan,
 };
+use super::projection_verify::ContainerProjectionWire;
 use super::wraps::{assert_author_access_on_projection, unwrap_container_kek_path_for_mutation};
 
 /// Builds a signed `container.revoke` rotation plan removing `(subject_type, subject_id)`.
@@ -27,7 +28,8 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
     subject_type: &str,
     subject_id: &str,
 ) -> Result<ContainerRotationPlan, SyncError> {
-    let leaf = read_projection_leaf(input.projection)?;
+    let proj_wire = ContainerProjectionWire::from_wire(input.projection);
+    let leaf = read_projection_leaf_wire(proj_wire)?;
     let all_policies: Vec<GroupPrincipalPolicyRef> =
         input.group_policies.values().cloned().collect();
     assert_author_access_on_projection(
@@ -37,12 +39,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
         ContainerAccessLevel::Admin,
         &all_policies,
     )?;
-    let prev_grants = leaf
-        .state
-        .get("directGrants")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let prev_grants = leaf.direct_grants_json();
     let has_grant = prev_grants.iter().any(|g| {
         g.get("subjectType").and_then(Value::as_str) == Some(subject_type)
             && g.get("subjectId").and_then(Value::as_str) == Some(subject_id)
@@ -64,7 +61,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
             container_id: leaf.container_id.to_owned(),
         }
     })?;
-    let rotated = mint_and_seal_rotated_kek(crypto, rng, input.projection, &leaf, pred_kek, None)?;
+    let rotated = mint_and_seal_rotated_kek(crypto, rng, proj_wire, &leaf, pred_kek, None)?;
 
     let remaining_grants: Vec<Value> = prev_grants
         .into_iter()
@@ -74,11 +71,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
         })
         .collect();
     let principal_heads: Vec<Value> = leaf
-        .state
-        .get("referencedPrincipalHeads")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+        .referenced_principal_heads_json()
         .into_iter()
         .filter(|h| {
             !(subject_type == "group"
@@ -86,14 +79,15 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
                 && h.get("principalId").and_then(Value::as_str) == Some(subject_id))
         })
         .collect();
-    let user_heads = refresh_user_device_heads_for_input(leaf.state, &remaining_grants, input)?;
+    let user_heads = refresh_user_device_heads_for_input(
+        &leaf,
+        DirectGrantsWire::from_slice(&remaining_grants),
+        input,
+    )?;
     let (direct_grants, referenced_principal_heads, referenced_user_device_heads) =
         sort_grants_and_heads(remaining_grants, principal_heads, user_heads);
 
-    let parent_manifest_hash = leaf
-        .parent_manifest_bundle
-        .map(|b| req_str(b, "manifestHash", "parent bundle"))
-        .transpose()?;
+    let parent_manifest_hash = leaf.parent_manifest_hash()?;
     let body = crate::json_obj! {
         "eventType": "container.revoke",
         "parentManifestHash": parent_manifest_hash,
@@ -117,6 +111,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
             new_parent_manifest_hash: parent_manifest_hash,
             parent_target: leaf.parent_target()?,
             unwrapped_keks: &unwrapped,
+            dest_leaf: None,
             dest_projection: None,
             direct_grants,
             referenced_principal_heads,
