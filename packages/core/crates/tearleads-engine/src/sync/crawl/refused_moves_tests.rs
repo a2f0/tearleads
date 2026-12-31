@@ -134,7 +134,7 @@ fn permission_loss_on_a_2fa_move_replaces_its_code_with_move_access_denied() {
     exec.register_user_target(world.bob.target.clone());
     accept_container_projection(
         &mut world.db,
-        &other,
+        crate::sync::ServedProjectionRef::from_wire(&other),
         &world.alice.author,
         &exec.signer_public_keys,
         &StringMap::new(),

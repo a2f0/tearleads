@@ -17,7 +17,9 @@ use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::named_identity::root_signers;
 use crate::sync::runner::parse::UnverifiedPeerIdentityResponseWire;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps};
-use crate::sync::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use crate::sync::transparency_gate::{
     RootIdentityTransparencyCheck, TapeCapturedTransparency, TransparencyResponseWire,
     enforce_root_identity_transparency_with_tape,
@@ -160,16 +162,14 @@ pub(in crate::sync) fn record_refusal<P: StepPorts>(
     err: SyncError,
 ) -> SyncError {
     let err = of_devices(user_id, err);
-    record_keying_security_incident(
-        deps.storage,
-        Some(deps.env.api_origin),
-        "container.recipient.verify",
-        "user",
-        Some(user_id),
-        None,
-        &err,
-        deps.env.now_iso,
-    );
+    let subject = KeyingIncidentSubject {
+        trust_domain: Some(deps.env.api_origin),
+        operation: "container.recipient.verify",
+        object_kind: "user",
+        object_id: Some(user_id),
+        organization_id: None,
+    };
+    record_keying_security_incident(deps.storage, &subject, &err, deps.env.now_iso);
     err
 }
 

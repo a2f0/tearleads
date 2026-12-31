@@ -31,11 +31,11 @@ const READ_WRITTEN_TEXT = [
   "tearleads-engine/src/sync/mutations/author.rs",
   "tearleads-engine/src/sync/mutations/verify/projection_verify_parse.rs",
   "tearleads-engine/src/sync/proj/projections_citations_wire.rs",
-  "tearleads-engine/src/sync/transport/primitives.rs",
+  "tearleads-engine/src/sync/transport/primitives_wire.rs",
 ];
 /** `artifact_from_json` and the artifact that stands for `undefined`. */
 const ARTIFACTS_BUILT = {
-  "tearleads-engine/src/sync/transport/primitives.rs": 2,
+  "tearleads-engine/src/sync/transport/primitives_wire.rs": 2,
 };
 
 const crates = resolve(import.meta.dir, "../crates");

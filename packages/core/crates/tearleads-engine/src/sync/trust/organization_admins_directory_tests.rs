@@ -446,7 +446,7 @@ fn a_rejected_second_folder_does_not_undo_the_directory() {
         let accepted = verify_and_filter_staged_batch(
             &mut install.db,
             &target,
-            &folder,
+            crate::sync::ServedProjectionRef::from_wire(&folder),
             unsigned,
             &mut staged,
             signers,

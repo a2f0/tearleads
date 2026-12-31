@@ -15,7 +15,7 @@ use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
-use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
+use tearleads_engine::sync::step_projection_checkpoints::record_principal_security_incident;
 
 use crate::auth::commands_remote_auth_devices::install_zeroized_user_epochs;
 use crate::auth::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor};
@@ -154,13 +154,10 @@ fn run_inline_personal_org_rotation<H: EngineHostCallbacks>(
                 exec.clear_prefetched_doc_caches();
             }
             push_unique_slices(slices, vec!["org-manager", "explorer"]);
-            record_keying_security_incident(
+            record_principal_security_incident(
                 storage,
                 Some(api_origin),
                 incident_operation("flushPersonalOrgRotation"),
-                "principal",
-                None,
-                None,
                 &err,
                 now_iso,
             );

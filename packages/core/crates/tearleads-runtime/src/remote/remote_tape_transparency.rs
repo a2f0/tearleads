@@ -15,7 +15,9 @@ use tearleads_client::repos::transparency_pins::{
 use tearleads_engine::backup::IncidentRecordingOutcome;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
-use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
+use tearleads_engine::sync::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use tearleads_engine::sync::transparency_gate::recorded_violation_to_sync_error;
 
 use crate::org::commands_remote_rotation_marker::{
@@ -195,16 +197,14 @@ fn persist_rolled_back_transparency_violations<S: StoragePort + ?Sized>(
             continue;
         }
         let err = recorded_violation_to_sync_error(rec, true);
-        match record_keying_security_incident(
-            storage,
-            Some(api_origin),
+        let subject = KeyingIncidentSubject {
+            trust_domain: Some(api_origin),
             operation,
-            "principal",
-            None,
-            rec.organization_id.as_deref(),
-            &err,
-            now_iso,
-        ) {
+            object_kind: "principal",
+            object_id: None,
+            organization_id: rec.organization_id.as_deref(),
+        };
+        match record_keying_security_incident(storage, &subject, &err, now_iso) {
             IncidentRecordingOutcome::Recorded { incident_id } => {
                 rec.durability = TapedIncidentDurability::Durable(incident_id);
             }

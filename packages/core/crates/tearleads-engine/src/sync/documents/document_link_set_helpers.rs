@@ -341,7 +341,14 @@ pub(in crate::sync) fn settle_or_propagate_placement_error<S: StoragePort + ?Siz
         !cancelled && folders.iter().any(|folder| !folder.is_empty())
     });
     let head = match head {
-        Some(head) if document_manifest_is_current(storage, head)? => Some(head),
+        Some(head)
+            if document_manifest_is_current(
+                storage,
+                crate::sync::ServedProjectionRef::from_wire(head),
+            )? =>
+        {
+            Some(head)
+        }
         _ => None,
     };
     let app_kind = exec.default_app_kind.as_str();

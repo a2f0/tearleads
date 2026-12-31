@@ -352,7 +352,15 @@ impl World {
     pub(in crate::sync) fn accept_held(&mut self, projection: &Value) -> Result<(), SyncError> {
         let (author, keys) = (self.lane.author(), self.lane.signer_public_keys());
         let groups = StringMap::from_iter([(self.team.principal_id.clone(), self.team.clone())]);
-        accept_container_projection(&mut self.db, projection, author, keys, &groups, NOW).map(drop)
+        accept_container_projection(
+            &mut self.db,
+            crate::sync::ServedProjectionRef::from_wire(projection),
+            author,
+            keys,
+            &groups,
+            NOW,
+        )
+        .map(drop)
     }
 
     /// This device has synced the note as it is now, in a folder that it has read.

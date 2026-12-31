@@ -390,17 +390,15 @@ fn a_refusal_of_devices_is_recorded_under_their_user() {
     let marked = of_devices(dana.user_id, SyncError::Keying(refusal));
     // Whoever marks it again does not know better.
     let marked = of_devices("somebody-else", marked);
+    let subject = crate::sync::step_projection_checkpoints::KeyingIncidentSubject {
+        trust_domain: Some(origin),
+        operation: "document.sync",
+        object_kind: "document",
+        object_id: Some(DOCUMENT),
+        organization_id: None,
+    };
     for err in [not_named.err().unwrap(), marked] {
-        record_keying_security_incident(
-            storage,
-            Some(origin),
-            "document.sync",
-            "document",
-            Some(DOCUMENT),
-            None,
-            &err,
-            SIGNED_AT,
-        );
+        record_keying_security_incident(storage, &subject, &err, SIGNED_AT);
     }
     let incidents = list_security_incidents(storage, 10).unwrap();
     let [incident] = incidents.as_slice() else {

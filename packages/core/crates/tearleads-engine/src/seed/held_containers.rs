@@ -14,7 +14,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_projection_checkpoints::container_projection_is_current;
 
 /// The copy in `held`, or one that the server sends if there is none or this
-/// device has verified a newer state since, verified once against `ctx`.
+/// device has verified a newer state since, verified against `ctx` on each call.
 pub(super) fn current_container_projection<S, H, K>(
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
@@ -29,7 +29,10 @@ where
     K: ClockPort + ?Sized,
 {
     if let Some(copy) = held.get(container_id)
-        && container_projection_is_current(storage, copy)?
+        && container_projection_is_current(
+            storage,
+            crate::sync::ServedProjectionRef::from_wire(copy),
+        )?
     {
         return VerifiedWriterProjection::accept(storage, ctx, copy.clone());
     }

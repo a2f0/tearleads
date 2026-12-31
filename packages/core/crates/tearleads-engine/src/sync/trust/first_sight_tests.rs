@@ -230,7 +230,7 @@ fn a_database_error_ends_a_batch_and_leaves_no_folder_out() {
                 primary_id: ROOT.to_owned(),
                 extra_ids: vec![ALONG.to_owned()],
             },
-            &asked,
+            crate::sync::ServedProjectionRef::from_wire(&asked),
             vec![(ALONG.to_owned(), along.clone())],
             &mut StagedGroupPolicyWarmup {
                 founders: Founders::known_to(&world.alice.author, true),

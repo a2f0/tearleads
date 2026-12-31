@@ -18,7 +18,9 @@ use crate::sync::mutations::workflows_move_recite::{
     collect_unsynced_structural_ids, commit_best_effort_recite_ack, is_ignorable_recite_http_error,
     plan_best_effort_recite,
 };
-use crate::sync::steps::policy::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::steps::policy::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use crate::sync::steps::step_http::{
     ReciteSnapshotTape, StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
@@ -251,16 +253,14 @@ impl ReciteDescendantsStep {
         err: &SyncError,
     ) {
         let object_id = (!first_ancestor_id.is_empty()).then_some(first_ancestor_id);
-        record_keying_security_incident(
-            deps.storage,
-            Some(deps.env.api_origin),
-            "container.recite",
-            "container",
+        let subject = KeyingIncidentSubject {
+            trust_domain: Some(deps.env.api_origin),
+            operation: "container.recite",
+            object_kind: "container",
             object_id,
-            Some(organization_id),
-            err,
-            deps.env.now_iso,
-        );
+            organization_id: Some(organization_id),
+        };
+        record_keying_security_incident(deps.storage, &subject, err, deps.env.now_iso);
         let _ = self.batches.pop_front();
     }
 }

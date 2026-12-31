@@ -268,7 +268,13 @@ pub(in crate::sync) fn accept_signed_container<S: StoragePort + ?Sized>(
     check_projection_authority(storage, founders, verified, group_policies)?;
     // The caller can have held it for a while.
     let is_newest = false;
-    enforce_container_projection_checkpoint(storage, raw, Some(&signatures), is_newest, now_iso)?;
+    enforce_container_projection_checkpoint(
+        storage,
+        ServedProjectionRef::from_wire(raw),
+        Some(&signatures),
+        is_newest,
+        now_iso,
+    )?;
     Ok(signatures)
 }
 
@@ -290,7 +296,13 @@ pub(in crate::sync) fn accept_signed_document<S: StoragePort + ?Sized>(
     // The caller can have held it for a while.
     let is_newest = false;
     let folders = Some(&signatures);
-    advance_document_manifest_checkpoint(storage, raw, folders, is_newest, now_iso)
+    advance_document_manifest_checkpoint(
+        storage,
+        ServedProjectionRef::from_wire(raw),
+        folders,
+        is_newest,
+        now_iso,
+    )
 }
 
 /// Outcome of accepting a verified primary projection and its batch extras.
@@ -325,12 +337,13 @@ pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<AcceptedServed, SyncError> {
     let (target, primary_projection) = primary_target;
-    let projection = primary_projection.as_raw();
-    let VerifiedServedBatch { primary, extras } = verified;
+    let (projection, VerifiedServedBatch { primary, extras }) =
+        (primary_projection.as_raw(), verified);
+    let served_primary = ServedProjectionRef::from_wire(projection);
     enforce_and_advance_projection_checkpoints(
         storage,
         target,
-        projection,
+        served_primary,
         Some(&primary),
         env.now_iso,
     )?;
@@ -346,19 +359,19 @@ pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
             env.now_iso,
         )?
     };
-    let primary_org = projection_org_id_for(target, false, projection);
+    let primary_org = projection_org_id_for(target, false, served_primary);
     let mut vouched = VouchedUsers::compared_one(primary_org, &primary, held, groups)?;
-    let mut group_refs: Vec<(String, String)> = primary
+    let mut group_refs: Vec<_> = primary
         .group_refs()
-        .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
+        .map(|(o, p)| (o.to_owned(), p.to_owned()))
         .collect();
-    let mut accepted = Vec::new();
-    let mut disproved = StringSet::new();
-    let mut disproved_users = StringSet::new();
+    let (mut accepted, mut disproved, mut disproved_users) =
+        (Vec::new(), StringSet::new(), StringSet::new());
     for (id, extra, signatures) in extras {
-        let extra_org = projection_org_id_for(target, true, &extra);
+        let extra_ref = ServedProjectionRef::from_wire(&extra);
+        let extra_org = projection_org_id_for(target, true, extra_ref);
         let compared = run_sync_savepoint(storage, "accept_extra", |tx| {
-            accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
+            accept_extra_projection(tx, extra_ref, Some(&signatures), env.now_iso)?;
             let extra_access = confirm_signed_projection_access(
                 tx,
                 VerifiedAccessProjectionRef::from_verified(&extra),
@@ -396,16 +409,14 @@ pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
                         let by_trusted = signatures.named_by_signers(uid, groups, |s| {
                             s != uid && !held.contains_in(extra_org, s)
                         });
-                        if !by_trusted.is_empty()
-                            && !by_trusted.into_iter().all(|it| person.matches(it))
-                        {
-                            let _ =
-                                disproved.insert(scoped_user_key(person.organization_id(), uid));
+                        if by_trusted.into_iter().any(|it| !person.matches(it)) {
+                            let key = scoped_user_key(person.organization_id(), uid);
+                            let _ = disproved.insert(key);
                             let _ = disproved_users.insert(uid.to_owned());
                         }
                     }
                 }
-                let of_this = if is_served_document(target, true, &extra) {
+                let of_this = if is_served_document(target, true, extra_ref) {
                     ProjectionTarget::Document(id)
                 } else {
                     ProjectionTarget::Container(id)
